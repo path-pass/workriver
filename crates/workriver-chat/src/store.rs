@@ -197,23 +197,21 @@ pub trait Port: Backend {
     fn spoken_channels(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Vec<ChannelKey>, Fault>;
 
     /// The first waiting message written in a machine stream for one of `codes` in the
-    /// channel, by the `pos` `orderer` gave it. It visits the channel's placed messages in that
-    /// order from where [`Port::settle`] found everything before settled, up to it: not what
-    /// was handed over before.
-    fn first_placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
+    /// channel: of those `orderer` placed, the first by the `pos` it gave them; when it placed
+    /// none that waits, or the channel has no orderer now (`orderer` none), the first in the
+    /// order they came here. Its cost does not grow with what was handed over before: the
+    /// backend may start where [`Port::settle`] found everything settled.
+    fn head(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
 
-    /// The first such message that `orderer` has not placed (none: the channel has no orderer
-    /// now, and every such message counts), by time and id. It looks at what came after what
-    /// [`Port::settle`] found settled.
-    fn first_unplaced(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
-
-    /// After this unit inserted the receipt of `key`: notes how far this side's receipts now
-    /// settle the recipient code's machine-stream messages in the message's channel (`orderer`:
-    /// the side that orders it now, if any), so that the two reads above start there. What it
-    /// notes is derived from chat's records and stands only while they still hold what it was
-    /// derived from; it is not read otherwise.
-    /// Needs: the same unit as the receipt's insert.
-    fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, key: &DeliveryKey, orderer: Option<&Side>) -> Result<(), Fault>;
+    /// After this unit inserted a receipt of a message in `channel` (`orderer`: the side that
+    /// orders it now, if any): notes, for each of `codes`, how far this side's receipts settle
+    /// the code's machine-stream messages there, so that [`Port::head`] starts there. What it
+    /// notes is derived from chat's records and decides nothing: whether a message waits is
+    /// its receipt's alone. A backend whose `head` keeps within its bound without it does
+    /// nothing here; the rules never read its answer.
+    /// Needs: the same unit as the receipt's insert; a backend that keeps what it notes
+    /// forgets it when a stream's whole content replaces a copy (the store's derived tables).
+    fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Recipient]) -> Result<(), Fault>;
 
     /// Up to `limit` messages written in P that name `side` and have no receipt, by `ord`,
     /// after `after`.

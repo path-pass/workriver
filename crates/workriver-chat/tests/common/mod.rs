@@ -90,7 +90,7 @@ fn step(c: &Connection) -> rusqlite::Result<()> {
 pub fn schema() -> Schema {
     let mut tables = workriver_chat::sqlite::tables();
     tables.extend([TASK, DELEGATION]);
-    Schema::new(vec![Version { tables, step }]).unwrap()
+    Schema::new(vec![Version { tables, step }]).unwrap().with_derived(workriver_chat::sqlite::derived()).unwrap()
 }
 
 /// One machine: its data directory, its backend, chat over it, and the inputs' counter the
@@ -108,14 +108,14 @@ pub type U<'a> = <Sqlite as Backend>::Unit<'a>;
 pub fn node(id: &'static str) -> Node {
     let dir = TempDir::new().unwrap();
     let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(id), &schema()).unwrap());
-    Node { chat: Chat::new(Arc::clone(&b), team_of), b, dir, me: id, ord: AtomicI64::new(0) }
+    Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me: id, ord: AtomicI64::new(0) }
 }
 
 /// A machine whose `team_of` reads the delegation rows of its copy of P ([`delegated`]).
 pub fn node_delegating(id: &'static str) -> Node {
     let dir = TempDir::new().unwrap();
     let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(id), &schema()).unwrap());
-    Node { chat: Chat::new(Arc::clone(&b), delegated), b, dir, me: id, ord: AtomicI64::new(0) }
+    Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), delegated), b, dir, me: id, ord: AtomicI64::new(0) }
 }
 
 impl Node {
@@ -125,7 +125,7 @@ impl Node {
         drop(chat);
         drop(b);
         let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(me), &schema()).unwrap());
-        Node { chat: Chat::new(Arc::clone(&b), team_of), b, dir, me, ord }
+        Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me, ord }
     }
 
     pub fn path(&self) -> PathBuf {

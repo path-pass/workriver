@@ -74,9 +74,10 @@ pub struct Version {
     pub step: fn(&Connection) -> rusqlite::Result<()>,
 }
 
-/// Every schema version, from 1, in order.
+/// Every schema version, from 1, in order, and the derived tables of the newest one.
 pub struct Schema {
     versions: Vec<Version>,
+    derived: Vec<&'static str>,
 }
 
 impl Schema {
@@ -92,7 +93,29 @@ impl Schema {
                 }
             }
         }
-        Ok(Schema { versions })
+        Ok(Schema { versions, derived: Vec::new() })
+    }
+
+    /// Registers local, unsynced tables of the newest version as derived: each holds only
+    /// what its owner computed from synced rows, so emptying it loses nothing but the time to
+    /// compute it again. The store empties every one of them inside the transaction of every
+    /// whole-content apply, whichever stream it replaces ([`crate::Store::apply_whole`]); an
+    /// increment and a local write leave them to their owner. Each must exist when the store
+    /// opens; none may be a synced table or one of the store's own.
+    pub fn with_derived(mut self, tables: &[&'static str]) -> Result<Schema> {
+        for (i, d) in tables.iter().enumerate() {
+            let synced = self.versions.last().is_some_and(|v| v.tables.iter().any(|t| t.name.eq_ignore_ascii_case(d)));
+            if !is_identifier(d) || OWN_TABLES.contains(d) || d.starts_with("sqlite_") || synced || tables[..i].iter().any(|o| o.eq_ignore_ascii_case(d)) {
+                return Err(Error::Registry(format!("{d}: not a name a derived table may have")));
+            }
+        }
+        self.derived = tables.to_vec();
+        Ok(self)
+    }
+
+    /// The derived tables of the newest version.
+    pub(crate) fn derived(&self) -> &[&'static str] {
+        &self.derived
     }
 
     /// The newest version this program knows.

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rusqlite::Connection;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, SchemaFault};
 use crate::guard::Guard;
 use crate::local::{self, MACHINE_KEY, VERSION_KEY};
 use crate::read::{BUSY, ReadHandle};
@@ -22,6 +22,8 @@ pub struct Store {
     pub(crate) me: Stream,
     pub(crate) version: i64,
     pub(crate) tables: Arc<[Table]>,
+    /// Local tables derived from synced rows, emptied by every whole-content apply.
+    pub(crate) derived: Arc<[&'static str]>,
     pub(crate) guard: Guard,
     read: ReadHandle,
     /// Held for the store's life: the one write connection's claim on the file.
@@ -65,9 +67,15 @@ impl Store {
         for n in stored + 1..=schema.latest() {
             migrate(&conn, &guard, schema, n, &me)?;
         }
+        for d in schema.derived() {
+            let here: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?1)", [d], |r| r.get(0))?;
+            if !here {
+                return Err(Error::Schema { table: d.to_string(), fault: SchemaFault::Missing });
+            }
+        }
         let tables: Arc<[Table]> = schema.version(schema.latest()).tables.clone().into();
         let read = ReadHandle { path: path.into(), tables: Arc::clone(&tables), version: schema.latest() };
-        Ok(Store { conn, me, version: schema.latest(), tables, guard, read, _writer: writer })
+        Ok(Store { conn, me, version: schema.latest(), tables, derived: schema.derived().into(), guard, read, _writer: writer })
     }
 
     /// This machine's own stream.
