@@ -203,12 +203,11 @@ generation, turn).
 | Several messages' beginnings | `full`, one message whole | `beginnings`: by id, the scope checked for each message, the ones not readable or not here left out | chat.md §4 |
 | `access` and `projects` | Unsaid | `access` reads `projects` for the page machine; every command of `work` and `merges` needs a `hub` row | code.md §4.3 |
 
-**Open, for the user** (two readings fit the text and what is started, sent or shown would
-differ; the text is unchanged on the first two):
+**After review of the agents text:** runtime.md §12 and its restatements clarify prompt writes and retries, reconnect and close notices, the one-daemon premise and liveness. The three recommended readings below now apply pending the user's answer.
 
-- **A manager whose launch failed** (a model the harness refuses). The text leaves a
-  teamlead whose last start failed to `intent start-again`; for a manager it says nothing,
-  and the build tried again at every run. Either the same as a teamlead: it stays `stopped`
+- **A manager whose launch failed** (a model the harness refuses). The earlier text left a
+  teamlead whose last start failed to `intent start-again` and said nothing about a
+  manager; the build tried again at every run. Either the same as a teamlead: it stays `stopped`
   with the reason until `project start-again` (the row then keeps the try it failed at); or
   it is tried again when the page service starts. Recommended: the first.
 - **A delivery accepted, not yet written, whose recipient was given a blind review

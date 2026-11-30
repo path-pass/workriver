@@ -318,6 +318,8 @@ check `team.state = working` in their own transaction
 ([permissions.md](permissions.md) section 5). A launch writes the agent's row before it
 spawns, so a launch under way counts as a live worker and refuses the finish; a finish that
 committed first refuses the launch. `agent resume` is fenced the same way.
+For a later second backend, T14 and `team finish` share a `Needs:` the team's row read
+by either unit cannot change before it commits ([runtime.md](runtime.md) section 12.1).
 
 **What still goes through after `finished` or `stopped`**, and nothing else:
 
@@ -333,7 +335,7 @@ committed first refuses the launch. `agent resume` is fenced the same way.
   (T10); deciding a finding (T11); withdrawing a merge request (T13);
 - for a `stopped` team: closing its agents.
 
-A notice of a new request for a generation that is closed is dropped.
+A notice of a new request after the generation's close is accounted for is dropped.
 
 `stopped` needs no condition and no handoff. Inputs that clean up (close, sweep) are still
 taken for a stopped or finished team.
@@ -388,6 +390,7 @@ What the page shows for an intent is the first of these that holds:
 | Draft | `intent.draft` |
 | Version differs / Sync stopped | The connection to the team's machine failed the version check / a stream stopped |
 | Offline | The connection to the team's machine is down; with the time of the last sync |
+| Close in progress | A close was accepted for the teamlead's present generation and its outcome is still owed, even if the row already says `closed` |
 | Start failed | `team.failed`, with the reason and "start again" |
 | Waiting to start | Delegated; no `team` row yet, or `starting` |
 | **Needs you** | A gate `waiting`, an approval `pending`, or an unread message that @s the user |
@@ -654,7 +657,9 @@ One machine. No agent runtime, no sync, no page. What stands in for them:
   before the mark, after the mark, after the write, after the outcome; to be unreachable; to
   return a spawn late. It answers liveness with three answers and a prompt to a busy harness
   with `busy`, as a sidecar must ([runtime.md](runtime.md) section 12), and it is compiled
-  for tests only: `node` has no default runtime ([code.md](code.md) section 4.3).
+  for tests only: `node` has no default runtime ([code.md](code.md) section 4.3). N1 covers
+  two runs in one daemon and crash followed by restart. N2 takes the data directory's file
+  lock to exclude a second daemon on that directory.
 - **Merges are recorded only**: the script playing the teamlead calls `merge done` with a
   commit id it made up. workriver runs no git in any segment; a real team merging for real
   is N5's.
@@ -1014,12 +1019,12 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
 
 - Moving a request within the queue (pending the user's answer).
 - How a review round is counted (pending the user's answer).
-- A manager whose launch failed: left to `project start-again`, or tried again (pending the
-  user's answer).
-- A delivery accepted and not yet written when its recipient is given a blind review: runs
-  on, or ends `not_issued` (pending the user's answer).
-- An idle worker with a task assigned and not started: no reminder, or the reminder of a
-  `doing` task (pending the user's answer).
+- A manager whose launch failed stays stopped with the reason until `project start-again`
+  (pending the user's answer).
+- A delivery accepted but still unwritten when a blind review puts its message outside the
+  recipient's thread ends `not_issued` with Resend (pending the user's answer).
+- An idle worker with an assigned task it has not started gets no reminder
+  (pending the user's answer).
 
 Both readings of each question are in [changes.md](changes.md), revision 3.4.
 

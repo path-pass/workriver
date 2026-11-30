@@ -118,7 +118,7 @@ A gate answer has no external effect: steps 1 and 4 are one transaction.
 
 - A repeat of a `done` id gets that outcome.
 - An id that is only `accepted` was never written: it is written now, for the same live
-  generation.
+  generation, subject to the write conditions in 1.4.
 - **An id marked `possibly_issued` is issued again only when the earlier write cannot have a
   second effect**: the harness deduplicates it by that id; or the effect is idempotent on
   its exact target (a stop of a named turn, a close of a named generation, a signal to a
@@ -140,7 +140,7 @@ are the three answers of [runtime.md](runtime.md) section 12.2; not known decide
 
 | Kind | The facts | Outcome |
 |---|---|---|
-| Message | The sidecar's state for the action id; the echo; a turn's end that names the action | `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written now, **if the agent runs no turn; while it runs one the receipt stays `accepted` and the prompt is given when that turn ends** ([runtime.md](runtime.md) section 12.5). Only `accepted` and the agent gone → `not_issued`. `possibly_issued`, harness alive, no evidence → `no_echo` (issued again only if the harness deduplicates). `possibly_issued`, sidecar and agent gone → `agent_gone` |
+| Message | The sidecar's state for the action id; the echo; a turn's end that names the action | `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written now, **if the write step still allows it and the sidecar sees no running turn or open request; after `busy` it stays `accepted` and is retried on turn end, idle, reconnect or deadline** ([runtime.md](runtime.md) section 12.5). Only `accepted` and the agent gone → `not_issued`. `possibly_issued`, harness alive, no evidence → `no_echo` (issued again only if the harness deduplicates). `possibly_issued`, sidecar and agent gone → `agent_gone` |
 | Approval answer | The sidecar's state; whether that request is still open | `done` → `confirmed`. Only `accepted`: written now if the request is open; `not_issued` if it has ended. `possibly_issued` and the request open → issued again **only under the last condition of 1.3**; else it stays in progress until the request settles. `possibly_issued` and the request ended → `request_ended` |
 | Stop turn | Whether that turn is still running; how it ended; which action the end names | Still running → sent again. Ended, and **the turn's end names this order, or this order was the only stop issued for that exact turn** → `confirmed`, `stopped`. Ended otherwise → `confirmed`, `already_ended` |
 | Close | The sidecar's record; whether that generation's process is there | A recorded outcome is kept. Gone → `confirmed`, `closed`. There → sent again. What could not be ended → `confirmed`, `failed`, with it |
@@ -215,7 +215,7 @@ When it holds, in this order:
 
 What does not block the queue:
 
-- A message for a busy agent is not accepted yet; the queue passes over it. For one agent
+- A message for an agent the daemon sees as busy is not accepted yet; the queue passes over it. For one agent
   the hand-over order is in [chat.md](chat.md) section 3; a message is neither handed over
   nor accepted while another delivery to that agent is in progress (`accepted`, or
   `unconfirmed` with no reason). The accepting transaction checks that
@@ -320,7 +320,8 @@ the `agent_order`'s id) or `local` (a teamlead's command; `order_id` is made for
   of its intent, or of its project for a manager, as it stands then);
 - **if that generation's row is still `starting`, it is set `closed` there and then**: the
   launch's claim is gone, so the launch's own completion, which goes through only for a row
-  still `starting` for that generation, cannot succeed;
+  still `starting` for that generation, cannot succeed. The sidecar can still bind by
+  `hello` and report `closed`. Both tokens end when the outcome is recorded;
 - for a manager the page machine also writes `project.manager_closed_try` in the project
   stream (a second transaction), so the fence moves with the role.
 
@@ -392,7 +393,7 @@ each stated.
 
 | Kind | Receipt | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | none while busy; then as 4.1 | "not delivered: busy" | Holds it; hands it over when the agent is idle, in the hand-over order. Never interrupts | Nothing; or "stop turn" |
+| Message | Daemon sees busy: no receipt. Only the sidecar sees busy: stays `accepted` | "not delivered: busy" before acceptance; "in progress" after | Holds it in delivery order; retries an accepted delivery under 1.4 | May void only before acceptance; or "stop turn" |
 | Gate answer | `confirmed`, `pass` or `fail` | The gate answered. Its notice to the teamlead: "not delivered: busy" | The gate does not wait for anyone; the notice is a message and waits | Nothing |
 | Approval answer | `accepted` → `confirmed`, `accepted_by_harness` | "in progress", then closed | A request is answerable whatever the agent's state, also when the harness is blocked on it | Nothing |
 | Operation | **Stop**: `accepted` → `confirmed`; `stopped` when the turn's end names this order or it was the only stop issued for that turn; else `already_ended`. **Close**: `accepted` → `confirmed`, `closed` or `failed`. **Sweep**: `confirmed`, per process, whatever the turn does | "in progress", then the outcome | Stop: interrupts that exact turn. Close: stops the turn, closes, sweeps. Sweep: checks each named process again and signals only a match | After a failed close: sweeps |
@@ -422,7 +423,7 @@ then accepts by `ord`.
 
 | Kind | Receipt | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | To a named agent that is closed: `not_accepted`, `agent_closed`. To an agent that never was on that side: `no_target`. To the owner of a stopped team: `intent_abandoned`. Result empty | "did not take effect" with the reason. The message stays in the channel | Does not pass it to anyone else | @ someone else, or nothing |
+| Message | To a named agent with a close accepted: `not_accepted`, `agent_closed`. To a named worker whose team is stopped and whose close has yet to be accepted: `not_accepted`, `intent_abandoned`. To an agent that never was on that side: `no_target`. To the owner of a stopped team: `intent_abandoned`. Result empty | "did not take effect" with the reason. The message stays in the channel | Does not pass it to anyone else | @ someone else, or nothing |
 | Gate answer | `not_accepted`: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`. Result empty | The reason on the answer | Nothing | Nothing |
 | Approval answer | The request was answered: `not_accepted`, `already_answered`. Withdrawn, or its agent restarted or closed: `not_accepted`, `request_ended`. No such request: `no_target`. Result empty | "did not take effect: …"; the card is already closed | Nothing | Nothing |
 | Operation | **Stop**: known agent, closed or restarted → `confirmed`, `already_ended`; unknown → `not_accepted`, `no_target`. **Close**: already closed → `confirmed`, `closed`; newer generation → `not_accepted`, `agent_restarted`; unknown → `no_target`. **Sweep**: `confirmed`; a named process that is gone is `ended`, one that no longer matches is not signalled and is `unverifiable` | The outcome or the reason | Signals nothing that does not match exactly | Nothing; or acts on the present generation |
@@ -457,7 +458,7 @@ receipt already `accepted` is reconciled at once. The sidecar kept running.
 
 | Kind | Receipt | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | Held: none, then as 4.1. Accepted before the restart: record `done` → `confirmed`, `handed`; only `accepted` → written now, one prompt in all; `possibly_issued` with nothing showing → `no_echo` (issued again only where the harness deduplicates; the fixture names which) | "not delivered", or "in progress" then the mark; for `no_echo` "cannot be confirmed" with Resend | Reconciles by the action id | For `no_echo`: looks at the output; resends or not |
+| Message | Held: none, then as 4.1. Accepted before the restart: record `done` → `confirmed`, `handed`; only `accepted` → written when the write checks of 1.4 pass and the sidecar sees no running turn or open request, one prompt in all; `possibly_issued` with nothing showing → `no_echo` (issued again only where the harness deduplicates; the fixture names which) | "not delivered", or "in progress" then the mark; for `no_echo` "cannot be confirmed" with Resend | Reconciles by the action id | For `no_echo`: looks at the output; resends or not |
 | Gate answer | None, or `confirmed`; never in between | As before the restart | One transaction: whole or not at all; an untaken answer is taken up when project state is current | Nothing |
 | Approval answer | Record `done` → `confirmed`. Only `accepted`: written now if the request is open; `not_issued` if it ended. `possibly_issued`, request open → issued again only under 1.3's last condition, else in progress. `possibly_issued`, request ended → `request_ended` | "in progress", then the outcome; the card open until confirmed | Reconciles by the record and the open requests | Nothing; a new card appears if needed |
 | Operation | **Stop**: sent again if the turn still runs; then as 4.2. **Close**: a recorded outcome is kept; sent again if that generation's process is there; `closed`, or `failed` with what is left. **Sweep**: a recorded outcome is kept; else run again on the same list; a process whose identity changed is not signalled and is `unverifiable` | "in progress", then the outcome | Reconciles from the record, the turn, the process, the named list | After a failed close: sweeps |
@@ -468,7 +469,7 @@ The sidecar's record is durable. The harness may or may not have survived.
 
 | Kind | Receipt | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | Record `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written now. `possibly_issued` and the harness alive → `no_echo`, final, unless the harness deduplicates (then issued again); a later turn's end that names it promotes it to `confirmed`. Harness gone → 4.9 | "in progress", then the mark; for `no_echo` "cannot be confirmed" with Resend | Reconciles from the record | For `no_echo`: looks; resends or not |
+| Message | Record `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written when the write checks of 1.4 pass and the sidecar sees no running turn or open request. `possibly_issued` and the harness alive → `no_echo`, final, unless the harness deduplicates (then issued again); a later turn's end that names it promotes it to `confirmed`. Harness gone → 4.9 | "in progress", then the mark; for `no_echo` "cannot be confirmed" with Resend | Reconciles from the record | For `no_echo`: looks; resends or not |
 | Gate answer | Unchanged: the gate's receipt and the gate are as before | No change | No sidecar is involved in a gate | Nothing |
 | Approval answer | Record `done` → `confirmed`. Only `accepted`: written now if the request is open, `not_issued` if it ended. `possibly_issued`: request open → by 1.3's last condition, else in progress; request ended → `request_ended` | "in progress", then the outcome | Reconciles from the record and the open requests; never decides from "the request is not there" alone whether the answer was issued | Nothing; a new card appears if needed |
 | Operation | **Stop**: the turn may have survived: sent again (idempotent on the named turn); `stopped` only on evidence matched to this order, else `already_ended`. **Close**: sent again; `closed`, or `failed` with the reason and what is left. **Sweep**: run again on the same list | "in progress", then the outcome | As 4.7 | After a failed close: sweeps |

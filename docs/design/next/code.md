@@ -82,12 +82,12 @@ SQLite adapter uses read-only connections.
 | | Receipts `accepted`, or `unconfirmed` without a reason | Dispatches if the exact target still matches; reconciles |
 | | The approvals of an agent that closed or changed generation | Marks them gone |
 | `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
-| `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued. No close accepted for it; its team not `stopped` | Hands one message over, under the two conditions of [runtime.md](runtime.md) section 12.5. Messages written in P are taken in `ord` across agents |
-| | A delivery accepted for an agent and not yet written, the agent idle again | Gives it now (the same two conditions) |
+| `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued. No close accepted for it; its team not `stopped` | Hands one message over, under the checks of [runtime.md](runtime.md) section 12.5. Messages written in P are taken in `ord` across agents |
+| | An accepted delivery still unwritten, including after `busy`: at a turn's end or idle, at daemon start or sidecar connect, or at its deadline | Checks the fence, team and scope again before giving it under the same rules |
 | | An agent row `starting` for a generation with no spawn of this daemon under way and no live sidecar of that generation. Its team, if any, is not `stopped` | Spawns the claimed launch of a teamlead, worker or manager. At daemon start N2 must account for a spawn before the crash: identify it by its marker or claim a new generation |
 | | A spawn that returned | Completes the launch only if the row is still `starting` for that generation (a close sets it `closed`); else ends the process and accounts for it. A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
 | | A close accepted for an agent's present generation, with no outcome yet | Closes that generation and records the outcome; a spawn of it that returns is ended first |
-| | A manager or teamlead whose row is `stopped` (known dead; never `lost`) and for which no close is accepted | Recovers it (a new generation) |
+| | A manager or teamlead whose row is `stopped` (known dead; never `lost`) and for which no close is accepted | Recovers it unless its last launch failed; X10 leaves that to start-again |
 | | An agent recorded as running, at the daemon's start and when its connection is lost | Asks liveness: `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2) |
 | | A manager's row closed by the user whose `closed_try` is above `project.manager_closed_try` | Writes `project.manager_closed_try` (X24) |
 | | What a runtime call left in doubt | Asks again: at the daemon's start, when the sidecar connects, at a deadline it keeps |

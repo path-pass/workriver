@@ -117,9 +117,9 @@ threads included. `at_human` says the message's recipient is the user.
 
 ### 3.2 Delivery
 
-To deliver is to give the message to the agent as a prompt when it is idle. **An @ never
-interrupts a running turn**: delivered at once to an idle agent, held for a busy one. The
-same between agents. To stop a turn there is "stop turn".
+To deliver is to give the message to the agent as a prompt when it is idle. The sidecar
+holds a new prompt while it sees the harness is busy ([runtime.md](runtime.md) section
+12.5). This also applies to messages between agents. To interrupt a turn use "stop turn".
 
 **A message is given to an agent in one form.** First a head written by workriver: who said
 it; that sender's role, **taken from workriver's records, never from what the sender
@@ -433,9 +433,12 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   nothing checked and nothing written; `Inputs::Held` and a message written in P, or
   another delivery in progress for the target's agent → `Later`; `void_at` set →
   `NotAccepted(voided)`; the target may not read the place → `NotAccepted(not_visible)`;
-  otherwise what the runtime decided. With no `target` only a refusal is taken, and of a
-  reason that names no agent. A target that is not the message's recipient (another agent,
-  or not the holder of the role) is refused as an error and writes nothing.
+  otherwise what the runtime decided. A named agent with a close accepted gets
+  `NotAccepted(agent_closed)` immediately. A named worker whose team is stopped and whose
+  close has yet to be accepted gets `NotAccepted(intent_abandoned)` (inputs 1.6 and 4.4).
+  A busy agent without either condition waits without a receipt. With no `target` only a
+  refusal is taken, and of a reason that names no agent. A target that is not the message's
+  recipient (another agent, or not the holder of the role) is refused as an error and writes nothing.
   Needs: serial with every other `accept` for the same agent.
 - **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
   returned. `Confirm` has one value, `handed`.
@@ -516,7 +519,8 @@ only from a credential.
   most one undelivered blind review**; `task assign` and `task start` refuse a second. So
   its scope is one thread: the replies under `task.thread_root` of that task, and that root.
 - A message elsewhere that @s it is `not_accepted` (not visible during a blind review), and
-  its author sees that.
+  its author sees that. A delivery from outside the thread already accepted but still
+  unwritten when the review was assigned ends `not_issued` with Resend (pending the user's answer).
 - In its thread a system message shows the record's own text; a card that refers to an
   object outside the thread shows the id and no more. An attachment is readable when its
   message is.

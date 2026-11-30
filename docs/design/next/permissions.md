@@ -41,7 +41,7 @@ its scope and outside the state.
 | `teamlead` | An `agent` row with `role = teamlead`, not closed, its generation the token's; its `intent_id`; the team is on this machine | "its intent" |
 | `worker` | An `agent` row with `role = worker`, not closed, its generation the token's; its `intent_id` | "its intent"; "its task": a task whose `agent_id` it is |
 | `blind worker` | A worker that holds an undelivered blind review (at most one). **Replaces `worker` for every row** | "its blind task", "its thread" |
-| `sidecar` | The agent id and generation of its token, **on the connection that sent `hello` for them, while that agent is not closed** | "its agent" |
+| `sidecar` | The agent id and generation of its token, **on the connection that sent `hello` for them, until that generation's close is accounted for** | "its agent" |
 | `peer` | The machine on the other end of the session, as `hello` said and the records confirm | "the page machine" / "machine B" |
 | `workriver` | Reactions, on this machine | — |
 
@@ -177,9 +177,11 @@ An agent has no read of "its pending messages": it is prompted; it does not poll
 Every notice is authorized as `sidecar(agent, generation)` and is **dropped, with a log
 line, unless all hold**: it came on the connection that sent `hello` for that agent and
 generation, **and that connection is the one bound now** (a later `hello` for the same
-agent and generation takes the binding); that generation is the agent's present one; the
-agent is not closed. **What each notice may then change, and what it must match first (its
-turn, the row's state), is the table of [runtime.md](runtime.md) section 12.3**: a notice of
+agent and generation takes the binding); that generation is the agent's present one; its
+close has not been accounted for. A row set `closed` at acceptance may still bind at
+`hello` and report the close. Both tokens end when the close is accounted for. **What each
+notice may then change, and what it must match first (its turn, the row's state), is the
+table of [runtime.md](runtime.md) section 12.3**: a notice of
 an earlier turn, or a repeated one, does not move the row. Evidence
 is accepted for a receipt only when it names that receipt's action id, or is the only action
 issued for that exact target ([inputs.md](inputs.md) 1.4). Each write is made by the
@@ -187,7 +189,7 @@ reaction named, in one transaction.
 
 | # | Notice | Target | Written by |
 |---|---|---|---|
-| S1 | `hello` | Its agent | X18 (the connection is bound; a `lost` row takes the state it reports; X11 for a row `starting`; reconcile) |
+| S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. X11 for a row `starting`; X19 for the pending set. Reconcile outstanding actions |
 | S2 | `state`, `quota`, `compacted` | Its agent | X18: `agent.state`, `turn`, `quota_until`, `runs_model`; `machine_harness` quota; X9 for the message |
 | S3 | `pending` added | A request of its agent | X19: opens an `approval` row. A request of a turn that was running when the team ended is opened too. X9 for the message to the user |
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled`; X7 for the answer it is evidence for |
@@ -236,18 +238,18 @@ Each runs as `workriver`, reads the present state, and is safe to run again
 | X5 | Accept an input | An input that names this side and has no receipt | **Gate; settled; next in `ord`** | The receipt (`gate_receipt`, `approval_receipt`, `order_receipt` in M; `chat_delivery` in P for a manager, in M otherwise); for a gate, the task and its message |
 | X6 | Dispatch an accepted action | A receipt `accepted` on this side | The exact target still matches (agent, generation, turn, request, processes); its input is still here | Nothing; calls the sidecar |
 | X7 | Record or reconcile | A receipt `accepted` or `unconfirmed` without a reason, on this side. **Also a final `no_echo`, `agent_gone` or `request_ended`, to `confirmed` only, on evidence matched to it** | — | That receipt; for an approval, its settlement; for a close, the agent's row; for a vanished input, `input_lost` |
-| X8 | Hand a message to an idle agent | The next waiting message for an agent on this side | The agent idle, of its present generation, **with no close accepted and its team not `stopped`**, checked in the accepting unit; **the sidecar writes the prompt only to a harness that runs no turn** ([runtime.md](runtime.md) section 12.5); no earlier delivery to it accepted and unissued; its scope allows the place now. **Messages written in P are taken in `ord` across agents: the pass walks the waiting inputs, not the agents**. **A message written in P: X5's gate. A message written in a machine stream: no gate** | As X5–X7 for a delivery; at the turn's end, its result |
+| X8 | Hand a message to an idle agent | The next waiting message for an agent on this side | The agent idle, of its present generation, **with no close accepted and its team not `stopped`**, checked at acceptance and again before writing; **the sidecar checks its record, then whether the harness is busy** ([runtime.md](runtime.md) section 12.5); no earlier delivery to it accepted and unissued; its scope allows the place now. **Messages written in P are taken in `ord` across agents: the pass walks the waiting inputs, not the agents**. **A message written in P: X5's gate. A message written in a machine stream: no gate** | As X5–X7 for a delivery; at the turn's end, its result |
 | X9 | Post a message for a record | The record just written | In that record's transaction and stream, by the reaction or command that writes the record. Its order row, when another machine orders the channel, is X4 there | `message` (and its order row when the streams agree) |
-| X10 | Recover an agent | A manager or teamlead whose process died: its row is `stopped`, never `lost` | The team working (a manager: its project open, page machine serving); **no close accepted for it**. N2: leave a teamlead whose last start failed (`team.fail_reason` set) to `intent start-again` | The agent's row, a new generation |
+| X10 | Recover an agent | A manager or teamlead whose process died: its row is `stopped`, never `lost` | The team working (a manager: its project open, page machine serving); **no close accepted for it**. Leave a teamlead whose last start failed (`team.fail_reason` set) to `intent start-again`. A manager whose launch failed waits for `project start-again` (pending the user's answer) | The agent's row, a new generation |
 | X11 | Complete or fail a launch | An agent row `starting` for a generation | Still `starting` for that generation (a close sets it `closed`, so this fails). What the launch reports (session, model, version) is taken from its `hello`. On success the agent is `idle`. For a teamlead, change the team to `working` only if it is still `starting`. On failure the agent is `stopped`, and for a teamlead, **when the team is `starting`**, `team.failed` with the reason; **a `working` team stays `working`, with the reason in `team.fail_reason`** (shown as Stuck). **A spawn that returns to a row no longer `starting` is ended only when the row says its claim is gone: a close accepted for that generation, or a later generation. A row already up for that generation was completed by another run: nothing is done** | The agent's row; the team's row |
-| X12 | Start and stop managers | Each open project | Page machine, serving. A project's manager is started unless **`manager_closed_try` is not below `project.start_try`** (the user closed it and has not started it again). A closed manager gets its new generation only once its close is accounted for ([runtime.md](runtime.md) section 12.4). Stopped when the service stops (`closed_by = workriver`) or the project is archived | The manager's `agent` row |
+| X12 | Start and stop managers | Each open project | Page machine, serving. A project's manager is started unless **`manager_closed_try` is not below `project.start_try`** (the user closed it and has not started it again). After a failed launch it stays stopped with the reason until `project start-again` advances the try for that launch (pending the user's answer). A closed manager gets its new generation only once its close is accounted for ([runtime.md](runtime.md) section 12.4). Stopped when the service stops (`closed_by = workriver`) or the project is archived | The manager's `agent` row |
 | X13 | Detect harnesses | This machine | At the daemon's start; on P9 or L5; when a start failed for a missing harness | `machine_harness` |
 | X14 | Send an idle reminder | An idle agent, per [runtime.md](runtime.md) section 6 | Not already sent for this idle period; still idle since then, no close accepted, its team not `stopped`, not waiting on the user: all in the writing unit | `reminder`; a message |
 | X15 | Apply a packet or a whole content | A stream | [data.md](data.md) section 5; the sender allowed by P2–P4, P6; for P, [sync.md](sync.md) 5.2 rule 1 | That stream's rows, its packets, its progress |
 | X16 | Mark requests gone | The approvals of an agent that closed or changed generation | — | `approval.settled`, `gone` |
 | X17 | Make a gate wait | A gate `todo` whose predecessors are all delivered; a gate with a dropped predecessor | The intent delegated to this machine and its team `working`, checked in the transaction that writes | `task.state = waiting` and its message to the user; for a dropped predecessor nothing is written: the read shows "its predecessor was dropped" |
 | X18 | Record a sidecar's notice | Its agent (S1, S2, S6, S7) | The conditions of 7.1 and the notice's row of [runtime.md](runtime.md) section 12.3, checked in the writing unit | `agent`; `machine_harness` quota; the tokens' end |
-| X19 | Open or settle an approval | A request of an agent on this machine (S3, S4) | The conditions of 7.1 | `approval` |
+| X19 | Open or settle an approval | A request of an agent on this machine (S3, S4), or the pending set in its hello (S1) | The conditions of 7.1 | `approval` |
 | X20 | Remember a higher page machine, or a dispute | This machine's `meta` | A peer's `hello`, or an applied `hub` row, shows a higher number, or the same number with another machine | A higher number: `seen_hub_n`, `seen_hub_machine`, and `hub_dispute` cleared. **The same number with another machine: the remembered pair is left as it is and `hub_dispute` is set to that number**; it is cleared only by a higher number. **The page service stops if this machine was serving** |
 | X21 | Carry out a repair | One machine's copy of one stream (W35) | The stream is not that machine's own | A whole content sent; on the receiver X15 |
 | X22 | Record a behaviour test | This machine's harness (P10, L5) | — | `machine_harness`: `passed_version`, `check_result`, `check_summary`, `checked_at` |
@@ -265,7 +267,7 @@ Each runs as `workriver`, reads the present state, and is safe to run again
   `chat_delivery` in M for a manager's recipient is never read.
 - **Old generation and old connection**: a token of generation G after G+1 began; a sidecar
   notice of G; a notice on a connection that did not send `hello` for that agent; a `pending`
-  notice for a closed agent; T16 naming G.
+  notice after that generation's close was accounted for; T16 naming G.
 - **Overlap and late notices** ([runtime.md](runtime.md) section 12): two passes of X25 over
   two claims, one held at its first claim (no close, each spawned once); a team stopped
   between X25's read and its last unit, and between X8's read and its accepting unit (no
