@@ -14,6 +14,11 @@
 //!   code might not notice. A rollback hook remembers the loss even if later statements
 //!   start another transaction.
 //!
+//! The authorizer also notes, in a write, each table of `main` a statement may write: the
+//! local tables a write changed reach the commit hook from that (code.md 4.5). It is noted
+//! when the statement is prepared, so it may name a table no row of which changed; a notice
+//! may say more than changed, never less.
+//!
 //! `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` are allowed in a write: inside the store's
 //! transaction a release never commits (and the commit hook would refuse it), and the
 //! session builds its changeset from each row's first and present values (SQLite's
@@ -23,8 +28,8 @@
 //! SQL statement (registering functions, collations or hooks that take `&self`, changing a
 //! limit or a `db_config`), and statements of a function the caller registered itself.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -47,22 +52,36 @@ pub(crate) enum Mode {
 pub(crate) struct Guard {
     mode: Arc<AtomicU8>,
     rolled_back: Arc<AtomicBool>,
+    /// The tables of `main` the statements of the last write may write, in the order seen.
+    written: Arc<Mutex<Vec<String>>>,
 }
 
 impl Guard {
     pub(crate) fn install(conn: &mut Connection) -> Result<Guard> {
         let mode = Arc::new(AtomicU8::new(Mode::Off as u8));
-        let seen = Arc::clone(&mode);
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let (seen, noted) = (Arc::clone(&mode), Arc::clone(&written));
         conn.authorizer(Some(move |ctx: AuthContext<'_>| {
             let mode = seen.load(Ordering::Relaxed);
-            if mode != Mode::Off as u8 && refused(&ctx.action, mode == Mode::Read as u8) { Authorization::Deny } else { Authorization::Allow }
+            if mode != Mode::Off as u8 && refused(&ctx.action, mode == Mode::Read as u8) {
+                return Authorization::Deny;
+            }
+            if mode == Mode::Write as u8 {
+                note_write(&noted, &ctx);
+            }
+            Authorization::Allow
         }))?;
         let seen = Arc::clone(&mode);
         conn.commit_hook(Some(move || seen.load(Ordering::Relaxed) != Mode::Off as u8))?;
         let rolled_back = Arc::new(AtomicBool::new(false));
         let seen = Arc::clone(&rolled_back);
         conn.rollback_hook(Some(move || seen.store(true, Ordering::Relaxed)))?;
-        Ok(Guard { mode, rolled_back })
+        Ok(Guard { mode, rolled_back, written })
+    }
+
+    /// The tables of `main` the last write's statements may write; emptied by the next.
+    pub(crate) fn written(&self) -> Vec<String> {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Runs the caller's `f` with the guard in `mode`; it is off again however `f` ends.
@@ -74,6 +93,9 @@ impl Guard {
             }
         }
         conn.flush_prepared_statement_cache();
+        if mode == Mode::Write {
+            self.written.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        }
         self.mode.store(mode as u8, Ordering::Relaxed);
         let _off = Off(&self.mode);
         self.without_rollback(f)
@@ -87,6 +109,20 @@ impl Guard {
             return Err(Error::TransactionLost.into());
         }
         Ok(out)
+    }
+}
+
+fn note_write(written: &Mutex<Vec<String>>, ctx: &AuthContext<'_>) {
+    let table = match ctx.action {
+        AuthAction::Insert { table_name } | AuthAction::Delete { table_name } | AuthAction::Update { table_name, .. } => table_name,
+        _ => return,
+    };
+    if ctx.database_name.is_some_and(|d| d != "main") || table.starts_with("sqlite_") {
+        return;
+    }
+    let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
+    if !written.iter().any(|t| t == table) {
+        written.push(table.to_string());
     }
 }
 

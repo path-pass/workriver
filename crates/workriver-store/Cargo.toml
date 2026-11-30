@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+workriver-unit.workspace = true
 thiserror.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled", "session"] }
 

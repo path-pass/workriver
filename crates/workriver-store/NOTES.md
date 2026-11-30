@@ -46,7 +46,8 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 
 10. **What a commit reports.** `write`, `apply` and `apply_whole` return a `Commit`: the
     stream, its new mark, the tables changed (not the keys: a whole content may hold every
-    row of a stream). Sending notices is the business of the one holder of the `Store`.
+    row of a stream). Sending notices is the business of the one holder of the `Store`:
+    `Sqlite`, which hands the changed tables to its `on_commit` listeners.
 
 11. **No principal and no notices inside the store.** No rule of data.md reads a principal;
     the owning module authorizes with its own argument.
@@ -58,6 +59,26 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     and compares that count with the change in SQLite's `total_changes` across the apply.
     The comparison excludes the whole content's initial delete and the store's bookkeeping.
     A mismatch returns `NotApplied` with the names of the tables in that changeset.
+
+13. **The local tables a write changed** (code.md 4.5 item 6) are taken from the guard's
+    authorizer: in a write it notes each table of `main` a statement may insert into,
+    update or delete from, when the statement is prepared (the guard empties the statement
+    cache first, so every statement of the closure is prepared). So a notice may name a
+    local table no row of which changed, never miss one. Synced tables come from the
+    `Commit` alone.
+
+14. **The fault kinds of the errors 4.5 item 4 does not name.** Besides busy and locked,
+    SQLite's full disk, I/O, cannot-open, out-of-memory, lock-protocol, schema-changed and
+    interrupted are `Unavailable` (nothing was written; the same call may succeed later), as
+    are `Io` and `WriterHeld`. Corrupt and not-a-database, a value of another type, and a
+    query that finds no row or more than one where one is expected are `Broken` (a row that
+    is not its record), as are `NotWal`, `WrongMachine`, `BadMeta`, `Registry` and
+    `SchemaTooNew` (a database this code cannot use as it is). Everything else, the errors
+    of an apply among them, and any other SQLite error (a constraint, a refused statement)
+    is `Refused`. `sync` reads the store's `Error` itself, not a `Fault`.
+
+15. **A panic inside a unit** rolls its transaction back and turns the guard off, so the
+    lock it poisoned guards a consistent store; `Sqlite` takes the lock back and goes on.
 
 ## Two choices kept
 
