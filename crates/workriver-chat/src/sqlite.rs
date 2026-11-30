@@ -22,7 +22,7 @@ use workriver_store::{Sqlite, Stream, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
 use crate::model::{AgentId, Author, Channel, DeliveryKey, IntentId, Kind, MachineId, Message, MessageId, Ord, Outcome, Place, Pos, Progress, ProjectId, Reason, Receipt, Recipient, RecordRef, Turn};
-use crate::store::{Addressed, Bound, ChannelKey, ChatChanged, Code, Cut, InTurn, MentionPlace, NewMessage, Own, Port, TailFrom, Waiting};
+use crate::store::{Addressed, Bound, ChannelKey, ChatChanged, Code, Cut, InTurn, MentionPlace, NewMessage, Own, Port, TailFrom, Waiting, WithOrders};
 
 const MESSAGE: Table = Table {
     name: "message",
@@ -375,6 +375,22 @@ fn cut_args(cut: Cut) -> [Value; 2] {
     [int(cut.prefix as i64), int(cut.whole_up_to as i64)]
 }
 
+/// The messages among a list of ids (`?3`, [`id_list`]) by their key, each with every order
+/// row it has, as `owner pos` pairs joined by commas: neither an owner (a machine's id, or
+/// the hub's code) nor a number has a space or a comma.
+fn messages_in_sql() -> String {
+    format!(
+        "SELECT {}, (SELECT group_concat(o.owner || ' ' || o.pos, ',') FROM chat_order o WHERE o.message_id = m.id)
+         FROM message m {RECEIPT_JOIN} WHERE m.id IN (SELECT value FROM json_each(?3))",
+        columns("NULL")
+    )
+}
+
+/// Ids as one JSON array, for `json_each`: each is a canonical UUID, which needs no escaping.
+fn id_list(ids: &[MessageId]) -> String {
+    format!("[{}]", ids.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(","))
+}
+
 /// The cut that reads a text whole.
 const WHOLE: Cut = Cut { whole_up_to: i64::MAX as usize, prefix: 0 };
 
@@ -524,6 +540,31 @@ impl Port for Sqlite {
         let [prefix, whole] = cut_args(WHOLE);
         let args = [prefix, whole, text(id.as_str()), opt(orderer.map(owner).as_deref())];
         Ok(messages(view.conn(), &sql, &args)?.pop())
+    }
+
+    fn messages_in(&self, _: Own, view: &View<'_>, ids: &[MessageId], cut: Cut) -> Result<Vec<WithOrders>, Fault> {
+        let [prefix, whole] = cut_args(cut);
+        let mut st = view.conn().prepare_cached(&messages_in_sql()).map_err(fault)?;
+        let rows = st
+            .query_map(params_from_iter([prefix, whole, text(&id_list(ids))]), |r| Ok((message_row(r)?, r.get::<_, Option<String>>(26)?)))
+            .map_err(fault)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter()
+            .map(|(raw, orders)| {
+                let orders = orders
+                    .as_deref()
+                    .unwrap_or("")
+                    .split(',')
+                    .filter(|o| !o.is_empty())
+                    .map(|o| {
+                        let (by, pos) = o.split_once(' ').ok_or_else(|| broken("an order row that is not one"))?;
+                        Ok((side_of(by)?, pos.parse::<Pos>().map_err(|_| broken("a position that is not a number"))?))
+                    })
+                    .collect::<Result<Vec<_>, Fault>>()?;
+                Ok((complete(raw)?, orders))
+            })
+            .collect()
     }
 
     fn placed(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, upto: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
@@ -1376,6 +1417,22 @@ mod tests {
         if mentions {
             c.execute("INSERT INTO chat_order SELECT id, owner, created_at, project_id, intent_id, '', rowid, 1 FROM message", []).unwrap();
         }
+    }
+
+    #[test]
+    fn messages_read_by_id_cost_the_same_in_a_long_channel() {
+        let mut seen = Vec::new();
+        for n in [60, 60_000] {
+            let c = db();
+            channel(&c, n, true);
+            let ids: Vec<MessageId> = [3, 30, 50].iter().map(|k| MessageId::parse(&format!("0193a000-0000-7000-8000-{k:012x}")).unwrap()).collect();
+            let args = [int(0), int(i64::MAX), text(&id_list(&ids))];
+            let got: Vec<Option<String>> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(26)).unwrap().map(Result::unwrap).collect();
+            assert_eq!(got.len(), 3, "each id asked, by its key");
+            assert!(got.iter().all(|o| o.as_deref().is_some_and(|o| o.starts_with(&format!("{X} ")))), "{got:?}");
+            seen.push(steps(&c, &messages_in_sql(), &args));
+        }
+        assert!(seen[1] - seen[0] < 20, "steps at 60 and 60,000 messages: {seen:?}");
     }
 
     #[test]

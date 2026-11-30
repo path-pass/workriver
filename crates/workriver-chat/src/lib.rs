@@ -149,19 +149,12 @@ impl<B: ChatStore> Chat<B> {
         Ok(self.info(view, &m.place.channel)?.filter(|i| i.key.project == m.project))
     }
 
-    /// Whether `places` holds a place or a message of the channel `info` (section 5's rule).
+    /// Whether `places` holds a place or a message of the channel `info`: section 5's rule,
+    /// [`Places::holds`], with the channel's project as chat found it.
     fn holds(places: &Places, info: &Info, what: Holds<'_>) -> bool {
-        match places {
-            Places::All => true,
-            Places::Project(p) => info.key.project == *p,
-            Places::Intent(i) => info.key.intent.as_ref() == Some(i),
-            Places::Thread { intent, root } => {
-                info.key.intent.as_ref() == Some(intent)
-                    && match what {
-                        Holds::Place(place) => place.root.as_ref() == Some(root),
-                        Holds::Message(id, place) => id == root || place.root.as_ref() == Some(root),
-                    }
-            }
+        match what {
+            Holds::Place(place) => places.holds(Some(&info.key.project), place, None),
+            Holds::Message(id, place) => places.holds(Some(&info.key.project), place, Some(id)),
         }
     }
 
@@ -637,6 +630,43 @@ impl<B: ChatStore> Chat<B> {
             Some(info) if Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place)) => Ok(self.b.message(OWN, read, &message, Some(&info.orderer))?.unwrap_or(m)),
             _ => refuse(Refusal::OutOfScope),
         }
+    }
+
+    /// Several messages by id, each as a page gives it: a long text as its beginning, marked
+    /// long; with its place in its channel's order and its receipt (chat.md 4,
+    /// `beginnings`). The scope is checked for each message on its own: one it may not read
+    /// and one that is not here are left out alike, and neither is an error. In the order
+    /// asked. One read for the batch, and `team_of` once per channel; at most
+    /// [`MOST_PER_PAGE`] ids.
+    pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>> {
+        if messages.len() > MOST_PER_PAGE as usize {
+            return refuse(Refusal::TooMany);
+        }
+        if messages.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut channels: Vec<(Channel, Option<Info>)> = Vec::new();
+        let mut seen: Vec<Message> = Vec::new();
+        for (mut m, orders) in self.b.messages_in(OWN, read, messages, CUT)? {
+            let info = match channels.iter().find(|(c, _)| *c == m.place.channel) {
+                Some((_, info)) => info.clone(),
+                None => {
+                    let info = self.info(read, &m.place.channel)?;
+                    channels.push((m.place.channel.clone(), info.clone()));
+                    info
+                }
+            };
+            let Some(info) = info.filter(|i| i.key.project == m.project) else { continue };
+            if !Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place)) {
+                continue;
+            }
+            m.pos = orders.iter().find(|(by, _)| *by == info.orderer).map(|(_, pos)| *pos);
+            if m.long {
+                m.text = text::beginning(&m.text);
+            }
+            seen.push(m);
+        }
+        Ok(messages.iter().filter_map(|id| seen.iter().find(|m| &m.id == id).cloned()).collect())
     }
 
     /// The user's unread messages, per place that has any (chat.md 3.3). Each place's count
