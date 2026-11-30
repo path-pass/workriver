@@ -612,16 +612,33 @@ where
         if self.held.is_empty() {
             return;
         }
-        // Some now, in order or not; some kept for later; some given twice.
-        let mut now = Vec::new();
+        // Some now, in order or not; some kept for later; some given twice. A sidecar's `hello`
+        // opens its connection: nothing it sent after it comes before it (notices of an older
+        // connection are the entry's to drop, permissions.md 7.1).
+        let hello = |n: &Notice| matches!(n, Notice::Hello(_));
+        let mut now: Vec<(AgentId, u32, Notice)> = Vec::new();
         let mut later = Vec::new();
-        for n in std::mem::take(&mut self.held) {
-            if self.rng.chance(75) { now.push(n) } else { later.push(n) }
+        let mut behind: HashSet<(AgentId, u32)> = HashSet::new();
+        for (a, g, n) in std::mem::take(&mut self.held) {
+            let key = (a.clone(), g);
+            if behind.contains(&key) || !self.rng.chance(75) {
+                if hello(&n) {
+                    behind.insert(key);
+                }
+                later.push((a, g, n));
+            } else {
+                now.push((a, g, n));
+            }
         }
         if self.rng.chance(30) && now.len() > 1 {
             let i = self.rng.below(now.len());
             let j = self.rng.below(now.len());
-            now.swap(i, j);
+            let (i, j) = (i.min(j), i.max(j));
+            // The later one moves ahead: never past a hello of its own sidecar, never a hello.
+            let passes_hello = now[i..j].iter().any(|(a, g, n)| hello(n) && (a, *g) == (&now[j].0, now[j].1));
+            if !hello(&now[i].2) && !hello(&now[j].2) && !passes_hello {
+                now.swap(i, j);
+            }
         }
         for (a, g, n) in now {
             if self.rng.chance(10) {
