@@ -10,7 +10,7 @@ use node::*;
 use workriver::access::chat::{self, Channel, Hub, Place, PlaceFacts, Places, Recipient, Routing, Scope};
 use workriver::access::{self, AccessChanged, AccessStore, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
 use workriver_chat::AuthorTurn;
-use workriver::ids::{AgentId, Fresh, IntentId, MessageId, ProjectId, TaskId};
+use workriver::ids::{AgentId, Fresh, IntentId, ProjectId, TaskId};
 use workriver_unit::{Backend, Side};
 
 fn not_authenticated<T: std::fmt::Debug>(r: Result<T, Error>, says: &str) {
@@ -145,7 +145,7 @@ fn a_blind_review_is_a_worker_s_and_makes_it_a_blind_worker() {
     let n = Node::new(A);
     let project = ProjectId::new();
     let intent = IntentId::new();
-    let blind = || Some(BlindTask { task: TaskId::new(), intent: intent.clone(), thread_root: MessageId::new() });
+    let blind = || Some(BlindTask { task: TaskId::new(), intent: intent.clone(), thread_root: message_id() });
     let worker = agent(Role::Worker, &project, Some(&intent), &n.me);
     let caller = n.agent_caller(&worker, blind());
     assert_eq!(n.bind(&caller), Ok(Who::BlindWorker));
@@ -196,7 +196,7 @@ fn chat_world() -> Chat {
     let teamlead = agent(Role::Teamlead, &project, Some(&intent), &mid(B));
     let worker = agent(Role::Worker, &project, Some(&intent), &mid(B));
     let stranger = agent(Role::Worker, &project, Some(&IntentId::new()), &mid(B));
-    let blind = BlindTask { task: TaskId::new(), intent: intent.clone(), thread_root: MessageId::new() };
+    let blind = BlindTask { task: TaskId::new(), intent: intent.clone(), thread_root: message_id() };
     let hub = Hub { n: 1, machine: n.me.clone() };
     Chat { n, project, intent, manager, teamlead, worker, stranger, blind, hub }
 }
@@ -287,7 +287,7 @@ fn a_scope_is_a_rule_tested_against_a_place_and_its_project() {
     assert!(chat::holds(&blind, Some(&w.project), &w.thread(), None));
     assert!(chat::holds(&blind, Some(&w.project), &w.intent_channel(), Some(&w.blind.thread_root)));
     assert!(!chat::holds(&blind, Some(&w.project), &w.intent_channel(), None));
-    assert!(!chat::holds(&blind, Some(&w.project), &Place::thread(Channel::Intent(w.intent.clone()), MessageId::new()), None));
+    assert!(!chat::holds(&blind, Some(&w.project), &Place::thread(Channel::Intent(w.intent.clone()), message_id()), None));
 }
 
 #[test]
@@ -388,7 +388,7 @@ fn a_blind_worker_sees_its_task_its_writing_and_its_thread_whole_and_ids_of_the_
     let w = chat_world();
     let blind = w.n.agent_caller(&w.worker, Some(w.blind.clone()));
     let other = TaskId::new();
-    let msg = MessageId::new();
+    let msg = message_id();
     assert_eq!(sight(&w.n, &blind, Thing::Task(&w.blind.task)), Sight::Whole);
     assert_eq!(sight(&w.n, &blind, Thing::Task(&other)), Sight::IdOnly);
     assert_eq!(sight(&w.n, &blind, Thing::Written { by: &w.worker.id, task: &w.blind.task }), Sight::Whole);
@@ -416,7 +416,7 @@ fn an_incomplete_or_inconsistent_binding_is_refused_at_binding() {
     broken(n.bind(&n.agent_caller(&agent(Role::Manager, &project, Some(&IntentId::new()), &n.me), None)));
     // A blind review of another intent than the worker's.
     let worker = agent(Role::Worker, &project, Some(&IntentId::new()), &n.me);
-    broken(n.bind(&n.agent_caller(&worker, Some(BlindTask { task: TaskId::new(), intent: IntentId::new(), thread_root: MessageId::new() }))));
+    broken(n.bind(&n.agent_caller(&worker, Some(BlindTask { task: TaskId::new(), intent: IntentId::new(), thread_root: message_id() }))));
 }
 
 #[test]

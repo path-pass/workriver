@@ -91,6 +91,13 @@ fn bounded(id: &str) -> String {
     }
 }
 
+/// `id` itself when it is a UUID in its one canonical spelling (lower case, hyphenated);
+/// else the refusal, which names `what` and keeps at most 64 characters of `id`. Every id of
+/// the model parses through this one function, here and in the binary.
+pub fn canonical_id<'a>(what: &'static str, id: &'a str) -> Result<&'a str, BadId> {
+    if canonical(id) { Ok(id) } else { Err(BadId { what, given: bounded(id) }) }
+}
+
 macro_rules! ids {
     ($($(#[$doc:meta])* $name:ident: $what:literal;)*) => {$(
         $(#[$doc])*
@@ -101,10 +108,7 @@ macro_rules! ids {
 
         impl $name {
             pub fn parse(id: &str) -> Result<$name, BadId> {
-                if !canonical(id) {
-                    return Err(BadId { what: $what, given: bounded(id) });
-                }
-                Ok($name(id.to_string()))
+                canonical_id($what, id).map(|id| $name(id.to_string()))
             }
 
             pub fn as_str(&self) -> &str {

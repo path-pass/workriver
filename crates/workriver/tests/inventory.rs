@@ -211,7 +211,7 @@ fn world() -> World {
     let blind_agent = agent(Role::Worker, &p1, Some(&i1), &n.me);
     let other_worker = agent(Role::Worker, &p1, Some(&i2), &n.me);
     let foreign = agent(Role::Worker, &p2, Some(&i3), &n.me);
-    let blind = BlindTask { task: TaskId::new(), intent: i1.clone(), thread_root: MessageId::new() };
+    let blind = BlindTask { task: TaskId::new(), intent: i1.clone(), thread_root: message_id() };
     let callers = vec![
         n.user_caller(),
         n.agent_caller(&manager, None),
@@ -303,7 +303,7 @@ impl World {
                 _ => place_target(&self.p1, Some(self.i2.clone()), None),
             },
             // The channel of its own intent, and another thread of it.
-            "thread" => place_target(&self.p1, Some(self.i1.clone()), Some(MessageId::new())),
+            "thread" => place_target(&self.p1, Some(self.i1.clone()), Some(message_id())),
             // Its agent at another generation.
             "its-agent" => Target::agent(AgentRef { generation: 2, ..self.worker.clone() }),
             // A call that is not a peer call; an unregistered peer is not bound at all.

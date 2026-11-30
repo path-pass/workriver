@@ -35,7 +35,7 @@ pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState
 use store::{Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
-use crate::access::chat::{self, Channel, Place, Scope};
+use crate::access::chat::{self, Channel, Place, Poster, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, authorize, sight};
 use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::merges::{self, MergesStore};
@@ -193,11 +193,13 @@ pub trait Others<B: Backend>: Send + Sync {
     fn agents_of(&self, view: &B::View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault>;
     /// `inputs`: an approval of an agent of the intent is `pending`.
     fn pending_approval(&self, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault>;
-    /// The chat crate: `message` is here, in `channel`, with its order row.
+    /// The chat crate, under workriver's scope: `message` is here, in `channel`'s main line,
+    /// placed in its order (`full`).
     fn ordered_in(&self, view: &B::View<'_>, message: &MessageId, channel: &Place) -> Result<bool, Fault>;
-    /// The chat crate: the texts of the messages here among `messages`, as a page of a
-    /// channel gives them (a long one as its beginning).
-    fn texts(&self, view: &B::View<'_>, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault>;
+    /// The chat crate, under the reader's `scope`: the texts of those of `messages` that are
+    /// here and that it may read, as a page of a channel gives them, a long one as its
+    /// beginning (`beginnings`; at most [`MOST_PER_PAGE`] ids, one read).
+    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault>;
     /// `sync`: project state is current (inputs.md 1.6).
     fn current(&self, view: &B::View<'_>) -> Result<bool, Fault>;
     /// `sync`: this copy of `machine`'s records is not based on the present schema.
@@ -209,27 +211,29 @@ pub trait Others<B: Backend>: Send + Sync {
 }
 
 /// The messages `work` posts, each in the unit that writes its record (X9, chat.md 6 and 7),
-/// one method per kind. Each takes the author's chat scope as `access` builds it, the place,
-/// and the records the message is about. A post chat refuses refuses the command.
+/// one method per kind. Each takes who posts ([`Poster`]: the author's chat scope as
+/// `access` builds it, its turn when the entry knows it for certain, the side the unit was
+/// opened for), the place, and the records the message is about. A post chat refuses
+/// refuses the command.
 pub trait Posts<B: Backend>: Send + Sync {
     /// The record card announcing a task in its intent's channel; its thread is the task's.
     /// No recipient.
-    fn task_made(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Error>;
+    fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Error>;
     /// "Assigned to you", in the task's thread, to `agent` (chat.md 6).
-    fn assigned(&self, unit: &mut B::Unit<'_>, by: &Scope, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
+    fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
     /// A delivery note, in the task's thread, to the teamlead.
-    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Scope, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error>;
+    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error>;
     /// The record card of one finding of a review's delivery, in its thread. No recipient.
-    fn finding(&self, unit: &mut B::Unit<'_>, by: &Scope, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
+    fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
     /// A line's handoff, in the intent's channel, to the manager.
-    fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error>;
+    fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error>;
     /// A team's handoff, in the intent's channel, to the manager.
-    fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, team: &TeamId, handoff: &str) -> Result<MessageId, Error>;
+    fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<MessageId, Error>;
     /// A gate that waits, in its thread, to the user.
-    fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Scope, thread: &Place, task: &TaskId) -> Result<MessageId, Error>;
+    fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error>;
     /// A delegated intent abandoned, or superseded by `superseded_by`, in its channel, to
     /// the teamlead. Written in the project's side (W14, W15).
-    fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error>;
+    fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error>;
 }
 
 /// `work` over one backend, with what `node` gives it: where it runs and the other modules'
@@ -281,17 +285,20 @@ pub fn thread(intent: &Intent, task: &Task) -> Place {
 struct Acting {
     who: Who,
     agent: Option<AgentId>,
-    /// Its chat scope, as `access` builds it: the author of what it posts.
-    scope: Scope,
+    /// The author of what it posts, in the unit opened for `side`: its chat scope, as
+    /// `access` builds it, and the turn the call was made in when the entry knows it for
+    /// certain (chat.md 4).
+    poster: Poster,
 }
 
-fn acting<B: ProjectsStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>) -> Result<Acting, Error> {
-    Ok(Acting { who: p.who(), agent: p.agent_id().cloned(), scope: chat::scope(b, view, p)? })
+fn acting<B: ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, p: &Principal<'_>, side: &Side) -> Result<Acting, Error> {
+    let poster = Poster { scope: chat::scope(b, view, p)?, turn: c.turn(p)?, side: side.clone() };
+    Ok(Acting { who: p.who(), agent: p.agent_id().cloned(), poster })
 }
 
-/// workriver's own scope: the author of a system message.
-fn system<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Scope, Error> {
-    chat::scope(b, view, &Principal::workriver())
+/// workriver itself, the author of a system message in a unit opened for `side`: no turn.
+fn system<B: ProjectsStore>(b: &B, view: &B::View<'_>, side: &Side) -> Result<Poster, Error> {
+    Ok(Poster { scope: chat::scope(b, view, &Principal::workriver())?, turn: chat::AuthorTurn(None), side: side.clone() })
 }
 
 fn task_target(intent: &Intent, task: &Task) -> Target {
@@ -406,13 +413,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// A page-machine write of one intent: binds, resolves, authorizes, checks serving.
     fn page<T>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
-        self.b.write(&Side::Project, |unit| {
+        let side = Side::Project;
+        self.b.write(&side, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let intent = self.intent(view, id)?;
             let row = authorize(&p, action, &Target::intent(&intent.project, id))?;
             require_serving(self.b, view, self.here, row)?;
-            let by = acting(self.b, view, &p)?;
+            let by = acting(self.b, view, c, &p, &side)?;
             f(unit, by, row, intent)
         })
     }
@@ -447,13 +455,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// Ends an intent (W14, W15) in the caller's unit: `abandoned`, and for a delegated one
     /// the message to its teamlead.
-    fn end(&self, unit: &mut B::Unit<'_>, by: &Scope, mut intent: Intent, note: Option<&str>, superseded_by: Option<&IntentId>) -> Result<(), Error> {
+    fn end(&self, unit: &mut B::Unit<'_>, by: &Acting, mut intent: Intent, note: Option<&str>, superseded_by: Option<&IntentId>) -> Result<(), Error> {
         let delegated = intent.state == IntentState::Delegated;
         intent.state = IntentState::Abandoned;
         intent.close_note = note.map(str::to_string);
         self.b.update_intent(O, unit, &intent)?;
         if delegated {
-            self.posts.intent_ended(unit, by, &channel(&intent), &intent.id, superseded_by)?;
+            self.posts.intent_ended(unit, &by.poster, &channel(&intent), &intent.id, superseded_by)?;
         }
         Ok(())
     }
@@ -592,7 +600,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn abandon(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
         self.page(c, id, Action::IntentAbandon, |unit, by, row, intent| {
             open(row, &intent)?;
-            self.end(unit, &by.scope, intent, note, None)
+            self.end(unit, &by, intent, note, None)
         })
     }
 
@@ -600,7 +608,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// with W14's message, and the new one made in its project, with `supersedes`. Returns
     /// the new one.
     pub fn supersede(&self, c: &Caller<'_, B>, old: &IntentId, new: &NewIntent, note: Option<&str>) -> Result<IntentId, Error> {
-        self.b.write(&Side::Project, |unit| {
+        let side = Side::Project;
+        self.b.write(&side, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let before = self.intent(view, old)?;
@@ -608,11 +617,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let row = authorize(&p, Action::IntentSupersede, &target)?;
             require_serving(self.b, view, self.here, row)?;
             open(row, &before)?;
-            let by = acting(self.b, view, &p)?;
+            let by = acting(self.b, view, c, &p, &side)?;
             let mut after = self.make(view, &before.project, new)?;
             after.supersedes = Some(old.clone());
             self.b.insert_intent(O, unit, &after)?;
-            self.end(unit, &by.scope, before, note, Some(&after.id))?;
+            self.end(unit, &by, before, note, Some(&after.id))?;
             Ok(after.id)
         })
     }
@@ -808,13 +817,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// every merge request with a result or withdrawn; a handoff. Writes the handoff in the
     /// intent's channel to the manager and finishes the team, in one unit.
     pub fn finish_team(&self, c: &Caller<'_, B>, id: &IntentId, handoff: &str) -> Result<MessageId, Error> {
-        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+        let side = Side::Machine(self.here.me.clone());
+        self.b.write(&side, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let intent = self.intent(view, id)?;
             let row = authorize(&p, Action::TeamFinish, &Target::intent(&intent.project, id))?;
             require_on_machine(&p, &self.here.me, row)?;
-            let by = acting(self.b, view, &p)?;
+            let by = acting(self.b, view, c, &p, &side)?;
             let mut team = self.working(view, row, id)?;
             nonempty("the handoff", handoff)?;
             if let Some(t) = self.b.unsettled_task(O, view, id)? {
@@ -832,7 +842,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if merges::unsettled(self.b, view, id)? {
                 return Err(Error::Invalid(format!("{row}: a merge request of the intent has no result and is not withdrawn")));
             }
-            let message = self.posts.team_finished(unit, &by.scope, &channel(&intent), &team.id, handoff)?;
+            let message = self.posts.team_finished(unit, &by.poster, &channel(&intent), &team.id, handoff)?;
             team.handoff = Some(message.clone());
             team.state = TeamState::Finished;
             self.b.update_team(O, unit, &team)?;
@@ -899,7 +909,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// A line of this machine's team, its intent, and the row that allows `action` on it.
     fn line_unit<T>(&self, c: &Caller<'_, B>, id: &LineId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent, Line) -> Result<T, Error>) -> Result<T, Error> {
-        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+        let side = Side::Machine(self.here.me.clone());
+        self.b.write(&side, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let line = found("line", id, self.b.line(O, view, id)?)?;
@@ -911,7 +922,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let row = authorize(&p, action, &target)?;
             require_on_machine(&p, &self.here.me, row)?;
             self.working(view, row, &intent.id)?;
-            let by = acting(self.b, view, &p)?;
+            let by = acting(self.b, view, c, &p, &side)?;
             f(unit, by, row, intent, line)
         })
     }
@@ -947,7 +958,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state)));
             }
             nonempty("the handoff", handoff)?;
-            let message = self.posts.line_closed(unit, &by.scope, &channel(&intent), &line.id, handoff)?;
+            let message = self.posts.line_closed(unit, &by.poster, &channel(&intent), &line.id, handoff)?;
             line.handoff = Some(message.clone());
             line.state = LineState::Closed;
             self.b.update_line(O, unit, &line)?;
@@ -986,7 +997,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// reviews are of its intent; only a review is blind or reviews; a cause is an accepted
     /// finding of its intent, which names this task as its fix when it names none yet.
     pub fn add_task(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewTask) -> Result<TaskId, Error> {
-        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+        let side = Side::Machine(self.here.me.clone());
+        self.b.write(&side, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = self.intent(view, intent)?;
@@ -1022,7 +1034,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             };
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
-            let sys = system(self.b, B::view(unit))?;
+            let sys = system(self.b, B::view(unit), &side)?;
             let thread_root = self.posts.task_made(unit, &sys, &channel(&i), &id, &new.title)?;
             let task = Task {
                 id: id.clone(),
@@ -1070,14 +1082,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         target: impl Fn(&B::View<'_>, &Intent, &Task) -> Result<Target, Error>,
         f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent, Task) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+        let side = Side::Machine(self.here.me.clone());
+        self.b.write(&side, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let task = found("task", id, self.b.task(O, view, id)?)?;
             let intent = self.intent(view, &task.intent)?;
             let row = authorize(&p, action, &target(view, &intent, &task)?)?;
             require_on_machine(&p, &self.here.me, row)?;
-            let by = acting(self.b, view, &p)?;
+            let by = acting(self.b, view, c, &p, &side)?;
             f(unit, by, row, intent, task)
         })
     }
@@ -1141,7 +1154,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.blind_limit(view, row, &task, agent)?;
             task.agent = Some(agent.clone());
             self.b.update_task(O, unit, &task)?;
-            self.posts.assigned(unit, &by.scope, &thread(&intent, &task), &task.id, &a.agent)?;
+            self.posts.assigned(unit, &by.poster, &thread(&intent, &task), &task.id, &a.agent)?;
             Ok(())
         })
     }
@@ -1182,7 +1195,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             task.state = TaskState::Doing;
             self.b.update_task(O, unit, &task)?;
             if let Some(to) = &to {
-                self.posts.assigned(unit, &by.scope, &thread(&intent, &task), &task.id, to)?;
+                self.posts.assigned(unit, &by.poster, &thread(&intent, &task), &task.id, to)?;
             }
             Ok(())
         })
@@ -1214,13 +1227,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let agent = task.agent.clone().ok_or_else(|| broken(format!("task {id} is doing with no agent")))?;
             let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
             let place = thread(&intent, &task);
-            let message = self.posts.delivered(unit, &by.scope, &place, id, &d.note)?;
+            let message = self.posts.delivered(unit, &by.poster, &place, id, &d.note)?;
             let mut ids = Vec::new();
             for (n, f) in d.findings.iter().enumerate() {
                 let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
                 let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
                 self.b.insert_finding(O, unit, &finding)?;
-                self.posts.finding(unit, &by.scope, &place, id, &finding)?;
+                self.posts.finding(unit, &by.poster, &place, id, &finding)?;
                 ids.push(finding.id);
             }
             task.state = TaskState::Delivered;
@@ -1304,7 +1317,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// Safe to run again.
     pub fn make_gate_wait(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<bool, Error> {
         let me = &self.here.me;
-        self.b.write(&Side::Machine(me.clone()), |unit| {
+        let side = Side::Machine(me.clone());
+        self.b.write(&side, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let Some(mut task) = self.b.task(O, view, id)? else { return Ok(false) };
@@ -1320,7 +1334,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| *state != Some(TaskState::Delivered)) {
                 return Ok(false);
             }
-            let sys = system(self.b, view)?;
+            let sys = system(self.b, view, &side)?;
             self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?;
             task.state = TaskState::Waiting;
             self.b.update_task(O, unit, &task)?;
@@ -1502,7 +1516,7 @@ fn findings_seen(p: &Principal<'_>, task: &Task) -> bool {
 /// The details of a page of tasks: one read per kind of child for the whole page, of the
 /// children the reader may see alone ([`Page`] 5): a blind worker's evidence is its own,
 /// its notes none, and its findings those of a task whose findings it may read.
-fn details<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &Principal<'_>, tasks: Vec<Task>) -> Result<Vec<TaskDetail>, Error> {
+fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &Principal<'_>, tasks: Vec<Task>) -> Result<Vec<TaskDetail>, Error> {
     let ids: Vec<TaskId> = tasks.iter().map(|t| t.id.clone()).collect();
     let blind = p.blind().is_some();
     let deps = b.deps_of(O, view, &ids)?;
@@ -1512,7 +1526,7 @@ fn details<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &
     let evidence = b.evidence_of(O, view, &ids, only_by(p).as_ref(), fetch)?;
     let notes = if blind { Vec::new() } else { b.notes_of(O, view, &ids, fetch)? };
     let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
-    let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &messages)? };
+    let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &chat::scope(b, view, p)?, &messages)? };
     let mut out = Vec::new();
     for mut task in tasks {
         let mine: Vec<&(TaskId, TaskId, Option<TaskState>)> = deps.iter().filter(|(t, _, _)| t == &task.id).collect();
@@ -1534,7 +1548,7 @@ fn details<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &
 
 /// R7 a page of an intent's tasks by number, then id, after `at`; R8 for a blind worker:
 /// its blind task alone.
-pub fn tasks<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, intent: &IntentId, at: Option<&TaskAt>, limit: u32) -> Result<Page<TaskDetail, TaskAt>, Error> {
+pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, intent: &IntentId, at: Option<&TaskAt>, limit: u32) -> Result<Page<TaskDetail, TaskAt>, Error> {
     let p = c.principal(view)?;
     let i = found("intent", intent, b.intent(O, view, intent)?)?;
     let limit = clamp(limit);
@@ -1552,7 +1566,7 @@ pub fn tasks<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c:
 }
 
 /// R7 one task; R8 for a blind worker, its blind task.
-pub fn show_task<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, id: &TaskId) -> Result<TaskDetail, Error> {
+pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, id: &TaskId) -> Result<TaskDetail, Error> {
     let p = c.principal(view)?;
     let task = readable(b, view, &p, id)?;
     Ok(details(b, view, others, &p, vec![task])?.remove(0))

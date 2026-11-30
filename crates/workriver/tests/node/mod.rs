@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
-use workriver::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TodoId};
+use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TodoId};
 use workriver_chat::Chat;
 use workriver::projects::{self, Here, How, Machine, PageMachine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite::{self, Result as SqlResult};
@@ -26,6 +26,12 @@ pub mod world;
 pub use stand::Stand;
 
 pub type Calling = Caller<'static, Sqlite>;
+
+/// The id of a message nobody posted. Only chat makes a message's id, so a test that needs
+/// one for a record of its own names a fresh UUID.
+pub fn message_id() -> MessageId {
+    MessageId::parse(IntentId::new().as_str()).unwrap()
+}
 
 pub fn mid(s: &str) -> MachineId {
     MachineId::parse(s).unwrap()
@@ -111,6 +117,9 @@ pub struct Node {
     pub remembered: Arc<Mutex<Option<PageMachine>>>,
     /// Chat over this node's backend, with `work`'s `team_of`, as `node` puts it together.
     pub chat: &'static Chat<Sqlite>,
+    /// `work`'s and `merges`' posts through `chat`, with the inputs' counter stood in.
+    pub posts: &'static workriver::work::ChatPosts<'static, Sqlite>,
+    pub merge_posts: &'static workriver::merges::ChatPosts<'static, Sqlite>,
 }
 
 impl Node {
@@ -120,7 +129,10 @@ impl Node {
         let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i))));
-        Node { dir, b, me, facts: Box::leak(Box::default()), stand: Box::leak(Box::new(Stand { b })), remembered: Arc::default(), chat }
+        let stand: &'static Stand = Box::leak(Box::new(Stand { b, chat }));
+        let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
+        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, counter: stand }));
+        Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered: Arc::default(), chat, posts, merge_posts }
     }
 
     fn here(&self, service_runs: bool) -> Here<Sqlite> {

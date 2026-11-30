@@ -224,7 +224,8 @@ binary depends on all five.
   the test targets turn on.
 - Each module that owns tables has the shape `mod.rs` (the outward functions and rules,
   generic over the backend), `store.rs` (its port and its change notice) and `sqlite.rs`
-  (the port implemented for the SQLite backend); section 4.5. `sync` has no port: it is the
+  (the port implemented for the SQLite backend); section 4.5. `work` and `merges` add
+  `posts.rs`: their `Posts` written through the chat crate. `sync` has no port: it is the
   SQLite backend's own. `link` has no port either, and is no backend's: it is the transport
   between machines, which the entry's fetches use whatever the database is. `node` is the
   one place that names a backend, and hands it to the modules.
