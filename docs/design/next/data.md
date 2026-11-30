@@ -101,7 +101,9 @@ is responsible for a record as a side, and the adapter stores that as the stream
 2. **One session per transaction.** Each local write transaction creates a session object
    on the write connection, attaches the registered synced tables one by one, and destroys it
    at the end. A session is never shared by two transactions. **[one-way]**
-3. **One transaction, one stream, one packet.** The caller names the stream. Before commit
+3. **One transaction, one stream, one packet.** The SQLite backend names the stream, from
+   the side the unit of work was opened for ([code.md](code.md) section 4.5 item 5); an
+   owner's logic names a side, never a stream. Before commit
    the store takes the changeset, checks every change against section 5.2, and inserts one
    row into `packet`. A transaction whose net change to synced tables is nothing makes no
    packet. **[one-way]** While the caller's code runs, the store guards against accidental
@@ -126,7 +128,10 @@ is responsible for a record as a side, and the adapter stores that as the stream
 A write returns the caller's result and, if it made a packet, a `Commit`. Applying an
 increment or replacing a whole content also reports its commit. The report names the stream,
 its resulting watermark (if any), and the synced tables whose rows changed, including those
-emptied by replacement. The holder of the store uses the table names to send change notices.
+emptied by replacement. The SQLite backend, which the store crate exports, receives every
+such commit and hands it to each owner's adapter, which turns the table names into that
+owner's change notice ([code.md](code.md) section 4.5 item 3). Nothing above the adapters
+sees a `Commit`.
 
 ## 5. Packets
 

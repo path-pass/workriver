@@ -1,8 +1,8 @@
 # next: the design of the new model, revision 3.4
 
 Status: a design for confirmation. No implementation. **Revision 3.4 changes one thing: a
-project may have several repositories** (the user's decision 57). Added after: decision 67,
-storage behind ports with SQLite as one adapter ([code.md](code.md) section 4.5). Revision 3.3 changed who
+project may have several repositories** (the user's decision 57). Added after: decisions 67 and 70,
+storage behind ports with SQLite as one backend and room for a second beside it ([code.md](code.md) section 4.5). Revision 3.3 changed who
 merges (decision 56: the manager only coordinates; the team merges). Revision
 3.2 was a small correction of revision 3.1: the eleven smallest fixes of its verification,
 and the user's decision 54 (there are no sites). Revision 3.1 was itself a narrow correction of revision 3: it closed
@@ -174,7 +174,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 34 | **`owner` is compared as exact text in every key; a divergence is never overwritten by an ordinary whole content** | [data.md](data.md) §1, §5.4 | 3.2 |
 | 35 | **Who writes what of a merge: the request and the result are the team's machine's rows (the team merges); the order and the turn are the page machine's (the manager coordinates). The request names an exact candidate commit; the result records the resulting one. The page machine needs no checkout** | [data.md](data.md) §2, §6; this file §5.6 | 3.3 |
 | 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case); the rows are the project stream's. A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine. The merge queue is the project's, across repositories** | [data.md](data.md) §2, §6.1, §6.2; this file §5.6 | 3.4 |
-| 37 | **Storage is behind ports (decision 67): each owner defines its own port in its own terms and its logic depends on that alone; SQLite is one adapter, in a submodule that alone sees `rusqlite`, SQL and the store; a unit of work crosses owners as an opaque handle; no generic database layer. Streams, packets and watermarks, the one-writing-machine rule (`owner`) and the exchange between machines (`sync`, `link`) belong to the SQLite backend and are in no port; a port says who is responsible for a record, as a side or a named field** | [code.md](code.md) §4.1, §4.5 | 3.4 |
+| 37 | **Storage is behind ports (decisions 67, 70). An owner's logic depends on its own port, in its own terms, and may not see: `rusqlite`, SQL, a table, the store; a stream, a packet, a watermark, `owner`; the exchange between machines (`sync`); the name of a backend. Two backends can stand in one codebase: a second is added without editing an owner's rules or a port's signature. A port says who is responsible for a record, as a side or a named field; no generic database layer. Inside it, costly to change once built on: a unit's closure may be run again and has no effect outside the unit; ports are synchronous; the SQLite backend's types live in the store crate** | [code.md](code.md) §4.1, §4.5 | 3.4 |
 
 **Gone with decision 53** (they were asked for by round 3 and the prototype's review, and
 are not needed under the new way to change the page machine): a chain of handover records
@@ -589,6 +589,12 @@ Each item says how it is entered: **[store]** the store's own functions; **[api]
 binary through the command line or the local API; **[helper]** the two-directory helper.
 Each asserts rows **and effects counted on the stand-in**, and, where the page is concerned,
 what the page's read call returns.
+
+**The storage boundary** ([code.md](code.md) section 4.5) is N1's from the first module and
+is checked by the build and the review (checklist rows 9 and 16), not by a numbered case:
+every owner's logic compiles against its port alone with one backend parameter; the store
+crate exports the SQLite backend; each port method that leans on the backend has its
+`Needs:` line; the store's own crate doc no longer says the layers above use `rusqlite`.
 
 **Store** [store]
 

@@ -9,6 +9,13 @@ shape of section 1 and nothing else.
 
 ## 1. The shared shape
 
+This file says where a row is stored as the SQLite backend stores it: "the project stream",
+"a machine stream", `owner`, "packet". In the terms of the storage ports
+([code.md](code.md) section 4.5) a transaction is a unit of work; "in the project stream"
+is a unit opened for the page machine's side, "in a machine stream" one opened for that
+machine; and a receipt is read by `receipt_of(input)`, which returns the responsible side's
+row only. `inputs`' logic uses those terms and names no stream.
+
 ### 1.1 One row for the input, one row for its receipt **[one-way]**
 
 1. The page machine writes the input as one row in the project stream, in a transaction of
@@ -22,7 +29,7 @@ Every input carries: **[one-way]**
 
 | Column | |
 |---|---|
-| `ord` INTEGER | The order the user wrote inputs in. Taken from the `counter` row of P in the input's own transaction; one counter for the four kinds; it goes with the role. Ids and clocks are not used |
+| `ord` INTEGER | The order the user wrote inputs in. Taken from the `counter` row of P in the input's own transaction (`inputs`' own table and port method, `next_ord`); one counter for the four kinds; it goes with the role. Ids and clocks are not used |
 | The side that must answer | For a gate answer, an approval answer, an operation: `machine_id`, the owner of the target row as the page machine sees it. For a message: `recipient_side`, `hub` when the recipient is the manager, else the team's machine ([chat.md](chat.md) section 2) |
 | `void_at?` | The user's request to void it (1.5) |
 
@@ -166,7 +173,9 @@ new message (`resend_of`), a new possible effect, and says so.
 
 ### 1.6 The gate that releases effects, and the order **[one-way]**
 
-One predicate, **project state is current**, on every machine:
+One predicate, **project state is current**, on every machine. `sync` answers it and
+`node` hands it to `inputs` and `work` as a yes or no; the conditions below are the SQLite
+backend's and none of them is in a port:
 
 - On a machine that is not the page machine: the present session with the page machine is
   authenticated as the machine that holds the highest page machine number this machine

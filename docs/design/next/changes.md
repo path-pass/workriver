@@ -68,6 +68,35 @@ what would be thrown away: «页面机器拉取并同步各个机器的sqllite-�
 | The review checklist | Rows 1, 6, 9 | Reworded; row 16 added | code.md §5 |
 | The one-way doors | — | Door 37; door 9 reworded | R §3.3 |
 
+**Added after, the two reviews of "storage behind ports" and the user's decision 70.** The
+architecture review found the direction right, with two blocking points; the over-design
+check proposed concrete types in place of traits. The user's words: «按照fable的吧。
+我考虑的是sqlite和云原生两种模式同时存在，agy的方案就难以应对» (Follow the architecture review. I have in
+mind SQLite and a cloud-native mode existing at the same time; the other proposal can hardly
+serve that.) So the traits stay and two backends must be able to stand in one codebase.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| The shape of a port | `trait InputsStore<B: Backend>`, a port object per owner; how `Chat<B>` got its port was unsaid | A trait on the backend, `trait InputsStore: Backend`, implemented for `Sqlite` in the owner's `sqlite.rs`. Logic has one parameter and holds no port object | code.md §4.5 item 2; chat.md §4 |
+| Where the SQLite backend's types live | Nowhere: "`Unit` is the store's `WriteTx`", the store unchanged and depending on none of ours | In `workriver-store`, which depends on `workriver-unit` and exports `Sqlite`, its unit and its view. Not a sixth crate: the backend needs the `Commit` and an apply's connection, both inside the store; a second backend depends on `workriver-unit` alone either way. The backend, not `node`, receives the `Commit` | code.md §4.2, §4.5 item 3 |
+| The closure of a unit | `FnOnce` | `Fn`: a backend may run it again after a rolled-back run; it has no effect outside its unit; an error it returns is not run again | code.md §4.5 item 3 |
+| `Fault` | No kind | `Unavailable` (nothing written, may succeed later), `Broken` (the storage is wrong); no backend's type | code.md §4.5 item 3 |
+| Sync or async | Unsaid | Ports and closures are synchronous; units run on blocking threads; an asynchronous database client waits behind the same ports | code.md §4.5 item 3 |
+| Change notices | "The adapter maps its tables when it registers them; `node` turns the `Commit` into notices" | The backend's obligation: every committed change, by this process or not, yields the owner's notice, after commit, never less than changed. The type is the owner's, beside its port; delivered through the port's `watch`, which `node` connects. Under SQLite one function per adapter from a `Commit`'s table names; no registration, nothing in `node` | code.md §4.5 item 3; data.md §4 |
+| `Side` | "Not a stream"; `Backend::side(unit)` | Said plainly: under SQLite it is the stream in the model's words. No accessor on the trait | code.md §4.5 item 3 |
+| `link` | "Removed whole" with the SQLite backend | Stays: only `sync`'s use of it goes. Fetches of diffs, attachments and output use it whatever the database is | code.md §4.3, §4.5 item 4 |
+| `counter` | `projects`' table, moved by `inputs`' port | `inputs`' table | code.md §4.3, §4.5 item 1 |
+| What a method needs of the backend | Unsaid | A `Needs:` doc line on such a method | code.md §4.5 item 3, checklist row 16 |
+| The SQLite rule | Forbade the sidecar's output file as worded | About the main database; the output file is the sidecar crate's own | code.md §4.1 rule 6, checklist row 9 |
+| Door 37, checklist row 16 | Named the mechanism (generic over the backend, the opaque handle) | Name the boundary: what an owner's logic may not see, and that two backends can stand in one codebase | R §3.3; code.md §5 |
+| Wording | The old terms in places | `Routing.side` is `workriver-unit`'s `Side`; the backend names the stream; inputs.md 1, 1.1, 1.6; N1's acceptance | chat.md §4; data.md §4; inputs.md §1; R §9.1 |
+
+Rejected by the user's decision above, and not applied: the over-design check's first three
+points (no `Backend` trait and no type parameter; no `workriver-unit` crate; concrete
+per-owner store types in place of port traits). Taken from it: the door and the checklist
+name the boundary and not the mechanism; the notice mapping and the framing of `Side` are
+made smaller. Nothing of a cloud backend is designed beyond what the table says.
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The

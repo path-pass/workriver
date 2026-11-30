@@ -210,10 +210,10 @@ Written as Rust to fix the boundary; it is not the implementation.
 pub struct Scope { who: Author, read: Places, post: Places }
 
 /// Facts the caller has authorized and resolved; chat does not look them up.
-pub struct Routing { recipient: Option<Recipient>, side: Option<Side> }
+pub struct Routing { recipient: Option<Recipient>, side: Option<Side> }   // workriver-unit's Side
 pub struct AuthorTurn(pub Option<Turn>);     // None when it is not certain
 
-impl<B: Backend> Chat<B> {
+impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     // Writes take the caller's open unit of work.
     pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
                 routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId>;
@@ -245,10 +245,17 @@ impl<B: Backend> Chat<B> {
 - `Hub` is the page machine: its number and its machine.
 - `B::Unit` is the caller's unit of work and `B::View` a consistent read: opaque handles of
   the backend ([code.md](code.md) section 4.5). Chat passes them to its own storage port and
-  can do nothing else with them. A unit carries the side it was opened for, not the
-  principal: who acts is in `Scope`. A delivery's functions are called in a unit of the side
-  the delivery belongs to (the page machine's side for a manager's); the adapter maps the
-  side to the stream.
+  can do nothing else with them. The port, `ChatStore`, is a trait on the backend, so
+  `Chat<B>` holds the backend and no port object, and a caller that writes an input and
+  posts in one unit is generic over `B: InputsStore + ChatStore`. A unit is opened for a
+  side and carries no principal: who acts is in `Scope`. A delivery's functions are called
+  in a unit of the side the delivery belongs to (the page machine's side for a manager's);
+  the SQLite backend maps the side to the stream.
+- `Side` in `Routing` is `workriver-unit`'s `Side`, the same type a unit is opened for:
+  `Project` is what section 2 writes as `hub`.
+- A caller's closure may be run again by the backend ([code.md](code.md) section 4.5 item
+  3), so nothing here has an effect outside the unit: subscribers hear of a post from the
+  backend's change notice after the commit, not from `post`.
 - **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
   returned.
 - `post` does not look anything up: the caller passes the one recipient, its side, and the
@@ -259,8 +266,9 @@ impl<B: Backend> Chat<B> {
 
 **State the module owns**: `message`, `chat_order`, `chat_delivery`, `chat_read`. Nothing in
 memory but subscribers. The crate exports no table name and no SQL. Inside it, the rules call
-chat's storage port; the module `sqlite` is the port's adapter and the only one that names
-`workriver-store` ([code.md](code.md) section 4.5).
+chat's storage port; the module `sqlite` implements the port for the SQLite backend
+(`impl ChatStore for Sqlite`) and is the only one that names `workriver-store`
+([code.md](code.md) section 4.5).
 
 | Caller | Uses | For |
 |---|---|---|
