@@ -599,10 +599,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// No team yet, or `start_try` above `team.tried`, never for a `finished` or `stopped`
     /// team; when the user closed the teamlead, only a newer start by the user. Writes the
     /// team and claims its teamlead's launch (the teamlead's row `starting`) in one unit of
-    /// this machine, and spawns nothing: `agents` finds the claim (X25). While the
-    /// teamlead's row is already `starting`, it only takes `tried` up: the launch under way
-    /// answers for both requests. Returns the teamlead newly claimed, a hint only. Safe to
-    /// run again.
+    /// this machine, and spawns nothing: `agents` finds the claim (X25). It decides on the
+    /// teamlead's row as it is in this unit: while it is `starting`, or running because a
+    /// launch claimed for an earlier `start_try` completed since, it only takes `tried` up,
+    /// and the launch under way or done answers for the request. A new claim is made only
+    /// for a team with no teamlead or one whose teamlead is stopped, lost or closed. Returns
+    /// the teamlead newly claimed, a hint only. Safe to run again.
     pub fn start_team(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<Option<AgentId>, Error> {
         let me = &self.here.me;
         self.b.write(&Side::Machine(me.clone()), |unit| {
@@ -624,7 +626,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                         None => None,
                     };
                     match lead.map(|l| l.life) {
-                        Some(Life::Starting) => {
+                        Some(Life::Starting | Life::Running) => {
                             t.tried = intent.start_try;
                             self.b.update_team(O, unit, &t)?;
                             return Ok(None);
@@ -1058,10 +1060,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// T8 `task start`: its agent (a teamlead: also an unassigned task, which becomes its
-    /// own, never a blind review); the team working; the task `todo` and not a gate; the
-    /// blind limit.
+    /// own, with the "assigned to you" reply T6 posts, never a blind review); the team
+    /// working; the task `todo` and not a gate; the blind limit.
     pub fn start_task(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<(), Error> {
-        self.task_unit(c, id, Action::TaskStart, Self::plain, |unit, by, row, _, mut task| {
+        self.task_unit(c, id, Action::TaskStart, Self::plain, |unit, by, row, intent, mut task| {
             let view = B::view(unit);
             self.working(view, row, &task.intent)?;
             if task.kind == Kind::Gate || task.state != TaskState::Todo {
@@ -1070,11 +1072,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if task.blind && by.who == Who::Teamlead {
                 return Err(Error::Invalid(format!("{row}: a teamlead never takes a blind review")));
             }
+            let taken = task.agent.is_none();
             let agent = task.agent.clone().or(by.agent).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent")))?;
             self.blind_limit(view, row, &task, &agent)?;
-            task.agent = Some(agent);
+            task.agent = Some(agent.clone());
             task.state = TaskState::Doing;
             self.b.update_task(O, unit, &task)?;
+            if taken {
+                // The task got its agent here: the reply T6 makes (chat.md 6).
+                self.posts.assigned(unit, &by.scope, &thread(&intent, &task), &task.id, &agent)?;
+            }
             Ok(())
         })
     }
@@ -1208,10 +1215,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if !here || self.b.team(O, view, &intent.id, me)?.is_none_or(|t| t.state != TeamState::Working) {
                 return Ok(false);
             }
-            for (_, a) in self.b.deps_of(O, view, std::slice::from_ref(id))? {
-                if self.b.task(O, view, &a)?.is_none_or(|t| t.state != TaskState::Delivered) {
-                    return Ok(false);
-                }
+            if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| *state != Some(TaskState::Delivered)) {
+                return Ok(false);
             }
             self.posts.gate_waits(unit, &system()?, &thread(&intent, &task), id)?;
             task.state = TaskState::Waiting;
@@ -1302,11 +1307,12 @@ pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
     Ok(intent)
 }
 
-/// R4, a project's intents, by rank: the user; its manager.
-pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<Intent>, Error> {
+/// R4, a page of a project's intents by rank (then number, then id), those after the intent
+/// `after`: the user; its manager.
+pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, after: Option<&IntentId>, limit: u32) -> Result<Vec<Intent>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadIntent, &Target::project(project))?;
-    Ok(b.intents_of(O, view, project)?)
+    Ok(b.intents_page(O, view, project, after, clamp(limit))?)
 }
 
 /// R5 an intent's team: the one written by the machine it is delegated to; none before.
@@ -1328,14 +1334,19 @@ pub struct LineView {
     pub review_rounds: i64,
 }
 
-/// R6 an intent's lines, by number.
-pub fn lines<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Vec<LineView>, Error> {
+/// The review rounds of a page of lines, read once for the page.
+fn with_rounds<B: WorkStore>(b: &B, view: &B::View<'_>, lines: Vec<Line>) -> Result<Vec<LineView>, Error> {
+    let ids: Vec<LineId> = lines.iter().map(|l| l.id.clone()).collect();
+    let rounds: std::collections::HashMap<LineId, i64> = b.review_rounds(O, view, &ids)?.into_iter().collect();
+    Ok(lines.into_iter().map(|line| LineView { review_rounds: rounds.get(&line.id).copied().unwrap_or(0), line }).collect())
+}
+
+/// R6 a page of an intent's lines by number, those after the line `after`.
+pub fn lines<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId, after: Option<&LineId>, limit: u32) -> Result<Vec<LineView>, Error> {
     let p = c.principal(view)?;
     let i = found("intent", intent, b.intent(O, view, intent)?)?;
     authorize(&p, Action::ReadLines, &Target::intent(&i.project, intent))?;
-    let rounds = b.review_rounds(O, view, intent)?;
-    let of = |l: &LineId| rounds.iter().find(|(id, _)| id == l).map_or(0, |(_, n)| *n);
-    Ok(b.lines_of(O, view, intent)?.into_iter().map(|line| LineView { review_rounds: of(&line.id), line }).collect())
+    with_rounds(b, view, b.lines_page(O, view, intent, after, clamp(limit))?)
 }
 
 /// R6 one line.
@@ -1344,8 +1355,7 @@ pub fn show_line<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id:
     let line = found("line", id, b.line(O, view, id)?)?;
     let i = found("intent", &line.intent, b.intent(O, view, &line.intent)?)?;
     authorize(&p, Action::ReadLines, &Target::intent(&i.project, &i.id))?;
-    let review_rounds = b.review_rounds(O, view, &i.id)?.into_iter().find(|(l, _)| l == id).map_or(0, |(_, n)| n);
-    Ok(LineView { line, review_rounds })
+    Ok(with_rounds(b, view, vec![line])?.remove(0))
 }
 
 /// A task as R7 returns it, with what is recorded of it: at most [`EACH_IN_A_LIST`] of its
@@ -1367,10 +1377,12 @@ pub struct TaskDetail {
     pub predecessor_dropped: bool,
 }
 
-/// What a blind worker sees of what it reads (R8): the evidence it wrote itself, its own
-/// task's findings; anything else by id only.
-fn evidence_seen(p: &Principal<'_>, e: &Evidence) -> bool {
-    sight(p, Thing::Written { by: &e.by, task: &e.task }) == Sight::Whole
+/// Paging what the reader may see: the one writer whose evidence a reader is limited to,
+/// if any (R8: a blind worker reads only what it wrote itself). Reads apply it before their
+/// limit, so a page holds only rows the reader sees and its last row is the next page's
+/// cursor.
+fn only_by(p: &Principal<'_>) -> Option<AgentId> {
+    p.blind().and(p.agent_id().cloned())
 }
 
 fn findings_seen(p: &Principal<'_>, task: &Task) -> bool {
@@ -1382,15 +1394,9 @@ fn findings_seen(p: &Principal<'_>, task: &Task) -> bool {
 fn details<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &Principal<'_>, tasks: Vec<Task>) -> Result<Vec<TaskDetail>, Error> {
     let ids: Vec<TaskId> = tasks.iter().map(|t| t.id.clone()).collect();
     let deps = b.deps_of(O, view, &ids)?;
-    let mut dropped = Vec::new();
-    for (t, a) in &deps {
-        if tasks.iter().any(|x| &x.id == t && x.kind == Kind::Gate) && b.task(O, view, a)?.is_some_and(|t| t.state == TaskState::Dropped) {
-            dropped.push(a.clone());
-        }
-    }
     let fetch = EACH_IN_A_LIST + 1;
     let findings = b.findings_of(O, view, &ids, fetch)?;
-    let evidence = b.evidence_of(O, view, &ids, fetch)?;
+    let evidence = b.evidence_of(O, view, &ids, only_by(p).as_ref(), fetch)?;
     let notes = b.notes_of(O, view, &ids, fetch)?;
     let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
     let texts = if messages.is_empty() { Vec::new() } else { others.texts(view, &messages)? };
@@ -1402,13 +1408,14 @@ fn details<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &
     }
     let mut out = Vec::new();
     for mut task in tasks {
-        let after: Vec<TaskId> = deps.iter().filter(|(t, _)| t == &task.id).map(|(_, a)| a.clone()).collect();
-        let (mut evidence, more_evidence) = take(evidence.iter().filter(|e| e.task == task.id).cloned().collect());
+        let mine: Vec<&(TaskId, TaskId, Option<TaskState>)> = deps.iter().filter(|(t, _, _)| t == &task.id).collect();
+        let after: Vec<TaskId> = mine.iter().map(|(_, a, _)| a.clone()).collect();
+        let predecessor_dropped = task.kind == Kind::Gate && mine.iter().any(|(_, _, s)| *s == Some(TaskState::Dropped));
+        let (evidence, more_evidence) = take(evidence.iter().filter(|e| e.task == task.id).cloned().collect());
         let (mut findings, more_findings) = take(findings.iter().filter(|f| f.task == task.id).cloned().collect());
         let (mut notes, more_notes) = take(notes.iter().filter(|n| n.task.as_ref() == Some(&task.id)).cloned().collect());
         let mut delivery_note = task.delivery.as_ref().and_then(|m| texts.iter().find(|(id, _)| id == m).map(|(_, t)| t.clone()));
         if blind {
-            evidence.retain(|e| evidence_seen(p, e));
             if !findings_seen(p, &task) {
                 findings.clear();
             }
@@ -1418,7 +1425,6 @@ fn details<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &
             task.delivery = None;
             delivery_note = None;
         }
-        let predecessor_dropped = task.kind == Kind::Gate && after.iter().any(|a| dropped.contains(a));
         out.push(TaskDetail { task, after, delivery_note, evidence, more_evidence, findings, more_findings, notes, more_notes, predecessor_dropped });
     }
     Ok(out)
@@ -1470,9 +1476,7 @@ pub fn findings<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task
 pub fn evidence<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId, after: Option<&EvidenceId>, limit: u32) -> Result<Vec<Evidence>, Error> {
     let p = c.principal(view)?;
     readable(b, view, &p, task)?;
-    let mut page = b.evidence_page(O, view, task, after, clamp(limit))?;
-    page.retain(|e| evidence_seen(&p, e));
-    Ok(page)
+    Ok(b.evidence_page(O, view, task, only_by(&p).as_ref(), after, clamp(limit))?)
 }
 
 /// R7 a page of one task's notes in the order added, after `after`. A blind worker reads
@@ -1524,9 +1528,10 @@ pub fn intent<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<
     b.intent(O, view, id)
 }
 
-/// A project's intents, by rank, for a module that authorizes its own row.
-pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault> {
-    b.intents_of(O, view, project)
+/// A page of a project's intents by rank, after the intent `after`, for a module that
+/// authorizes its own row.
+pub fn intents_after<B: WorkStore>(b: &B, view: &B::View<'_>, project: &ProjectId, after: Option<&IntentId>, limit: u32) -> Result<Vec<Intent>, Fault> {
+    b.intents_page(O, view, project, after, limit)
 }
 
 /// A line, for a module that authorizes its own row.
@@ -1534,14 +1539,25 @@ pub fn line<B: WorkStore>(b: &B, view: &B::View<'_>, id: &LineId) -> Result<Opti
     b.line(O, view, id)
 }
 
-/// The tasks of a line, by number, for a merge request's showing.
-pub fn tasks_of_line<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
-    b.tasks_of_line(O, view, line)
+/// Which of `lines` are here, for a merge request's showing.
+pub fn lines_here<B: WorkStore>(b: &B, view: &B::View<'_>, lines: &[LineId]) -> Result<Vec<LineId>, Fault> {
+    b.lines_here(O, view, lines)
 }
 
-/// The findings of a line's reviews: each one's state, and whether a delivered task has it
-/// as its cause (README 5.6: an accepted finding is handled when any of its fixes is
-/// delivered).
-pub fn line_findings<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId) -> Result<Vec<(FindingState, bool)>, Fault> {
-    b.line_findings(O, view, line)
+/// The delivered reviews of each (line, commit) pair: what a merge request of that commit
+/// shows of its reviews, read for those commits alone.
+pub fn reviews_of<B: WorkStore>(b: &B, view: &B::View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault> {
+    b.reviews_of(O, view, commits)
+}
+
+/// The findings of `lines`' reviews counted by state and by whether a delivered task has
+/// the finding as its cause (README 5.6: an accepted finding is handled when any of its
+/// fixes is delivered): (line, state, handled, how many).
+pub fn finding_counts<B: WorkStore>(b: &B, view: &B::View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, FindingState, bool, i64)>, Fault> {
+    b.finding_counts(O, view, lines)
+}
+
+/// A page of a line's implementation tasks by number, above `after`.
+pub fn implementations<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId, after: Option<i64>, limit: u32) -> Result<Vec<Task>, Fault> {
+    b.implementations_page(O, view, line, after, clamp(limit))
 }

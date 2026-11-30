@@ -230,8 +230,9 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     let id = w.merges().request(&t.tl, &line, "feat/x", "c1").unwrap();
     let v = shows(shown(&w, &w.mc, &id));
     assert!(v.reviews.is_empty());
-    assert_eq!(v.implementations.len(), 1);
-    assert_eq!((v.implementations[0].asked.clone(), v.implementations[0].ran_model.clone()), (Some(model("codex", Some("gpt-5"))), None));
+    let ran = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, &id, None, 200)).unwrap();
+    assert_eq!(ran.len(), 1);
+    assert_eq!((ran[0].asked.clone(), ran[0].ran_model.clone()), (Some(model("codex", Some("gpt-5"))), None));
     // A review on the implementer's model, of this commit, with a finding; a review of
     // another line with the same commit is not counted.
     w.n.set_runs_model(&reviewer.id, Some("gpt-5-real"));
@@ -352,4 +353,82 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
     w.work().close_line(&t.tl, &line, "h").unwrap();
     let r = w.merges().request(&t.tl, &line, "b", "c1").unwrap();
     assert_eq!(shows(shown(&w, &w.mc, &r)).findings, FindingCounts { accepted: 1, ..FindingCounts::default() });
+}
+
+// --- fix round 2 ---
+
+/// Requests made straight into the store: `n` of them on one line, for successive commits,
+/// none queued. The commands would make the same rows one unit each.
+fn bulk_requests(w: &World, t: &Team, line: &LineId, n: usize) {
+    let conn = w.n.raw();
+    conn.execute_batch("BEGIN").unwrap();
+    for k in 0..n {
+        conn.execute(
+            "INSERT INTO merge_request(id, owner, created_at, updated_at, line_id, intent_id, repository_id, branch, head_sha, state)
+             VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3, ?4, ?5, 'b', ?6, 'requested')",
+            workriver_store::rusqlite::params![MergeRequestId::new().as_str(), w.n.me.as_str(), line.as_str(), t.intent.as_str(), w.remote.as_str(), format!("c{k}")],
+        )
+        .unwrap();
+    }
+    conn.execute_batch("COMMIT").unwrap();
+}
+
+#[test]
+fn the_queues_tail_is_paged_and_its_continuation_reads_no_earlier_intent_again() {
+    // Review 2, P2-3.
+    let w = World::new();
+    let one = w.team("one");
+    let two = w.team("two");
+    let a = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "a", "a1").unwrap();
+    let b = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "b", "b1").unwrap();
+    let c = w.merges().request(&two.tl, &closed_line(&w, &two, &w.remote), "c", "c1").unwrap();
+    let q = w.merges().request(&two.tl, &closed_line(&w, &two, &w.remote), "q", "q1").unwrap();
+    w.merges().queue(&w.mc, &q).unwrap();
+    // The queue, then the tail by intent rank and as made, a page of one at a time.
+    let mut seen = Vec::new();
+    let mut after: Option<MergeRequestId> = None;
+    loop {
+        let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, after.as_ref(), 1)).unwrap();
+        let Some(last) = page.last() else { break };
+        after = Some(last.request.id.clone());
+        seen.push(last.request.id.clone());
+    }
+    assert_eq!(seen, vec![q, a, b, c.clone()]);
+    // A tail of 2,000 in one intent: a page of one holds one, and the next page goes on.
+    let line = closed_line(&w, &two, &w.remote);
+    bulk_requests(&w, &two, &line, 2000);
+    let first = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 1)).unwrap();
+    assert_eq!(first.len(), 1);
+    let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, Some(&c), 3)).unwrap();
+    assert_eq!(page.len(), 3);
+    assert!(page.iter().all(|v| v.request.intent == two.intent && v.request.id != c));
+}
+
+#[test]
+fn a_requests_summary_is_read_for_its_commit_alone() {
+    // Review 2, P2-4: a long line, twenty requests for successive commits.
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, Some(&w.remote));
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    for _ in 0..3 {
+        w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
+    }
+    w.delivered(&t, Kind::Review, Some(&line), &worker.id, &wc, Some("c7"));
+    w.delivered(&t, Kind::Review, Some(&line), &worker.id, &wc, Some("c3"));
+    w.work().close_line(&t.tl, &line, "h").unwrap();
+    bulk_requests(&w, &t, &line, 20);
+    let queue = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 200)).unwrap();
+    assert_eq!(queue.len(), 20);
+    for v in &queue {
+        let s = shows(v.clone());
+        let want = usize::from(v.request.head_sha == "c7" || v.request.head_sha == "c3");
+        assert_eq!(s.reviews.len(), want, "{}", v.request.head_sha);
+    }
+    // What the line's implementations ran is read a page at a time.
+    let id = &queue[0].request.id;
+    let first = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id, None, 2)).unwrap();
+    assert_eq!(first.len(), 2);
+    let rest = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id, Some(2), 2)).unwrap();
+    assert_eq!(rest.len(), 1);
 }
