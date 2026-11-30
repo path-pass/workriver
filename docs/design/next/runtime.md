@@ -223,15 +223,19 @@ no automatic new worker, no "wake at reset".
   is recovered as before. While a teamlead is closed its intent shows it, and its workers
   may finish and deliver what they hold. A finished or stopped team's agents are not
   started again.
-- Where an agent works: each repository of a project with a remote URL has the fixed place
-  `<data>/repos/<project id>/<repository name>/` on every machine; the teamlead clones,
-  fetches and makes worktrees there, and merges its line into that repository's trunk there
-  when it has the turn. A repository with a local path is worked on in that repository, on
-  that machine only.
+- Where an agent works ([data.md](data.md) section 6.1 has the layout): each repository of
+  a project with a remote URL has its base clone at the fixed place
+  `<data>/repos/<project id>/<repository name>/` on every machine, used only to fetch and
+  never worked in; the teamlead makes its worktrees in
+  `<data>/repos/<project id>/<repository name>.worktrees/`, works in them, and merges its
+  line into that repository's trunk there when it has the turn. For a repository with a
+  local path the base is that path itself, on that machine only, and the worktrees go in the
+  same `<repository name>.worktrees/` place.
   **A manager has no code**: it works in `<data>/projects/<project id>/`, an empty
   directory, on whichever machine is the page machine.
-  workriver runs no git; the brief says each repository's place and mentions `.local/` at
-  the project's level (`<data>/repos/<project id>/.local/`), the convention for
+  workriver runs no git; the brief says each repository's base and its worktrees place, and
+  mentions `.local/` at the project's level (`<data>/repos/<project id>/.local/`, with
+  `.local/<repository name>/` for one repository's own files), the convention for
   machine-local files that are not in git.
 - At its start the daemon compares the records with the processes: a `starting` team without
   a live teamlead is started; an abandoned intent's live agents are closed; `accepted` and
@@ -242,7 +246,7 @@ no automatic new worker, no "wake at reset".
 
   | Role | Holds |
   |---|---|
-  | Teamlead | **The project's repositories: each one's name and its place on this machine, and which ones cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests: which are queued, which has the turn (then it merges: fetch the trunk, merge the candidate commit, push, record the result), which were sent back and why**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
+  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests: which are queued, which has the turn (then it merges: fetch the trunk, merge the candidate commit, push, record the result), which were sent back and why**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
   | Manager | Each intent's state, its machine and whether that is online; **the project's merge queue across its repositories: every request, its repository, its candidate commit, which has the turn, each result** (it coordinates the order and never merges); each repository's source and machine; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
   | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after |

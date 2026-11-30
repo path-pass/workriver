@@ -28,6 +28,14 @@ Also confirmed in the text, as the manager's reading the user did not object to:
 `merge done` without a turn is recorded and shown as such, not refused (R §5.6, §11 item 1b;
 permissions.md T13a).
 
+**Added after, the user's decision 58: the layout of the fixed place.** One `.local/` at the
+project's level (by convention `.local/<repository>/` for one repository's own files, and
+what several share directly in it; nothing reads it); `<repository>/` is the base clone,
+used only to fetch and never worked in; `<repository>.worktrees/` holds the worktrees the
+teamlead makes. For a local path the base is that path and the worktrees go in the same
+place. Written in data.md §6.1 and in runtime.md §7 (where an agent works; the teamlead's
+brief). Nothing else changed.
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The

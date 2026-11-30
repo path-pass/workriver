@@ -278,8 +278,21 @@ project with one repository is a list of one, with no special case. **[one-way]*
 
 | A repository's source | Which machine can work in it | Its place on a machine |
 |---|---|---|
-| A remote URL | Any registered machine | `<data>/repos/<project id>/<repository name>/`, fixed. The teamlead itself clones and fetches there, makes worktrees, works, **merges its line into the trunk when it has the turn, pushes**, and removes the worktrees |
-| A local path | That machine only | That repository. The teamlead makes worktrees on it directly and merges there. Which machine is the page machine does not matter |
+| A remote URL | Any registered machine | `<data>/repos/<project id>/<repository name>/`, fixed: **the base clone, used only to fetch, never worked in**. The teamlead itself clones and fetches there, makes worktrees beside it (below), works in them, **merges its line into the trunk when it has the turn, pushes**, and removes the worktrees |
+| A local path | That machine only | **The base is that path itself.** The teamlead makes worktrees of it, in the same worktrees place as for a remote (below), and merges there. Which machine is the page machine does not matter |
+
+**The layout of the fixed place on a machine**, for one project:
+
+```text
+<data>/repos/<project id>/
+  .local/                          one, at the project's level: machine-local files not in git
+    <repository name>/             by convention, one repository's own files
+    …                              by convention, what several repositories share, directly in .local/
+  <repository name>/               that repository's base clone: fetched into, never worked in
+                                   (absent for a local path: the base is that path)
+  <repository name>.worktrees/     the worktrees the teamlead makes for that repository,
+                                   for a remote and for a local path alike
+```
 
 - **A line says which repository it is in.** An intent may have lines in several
   repositories. A merge request and its result follow their line and carry the repository.
@@ -296,8 +309,9 @@ project with one repository is a list of one, with no special case. **[one-way]*
 - **Files that are not in git** (installed dependencies, local configuration, secrets,
   caches) are not solved in this version. One convention only: `<data>/repos/<project
   id>/.local/`, at the project's level beside its repositories, is where such machine-local
-  files of a project live, kept across worktrees.
-  The brief mentions it. There is no mechanism behind it.
+  files of a project live, kept across worktrees: a repository's own in a subdirectory named
+  after it (`.local/<repository name>/`), what several repositories share directly in it.
+  The brief mentions it. There is no mechanism behind it, and nothing reads it.
 
 **`intent`** `+u` — the project's half of an intent.
 
