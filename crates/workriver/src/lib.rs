@@ -13,4 +13,6 @@
 
 pub mod access;
 pub mod ids;
+pub mod merges;
 pub mod projects;
+pub mod work;
