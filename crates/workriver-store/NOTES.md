@@ -1,0 +1,96 @@
+# Readings of the design
+
+The store follows `docs/design/next/` (revision 3.2; nothing of the store's rules changed up
+to 3.4). Where the text could be read more than one way, this is how the code reads it.
+
+1. **The project stream's two names.** `Stream::PROJECT` is stored as `P` in `packet` and
+   `stream_progress` (data.md 5.1); its rows carry `owner = 'hub'` (5.2 item 3).
+
+2. **Key places are compared exactly.** A changeset's header holds each key column's place
+   in the key. Comparing only "non-zero" would take a key `(owner, name)` for a registered
+   `(name, owner)`.
+
+3. **Who re-bases the page machine's own P.** A migration keeps only this machine's own
+   stream based; the store cannot know who the page machine is. `sync` calls
+   `Store::rebase_own_project` at every start of the page service, when the newest `hub`
+   row names this machine and it remembers no higher one, before the first write of P or
+   any forwarding. Until then a write of P is refused as not based.
+
+4. **Peers and the retention limit.** The store knows no peers. `Store::trim` takes the seq
+   each registered peer has applied (offline ones included) and a limit counted in packets.
+
+5. **The verification inside an apply.** `apply_verified` and `apply_whole_verified` run the
+   caller's check after the change and before the commit, reading only; plain `apply` and
+   `apply_whole` have none. The check sync.md 5.2 rule 1 needs over a whole push (the
+   announced `hub` row is the push's last packet) belongs to the exchange: it can be built
+   on top, with one transaction per packet and a comparison at the push's end, without a
+   change to this crate or its tables.
+
+6. **"No foreign key" in both directions.** A synced table declares none, and no other
+   table declares one into a synced table: it would make an apply or a whole content's
+   delete fail on another stream's row.
+
+7. **The guard on the caller's SQL** (`guard.rs`) is not in the design. It turns a mistake
+   in trusted code that would silently lose sync (a `COMMIT`, a schema change, a write to
+   `packet`) into an error; its comment lists what it does not cover. Savepoints are
+   allowed in a write. A full rollback during the callback invalidates that write, even if
+   the callback continues in a new transaction. After a migration step returns, the store
+   checks that a transaction is still open before recording its version or changing progress.
+   A step that committed its own SQL may already have persisted those changes.
+
+8. **A stream with no packet.** Its whole content has no watermark and no row; applying it
+   removes the receiver's progress row. A copy with no progress counts as based.
+
+9. **The table's kind of stream.** `Table::streams` (project, machine, either) is checked
+   with the rest of data.md 5.2: a row in the wrong kind of stream is refused.
+
+10. **What a commit reports.** `write`, `apply` and `apply_whole` return a `Commit`: the
+    stream, its new mark, the tables changed (not the keys: a whole content may hold every
+    row of a stream). Sending notices is the business of the one holder of the `Store`.
+
+11. **No principal and no notices inside the store.** No rule of data.md reads a principal;
+    the owning module authorizes with its own argument.
+
+12. **What the session extension would skip is refused before it is asked**: generated and
+    hidden columns, a conflict clause other than ABORT, a patchset, an insert without every
+    value, an update with no new value or without the old value of a column it changes,
+    and an empty increment. For each changeset the store counts the records during validation
+    and compares that count with the change in SQLite's `total_changes` across the apply.
+    The comparison excludes the whole content's initial delete and the store's bookkeeping.
+    A mismatch returns `NotApplied` with the names of the tables in that changeset.
+
+## Two choices kept
+
+- **Building a whole content** copies one owner's rows into an in-memory scratch copy with
+  a session attached: the session has no row filter, so this is the shortest way to a
+  changeset of one owner's rows. It holds the stream in memory while it is built.
+- **The `.writer` lock file** beside the database makes a second write connection an error
+  in any process; SQLite's own locks would only make it wait. It is left on disk, empty.
+
+## For the design text
+
+- data.md 4.3: "While the caller's code runs inside a write, the store refuses transaction
+  control, schema changes, `ATTACH` and pragma setters, and writes to its own tables; it is
+  a guard against mistakes, not a boundary."
+- data.md 4.8: "No foreign key from a synced table, and none from any table into one." Add:
+  "no generated or hidden column; no conflict clause other than ABORT."
+- data.md 5.1: "The retention limit counts packets."
+- data.md 5.2 item 2: drop "the check compares 'non-zero'"; say "the places are compared
+  exactly".
+- data.md 5.2: a new item: "Each synced table is registered as a project table, a machine
+  table, or either; a row in the other kind of stream is refused."
+- data.md 5.2: "Only full changesets are taken: an update carries the old value of each
+  column it changes; an increment holds at least one change."
+- data.md 5.4: "A stream that has never had a packet has no watermark; its whole content is
+  empty. Rows without a watermark are refused; a watermark's seq is at least 1."
+- data.md 5.5: "`sync` re-bases the page machine's own P at every start of the page
+  service when the newest `hub` row names this machine and it remembers no higher one,
+  before any write or forwarding of P."
+- sync.md 5.2 rule 1: per packet, no `hub` row above the announced pair; at the end of the
+  push, the newest equals it, else stop and show (architecture review P2-6).
+- code.md 4.2: the store's outward list gains "a read handle (reads, packets, whole
+  contents beside the writes)", "`apply_verified`", "what each commit changed"; it drops
+  "change notices" (the holder of the `Store` sends them) and the principal of `write`.
+  chat.md 4 drops `ReadTx` and the principal likewise.
+- code.md 4.3: `sync` keeps `seen_hub_n`, `seen_hub_machine` and the dispute mark in a
+  local table of its own, not in the store's `meta`.
