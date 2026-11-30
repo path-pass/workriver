@@ -232,32 +232,20 @@ fn kind(e: &Error) -> FaultKind {
 fn sql_kind(e: &rusqlite::Error) -> FaultKind {
     use FaultKind::*;
     match e {
-        // SQLite uses SQLITE_ERROR for a missing table or column in an adapter's SQL.
-        // rusqlite includes the SQL and offset when SQLite identifies the token.
-        rusqlite::Error::SqliteFailure(code, Some(msg)) | rusqlite::Error::SqlInputError { error: code, msg, .. }
-            if code.code == ErrorCode::Unknown && missing_schema_object(msg) => Broken,
-        rusqlite::Error::SqliteFailure(f, _) => match f.code {
+        rusqlite::Error::SqliteFailure(f, _) | rusqlite::Error::SqlInputError { error: f, .. } => match f.code {
+            ErrorCode::ConstraintViolation | ErrorCode::AuthorizationForStatementDenied => Refused,
             ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Unavailable,
-            // Nothing was written and the same call may succeed later.
             ErrorCode::DiskFull | ErrorCode::SystemIoFailure | ErrorCode::CannotOpen | ErrorCode::OutOfMemory => Unavailable,
             ErrorCode::FileLockingProtocolFailed | ErrorCode::SchemaChanged | ErrorCode::OperationInterrupted => Unavailable,
-            ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => Broken,
-            _ => Refused,
+            ErrorCode::PermissionDenied | ErrorCode::ReadOnly | ErrorCode::OperationAborted => Unavailable,
+            // The adapter owns its SQL. A generic SQL error or an unexpected engine
+            // failure needs investigation even when SQLite supplies no diagnostic.
+            _ => Broken,
         },
-        // A row that is not its record: a value of another type, or none where one must be.
-        rusqlite::Error::FromSqlConversionFailure(..)
-        | rusqlite::Error::IntegralValueOutOfRange(..)
-        | rusqlite::Error::Utf8Error(..)
-        | rusqlite::Error::InvalidColumnType(..)
-        | rusqlite::Error::QueryReturnedNoRows
-        | rusqlite::Error::QueryReturnedMoreThanOneRow => Broken,
-        _ => Refused,
+        rusqlite::Error::InvalidPath(_) | rusqlite::Error::NulError(_) | rusqlite::Error::ToSqlConversionFailure(_) => Refused,
+        // Includes binding a fixed statement incorrectly and failing to decode its rows.
+        _ => Broken,
     }
-}
-
-fn missing_schema_object(message: &str) -> bool {
-    message.starts_with("no such table: ") || message.starts_with("no such column: ")
-        || (message.starts_with("table ") && message.contains(" has no column named "))
 }
 
 /// Text received from elsewhere, as an error may show it: escaped and at most 64 characters.
@@ -298,11 +286,22 @@ mod tests {
             (sqlite(ffi::SQLITE_LOCKED), Unavailable),
             (sqlite(ffi::SQLITE_FULL), Unavailable),
             (sqlite(ffi::SQLITE_IOERR), Unavailable),
+            (sqlite(ffi::SQLITE_PERM), Unavailable),
+            (sqlite(ffi::SQLITE_READONLY), Unavailable),
+            (sqlite(ffi::SQLITE_ABORT_ROLLBACK), Unavailable),
             (Error::Io(std::io::Error::other("x")), Unavailable),
             (Error::WriterHeld, Unavailable),
             (Error::NotBased(Stream::PROJECT), Unavailable),
             (sqlite(ffi::SQLITE_CORRUPT), Broken),
             (sqlite(ffi::SQLITE_NOTADB), Broken),
+            (sqlite(ffi::SQLITE_ERROR), Broken),
+            (sqlite(ffi::SQLITE_INTERNAL), Broken),
+            (sqlite(ffi::SQLITE_NOTFOUND), Broken),
+            (sqlite(ffi::SQLITE_TOOBIG), Broken),
+            (sqlite(ffi::SQLITE_MISMATCH), Broken),
+            (sqlite(ffi::SQLITE_MISUSE), Broken),
+            (sqlite(ffi::SQLITE_NOLFS), Broken),
+            (sqlite(ffi::SQLITE_RANGE), Broken),
             (Error::Sql(rusqlite::Error::InvalidColumnType(0, "text".into(), Type::Blob)), Broken),
             (Error::Sql(rusqlite::Error::QueryReturnedNoRows), Broken),
             (Error::Schema { table: "note".into(), fault: SchemaFault::Missing }, Broken),

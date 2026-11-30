@@ -13,7 +13,7 @@ use common::*;
 use port::notes::{self, NotesStore, note};
 use port::tally::{self, TallyStore};
 use tempfile::TempDir;
-use workriver_store::rusqlite::Connection;
+use workriver_store::rusqlite::{self, Connection, Row};
 use workriver_store::{Error, Replace, Schema, Sqlite, Version, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
@@ -275,6 +275,161 @@ fn an_incompatible_local_table_is_broken() {
             assert!(f.detail.contains(missing), "{f}");
         }
     }
+}
+
+fn check_token_read<T: std::fmt::Debug + PartialEq>(
+    sql: &str,
+    decode: fn(&Row<'_>) -> rusqlite::Result<T>,
+    healthy: T,
+    damage: &str,
+    diagnostic: &str,
+) {
+    let Node { dir, b } = node_with(A, &with_token());
+    b.write(&mine(A), |u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'owner')", []).map_err(fault)).unwrap();
+    let read = |b: &Sqlite| b.read(|v| v.conn().query_row(sql, [], decode).map_err(fault));
+    assert_eq!(read(&b).unwrap(), healthy);
+    drop(b);
+
+    let path = db(dir.path());
+    Connection::open(&path).unwrap().execute_batch(damage).unwrap();
+    let b = Sqlite::open(&path, &mid(A), &with_token()).unwrap();
+    let f = read(&b).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+    assert!(f.detail.contains(diagnostic), "{f}");
+}
+
+#[test]
+fn a_missing_named_result_column_is_broken() {
+    check_token_read(
+        "SELECT * FROM token",
+        |r| r.get("holder"),
+        "owner".to_owned(),
+        "ALTER TABLE token RENAME COLUMN holder TO old_holder",
+        "Invalid column name: holder",
+    );
+}
+
+#[test]
+fn a_missing_join_using_column_is_broken() {
+    check_token_read(
+        "SELECT count(*) FROM token JOIN (SELECT 'owner' AS holder) USING(holder)",
+        |r| r.get(0),
+        1_i64,
+        "ALTER TABLE token RENAME COLUMN holder TO old_holder",
+        "cannot join using column holder",
+    );
+}
+
+#[test]
+fn a_missing_indexed_result_column_is_broken() {
+    check_token_read(
+        "SELECT * FROM token",
+        |r| r.get(1),
+        "owner".to_owned(),
+        "ALTER TABLE token DROP COLUMN holder",
+        "Invalid column index: 1",
+    );
+}
+
+#[test]
+fn a_positional_insert_after_a_column_is_lost_is_broken() {
+    let Node { dir, b } = node_with(A, &with_token());
+    let insert = |b: &Sqlite, id: &str| b.write(&mine(A), |u| u.conn().execute("INSERT INTO token VALUES (?1, 'writer')", [id]).map_err(fault));
+    assert_eq!(insert(&b, "a"), Ok(1));
+    drop(b);
+
+    let path = db(dir.path());
+    Connection::open(&path).unwrap().execute_batch("ALTER TABLE token DROP COLUMN holder").unwrap();
+    let b = Sqlite::open(&path, &mid(A), &with_token()).unwrap();
+    let f = insert(&b, "b").unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+}
+
+#[test]
+fn a_cte_read_after_a_column_is_lost_is_broken() {
+    check_token_read(
+        "WITH t(id,holder) AS (SELECT * FROM token) SELECT holder FROM t",
+        |r| r.get(0),
+        "owner".to_owned(),
+        "ALTER TABLE token DROP COLUMN holder",
+        "table t",
+    );
+}
+
+#[test]
+fn malformed_adapter_sql_on_a_healthy_table_is_broken() {
+    let a = node_with(A, &with_token());
+    let count = |sql| a.b.read(|v| v.conn().query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(fault));
+    assert_eq!(count("SELECT count(*) FROM token"), Ok(0));
+    let f = count("SELECT count(*) FORM token").unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+}
+
+#[test]
+fn an_adapter_with_a_missing_bind_parameter_is_broken() {
+    let a = node_with(A, &with_token());
+    let f = a.b.write(&mine(A), |u| u.conn().execute("INSERT INTO token VALUES (?1, ?2)", ["id"]).map_err(fault)).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+}
+
+#[test]
+fn a_sql_function_reporting_a_generic_error_is_broken() {
+    let a = node(A);
+    let abs = |value| a.b.read(|v| v.conn().query_row("SELECT abs(?1)", [value], |r| r.get::<_, i64>(0)).map_err(fault));
+    assert_eq!(abs(-1), Ok(1));
+    let f = abs(i64::MIN).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+    assert!(f.detail.contains("integer overflow"), "{f}");
+}
+
+#[test]
+fn an_unknown_function_is_broken() {
+    let a = node(A);
+    let sql = r#"SELECT "bad - column not present in both tables"(1)"#;
+    let f = a.b.read(|v| v.conn().query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(fault)).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+    assert!(f.detail.contains("no such function:"), "{f}");
+}
+
+#[test]
+fn a_duplicate_local_primary_key_is_refused() {
+    let a = node_with(A, &with_token());
+    let insert = || a.b.write(&mine(A), |u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'owner')", []).map_err(fault));
+    assert_eq!(insert(), Ok(1));
+    let f = insert().unwrap_err();
+    assert_eq!(f.kind, FaultKind::Refused, "{f}");
+    assert!(f.detail.contains("UNIQUE constraint failed: token.id"), "{f}");
+}
+
+#[test]
+fn a_null_required_value_is_refused() {
+    let a = node_with(A, &with_token());
+    let f = a.b.write(&mine(A), |u| u.conn().execute("INSERT INTO token VALUES ('a', NULL)", []).map_err(fault)).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Refused, "{f}");
+    assert!(f.detail.contains("NOT NULL constraint failed: token.holder"), "{f}");
+}
+
+#[test]
+fn a_statement_denied_by_the_write_guard_is_refused() {
+    let a = node(A);
+    let f = a.b.write(&mine(A), |u| {
+        let e = u.conn().execute_batch("COMMIT").unwrap_err();
+        assert_eq!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::AuthorizationForStatementDenied));
+        Err::<(), _>(fault(e))
+    }).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Refused, "{f}");
+}
+
+#[test]
+fn a_busy_writer_is_unavailable_until_the_lock_is_released() {
+    let a = node_with(A, &with_token());
+    a.b.write(&mine(A), |u| u.conn().busy_timeout(Duration::ZERO).map_err(fault)).unwrap();
+    let lock = Connection::open(db(a.dir.path())).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let insert = || a.b.write(&mine(A), |u| u.conn().execute("INSERT INTO token VALUES ('a', 'writer')", []).map_err(fault));
+    assert_eq!(kind(insert()), FaultKind::Unavailable);
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(insert(), Ok(1));
 }
 
 #[test]
