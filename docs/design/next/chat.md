@@ -165,13 +165,12 @@ read.
 - **Accepting asks the scope again**: a message written when the recipient could read its
   place and accepted when it cannot is `not_accepted`, `not_visible`. A void seen at
   acceptance comes first: `not_accepted`, `voided`.
-- **Only a new acceptance lets the runtime prompt.** A receipt is written once per action
-  id. Accepting a delivery that already has its receipt writes nothing and answers with
-  that receipt as it is: its progress, and the agent and generation it names. The caller
-  never prompts on that answer, whoever it asked for: an existing receipt is reconciled
-  ([inputs.md](inputs.md) section 1.4) or left as it is. So a retry after a restart, a
-  second arrival, and a role whose holder was replaced since cannot give an old message to
-  another agent or generation: **an accepted delivery never moves**.
+- **An accepted delivery never moves.** A receipt is written once per action id. A new acceptance
+  lets the runtime prompt. A repeat returns `Already` with the existing receipt and writes nothing. Whoever the
+  caller asked for, it never prompts on `Already`. When reconciling that receipt, the runtime may still
+  issue the action for the agent and live generation the receipt names, under
+  [inputs.md](inputs.md) section 1.4. If the sidecar never received the action id (the
+  daemon stopped after the commit), it counts as only `accepted` there.
 - **One delivery in progress per agent.** In progress is `accepted`, or `unconfirmed` with
   no reason. While an agent has one, no other message is offered for it and none is
   accepted for it: the acceptance writes nothing and answers "later", and the message stays
@@ -217,6 +216,8 @@ read.
     (every post of the turn carried its turn, and none can still arrive) and none is in that
     place. No visible post is not evidence by itself;
   - `ended` in every other case: the turn ended, and nothing is claimed about an answer.
+  If the receipt is `confirmed` and its message is gone, a matching turn's end takes
+  `handed` to `ended`: there is no place left in which to check for an answer.
   A turn the harness started by itself settles nothing.
 - `ended` may later become `answered`, when a post that certainly belongs to that turn
   arrives. It never becomes `not_answered`. `ended` is a fact about the turn, not a fourth
@@ -240,7 +241,9 @@ five states):
 | (nothing) | `answered`, `ended` |
 | read, not answered | `not_answered` |
 | did not take effect: reason | `not_accepted`; or it ended without being issued |
-| cannot be confirmed, with **Resend** | It may have been issued and nothing shows it |
+| cannot be confirmed | It may have been issued and nothing shows it |
+
+The page offers **Resend** when the message meets section 4's resend rules.
 
 ### 3.3 The user's read position
 
@@ -279,9 +282,9 @@ pub enum Places {
     Thread { intent: IntentId, root: MessageId },    // a blind worker
 }
 /// The one fact of others chat needs: an intent channel's project and its team's machine
-/// (the channel's ordering machine); none while the intent is not delegated. `node` gives
-/// it when it assembles; `work` answers it.
-pub type TeamOf<B> = fn(&<B as Backend>::View<'_>, &IntentId)
+/// (the channel's ordering machine). None only before the first delegation. After the
+/// intent ends or is abandoned, `work` still answers. `node` supplies the function.
+pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId)
     -> Result<Option<(ProjectId, MachineId)>, Fault>;
 
 /// Facts the caller has authorized and resolved; chat does not look them up.
@@ -301,7 +304,7 @@ pub enum Taken {
     Already(Receipt),        // the receipt that was there, unchanged
     Later,                   // nothing written: the agent has a delivery in progress, or inputs are held
 }
-pub struct Pending { key: DeliveryKey, input: bool, message: Option<Message> }
+pub struct Pending { key: DeliveryKey, input: bool, ord: Option<Ord>, message: Option<Message> }
 pub struct InProgress { key: DeliveryKey, receipt: Receipt, message_here: bool }
 pub enum Posts { Complete, Unknown }                    // the sidecar's statement (3.2)
 
@@ -317,8 +320,9 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos, hub: Hub) -> Result<()>;
 
     // The delivery side, called by the agent runtime on the recipient's side.
-    pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, agent: AgentId,
-                    inputs: Inputs) -> Result<Option<Pending>>;
+    pub fn waiting(&self, read: &B::View<'_>, side: &Side, inputs: Inputs,
+                   after: Option<Ord>, limit: u32) -> Result<Vec<Pending>>;
+    pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, inputs: Inputs) -> Result<Option<Pending>>;
     pub fn accept(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, target: Option<Target<'_>>,
                   outcome: Accept, inputs: Inputs) -> Result<Taken>;
     pub fn reconciling(&self, tx: &mut B::Unit<'_>, d: DeliveryKey) -> Result<()>;
@@ -369,10 +373,11 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   side and carries no principal: who acts is in `Scope`. A delivery's functions are called
   in a unit of the side the delivery belongs to (the page machine's side for a manager's);
   the SQLite backend maps the side to the stream. A receipt is written only in a unit of
-  the side its message names, and read only from that side.
+  the side its message names. Whoever reads a receipt, including the page machine during
+  a resend, reads only the row written by the side its message names.
 - **Outside the crate `ChatStore` is a bound and nothing more**: its methods can be neither
-  called nor implemented there ([code.md](code.md) section 4.5 item 2). The functions above
-  are the whole interface.
+  called nor implemented there, even by generic code with that bound ([code.md](code.md)
+  section 4.5 item 2). The functions above are the whole interface.
 - `Side` in `Routing` is `workriver-unit`'s `Side`, the same type a unit is opened for:
   `Project` is what section 2 writes as `hub`.
 - A caller's closure may be run again by the backend ([code.md](code.md) section 4.5 item
@@ -387,17 +392,28 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   side carries an `ord`, which the caller took from `inputs`' counter in that unit; a post in
   a unit of a machine's side carries none. Chat's logic cannot ask a unit its side, so the
   port's write holds this: it refuses a message that breaks either half, on every backend.
-- **`resend`** is the user's, for the user's own message whose delivery is final and is
-  `no_echo`, `agent_gone` or `not_issued`; it checks that in the unit and refuses otherwise
-  ([inputs.md](inputs.md) section 1.4). It writes a new message in the same place with the
+- **`resend`** is the user's. The delivery must be final with reason `no_echo`, `agent_gone`
+  or `not_issued` ([inputs.md](inputs.md) section 1.4). Only the user's own messages can
+  be resent (pending the user's answer). Each message may be resent once
+  (pending the user's answer). In the unit that writes the resend, chat checks the author and
+  receipt and refuses if a message already has `resend_of` equal to this one's id. A
+  resend is itself eligible under the same rules. Chat writes a new message in the same place with the
   same text and `resend_of` set, which nothing else sets. The recipient is the original's as
   stored: an agent named stays that agent; a role is resolved anew when the new delivery is
   accepted. `routing` carries that recipient, its side as it is now, and a new `ord`; a
   routing with another recipient is refused. The original's receipt is not touched.
-- `next_for` returns one message, never a list: the first in the hand-over order (section
-  3) for which the agent's side answers. It returns none while that agent has a delivery in
+  Needs: serial with every other resend of the same message.
+- `waiting` reads messages written in P that name the side and have no receipt, including
+  messages with no current holder for their recipient. It returns at most `limit`, in
+  increasing `ord`, starting at the first or strictly after the given `ord`. With
+  `Inputs::Held` it returns none. The runtime uses `Pending.ord` to consider each message
+  in order among the other kinds of input. When a message can be taken up, the runtime
+  calls `accept` with the target it resolved or none ([inputs.md](inputs.md) section 1.6).
+- `next_for` takes the agent from `scope.who`. It returns the first message for that agent in
+  hand-over order (section 3). It returns none while that agent has a delivery in
   progress. With `Inputs::Held` it passes over every message written in P and returns the
-  first of the others. `Pending.input` says the message was written in P.
+  first of the others. `Pending.input` says the message was written in P,
+  in which case `Pending.ord` is its order. For a machine-stream message the order is absent.
   `Pending.message` is none when the agent may not read the place now; accepting it then
   records `not_visible`.
 - **Which messages wait for an agent**: those that name it, and those that name the role its
@@ -415,8 +431,11 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   Needs: serial with every other `accept` for the same agent.
 - **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
   returned. `Confirm` has one value, `handed`.
-- `reconciling` moves `accepted` to `unconfirmed` with no reason. `end_unconfirmed` gives a
-  receipt in progress its final reason. `confirm`, `end_unconfirmed` and `turn_ended`
+- `reconciling` moves `accepted` to `unconfirmed` with no reason and leaves every other
+  receipt unchanged. `end_unconfirmed` gives a receipt in progress its final reason.
+  Chat refuses a `Reason` outside the codes for that kind of message receipt
+  ([inputs.md](inputs.md) sections 1.2 and 1.4), both for `Accept::NotAccepted` and for
+  `end_unconfirmed`. `confirm`, `end_unconfirmed` and `turn_ended`
   change a receipt only as the table of 3.2 allows, and work when the message is gone.
 - `in_progress` returns every delivery whose receipt on that side is in progress: at most
   one per agent, so the list is bounded by the agents of the side. `message_here` is false
@@ -451,7 +470,7 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
 | Command line, for a post that names no place | `answer_place` | 3.2 |
-| Agent runtime | `next_for`, `accept`, `reconciling`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress` | Hand a message to an idle agent; reconcile what is in progress |
+| Agent runtime | `waiting`, `next_for`, `accept`, `reconciling`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress` | Hand a message to an idle agent; reconcile what is in progress |
 | `node` | `new` with `work`'s `team_of`; its reaction calls `order_arrived` | Assemble; place what another stream wrote |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and `Routing` | Section 5 |
 
