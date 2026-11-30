@@ -179,19 +179,24 @@ impl Records {
         if self.busy(&agent) {
             return None;
         }
-        // (code, project filter, intent filter)
-        let mut who: Vec<(String, Option<String>, Option<String>)> = vec![(format!("agent:{agent}"), None, None)];
+        // (code, project filter, intent filter, the side that answers for it now): a role's
+        // message waits here only when it names that side (chat.md 3.2).
+        type Wants = (String, Option<String>, Option<String>, Option<String>);
+        let mut who: Vec<Wants> = vec![(format!("agent:{agent}"), None, None, None)];
         match (role, &scope.read) {
-            (Role::Manager, Places::Project(p)) => who.push(("manager".into(), Some(p.to_string()), None)),
+            (Role::Manager, Places::Project(p)) => who.push(("manager".into(), Some(p.to_string()), None, Some("hub".into()))),
             (Role::Teamlead, Places::Intent(i)) => {
-                if let Some((p, _)) = self.delegation.get(i.as_str()) {
-                    who.push(("teamlead".into(), Some(p.clone()), Some(i.to_string())));
+                if let Some((p, team)) = self.delegation.get(i.as_str()) {
+                    who.push(("teamlead".into(), Some(p.clone()), Some(i.to_string()), Some(team.clone())));
                 }
             }
             _ => {}
         }
-        let covers = |w: &(String, Option<String>, Option<String>), m: &Row| {
-            m.recipient.as_deref() == Some(w.0.as_str()) && w.1.as_ref().is_none_or(|p| *p == m.project) && w.2.as_ref().is_none_or(|i| m.intent.as_ref() == Some(i))
+        let covers = |w: &Wants, m: &Row| {
+            m.recipient.as_deref() == Some(w.0.as_str())
+                && w.1.as_ref().is_none_or(|p| *p == m.project)
+                && w.2.as_ref().is_none_or(|i| m.intent.as_ref() == Some(i))
+                && w.3.as_ref().is_none_or(|side| m.side.as_ref() == Some(side))
         };
         let waiting = |m: &&Row| self.receipt(m).is_none();
         let pending = |m: &Row| (m.id.clone(), m.recipient.clone().unwrap(), m.ord.is_some(), m.ord, self.readable(scope, m));
@@ -213,10 +218,9 @@ impl Records {
         let channels: BTreeSet<(String, Option<String>)> = spoken.iter().map(|m| (m.project.clone(), m.intent.clone())).collect();
         let mut heads: Vec<&Row> = Vec::new();
         for (project, intent) in channels {
-            let codes: Vec<&(String, Option<String>, Option<String>)> =
+            let codes: Vec<&Wants> =
                 who.iter().filter(|w| w.1.as_ref().is_none_or(|p| *p == project) && w.2.as_ref().is_none_or(|i| intent.as_ref() == Some(i))).collect();
-            let open: Vec<&Row> =
-                spoken.iter().copied().filter(|m| m.project == project && m.intent == intent && codes.iter().any(|w| m.recipient.as_deref() == Some(w.0.as_str()))).filter(waiting).collect();
+            let open: Vec<&Row> = spoken.iter().copied().filter(|m| m.project == project && m.intent == intent && codes.iter().any(|w| covers(w, m))).filter(waiting).collect();
             fn by_unplaced<'r>(of: &[&'r Row]) -> Option<&'r Row> {
                 of.iter().copied().min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)))
             }
@@ -310,6 +314,11 @@ impl World {
             // G's P is its own history, in which the team's intents are drafts: a channel
             // whose orderer is lost wherever it replaces P.
             nodes[2].delegate(HOME_INTENT, H);
+            if rng.chance(50) {
+                // Or one in which the team's intent is on H: a replacement moves the team
+                // while messages for its teamlead wait on X's side.
+                nodes[2].delegate(INTENT, H);
+            }
         }
         let raw = [reader(&nodes[0]), reader(&nodes[1]), reader(&nodes[2])];
         // Each history has its own mix: posts, placing, carrying, taking the next, accepting

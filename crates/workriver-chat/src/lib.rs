@@ -42,7 +42,7 @@ use workriver_unit::{Fault, FaultKind, Side};
 pub use model::*;
 pub use store::ChatChanged;
 
-use store::{Addressed, Bound, ChannelKey, Cut, InTurn as InTurnPlace, NewMessage, Own, Port, TailFrom, Waiting};
+use store::{Addressed, Bound, ChannelKey, Code, Cut, InTurn as InTurnPlace, NewMessage, Own, Port, TailFrom, Waiting, answering};
 
 /// Chat's storage port, as a bound: every backend that implements the port, inside this crate,
 /// has it. Its methods are not reachable through it.
@@ -323,12 +323,15 @@ impl<B: ChatStore> Chat<B> {
         if self.b.busy(OWN, read, agent)? {
             return Ok(None);
         }
-        let mut who = vec![Addressed { recipient: Recipient::Agent(agent.clone()), project: None, intent: None }];
+        // A role's messages wait here only when they name the side that answers for it now: a
+        // message for the teamlead of a team that moved names the former machine, which alone
+        // writes its receipt (chat.md 3.2); it is not offered here and does not block.
+        let mut who = vec![Addressed { recipient: Recipient::Agent(agent.clone()), project: None, intent: None, side: None }];
         match (role, &scope.read) {
-            (Role::Manager, Places::Project(p)) => who.push(Addressed { recipient: Recipient::Manager, project: Some(p.clone()), intent: None }),
+            (Role::Manager, Places::Project(p)) => who.push(Addressed { recipient: Recipient::Manager, project: Some(p.clone()), intent: None, side: Some(Side::Project) }),
             (Role::Teamlead, Places::Intent(i)) => {
                 if let Some(info) = self.info(read, &Channel::Intent(i.clone()))? {
-                    who.push(Addressed { recipient: Recipient::Teamlead, project: Some(info.key.project), intent: Some(i.clone()) });
+                    who.push(Addressed { recipient: Recipient::Teamlead, project: Some(info.key.project), intent: Some(i.clone()), side: Some(info.orderer) });
                 }
             }
             _ => {}
@@ -372,7 +375,7 @@ impl<B: ChatStore> Chat<B> {
                     Some(i) => Channel::Intent(i.clone()),
                     None => Channel::Project(channel.project.clone()),
                 };
-                let codes: Vec<Recipient> = who.iter().filter(|a| a.covers(&channel)).map(|a| a.recipient.clone()).collect();
+                let codes: Vec<Code> = who.iter().filter(|a| a.covers(&channel)).map(|a| (a.recipient.clone(), a.side.clone())).collect();
                 // A channel with no orderer now (its intent's delegation is gone) has no order
                 // to read: its messages wait by time and id, each offered without its body, so
                 // that accepting it records `not_visible` (chat.md 4).
@@ -442,14 +445,14 @@ impl<B: ChatStore> Chat<B> {
         } else {
             outcome
         };
-        let (channel, codes) = settled_codes(&m, &d, target.as_ref().map(|t| t.scope));
+        let orderer = self.info_of(B::view(tx), &m)?.map(|i| i.orderer);
+        let (channel, codes) = settled_codes(&m, &d, target.as_ref().map(|t| t.scope), orderer.as_ref());
         let target = agent.zip(target.map(|t| t.generation));
         let (receipt, taken) = match decided {
             Accept::Accepted => (Receipt { target, turn: None, progress: Progress::Accepted, reason: None, outcome: None }, Taken::Accepted),
             Accept::NotAccepted(r) => (Receipt { target, turn: None, progress: Progress::NotAccepted, reason: Some(r), outcome: None }, Taken::NotAccepted(r)),
         };
         self.b.put_receipt(OWN, tx, &d, &receipt)?;
-        let orderer = self.info_of(B::view(tx), &m)?.map(|i| i.orderer);
         self.b.settle(OWN, tx, &channel, orderer.as_ref(), &codes)?;
         Ok(taken)
     }
@@ -726,7 +729,7 @@ impl<B: ChatStore> Chat<B> {
 /// message's own and, with a target, every code of that agent that covers the channel (its
 /// id, and its role's where its scope's rule covers the channel). They move on together, so
 /// that neither code's lookup walks again what was handed over under the other.
-fn settled_codes(m: &Message, d: &DeliveryKey, scope: Option<&Scope>) -> (ChannelKey, Vec<Recipient>) {
+fn settled_codes(m: &Message, d: &DeliveryKey, scope: Option<&Scope>, orderer: Option<&Side>) -> (ChannelKey, Vec<Code>) {
     let intent = match &m.place.channel {
         Channel::Intent(i) => Some(i.clone()),
         Channel::Project(_) => None,
@@ -745,7 +748,7 @@ fn settled_codes(m: &Message, d: &DeliveryKey, scope: Option<&Scope>) -> (Channe
             }
         }
     }
-    (channel, codes)
+    (channel, codes.into_iter().map(|c| { let side = answering(&c, orderer); (c, side) }).collect())
 }
 
 /// Whether the recipient and its side fit each other and the channel (chat.md 2).

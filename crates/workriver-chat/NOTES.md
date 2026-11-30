@@ -26,6 +26,12 @@ built as written.
    covers (a manager's project, a teamlead's intent); an agent's own code in every channel.
    Every order is a function of the rows: applying the same whole content again changes none
    (the fifth round read the unplaced by arrival here, which a whole content renumbers).
+   **A role's message waits only on the side that answers for the role now** (chat.md 3.2: a
+   message waits for the side it names; only that side writes its receipt): the manager's
+   messages on the page machine's side, a teamlead's on the intent's team machine. A message
+   for the teamlead of a team that moved names the former machine; it is that machine's to
+   hand over, and is neither offered nor waited behind elsewhere. A message for an agent by
+   id waits wherever it is asked for (an agent stays on its machine).
 5. **Steps after the acceptance on a delivery whose input left P.** `reconciling`, `confirm`,
    `end_unconfirmed` and `turn_ended` all go through one function that ends such a receipt
    (in progress, its message gone) `input_lost`, whatever the step asked, and answers without
@@ -88,14 +94,19 @@ built as written.
 
 - **A local table of the SQLite adapter, derived** (data.md 6.3 does not list it):
   `chat_settled`, key `recipient` (a code), `project_id`, `intent_id` (empty for none);
-  `arrived` (a rowid of `message`), `at`, `at_id` (a time and id), `orderer`, `placed` (a
+  `side` (the side that answered for the code when it was derived: empty for an agent, the
+  page machine's for the manager, the team's machine for a teamlead); `arrived` (a rowid of
+  `message`), `at`, `at_id` (a time and id), `orderer`, `placed` (a
   `pos` of that orderer), `passed` (a rowid). Registered with the store as derived
   (`sqlite::derived()`, `Schema::with_derived`): **every whole-content apply empties it in
   its transaction**, whichever stream it replaces. It decides nothing: a message waits
   exactly when it has no receipt of the side it names; the table only says where a search
   may start. Emptying it loses nothing but the time to derive it again.
 
-  **Settled** is the message's own state: it has the receipt of the side it names. Which
+  **Settled** is the message's own state: it has the receipt of the side it names. A bound
+  also passes a message that names another side than its row's `side`: that message does not
+  wait for this code here. Derived for another side (the team moved), the row says nothing and
+  everything starts again. Which
   side wrote that receipt, and which side's unit derives the bounds, does not enter: a team
   that moved from G to X finds a message G settled settled, and one that names G and has no
   receipt waiting, as the lookup does. So the bounds have no side; any unit that inserts a
@@ -147,16 +158,31 @@ built as written.
   late and the first is not done. A placed message that is not here costs one step of the
   walk that passes it, once; nothing after.
 
+  **`chat_settled_input`**, derived and registered the same way: key `recipient`,
+  `project_id`, `intent_id` (the scope a code's inputs are read in: an agent's anywhere, the
+  manager's of a project, a teamlead's of an intent), `side`, `ord`: every input of the code
+  in that scope with an `ord` up to it is settled or names another side. Moved by the same
+  `settle`. It holds between whole contents because an input's `ord` is P's counter, moved in
+  the input's own transaction: an input that comes has an `ord` above every one here (a copy
+  of P of another history comes whole and empties the table). `first_input` starts above it.
+
+  **`busy`** reads the partial index `chat_delivery_busy(agent_id) WHERE` in progress (a
+  non-unique partial index on a synced table: the store's checks allow it), so it visits the
+  agent's open deliveries only.
+
   A rule the store cannot check: a schema step that rewrites `message`, `chat_order` or
   `chat_delivery` (copies them in another order, renumbers rowids) empties `chat_settled` in
   the same step. `VACUUM` may renumber rowids too; the store runs none.
 
 ## Open
 
-- **The inputs** still walk what was handed over: the first waiting input of an agent skips
-  the inputs already receipted for it (1,200,015 VM steps behind 60,000, against 1,215
-  behind 60), and `waiting` with no `after` skips the side's receipted inputs. A bound by
-  `ord` in `chat_settled` would do it. Not in this round.
+- **A batch of late bodies** (final check P2-2, deferred): when the orderer's stream arrives
+  before the writer's, the bodies that come later wait at or below `placed` and pin `passed`
+  until each is receipted; every lookup reads all those still waiting to find the lowest
+  `pos` (1.1M / 4.4M / 17.4M VM steps to drain 250 / 500 / 1,000). Finding their head without
+  reading them needs a record of them ordered by `pos`, kept as they are passed and dropped as
+  they are receipted (a derived table like the removed `chat_hole`, written by `settle`, read
+  by a seek on `pos`): a new mechanism, not made in this round.
 - **Where a lookup still walks**: the first lookup after many of a code's messages came, and
   before its agent's next receipt in the channel, looks at each of them for a late one (they
   came after `passed`); a code's first lookup in a channel where more than 32 of its messages

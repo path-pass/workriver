@@ -62,6 +62,23 @@ pub struct Addressed {
     pub recipient: Recipient,
     pub project: Option<ProjectId>,
     pub intent: Option<IntentId>,
+    /// The side that answers for the code now, when that is a rule ([`answering`]): only the
+    /// messages that name it wait here.
+    pub side: Option<Side>,
+}
+
+/// A recipient code with the side that answers for it now, if any.
+pub type Code = (Recipient, Option<Side>);
+
+/// The side that answers for a code now: the page machine's for the manager, the intent's team
+/// machine (its channel's orderer) for a teamlead; none fixed for an agent named by id. A
+/// message that names another side is that side's to hand over (chat.md 3.2), not this one's.
+pub fn answering(recipient: &Recipient, orderer: Option<&Side>) -> Option<Side> {
+    match recipient {
+        Recipient::Manager => Some(Side::Project),
+        Recipient::Teamlead => orderer.cloned(),
+        Recipient::Agent(_) | Recipient::Human => None,
+    }
 }
 
 impl Addressed {
@@ -201,7 +218,7 @@ pub trait Port: Backend {
     /// none that waits, or the channel has no orderer now (`orderer` none), the first by time
     /// and id. Its cost does not grow with what was handed over before: the
     /// backend may start where [`Port::settle`] found everything settled.
-    fn head(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
+    fn head(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Code]) -> Result<Option<Waiting>, Fault>;
 
     /// After this unit inserted a receipt of a message in `channel` (`orderer`: the side that
     /// orders it now, if any): notes, for each of `codes`, how far the code's machine-stream
@@ -212,7 +229,7 @@ pub trait Port: Backend {
     /// nothing here; the rules never read its answer.
     /// Needs: the same unit as the receipt's insert; a backend that keeps what it notes
     /// forgets it when a stream's whole content replaces a copy (the store's derived tables).
-    fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Recipient]) -> Result<(), Fault>;
+    fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Code]) -> Result<(), Fault>;
 
     /// Up to `limit` messages written in P that name `side` and have no receipt, by `ord`,
     /// after `after`.
