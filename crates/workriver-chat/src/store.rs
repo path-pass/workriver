@@ -1,15 +1,24 @@
 //! Chat's storage port and its change notice (code.md 4.5). The rules of the crate call this
-//! and nothing else of storage; every backend implements it once (SQLite: [`crate::sqlite`]).
+//! and nothing else of storage; every backend implements it once, inside this crate (SQLite:
+//! [`crate::sqlite`]).
+//!
+//! The module is private: outside the crate the port is the bound [`crate::ChatStore`] and
+//! nothing more. Each method takes [`Own`], which only this crate can make, so not even
+//! generic code holding that bound can call one (code.md 4.5 item 2).
 
 use workriver_unit::{Backend, Fault, Side};
 
-use crate::model::{AgentId, Author, Channel, DeliveryKey, Kind, Message, MessageId, Place, Pos, ProjectId, Receipt, Recipient, RecordRef, Turn};
+use crate::model::{AgentId, Author, DeliveryKey, IntentId, Kind, Message, MessageId, Ord, Pos, ProjectId, Receipt, Recipient, RecordRef, Turn};
 
-/// A channel with the project it is in: what a message stores of its place.
+/// The witness of a call from inside chat.
+#[derive(Clone, Copy)]
+pub struct Own(pub(super) ());
+
+/// A channel with the project it is in, as a message stores its place.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ChannelKey {
     pub project: ProjectId,
-    pub channel: Channel,
+    pub intent: Option<IntentId>,
 }
 
 /// A message to write.
@@ -25,36 +34,62 @@ pub struct NewMessage<'a> {
     pub record: Option<&'a RecordRef>,
     pub recipient: Option<&'a Recipient>,
     pub side: Option<&'a Side>,
-    pub ord: Option<i64>,
+    pub ord: Option<Ord>,
+    pub resend_of: Option<&'a MessageId>,
 }
 
-/// How a list shows a long text: whole up to `whole_up_to` bytes; past that its first
-/// `beginning` characters and the mark that it is long.
+/// How a list reads a long text: whole up to `whole_up_to` bytes; past that its first
+/// `prefix` bytes, marked long (the rules cut it to characters and lines).
 #[derive(Clone, Copy, Debug)]
 pub struct Cut {
     pub whole_up_to: usize,
-    pub beginning: usize,
+    pub prefix: usize,
 }
 
-/// A message waiting for an agent, as the hand-over order needs it (chat.md 3).
+/// Where a read of the unplaced tail starts, newest first: at its newest, after a message of
+/// the tail with an `ord`, or after one without.
+#[derive(Clone, Debug)]
+pub enum TailFrom<'a> {
+    Newest,
+    Ord { ord: Ord, created_at: &'a str, id: &'a MessageId },
+    Rest { created_at: &'a str, id: &'a MessageId },
+}
+
+/// The messages a recipient code waits on: all those with that code, or only those of one
+/// project or one intent (a role's).
+#[derive(Clone, Debug)]
+pub struct Addressed {
+    pub recipient: Recipient,
+    pub project: Option<ProjectId>,
+    pub intent: Option<IntentId>,
+}
+
+/// A message waiting for an agent or a side, as the hand-over order needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
     pub id: MessageId,
     pub recipient: Recipient,
     pub channel: ChannelKey,
-    /// Set for a message the page machine's side wrote (an input).
-    pub ord: Option<i64>,
-    /// Its place in the order its own writer gave it, when that writer orders the channel.
-    pub pos: Option<Pos>,
+    /// Set exactly for a message written in P.
+    pub ord: Option<Ord>,
     pub created_at: String,
 }
 
-/// The delivery a turn was bound to, with the place of its message.
+/// The delivery a turn is bound to, with the place of its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InTurn {
     pub key: DeliveryKey,
     pub receipt: Receipt,
-    pub place: Place,
+    pub channel: ChannelKey,
+    pub root: Option<MessageId>,
+}
+
+/// A place that has placed messages for the user, and the side whose order holds them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MentionPlace {
+    pub channel: ChannelKey,
+    pub root: Option<MessageId>,
+    pub orderer: Side,
 }
 
 /// What changed in chat's records; it may say more than changed, never less.
@@ -66,68 +101,115 @@ pub struct ChatChanged {
     pub read_positions: bool,
 }
 
-/// Chat's port: its reads and writes, in its own terms.
-pub trait ChatStore: Backend {
-    /// Writes a new message, with an id and a time made here, and returns the id.
-    fn put_message(&self, unit: &mut Self::Unit<'_>, m: &NewMessage<'_>) -> Result<MessageId, Fault>;
+impl ChatChanged {
+    pub(crate) fn any(self) -> bool {
+        self.messages || self.deliveries || self.read_positions
+    }
+
+    pub(crate) fn with(self, o: ChatChanged) -> ChatChanged {
+        ChatChanged { messages: self.messages || o.messages, deliveries: self.deliveries || o.deliveries, read_positions: self.read_positions || o.read_positions }
+    }
+}
+
+/// Chat's port: its reads and writes, in its own terms. Only this crate names it.
+pub trait Port: Backend {
+    /// Writes a new message, with an id and a time made here, and returns the id. Refused
+    /// (a program error) when the `ord` does not go with the unit's side: a unit of the page
+    /// machine's side writes a message with an `ord`, a machine's unit one without; and when
+    /// a root is given that is not a main-line message of the same channel here.
+    fn put_message(&self, own: Own, unit: &mut Self::Unit<'_>, m: &NewMessage<'_>) -> Result<MessageId, Fault>;
 
     /// Places the message last in its channel's order when this unit writes for `orderer`,
     /// the side that orders the channel; otherwise leaves it to that side and answers false.
+    /// The order row says whether the message's recipient is the user (`at_human`).
     /// Needs: serial with every other placement in the channel.
-    fn place(&self, unit: &mut Self::Unit<'_>, id: &MessageId, orderer: &Side) -> Result<bool, Fault>;
+    fn place(&self, own: Own, unit: &mut Self::Unit<'_>, id: &MessageId, orderer: &Side) -> Result<bool, Fault>;
 
-    /// When this unit writes for `orderer`, places every message of the channel it has not
-    /// placed yet, in the order the user wrote inputs in, then by time and id; answers how
-    /// many. Needs: as [`ChatStore::place`].
-    fn place_arrived(&self, unit: &mut Self::Unit<'_>, channel: &ChannelKey, orderer: &Side) -> Result<u32, Fault>;
+    /// The next channel after `after` (none: the first) that has a message: of the project
+    /// channels when `intents` is false, of the intent channels when true.
+    fn channel_after(&self, own: Own, view: &Self::View<'_>, intents: bool, after: Option<&ChannelKey>) -> Result<Option<ChannelKey>, Fault>;
+
+    /// When this unit writes for `orderer`, places at most `limit` messages of the channel
+    /// that another stream wrote and it has not placed yet: in `ord` order (those without
+    /// one first, by time and id); answers how many. Needs: as [`Port::place`].
+    fn place_arrived(&self, own: Own, unit: &mut Self::Unit<'_>, channel: &ChannelKey, orderer: &Side, limit: u32) -> Result<u32, Fault>;
 
     /// One message, whole, with its place in the order `orderer` gave and its receipt.
-    fn message(&self, view: &Self::View<'_>, id: &MessageId, orderer: Option<&Side>) -> Result<Option<Message>, Fault>;
+    fn message(&self, own: Own, view: &Self::View<'_>, id: &MessageId, orderer: Option<&Side>) -> Result<Option<Message>, Fault>;
 
-    /// Up to `limit` placed messages of a place before `before`, newest first: the main line
-    /// (`root` none), or a thread (its root and its replies). Only `orderer`'s order counts;
-    /// a placement whose message is not here is left out.
+    /// Up to `n` placed messages of a place before `before`, newest first: the main line
+    /// (`root` none), or a thread (its root, which must be a main-line message, and its
+    /// replies). Only `orderer`'s order counts; a placement whose message is not here is left
+    /// out.
     #[allow(clippy::too_many_arguments)]
-    fn page(&self, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, before: Option<Pos>, limit: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+    fn placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, before: Option<Pos>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// The messages of a place `orderer` has not placed yet, in the order it will place them.
-    fn unplaced(&self, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, cut: Cut) -> Result<Vec<Message>, Fault>;
+    /// Up to `n` messages of a place that another stream wrote and `orderer` has not placed
+    /// yet, newest first in the order it will place them, from `from`.
+    #[allow(clippy::too_many_arguments)]
+    fn tail(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
     /// The receipt of the side the message names, never another side's.
     /// Needs: a receipt is read from the side the message names only.
-    fn receipt(&self, view: &Self::View<'_>, key: &DeliveryKey) -> Result<Option<Receipt>, Fault>;
+    fn receipt(&self, own: Own, view: &Self::View<'_>, key: &DeliveryKey) -> Result<Option<Receipt>, Fault>;
 
-    /// Writes the receipt of `key`, new or changed. Refused in a unit that does not write
-    /// for the side the message names.
+    /// The receipt of `key` that this unit's side wrote, found also when the message is no
+    /// longer here; none when the message is here and names another side. With it, whether
+    /// the message is here.
+    fn held(&self, own: Own, unit: &Self::Unit<'_>, key: &DeliveryKey) -> Result<Option<(Receipt, bool)>, Fault>;
+
+    /// Writes the receipt of `key` in this unit's side: a new one only for a message here
+    /// that names this side; a change only to this side's row.
     /// Needs: the receipt this unit read cannot change before it commits.
-    fn put_receipt(&self, unit: &mut Self::Unit<'_>, key: &DeliveryKey, receipt: &Receipt) -> Result<(), Fault>;
+    fn put_receipt(&self, own: Own, unit: &mut Self::Unit<'_>, key: &DeliveryKey, receipt: &Receipt) -> Result<(), Fault>;
 
-    /// Whether a delivery to the agent is accepted and not yet issued.
-    fn has_unissued(&self, view: &Self::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
+    /// Whether a delivery to the agent is in progress.
+    /// Needs: serial with every other acceptance for the same agent, so that two units
+    /// cannot both find none and both accept.
+    fn busy(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
 
-    /// The messages with no receipt that wait for the agent: those that name it, those for
-    /// the manager in `managed` projects, those for the teamlead in `led` intents (each with
-    /// its project).
-    fn waiting(&self, view: &Self::View<'_>, agent: &AgentId, managed: &[ProjectId], led: &[ChannelKey]) -> Result<Vec<Waiting>, Fault>;
+    /// The waiting message (no receipt) of `who` written in P with the lowest `ord`.
+    fn first_input(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Option<Waiting>, Fault>;
+
+    /// The waiting message of `who` written in a machine stream, earliest by time, then id.
+    fn first_spoken(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Option<Waiting>, Fault>;
+
+    /// The waiting message written in a machine stream of any of `who` in `channel`, earliest
+    /// by the `pos` its writer gave it.
+    fn head_of(&self, own: Own, view: &Self::View<'_>, who: &[Addressed], channel: &ChannelKey) -> Result<Option<Waiting>, Fault>;
+
+    /// Up to `limit` messages written in P that name `side` and have no receipt, by `ord`,
+    /// after `after`.
+    fn inputs_for(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<Ord>, limit: u32) -> Result<Vec<Waiting>, Fault>;
+
+    /// The receipts in progress that `side` wrote, with whether their message is here.
+    fn in_progress(&self, own: Own, view: &Self::View<'_>, side: &Side) -> Result<Vec<(DeliveryKey, Receipt, bool)>, Fault>;
 
     /// The delivery that the turn is bound to, when there is one.
-    fn bound_to(&self, view: &Self::View<'_>, turn: &Turn) -> Result<Option<InTurn>, Fault>;
+    fn bound_to(&self, own: Own, view: &Self::View<'_>, turn: &Turn) -> Result<Option<InTurn>, Fault>;
 
-    /// Whether the agent posted in `place` in that turn.
-    fn posted_in(&self, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, turn: &Turn) -> Result<bool, Fault>;
+    /// Whether the agent posted in the place in that turn.
+    fn posted_in(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, turn: &Turn) -> Result<bool, Fault>;
+
+    /// Whether a message re-sends `id`.
+    /// Needs: serial with every other resend of the same message.
+    fn resent(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<bool, Fault>;
 
     /// Sets the user's request to void the message.
     /// Needs: the receipt the caller found absent cannot appear before the unit commits.
-    fn void(&self, unit: &mut Self::Unit<'_>, id: &MessageId) -> Result<(), Fault>;
+    fn void(&self, own: Own, unit: &mut Self::Unit<'_>, id: &MessageId) -> Result<(), Fault>;
 
     /// Moves the user's read position of a place up to `upto`; it never moves back.
-    fn put_read(&self, unit: &mut Self::Unit<'_>, channel: &ChannelKey, root: Option<&MessageId>, upto: Pos) -> Result<(), Fault>;
+    fn put_read(&self, own: Own, unit: &mut Self::Unit<'_>, channel: &ChannelKey, root: Option<&MessageId>, upto: Pos) -> Result<(), Fault>;
 
-    /// Per thread of the channel (none: the main line), how many messages for the user lie
-    /// after the user's read position there, in `orderer`'s order. Places with none are left
-    /// out.
-    fn unread(&self, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side) -> Result<Vec<(Option<MessageId>, u32)>, Fault>;
+    /// The next place after `after` (none: the first) that has a placed message for the user,
+    /// with the side that placed it.
+    fn mention_place_after(&self, own: Own, view: &Self::View<'_>, after: Option<&MentionPlace>) -> Result<Option<MentionPlace>, Fault>;
+
+    /// How many messages for the user in the place lie after the user's read position there.
+    /// It visits those only.
+    fn unread_in(&self, own: Own, view: &Self::View<'_>, place: &MentionPlace) -> Result<u32, Fault>;
 
     /// Calls `f` after every committed change to chat's records, made here or not.
-    fn watch(&self, f: Box<dyn Fn(ChatChanged) + Send + Sync>);
+    fn watch(&self, own: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>);
 }

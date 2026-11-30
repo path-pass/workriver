@@ -3,129 +3,269 @@
 //! position.
 //!
 //! The crate knows no task, agent, intent or page. What it cannot look up reaches it as
-//! arguments: [`Scope`] (who acts, what it may read and where it may post, the page machine
-//! now), [`Routing`] (the recipient and its side, the input's `ord`), the author's turn. Its
-//! rules are generic over the backend and see only chat's port, [`ChatStore`], in
-//! [`store`]; the module [`sqlite`] implements it for the SQLite backend and is the only
-//! one that names `workriver-store`.
+//! arguments: [`Scope`] (who acts, what it may read and where it may post, as rules; the page
+//! machine now), [`Routing`] (the recipient, its side, the input's `ord`), the author's turn,
+//! and [`TeamOf`] (an intent channel's project and team machine), given once to
+//! [`Chat::new`]. Its rules are generic over the backend and see only chat's port, which
+//! nothing outside the crate can call or implement: outside, [`ChatStore`] is a bound and
+//! nothing more, and each port method takes a witness only this crate makes.
 //!
-//! State it owns: its four tables (behind the port) and, in memory, the subscribers.
+//! ```compile_fail,E0277
+//! // A generic caller holding the bound cannot make the witness a port method takes.
+//! fn around<B: workriver_chat::ChatStore>(b: &B) {
+//!     b.watch(Default::default(), Box::new(|_| {}));
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! // Nor can a crate outside implement the port: the trait with its methods has no name
+//! // there.
+//! struct Elsewhere;
+//! impl workriver_chat::store::Port for Elsewhere {}
+//! ```
+//!
+//! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
+//! names `workriver-store`. State it owns: its four tables (behind the port) and, in memory,
+//! the subscribers.
 
 pub mod sqlite;
-pub mod store;
 
 mod model;
+mod store;
 mod text;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use workriver_unit::Side;
 
 pub use model::*;
-pub use store::{ChatChanged, ChatStore};
+pub use store::ChatChanged;
 
-use store::{ChannelKey, Cut, NewMessage, Waiting};
+use store::{Addressed, ChannelKey, Cut, NewMessage, Own, Port, TailFrom, Waiting};
+
+/// Chat's storage port, as a bound: every backend that implements the port, inside this crate,
+/// has it. Its methods are not reachable through it.
+pub trait ChatStore: Port {}
+
+impl<B: Port> ChatStore for B {}
 
 /// The most messages one read returns (perf.md 3 item 1: pages of 50; no call reads a whole
 /// channel).
 pub const MOST_PER_PAGE: u32 = 200;
 
-const CUT: Cut = Cut { whole_up_to: text::LONG, beginning: text::BEGINNING_CHARS };
+const OWN: Own = Own(());
 
-/// Chat over a backend that implements its port. It holds the backend and its subscribers.
+const CUT: Cut = Cut { whole_up_to: text::LONG, prefix: text::PREFIX_BYTES };
+
+/// Chat over a backend that implements its port. It holds the backend, `team_of`, and its
+/// subscribers.
 pub struct Chat<B: ChatStore> {
     b: Arc<B>,
-    /// The user's pages listening for changes; a closed one is dropped at the next notice.
-    subscribers: Arc<Mutex<Vec<Sender<ChatChanged>>>>,
+    team_of: TeamOf<B>,
+    /// The user's pages listening for changes; one that was dropped is let go at the next
+    /// notice.
+    subscribers: Arc<Mutex<Vec<Weak<Slot>>>>,
 }
 
-/// The changes the user's page hears of, after each commit; each says where to look.
-pub struct Subscription(Receiver<ChatChanged>);
+/// One subscriber's pending notice: at most one, the changes since it last looked merged in.
+struct Slot {
+    pending: Mutex<Option<ChatChanged>>,
+    ready: Condvar,
+}
+
+/// The changes the user's page hears of, after commits; each says where to look. While it is
+/// not read it holds one pending notice, not one per commit.
+pub struct Subscription(Arc<Slot>);
 
 impl Subscription {
-    /// A change heard already, if any.
+    /// What changed since the last look, if anything.
     pub fn try_next(&self) -> Option<ChatChanged> {
-        self.0.try_recv().ok()
+        self.0.pending.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
     /// The next change, waiting at most `wait`.
     pub fn next_within(&self, wait: Duration) -> Option<ChatChanged> {
-        self.0.recv_timeout(wait).ok()
+        let until = Instant::now() + wait;
+        let mut pending = self.0.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(c) = pending.take() {
+                return Some(c);
+            }
+            let left = until.checked_duration_since(Instant::now())?;
+            pending = self.0.ready.wait_timeout(pending, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
     }
 }
 
+/// What chat needs of a channel: its project, its intent, the side that orders it.
+#[derive(Clone, Debug)]
+struct Info {
+    key: ChannelKey,
+    orderer: Side,
+}
+
+/// What a scope is asked to hold: a place, or a stored message (its id and its place).
+enum Holds<'a> {
+    Place(&'a Place),
+    Message(&'a MessageId, &'a Place),
+}
+
 impl<B: ChatStore> Chat<B> {
-    /// Chat over `b`; it watches chat's records for its subscribers.
-    pub fn new(b: Arc<B>) -> Chat<B> {
-        let subscribers: Arc<Mutex<Vec<Sender<ChatChanged>>>> = Arc::new(Mutex::new(Vec::new()));
+    /// Chat over `b`, with `work`'s answer to "which project and team has this intent". It
+    /// watches chat's records for its subscribers; the watcher lives as long as the backend
+    /// (one `Chat` per process).
+    pub fn new(b: Arc<B>, team_of: impl Fn(&B, &B::View<'_>, &IntentId) -> Result<Option<(ProjectId, MachineId)>, workriver_unit::Fault> + Send + Sync + 'static) -> Chat<B> {
+        let subscribers: Arc<Mutex<Vec<Weak<Slot>>>> = Arc::new(Mutex::new(Vec::new()));
         let heard = Arc::clone(&subscribers);
-        b.watch(Box::new(move |c| heard.lock().unwrap_or_else(PoisonError::into_inner).retain(|s| s.send(c).is_ok())));
-        Chat { b, subscribers }
+        b.watch(
+            OWN,
+            Box::new(move |c| {
+                heard.lock().unwrap_or_else(PoisonError::into_inner).retain(|w| match w.upgrade() {
+                    Some(slot) => {
+                        let mut pending = slot.pending.lock().unwrap_or_else(PoisonError::into_inner);
+                        *pending = Some(pending.map_or(c, |p| p.with(c)));
+                        slot.ready.notify_all();
+                        true
+                    }
+                    None => false,
+                })
+            }),
+        );
+        Chat { b, team_of: Box::new(team_of), subscribers }
     }
 
-    pub fn backend(&self) -> &B {
-        &self.b
+    /// The channel of a place, when it is usable: a project's always, an intent's once
+    /// `team_of` answers.
+    fn info(&self, view: &B::View<'_>, channel: &Channel) -> Result<Option<Info>> {
+        Ok(match channel {
+            Channel::Project(p) => Some(Info { key: ChannelKey { project: p.clone(), intent: None }, orderer: Side::Project }),
+            Channel::Intent(i) => (self.team_of)(&self.b, view, i)?.map(|(project, team)| Info { key: ChannelKey { project, intent: Some(i.clone()) }, orderer: Side::Machine(team) }),
+        })
+    }
+
+    /// The channel of a stored message (its project is stored with it).
+    fn info_of(&self, view: &B::View<'_>, m: &Message) -> Result<Option<Info>> {
+        Ok(self.info(view, &m.place.channel)?.filter(|i| i.key.project == m.project))
+    }
+
+    /// Whether `places` holds a place or a message of the channel `info` (section 5's rule).
+    fn holds(places: &Places, info: &Info, what: Holds<'_>) -> bool {
+        match places {
+            Places::All => true,
+            Places::Project(p) => info.key.project == *p,
+            Places::Intent(i) => info.key.intent.as_ref() == Some(i),
+            Places::Thread { intent, root } => {
+                info.key.intent.as_ref() == Some(intent)
+                    && match what {
+                        Holds::Place(place) => place.root.as_ref() == Some(root),
+                        Holds::Message(id, place) => id == root || place.root.as_ref() == Some(root),
+                    }
+            }
+        }
+    }
+
+    /// The usable channel of `place` within `places`, or the refusal.
+    fn reach(&self, view: &B::View<'_>, places: &Places, place: &Place) -> Result<Info> {
+        match self.info(view, &place.channel)? {
+            Some(info) if Self::holds(places, &info, Holds::Place(place)) => Ok(info),
+            _ => refuse(Refusal::OutOfScope),
+        }
+    }
+
+    /// Whether `scope` may read the message now.
+    fn may_read(&self, view: &B::View<'_>, scope: &Scope, m: &Message) -> Result<bool> {
+        Ok(self.info_of(view, m)?.is_some_and(|info| Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place))))
+    }
+
+    /// A thread's root: a main-line message of the same channel, here.
+    fn check_root(&self, view: &B::View<'_>, info: &Info, place: &Place) -> Result<()> {
+        let Some(root) = &place.root else { return Ok(()) };
+        match self.b.message(OWN, view, root, None)? {
+            Some(r) if r.place.channel != place.channel || r.project != info.key.project => refuse(Refusal::RootElsewhere),
+            Some(r) if r.place.root.is_some() => refuse(Refusal::RootIsReply),
+            Some(_) => Ok(()),
+            None => refuse(Refusal::RootElsewhere),
+        }
     }
 
     /// Posts a message in the caller's unit and returns its id (chat.md sections 2 and 3).
-    ///
-    /// `place` none: an agent answers in the place of the message that started its turn,
-    /// only when `turn` is certain and that turn is the one a delivery was bound to.
     #[allow(clippy::too_many_arguments)]
-    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Option<Place>, text: &str, routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId> {
-        let author = scope.who.author();
+    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str, routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId> {
         if let Some(t) = &turn.0
             && scope.agent().is_none_or(|(id, _)| *id != t.agent)
         {
             return refuse(Refusal::TurnOfAnother);
         }
-        let bound = match &turn.0 {
-            Some(t) => self.b.bound_to(B::view(tx), t)?,
-            None => None,
-        };
-        let place = match (place, &bound) {
-            (Some(p), _) => p,
-            (None, Some(b)) => b.place.clone(),
-            (None, None) => return refuse(Refusal::NoPlace),
-        };
-        let Some(area) = scope.posting(&place) else { return refuse(Refusal::OutOfScope) };
-        if let Some(root) = &place.root {
-            match self.b.message(B::view(tx), root, None)? {
-                None => return refuse(Refusal::RootElsewhere),
-                Some(r) if r.place.channel != place.channel || r.project != *area.project() => return refuse(Refusal::RootElsewhere),
-                Some(r) if r.place.root.is_some() => return refuse(Refusal::RootIsReply),
-                Some(_) => {}
-            }
-        }
+        let info = self.reach(B::view(tx), &scope.post, &place)?;
+        self.check_root(B::view(tx), &info, &place)?;
         let text = text::clean(text);
         if text.trim().is_empty() {
             return refuse(Refusal::EmptyText);
         }
-        let (recipient, side) = route(&scope.who, area, routing.recipient, routing.side)?;
-        let channel = key(area);
-        let id = self.b.put_message(tx, &NewMessage {
-            channel: &channel,
+        if scope.who == Who::Human && routing.recipient.is_none() {
+            return refuse(Refusal::Routing("a post of the user has a recipient"));
+        }
+        fits(&info, routing.recipient.as_ref(), routing.side.as_ref())?;
+        let author = scope.who.author();
+        let id = self.b.put_message(OWN, tx, &NewMessage {
+            channel: &info.key,
             root: place.root.as_ref(),
             author: &author,
             turn: turn.0.as_ref().map(|t| (t.generation, t.n)),
             kind: if record.is_some() { Kind::System } else { Kind::Text },
             text: &text,
             record: record.as_ref(),
-            recipient: recipient.as_ref(),
-            side: side.as_ref(),
+            recipient: routing.recipient.as_ref(),
+            side: routing.side.as_ref(),
             ord: routing.ord,
+            resend_of: None,
         })?;
-        self.b.place(tx, &id, &area.orderer())?;
+        self.b.place(OWN, tx, &id, &info.orderer)?;
         // A post that certainly belongs to a turn that ended without a visible answer.
-        if let Some(b) = bound
+        if let Some(t) = &turn.0
+            && let Some(b) = self.b.bound_to(OWN, B::view(tx), t)?
             && b.receipt.outcome == Some(Outcome::Ended)
-            && b.place == place
+            && b.channel == info.key
+            && b.root == place.root
         {
-            self.b.put_receipt(tx, &b.key, &Receipt { outcome: Some(Outcome::Answered), ..b.receipt })?;
+            self.b.put_receipt(OWN, tx, &b.key, &Receipt { outcome: Some(Outcome::Answered), ..b.receipt })?;
         }
+        Ok(id)
+    }
+
+    /// The user re-sends their own message whose delivery ended final and possibly unseen
+    /// (chat.md 4, `resend`): a new message in the same place, with the same text and
+    /// recipient, `resend_of` the original.
+    pub fn resend(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId, routing: Routing) -> Result<MessageId> {
+        if scope.who != Who::Human {
+            return refuse(Refusal::NotTheUser);
+        }
+        let view = B::view(tx);
+        let Some(m) = self.b.message(OWN, view, &message, None)? else { return refuse(Refusal::NoSuchMessage) };
+        let info = match self.info_of(view, &m)? {
+            Some(info) if Self::holds(&scope.post, &info, Holds::Message(&m.id, &m.place)) => info,
+            _ => return refuse(Refusal::OutOfScope),
+        };
+        resendable(&m, self.b.resent(OWN, view, &m.id)?)?;
+        if routing.recipient != m.recipient {
+            return refuse(Refusal::Routing("a resend goes to the original's recipient"));
+        }
+        fits(&info, routing.recipient.as_ref(), routing.side.as_ref())?;
+        let id = self.b.put_message(OWN, tx, &NewMessage {
+            channel: &info.key,
+            root: m.place.root.as_ref(),
+            author: &Author::Human,
+            turn: None,
+            kind: Kind::Text,
+            text: &m.text,
+            record: None,
+            recipient: routing.recipient.as_ref(),
+            side: routing.side.as_ref(),
+            ord: routing.ord,
+            resend_of: Some(&m.id),
+        })?;
+        self.b.place(OWN, tx, &id, &info.orderer)?;
         Ok(id)
     }
 
@@ -135,16 +275,15 @@ impl<B: ChatStore> Chat<B> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
         }
-        let Some(m) = self.b.message(B::view(tx), &message, None)? else { return refuse(Refusal::NoSuchMessage) };
-        if !scope.may_read(&m.id, &m.place) {
+        let Some(m) = self.b.message(OWN, B::view(tx), &message, None)? else { return refuse(Refusal::NoSuchMessage) };
+        if !self.may_read(B::view(tx), scope, &m)? {
             return refuse(Refusal::OutOfScope);
         }
-        let Some(recipient) = m.recipient.clone().filter(|r| *r != Recipient::Human) else { return refuse(Refusal::NotVoidable) };
-        if m.author != Author::Human || self.b.receipt(B::view(tx), &DeliveryKey { message: m.id.clone(), recipient })?.is_some() {
+        if m.author != Author::Human || m.recipient.is_none() || m.recipient == Some(Recipient::Human) || m.receipt.is_some() {
             return refuse(Refusal::NotVoidable);
         }
         if !m.void_requested {
-            self.b.void(tx, &message)?;
+            self.b.void(OWN, tx, &message)?;
         }
         Ok(())
     }
@@ -158,135 +297,199 @@ impl<B: ChatStore> Chat<B> {
         if hub != scope.hub {
             return refuse(Refusal::OtherPageMachine);
         }
-        let Some(area) = scope.reading(&place) else { return refuse(Refusal::OutOfScope) };
-        Ok(self.b.put_read(tx, &key(area), place.root.as_ref(), upto)?)
+        let info = self.reach(B::view(tx), &scope.read, &place)?;
+        Ok(self.b.put_read(OWN, tx, &info.key, place.root.as_ref(), upto)?)
     }
 
-    /// The next message to hand to the idle agent, or none: one, never a list, and none while
-    /// an earlier delivery to it is accepted and not yet issued (chat.md 3 and 4).
-    ///
-    /// Inputs of the page machine's side first, by `ord`; then the others: within a channel
-    /// by `pos`, between channels by time, then id.
-    pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, agent: AgentId) -> Result<Option<Pending>> {
-        let Some((id, role)) = scope.agent() else { return refuse(Refusal::Delivery("the scope is not the agent's")) };
-        if *id != agent {
-            return refuse(Refusal::Delivery("the scope is not the agent's"));
+    /// The messages written in P that name `side` and have no receipt, by `ord`, after
+    /// `after`, at most `limit`; none while inputs are held (chat.md 4, `waiting`).
+    pub fn waiting(&self, read: &B::View<'_>, side: &Side, inputs: Inputs, after: Option<Ord>, limit: u32) -> Result<Vec<Pending>> {
+        if inputs == Inputs::Held {
+            return Ok(Vec::new());
         }
-        if self.b.has_unissued(read, &agent)? {
+        let found = self.b.inputs_for(OWN, read, side, after, limit.clamp(1, MOST_PER_PAGE))?;
+        found.into_iter().map(|w| Ok(Pending { key: DeliveryKey { message: w.id.clone(), recipient: w.recipient }, input: true, ord: w.ord, message: self.b.message(OWN, read, &w.id, None)? })).collect()
+    }
+
+    /// The next message to hand to the agent of `scope`, or none: one, never a list, and none
+    /// while a delivery to it is in progress (chat.md 3 and 4).
+    ///
+    /// Inputs written in P first, by `ord` (passed over while held); then the others: the
+    /// earliest by time and id, and of its channel the earliest by `pos`.
+    pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, inputs: Inputs) -> Result<Option<Pending>> {
+        let Some((agent, role)) = scope.agent() else { return refuse(Refusal::Delivery("the scope is not an agent's")) };
+        if self.b.busy(OWN, read, agent)? {
             return Ok(None);
         }
-        let managed: Vec<ProjectId> = match role {
-            Role::Manager => scope.read.iter().filter(|a| matches!(a, Area::Project(_))).map(|a| a.project().clone()).collect(),
-            _ => Vec::new(),
+        let mut who = vec![Addressed { recipient: Recipient::Agent(agent.clone()), project: None, intent: None }];
+        match (role, &scope.read) {
+            (Role::Manager, Places::Project(p)) => who.push(Addressed { recipient: Recipient::Manager, project: Some(p.clone()), intent: None }),
+            (Role::Teamlead, Places::Intent(i)) => who.push(Addressed { recipient: Recipient::Teamlead, project: None, intent: Some(i.clone()) }),
+            _ => {}
+        }
+        let mut next: Option<Waiting> = None;
+        if inputs == Inputs::Open {
+            for w in &who {
+                if let Some(c) = self.b.first_input(OWN, read, w)?
+                    && next.as_ref().is_none_or(|n| c.ord < n.ord)
+                {
+                    next = Some(c);
+                }
+            }
+        }
+        if next.is_none() {
+            let mut earliest: Option<Waiting> = None;
+            for w in &who {
+                if let Some(c) = self.b.first_spoken(OWN, read, w)?
+                    && earliest.as_ref().is_none_or(|e| (&c.created_at, &c.id) < (&e.created_at, &e.id))
+                {
+                    earliest = Some(c);
+                }
+            }
+            if let Some(e) = earliest {
+                next = self.b.head_of(OWN, read, &who, &e.channel)?.or(Some(e));
+            }
+        }
+        let Some(next) = next else { return Ok(None) };
+        let message = match self.b.message(OWN, read, &next.id, None)? {
+            Some(m) if self.may_read(read, scope, &m)? => Some(m),
+            _ => None,
         };
-        let led: Vec<ChannelKey> = match role {
-            Role::Teamlead => scope.read.iter().filter(|a| matches!(a, Area::Intent { .. })).map(key).collect(),
-            _ => Vec::new(),
-        };
-        let Some(next) = first(self.b.waiting(read, &agent, &managed, &led)?) else { return Ok(None) };
-        let key = DeliveryKey { message: next.id.clone(), recipient: next.recipient.clone() };
-        let message = self.b.message(read, &next.id, None)?.filter(|m| scope.may_read(&m.id, &m.place));
-        Ok(Some(Pending { key, message }))
+        Ok(Some(Pending { key: DeliveryKey { message: next.id, recipient: next.recipient }, input: next.ord.is_some(), ord: next.ord, message }))
     }
 
-    /// The recipient's side takes the delivery up for `agent` in `generation` (inputs.md
-    /// 1.3 step 1) and answers what it recorded. Accepting asks the scope again: a message
-    /// the agent may no longer read is `not_visible`; a voided one is `voided`. A receipt
-    /// that exists is kept as it is.
-    pub fn accept(&self, tx: &mut B::Unit<'_>, scope: &Scope, d: DeliveryKey, agent: AgentId, generation: u32, outcome: Accept) -> Result<Accept> {
-        let Some(m) = self.b.message(B::view(tx), &d.message, None)? else { return refuse(Refusal::NoSuchMessage) };
-        if m.recipient.as_ref() != Some(&d.recipient) {
+    /// The recipient's side takes the delivery up (chat.md 3.2 and 4, `accept`). Only
+    /// [`Taken::Accepted`] lets the runtime prompt.
+    /// Needs (through the port): serial with every other `accept` for the same agent.
+    pub fn accept(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, target: Option<Target<'_>>, outcome: Accept, inputs: Inputs) -> Result<Taken> {
+        if let Some(r) = self.b.receipt(OWN, B::view(tx), &d)? {
+            return Ok(Taken::Already(r));
+        }
+        let Some(m) = self.b.message(OWN, B::view(tx), &d.message, None)? else { return refuse(Refusal::NoSuchMessage) };
+        if m.recipient.as_ref() != Some(&d.recipient) || d.recipient == Recipient::Human {
             return refuse(Refusal::Delivery("the message has another recipient"));
-        }
-        if let Some(r) = self.b.receipt(B::view(tx), &d)? {
-            return Ok(match r.progress {
-                Progress::NotAccepted => Accept::NotAccepted(r.reason.unwrap_or(Reason::NoTarget)),
-                _ => Accept::Accepted,
-            });
-        }
-        let Some((id, role)) = scope.agent() else { return refuse(Refusal::Delivery("the scope is not the agent's")) };
-        let fits = match &d.recipient {
-            Recipient::Agent(named) => *named == agent,
-            Recipient::Manager => role == Role::Manager,
-            Recipient::Teamlead => role == Role::Teamlead,
-            Recipient::Human => false,
-        };
-        if *id != agent || !fits {
-            return refuse(Refusal::Delivery("the agent is not the message's recipient"));
         }
         if let Accept::NotAccepted(r) = outcome
             && r.is_unconfirmed()
         {
             return refuse(Refusal::Delivery("not a reason for not accepting"));
         }
+        let agent = match &target {
+            Some(t) => {
+                let Some((id, role)) = t.scope.agent() else { return refuse(Refusal::Delivery("the target's scope is not an agent's")) };
+                let holds = match &d.recipient {
+                    Recipient::Agent(named) => named == id,
+                    Recipient::Manager => role == Role::Manager && t.scope.read == Places::Project(m.project.clone()),
+                    Recipient::Teamlead => role == Role::Teamlead && matches!((&t.scope.read, &m.place.channel), (Places::Intent(i), Channel::Intent(c)) if i == c),
+                    Recipient::Human => false,
+                };
+                if !holds {
+                    return refuse(Refusal::Delivery("the target is not the message's recipient"));
+                }
+                Some(id.clone())
+            }
+            None => match outcome {
+                Accept::NotAccepted(r) if r.names_no_agent() => None,
+                _ => return refuse(Refusal::Delivery("with no target only a refusal that names no agent is taken")),
+            },
+        };
+        if inputs == Inputs::Held && m.ord.is_some() {
+            return Ok(Taken::Later);
+        }
+        if let Some(a) = &agent
+            && self.b.busy(OWN, B::view(tx), a)?
+        {
+            return Ok(Taken::Later);
+        }
         let decided = if m.void_requested {
             Accept::NotAccepted(Reason::Voided)
-        } else if !scope.may_read(&m.id, &m.place) {
+        } else if let Some(t) = &target
+            && !self.may_read(B::view(tx), t.scope, &m)?
+        {
             Accept::NotAccepted(Reason::NotVisible)
         } else {
             outcome
         };
-        let (progress, reason) = match decided {
-            Accept::Accepted => (Progress::Accepted, None),
-            Accept::NotAccepted(r) => (Progress::NotAccepted, Some(r)),
+        let target = agent.zip(target.map(|t| t.generation));
+        let (receipt, taken) = match decided {
+            Accept::Accepted => (Receipt { target, turn: None, progress: Progress::Accepted, reason: None, outcome: None }, Taken::Accepted),
+            Accept::NotAccepted(r) => (Receipt { target, turn: None, progress: Progress::NotAccepted, reason: Some(r), outcome: None }, Taken::NotAccepted(r)),
         };
-        self.b.put_receipt(tx, &d, &Receipt { agent, generation, turn: None, progress, reason, outcome: None })?;
-        Ok(decided)
+        self.b.put_receipt(OWN, tx, &d, &receipt)?;
+        Ok(taken)
+    }
+
+    /// The prompt was handed on and no confirmation came: `accepted` becomes `unconfirmed`
+    /// with no reason; every other receipt stays as it is.
+    pub fn reconciling(&self, tx: &mut B::Unit<'_>, d: DeliveryKey) -> Result<()> {
+        let Some((r, _)) = self.b.held(OWN, tx, &d)? else { return refuse(Refusal::Delivery("no receipt here")) };
+        if r.progress != Progress::Accepted {
+            return Ok(());
+        }
+        Ok(self.b.put_receipt(OWN, tx, &d, &Receipt { progress: Progress::Unconfirmed, reason: None, ..r })?)
     }
 
     /// The runtime confirms the prompt was given and started `turn`: the turn is bound now,
-    /// from what the runtime returned (inputs.md 1.3 step 4). A final `unconfirmed` may
-    /// become `confirmed` this way; nothing else changes a final receipt.
+    /// from what the runtime returned, as chat.md 3.2's table allows.
     pub fn confirm(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, turn: Turn, outcome: Confirm) -> Result<()> {
         let Confirm::Handed = outcome;
-        let Some(r) = self.b.receipt(B::view(tx), &d)? else { return refuse(Refusal::Delivery("no receipt to confirm")) };
-        if r.agent != turn.agent || r.generation != turn.generation {
+        let Some((r, _)) = self.b.held(OWN, tx, &d)? else { return refuse(Refusal::Delivery("no receipt to confirm")) };
+        if r.target != Some((turn.agent.clone(), turn.generation)) {
             return refuse(Refusal::Delivery("the turn is of another agent or generation"));
         }
         match r.progress {
-            Progress::NotAccepted => refuse(Refusal::Delivery("the delivery was not accepted")),
             Progress::Confirmed if r.turn == Some(turn.n) => Ok(()),
             Progress::Confirmed => refuse(Refusal::Delivery("the delivery is bound to another turn")),
-            Progress::Accepted | Progress::Unconfirmed => {
+            _ if promotable(&r) => {
                 let bound = Receipt { turn: Some(turn.n), progress: Progress::Confirmed, reason: None, outcome: Some(Outcome::Handed), ..r };
-                Ok(self.b.put_receipt(tx, &d, &bound)?)
+                Ok(self.b.put_receipt(OWN, tx, &d, &bound)?)
             }
+            _ => refuse(Refusal::Delivery("the receipt is final")),
         }
     }
 
-    /// The delivery ended without a confirmation, final, with its code (inputs.md 1.2). Only
-    /// an accepted delivery changes.
+    /// A delivery in progress ends without a confirmation, final, with its code (inputs.md
+    /// 1.2). A final receipt stays as it is.
     pub fn end_unconfirmed(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, reason: Reason) -> Result<()> {
         if !reason.is_unconfirmed() {
             return refuse(Refusal::Delivery("not a reason for ending unconfirmed"));
         }
-        let Some(r) = self.b.receipt(B::view(tx), &d)? else { return refuse(Refusal::Delivery("no receipt to end")) };
-        if r.progress != Progress::Accepted {
+        let Some((r, _)) = self.b.held(OWN, tx, &d)? else { return refuse(Refusal::Delivery("no receipt to end")) };
+        if !r.in_progress() {
             return Ok(());
         }
-        Ok(self.b.put_receipt(tx, &d, &Receipt { progress: Progress::Unconfirmed, reason: Some(reason), ..r })?)
+        Ok(self.b.put_receipt(OWN, tx, &d, &Receipt { progress: Progress::Unconfirmed, reason: Some(reason), ..r })?)
     }
 
     /// A turn ended. It settles only the delivery it names, when that receipt's agent and
     /// generation are the turn's and no other turn is bound to it (chat.md 3.2): `answered`
     /// when the agent posted in that turn in the message's place; `not_answered` only when
-    /// the sidecar saw the turn's posts completely; `ended` otherwise. A turn the harness
-    /// started by itself (`by` none) settles nothing.
+    /// the sidecar saw the turn's posts completely; `ended` otherwise, and always when the
+    /// message is gone. A turn the harness started by itself (`by` none) settles nothing.
     pub fn turn_ended(&self, tx: &mut B::Unit<'_>, turn: Turn, by: Option<DeliveryKey>, posts: Posts) -> Result<()> {
         let Some(d) = by else { return Ok(()) };
-        let Some(r) = self.b.receipt(B::view(tx), &d)? else { return Ok(()) };
-        let matches = r.agent == turn.agent && r.generation == turn.generation && r.turn.is_none_or(|n| n == turn.n);
-        if !matches || r.progress == Progress::NotAccepted {
+        let Some((r, here)) = self.b.held(OWN, tx, &d)? else { return Ok(()) };
+        let matches = r.target == Some((turn.agent.clone(), turn.generation)) && r.turn.is_none_or(|n| n == turn.n);
+        if !matches || !(r.progress == Progress::Confirmed || promotable(&r)) {
             return Ok(());
         }
-        let Some(m) = self.b.message(B::view(tx), &d.message, None)? else { return Ok(()) };
-        let channel = ChannelKey { project: m.project.clone(), channel: m.place.channel.clone() };
-        let found = if self.b.posted_in(B::view(tx), &channel, m.place.root.as_ref(), &turn)? {
-            Outcome::Answered
-        } else if posts == Posts::Complete {
-            Outcome::NotAnswered
-        } else {
-            Outcome::Ended
+        let message = if here { self.b.message(OWN, B::view(tx), &d.message, None)? } else { None };
+        let found = match message {
+            None => Outcome::Ended,
+            Some(m) => {
+                let intent = match &m.place.channel {
+                    Channel::Intent(i) => Some(i.clone()),
+                    Channel::Project(_) => None,
+                };
+                let channel = ChannelKey { project: m.project.clone(), intent };
+                if self.b.posted_in(OWN, B::view(tx), &channel, m.place.root.as_ref(), &turn)? {
+                    Outcome::Answered
+                } else if posts == Posts::Complete {
+                    Outcome::NotAnswered
+                } else {
+                    Outcome::Ended
+                }
+            }
         };
         let outcome = match (r.progress, r.outcome) {
             // Settled already: `ended` may still become `answered`, never `not_answered`.
@@ -295,61 +498,122 @@ impl<B: ChatStore> Chat<B> {
             _ => found,
         };
         let settled = Receipt { turn: Some(turn.n), progress: Progress::Confirmed, reason: None, outcome: Some(outcome), ..r };
-        Ok(self.b.put_receipt(tx, &d, &settled)?)
+        Ok(self.b.put_receipt(OWN, tx, &d, &settled)?)
     }
 
-    /// One page of a place, oldest first: up to `limit` placed messages before `before`, and
-    /// on the newest page the messages not placed yet (chat.md 3.1). A long text comes with
-    /// its beginning only.
-    pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Pos>, limit: u32, hub: Hub) -> Result<Page> {
+    /// Every delivery in progress whose receipt `side` wrote, at most one per agent, each
+    /// saying whether its message is still here (chat.md 4, `in_progress`).
+    pub fn in_progress(&self, read: &B::View<'_>, side: &Side) -> Result<Vec<InProgress>> {
+        Ok(self.b.in_progress(OWN, read, side)?.into_iter().map(|(key, receipt, message_here)| InProgress { key, receipt, message_here }).collect())
+    }
+
+    /// One page of a place, oldest first: at most `limit` messages before `before`, reading
+    /// back from the newest through the unplaced tail, then the placed messages by `pos`. A
+    /// long text comes with its beginning only.
+    pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>, limit: u32, hub: Hub) -> Result<Page> {
         if hub != scope.hub {
             return refuse(Refusal::OtherPageMachine);
         }
-        let Some(area) = scope.reading(&place) else { return refuse(Refusal::OutOfScope) };
-        let (channel, orderer) = (key(area), area.orderer());
+        let info = self.reach(read, &scope.read, &place)?;
+        self.check_root(read, &info, &place)?;
         let limit = limit.clamp(1, MOST_PER_PAGE);
-        let mut messages = self.b.page(read, &channel, place.root.as_ref(), &orderer, before, limit + 1, CUT)?;
-        let more = messages.len() > limit as usize;
-        messages.truncate(limit as usize);
-        messages.reverse();
-        let mut unplaced = match before {
-            None => self.b.unplaced(read, &channel, place.root.as_ref(), &orderer, CUT)?,
-            Some(_) => Vec::new(),
+        let want = limit + 1;
+        let root = place.root.as_ref();
+        let mut got = match &before {
+            Some(Cursor(Mark::Placed(_))) => Vec::new(),
+            _ => {
+                let from = match &before {
+                    Some(Cursor(Mark::TailOrd { ord, created_at, id })) => TailFrom::Ord { ord: *ord, created_at, id },
+                    Some(Cursor(Mark::TailRest { created_at, id })) => TailFrom::Rest { created_at, id },
+                    _ => TailFrom::Newest,
+                };
+                self.b.tail(OWN, read, &info.key, root, &info.orderer, &from, want, CUT)?
+            }
         };
-        for m in messages.iter_mut().chain(unplaced.iter_mut()) {
+        if got.len() < want as usize {
+            let before = match &before {
+                Some(Cursor(Mark::Placed(pos))) => Some(*pos),
+                _ => None,
+            };
+            got.extend(self.b.placed(OWN, read, &info.key, root, &info.orderer, before, want - got.len() as u32, CUT)?);
+        }
+        let more = got.len() > limit as usize;
+        got.truncate(limit as usize);
+        let older = match (more, got.last()) {
+            (true, Some(m)) => Some(Cursor(match (m.pos, m.ord) {
+                (Some(pos), _) => Mark::Placed(pos),
+                (None, Some(ord)) => Mark::TailOrd { ord, created_at: m.created_at.clone(), id: m.id.clone() },
+                (None, None) => Mark::TailRest { created_at: m.created_at.clone(), id: m.id.clone() },
+            })),
+            _ => None,
+        };
+        got.reverse();
+        for m in &mut got {
             if m.long {
                 m.text = text::beginning(&m.text);
             }
         }
-        Ok(Page { messages, more, unplaced, hub })
+        Ok(Page { messages: got, older, hub })
     }
 
     /// One message, whole.
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message> {
-        let Some(m) = self.b.message(read, &message, None)? else { return refuse(Refusal::NoSuchMessage) };
-        let Some(area) = scope.read.iter().find(|a| a.holds_message(&m.id, &m.place)) else { return refuse(Refusal::OutOfScope) };
-        if m.project != *area.project() {
-            return refuse(Refusal::OutOfScope);
+        let Some(m) = self.b.message(OWN, read, &message, None)? else { return refuse(Refusal::NoSuchMessage) };
+        match self.info_of(read, &m)? {
+            Some(info) if Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place)) => Ok(self.b.message(OWN, read, &message, Some(&info.orderer))?.unwrap_or(m)),
+            _ => refuse(Refusal::OutOfScope),
         }
-        Ok(self.b.message(read, &message, Some(&area.orderer()))?.unwrap_or(m))
     }
 
-    /// The user's unread messages, per place that has any (chat.md 3.3).
+    /// The user's unread messages, per place that has any (chat.md 3.3). Each place's count
+    /// starts at the user's read position there, so a place read to its end costs one probe.
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
         }
         let mut all = Vec::new();
-        let mut seen = HashSet::new();
-        for area in scope.read.iter().filter(|a| !matches!(a, Area::Thread { .. })) {
-            if !seen.insert(area.channel()) {
-                continue;
+        let mut after = None;
+        let mut known: Option<(ChannelKey, Option<Info>)> = None;
+        while let Some(place) = self.b.mention_place_after(OWN, read, after.as_ref())? {
+            let channel = match &place.channel.intent {
+                Some(i) => Channel::Intent(i.clone()),
+                None => Channel::Project(place.channel.project.clone()),
+            };
+            if known.as_ref().is_none_or(|(k, _)| *k != place.channel) {
+                known = Some((place.channel.clone(), self.info(read, &channel)?));
             }
-            for (root, count) in self.b.unread(read, &key(area), &area.orderer())? {
-                all.push(Unread { place: Place { channel: area.channel(), root }, count });
+            let at = Place { channel, root: place.root.clone() };
+            if let Some((_, Some(info))) = &known
+                && info.key == place.channel
+                && info.orderer == place.orderer
+                && Self::holds(&scope.read, info, Holds::Place(&at))
+            {
+                let count = self.b.unread_in(OWN, read, &place)?;
+                if count > 0 {
+                    all.push(Unread { place: at, count });
+                }
             }
+            after = Some(place);
         }
         Ok(all)
+    }
+
+    /// The place of the delivery this turn is bound to, when that is certain and the agent may
+    /// read it (chat.md 3.2): where an answer that names no place goes.
+    pub fn answer_place(&self, read: &B::View<'_>, scope: &Scope, turn: &Turn) -> Result<Option<Place>> {
+        if scope.agent().is_none_or(|(id, _)| *id != turn.agent) {
+            return refuse(Refusal::TurnOfAnother);
+        }
+        let Some(b) = self.b.bound_to(OWN, read, turn)? else { return Ok(None) };
+        let channel = match &b.channel.intent {
+            Some(i) => Channel::Intent(i.clone()),
+            None => Channel::Project(b.channel.project.clone()),
+        };
+        let place = Place { channel, root: b.root };
+        Ok(match self.info(read, &place.channel)? {
+            Some(info) if info.key == b.channel && Self::holds(&scope.read, &info, Holds::Place(&place)) => Some(place),
+            _ => None,
+        })
     }
 
     /// The user's page hears of every change to chat's records after it commits.
@@ -357,68 +621,69 @@ impl<B: ChatStore> Chat<B> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);
         }
-        let (tx, rx) = mpsc::channel();
-        self.subscribers.lock().unwrap_or_else(PoisonError::into_inner).push(tx);
-        Ok(Subscription(rx))
+        let slot = Arc::new(Slot { pending: Mutex::new(None), ready: Condvar::new() });
+        self.subscribers.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(&slot));
+        Ok(Subscription(slot))
     }
 
-    /// The module's own reaction: in a unit of a side that orders channels, places the
-    /// messages of those channels that arrived from another stream, in the order the user
-    /// wrote inputs in; answers how many. `scope` is workriver's own on that side; its post
-    /// areas are the channels to look at. Safe to run again.
-    pub fn order_arrived(&self, tx: &mut B::Unit<'_>, scope: &Scope) -> Result<u32> {
+    /// The module's own reaction, in a unit of `side`: places at most `limit` messages that
+    /// another stream wrote in the channels `side` orders (the project channels for the page
+    /// machine's side, a machine's intents' channels for it), in the order the user wrote
+    /// inputs in; answers how many. The reaction calls it again, in a new unit, while it
+    /// answers `limit`. Safe to run again.
+    pub fn order_arrived(&self, tx: &mut B::Unit<'_>, side: &Side, limit: u32) -> Result<u32> {
+        let intents = matches!(side, Side::Machine(_));
         let mut placed = 0;
-        let mut seen = HashSet::new();
-        for area in &scope.post {
-            if seen.insert(area.channel()) {
-                placed += self.b.place_arrived(tx, &key(area), &area.orderer())?;
+        let mut after: Option<ChannelKey> = None;
+        while placed < limit {
+            let Some(channel) = self.b.channel_after(OWN, B::view(tx), intents, after.as_ref())? else { break };
+            let mine = match (&channel.intent, side) {
+                (None, Side::Project) => true,
+                (Some(i), Side::Machine(me)) => (self.team_of)(&self.b, B::view(tx), i)?.is_some_and(|(project, team)| project == channel.project && team == *me),
+                _ => false,
+            };
+            if mine {
+                placed += self.b.place_arrived(OWN, tx, &channel, side, limit - placed)?;
             }
+            after = Some(channel);
         }
         Ok(placed)
     }
 }
 
-fn key(area: &Area) -> ChannelKey {
-    ChannelKey { project: area.project().clone(), channel: area.channel() }
+/// Whether the recipient and its side fit each other and the channel (chat.md 2).
+fn fits(info: &Info, recipient: Option<&Recipient>, side: Option<&Side>) -> Result<()> {
+    match (recipient, side) {
+        (None | Some(Recipient::Human), None) => Ok(()),
+        (None | Some(Recipient::Human), Some(_)) => refuse(Refusal::Routing("no side answers for the user or for nobody")),
+        (Some(Recipient::Manager), Some(Side::Project)) => Ok(()),
+        (Some(Recipient::Manager), _) => refuse(Refusal::Routing("the manager answers on the page machine's side")),
+        (Some(Recipient::Teamlead), Some(s)) if info.key.intent.is_some() && *s == info.orderer => Ok(()),
+        (Some(Recipient::Teamlead), _) => refuse(Refusal::Routing("the teamlead is an intent channel's, on its team's machine")),
+        (Some(Recipient::Agent(_)), Some(_)) => Ok(()),
+        (Some(Recipient::Agent(_)), None) => refuse(Refusal::Routing("a recipient agent needs the side that answers for it")),
+    }
 }
 
-/// The one recipient and its side (chat.md 2, "Who the recipient is").
-fn route(who: &Who, area: &Area, recipient: Option<Recipient>, side: Option<Side>) -> Result<(Option<Recipient>, Option<Side>)> {
-    let routed = match (who, recipient, side) {
-        (Who::Human, None, None) => {
-            let (r, s) = area.owner();
-            (Some(r), Some(s))
-        }
-        (Who::Human, Some(Recipient::Human), _) => return refuse(Refusal::Routing("the user cannot @ the user")),
-        (_, Some(Recipient::Human), None) => (Some(Recipient::Human), None),
-        (_, None, None) => (None, None),
-        (_, Some(Recipient::Manager), Some(Side::Project)) => (Some(Recipient::Manager), Some(Side::Project)),
-        (_, Some(Recipient::Manager), _) => return refuse(Refusal::Routing("the manager answers on the page machine's side")),
-        (_, Some(r @ (Recipient::Agent(_) | Recipient::Teamlead)), Some(s)) => (Some(r), Some(s)),
-        (_, Some(Recipient::Human) | None, Some(_)) => return refuse(Refusal::Routing("no side answers for the user or for nobody")),
-        (_, Some(_), None) => return refuse(Refusal::Routing("a recipient agent needs the side that answers for it")),
-    };
-    Ok(routed)
+/// A receipt that a confirmation or a matching turn's end may still make `confirmed`:
+/// in progress, or final `no_echo` / `agent_gone` (chat.md 3.2's table).
+fn promotable(r: &Receipt) -> bool {
+    r.in_progress() || (r.progress == Progress::Unconfirmed && matches!(r.reason, Some(Reason::NoEcho | Reason::AgentGone)))
 }
 
-/// The hand-over order of chat.md 3 over what waits.
-fn first(waiting: Vec<Waiting>) -> Option<Waiting> {
-    if let Some(input) = waiting.iter().filter(|w| w.ord.is_some()).min_by_key(|w| w.ord) {
-        return Some(input.clone());
+/// Whether the user may re-send `m` (chat.md 4, `resend`), as read until the user answers the
+/// two open questions: only the user's own message, and once per message (a resend is itself
+/// eligible). The other readings change this function only.
+fn resendable(m: &Message, resent_already: bool) -> Result<()> {
+    if m.author != Author::Human {
+        return refuse(Refusal::NotResendable("only the user's own message is resent"));
     }
-    // Each channel's earliest by its order, then the earliest of those by time and id.
-    let mut heads: HashMap<&ChannelKey, &Waiting> = HashMap::new();
-    for w in &waiting {
-        let head = heads.entry(&w.channel).or_insert(w);
-        let earlier = match (w.pos, head.pos) {
-            (Some(a), Some(b)) => a < b,
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (None, None) => (&w.created_at, &w.id) < (&head.created_at, &head.id),
-        };
-        if earlier {
-            *head = w;
-        }
+    let final_unseen = m.receipt.as_ref().is_some_and(|r| r.progress == Progress::Unconfirmed && matches!(r.reason, Some(Reason::NoEcho | Reason::AgentGone | Reason::NotIssued)));
+    if !final_unseen {
+        return refuse(Refusal::NotResendable("its delivery is not final no_echo, agent_gone or not_issued"));
     }
-    heads.into_values().min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id))).cloned()
+    if resent_already {
+        return refuse(Refusal::NotResendable("it was resent already"));
+    }
+    Ok(())
 }

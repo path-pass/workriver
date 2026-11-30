@@ -6,8 +6,8 @@ mod common;
 
 use common::*;
 use workriver_chat::*;
-use workriver_store::{Replace, Stream};
-use workriver_unit::{MachineId, Side};
+use workriver_store::Stream;
+use workriver_unit::Side;
 
 fn p() -> Stream {
     Stream::PROJECT
@@ -17,21 +17,10 @@ fn m(id: &str) -> Stream {
     Stream::machine(&mid(id))
 }
 
-/// Scopes for an intent that runs on `team`.
-fn on_team(mut s: Scope, team: &str) -> Scope {
-    let fix = |a: Area| match a {
-        Area::Intent { project, intent, .. } => Area::Intent { project, intent, team: MachineId::parse(team).unwrap() },
-        other => other,
-    };
-    s.read = s.read.into_iter().map(fix).collect();
-    s.post = s.post.into_iter().map(fix).collect();
-    s
-}
-
 #[test]
 fn the_manager_in_the_project_channel_writes_and_orders_in_one_packet_of_p() {
     let h = node(H);
-    let id = h.post(&Side::Project, &manager(), Some(project_main()), "hello", Routing { ord: Some(1), ..Routing::default() }, AuthorTurn(None)).unwrap();
+    let id = h.post(&Side::Project, &manager(), project_main(), "hello", Routing::default(), AuthorTurn(None)).unwrap();
     assert_eq!((h.packets(&p()), h.packets(&m(H))), (1, 0));
     assert_eq!(h.full(&id).pos, Some(1));
 }
@@ -39,37 +28,34 @@ fn the_manager_in_the_project_channel_writes_and_orders_in_one_packet_of_p() {
 #[test]
 fn the_manager_in_the_channel_of_an_intent_on_the_page_machine_is_p_and_its_order_a_second_unit() {
     let h = node(H);
-    h.post(&Side::Project, &on_team(manager(), H), Some(intent_main()), "for the lead", Routing { ord: Some(1), ..Routing::default() }, AuthorTurn(None)).unwrap();
+    h.post(&Side::Project, &manager(), main_of(HOME_INTENT), "for the lead", Routing::default(), AuthorTurn(None)).unwrap();
     assert_eq!((h.packets(&p()), h.packets(&m(H))), (1, 0));
-    let page = h.page(&on_team(user(), H), intent_main());
-    assert_eq!((page.messages.len(), page.unplaced.len()), (0, 1), "shown at the end until placed");
-    assert_eq!(h.order_arrived(&Side::Machine(mid(H)), &on_team(system(), H)), 1);
+    let page = h.page(&user(), main_of(HOME_INTENT));
+    assert_eq!(page.messages.iter().map(|m| m.pos).collect::<Vec<_>>(), [None], "shown at the end until placed");
+    assert_eq!(h.order_arrived(&on(H), 100), 1);
     assert_eq!((h.packets(&p()), h.packets(&m(H))), (1, 1));
-    let page = h.page(&on_team(user(), H), intent_main());
-    assert_eq!((page.messages.len(), page.unplaced.len()), (1, 0));
-    assert_eq!(page.messages[0].pos, Some(1));
-    // Idempotent: nothing left to place.
-    assert_eq!(h.order_arrived(&Side::Machine(mid(H)), &on_team(system(), H)), 0);
-    // The page machine's side does not order an intent's channel.
-    assert_eq!(h.order_arrived(&Side::Project, &on_team(system(), H)), 0);
+    assert_eq!(h.page(&user(), main_of(HOME_INTENT)).messages[0].pos, Some(1));
+    assert_eq!(h.order_arrived(&on(H), 100), 0, "idempotent");
+    assert_eq!(h.order_arrived(&Side::Project, 100), 0, "the page machine's side does not order an intent's channel");
 }
 
 #[test]
 fn the_team_machine_orders_what_arrives_from_p_in_ord_order_and_delivery_does_not_wait() {
     let h = node(H);
     let x = node(X);
-    let b = h.post(&Side::Project, &user(), Some(intent_main()), "second", Routing { ord: Some(2), ..to(WORKER, on(X)) }, AuthorTurn(None)).unwrap();
-    let a = h.post(&Side::Project, &manager(), Some(intent_main()), "first", Routing { ord: Some(1), ..to(WORKER, on(X)) }, AuthorTurn(None)).unwrap();
-    let own = x.post(&on(X), &lead(), Some(intent_main()), "the lead's own", Routing::default(), AuthorTurn(None)).unwrap();
+    let b = h.post(&Side::Project, &user(), intent_main(), "second", Routing { ord: Some(2), ..to(WORKER, on(X)) }, AuthorTurn(None)).unwrap();
+    let a = h.post(&Side::Project, &manager(), intent_main(), "first", Routing { ord: Some(1), ..to(WORKER, on(X)) }, AuthorTurn(None)).unwrap();
+    let own = x.post(&on(X), &lead(), intent_main(), "the lead's own", Routing::default(), AuthorTurn(None)).unwrap();
+    // Another machine's intent arrives too; X does not order it.
+    h.post(&Side::Project, &user(), main_of(HOME_INTENT), "not X's", to_manager(), AuthorTurn(None)).unwrap();
     h.carry(&x, &p());
-    // Served before the orderer placed it.
-    assert_eq!(x.next(&worker(), WORKER).map(|p| p.key.message), Some(a.clone()));
+    assert_eq!(x.next(&worker()).map(|p| p.key.message), Some(a.clone()), "served before the orderer placed it");
     let page = x.page(&user(), intent_main());
-    assert_eq!(page.messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), std::slice::from_ref(&own));
-    assert_eq!(page.unplaced.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), [a.clone(), b.clone()]);
-    assert_eq!(x.order_arrived(&on(X), &system()), 2);
+    assert_eq!(page.messages.iter().map(|m| (m.id.clone(), m.pos)).collect::<Vec<_>>(), vec![(own.clone(), Some(1)), (a.clone(), None), (b.clone(), None)]);
+    assert_eq!(x.order_arrived(&on(X), 1), 1, "at most the limit per unit");
+    assert_eq!(x.order_arrived(&on(X), 100), 1);
+    assert_eq!(x.order_arrived(&on(X), 100), 0);
     assert_eq!(x.texts(&user(), intent_main()), ["the lead's own", "first", "second"]);
-    // The order rows are the team's machine's stream; the page machine reads them there.
     x.carry(&h, &m(X));
     assert_eq!(h.texts(&user(), intent_main()), ["the lead's own", "first", "second"]);
 }
@@ -77,51 +63,54 @@ fn the_team_machine_orders_what_arrives_from_p_in_ord_order_and_delivery_does_no
 #[test]
 fn only_the_ordering_machines_order_is_read() {
     let h = node(H);
-    // H places a message of an intent channel that X orders, as if it were the orderer.
-    h.post(&Side::Project, &user(), Some(intent_main()), "m", Routing::default(), AuthorTurn(None)).unwrap();
-    assert_eq!(h.order_arrived(&Side::Machine(mid(H)), &on_team(system(), H)), 1);
+    h.post(&Side::Project, &user(), intent_main(), "m", to_lead(), AuthorTurn(None)).unwrap();
+    // H writes an order row of an intent channel X orders, behind chat's rules.
+    h.raw()
+        .execute(
+            "INSERT INTO chat_order SELECT id, ?1, created_at, project_id, intent_id, '', 1, 0 FROM message",
+            [H],
+        )
+        .unwrap();
     let page = h.page(&user(), intent_main());
-    assert_eq!((page.messages.len(), page.unplaced.len()), (0, 1), "H's order is not X's");
+    assert_eq!(page.messages.iter().map(|m| m.pos).collect::<Vec<_>>(), [None], "H's order is not X's");
 }
 
 #[test]
 fn a_delivery_to_the_manager_is_p_and_to_a_worker_its_machines() {
     let h = node(H);
     let x = node(X);
-    let q = x.post(&on(X), &lead(), Some(intent_main()), "please merge", Routing { recipient: Some(Recipient::Manager), side: Some(Side::Project), ord: None }, AuthorTurn(None)).unwrap();
+    let q = x.post(&on(X), &lead(), intent_main(), "please merge", to_manager(), AuthorTurn(None)).unwrap();
     x.carry(&h, &m(X));
-    let d = h.next(&manager(), MANAGER).unwrap().key;
+    let d = h.next(&manager()).unwrap().key;
     assert_eq!(d.message, q);
     let before = h.packets(&p());
-    h.accept(&Side::Project, &manager(), &d, MANAGER, 1, Accept::Accepted).unwrap();
+    assert_eq!(h.accept(&Side::Project, &d, &manager(), 1, Accept::Accepted), Ok(Taken::Accepted));
     assert_eq!(h.packets(&p()), before + 1);
-    // The receipt travels with P and is read on the team's machine too.
     h.carry(&x, &p());
     assert_eq!(x.receipt(&q).unwrap().progress, Progress::Accepted);
 
-    let w = h.post(&Side::Project, &user(), Some(intent_main()), "for the worker", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
+    let w = h.post(&Side::Project, &user(), intent_main(), "for the worker", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
     h.carry(&x, &p());
     let before = x.packets(&m(X));
-    x.accept(&on(X), &worker(), &DeliveryKey { message: w.clone(), recipient: Recipient::Agent(AgentId(WORKER.into())) }, WORKER, 1, Accept::Accepted).unwrap();
+    x.accept(&on(X), &key(&w, WORKER), &worker(), 1, Accept::Accepted).unwrap();
     assert_eq!(x.packets(&m(X)), before + 1);
-    // The user as recipient has no delivery.
-    let u = x.post(&on(X), &worker(), Some(intent_main()), "for the user", Routing { recipient: Some(Recipient::Human), side: None, ord: None }, AuthorTurn(None)).unwrap();
-    assert_eq!(x.next(&worker(), WORKER), None);
-    assert_eq!(x.receipt(&u), None);
+    let u = x.post(&on(X), &lead(), intent_main(), "for the user", to_user(), AuthorTurn(None)).unwrap();
+    assert_eq!(x.receipt(&u), None, "the user as recipient has no delivery");
 }
 
 #[test]
 fn a_receipt_written_by_another_side_is_not_read() {
     let h = node(H);
     let x = node(X);
-    let w = h.post(&Side::Project, &user(), Some(intent_main()), "for the worker", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
+    let w = h.post(&Side::Project, &user(), intent_main(), "for the worker", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
     h.carry(&x, &p());
-    let d = DeliveryKey { message: w.clone(), recipient: Recipient::Agent(AgentId(WORKER.into())) };
-    // H cannot write it for its own machine's side: it is X's.
-    assert!(h.accept(&Side::Machine(mid(H)), &worker(), &d, WORKER, 1, Accept::Accepted).is_err());
-    x.accept(&on(X), &worker(), &d, WORKER, 1, Accept::Accepted).unwrap();
+    let d = key(&w, WORKER);
+    assert!(h.accept(&on(H), &d, &worker(), 1, Accept::Accepted).is_err(), "H cannot write X's receipt");
+    x.accept(&on(X), &d, &worker(), 1, Accept::Accepted).unwrap();
     x.carry(&h, &m(X));
     assert_eq!(h.receipt(&w).unwrap().progress, Progress::Accepted);
+    assert_eq!(h.in_progress(&on(H)), vec![], "H lists only its own receipts");
+    assert_eq!(x.in_progress(&on(X)).len(), 1);
 }
 
 #[test]
@@ -129,20 +118,31 @@ fn an_order_row_whose_message_is_gone_is_neither_shown_nor_counted() {
     let h = node(H);
     let x = node(X);
     let g = node(G);
-    let gone = h.post(&Side::Project, &manager(), Some(intent_main()), "in a tail that is voided", Routing { recipient: Some(Recipient::Human), side: None, ord: Some(1) }, AuthorTurn(None)).unwrap();
+    let gone = h.post(&Side::Project, &manager(), intent_main(), "in a tail that is voided", to_user(), AuthorTurn(None)).unwrap();
     h.carry(&x, &p());
-    assert_eq!(x.order_arrived(&on(X), &system()), 1);
+    assert_eq!(x.order_arrived(&on(X), 100), 1);
     assert_eq!(x.texts(&user(), intent_main()), ["in a tail that is voided"]);
     assert_eq!(x.read(|v| x.chat.unread(v, &user())).unwrap().len(), 1);
-    // P is replaced by another page machine's, without that message.
-    g.post(&Side::Project, &manager(), Some(project_main()), "the new page machine's", Routing { ord: Some(1), ..Routing::default() }, AuthorTurn(None)).unwrap();
-    let whole = g.b().read_handle().build_whole(&p()).unwrap();
-    x.b().apply_whole(&whole, Replace::Regardless).unwrap();
+    g.post(&Side::Project, &manager(), project_main(), "the new page machine's", Routing::default(), AuthorTurn(None)).unwrap();
+    x.take_p_whole(&g);
     assert!(x.read(|v| x.chat.full(v, &user(), gone.clone())).is_err());
-    let page = x.page(&user(), intent_main());
-    assert!(page.messages.is_empty() && page.unplaced.is_empty());
+    assert!(x.page(&user(), intent_main()).messages.is_empty());
     assert_eq!(x.read(|v| x.chat.unread(v, &user())).unwrap(), vec![]);
-    // The next placement still counts on from the stale row: positions are not reused.
-    x.post(&on(X), &lead(), Some(intent_main()), "next", Routing::default(), AuthorTurn(None)).unwrap();
-    assert_eq!(x.page(&user(), intent_main()).messages[0].pos, Some(2));
+    x.post(&on(X), &lead(), intent_main(), "next", Routing::default(), AuthorTurn(None)).unwrap();
+    assert_eq!(x.page(&user(), intent_main()).messages[0].pos, Some(2), "positions are not reused");
+}
+
+#[test]
+fn a_reply_that_arrives_before_its_root_waits_for_it() {
+    let h = node(H);
+    let x = node(X);
+    let g = node(G);
+    let root = h.post(&Side::Project, &manager(), intent_main(), "root", Routing::default(), AuthorTurn(None)).unwrap();
+    h.carry(&x, &p());
+    x.order_arrived(&on(X), 100);
+    x.post(&on(X), &lead(), in_thread(&root), "reply", Routing::default(), AuthorTurn(None)).unwrap();
+    x.carry(&g, &m(X));
+    assert_eq!(refused(g.read(|v| g.chat.read(v, &user(), in_thread(&root), None, 50, hub()))), Refusal::RootElsewhere);
+    h.carry(&g, &p());
+    assert_eq!(g.texts(&user(), in_thread(&root)), ["root", "reply"]);
 }

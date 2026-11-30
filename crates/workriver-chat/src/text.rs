@@ -9,6 +9,8 @@ pub(crate) const LONG: usize = 4096;
 /// The beginning of a long text: its first characters, then its first lines of those.
 pub(crate) const BEGINNING_CHARS: usize = 1200;
 pub(crate) const BEGINNING_LINES: usize = 12;
+/// The bytes read of a long text: enough for its first characters, at four bytes at most each.
+pub(crate) const PREFIX_BYTES: usize = BEGINNING_CHARS * 4;
 
 /// Removes the characters that hide text or reverse its display order, so that the page and
 /// the agent see the same text. Nothing else changes: no quoting, no folding of lines.
@@ -27,11 +29,13 @@ fn hides(c: char) -> bool {
         | '\u{E0000}'..='\u{E007F}')
 }
 
-/// The beginning a list shows of a long text: at most its first 12 lines of what was read.
+/// The beginning a list shows of a long text: its first 1,200 characters, and of those at
+/// most the first 12 lines. Every character counts, a NUL too.
 pub(crate) fn beginning(text: &str) -> String {
-    match text.match_indices('\n').nth(BEGINNING_LINES - 1) {
-        Some((end, _)) => text[..end].to_string(),
-        None => text.to_string(),
+    let chars = text.char_indices().nth(BEGINNING_CHARS).map_or(text, |(end, _)| &text[..end]);
+    match chars.match_indices('\n').nth(BEGINNING_LINES - 1) {
+        Some((end, _)) => chars[..end].to_string(),
+        None => chars.to_string(),
     }
 }
 
@@ -80,5 +84,7 @@ mod tests {
         let text: String = (1..=20).map(|i| format!("{i}\n")).collect();
         assert_eq!(beginning(&text), (1..=12).map(|i| i.to_string()).collect::<Vec<_>>().join("\n"));
         assert_eq!(beginning("one\ntwo"), "one\ntwo");
+        let nul = format!("a\0{}", "b".repeat(5000));
+        assert_eq!(beginning(&nul).chars().count(), 1200);
     }
 }
