@@ -23,8 +23,8 @@ Every machine has one SQLite file, the main database. Every row of every synced 
 - Rows of synced tables are never deleted through a stream. A row ends by a state.
   **[one-way]** (The one deletion is local and controlled: replacing a whole stream's rows,
   section 5.4.)
-- No SQL foreign key crosses streams, and a synced table has no foreign key and no trigger
-  at all. A row that refers to another stream's row holds its id only; the referred row may
+- A synced table has no trigger. No foreign key leads from a synced table or from any table
+  into one. A row that refers to another stream's row holds its id only; the referred row may
   not have arrived yet, or may be gone after P was replaced. Readers treat a missing row as
   "not here". **[one-way]**
 - **Two machines that each wrote a valid row never stop each other's stream.** So every
@@ -99,7 +99,9 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 3. **One transaction, one stream, one packet.** The caller names the stream. Before commit
    the store takes the changeset, checks every change against section 5.2, and inserts one
    row into `packet`. A transaction whose net change to synced tables is nothing makes no
-   packet. **[one-way]**
+   packet. **[one-way]** While the caller's code runs, the store guards against accidental
+   transaction control (savepoints are allowed), schema changes, `ATTACH`, pragma setters
+   and writes to the store's own tables.
 4. **Applying a received packet is not captured.** No session is attached while a packet is
    applied; the packet is stored as it came, with the stream's progress, in the same
    transaction.
@@ -110,9 +112,15 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 7. **Chat joins the caller's transaction** ([chat.md](chat.md) section 4). **[one-way]**
 8. **What the store checks when it opens, and after a migration** **[one-way]**: every
    registered synced table exists with exactly the registered columns, in order, and its
-   key; every key column is `NOT NULL`; no key is an expression; no foreign key, no trigger;
-   every primary key and unique index is `id` alone or contains `owner`, with binary
+   key. Every key column is `NOT NULL`. There are no expression keys, generated or hidden
+   columns, triggers, foreign keys in either direction, or conflict clauses other than `ABORT`.
+   Every primary key and unique index is `id` alone or contains `owner`, with binary
    collation. A database that fails is not opened.
+
+A write returns the caller's result and, if it made a packet, a `Commit`. Applying an
+increment or replacing a whole content also reports its commit. The report names the stream,
+its resulting watermark (if any), and the synced tables whose rows changed, including those
+emptied by replacement. The holder of the store uses the table names to send change notices.
 
 ## 5. Packets
 
@@ -142,8 +150,8 @@ by `prev`; progress kept apart from the packets (so packets can be deleted).
 - **Packets are kept only to be sent.** A packet may be deleted once every registered
   machine has applied it. No stream is promised to be replayable from 1; there is no
   per-row history. **[one-way]**
-- What is kept for an offline machine has a limit (**[two-way]**). Past it that machine is
-  sent the whole content when it returns (5.4).
+- The retention limit for an offline machine counts packets (**[two-way]**). Past it the
+  machine is sent the whole content when it returns (5.4).
 
 ### 5.2 The check, at a local write and at an apply
 
@@ -157,18 +165,31 @@ it runs on the incoming changeset before any row is changed.** **[one-way]**
    would not notice a missing table.)
 2. **The change's shape.** Its column count and key columns equal that shape; an incoming
    changeset whose header declares another key than the registered one is refused. The
-   header marks a key column with its place in the key (1, 2, 3), not with 1; the check
-   compares "non-zero".
-3. `INSERT`: the new row's `owner` equals the packet's stream (`hub` for P).
+   header gives each key column's place in the key (1, 2, 3). Each place must match exactly.
+   Only full changesets are accepted. An increment must contain at least one change.
+3. `INSERT`: every column has a value and the new row's `owner` equals the packet's stream
+   (`hub` for P).
 4. `UPDATE`: the existing row's `owner` equals the packet's stream; `owner` and the key do
-   not change. An update carries old values only for the key and the changed columns: the
+   not change. An update carries the old value of every column it changes and of the key. The
    row's owner is read from the table by the key.
 5. `DELETE`: refused.
 6. **In a whole content: `INSERT` only**, every row's `owner` the stream. The check runs
    over the whole changeset before anything is deleted.
+7. Each synced table declares its streams in the registry: `Project` for P, `Machine` for
+   machine streams, or `Either`. A change in a stream the table does not allow is refused.
 
 A local write that fails the check rolls back (a program error). A received packet that
 fails is refused whole and that stream stops for that peer, with the reason shown.
+
+For an increment or a whole content, the store reads SQLite's total change counter just
+before and after applying the changeset. The difference must equal the number of changes
+counted in the check above. A mismatch raises `NotApplied` and rolls back the transaction.
+This needs no second lookup of each row.
+
+`apply_verified` and `apply_whole_verified` also run the caller's read-only check after the
+change and before commit. If it fails, the transaction rolls back. Plain `apply` and
+`apply_whole` run only the store's own checks. The exchange verifies a push of P under
+[sync.md](sync.md) section 5.2.
 
 ### 5.3 Applying an increment
 
@@ -199,7 +220,10 @@ increment.
   changeset; deletes its rows whose `owner` is that stream; applies (conflict aborts and
   everything rolls back, the other owners' rows untouched); deletes its packets of that
   stream; sets `stream_progress` to the watermark and `base_schema` to the present schema.
-- An empty whole content is valid and empties the copy.
+- A stream that has never had a packet has no watermark and no rows. Rows without a
+  watermark are refused, as is a watermark with `seq` below 1. A whole content without a
+  watermark is older than any packet. When accepted, it empties the copy and removes its
+  progress row. A copy with no progress row counts as based.
 - A whole content whose watermark is below the receiver's progress is refused. One at the
   receiver's own `seq` with another `id` is a divergence and is refused too: an ordinary
   whole content never overwrites a disagreement, also not after an upgrade. Two things
@@ -219,9 +243,11 @@ increment.
 - **A migration converts each row from that row alone.** It must not derive a value of the
   machine's own stream from another stream's rows: the copies would be equal row for row and
   the value stale. **[one-way]**
-- After a migration a machine deletes all its packets. Its own streams stay based on itself
-  (for the page machine, P too). Every copy it holds of another's stream is marked as not
-  based on the present schema (`base_schema` lower):
+- After a migration a machine deletes all its packets. The store keeps only its own machine
+  stream based. At every start of the page service, when the newest `hub` row names this
+  machine and the checks in [sync.md](sync.md) section 5.1 allow it to serve, `sync` calls
+  `rebase_own_project` before writing or forwarding P. A write to an unbased P is refused.
+  For a copy whose progress still names an older schema:
   - no increment is applied to it and it is not forwarded,
   - until a whole content **that began at that stream's writer** replaced it. The page
     machine takes a writer's whole content and forwards that; it never forwards its own

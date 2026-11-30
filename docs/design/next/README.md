@@ -168,11 +168,11 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 29 | One owner per state; the store owns the mechanism, the domains own the tables; reads go through the owner | [code.md](code.md) §4.1 | |
 | 30 | Code travels by git only | [sync.md](sync.md) §7 | |
 | 31 | Nothing for the old system's data | [data.md](data.md) §6.4 | |
-| 35 | **Who writes what of a merge: the request and the result are the team's machine's rows (the team merges); the order and the turn are the page machine's (the manager coordinates). The request names an exact candidate commit; the result records the resulting one. The page machine needs no checkout** | [data.md](data.md) §2, §6; this file §5.6 | 3.3 |
 | 32 | **No sites: a delegation names a machine; no directory is registered or checked; the code's place on a machine follows from the project and the repository** | [data.md](data.md) §6.1 | 3.2 |
-| 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case); the rows are the project stream's. A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine. The merge queue is the project's, across repositories** | [data.md](data.md) §2, §6.1, §6.2; this file §5.6 | 3.4 |
 | 33 | **Three facts are stored apart: definitely not issued; possibly issued and the request ended; possibly issued and nothing shows. A final uncertain receipt can only be promoted, on evidence matched to it. A lost input ends `input_lost` with no lookup** | [inputs.md](inputs.md) §1.2, §1.4 | 3.2 |
 | 34 | **`owner` is compared as exact text in every key; a divergence is never overwritten by an ordinary whole content** | [data.md](data.md) §1, §5.4 | 3.2 |
+| 35 | **Who writes what of a merge: the request and the result are the team's machine's rows (the team merges); the order and the turn are the page machine's (the manager coordinates). The request names an exact candidate commit; the result records the resulting one. The page machine needs no checkout** | [data.md](data.md) §2, §6; this file §5.6 | 3.3 |
+| 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case); the rows are the project stream's. A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine. The merge queue is the project's, across repositories** | [data.md](data.md) §2, §6.1, §6.2; this file §5.6 | 3.4 |
 
 **Gone with decision 53** (they were asked for by round 3 and the prototype's review, and
 are not needed under the new way to change the page machine): a chain of handover records
@@ -766,7 +766,9 @@ what the page's read call returns.
 29. **What is remembered governs.** A machine that remembers a higher page machine than the
     one in its applied P does not serve, **also after a restart, also when taking P whole
     failed**, and writes nothing to P and starts no manager. A machine refuses P from a
-    lower number. An apply whose newest `hub` row is not what the peer announced rolls back.
+    lower number. A packet above the announced number or with a different holder at that
+    number rolls back. Earlier packets may precede the announced row. A push that ends
+    without the announced pair stops the stream and shows the reason.
     Two machines with the same number stop syncing with each other; **a third that sees
     both refuses P from both**; `--keep` is refused on a machine that saw no dispute and
     settles it on one that did.
@@ -800,7 +802,7 @@ Each gets its own detailed design and review before it starts.
 | N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | The protocol's language-neutral tests; **per real harness, which branch of the action rule it gives** (an echo that names the action; deduplication by id; whether a restarted sidecar learns how a request or a turn ended; a certain turn for a post); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a daemon restart that stops no agent and applies no event twice; the close fence against a real spawn; leftovers in three kinds, checked again before a signal |
 | N3 | The Claude adapter, the behaviour test, PATH | The same per-harness answers for Claude; what N0 did not test; the classifier's two forms; no MCP configuration in the arguments |
 | N4 | The page | Every user action; the five states; threads; first, the 10,000-message channel with `react-virtuoso`; its performance items |
-| N5 | The connection, the exchange, fetching, registering machines | A new machine by whole content; three machines; version mismatch stops sync only; each kind of stop shows what it is; the abnormal disconnects; one connection for notices and data under load; pairing against a wrong target; real git for a merge; its performance items |
+| N5 | The connection, the exchange, fetching, registering machines | Send and apply a whole content in chunks to bring a new machine up to date. Measure peak memory on both sides as the stream grows. Check that local writes can proceed without a long wait. Refuse an absurd frame length. Verify P across a push whose announced `hub` row arrives last, and one where it never arrives ([sync.md](sync.md) §5.2). Three machines; version mismatch stops sync only; each kind of stop shows what it is; the abnormal disconnects; one connection for notices and data under load; pairing against a wrong target; real git for a merge; its performance items |
 | N6 | Offline, supersede, split, changing the page machine, upgrade | The case table's offline, switch and emergency cells for real; `workriver serve` in each situation of [sync.md](sync.md) section 5.1; an old page machine returning; two with the same number; an upgrade with one machine offline across it; everything measured once more |
 
 **The end**: N6 passes — from a request to a delegation, the work, a gate and a merge on two
@@ -923,15 +925,3 @@ not answered" is accepted; there is no decision 47 for the design.
 
 [changes.md](changes.md): revision 3.4 first (several repositories), then revisions 3.3, 3.2
 and 3.1, then revision 3's ledger.
-
-## 14. What was checked for this correction
-
-- Read in full: the verification of revision 3.1 (sections 1 to 5) and the task's decision
-  54. Each of its eleven fixes, its permission audit and its notes on the 52 cells was
-  applied; [changes.md](changes.md) says where.
-- **Not verified**: any behaviour of a real harness or sidecar; anything over a network;
-  that SQLite's binary collation is what every key of the planned schema gets by default
-  (the store's check at open is what guarantees it); the build of the session feature on a
-  machine without Xcode's or the Command Line Tools' libclang, and on Linux.
-- No model was run. The running service was not touched. The Mermaid blocks were parsed with
-  the mermaid already in the repository.

@@ -24,6 +24,9 @@ schema changes) and [inputs.md](inputs.md) (the gate that releases effects, rece
 
 ## 2. The connection
 
+Sync runs inside each machine's daemon. A local commit, a peer notice or a connection
+opening wakes the exchange. The daemon does not poll for changes.
+
 As revision 3: one connection per machine, always open (an `ssh <target> workriver link`
 child joined to the remote daemon's `/api/peer`), carrying the remote's "changed" notices,
 the page machine's pulls and pushes, and an application-level ping. Measured on a kept-open
@@ -59,6 +62,12 @@ push       page machine → remote: P and the other machines' streams after your
   session fails or the peer's identity changes.
 - Pull and push are independent.
 
+N5 sends and applies a whole content in chunks. The link refuses an absurd frame length
+before allocating for it. Measure peak memory on both sides as the stream grows: neither
+side may need memory proportional to the whole content. During a large replacement, check
+that a concurrent local write can use the single write connection without a long wait.
+The replacement still follows the rollback rules of [data.md](data.md) section 5.4.
+
 ## 4. Retention, stops, repair
 
 As revision 3: a packet may be deleted once every registered machine has applied it; what is
@@ -93,7 +102,7 @@ When `workriver serve` starts on machine X, the first row that applies:
 |---|---|
 | **R is higher than A, or the same number with another machine** | **X does not serve.** Its project stream is not the one of the page machine it has seen. It must first take P whole from that machine (rule 2 below); or, for the same number, the user must resolve the dispute (rule 3) |
 | No `hub` row and nothing remembered | X is the first page machine: number 1, `how = first` |
-| A names X (and R equals A) | X serves. An ordinary restart |
+| A names X (and R equals A) | X serves. On every such start, `sync` re-bases X's own P before writing or forwarding it ([data.md](data.md) section 5.5) |
 | A names another machine Y. **Y is reachable and its page service is stopped** | X takes from Y its **final project stream** (as increments, or whole if Y no longer holds the packets) and **Y's own stream**, up to one watermark Y reports while stopped. Then X writes a `hub` row with the next number, `how = switch`, as the next packet of P, and serves |
 | A names Y. **Y is reachable and still serving** | X refuses to start and says so: "Y is serving the page. Stop it there first" |
 | A names Y. **Y cannot be reached** | X refuses, unless the user confirms an emergency (`workriver serve --emergency`). The confirmation shows up to which watermark X has P (that packet's time) and says that what Y wrote after it is lost, with the two costs of 5.3. Then X writes a `hub` row with the next number, `how = emergency`, and serves |
@@ -114,9 +123,12 @@ When `workriver serve` starts on machine X, the first row that applies:
 1. **Every time a machine takes the role the number goes up by one**, in the `hub` row.
    Every machine remembers the highest page machine it has seen, number and machine, written
    before it acts on it, and **accepts project data only from that machine**. P from a lower
-   number is refused. **What is announced and what is applied must agree**: after P is
-   applied from a peer, the newest `hub` row in it must be the (number, machine) that peer
-   announced; if not, the apply rolls back.
+   number is refused. **The exchange verifies a push of P.** Before each packet commits,
+   or before a whole replacement commits, the read-only check refuses a `hub` number above
+   the announced one, or that number held by another machine. An earlier number is allowed
+   because the announced row may arrive in the last packet. At the end of the push, the
+   newest `hub` row must equal the announced (number, machine). If it does not, stop the
+   stream for that peer and show the reason. Each packet has its own transaction.
 2. **A page machine that sees a higher number stops its page service**, and does not serve
    again until it has taken P whole from that machine. This follows from 5.1's first row
    and needs no state of its own: what it remembers is above what it has applied. Its own
