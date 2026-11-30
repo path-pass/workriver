@@ -128,10 +128,11 @@ is responsible for a record as a side, and the adapter stores that as the stream
 A write returns the caller's result and, if it made a packet, a `Commit`. Applying an
 increment or replacing a whole content also reports its commit. The report names the stream,
 its resulting watermark (if any), and the synced tables whose rows changed, including those
-emptied by replacement. The SQLite backend, which the store crate exports, receives every
-such commit and hands it to each owner's adapter, which turns the table names into that
-owner's change notice ([code.md](code.md) section 4.5 item 3). Nothing above the adapters
-sees a `Commit`.
+emptied by replacement. After commit, the SQLite backend's `on_commit` hook reports those
+table names and any changed local tables (`token` and `route`) to the owners' adapters.
+A write that changes only local tables still reaches the hook. Each adapter turns its table
+names into its owner's change notice ([code.md](code.md) section 4.5 item 3). Nothing
+above the adapters sees a `Commit`.
 
 ## 5. Packets
 

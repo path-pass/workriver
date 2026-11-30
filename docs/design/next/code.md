@@ -160,7 +160,7 @@ the other layers; a module otherwise. Each says what state it owns and who may c
 
 | Crate | Why a crate | State it owns | Outward | Called by |
 |---|---|---|---|---|
-| `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a table's shape; `write(stream, f)` giving a `WriteTx`; a read handle; what each commit changed; build and apply an increment or a whole content; trim packets. **And the SQLite backend** over these: `Sqlite`, its unit and its view (section 4.5 item 3) | **Only** the `sqlite` submodules of the owners and of `workriver-chat`, `sync`, and `node` (section 4.5) |
+| `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a table's shape; `write(stream, f)` giving a `WriteTx`; a read handle; what each commit changed; build and apply an increment or a whole content; trim packets. **And the SQLite backend** over these: `Sqlite`, its unit, its view and its `on_commit` hook (section 4.5 item 3) | **Only** the `sqlite` submodules of the owners and of `workriver-chat`, `sync`, and `node` (section 4.5) |
 | `workriver-unit` | Every owner's port and every backend must name the same unit of work, and a backend must not need another backend's crate | None | `Backend` with its `Unit` and `View`, `Side`, `MachineId`, `Fault` (section 4.5). No row, no query | Every owner's port and logic; every backend and adapter |
 | `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its four tables | [chat.md](chat.md) section 4, generic over the backend; its module `sqlite` is the adapter | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
 | `workriver-sidecar` | Another process with one protocol; it must not know the main database | The instance directory, the output file, the harness child | The protocol's types; the `host` entry; a read-only reader of an output file | The binary's `host` entry; `agents` |
@@ -278,6 +278,8 @@ pub enum FaultKind {
     /// The storage itself is wrong: damaged, of a schema this code does not know, or
     /// holding a row that is not its record. Trying again does not help.
     Broken,
+    /// The store refused the operation the caller attempted.
+    Refused,
 }
 
 // inputs/store.rs: the owner's port and its notice.
@@ -300,11 +302,14 @@ impl InputsStore for Sqlite { … }
   several daemons write). So a closure has no effect outside its unit: it sends nothing,
   starts nothing, and changes nothing it captured; what it returns from the run that
   committed is the result. This is [data.md](data.md) section 4 item 6 said for the
-  closure. An error the closure returns is never run again: the unit is rolled back and the
-  error returned. The backend knows from its own unit that a run was lost, not from `E`. The
-  SQLite backend runs a closure once: its writes are serial.
-- **`Fault` has kinds and no backend's type.** A rule may tell `Unavailable` from `Broken`
-  (an answer of "try again" against one of "stopped"); neither is ever replaced by a value.
+  closure. The backend knows from its own unit whether the run was lost. It reruns a lost
+  run whatever the closure returned. For a run it did not lose, it returns the result
+  without retrying and rolls back on error. The closure uses the unit or view it was
+  given and opens no other.
+  The SQLite backend runs a closure once: its writes are serial.
+- **`Fault` has kinds and no backend's type.** A rule can distinguish a temporary failure
+  (`Unavailable`), damaged or incompatible storage (`Broken`) and a refused operation
+  (`Refused`). None of these faults is replaced by a value.
   A backend that gave up running a unit again answers `Unavailable`.
 - **Ports are synchronous [one-way].** Every port method and both closures are plain
   functions; none is `async`, and no port may become so alone. A module function that opens
@@ -321,8 +326,9 @@ impl InputsStore for Sqlite { … }
   a view from an apply's connection, both of which are inside the store; and a second
   backend depends on `workriver-unit` alone either way, so nothing of it reaches
   `rusqlite`. `Sqlite::write` takes the store's `(T, Option<Commit>)`, returns `T`, and
-  keeps the `Commit` for the notices; `node` never sees one. The store's `MachineId` moves
-  to `workriver-unit`.
+  keeps the `Commit` for the notices; `node` never sees one. `Sqlite::read` opens a
+  reader through `ReadHandle::reader()` and builds the view inside a read transaction,
+  so a consistent read can run alongside a write.
 - An owner's logic can do nothing with a `B::Unit` or a `B::View` but hand it to a port's
   method, so the compiler, not a convention, keeps SQL out of it.
 - One write across two owners: the first owner opens the unit (`backend.write`), calls its
@@ -359,9 +365,35 @@ impl InputsStore for Sqlite { … }
 - The backend delivers, through the port's `watch`; `node` calls `watch` once per owner when
   it assembles, to connect the owner's reactions and the page service. Nothing else
   subscribes to storage.
-- In the SQLite adapter this is one function from a `Commit`'s table names to the owner's
-  notices, called by `Sqlite` after each commit. There is no registration of notices and
-  `node` maps nothing.
+- Each SQLite adapter's `watch` registers a listener with `Sqlite::on_commit`. One
+  function in that adapter maps the changed table names to its owner's notices. The hook
+  reports both synced tables from the `Commit` and changed local tables, including
+  `token` and `route`, even when the unit made no packet. There is no table-to-notice
+  registry. After commit and outside the lock, the watcher runs on the committing thread
+  and only passes the notice on through a channel.
+
+**What the first slice changes in `workriver-store`.** It keeps `Store::write`,
+`WriteTx`, the write check, the session, the packet format and the existing tests.
+
+1. Depend on `workriver-unit`. Move `MachineId` there, give it its own parse error,
+   map that error in the store and re-export the id from the store.
+2. Add `Sqlite` with the store behind a lock and its `ReadHandle`. Implement `Backend`.
+   In `write`, map `Side::Project` to `Stream::PROJECT` and `Side::Machine(id)` to
+   `Stream::machine(id)`. Use an internal error type to carry the closure's `E` through
+   the store's `From<Error>` bound and keep the returned `Commit` for the hook.
+3. Give the unit its `WriteTx`, side and view of the same connection. Adapters can reach
+   the connection, `owner()` and the side. Build the same view over a `&Connection` in
+   three places: a write unit, a reader's read transaction and an apply's transaction.
+4. Map store `Error` to `Fault`: busy, locked and `NotBased` to `Unavailable`, schema
+   and row faults to `Broken`, and `NotOwnStream`, `Change` and `TransactionLost` to
+   `Refused`.
+5. Expose the stream API through `Sqlite` so `sync` uses it for every apply and each
+   applied commit reaches the hook: `open`, `apply`, `apply_verified`, `apply_whole`,
+   `apply_whole_verified`, `trim`, `rebase_own_project`, the read handle, `machine`
+   and `schema_version`. Verification receives the transaction's view.
+6. Add the `on_commit` hook described above. Its listeners are `Send + Sync` and receive
+   the changed table names after commit and outside the lock, including local-only writes.
+7. Update the crate documentation in `lib.rs` and keep `pub use rusqlite` for the adapters.
 
 **4. What appears in no port's signature and no owner's logic** (with item 5):
 
@@ -446,4 +478,4 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 13 | A task's `agent_id` is a row of `agent` |
 | 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the action ids.** No test that greps the source for names |
 | 15 | UI text through the i18n dictionaries; three languages in step |
-| 16 | The storage boundary (section 4.5). An owner's logic names no backend and nothing a backend is made of; a second backend could be added beside SQLite without editing this code or a port's signature. A port's signature is in its owner's terms: nothing of items 4 and 5 in it (no stream, packet, watermark or `owner`; who is responsible is a `Side` or a named field), and no general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). A unit's closure has no effect outside its unit. No port method is `async`. A method that leans on the backend says so in a `Needs:` line. No backend written as a stand-in for tests |
+| 16 | The storage boundary (section 4.5). An owner's logic names no backend and nothing a backend is made of; a second backend could be added beside SQLite without editing this code or a port's signature. A port's signature is in its owner's terms: nothing of items 4 and 5 in it (no stream, packet, watermark or `owner`; who is responsible is a `Side` or a named field), and no general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). A closure uses only the unit or view it was given and has no effect outside it. A watcher only hands on the notice, after commit and outside the lock. No port method is `async`. A method that leans on the backend says so in a `Needs:` line. No backend written as a stand-in for tests |
