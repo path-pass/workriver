@@ -53,7 +53,7 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 | A manager's words in any channel, **also in the channel of an intent that runs on the page machine itself** | P | The manager's speech is the project's, wherever the intent runs |
 | **A delivery to a manager** (`chat_delivery` whose recipient is the manager) | **P** | The page machine's side handles and receipts it; the receipt moves with the role |
 | The order row (`chat_order`) of a message in the project channel | P | The page machine orders the project channel |
-| `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `commit_link`, `merge_request`, `note` | M(team's machine) | The team's work |
+| `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `merge_request`, `note` (`commit_link` is not in N1) | M(team's machine) | The team's work |
 | **`merge_result`: which commit went in, or that the merge failed and why** | M(team's machine) | **The team merges, so the team records the result.** The manager never touches code |
 | A teamlead's or worker's words, in its intent's channel or a thread of it | M(that agent's machine) | An agent's speech belongs to the machine it runs on |
 | **A delivery to a teamlead or a worker** | M(that agent's machine) | The team's machine handles and receipts it |
@@ -373,7 +373,10 @@ manager's own notes of what is unfinished; the brief reads them.
 
 **`merge`** `+u` — the manager's coordination of one merge request: `request_id`,
 `request_sha` (the candidate commit the manager saw), `state`: `queued` / `turn` /
-`returned`, `note?` (why it was sent back, or what to take in first). It holds no result.
+`returned`, `note?` (why it was sent back, or what to take in first), **`queue_no` INTEGER**
+(its place in the order: one above the highest in the project stream, taken when the row is
+made and not changed). The project's queue is read by `queue_no`, then by request id if
+numbers are equal (section 3). It holds no result.
 
 ### 6.2 Machine streams
 
@@ -385,7 +388,7 @@ manager's own notes of what is unfinished; the brief reads them.
 | `state` | `starting` / `working` / `finished` / `stopped` / `failed` |
 | `lead_agent_id?` | |
 | `tried` INTEGER | The `intent.start_try` it last acted on |
-| `fail_reason?` | |
+| `fail_reason?` | Why the last start of its teamlead failed; emptied when the next start is claimed. With `failed`: why the team did not start. With `working`: why its teamlead's new start failed (the team stays `working`) |
 | `handoff_message_id?` | Set by `team finish` only |
 
 **`line`** `+u` — `intent_id`, `no`, `title`, **`repository_id?`** (which repository it is
@@ -402,7 +405,7 @@ in; empty, with the next three, for a line that produces no code), `branch?`, `b
 | `title`, `text` | |
 | `state` | `todo` / `doing` / `delivered` / `dropped`; a gate: `todo` / `waiting` / `answered` / `dropped` |
 | `agent_id?` | An `agent` row of the same machine; empty for a gate |
-| `blind` INTEGER | |
+| `blind` INTEGER | Set when the task is made and fixed thereafter |
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
 | `reviews?`, `reviewed_sha?` | A review: which task, which commit |
 | `cause?` | The finding that led to it |
@@ -410,11 +413,20 @@ in; empty, with the next three, for a line that produces no code), `branch?`, `b
 | `delivery_message_id?` | Set by `task deliver` only |
 | `result?`, `answer_id?` | A gate: `pass` / `fail`, and the answer that completed it |
 
-**`task_dep`** (key: `task_id`, `after_id`, `owner`) · **`evidence`** · **`commit_link`** ·
-**`note`** — as revision 3.
+**`task_dep`** — key: `task_id`, `after_id`, `owner`.
+
+**`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
+`command`, `result`. A file attached to it comes with attachments, not in N1; no column is
+kept for it now.
+
+**`note`** — `intent_id`, `task_id?`, `agent_id`, `text`.
+
+**`commit_link`** — not in N1.
 
 **`finding`** `+u` — `task_id`, `no`, `level`, `text`,
-`state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`.
+`state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`
+(the first task made with this finding as its `cause`, for display; whether the finding is
+handled is read from the tasks whose `cause` it is, README section 5.6).
 
 **`merge_request`** `+u` — `line_id`, `intent_id`, **`repository_id`** (its line's, copied so
 that the project's queue reads it without the line), `branch`, `head_sha` (the exact
@@ -423,7 +435,10 @@ candidate commit), `state`: `requested` / `withdrawn`.
 **`merge_result`** — key: `request_id`, `owner`. **`repository_id`**, `request_sha` (the
 candidate that was merged or tried),
 `outcome`: `merged` / `failed`, `merged_sha?` (the resulting commit), `how?`
-(`fast-forward` / `merge-commit` / `other`), `note?` (why it failed). At most one per
+(`fast-forward` / `merge-commit` / `other`), `note?` (why it failed), **`with_turn`
+INTEGER** (whether this machine's copy of the request's `merge` row said `turn` in the
+transaction that wrote this row; written with the row and never updated, so no later change
+of the `merge` row alters what the team saw). At most one per
 request on a machine; the page reads the one written by the request's own machine.
 
 **`agent`** `+u`

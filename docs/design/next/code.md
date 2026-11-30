@@ -57,20 +57,28 @@ SQLite adapter uses read-only connections.
    permission inventory ([permissions.md](permissions.md) section 7.3). It borrows nobody's
    rights.
 6. What waits is a row, not memory: a message to deliver is "a recipient without a
-   delivery"; an input to take up is "mine, without a receipt".
+   delivery"; an input to take up is "mine, without a receipt". **The same holds for an
+   effect outside the database**: a process to spawn is "an agent row `starting` with no
+   spawn made for it"; an agent to close is "not `closed`, in a team that is `stopped`".
+   What a write returns to its caller (the teamlead it claimed, the agents it found) only
+   says where to look, like a change notice; a reaction run again after that return was
+   lost finds the same work in the rows. `work` finds what follows from a team's state.
+   `agents` finds what follows from an agent's row.
 
 | Module | Looks at | Does |
 |---|---|---|
-| `work` | **With project state current**, also at the daemon's start: an intent delegated to this machine with no team, or with `start_try` above `team.tried` (and above the teamlead's `closed_try` when the user closed it) | Writes `team`; writes the teamlead's row `starting` (the launch's claim); asks the runtime to start it; a failure is `team.failed` |
-| | **With project state current**: a live team whose intent is abandoned, or is no longer in P | Asks the runtime to close its agents; `team.stopped` |
+| `work` | **With project state current**, also at the daemon's start: an intent delegated to this machine with no team, or with `start_try` above `team.tried` (and above the teamlead's `closed_try` when the user closed it) | Writes `team`; writes the teamlead's row `starting` (the launch's claim) through `agents`, in the same unit. **It spawns nothing: the claim is found by `agents`** (below). While the teamlead's row is already `starting` it only takes `tried` up: no second claim |
+| | **With project state current**: a live team whose intent is abandoned, or is no longer in P | `team.stopped`, and nothing else in that unit |
+| | Also at the daemon's start, with no condition on project state: a `stopped` team with an agent that is not `closed` | Asks `agents` to close each; writes nothing. Run again it names only those still not closed |
 | | A finished team whose teamlead is idle and has no request pending | Closes the teamlead |
-| | A gate whose predecessors are all delivered | Makes it wait and posts to the user |
+| | A gate whose predecessors are all delivered, its intent delegated here and its team `working` | Makes it wait and posts to the user |
 | `inputs` | **With project state current and settled**: inputs that name this side and have no receipt (a message written in P included) | Accepts in `ord` ([inputs.md](inputs.md) 1.6) |
 | | Receipts `accepted`, or `unconfirmed` without a reason | Dispatches if the exact target still matches; reconciles |
 | | The approvals of an agent that closed or changed generation | Marks them gone |
 | `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
 | `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued | Hands one message over |
-| | A spawn that returned | Completes the launch only if the row is still `starting` for that generation (a close sets it `closed`); else ends the process and accounts for it |
+| | An agent row `starting` for a generation with no spawn of this daemon under way and no live sidecar of that generation. Its team, if any, is not `stopped` | Spawns the claimed launch of a teamlead, worker or manager. At daemon start N2 must account for a spawn before the crash: identify it by its marker or claim a new generation |
+| | A spawn that returned | Completes the launch only if the row is still `starting` for that generation (a close sets it `closed`); else ends the process and accounts for it. A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
 | | A manager or teamlead whose process died and that nobody closed | Recovers it (a new generation) |
 | | A sidecar's notices | Writes `agent`, `machine_harness`; gives approvals and evidence to `inputs`; ends turns in chat |
 | | This machine's harnesses, at the daemon's start | Writes `machine_harness` |
@@ -177,8 +185,8 @@ binary depends on all five.
 |---|---|---|---|
 | `access` | `token` | Token → principal; `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and `Routing`; the one function that says what a blind worker may reach | The entry; every module's write and read |
 | `projects` | `hub`, `machine`, `project`, `repository`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is) |
-| `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `commit_link`, `note` | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
-| `merges` | `merge_request`, `merge`, `merge_result` | Request, withdraw, result (the team's); queue, turn, return (the manager's); what a merge request shows | The entry; `work` (a line's closing, a team's finish) |
+| `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
+| `merges` | `merge_request`, `merge`, `merge_result` | Request, withdraw, result (the team's); queue, turn, return (the manager's); what a merge request shows | The entry; `work` (a team's finish) |
 | `inputs` | `counter` (the inputs' `ord`), `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; dispatch and reconcile; settle an approval from the runtime's events; the close fence | The entry; its own reactions; `agents` |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
 | `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children | Start, resume, stop, close; hand a message over; read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
