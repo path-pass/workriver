@@ -1,101 +1,69 @@
-# next：表、归属、同步、接管
+# next（第 2 版）：表、归属、同步、页面机器的交接
 
-主文档是 [README.md](README.md)。本文定：每张表、谁能写、编号、变更记录、同步协议、
-页面机器的接管。词的含义见主文档的概念表。
+主文档是 [README.md](README.md)。本文定：谁能写哪一行、ID、每张表、变更集和同步、
+页面机器的交接与应急启用。对话的表在 [chat.md](chat.md)，人的输入（gate、审批）在
+[inputs.md](inputs.md)。
 
-## 1. 归属：两类，一条写入规则
+## 1. 归属：两种流
 
-每台机器一个 SQLite 文件。每张同步表的每一行有三列公共列：
+每台机器一个 SQLite 文件。每张同步表的每一行有一列 `owner`，只有两种取值：
 
-| 列 | 含义 |
-|---|---|
-| `id` | 主键，UUIDv7，文本。全局唯一，不需要机器之间协调 |
-| `owner` | 归属机器的 `id`。只有这台机器能写这一行 |
-| `rev` | 行版本。归属机器每写一次加 1 |
-
-外加 `created_at`、`updated_at`（UTC，RFC 3339 文本）。
-
-表分两类，区别只在「归属会不会变」：
-
-| 类 | 归属 | 表 |
+| `owner` | 谁能写 | 这些行组成的流 |
 |---|---|---|
-| **项目级** | 当前页面机器。接管时整体转给新的页面机器（第 6 节） | `machine` `project` `site` `intent` `todo` `merge` |
-| **本机级** | 写入它的机器，永远不变 | 其余所有同步表 |
+| `hub` | 当前的页面机器，代表人和 manager 写 | **项目流**，记作 P。全系统只有一条 |
+| 一台机器的 `id` | 那台机器，永远不变 | **机器流**，记作 M〈机器〉。每台机器一条 |
 
-本机级里有三种来源，规则相同，只是「哪台机器写」不同：
+- 项目流里有：项目、地点、intent、合并处理这些项目级的行；人写的一切（频道里的话、
+  gate 的回答、审批的回答、对 agent 的操作）；manager 写的一切。
+- 机器流里有：这台机器上的 team、分支线、任务、agent、审批请求，这台机器上的 agent 说的话，
+  以及这台机器对人的输入的处理结果。
+- 页面机器换了，项目流换一台机器接着写（第 6 节）。行不改 `owner`，没有「转移归属」这一步。
+- 一次写入事务只写一条流的行。存储层的写入函数要调用者指明流，提交前按第 4.3 节的规则
+  核对；不符合就整个事务回滚。需要两条流都写的事拆成两次写入，后一次由前一次的变更触发。
 
-- team 所在机器写的：`team` `line` `task` `task_dep` `evidence` `finding` `commit_link`
-  `merge_request` `chore` `note`。
-- agent 所在机器写的：`agent` `approval` `machine_harness` `site_probe`。
-- 谁写谁有、只插入不修改的：`message` `decision` `receipt` `attachment` `hub`。
+不用 SQL 外键约束不同流之间的引用：被引用的行可能还没到。引用是否有效由写入方在写入时检查。
 
-**唯一的写入规则**（存储层一个函数，没有第二条写入路径）：
+## 2. ID 和显示编号
 
-1. 本机写：`owner` 必须是本机，否则拒绝。同一事务里改行、`rev` 加 1、追加一条变更记录。
-2. 同步接收：只接受 `owner` 等于发送方的行（接管转移见第 6 节，是唯一例外）。
-
-后果要先说清：**人在页面机器上的输入不能直接改 team 的行**。它写成页面机器自己的行
-（`message`、`decision`），同步过去，team 所在机器照它改自己的行，再写一条 `receipt`
-同步回来。见第 5 节。
-
-不用 SQL 外键约束跨归属的引用：被引用的行可能还没同步到。引用是否有效，由归属机器在写入时
-按业务规则检查。
-
-## 2. 编号
-
-- 主键：UUIDv7（`uuid` crate）。选它不选雪花：雪花要给每台机器分一个互不相同的机器号，
-  这本身要协调，两台机器各自起步时会撞；UUIDv7 不用。
-- 给人看的编号在所属对象内计数，由归属机器在写入事务里取 `max + 1`：
-
-| 对象 | 列 | 计数范围 | 谁分配 | 显示 |
-|---|---|---|---|---|
-| 项目 | `key` | 全局，人起的短名 | 页面机器 | `wr` |
-| intent | `no` | 项目内 | 页面机器 | `i12` |
-| 分支线 | `no` | intent 内 | team 机器 | `i12/L2`（页面上通常显示分支名） |
-| 任务 | `no` | intent 内 | team 机器 | `i12#7` |
-| finding | `no` | 所属审查任务内 | team 机器 | `i12#7:P2-1` |
-| agent | `name` | 人或上级 agent 起的名，同一 intent 内不重复 | agent 所在机器 | `i12/reviewer-a` |
-
-- 任务按 intent 计数，不按分支线计数：分支线不是面向人的概念，`i12#7` 比 `i12/L2#3` 短，
-  也不会因任务换线而变号。
-- 跨项目时写全：`wr/i12#7`。命令行在登记过的目录里运行时可以省略项目。
-- 提交信息的 `Task:` 尾注写 `Task: i12#7`（提交在项目自己的仓库里，项目不用写）。
-- 消息、决定、回执没有给人看的编号：它们由两台机器各自写，无法在一个范围里连续计数。
-  命令行用 `id` 的前 8 位指代。
+- 主键：UUIDv7，文本，由写入的机器生成。同一台机器生成的 ID 单调递增
+  （生成器保证不小于它见过的最大 ID）。
+- **命令行和 API 只认完整 ID。** 不做前缀简写，不解析 `i12#7` 这类写法。
+- 显示编号只是页面的显示方式：intent 在项目内计数（`no`，页面机器分配），任务在 intent 内
+  计数（`no`，team 所在机器分配），finding 在所属审查任务内计数。页面显示成 `i12`、`i12#7`、
+  `P2-1`。每个对象在页面上可以复制 ID。
+- 人在输入框里引用任务或 agent：像 @ 一样选中，消息正文里存的是 ID（[chat.md](chat.md)
+  第 2 节）。
+- 给 agent 的通知和列表同时带 ID 和显示编号，例如 `0192f3a1-…（i12#7 修登录超时）`。
+- 提交信息的尾注写 ID：`Task: 0192f3a1-…`。
 
 ## 3. 表
 
-类型省略处均为 `TEXT`。`?` 表示可空。公共列（`id owner rev created_at updated_at`）不重复写。
+每张同步表都有 `id`、`owner`、`created_at`、`updated_at`（UTC，RFC 3339），下面不重复。
+同步表的行不删除：结束用状态表示。类型省略处为 `TEXT`，`?` 表示可空。
 
-### 3.1 项目级（归当前页面机器）
+### 3.1 项目流（`owner = hub`）
 
-**`machine`** 一台机器。
-
-| 列 | 说明 |
-|---|---|
-| `name` | 短名，页面上显示，唯一 |
-| `ssh?` | 页面机器连它用的 ssh 目标（`~/.ssh/config` 里的名字）。页面机器自己为空 |
-| `state` | `active` / `removed` |
-
-**`project`**
+**`hub`** 谁是页面机器。只插入；最新一行有效。
 
 | 列 | 说明 |
 |---|---|
-| `key` | 短名，唯一 |
-| `title` | |
-| `state` | `open` / `archived` |
-| `merge_confirm` | `human`（默认：合并前要人确认）/ `manager` |
-| `staffing` | 模型分工，JSON（见 [runtime.md](runtime.md) 第 7 节） |
+| `machine_id` | |
+| `how` | `first` / `handover`（正常交接）/ `emergency`（应急启用） |
+
+**`machine`**（`name`，`state`：`active` / `removed`）一台机器。连它用的 ssh 目标不在这里：
+它因「从哪台机器连」而不同，存在本机的 `route` 表里（3.4）。
+
+**`project`**（`title`，`state`：`open` / `archived`）
 
 **`site`** 地点：项目在某台机器上的检出。
 
 | 列 | 说明 |
 |---|---|
 | `project_id` `machine_id` `dir` | 三者唯一 |
+| `approvals` | 审批方式，登记时由人设：`ask` / `auto`。启动 agent 时交给 harness |
 | `state` | `registered` / `removed` |
-| `push` | `none`（默认）/ `branch`（可推自己的分支）/ `any` |
-| `approvals` | `ask`（默认）/ `auto`：启动 agent 时交给 harness 的审批方式 |
-| `note?` | 人写的说明（例如「这台只有 Codex」） |
+
+目录还在不在、是不是这个项目的检出，不存：委派前现查（[runtime.md](runtime.md) 第 8 节）。
 
 **`intent`** 项目一侧的那一半。执行一侧在 `team`。
 
@@ -106,31 +74,28 @@
 | `state` | `draft` / `delegated` / `done` / `abandoned` |
 | `rank` INTEGER | 项目内的优先顺序 |
 | `site_id?` | 委派到的地点；委派后不改 |
-| `brief?` | 委派说明，含 manager 抄进去的工作规则 |
-| `supersedes?` | 接替的 intent |
-| `split_from?` | 从哪个 intent 分出 |
+| `brief?` | 委派说明。项目自己的工作规则由 manager 抄进这里 |
+| `supersedes?` `split_from?` | 接替的 / 分出自的 intent |
+| `start_try` INTEGER | 人或 manager 要求「重试启动 team」时加 1 |
 | `close_note?` | 完成或放弃时的说明 |
 
-**`todo`** 项目下悬而未决的事（manager 的交接靠它）。
-
-| 列 | 说明 |
-|---|---|
-| `project_id` `intent_id?` | |
-| `text` | |
-| `state` | `open` / `done` |
-| `by` | `human` / `manager` |
+**`todo`**（`project_id`，`intent_id?`，`text`，`state`：`open` / `done`）项目下悬而未决的事。
+manager 的交接靠它。
 
 **`merge`** manager 对一条合并请求的处理。
 
 | 列 | 说明 |
 |---|---|
 | `request_id` | `merge_request.id`，唯一 |
-| `project_id` `rank` INTEGER | 项目内的合并顺序 |
+| `request_sha` | 处理时看到的请求里的提交号 |
+| `rank` INTEGER | 项目内的合并顺序 |
 | `state` | `queued` / `merged` / `returned` |
-| `merged_sha?` `note?` | 退回时 `note` 写冲突或原因 |
-| `decision_id?` | `merge_confirm = human` 时人的确认 |
+| `merged_sha?` `note?` | 退回时 `note` 写原因 |
 
-### 3.2 team 所在机器写的
+项目流里还有：人和 manager 的消息、项目频道的排序、已读位置（[chat.md](chat.md)）；
+`gate_answer`、`approval_answer`、`agent_order`（[inputs.md](inputs.md)）。
+
+### 3.2 机器流（`owner` = team 或 agent 所在的机器）
 
 **`team`** intent 执行一侧的那一半。一个 intent 至多一行。
 
@@ -138,20 +103,22 @@
 |---|---|
 | `intent_id` | 唯一 |
 | `site_id` | |
-| `state` | `starting` / `working` / `finished` / `stopped` |
+| `state` | `starting` / `working` / `finished` / `stopped` / `failed` |
 | `lead_agent_id?` | 当前的 teamlead |
-| `handoff?` | intent 结束的 handoff，即给 manager 的汇总。`finished` 时必填 |
+| `tried` INTEGER | 已按 `intent.start_try` 的哪个值启动过 |
+| `fail_reason?` | `failed` 时：目录不在、harness 起不来等，原样记下 |
+| `handoff_message_id?` | intent 结束的 handoff 那条消息。`finished` 时必填 |
 
 **`line`** 分支线。
 
 | 列 | 说明 |
 |---|---|
-| `intent_id` `no` | |
-| `title` | |
+| `intent_id` `no` `title` | |
 | `branch?` `base?` `worktree?` | 不产出代码的线三者为空 |
-| `state` | `open` / `merge_requested` / `merged` / `dropped` |
-| `review_cap` INTEGER | 审查轮数上限，默认 3 |
-| `handoff?` | 提合并请求或结束时必填 |
+| `state` | `open` / `closed` / `dropped` |
+| `handoff_message_id?` | 分支线结束的 handoff 那条消息。`closed` 和提合并请求时必填 |
+
+合并没合并不存在这里：从 `merge_request` 和 `merge` 读。
 
 **`task`**
 
@@ -161,46 +128,35 @@
 | `line_id?` | 不属于任何线的任务（调研、整件 intent 的 gate）为空 |
 | `kind` | `implement` / `review` / `gate` / `research` |
 | `title` `text` | |
-| `state` | `todo` / `doing` / `delivered` / `dropped`；gate：`todo` / `waiting` / `answered` |
-| `agent_id?` | 做它的 agent；gate 为空 |
+| `state` | `todo` / `doing` / `delivered` / `dropped`；gate：`todo` / `waiting` / `answered` / `dropped` |
+| `agent_id?` | 做它的 agent，只能是 `agent` 表里的一行；gate 为空 |
 | `blind` INTEGER | 盲审 |
 | `reviews?` | 审查任务审的是哪个任务 |
-| `cause?` | 由哪条 finding 引出 |
-| `output?` | 交付说明 |
-| `handoff?` | 交付时必填 |
-| `result?` | gate 的结果：`pass` / `fail` |
+| `reviewed_sha?` | 审查任务交付时填：审的是哪个提交 |
+| `cause?` | 由哪条 finding 引出（修复任务靠它识别） |
+| `harness?` `model?` | 交付时从做它的 agent 抄下，供显示「实现和审查各用了什么模型」 |
+| `delivery_message_id?` | 交付说明那条消息。交付时必填 |
+| `result?` `answer_id?` | gate 的结果（`pass` / `fail`）和使它完成的那条回答 |
 
-**`task_dep`**（`task_id`, `after_id`）任务的先后。
+**`task_dep`**（`task_id`，`after_id`）
 
-**`evidence`**（`task_id`, `command`, `result`, `attachment_id?`）
+**`evidence`**（`task_id`，`command`，`result`，`attachment_id?`）
 
-**`finding`**
+**`finding`**（`task_id`，`no`，`level`：`P1`/`P2`/`P3`，`text`，
+`state`：`open` / `accepted` / `rejected` / `deferred`，`decided_by?`，`decided_note?`，`fix_task_id?`）
+由 teamlead 决定。人不直接决定：人在频道里说，或在 gate 上答。
 
-| 列 | 说明 |
-|---|---|
-| `task_id` `no` | 所属审查任务 |
-| `level` | `P1` / `P2` / `P3` |
-| `text` | |
-| `state` | `open` / `accepted` / `rejected` / `deferred` |
-| `decided_by?` `decided_note?` | agent 的 `id`，或 `human` |
-| `fix_task_id?` | 接受后引出的任务 |
-
-**`commit_link`**（`task_id`, `sha`, `subject`）由 `Task:` 尾注扫描得到。
+**`commit_link`**（`task_id`，`sha`，`subject`）由 `Task:` 尾注扫描得到。
 
 **`merge_request`**
 
 | 列 | 说明 |
 |---|---|
 | `line_id` `intent_id` | |
-| `head_sha` | |
-| `source` | 分支从哪里取：`remote:<名>/<分支>`，或 `site:<site_id>:<分支>` |
-| `state` | `requested` / `merged` / `returned` / `withdrawn` |
+| `branch` `head_sha` | 已经推到远端的分支和提交号 |
+| `state` | `requested` / `withdrawn` |
 
-**`chore`**（`intent_id`, `text`, `state` `open`/`done`）agent 请人做、不挡任何人的事。
-
-**`note`**（`intent_id`, `task_id?`, `agent_id`, `text`）进度记录。新会话接手时读它。
-
-### 3.3 agent 所在机器写的
+**`note`**（`intent_id`，`task_id?`，`agent_id`，`text`）进度记录。新会话接手时读它。
 
 **`agent`**
 
@@ -208,210 +164,271 @@
 |---|---|
 | `project_id` `intent_id?` | manager 的 `intent_id` 为空 |
 | `role` | `manager` / `teamlead` / `worker` |
-| `name` | |
-| `harness` `model?` | |
-| `dir` | 工作目录 |
+| `name` `harness` `model?` `dir` | |
 | `session?` | harness 自己的会话编号，恢复时用 |
 | `generation` INTEGER | 每次启动或恢复加 1 |
-| `state` | `starting` / `idle` / `working` / `blocked` / `stopped` / `closed` |
-| `state_since` | |
-| `started_by` | agent 的 `id`，或 `human` |
-| `close_outcome?` | 关闭结果，JSON（含没能结束的进程） |
+| `turn` INTEGER | 当前或最近一个回合的序号，代次内递增 |
+| `state` | `starting` / `idle` / `working` / `blocked` / `lost` / `stopped` / `closed` |
+| `state_since` `started_by` | |
+| `close_outcome?` | 关闭结果，JSON（含没能结束和无法核实的进程） |
 
-**`approval`** 一条审批请求的摘要。整条请求在 sidecar 的文件里，查看时现取。
+**`approval`** 一条审批请求。见 [inputs.md](inputs.md) 第 3 节。
 
-| 列 | 说明 |
-|---|---|
-| `agent_id` `key` | `key` 是 sidecar 日志里的序号 |
-| `kind` `summary` | |
-| `options` | harness 给的选项，JSON |
-| `state` | `pending` / `answered` / `settled` |
-| `decision_id?` | 人的回答 |
-| `settled_how?` | `delivered` / `refused: <原因>` / `gone` |
-
-**`machine_harness`**（`machine_id`, `harness`, `version`, `ready`, `quota`, `quota_until?`）
-本机装了哪些 harness、是否已登录、额度是否用完。能力天然是「每台机器」的，页面上在该机器的
-每个地点处显示。
-
-**`site_probe`**（`site_id`, `dir_ok`, `git_ok`, `probed_at`）地点的目录还在不在。
-
-### 3.4 只插入的
-
-**`message`**
+**`machine_harness`**
 
 | 列 | 说明 |
 |---|---|
-| `project_id` `intent_id?` | `intent_id` 为空是与 manager 的对话，否则是与该 intent 的 team 的对话 |
-| `from` | `human`，或 agent 的 `id` |
-| `to?` | 指定收件 agent。为空时：人写的发给该对话的 manager 或 teamlead；agent 写的发给人 |
-| `text` `reply_to?` | |
-| `choice?` | 问题的选项，JSON（沿用现有的 A2UI 子集） |
+| `machine_id` `harness` | 唯一 |
+| `version` | 机器自己探测 |
+| `checked_version?` | 跑过行为测试的版本（[runtime.md](runtime.md) 第 4.4 节） |
+| `quota` `quota_until?` `quota_seen_at?` | `ok` / `exhausted`。只记最近一次遇到的限制 |
 
-**`decision`** 人（或 manager）对别的机器上的行做的决定。
+机器流里还有：agent 的消息、intent 频道的排序、投递记录（[chat.md](chat.md)）；
+`gate_result`、`approval_result`、`agent_order_result`（[inputs.md](inputs.md)）；
+`attachment`（`sha256`，`name`，`mime`，`size`；人上传的在项目流）。
 
-| 列 | 说明 |
-|---|---|
-| `kind` | `gate` / `finding` / `approval` / `chore` / `merge_ok` / `message_choice` / `cancel`（停止 agent 的当前回合）/ `withdraw`（撤回一条还没有回执的输入） |
-| `target_id` | 被决定的行 |
-| `choice` `text?` | |
-| `by` | `human`，或 agent 的 `id` |
+### 3.3 第 1 版有、这一版没有的表和列
 
-**`receipt`** 目标机器对一条 `message` 或 `decision` 的回执。
+`site_probe`、`chore`、`decision`、`receipt`、`orphan`、`change`、`sync_cursor`；
+`rev` 列；`site.push`、`project.merge_confirm`、`project.staffing`、`project.key`、
+`line.review_cap`；各表的 `handoff` 正文列。原因见 [changes.md](changes.md)。
 
-| 列 | 说明 |
-|---|---|
-| `target_id` | `message.id` 或 `decision.id` |
-| `state` | `delivered`（已交给 agent）/ `applied`（已照做）/ `refused` |
-| `reason?` | |
-
-**`attachment`**（`sha256`, `name`, `mime`, `size`, `about_table`, `about_id`）
-只同步这一行。文件本身留在 `owner` 机器的 `<data>/files/<sha256>`。
-
-**`hub`**（`epoch` INTEGER, `machine_id`, `forced` INTEGER）每次接管插入一行。`epoch` 最大的
-那一行说明谁是页面机器。
-
-### 3.5 不同步的本机表
+### 3.4 不同步的本机表
 
 | 表 | 内容 |
 |---|---|
 | `meta` | `machine_id`、`schema_version` |
-| `change` | 变更记录（第 4 节） |
-| `sync_cursor` | （`peer`，`got`）：已收到对方变更记录的哪个序号 |
-| `token` | （`token`，`kind`，`subject`，`generation?`，`revoked`）：人、agent、sidecar、别的机器的令牌（[runtime.md](runtime.md) 第 4 节） |
-| `orphan` | 接管后被拒收的项目级改动（第 6 节） |
+| `packet` | 变更集（第 4 节） |
+| `token` | 令牌（[runtime.md](runtime.md) 第 6 节） |
+| `route` | （`machine_id`，`ssh`）：本机连那台机器用的 ssh 目标 |
+| `sync_state` | 每条流、每台对端最近一次的错误，供页面显示 |
 
-## 4. 变更记录
+## 4. 变更集
+
+同步用 SQLite 的 session 扩展。没有自造的变更格式。
+
+### 4.1 怎样产生
+
+- 存储层只有**一个写连接**，上面挂着 session，登记了全部同步表。其余连接都以只读方式打开
+  （对它们执行写语句会被 SQLite 拒绝；有一条测试专门验证）。
+- 一次写入 = 一个事务：执行写入 → 从 session 取出这次事务的变更集 → 按 4.3 核对 →
+  把变更集作为一行插入 `packet` → 提交。变更集和它描述的改动同时提交或同时不提交。
+- `packet` 表自己不在 session 里。
 
 ```
-change(seq INTEGER PRIMARY KEY AUTOINCREMENT,   -- 本机序号
-       origin, origin_seq,                     -- 哪台机器写的、它那边的序号；唯一
-       at, actor,                              -- 时间；'human' 或 agent 的 id 或 'workriver'
-       tbl, row_id, rev,
-       op,                                     -- 'insert' / 'update'
-       cols)                                   -- JSON：insert 是整行，update 是改了的列的新值
+packet(stream,            -- 'P' 或机器的 id
+       seq INTEGER,       -- 流内从 1 起连续；(stream, seq) 是主键
+       id,                -- 这个包自己的 UUID
+       prev,              -- 同一条流上一包的 id；第一包为空
+       at, actor,         -- 时间；谁写的（'human'、agent 的 id、'workriver'）
+       schema INTEGER,    -- 写入时的 schema_version
+       changeset BLOB)
 ```
 
-- 只追加。本机写入和同步接收都在改行的同一事务里追加一条。
-- 它有两个用处：同步取增量；页面显示「这一行怎么变成这样」。
-- **它不是真源**。页面和业务规则只读各张表。变更记录丢了或对不上时，对方整表重发
-  （`sync.snapshot`），游标重置。
-- `seq` 是每台机器自己的日志位置，不是全局编号，不出现在任何给人看的地方。
+### 4.2 全部保留
+
+- 变更集一个都不删，首版不压缩、不做快照。新机器加入、落后很多的机器、项目级数据的重建
+  （第 6.3 节）都走同一条路：从头或从自己的进度按序重放。
+- 每台机器存全部的流（自己的、项目流、页面机器转来的别的机器的流）。
+- **增长**：一行数据大致存两份（表里一份，包里一份）；更新再多存一份改动前后的值。
+  库的大小约为「历史上写过的全部数据」的两倍，只增不减，每台机器都是这么大。
+  大头是对话正文和交付说明；agent 的输出不在库里（[runtime.md](runtime.md) 第 3 节）。
+  同步探针在约 200 MB 的库上测得延迟不随库的大小变化。机器页显示库和 `packet` 表的大小。
+  什么时候需要压缩，等看到真实的增长再定。
+- **变更集缺失**：被要求的 `(stream, seq)` 不在 `packet` 表里（表损坏、被人手工删过）时，
+  发送方明确回答「缺失：流 X 第 n 包」。这条流对这台对端的同步停下，页面显示这句话。
+  没有绕过的办法，也不自动修复。
+- 页面上「这一行怎么变成这样」的历史就是按行过滤后的变更集，不另存。
+
+### 4.3 核对归属（写入时和接收时用同一个函数）
+
+遍历变更集里的每一条改动：
+
+1. 表必须是同步表。
+2. `INSERT`：新行的 `owner` 必须等于这个包的流（项目流是 `hub`）。
+3. `UPDATE`：库里现有那一行的 `owner` 必须等于这个包的流；不许改 `owner` 和 `id`。
+4. `DELETE`：一律不许。
+
+任何一条不符合，本机写入就回滚并报错（程序错误）；接收就拒绝整个包，同步停下并显示。
+
+### 4.4 schema 的变化
+
+- 两台机器同步前先对 `schema_version` 和 workriver 版本，不一致就不同步（第 5.3 节）。
+  session 扩展遇到对不上的表会不声不响地跳过，所以不能靠它自己发现。
+- 因为要能从第 1 包重放，旧的变更集必须能应用到新的表上。首版的规则：**schema 只做两种
+  改动：加新表；在表的末尾加可空或带默认值的列。** 改名、删列、改类型不做。
+- 这条规则依赖 session 扩展「表比变更集多出末尾的列时仍可应用」的行为。本文没有验证它，
+  N1 的第一件事是验证；不成立时见主文档第 10 节第 6 条。
+- 每次改 schema 都跑一条测试：把一份保留下来的历史变更集从头重放到新 schema 上，
+  结果与旧 schema 上的逐行相同。
 
 ## 5. 同步
 
-### 5.1 谁和谁同步
+### 5.1 拓扑：页面机器是 hub
 
-页面机器和每台其它机器之间各一条连接（传输见 [code.md](code.md) 第 4 节）。连接的两端各自把
-**自己归属的**变更记录发给对方。没有转发：机器 B 的行只从 B 来。
-
-所以：项目级的行到达每台机器；team 的行到达页面机器；B 的 team 的行不到 C。C 不需要它们。
-新的页面机器接管后直接向每台机器要它们自己的行（第 6 节）。
-
-### 5.2 协议
-
-连接上先 `hello`（带机器的令牌），然后双向各自拉取。都是连接（WebSocket）里的 JSON-RPC 消息。
-
-| 方法 | 内容 |
-|---|---|
-| `hello {machine, schema, app, hub_epoch, hub_machine}` | 双方各发一次 |
-| `sync.pull {after, limit}` → `{entries, head}` | 取对方 `origin` 等于对方自己、`origin_seq > after` 的变更记录，按序 |
-| `sync.head {head}`（通知） | 自己有新的变更记录时推给对方；对方据此再拉。没有定时拉取 |
-| `sync.snapshot {tbl}` → 分页的整行 | 变更记录对不上时的重发 |
-
-**先对版本**：`hello` 里的 `schema` 不相等，双方都不同步、不现取，连接标为「版本不一致」，
-页面在该机器和它的 intent 上显示「版本不一致：本机 N，对方 M」。升级后重连即恢复。
-
-**接收一批**（一个事务）：逐条按序
-
-1. 检查归属：`insert` 的 `owner`、`update` 的现有行的 `owner` 等于发送方。不等则整批拒绝，
-   连接标为「归属错误」并在页面显示（这是程序错误，不是正常情况）。
-2. 本地 `rev` 不小于这条的 `rev`：跳过（重复）。
-3. 写行，追加变更记录（`origin` 保持发送方）。
-4. 最后更新 `sync_cursor.got`。
-
-同一事务提交后，本机按收到的变更触发反应（[code.md](code.md) 第 3 节），例如收到委派给本机的
-intent 就启动 teamlead。
-
-**断线**：没有单独的待发队列。没发出去的就是「对方游标之后的变更记录」，本来就在库里。
-重连后对方从游标接着拉。重复由 `rev` 挡掉。
-
-### 5.3 人的输入怎样到达 team 所在机器
+- 只有页面机器发起连接、发起拉取和推送。别的机器被动应答，互不相连。
+- 页面机器把每台机器的流转发给其它机器。每台机器最终有全量。
+- 页面机器只转发，不改别人的流。
+- 接收规则：**只接受当前页面机器发来的包；包可以属于别的机器的流。**
 
 ```mermaid
-sequenceDiagram
-  participant P as 页面（页面机器）
-  participant H as 页面机器的库
-  participant T as team 机器的库
-  participant A as teamlead / worker
-  P->>H: 写 message 或 decision（owner = 页面机器）
-  Note over P: 页面显示「未送达」
-  H-->>T: 同步
-  T->>A: 反应：交给 agent / 照决定改自己的行
-  T->>T: 写 receipt（owner = team 机器）
-  T-->>H: 同步
-  Note over P: 「未送达」消失
+flowchart LR
+  subgraph H[页面机器 H]
+    hp[(P, M_H, M_B, M_C)]
+  end
+  subgraph B[机器 B]
+    bp[(P, M_H, M_B, M_C)]
+  end
+  subgraph C[机器 C]
+    cp[(P, M_H, M_B, M_C)]
+  end
+  B -- "有变化：M_B 到第 n 包" --> H
+  H -- "拉 M_B" --> B
+  H -- "推 P、M_H、M_C" --> B
+  C -- "有变化" --> H
+  H -- "拉 M_C" --> C
+  H -- "推 P、M_H、M_B" --> C
 ```
 
-- 「未送达」就是：这条 `message` 或 `decision` 还没有 `receipt`。不另存状态。
-- team 所在机器掉线时，页面在该行旁显示「未送达：〈机器〉掉线」。连上后自动送达，人不用重发。
-- 人可以撤回一条还没有回执的输入：写一条 `decision`（`kind = withdraw`，指向它）。目标机器
-  先收到撤回就不执行；已执行则回执照常，撤回无效并显示。
-- `receipt.state = refused` 时页面显示原因（例如：gate 已被另一条决定回答、审批请求已被
-  harness 收回、intent 已放弃）。
-- team 在页面机器本机时走同一条路，只是不经过同步：写 `decision`，本机反应，写 `receipt`。
+### 5.2 连接
 
-### 5.4 不随行同步的东西
+页面机器对每台机器保持**一条一直开着的连接**（一个 `ssh` 子进程，
+[code.md](code.md) 第 3 节）。上面走两样：
+
+- 对方发来的「有变化」通知；
+- 页面机器发起的拉取和推送。
+
+必须常开：实测同一条连接上单跳 p95 是 13.7 ms，对话往返 p95 是 24.0 ms；每次同步新开一个
+ssh 通道是约 214 ms。附件、agent 的输出、代码差分不走这条连接（[code.md](code.md) 第 3.3 节），
+免得大块数据挡住对话。
+
+### 5.3 协议
+
+连接里是 JSON-RPC 消息；变更集按 base64 放在消息里。
+
+| 消息 | 方向 | 内容 |
+|---|---|---|
+| `hello` | 双方各一次 | `{machine, app, schema, hub, progress}`。`hub` 是自己记录的页面机器；`progress` 是每条流的 `(seq, id)` |
+| `changed {stream, seq}` | 对方 → 页面机器（通知） | 对方自己的流有了新包 |
+| `pull {stream, after, limit}` → `{packets}` 或 `{missing: seq}` | 页面机器 → 对方 | 取对方自己的流 |
+| `push {stream, packets}` → `{progress}` 或错误 | 页面机器 → 对方 | 送项目流和别的机器的流 |
+
+**先对版本**：`hello` 里 `app` 或 `schema` 不相等，双方都不同步，连接标为「版本不一致」，
+页面在该机器和它的 intent 上显示两边的版本。升级后重连即恢复。
+
+**先对身份**：对方记录的页面机器不是连上来的这台时，按第 6 节处理；否则拒绝，显示
+「〈对方〉认的页面机器是〈另一台〉」。
+
+**接收一个包**（一个事务）：
+
+1. 进度：`seq` 必须等于本机这条流的进度加 1，`prev` 必须等于本机这条流最后一包的 `id`。
+   `seq` 不大于进度且 `id` 相同：重复，跳过。`seq` 跳号：拒绝，等缺的那包。
+   `seq` 相同而 `id` 不同、或 `prev` 对不上：**发散**，停下并显示（项目流的发散按 6.3 重建）。
+2. 包的 `schema` 大于本机的：拒绝（不该发生，版本已对过）。
+3. 按 4.3 核对归属。
+4. 应用变更集。**任何冲突一律中止**（行已存在、行不存在、旧值对不上、约束失败都算）：
+   事务回滚，这条流对这台机器的同步停下，页面显示冲突的表和行。不自动覆盖。
+   每行只有一个写者、包按序应用，所以冲突只可能来自程序错误或有人手工改了库。
+5. 把包原样插入本机的 `packet`（页面机器靠它转发，别的机器靠它日后重放和显示历史）。
+6. 提交。提交后本机按收到的改动触发反应（[code.md](code.md) 第 2 节）。
+
+**页面机器的循环**（由事件驱动，没有定时拉取）：
+
+- 收到 `changed`，或刚连上时 `hello` 显示对方自己的流比本机的进度新 → `pull` 直到追平。
+- 本机的 `packet` 有了对方没有的包（自己刚写的，或刚从别的机器拉来的）→ `push`。
+  对方的进度来自 `hello` 和每次 `push` 的回答，只放在内存里，重连时重新问。
+
+拉和推互不影响：往 B 推的时候出了冲突，从 B 拉照常进行。
+
+**断线**：没有待发队列。没发出去的就是对方进度之后的包，本来就在 `packet` 表里。
+
+### 5.4 重连后的处理顺序
+
+一台机器掉线期间，人可能给它写了好几条输入，同时项目级的状态也变了（比如 intent 被放弃）。
+连上后这台机器：
+
+1. **先收齐**：把页面机器在 `hello` 里报的项目流进度之前的包全部应用完。这期间到达的
+   人的输入只落库，不处理。
+2. **落实项目级状态**：按收齐后的状态执行项目级的反应（intent 已放弃 → 停 team）。
+3. **再逐条处理输入**：还没有结果的输入，按人写下的顺序（`id` 的顺序）一条一条处理。
+   每条都在本机自己的事务里核对目标后执行并写结果，或者写「失效」和原因
+   （[inputs.md](inputs.md) 第 1 节）。
+
+平时在线也是这个顺序，只是每次只有一两个包。
+
+### 5.5 不随行同步的东西
 
 | 东西 | 在哪 | 怎么看 |
 |---|---|---|
-| 代码差分 | 地点所在机器的仓库 | 页面机器用 `workriver-scan` 的 ssh 执行器到那台机器现算（现有做法） |
-| 附件文件 | `attachment.owner` 机器 | 经连接现取（`fetch.blob`）；agent 用 `workriver attachment get` |
-| agent 的对话日志、整条审批请求 | agent 所在机器的 sidecar 目录 | 经连接现取（`fetch.journal`、`fetch.approval`），打开时订阅更新 |
+| 代码差分 | 地点所在机器的仓库 | 页面机器用 scan 的 ssh 执行器到那台机器现算 |
+| 附件文件 | 写入它的机器的 `<data>/files/<sha256>` | 现取 |
+| agent 的输出、整条审批请求 | agent 所在机器的 sidecar 目录 | 现取；打开着的时候跟着更新 |
+| 机器负载 | 各机器自己的采样文件 | 现取 |
 
-对方掉线时这三样看不了，页面在原位置显示「〈机器〉掉线，暂时看不到」。
+对方掉线时看不了，页面在原位置显示「〈机器〉掉线，暂时看不到」。
 
-## 6. 页面机器的接管
+### 5.6 构建依赖
 
-`hub` 表里 `epoch` 最大的一行说明谁是页面机器。只有它开页面服务、跑 manager、写项目级的行。
+`rusqlite` 开 `bundled` 和 `session` 两个特性。`session` 会带上 `buildtime_bindgen`，
+构建机器上要有 libclang。用户已接受。CI 和开发机的准备写进 `docs/getting-started.md`。
 
-### 6.1 正常接管（旧页面机器 A 连得上）
+## 6. 页面机器的交接
 
-人在新机器 B 上执行 `workriver hub take`（只有人能做）。
+`hub` 表最新一行说明谁是页面机器。只有它开页面服务、跑 manager、写项目流、发起同步。
+首版没有裁决机制：不比代次，不保留败方的改动，不处理「两边都接管了」。靠的是下面两条路
+都保证旧机器先停或者作废。
 
-1. B 连 A，对版本。
-2. A 让每个项目的 manager 核对待办：未完成的事都已记成 `todo`（[runtime.md](runtime.md)
-   第 6 节）。manager 答复后，或人在 B 上确认不等后，A 关闭 manager 和页面服务。
-3. A 把剩余的变更发完，回答 `handover.done {head}`。此后 A 不再写项目级的行。
-4. B 插入 `hub`（`epoch + 1`），把所有项目级的行的 `owner` 改成 B（每行 `rev` 加 1，
-   各有变更记录），启动页面服务和 manager。
-5. B 逐台连接其它机器，取它们自己的行（B 之前没有的 team 的行从头取）。
-6. 其它机器收到新的 `hub` 行后，只接受 B 发来的项目级的行。
+### 6.1 正常交接（旧页面机器 A 在线）
+
+人在 A 的页面上（或 A 上的命令行）执行「把页面交给 B」。只有人能做。
+
+1. **预查**：A 让 B 报告它的 `route` 表里有没有每台机器的 ssh 目标、连不连得上。
+   缺的列出来，人补上（`workriver machine route`，在 B 上）或确认不管。
+2. **核对待办**：A 让每个项目的 manager 确认未完成的事都已记成 `todo`
+   （[runtime.md](runtime.md) 第 7 节）。manager 答复后，或人确认不等后，继续。
+3. **停写**：A 关闭 manager，页面变成只读。
+4. **交出**：A 在项目流里写最后一包：`hub`（`machine_id = B`，`how = handover`）。
+   这一包落盘后 A 就不再是页面机器，重启也一样（它读自己的 `hub` 表）。
+5. A 把项目流和它有的所有流推给 B，直到 B 确认收到最后那一包。没推到就一直重试；
+   这一步没有取消。
+6. B 应用到那一包时成为页面机器：启动页面服务和 manager，从第 n+1 包接着写项目流，
+   连接其它机器。A 的页面显示「已交给 B」。
+7. B 连到 C 时，C 记录的页面机器还是 A。规则：**连上来的机器不是本机记录的页面机器时，
+   只收它转来的、接着本机进度的项目流；其中出现把页面交给它的那一包之后，才把它当页面机器。**
 
 没有登记目录在 B 上的项目：照常显示和对话，标为「本机没有检出，不能合并」。
 
-### 6.2 强制接管（A 连不上）
+### 6.2 应急启用（A 确实回不来）
 
-`workriver hub take --force`。B 先列出「A 最后一次同步是什么时候」，人确认后执行上面的
-第 4 到 6 步。B 没收到的 A 的项目级改动，此刻不在 B 上。
+人在 B 上执行 `workriver hub enable --emergency`。命令先显示「B 的项目流到第 m 包，
+最后一包写于〈时间〉；A 上没同步出来的项目级改动（含人的输入和 manager 的话）会作废」，
+要人输入确认。
 
-### 6.3 旧页面机器回来
+1. B 连它够得着的每台机器，读它们的项目流进度。谁比 B 新，B 就从它那里取来缺的包
+   （这些包是 A 写的，只是经别的机器转了一手）。
+2. B 在项目流里接着写一包：`hub`（`machine_id = B`，`how = emergency`）。
+3. B 启动页面服务和 manager。
+4. 别的机器遇到 `how = emergency` 的那一包时接受 B 为页面机器。这是凭人在 B 上的确认；
+   workriver 不验证 A 真的回不来。
 
-A 连上时 `hello` 里的 `hub_epoch` 比对方小：
+### 6.3 旧机器以后回来
 
-1. A 停止页面服务和 manager，不再写项目级的行，页面（若有人开着）显示
-   「〈B〉已接管，请到那里操作」。
-2. A 上「B 没收到过的项目级改动」不再生效：B 不接受它们，把每条存进 `orphan`，页面列出
-   「接管前未同步的改动」，由人或 manager 逐条照着重做或丢弃。不自动合并。
-3. A 归属的本机级的行（它上面的 team、agent、它写的消息和决定）照常同步，不受影响。
-4. A 接收 B 的项目级的行，覆盖本地（`owner` 已是 B）。
+A 回来时还以为自己是页面机器：它开着页面，跑着 manager，试着连别的机器（别的机器已经不认它，
+拒绝）。B 连上 A 后：
 
-### 6.4 两边都接管了
+1. `hello` 显示双方的项目流在第 m 包之后不同（`id` 不同）。A 记录的页面机器不是 B，
+   但 B 的项目流里有 `emergency` 那一包。
+2. A 停止页面服务和 manager，不再写项目流。
+3. **A 重建项目级数据**：删掉本机所有 `owner = hub` 的行和项目流的包，从 B 把项目流
+   从第 1 包重放一遍。A 自己在第 m 包之后写的项目级改动就此作废，不保留。
+4. A 的机器流不受影响，B 从自己的进度接着拉。A 以后是一台普通机器。
+5. 重建之后，本机有 team 而它的 intent 已经不在项目级数据里（那条 intent 正是被作废的改动）：
+   按「intent 已放弃」处理，停掉这个 team。它做过的事还在机器流里，manager 看得到，
+   要继续就新建 intent 接替。
 
-两台机器在互相连不上时各自强制接管，会各有一行 `hub`，`epoch` 相同。连上后按
-（`epoch`，`created_at`，`machine_id`）比较，大的赢；输的一方按 6.3 处理，它接管期间的
-项目级改动进赢方的 `orphan`。
+同一条规则也用于应急启用时没连上、项目流又比 B 新的其它机器：它们回来时项目流对不上，
+同样重建。
 
-这期间两边可能给不同的 intent 分了同一个 `no`。赢方保留；`orphan` 里的那条重做时会得到
-新的 `no`。已经委派出去、team 已经在做的那件：它的 `intent` 行进了 `orphan`，team 的行还在。
-页面把它列为「没有项目级记录的 team」，人选择：重做这条 intent（沿用同一个 `id`，team 接上），
-或放弃（team 收到放弃后停）。
+**这条路的代价**写在命令的确认提示里：作废的改动不会出现在任何列表里。如果 A 其实还活着、
+有人还在用它的页面，那段时间两边都在写、都可能做了 git 合并，workriver 不处理。
+所以应急启用只在确认 A 回不来时用。

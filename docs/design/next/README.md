@@ -1,39 +1,44 @@
-# next：新模型的整体设计
+# next：新模型的整体设计（第 2 版）
 
-状态：待用户确认的设计。只有设计，没有实现。它取代 i31 架构第 6 版
-（`feat/i31-arch-r4` 上的 `docs/design/runtime-r4.md`）；那一版里仍然有效的部分
-（sidecar、令牌、审批整条保留、统一鉴权）已并入本文。
-
-分文件：
+状态：待用户确认的设计。只有设计，没有实现。第 2 版并入了用户 11-30 逐条确认的 24 条决定
+和之后的追加、三份实测（Claude 接法及其复核、同步探针）、架构审查的 25 条意见。
+冲突时的优先级：用户的决定 > 实测 > 审查 > 第 1 版。逐条的处理结果在 [changes.md](changes.md)。
 
 | 文件 | 内容 |
 |---|---|
-| 本文 | 概览、概念、架构图、状态机、权限、端到端流程、页面、与用户决定有出入之处、未决问题、实施计划 |
-| [data.md](data.md) | 全部表、归属、编号、变更记录、同步协议、人的输入怎样到达、页面机器的接管 |
-| [runtime.md](runtime.md) | 进程与连接、sidecar 协议、Claude / Codex 适配层、身份（令牌）、命令、审批、会话恢复、模型分工 |
-| [code.md](code.md) | crate 划分与依赖方向、反应、机器间传输、现有代码里可作素材的与弃用的、审查检查项 |
+| 本文 | 概览、概念、架构图、状态机、权限、端到端流程、页面、仍然存在的出入、对输入的异议、未决问题、分段计划 |
+| [data.md](data.md) | 归属和两种流、ID、表、变更集、同步、页面机器的交接与应急启用 |
+| [inputs.md](inputs.md) | 人的输入：gate、审批、对 agent 的操作，各自的表、核对、结果 |
+| [chat.md](chat.md) | 对话：频道与任务线程、@ 的投递、未送达与已读未回、对外的窄接口、不做的功能 |
+| [runtime.md](runtime.md) | 进程与连接、sidecar 协议、Claude（Rust 直连）与 Codex、残留清扫、身份、会话恢复、能力、命令 |
+| [code.md](code.md) | 请求的路径、反应、机器间的连接、现有代码的素材与弃用、审查检查项、最后的划分 |
+| [perf.md](perf.md) | 大数据量的定义、两档性能目标、硬要求、量法 |
+| [changes.md](changes.md) | 第 2 版改了什么：对应 24 条决定、追加、25 条审查意见 |
 
 ## 1. 一页概览
 
-- **没有 workspace，没有 unit，没有 Herdr。** 侧边栏是「项目 → intent」。
-- **一个项目一个 manager**，跑在页面机器上，只管项目级的事。**一个 intent 交给一个 team**，
-  team 整体在一台机器的一个地点上，由 teamlead 自己组织。人可以直接和 teamlead 对话。
-- **每台机器一个库**（SQLite，正式的关系表）。**每行只有归属机器能写。** 同步是两台机器
-  各把自己的行发给对方。
-- **跨机器的一切都是行。** 委派是一行 `intent`；人的回复是一行 `message`；gate 确认、审批答复
-  是一行 `decision`；对方照做后回一行 `receipt`。没有回执就显示「未送达」。没有消息队列。
-- **掉线不停工。** agent 的命令只到本机的守护进程。team 在本机继续，连上后补同步。
-- **agent 都由 workriver 启动和持有**：每个 agent 一个 sidecar，sidecar 经 WebSocket 连本机
-  守护进程。Codex 走 app-server；Claude 有两个候选（Rust 直连，或整个 sidecar 用 Node 加官方
-  SDK），未定，推荐前者。manager、teamlead、worker 用同一套 `workriver agent …` 命令，
-  不知道底下是什么。
-- **身份只有一套**：人、agent、sidecar、别的机器都凭令牌，从同一个入口进，在那里变成主体，
-  再过一张权限表。
-- **会话断了靠库接手**：`workriver brief` 按角色从表里生成接手说明。所以交付必须带 handoff。
-- **页面服务同一时刻只在一台机器上**，换机器要人显式接管。
-- **代码按层分成 9 个 crate**，依赖方向由编译器保证。
-- **重做就做彻底**：旧机制（事件表、Herdr、进程链身份、隧道、workspace、unit）整个去掉，
-  不并存，不为留住旧代码迁就旧结构。
+- **项目 → intent。** 没有 workspace，没有 unit，没有 Herdr，没有终端。
+- **一个项目一个 manager**，常驻在页面机器上，只管项目级的事。**一个 intent 交给一个 team**，
+  team 整体在一台机器的一个地点上，由 teamlead 自己组织；worker 只由 teamlead 用命令创建。
+- **人直接建的只有项目和 intent。** 其余由 agent 做；人通过频道、gate、审批干预。
+  人只能在页面机器上写入。
+- **对话是频道。** 项目一个频道（人与 manager），每个 intent 一个频道，每个任务一个线程。
+  @ 决定交给谁。交付、handoff、gate、审批、合并都以系统消息在频道里露出。
+- **工作流不由产品强制。** 审查几轮、审查换不换厂商、合并前要不要人确认，产品只记录和显示。
+  产品强制的只有机制：任务交付要有一句交付说明；分支线结束和 intent 结束要有 handoff。
+- **每台机器一个库，全量。** 每行只有一个写者：项目级的行和人、manager 写的行归「页面机器」
+  这个角色（项目流）；其余归写它的机器（机器流）。
+- **同步只有一套**：SQLite session 扩展的变更集，经页面机器发起的一条常开的连接传。
+  页面机器是 hub：只有它拉和推，并把各机器的流转发给其它机器。变更集全部保留，
+  新机器和落后的机器从头或从自己的进度重放。冲突一律中止。
+- **人的输入是一行，对方的处理结果是另一行。** 没有结果就是「未送达」；每条必有结果。
+- **agent 都由 workriver 启动和持有**：每个 agent 一个 Rust sidecar，直连本机的 `claude`
+  或 `codex`。身份只有一套令牌，从同一个入口进。
+- **页面机器同一时刻只有一台。** 换机器是旧机器先停写再交出。旧机器回不来时有一条带确认的
+  应急命令，代价是它没同步出来的项目级改动作废。
+- **前提**：多台机器合作的项目要有各机器都够得着的 git 远端。代码在机器之间只走 git，
+  workriver 不传代码。没有共同远端的项目只能单机用。
+- **性能是验收的一部分**：在约 50 万条消息的数据上量，两档目标（[perf.md](perf.md)）。
 
 ## 2. 概念
 
@@ -42,32 +47,30 @@
 | 词 | 含义 | 表 |
 |---|---|---|
 | 机器 | 一台跑 workriver 的电脑 | `machine` |
-| 页面机器 | 当前开着页面服务的那台机器。同一时刻只有一台 | `hub` |
-| 项目 | 一个代码仓库及其目标。一个项目一个 manager | `project` |
-| 地点 | 「机器:目录」：项目在某台机器上的检出。带权限（能否推送、审批方式）；能力（装了哪些 harness、额度）来自它所在的机器 | `site`、`machine_harness` |
-| manager | 项目的 agent，面向人。把人的话变成 intent、选地点委派、排优先级、按顺序合并、向人汇总。不做 intent 内部的传话人 | `agent` |
-| intent | 一件自主完成的工作。事前不要求拆分 | `intent`（项目一侧）+ `team`（执行一侧） |
-| team | 执行一个 intent 的全部 agent，在一个地点上。一个 intent 一个 team | `team` |
-| teamlead | team 的负责 agent。自己做，或开 worker 和 worktree。gate 和细节直接面向人。向 manager 汇总 | `agent` |
-| worker | teamlead 用 `workriver agent start` 开的 agent，做一个或几个任务。harness 自带的子 agent 和自己起的进程不算 worker | `agent` |
-| 分支线 | intent 内的一条分支，加上围绕它的任务链（实现 → 审查 → gate）、审查轮数上限、合并请求。不面向人；页面上显示为 workflow 里的一条泳道，名字是分支名 | `line` |
+| 页面机器 | 当前开着页面服务的那台机器；同步的 hub | `hub` |
+| 项目流 / 机器流 | 变更集的两种流：页面机器这个角色写的；某台机器自己写的 | `packet` |
+| 项目 | 一个代码仓库及其目标 | `project` |
+| 地点 | 「机器:目录」：项目在某台机器上的检出。只带审批方式 | `site` |
+| manager | 项目的 agent，面向人，常驻。把人的话变成 intent、选地点委派、排优先级、按顺序合并、向人汇总 | `agent` |
+| intent | 一件自主完成的工作 | `intent`（项目一侧）+ `team`（执行一侧） |
+| team | 执行一个 intent 的全部 agent，在一个地点上 | `team` |
+| teamlead | team 的负责 agent。自己做，或开 worker。向 manager 汇总 | `agent` |
+| worker | teamlead 用 `workriver agent start` 开的 agent | `agent` |
+| 分支线 | intent 内的一条分支，加上围绕它的任务。不面向人；页面上是 workflow 里的一条泳道 | `line` |
 | 任务 | 交给一个 agent 的一件事（实现、审查、调研），或只有人能做的 gate | `task` |
-| finding | 审查（或人在 gate 上）发现的问题：接受、拒绝、推迟。接受的引出任务 | `finding` |
+| finding | 审查发现的问题：接受、拒绝、推迟。由 teamlead 决定 | `finding` |
 | gate | 只有人能做的任务 | `task`（`kind = gate`） |
-| 合并请求 | teamlead 对一条审查通过的分支线提出；manager 按项目顺序处理 | `merge_request`、`merge` |
-| handoff | 任务、分支线、intent 结束时必须写的交付物。intent 的 handoff 就是给 manager 的汇总 | 各表的 `handoff` 列 |
-| 委派 | manager 把一个 intent 交给一个地点 | `intent.site_id`、`brief` |
-| 接替 | 新开一个 intent 标明「接替 X」，X 标为已放弃 | `intent.supersedes` |
-| 分出 | 新开一个 intent 标明「从 X 分出」，接走 X 未开始的部分 | `intent.split_from` |
-| 待办 | 项目下悬而未决的事。manager 的交接靠它 | `todo` |
-| 审批 | harness 请求人放行一个操作 | `approval` |
-| 决定 | 人（或 manager）对别的机器上的行做的决定 | `decision` |
-| 回执 | 目标机器对一条消息或决定的确认 | `receipt` |
+| 合并请求 | teamlead 对一条分支线的一个已推送的提交提出；manager 处理 | `merge_request`、`merge` |
+| 交付说明 | 任务交付时的一句话，是任务线程里的一条消息 | `message` |
+| handoff | 分支线结束、intent 结束时必须写的交付物，是频道里的一条消息 | `message` |
+| 频道 / 线程 | 项目频道、intent 频道；任务线程 | `message`、`chat_order` |
+| 输入 | 人在页面上做的、要作用到别的机器上的事：gate 的回答、审批的回答、对 agent 的操作、频道里的话 | 各自的表 |
+| 结果 | 目标机器对一条输入的处理结果：已执行、失效、（对外做事时）结果未知 | 各自的表 |
+| 审批 | harness 请人放行一个操作 | `approval` |
+| 委派 / 接替 / 分出 | 把 intent 交给一个地点 / 新 intent 接替旧的 / 新 intent 从旧的分出 | `intent` 的列 |
+| 待办 | 项目下悬而未决的事 | `todo` |
 | sidecar | 持有一个 agent 进程的小进程 | — |
-| 守护进程 | 每台机器一个，持有本机的库（暂定名，不是一个代码模块） | — |
-
-关于「分支线」的命名：它替代 unit 里「分支 + 任务链」的那一半；unit 里「面向人的工作分组」
-的那一半归了 intent。表名 `line`。不产出代码的线（纯调研）没有分支。
+| 守护进程 | 每台机器一个，持有本机的库（暂定名） | — |
 
 ## 3. 架构
 
@@ -75,125 +78,124 @@
 flowchart TB
   human((人)) --> page[浏览器页面]
 
-  subgraph hubm[页面机器 A]
+  subgraph hubm[页面机器 H]
     direction TB
-    page -- "HTTP + 变更流" --> nodeA
-    subgraph nodeA[守护进程]
+    page -- "HTTP + 变更流" --> entryH
+    subgraph nodeH[守护进程]
       direction TB
-      serveA[serve：页面服务 / 本机 API] --> rulesA[rules：业务规则 + 权限]
-      rulesA --> storeA[(store：A 的库)]
-      storeA -. "变更通知" .-> reactA[反应]
-      syncA[sync]
+      entryH[入口：令牌 → 主体 → 权限] --> modsH[工作 / 输入 / 对话 / agent 运行时]
+      modsH --> storeH[(存储：一个写连接 + session<br/>表 + 全部流的变更集)]
+      storeH -. "变更通知 → 各模块的反应" .-> modsH
+      syncH[同步：拉、推、转发]
+      storeH -.-> syncH
     end
-    reactA -- "启动 / 发话 / 回答" --> scM[sidecar] --> mgr[manager]
-    reactA --> scA[sidecar] --> tlA[teamlead / worker]
-    mgr -. "workriver 命令（令牌）" .-> serveA
-    tlA -. "workriver 命令" .-> serveA
-    scM == "WebSocket：事件上行" ==> serveA
-    scA == "WebSocket：事件上行" ==> serveA
+    modsH -- "启动" --> scM[sidecar] -- "管道" --> mgr[manager × 每个项目]
+    scM == "WebSocket" ==> entryH
+    mgr -. "workriver 命令" .-> entryH
   end
 
-  subgraph teamm[机器 B]
+  subgraph bm[机器 B]
     direction TB
     subgraph nodeB[守护进程]
       direction TB
-      apiB[serve：本机 API] --> rulesB[rules] --> storeB[(store：B 的库)]
-      storeB -. "变更通知" .-> reactB[反应]
-      syncB[sync]
+      entryB[入口] --> modsB[工作 / 输入 / 对话 / agent 运行时]
+      modsB --> storeB[(存储)]
+      storeB -. "变更通知" .-> modsB
+      syncB[同步：应答]
     end
-    reactB --> scB1[sidecar] --> tlB[teamlead]
-    reactB --> scB2[sidecar] --> wB[worker]
-    tlB -. "workriver 命令" .-> apiB
-    wB -. "workriver 命令" .-> apiB
-    scB1 == "WebSocket" ==> apiB
-    scB2 == "WebSocket" ==> apiB
-    repoB[(项目的检出)]
+    modsB -- "启动" --> scB1[sidecar] -- "管道" --> tlB[teamlead]
+    modsB -- "启动" --> scB2[sidecar] -- "管道" --> wB[worker]
+    scB1 == "WebSocket" ==> entryB
+    scB2 == "WebSocket" ==> entryB
+    tlB -. "workriver 命令" .-> entryB
+    wB -. "workriver 命令" .-> entryB
+    repoB[(检出)]
   end
 
-  syncA <-- "link：ssh 子进程里的一条管道<br/>各发各的行；现取附件、agent 日志" --> syncB
-  nodeA -- "ssh：现算代码差分（scan）" --> repoB
+  subgraph cm[机器 C]
+    nodeC[守护进程 + sidecar + agent<br/>同 B]
+  end
+
+  syncH <== "一条常开的连接（ssh 子进程）<br/>B 说「有变化」；H 拉 B 的流，推项目流和别人的流" ==> syncB
+  syncH <== "同上" ==> nodeC
+  nodeH -- "另开通道现取：附件、agent 输出、差分" --> nodeB
+  tlB -- "git push" --> remote[(git 远端)]
+  mgr -- "git fetch / merge / push" --> remote
 ```
 
 | 线 | 含义 |
 |---|---|
-| 细实线 | 请求或命令；`sidecar → agent` 是子进程管道 |
-| 粗线 | sidecar 主动连守护进程的 WebSocket：事件上行，指令下行（不轮询） |
+| 细实线 | 请求、命令、启动；`sidecar → agent` 是子进程管道 |
+| 粗线 | 常开的连接：sidecar 连守护进程；页面机器连别的机器 |
 | 虚线 | agent 的 `workriver` 命令，只到本机；库的变更通知 |
-| 双向线 | 机器之间唯一的连接。总是页面机器连出去 |
+| B 和 C 之间 | 没有线。它们的数据经页面机器转发 |
 
 数据怎样流：
 
-1. 写入只发生在归属机器：命令行或页面 → serve → rules（先授权，再检查）→ store（一个事务）。
-2. store 提交后发变更通知。反应据此启动 agent、给 agent 发话、照决定改行；sync 据此告诉
-   对方「有新的」；serve 据此告诉页面。
-3. 对方拉走自己没有的变更，写进自己的库，触发它那边的反应。
-4. 差分、附件、agent 日志不随行走，看的时候向所在机器现取。
+1. 写入只发生在写者那里：入口 → 模块（先授权，再检查）→ 存储（一个事务：改行、取变更集、
+   存包）。
+2. 提交后发变更通知。各模块据此做自己的反应；同步据此推包或告诉页面机器「有变化」；
+   页面服务据此告诉页面。
+3. 页面机器拉来各机器的包，应用，存下，再推给其它机器。每台机器最终有全量。
+4. 代码只走 git 远端。附件、agent 的输出、差分不随行同步，看的时候现取。
 
 ## 4. 状态机
 
-### 4.1 intent（项目一侧，页面机器写）
+### 4.1 intent（项目流）
 
 ```mermaid
 stateDiagram-v2
-  [*] --> draft: manager 记下
+  [*] --> draft: 人或 manager 建
   draft --> delegated: 委派到一个地点
-  draft --> abandoned: 不做了
-  delegated --> done: team 的 handoff 已收到，合并请求都已处理
-  delegated --> abandoned: 人放弃 / 被接替
+  draft --> abandoned
+  delegated --> done: manager 标完成
+  delegated --> abandoned: 放弃 / 被接替
   done --> [*]
   abandoned --> [*]
 ```
 
-`supersedes` 和 `split_from` 在新 intent 创建时写定，不是状态。
+接替在页面机器上是一次写入：旧 intent 标 `abandoned`，新 intent 带 `supersedes` 建出来。
+intent 的终态优先：`abandoned` 之后 team 那边不管是什么状态，页面都显示已放弃。
 
-### 4.2 team（执行一侧，team 所在机器写）
+### 4.2 team（机器流）
 
 ```mermaid
 stateDiagram-v2
   [*] --> starting: 收到委派
   starting --> working: teamlead 就绪
-  working --> finished: 写了 intent 的 handoff
-  starting --> stopped: 收到已放弃
-  working --> stopped: 收到已放弃
+  starting --> failed: 起不来（原因记下）
+  failed --> starting: 人或 manager 要求重试
+  working --> finished: 发了 intent 的 handoff
+  starting --> stopped: intent 已放弃
+  working --> stopped: intent 已放弃
+  failed --> stopped: intent 已放弃
   finished --> [*]
   stopped --> [*]
 ```
 
-页面上 intent 显示的状态由两行加连接合成：
+`finished` 的条件（机制，会拒绝）：发了 handoff；每条分支线是 `closed` 或 `dropped`；
+没有 `todo` / `doing` 的任务。停（`stopped`）不要任何条件。
+
+页面上 intent 显示的状态，按下面的顺序取第一个成立的：
 
 | 显示 | 条件 |
 |---|---|
+| 已放弃 / 已完成 | `intent.abandoned` / `intent.done` |
 | 草稿 | `intent.draft` |
-| 等待开始 | `delegated`，还没有 `team` 行（未同步到，或对方未启动） |
+| 版本不一致 / 同步停了 | 到 team 所在机器的连接对版本失败 / 同步出了冲突或缺包 |
+| 掉线 | 到 team 所在机器的连接断着。同时显示最后同步的时间 |
+| 启动失败 | `team.failed`，显示原因和「重试」 |
+| 等待开始 | 已委派，还没有 `team` 行，或 `team.starting` |
+| **等你** | 该 intent 有：`waiting` 的 gate、`pending` 的审批、@ 了人而人没读的消息 |
+| 卡住 | teamlead 是 `stopped` 或 `lost` |
+| 已做完，等 manager | `team.finished` 而 intent 还是 `delegated` |
 | 进行中 | `team.working` |
-| **等你** | 该 intent 下有：`waiting` 的 gate、`pending` 的审批、teamlead 发给人而未读的消息、待人确认的合并 |
-| 卡住 | teamlead 的 agent 是 `stopped` 或 `blocked` 且没有待人处理的事 |
-| 掉线 | team 所在机器的连接断着。同时显示最后同步的时间 |
-| 版本不一致 | 连接对版本失败 |
-| 已完成 / 已放弃 | `done` / `abandoned` |
+
+「掉线」排在「等你」前面：掉线时人答了也到不了。
 
 ### 4.3 分支线
 
-```mermaid
-stateDiagram-v2
-  [*] --> open
-  open --> merge_requested: 审查通过 + 写了 handoff
-  merge_requested --> merged: manager 合并
-  merge_requested --> open: 冲突退回
-  open --> dropped
-  merged --> [*]
-  dropped --> [*]
-```
-
-提合并请求的条件（规则检查，不满足即拒绝）：
-
-- 线上的任务都已交付或放弃；
-- 最后一轮审查之后没有 `open` 或已接受而未修的 finding；
-- 写了 `handoff`；
-- intent 没有被放弃。
-
-审查轮数：一条线上已交付的审查任务数达到 `review_cap` 后，再开审查任务前必须有一个人回答过的
-gate（人决定继续审、就此合并还是放弃）。
+`open` → `closed`（必须有 handoff）或 `dropped`。合并是另一件事，不是线的状态。
 
 ### 4.4 任务
 
@@ -201,96 +203,125 @@ gate（人决定继续审、就此合并还是放弃）。
 stateDiagram-v2
   [*] --> todo
   todo --> doing: start
-  doing --> delivered: deliver（必须带 handoff）
+  doing --> delivered: deliver（必须带一句交付说明）
   todo --> dropped
   doing --> dropped
   delivered --> [*]
   dropped --> [*]
 ```
 
-gate：`todo` → `waiting`（前置任务都已交付）→ `answered`（人的 `decision`：通过 / 不通过，
-不通过时带 finding）。
+gate：`todo` → `waiting`（前置任务都已交付）→ `answered`（人的回答）；任何时候 teamlead
+可以把它 `dropped`。前置任务被放弃而 gate 等不到时，页面在 workflow 上标「这个 gate 的前置
+已放弃」，由 teamlead 处理。
 
-- 交付时没有 `handoff` 就拒绝。审查任务的交付带 finding（可以为零条）。
-- 盲审：`blind` 的审查任务在交付前，做它的 agent 只看得到自己的任务。
+- 盲审：`blind` 的审查任务在交付前，做它的 agent 只看得到自己的任务和它的线程。
+- 审查任务交付时带 finding（可以为零条）和审的是哪个提交。
+- 审查轮数：产品只统计和显示（一条线上已交付的审查任务数），不设上限。
 
 ### 4.5 finding
 
-`open` → `accepted`（引出 `fix_task_id`）/ `rejected` / `deferred`。
-由 teamlead 决定，或由人决定（在 gate 上，或直接在页面上）。人的决定可以覆盖 teamlead 的。
+`open` → `accepted`（可引出修复任务）/ `rejected` / `deferred`。teamlead 决定。
 
-### 4.6 合并请求
+### 4.6 合并
 
 ```mermaid
 stateDiagram-v2
-  [*] --> requested: teamlead 提出（team 机器写 merge_request）
-  requested --> queued: 同步到页面机器，manager 排进顺序（页面机器写 merge）
-  queued --> merged: manager 合并（需要时先等人确认）
-  queued --> returned: 冲突或不合格，退回
-  merged --> [*]
-  returned --> [*]: 线回到 open，修好后提新的请求
+  [*] --> requested: teamlead 对一个已推送的提交提出（必须有分支线的 handoff）
   requested --> withdrawn: teamlead 撤回
+  requested --> queued: manager 排进顺序
+  queued --> merged: manager 合并了那个提交
+  queued --> returned: 退回（冲突或别的原因）
+  merged --> [*]
+  returned --> [*]: 修好后提新的请求
+  withdrawn --> [*]
 ```
+
+- 请求方的状态在 `merge_request`（team 所在机器写），处理方的状态在 `merge`（项目流）。
+  两处不重复存对方的结果。
+- **合并请求绑定到提交号。** manager 合并的必须是请求里的 `head_sha`：`merge.request_sha`
+  记下处理时看到的提交号，`merged_sha` 记合并的结果。分支后来又动了，就是一条新的请求。
+- 撤回和合并撞上时以 `merge` 为准：manager 已经记了 `merged`，撤回就显示「撤回晚了」。
+- git 已经合并而记录没写上（进程中途退出）：`workriver merge done` 按请求的 `id` 幂等，
+  再执行一次就补上。
+- **产品不拒绝没有审查记录的合并请求。** 合并请求上如实显示：这个提交有没有审查记录
+  （有没有 `reviewed_sha` 等于它的已交付审查任务）、未处理的 finding 有几条、实现和审查
+  各用了什么模型。要不要人确认是 manager 的工作规则。
 
 ### 4.7 agent
 
-`starting` → `idle` ⇄ `working` ⇄ `blocked`（有待答的审批）；任何时候 → `stopped`
-（进程没了，可恢复）→ `starting`（恢复，代次加 1）；→ `closed`。
+见 [runtime.md](runtime.md) 第 3 节：`starting` → `idle` ⇄ `working` ⇄ `blocked`；
+连接断了是 `lost`，核实进程没了才是 `stopped`；恢复时代次加 1；`closed`。
 
 ## 5. 权限
 
-入口把令牌变成主体（[runtime.md](runtime.md) 第 4 节），然后只有一个函数：`authorize(主体, 动作, 目标)`，一张写在代码里的表（`workriver-rules/src/access/`）。
-每条路由、每个命令、每个反应都先过它。**包含关系不传递权限**：包含只用来判断目标在不在
-调用者的范围里；每种对象上能做什么，各自明写。
+入口把令牌变成主体（[runtime.md](runtime.md) 第 6 节），然后只有一个函数：
+`authorize(主体, 动作, 目标)`，一张写在代码里的表（`access` 模块）。每条路由、每个命令、
+每个反应都先过它。**包含关系不传递权限**：包含只用来判断目标在不在主体的范围里；
+每种对象上能做什么，各自明写。
 
-主体的角色和范围：
-
-| 角色 | 范围 |
+| 主体 | 范围 |
 |---|---|
-| 人 | 全部 |
+| 人 | 全部。只在页面机器上能写 |
 | manager | 它的项目 |
 | teamlead | 它的 intent |
-| worker | 它的任务（`task.agent_id` 是它）所在的 intent 里，表中写明的那些对象 |
-| 盲审 worker | 只有它的任务，直到交付 |
-| sidecar | 只有它那个 agent 那一代的 `/api/sidecar` |
-| 机器 | 另一台机器经连接：只有同步和现取（`/api/peer`） |
+| worker | 它所属的 intent 里，表中写明的对象。「它的任务」指 `task.agent_id` 是它的任务 |
+| 盲审 worker | 手上有未交付的盲审任务的 worker：只有那个任务和它的线程 |
+| sidecar | 它那个 agent 那一代的 `/api/sidecar` |
+| 对端 | 经 ssh 进来的另一台机器：同步和现取。只有记录里的页面机器能推项目流和别人的流；对端只能被拉走它自己的流 |
+| 本机的 workriver | 反应的主体。只能做表里最后一列写明的事 |
 
-| 对象 · 动作 | 人 | manager（本项目） | teamlead（本 intent） | worker | 盲审 worker |
-|---|---|---|---|---|---|
-| 项目 · 读 | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 项目 · 建、改设置、归档 | ✓ | — | — | — | — |
-| 机器、地点 · 读 | ✓ | ✓ | ✓ | ✓ | — |
-| 机器 · 登记、移除；接管 | ✓ | — | — | — | — |
-| 地点 · 登记 | ✓ | ✓ | — | — | — |
-| 地点 · 改权限 | ✓ | — | — | — | — |
-| intent · 读 | ✓ | ✓ | 本 intent，及它接替 / 分出自的那个 | 本 intent | — |
-| intent · 建、改、排序、委派、接替、分出、放弃、标完成 | ✓ | ✓（分出、接替、放弃要先有人的确认） | — | — | — |
-| team · 写 handoff、结束 | — | — | ✓ | — | — |
-| 分支线 · 读 | ✓ | ✓ | ✓ | ✓ | — |
-| 分支线 · 建、改、放弃、提合并请求 | — | — | ✓ | — | — |
-| 任务 · 读（含交付说明、证据） | ✓ | ✓ | ✓ | ✓ | 只有自己的 |
-| 任务 · 建、改、放弃 | — | — | ✓ | — | — |
-| 任务 · 开始、交付、记证据、记进度 | — | — | ✓ | 自己的任务 | 自己的任务 |
-| gate · 回答 | ✓ | — | — | — | — |
-| finding · 读 | ✓ | ✓ | ✓ | ✓ | 只有自己写的 |
-| finding · 决定 | ✓ | — | ✓ | — | — |
-| 合并 · 排序、合并、退回 | ✓ | ✓ | — | — | — |
-| 合并 · 确认（`merge_confirm = human` 时） | ✓ | — | — | — | — |
-| 待办 · 读写 | ✓ | ✓ | — | — | — |
-| chore · 建 | — | ✓ | ✓ | ✓ | ✓ |
-| chore · 标完成 | ✓ | — | — | — | — |
-| 消息 · 与 manager 的对话：读、写 | ✓ | ✓ | — | — | — |
-| 消息 · 与 team 的对话：读 | ✓ | ✓ | ✓ | — | — |
-| 消息 · 与 team 的对话：写 | ✓ | ✓（给 teamlead） | ✓ | — | — |
-| agent · 启动 worker、发话、读输出、取消、关闭 | ✓（任何 agent） | — | 本 intent 的 worker | — | — |
-| agent · 读状态 | ✓ | ✓ | 本 intent | 本 intent | — |
-| 审批 · 回答 | ✓ | — | — | — | — |
-| 残留进程 · 列出 | ✓ | — | 本 intent 的 | — | — |
-| 残留进程 · 关闭 | ✓ | — | — | — | — |
-| 附件 · 加、读 | ✓ | ✓ | ✓ | ✓ | 只有自己任务上的 |
+「—」是不许。列里写的是许可的条件。
 
-人不直接写 team 的行，所以表里「任务 · 建」等对人是「—」：人通过对话和决定让 teamlead 去做。
-不防的事：同一账户下绕过 workriver 直接改库文件、互读环境变量或令牌。
+| 对象 · 动作 | 人 | manager | teamlead | worker | 盲审 worker | 本机的 workriver（反应） |
+|---|---|---|---|---|---|---|
+| 项目 · 建、改、归档 | ✓ | — | — | — | — | — |
+| 机器 · 登记、移除、设 ssh 目标 | ✓ | — | — | — | — | — |
+| 地点 · 登记、移除 | ✓ | ✓ | — | — | — | — |
+| 地点 · 改审批方式 | ✓ | — | — | — | — | — |
+| 页面机器 · 交接、应急启用 | ✓ | — | — | — | — | — |
+| 项目、机器、地点、harness 与额度 · 读 | ✓ | ✓ | ✓ | ✓ | — | — |
+| intent · 建、改、排序 | ✓ | ✓ | — | — | — | — |
+| intent · 委派、重试启动、标完成 | ✓ | ✓ | — | — | — | — |
+| intent · 放弃、接替、分出 | ✓ | ✓ | — | — | — | — |
+| intent · 读 | ✓ | 本项目 | 自己的，和它接替 / 分出自的那个 | 自己的 | — | — |
+| 待办 · 读写 | ✓ | ✓ | — | — | — | — |
+| team · 建、改状态 | — | — | — | — | — | 收到委派、放弃、重试时 |
+| team · 结束（发 handoff） | — | — | ✓ | — | — | — |
+| 分支线 · 建、改、结束、放弃 | — | — | ✓ | — | — | — |
+| 分支线 · 读 | ✓ | ✓ | ✓ | ✓ | — | — |
+| 任务 · 建、改、指派、放弃 | — | — | ✓ | — | — | — |
+| 任务 · 开始、交付、记证据、记进度 | — | — | ✓ | 它的任务 | 它的盲审任务 | — |
+| 任务 · 读（含交付说明、证据、finding） | ✓ | ✓ | ✓ | ✓ | 只有它的盲审任务 | — |
+| finding · 决定 | — | — | ✓ | — | — | — |
+| gate · 回答、作废自己的回答 | ✓ | — | — | — | — | — |
+| gate · 写结果 | — | — | — | — | — | 处理回答时 |
+| 合并请求 · 提、撤回 | — | — | ✓ | — | — | — |
+| 合并 · 排序、记合并、退回 | ✓ | ✓ | — | — | — | — |
+| 频道和线程 · 读、发 | [chat.md](chat.md) 第 5 节的表 | | | | | 发系统消息；写排序和投递记录 |
+| 审批 · 回答、作废自己的回答 | ✓ | — | — | — | — | — |
+| 审批 · 写请求、写结果 | — | — | — | — | — | sidecar 报来时；处理回答时 |
+| agent · 启动 worker | — | — | 自己的 intent | — | — | — |
+| agent · 启动 manager、teamlead；自动恢复它们 | — | — | — | — | — | 页面服务启动、收到委派、进程没了时 |
+| agent · 取消回合、关闭、恢复 | ✓（任何 agent，经输入） | — | 自己 intent 的 worker | — | — | intent 放弃时关闭 |
+| agent · 读状态 | ✓ | 本项目 | 自己的 intent | 自己的 intent | — | — |
+| agent · 读输出 | ✓ | — | 自己 intent 的 worker | — | — | — |
+| 残留进程 · 列出 | ✓ | — | 自己的 intent | — | — | — |
+| 残留进程 · 结束 | ✓ | — | — | — | — | — |
+| 附件 · 加、读 | ✓ | ✓ | ✓ | ✓ | 只有它的任务线程里的 | — |
+| 机器负载 · 读 | ✓ | ✓ | — | — | — | — |
+| harness · 探测、跑行为测试 | ✓ | — | — | — | — | 启动时探测 |
+
+说明：
+
+- **盲审按线程划范围。** 盲审 worker 的那一列对列表、直接读、订阅、附件、`brief` 都一样：
+  这些读的入口先算出同一个范围（它的任务 + 它的线程），再去读。它读不到项目和机器的清单，
+  也读不到 intent 的任何别的东西。交付后它是普通 worker。
+- **人不直接建或改任务、分支线、finding。** 人通过频道让 teamlead 去做。
+- **人对别的机器上的 agent 的操作**（取消、关闭、恢复、结束残留）是输入
+  （[inputs.md](inputs.md) 第 4 节），目标机器上由「本机的 workriver」执行。
+- **权限和状态核对在同一个事务里。** 「能不能做」之后紧接着是「目标现在还是不是那个状态」，
+  两样之间库不会变。
+- 不防的事：同一账户下绕过 workriver 直接改库文件、互读环境变量或令牌。
 
 ## 6. 端到端流程
 
@@ -299,285 +330,333 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
   actor U as 人
-  participant M as manager（页面机器 A）
-  participant A as A 的库
+  participant M as manager（页面机器 H）
+  participant H as H 的库
   participant B as B 的库
   participant T as teamlead（机器 B）
   participant W as worker（机器 B）
-  U->>M: 页面上说需求
-  M->>A: intent（draft）
-  M->>A: 委派：site = B:/repo，brief（含规则）
-  A-->>B: 同步
-  B->>T: 反应：建 team，启动 teamlead，首条提示 = 指引 + brief
-  T->>B: 建分支线、任务；agent start worker
-  B->>W: 启动
-  W->>B: task deliver（handoff）
-  T->>B: 审查任务（另一家模型）→ finding → 决定 → 修 → 再审
-  T->>B: gate（请人试用）
-  B-->>A: 同步；页面在该 intent 上标「等你」
-  U->>A: 页面上回答 gate（decision）
-  A-->>B: 同步
-  B->>T: 反应：gate 改为 answered，告诉 teamlead，写 receipt
-  T->>B: 线的 handoff + merge_request
-  B-->>A: 同步
-  M->>A: merge（queued）；需要时等人确认
-  M->>M: git fetch 该分支，按顺序合并
-  M->>A: merge（merged）
-  A-->>B: 同步；线改为 merged
-  T->>B: team 的 handoff，finished
-  B-->>A: 同步
-  M->>A: intent done；向人汇总
+  U->>H: 项目频道里说需求
+  H->>M: 交给 manager
+  M->>H: 建 intent；委派到 B 的地点（委派说明里带项目的规则）
+  H-->>B: 推项目流
+  B->>T: 反应：写 team，启动 teamlead，首条提示 = 机制指引 + brief
+  T->>B: 建分支线、任务；agent start worker；任务线程里 @worker
+  W->>B: 线程里 @teamlead 提问 / task deliver（一句交付说明）
+  T->>B: 审查任务 → finding → 决定 → 修
+  T->>B: gate
+  B-->>H: 拉 B 的流；页面在该 intent 上标「等你」
+  U->>H: 回答 gate（一行输入）
+  H-->>B: 推
+  B->>T: 核对后执行：gate 改为 answered，写结果，线程里 @teamlead
+  T->>T: git push 分支
+  T->>B: 分支线的 handoff（intent 频道 @manager）+ 合并请求（分支、提交号）
+  B-->>H: 拉
+  M->>M: git fetch；合并那个提交；推主干
+  M->>H: merge（merged）
+  H-->>B: 推；intent 频道 @teamlead
+  T->>B: intent 的 handoff（项目频道 @manager）；team finished
+  B-->>H: 拉
+  M->>H: intent done；项目频道里向人汇总
 ```
 
-合并在页面机器上该项目的地点里做。manager 取分支的来源写在 `merge_request.source`：
-已推送就从远端取；没推送就从 team 的地点经 ssh 取（`git fetch <ssh 目标>:<目录> <分支>`）。
-取和合并是 manager 自己用 git 做的，workriver 只记录。冲突时 manager 写 `merge`
-（`returned`，说明冲突在哪），线回到 `open`，teamlead 修好后提新的请求。
+推送被拦（地点的审批方式是 `ask`，或项目的 hook 拦住）时，就是一条普通的审批：
+页面上出审批卡，人答了才推得出去。
 
 ### 6.2 掉线与恢复
 
-1. 连接断了（`ssh` 子进程退出）。页面机器把机器 B 标为掉线，B 上的 intent 显示「掉线，
-   最后同步于〈时间〉」。
-2. B 上一切照旧：agent 的命令只到 B 的守护进程，行写进 B 的库。
-3. 这期间人在页面上给 B 的 team 的输入写进 A 的库，显示「未送达：B 掉线」。
-   B 上等人的 gate 和审批一直等着。
-4. 页面机器按退避重连。连上后先对版本，然后两边各从游标接着拉。
-5. B 收到人的输入，照做，写回执。A 收到 B 这段时间的行，页面更新，「未送达」消失。
+1. 连接断了。页面机器把机器 B 标为掉线，B 上的 intent 显示「掉线，最后同步于〈时间〉」。
+2. B 上一切照旧：agent 的命令只到 B 的守护进程。
+3. 这期间人给 B 的输入和在 B 的频道里说的话写进项目流，页面显示「未送达：B 掉线」。
+   B 上等人的 gate 和审批一直等着，没有超时。
+4. 页面机器按退避重连。连上后先对版本和身份。
+5. B 先收齐项目流，落实项目级状态，再按人写下的顺序逐条处理输入；每条写结果。
+   页面机器拉回 B 这段时间的流，页面更新，「未送达」消失或变成「失效：原因」。
 
 ### 6.3 接替
 
-等不起时：
-
-1. manager 提出，人确认。
-2. manager 新开 intent Y（`supersedes = X`），`brief` 里写明从哪里接着做：远端有 X 已推送的
-   分支就写上分支名；没有就是整件重做。把 X 标为 `abandoned`。委派 Y 到另一个地点。
-3. Y 的 teamlead 启动时，`brief` 给它 X 最后同步到的状态（任务、handoff、进度记录）。
-4. 旧机器回来：收到 X 已放弃 → 反应 `StopTeam`：关闭 X 的 agent，`team.state = stopped`。
-   它掉线期间提的合并请求被页面机器退回（intent 已放弃）。它的行照常同步过来，留作记录。
-
-workriver 不替 team 推代码，也不要求推。
+1. manager 提出，人在项目频道里同意（或人直接做）。
+2. 一次写入：X 标 `abandoned`；新建 Y（`supersedes = X`），委派说明里写从哪里接着做
+   （X 已推到远端的分支；没有就是重做）。委派 Y。
+3. Y 的 teamlead 的 `brief` 里有 X 最后同步到的任务、交付说明、handoff、进度记录。
+4. 旧机器回来：先收齐项目流，看到 X 已放弃 → 关闭 X 的 agent，`team.stopped`。
+   它掉线期间攒下的输入逐条得到「失效：intent 已放弃」。它提过的合并请求由 manager 退回。
 
 ### 6.4 分出
 
-1. intent X 变大。manager 提出，人决定。
-2. manager 新开 intent Z（`split_from = X`），`brief` 写明接走哪些未开始的部分；委派到一个地点
-   （可以是同一个）。
-3. manager 告诉 X 的 teamlead。X 的 teamlead 把那些未开始的任务标为 `dropped`，说明写
-   「分给 Z」。Z 的 teamlead 自己建任务。行不在 intent 之间移动。
+行不在 intent 之间移动。先后顺序很要紧：先让旧 team 让出，再开新 team。
+
+1. manager 提出，人同意。
+2. manager 在 X 的 intent 频道里 @teamlead：哪些部分要分出去。
+3. X 的 teamlead 把那些还没开始的任务标 `dropped`（说明「分给新 intent」），处理依赖它们的
+   任务，然后在频道里回复：让出了什么；已经开工而不能让的有哪些。
+4. manager 按回复新建 Z（`split_from = X`），委派。Z 的 teamlead 自己建任务。
+
+X 掉线时第 3 步等不到，分出就做不了：这时用接替。这四步是机制的用法，写在 manager 的
+机制指引里；产品不检查顺序。
 
 ### 6.5 卡住
 
 | 谁卡住 | 谁处理 | 怎么知道 |
 |---|---|---|
-| worker 等审批 | 人，在页面上答 | `approval` 行；intent 标「等你」 |
-| worker 停了、空转、做错方向 | teamlead：发话、取消、关闭重开 | `agent.state` 和 `state_since`（`workriver agent status`）；任务交付时的通知 |
-| teamlead 停了 | 守护进程先自动恢复（[runtime.md](runtime.md) 第 6 节）；恢复不了，manager 从同步来的 `agent` 行看到，报告人 | `agent.state = stopped`；页面显示「卡住」 |
-| teamlead 等额度 | 同上；页面显示恢复时间 | `machine_harness.quota` |
+| agent 等审批 | 人，在页面上答 | `approval`；intent 标「等你」 |
+| worker 停了、空转、做错方向 | teamlead：线程里 @它、取消、恢复、换人 | `workriver agent status`；交付通知 |
+| worker 问了没人答 | teamlead 被 @ 而没回 → 线程里标「已读未回」 | 人或 worker 再问 |
+| teamlead 停了 | 守护进程自动恢复；恢复不了，intent 频道里系统消息 @manager，manager 报告人 | `agent.state` |
+| 额度用完 | 等。频道里有系统消息和恢复时间 | `machine_harness.quota` |
 | 机器掉线 | manager 报告人；人决定等还是接替 | 连接状态 |
 
-agent 不替别的 agent 回答审批。
+### 6.6 页面机器的交接和应急启用
+
+见 [data.md](data.md) 第 6 节。
 
 ## 7. 页面
 
-- **侧边栏**：项目 → intent。intent 行上：编号和标题、所在机器的短名、状态（4.2 的表）。
-  「等你」用醒目的标记，并排在项目内最前。项目行上汇总有几件在等人。没有登记目录在页面机器
-  上的项目标「本机没有检出，不能合并」。
-- **中间**：选中项目时是与 manager 的对话和 intent 列表（顺序即优先级）。选中 intent 时：
-  上面是 workflow（每条分支线一条泳道，任务是节点，gate 和合并请求在线上），下面是与
-  teamlead 的对话。
-- **对话里**：消息；审批卡（选项按 harness 给的原样，渲染不了的差分显示原文）；gate 的表单；
-  未送达的标记；可以展开看 teamlead 或某个 worker 的输出，并给它发话或停止它的当前回合。
-- **点进去才显示**：任务详情（交付说明、handoff、证据、finding）、代码差分、附件、
-  一行的变更历史。
-- **机器页**：机器、连接状态、每个地点的能力和权限、残留进程（可关闭）、接管后的
-  「未同步的改动」列表。
-- 数据：每个视图读自己的接口；变更流告诉页面哪些表的哪些行变了，页面只重读相关的视图。
+- **侧边栏**：项目 → intent。只列进行中的；已结束的收在「已结束」里，点开才读。
+  intent 行：显示编号和标题、所在机器的短名、状态（4.2 的表）。「等你」用醒目的标记并排在
+  项目内最前，带未读数。项目行上汇总有几件在等人。本机没有检出的项目标「不能合并」。
+- **中间**：选中项目时是项目频道和 intent 列表（顺序即优先级；可在这里建 intent）。
+  选中 intent 时：上面是 workflow（每条分支线一条泳道，任务是节点，gate 和合并请求在线上），
+  下面是 intent 频道。
+- **频道里**：消息；系统消息的卡片（交付、handoff、gate 的表单、审批卡、合并请求和结果）；
+  「未送达」「已读未回」「失效」的标记；输入框里 @ 人和任务。长消息折叠成摘要
+  （[perf.md](perf.md) 第 3 节）。
+- **点任务**：右侧打开任务详情和它的线程（说明、提问、交付说明、finding、证据、
+  实现和审查各用的模型）。代码差分、附件点进去才加载。
+- **点 agent**：它的输出（实时），状态，停止当前回合、关闭、恢复。
+- **机器页**：机器、连接状态、同步的进度和错误、每个地点的审批方式、harness 版本与是否跑过
+  行为测试、额度、负载、残留进程（三类：已结束、还活着、无法核实）、库和变更集的大小、
+  交接。
+- 每个对象可以复制 ID。
+- 数据：每个视图读自己的接口，分页，只画看得见的部分；变更流告诉页面哪些东西变了，
+  页面只重读相关的那一块。
 
-## 8. 任务书「还没定」的七项：方案在哪
+## 8. 机制指引（agent 读的）
 
-| 项 | 方案 | 位置 |
-|---|---|---|
-| 机器之间的传输 | 仍用 ssh，换成一个 `ssh <目标> workriver link` 子进程里的一条双向管道。待发的东西不另存：就是库里对方还没拉走的行，重连后从游标续 | [code.md](code.md) 第 4 节 |
-| 人的输入怎样到达并落库；未送达 | 写成页面机器的 `message` / `decision`，同步过去，对方照做后回 `receipt`。未送达 = 还没有回执 | [data.md](data.md) 第 5.3 节 |
-| 表结构 | 同步表按归属分两类，另有几张不同步的本机表；UUIDv7 主键；`owner`、`rev`；显示编号在所属对象内计数 | [data.md](data.md) 第 1 到 4 节 |
-| 分支线的形状和命名；任务编号 | `line`；任务按 intent 计数，显示为 `i12#7` | 本文第 2、4.3 节；[data.md](data.md) 第 2 节 |
-| 会话恢复 | 先试 harness 的恢复，不行就开新会话；都靠 `workriver brief` 从库里生成接手说明 | [runtime.md](runtime.md) 第 6 节 |
-| 页面机器的接管 | `hub` 表的 `epoch`；正常接管先核对待办再转移归属；强制接管后旧机器未同步的项目级改动进 `orphan` 列表，由人逐条处理，不自动合并 | [data.md](data.md) 第 6 节 |
-| 模型分工 | 规则在项目上（`staffing`），能力在机器上（`machine_harness`）；委派时和启动 agent 时各检查一次 | [runtime.md](runtime.md) 第 7 节 |
+workriver 内置的指引只教机制：命令、任务、线程、交付、handoff、合并请求、`brief`、
+分出和接替怎么做。三份：manager、teamlead、worker。流程规则（审查几轮、谁审、合并前要不要
+人确认、用哪家模型）不在里面：它们来自人给项目定的规则，manager 用本机的 memriver 记着，
+委派时写进委派说明。首版没有模板库。
 
-## 9. 任务书第一节里有问题或互相矛盾的地方
+## 9. 这一版仍然存在的出入
 
-下面每条都没有悄悄改：写明冲突在哪、本设计怎么处理、要不要用户定。
+设计照着用户的决定做了，但下面这些后果是决定本身带来的，消不掉。列出来让用户知道。
 
-1. **「每行只有归属机器能写」（12）对「人在页面机器上回答 gate、审批」（3、7、19）。**
-   gate 和审批的行归 team 所在机器，页面机器不能写。本设计：人的输入是页面机器自己的行
-   （`decision`），对方照做。代价要知道：**人的回答在同步到之前不生效**；team 所在机器掉线时
-   答了也只是「未送达」。
-2. **「项目级的行归属页面机器」（18）对「归属机器才能写」（12）在接管时。** 接管必须把归属
-   转给新机器，这是 12 的唯一例外。本设计用 `hub.epoch` 界定谁有权转移。
-3. **「同步接收时只接受发送方自己归属的行」（12）对「地点的能力和权限同步到所有机器」（1）。**
-   连接只在页面机器和各机器之间，又不许转发，所以机器 B 归属的行（它的能力、它的 team）
-   到不了机器 C。本设计严格按 12：项目级的行（含地点权限）到所有机器；B 的能力只到页面机器。
-   C 用不到它们；新页面机器接管后直接向各机器取。若用户要「真的每台都有」，就得允许页面机器
-   转发别人的行，12 要放宽。**推荐维持现状。**
-4. **能力是机器的，不是地点的（1）。** 装了哪些 harness、额度多少，同一台机器的每个目录都
-   一样。本设计存成 `machine_harness`，在每个地点处显示；地点自己只有权限。
-5. **「team 掉线后在本机继续自主执行」（6）对「审批仍由人在页面上答」（7）。** 掉线期间
-   team 一遇到审批或 gate 就停在那里，直到连上。自主执行的范围实际由地点的审批方式决定：
-   `auto` 的地点能走得远，`ask` 的地点很快会停。这不是能设计掉的，只能让人在委派时看得见。
-6. **「manager 合并」（4）对「不替 team 推、不要求推」（6）和「有的地点禁止 push」（1）。**
-   合并在页面机器的检出里做，分支却在 team 的机器上。没推送时 manager 只能经 ssh 从 team 的
-   目录取，team 掉线就合并不了。更大的问题在后面：合并后的主干只在页面机器的检出里，
-   **别的 team 要基于新主干继续，得有地方取**。如果谁都不许 push，team 的机器又连不回页面机器，
-   就取不到。见未决问题 3。
-7. **「team 整体只在一台机器上」（2）对「实现和审查用不同家的模型」。** 审查方必须在同一台
-   机器上可用。那台机器没装另一家或额度用完时，只能等或接替，不能从别的机器借一个审查者。
-8. **「manager 随页面服务启动和停止」（18）对「一个项目一个 manager」（1）。** 十个项目就是
-   十个常驻的 agent 进程（每个几百 MB）。见未决问题 4。
-9. **「长期规则用本机的 memriver，按项目目录存，不能跨机器」（10）对「接管」（18）和「没有
-   登记目录的项目」（18）。** 接管后新机器上的 manager 没有原来的规则；页面机器上没有检出的
-   项目，manager 没有项目目录可存规则。本设计不解决（本阶段不建表是用户定的），只在正常接管
-   的核对里加一步：让旧 manager 把仍然有效的规则写进一条 `todo`，新 manager 读到后存进自己的
-   memriver。强制接管时这一步没有。
-10. **「给人看的编号在所属对象内计数」（11）对两边都接管的情况（18）。** 两台各自为页面机器
-    时会给不同的 intent 分同一个编号。本设计：赢的一方保留，输的一方的改动进 `orphan`，
-    重做时得到新编号。编号可能因此变，要知道。
-11. **「页面要能给 agent 发话」（19）对上一版的「页面不指挥 worker」。** 没有终端之后，人唯一
-    能碰到 worker 的地方就是页面。本设计允许人给任何 agent 发话和停止它的回合；agent 之间
-    仍然只有 teamlead 指挥自己的 worker。
-12. **「任务结束强制写 handoff」（9）没有说 gate。** gate 是人回答的，本设计不要求人写
-    handoff；人的回答（通过 / 不通过和说明）就是它的交付物。
+1. **人的回答在同步到之前不生效。** team 所在机器掉线时，答了只是「未送达」。
+2. **掉线的 team 一遇到审批或 gate 就停在那里**，直到连上。这是用户定的（不加超时、
+   不代答）。掉线期间能走多远取决于地点的审批方式。
+3. **intent 频道的顺序由 team 所在机器定**，所以那台机器掉线时，人在这个频道里说的话排不进
+   频道，只能挂在末尾标「未送达」。intent 委派前它的频道不可用。
+4. **长期规则不跨机器。** 它们在页面机器的 memriver 里。页面交给另一台机器后，新的 manager
+   没有这些规则；正常交接时旧 manager 把仍然有效的规则写进一条 `todo`，应急启用时没有这一步。
+5. **没有共同 git 远端的项目只能单机用。**
+6. **应急启用作废的改动不留痕。** 旧页面机器没同步出来的项目级改动（含人的输入和 manager
+   的话）直接没了。旧机器如果其实还活着、有人在用，那段时间会有两处在写、在合并，
+   workriver 不处理。
+7. **库只增不减，每台机器都是全量。** 变更集全部保留，库约为历史数据总量的两倍。
+8. **显示编号不能用于命令行。** agent 和人在命令里、提交尾注里用的都是 UUID。
+9. **对方掉线时看不了**它上面的代码差分、附件、agent 的输出。
+10. **握手通过不代表 Claude 的审批、取消、恢复可用。** 只能靠升级后人去跑一次行为测试。
 
-## 10. 未决问题（需要用户决定）
+## 10. 对这次输入的异议、矛盾和做不到的
+
+每条写明：冲突或问题在哪、这一版怎么处理。没有悄悄改的。
+
+1. **决定 8 说「保留一条 ssh 长连接只传『有变化』信号」，实测说「数据长连接必须常开」。**
+   两条都常开没有必要。这一版合成一条：信号和数据走同一条常开的连接。大块的现取另开通道，
+   所以信号不会被堵。（未决问题 3）
+2. **决定 1 说每条输入「已执行 / 失效」两种结果，做不到只有两种。** 要对外做事的输入
+   （把审批的回答交给 harness、停一个回合、交付一条消息）在「已交出去但没等到确认」时
+   中途断了，两种都不敢说。这一版多一种「结果未知」，不自动重做，由人看现状再定。
+   只改库的输入（gate）确实只有两种。
+3. **决定 2 说三样分开设计（gate、审批、对话）。这一版有第四样：对 agent 的操作**
+   （停回合、关闭、恢复、结束残留）。没有终端之后人必须能做这些，目标又可能在别的机器上，
+   审查也要求它绑定到具体的回合和代次。它用同一种「一行输入 + 一行结果」。
+4. **决定 3 的「@ 决定打断谁」**，这一版理解为「交给谁」：对方空闲时作为提示发给它，
+   不打断进行中的回合。要打断就用「停止回合」。（未决问题 4）
+5. **决定 3 说项目频道里是人和 manager；决定 14 说 intent 的 handoff 发到项目频道 @manager。**
+   发的是 teamlead。这一版允许 teamlead 往项目频道发这一条（系统消息），别的不能发，也不能读。
+6. **追加的「变更集全部保留、从头重放」限制了以后怎么改表。** 旧的变更集要能应用到新的
+   表上，所以 schema 只能加表、在末尾加列。这依赖 session 扩展的一个行为，本文没有验证，
+   N1 第一步验证。如果不成立，或者以后非要改名删列，就得在「按版本分段重放」和「升级时
+   重写旧包」里选一个，那时要用户再定。
+7. **决定 24 的「所有写入只走挂了 session 的连接」之外，这一版多加一条：一次写入事务只写
+   一条流的行。** 否则一个变更集里混着两条流的改动，归属核对和转发都说不清。
+8. **决定 15 的「未同步出来的项目级改动作废」，范围这一版取得宽**：人的输入、人和 manager
+   在频道里的话都在项目流里，一并作废。理由：它们是「页面机器这个角色」写的；留着它们，
+   旧页面发出的决定会在很久以后被执行（审查的 P1-4）。（未决问题 6）
+9. **决定 9 说人通过频道、gate、审批干预。据此这一版去掉了两样第 1 版有的东西**：
+   人直接决定 finding；chore（agent 请人做的不挡人的事，改成在频道里 @人）。（未决问题 7）
+10. **决定 20 说委派时不拿能力做拦截。** 这一版仍然在「现查确定那个目录不是这个项目的检出」
+    时拒绝委派：那不是能力，是委派的对象不存在。机器掉线查不了时不拦。
+11. **决定 16 说合并请求记已推上去的分支和提交号。** workriver 不碰 git 远端，所以它不验证
+    那个提交真的在远端上；记的是 teamlead 报的。manager 取不到就退回。
+12. **审查 P1-7 要求分出时先冻结旧 team 再开新 team；决定 11 说流程不由产品强制。**
+    这一版把先后顺序写成机制的用法（6.4），不做产品检查。接替的原子性做成了产品行为
+    （一次写入）。
+13. **决定 19 要求「本机 claude 升级后跑行为测试」，决定 20 说「不事先判断能否跑起来」。**
+    这一版：测试由人触发、不拦启动，机器页如实显示「未跑」。（未决问题 8）
+14. **性能目标里的「跨机器：网络往返 + 100 ms」** 假设页面机器能随时知道到那台机器的网络往返
+    时间。量法里按探针的做法每次测量前后各估一次。目标本身没有问题，只是说明它怎么判。
+
+## 11. 未决问题（需要用户决定）
 
 | # | 问题 | 推荐 |
 |---|---|---|
-| 1 | Claude 的接法：A Rust sidecar 直连 `claude` 的双向 JSON 流（按能力握手），还是 B 整个 sidecar 用 Node / TS 加官方 Agent SDK | **A，以 N0 的结果为条件**。不加 Node，一种 sidecar，现有 Rust 宿主和它的关闭保证留下；风险是控制帧没有文档，用能力握手变成启动时明确失败。守护进程只认 sidecar 协议，所以以后可换（[runtime.md](runtime.md) 第 3.2 节） |
-| 1b | 这个选择什么时候必须定 | **N2 开工前**。两种选法都只有一种 sidecar（选 B 时 Codex 的适配也用 TS 写，不留两种并存），所以 sidecar 用哪种语言写不能边做边定。N0 先做 |
-| 2 | 第三方机器的行要不要到每台机器（第 9 节第 3 条） | **不要**，严格按「只接受发送方自己的行」 |
-| 3 | 合并后的主干怎样到达各 team（第 9 节第 6 条） | 地点的推送权限分三级（`none` / `branch` / `any`，已在表里）。**页面机器上的地点默认允许推主干**，manager 合并后推到共同的远端，各 team 从远端取。项目完全没有远端时，要求各机器能 ssh 到页面机器，teamlead 自己从那里取 |
-| 4 | manager 何时启动 | **按需**：页面服务启动时不全部拉起；项目第一次有事（人发话、有要 manager 处理的同步变更）时启动，空闲的留着不关。用户原话是「随它启动和停止」，这里放宽了「启动」 |
-| 5 | 合并前要不要人确认 | **默认要**（`project.merge_confirm = human`），可按项目改成 manager 自己合并 |
-| 6 | 审查轮数上限的默认值和到上限后的处理 | **3 轮**；到了以后再开审查前要人回答一个 gate。现有代码里没有上限，只有统计 |
-| 7 | 模板库（按模板摆放一个 unit 的步骤）要不要带过来 | **首版不带**。分支线的规则固定为「审查通过才能提合并」，步骤由 teamlead 自己排。需要时再作为 teamlead 的指引内容加回 |
-| 8 | `workriver ask`（临时 agent 代答问题）和讨论 | **不带**。人直接和 teamlead 对话；agent 之间的问题走发话 |
-| 9 | 机器负载监控（`server/machines/metrics/`）、页面性能日志 | **首版不带**，跑通后再说 |
-| 10 | 人能不能在非页面机器上用命令行写入 | **不能**（人的行归页面机器）。在别的机器上只读 |
-| 11 | agent 的对话日志保留多久 | 首版**不清理**，放在实例目录里；跑起来后按实际大小再定 |
-| 12 | teamlead 换 harness（额度用完时） | 按 `staffing.when_exhausted`：默认 `pause`（等），与用户此前「额度用完就暂停，不换模型」一致 |
-| 13 | 本设计文档用中文写在 `docs/design/` 下，而仓库规则是该目录只放英文 | 按任务书用中文。确认后并入正式规格时译成英文 |
+| 1 | 文档用中文写在 `docs/design/` 下，而仓库规则是该目录只放英文 | 按任务书用中文；确认后并入正式规格时译成英文 |
+| 2 | 性能里用户没单独给数的三项（局部刷新、并发多时的变更流、大 intent 的 workflow 图）怎么判；新机器重放只量不设目标 | 按 [perf.md](perf.md) 第 2 节末尾的并入方式；重放先看到真实数字再定目标 |
+| 3 | 信号和数据合用一条常开的连接（第 10 节第 1 条） | 合用 |
+| 4 | @ 不打断进行中的回合（第 10 节第 4 条） | 不打断 |
+| 5 | 页面的长列表要窗口化（性能的硬要求）。加一个只管虚拟滚动的依赖 `react-virtuoso`，不引入整套聊天组件库（[chat.md](chat.md) 第 9 节） | 同意加这一个。用哪个库在 N4 开头用长频道实测后定，实测不行再换 |
+| 6 | 应急启用时作废的范围含人的输入和人、manager 的话（第 10 节第 8 条） | 含 |
+| 7 | 去掉人直接决定 finding 和 chore（第 10 节第 9 条） | 去掉 |
+| 8 | Claude 行为测试由人触发、不拦启动（第 10 节第 13 条） | 如此 |
+| 9 | agent 的输出日志保留多久 | 首版不清理；机器页显示大小 |
+| 10 | 远端守护进程开机自启 | 由用户自己配，文档给写法；workriver 不替用户装 |
+| 11 | 「对 agent 的操作」作为第四种输入（第 10 节第 3 条） | 保留 |
 
-## 11. 分段实施
+## 12. 分段实施
 
-每段有自己的分支，单独审查，结束时能独立运行。每段的审查都对照 [code.md](code.md) 第 6 节。
-N0 和 N1 同时开始；N2 等 N0 的结论。
+每段有自己的分支，单独审查，结束时能独立运行。每段的审查对照 [code.md](code.md) 第 5 节。
+性能项按 [perf.md](perf.md) 第 6 节分到各段：**阻塞目标没达到，该段不通过。**
 
-### N0 Claude 接法的验收（不产出产品代码）
+### N0 Claude 接法的验收 —— 已完成
 
-用真实订阅跑 [runtime.md](runtime.md) 第 3.3 节的十项，A、B 各做一个最小探针。
+结论：选 A（Rust 直连）。发现已并入 [runtime.md](runtime.md)。它没测到的归入 N3。
 
-验收：十项各有结果（通过 / 不通过 / 行为是什么）和证据；用户据此定未决问题 1。
+### N1 存储、工作、对话、输入、权限、命令行（单机，没有 agent 运行时）
 
-### N1 表、规则、命令行（单机，没有 agent 运行时）
+`workriver-store`（写连接、session、变更集）、`workriver-chat`、`access`、`work`、`inputs`、
+`http` 的本机 API、`cli`、`node`。统一的鉴权入口在这一段就做完；agent 用脚本扮演
+（测试夹具给它们签发真的令牌，走同一个入口；生产的二进制里没有「测试凭据」这回事）。
 
-`workriver-model`、`workriver-store`、`workriver-rules`、`workriver-serve` 的本机 API、
-`workriver` 的 `cli/` 和 `node/`。主体用测试令牌扮演（人、manager、teamlead、worker、
-盲审 worker）。
+验收（脚本经真实的二进制和命令行走）：
 
-验收（都由脚本经真实的二进制和命令行走）：
-
-1. 建项目、登记地点、建 intent、委派、建 team、建分支线和任务、交付、审查、finding 的三种决定、
-   修复、gate、合并请求、合并、intent 完成。
-2. 没有 handoff 的交付、提合并请求、结束 intent 都被拒绝。
-3. 审查到上限后不答 gate 不能再开审查。
-4. 接替：X 被放弃后它的合并请求被退回；分出：新 intent 带 `split_from`。
-5. 第 5 节权限表的每一格都有一条测试，期望值由表生成。
-6. 写入只有 store 的一个函数（测试扫描源码里的写语句）；每次写入恰有一条变更记录。
-7. `workriver brief` 对三种角色的输出包含 [runtime.md](runtime.md) 第 6.3 节列的每一项。
-8. 显示编号：`i12#7`、`wr/i12#7` 解析与格式化；同一 intent 内任务编号连续。
+1. **先验证 session 扩展的行为**：表末尾多出可空列时旧变更集仍可应用；不成立就停下报告
+   （第 10 节第 6 条）。
+2. 全程：建项目、登记地点、建 intent、委派、team、分支线、任务、线程里提问和回答、交付、
+   审查、finding 的三种决定、修复、gate、分支线的 handoff、合并请求、合并、intent 的 handoff、
+   完成。
+3. 机制的拒绝：没有交付说明的交付；没有 handoff 的分支线结束、合并请求、team 结束。
+4. 只记录不拒绝：没有审查记录的合并请求被接受，并显示「无审查记录」；审查和实现同一个模型
+   被接受并显示。
+5. 接替是一次写入；被放弃的 intent 的 gate 回答得到「失效」。
+6. 权限：第 5 节每一行都有手写的允许和拒绝用例。另有反例：同项目别的 intent；
+   同 intent 别人的任务；盲审 worker 经列表、直接读、订阅、附件、`brief`、别的线程里的 @
+   都读不到别的东西。
+7. 存储：只读连接写不进去；一次写入恰好一个包；混了两条流的写入被回滚；变更集里有
+   `DELETE` 或改 `owner` 被拒绝。
+8. 输入：gate 的每一种失效原因；作废只对没有结果的输入有效；在「提交前、提交后写结果前」
+   杀掉进程后重启，结果只有一行且正确。
+9. 对话：@ 的三种去向；未送达、已送达、已读未回、结果未知四种状态；长消息的摘要；
+   别的模块的源码里没有对话的五个表名。
+10. `workriver brief` 对三种角色的输出包含 [runtime.md](runtime.md) 第 7.4 节的每一项。
+11. 性能：生成器；[perf.md](perf.md) 第 19、21 项的写入部分；读接口的服务端耗时不随历史
+    总量增长。
 
 ### N2 agent 运行时（单机，Codex）
 
-`workriver-agents`（sidecar 协议、sidecar、Codex 适配、残留进程）、令牌与唯一的鉴权入口、
-`workriver agent …`、反应、审批经 `decision`、会话恢复。同时交付与语言无关的 sidecar 协议测试。
+`workriver-sidecar`（协议、本体、Codex 适配、关闭和清扫）、`agents` 模块、反应接上真的
+agent、会话恢复。
 
-验收（脚本化的 Codex 走全部；真实 Codex 走第 1、4、5 项）：
+验收（脚本化的 harness 走全部；真实 Codex 走第 1、4、6 项）：
 
-1. 委派后 teamlead 自动启动，首条提示含 `brief`；teamlead 用命令启动 worker、发话、读、关闭。
-   把任务交给不在 `agent` 表里的名字被拒绝。
-2. agent 的命令带令牌被认成那个 agent；不带令牌、带已关闭或上一代 agent 的令牌被拒绝；
-   sidecar 的令牌只能连 `/api/sidecar`；人、agent、sidecar 走的是同一段鉴权代码。
-3. 审批：出现 → `approval` 行 → 人用命令回答 → agent 继续 → 回执。agent 回答被拒绝。
-4. 杀掉 teamlead 的 sidecar：自动恢复（先 `resume`，失败则新会话 + `brief`），intent 继续。
-   守护进程重启：agent 不断，重新连上。
-5. 关闭后没有标记的进程残留；故意留一个，能列出并由人关闭。
-6. 人的消息在 agent 忙时不丢，空闲后交付，有回执。
-7. 源码里没有轮询 sidecar 的定时器，没有 Unix socket 和 `host.key`。
-8. sidecar 协议测试通过；守护进程重启后 sidecar 自己重连并报当前状态。
+1. 委派后 teamlead 自动启动，首条提示含 `brief`；teamlead 用命令启动 worker；线程里 @worker
+   后 worker 收到；任务交给不在 `agent` 表里的名字被拒绝。
+2. sidecar 协议的语言无关测试全过。
+3. 审批：出现 → 审批卡的数据 → 人回答 → agent 继续 → 结果。旧回合的取消、旧代次的回答、
+   被收回的请求、重复的回答各得到正确的失效；Codex 三类请求的全部选项有契约测试。
+4. 断开和死亡分得清：只断连接（sidecar 活着）→ 同一代重连，不开新的一代；
+   杀 harness、杀 sidecar、重启守护进程、重启后旧审批的回答晚到，各自结果正确。
+5. 在「接单后、写管道前」「写管道后、记录前」「写结果前」三处杀进程：重启后是「结果未知」
+   或正确的结果，没有第二次写入。
+6. 关闭后没有带标记的进程残留；留一个脱离的子进程能列出、由人结束；读不到环境的进程
+   列为「无法核实」，不发信号；发信号前换掉进程（同 pid 不同启动时间）不会被误杀。
+7. `team.starting` 时杀守护进程，重启后 teamlead 被补起来。
 
-### N3 页面（单机）
+### N3 Claude（单机）
 
-`workriver-serve` 的页面服务，`frontend/web` 按 [code.md](code.md) 第 1.1 节重排。
+sidecar 的 `adapter/claude/`、`workriver harness check`、PATH。
 
-验收（浏览器里，真实 Codex）：
+验收（真实订阅）：
 
-1. 侧边栏「项目 → intent」，等人的 intent 有标记并排在前。
-2. 在页面上完成 N1 的第 1 项里所有属于人的动作：说需求、回答 gate、决定 finding、确认合并。
-3. 审批卡出现并能回答；看得到 teamlead 和 worker 的输出；能给它们发话和停止回合。
-4. 任务详情、代码差分、附件点进去才加载。
-5. 残留进程列表和关闭。
-6. 三种语言的界面文字齐全。
+1. N2 的第 1、3、4、6 项用 Claude 重跑。
+2. N0 没测到的：审批卡的选项和终端里一样完整（含请求带的建议）；`AskUserQuestion` 的结构化
+   回答；主回合结束后的审批在宿主不回答、输入已关时的结局；2.1.330 上进行中回合的取消；
+   Rust 的 `WNOWAIT` 关闭。
+3. 分类器：单次拒绝显示为通知，没有审批卡；连续第 3 次起出审批卡。
+4. `result` 之后的审批和自发回合：状态正确走 `idle → blocked → working → idle`；
+   「已读未回」不被自发回合误触发；空 `result` 不算回合。
+5. 用户登录 shell 的完整 PATH 到了 `claude`：依赖 `uvx` 的用户 hook 不再报 127。
+6. 进程参数里没有 MCP 配置。
+7. 换一个 `claude` 版本：机器页显示「未跑行为测试」；`harness check` 跑过后消失；
+   握手只在 `initialize` 失败或缺 `interrupt_receipt_v1` 时拒绝。
 
-### N4 Claude 与模型分工
+### N4 页面（单机）
 
-`adapter/claude/`（按 N0 的结论）、`staffing` 的两处检查、额度状态。
+页面服务，`frontend/web` 按 [code.md](code.md) 第 6.3 节重排。开头先用长频道实测列表的做法
+（未决问题 5）。
 
-验收：
+验收（浏览器里，真实 agent）：
 
-1. 真实 Claude 重跑 N2 的第 1、3、4、5 项和 N3 的第 3 项。
-2. `review_differs`：用和实现者同一家的 harness 启动审查被拒绝，并说出该用哪家。
-3. 额度用完（用脚本化的 harness 模拟）：`when_exhausted = pause` 时任务停着并显示恢复时间。
-4. `site list` 标出缺审查方的地点；委派到那里需要人确认。
+1. 侧边栏、项目频道、intent 的 workflow 和频道、任务详情和线程、agent 的输出、机器页。
+2. 人的全部动作：说需求、建 intent、@ 人和任务、回答 gate、答审批（选项和结构化两种）、
+   作废未送达的输入、停回合、关闭和恢复 agent、结束残留进程、登记机器和地点。
+3. 系统消息的卡片：交付、handoff、gate、审批、合并请求和结果。
+4. 「未送达」「已读未回」「失效」「结果未知」都看得到、看得懂。
+5. 每个对象可复制 ID；输入框里引用任务存的是 ID。
+6. 三种语言齐全。
+7. **性能**：[perf.md](perf.md) 第 1–7、9、11–17 项和第 14 项的单机部分，在一年数据集上。
 
 ### N5 两台机器：连接与同步
 
-`workriver-link`、`workriver-sync`、现取、`machine` / `site` 的登记页面。
+`link`、`sync`、现取、机器和地点的登记。
 
-验收（两台真实机器，或一台机器上两个数据目录经 `ssh localhost`）：
+验收（本机两个数据目录经 `ssh localhost`，和真实的远端各一遍）：
 
-1. 登记机器 B 和它上面的地点；B 的能力出现在页面上。
-2. 从提需求到委派（到 B）、执行、gate、合并走通：即第 6.1 节的全程。
-3. 人在页面上的回答在 B 上生效，页面上「未送达」先出现后消失。
-4. 版本不一致时停止同步，页面显示两边的版本；升级后恢复。
-5. B 上的差分、附件、agent 输出能在页面上看；B 掉线时显示「暂时看不到」。
-6. 归属：页面机器试图发一行 `owner` 是 B 的行，B 拒绝（测试直接构造）。机器的令牌只能用
-   `/api/peer`；没有令牌或令牌不对的连接被拒绝。
-7. 删掉 B 的游标后整表重发，结果与之前相同。
+1. 登记机器 B：B 从第 1 包重放到追平；B 的 harness 出现在页面上。
+2. 第 6.1 节的全程，team 在 B 上，代码经共同的 git 远端。
+3. 三台机器：C 上有 B 的数据（经页面机器转发）；B、C 之间没有连接。
+4. 版本不一致时两边都不同步，页面显示两边的版本；升级后恢复。
+5. 归属：对端发来的包里有不属于该流的行 → 整包拒绝并显示。非页面机器来推项目流 → 拒绝。
+6. 冲突即中止：手工改掉 B 上的一行再同步 → 停下并显示表和行，不覆盖。
+7. 缺包：删掉 `packet` 里的一行 → 明确报「缺失」，那条流停下。
+8. **连接异常断开后的恢复**：传输中途杀掉 ssh、重启对方机器、杀对方守护进程、黑洞
+   （丢弃所有包）四种情况下自己恢复，数据不丢不重；黑洞在约 30 秒内被判为掉线。
+9. 现取：B 上的差分、附件、agent 的输出在页面上能看；B 掉线时显示「暂时看不到」。
+10. Linux 上的标记清扫（远端机器）。
+11. **性能**：[perf.md](perf.md) 第 8、10、18、20 项和第 14 项的跨机器部分。
 
-### N6 掉线、接替、分出、接管
+### N6 掉线、接替、分出、交接、应急启用
 
 验收（N5 的环境）：
 
-1. 断开连接 10 分钟：B 上 team 继续干活并交付任务；这期间人的输入显示未送达；连上后两边
-   补齐，状态与不断线时一致。
-2. 接替：B 掉线时把 intent 接替到 A；B 回来后旧 team 自己停下，它的合并请求被退回。
-3. 分出：从进行中的 intent 分出一个到另一台机器。
-4. 正常接管：B 接管页面；manager 先核对待办；之后页面在 B 上，A 的页面显示「已被接管」。
-5. 强制接管：A 断开时 B 接管；A 回来后它未同步的项目级改动出现在 B 的列表里，可重做或丢弃。
-6. 两边都接管：连上后按规则只剩一台页面机器，另一台的改动进列表。
+1. 断开 10 分钟：B 上 team 继续干活并交付；这期间人给 B 写了 gate 的回答、两条消息、
+   一次作废，页面机器上还把另一个 intent 放弃了。连上后：先落实放弃，再按顺序处理输入；
+   被放弃的 intent 上的输入得到「失效」；被作废的那条得到「已被作废」；其余已执行。
+2. 接替：B 掉线时接替到 H；B 回来后旧 team 自己停下，它的合并请求被退回。
+3. 分出：按 6.4 的四步走通；X 掉线时分出做不了的情形有清楚的显示。
+4. 正常交接：预查缺 ssh 目标时会说；manager 先核对待办；交接中途杀掉旧页面机器，重启后
+   它知道自己已不是页面机器并继续把最后一包推给新机器；C 接受新的页面机器。
+5. 应急启用：H 断开时在 B 上启用（有确认提示）；C 上项目流比 B 新时 B 先取来；
+   H 回来后停下页面和 manager，重建项目级数据，它没同步出来的项目级改动不在了，
+   它的机器流照常同步。
+6. 性能全部重跑，和 N5 的数字比。
 
 **终点**：N6 通过，即「两台机器上从提需求到委派、执行、gate、合并走通，加上掉线和恢复」。
 
-## 12. 写本文时核对过什么
+## 13. 第 2 版改了什么
 
-- 现有代码（`main` 的 `a7f5f12`）：`App` 的 51 个字段（`server/app/mod.rs:38-165`）；
-  `server/` 非测试代码 264 处 `.lock()`、全部非测试代码 25 处 `sleep(`；事件表只有
-  `events` 和 `format` 两张；`Body` 67 种；现有传输是 `ssh -N` 加 `-L` / `-R`
-  （`runtime/ssh.rs`、`follow.rs`、`server/http/mod.rs` 的 `machine_router`）；待发消息在
-  内存的 `App.held`；审查轮数现在只统计、不限制（`planning/took.rs`）；合并没有硬性 gate；
-  交付现在不要求说明（设计类任务除外）。
-- 托管实现：`docs/design/hosted-agent.md` 和 `feat/i31-arch-r4` 上的 `runtime-r4.md`。
-- Claude 的接法：附件里的调研报告，加用户 11-30 追加的三项决定（sidecar 用 HTTP + WebSocket、
-  身份统一为令牌、Claude 的候选改为 A / B）。本文没有重做探针，也没有跑任何模型。
-- 没有核对的：Claude 两条路在真实订阅下的行为（N0）；`ssh <目标> workriver link`
-  这种管道在长时间空闲、机器睡眠后的表现（N5 开头先做一个半天的探针）。
+逐条对应用户的 24 条决定、之后的追加、审查的 25 条意见：见 [changes.md](changes.md)。
+
+## 14. 写这一版时核对过什么
+
+- 读了四份输入的全文：N0 报告和复核、同步探针、架构审查。本文引用的数字都出自它们。
+- 现有代码：`frontend/web/src/conversations/` 各文件的导出和行数（[chat.md](chat.md) 第 9 节）；
+  其余现状沿用第 1 版核对过的（`App` 的 51 个字段、`Body` 67 种、两张表、现有的 ssh 隧道）。
+  审查指出第 1 版一处说错：现有的架构审查指引里有三轮的上限，所以「审查上限」原本是流程
+  规则而不是没有；这一版它不再是产品规则。
+- **没有验证的**：session 扩展对「表比变更集多出末尾的列」的行为（N1 第 1 项）；
+  `rusqlite` 的 `session` 特性确切带出哪些构建依赖（按用户给的信息写的）；
+  Rust sidecar 的任何一行（N0 用的是 Python 探针）；Linux 上读进程环境；
+  约 140 万个包从头重放要多久。
+- 没有跑任何模型，没有碰运行中的服务。Mermaid 图用仓库里已有的 mermaid 解析过。
