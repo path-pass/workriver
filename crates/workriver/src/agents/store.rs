@@ -85,10 +85,13 @@ pub struct Agent {
     pub closed_try: Option<i64>,
     /// JSON: what the close ended and what it left. None until the close is accounted for.
     pub close_outcome: Option<String>,
-    /// Why the last start of this generation failed, as the harness said it. DEVIATION:
-    /// data.md 6.2 has no column for a worker's failed start (a teamlead's is
-    /// `team.fail_reason`), and README 9.1 item 13 wants the harness's error returned as it is.
+    /// Why the last launch failed, as the harness said it; emptied when a new generation is
+    /// claimed (data.md 6.2).
     pub start_error: Option<String>,
+    /// A manager's: the project's `start_try` its present generation was claimed at, so that
+    /// a failed launch waits for a newer `project start-again` (runtime.md 7). DEVIATION:
+    /// data.md 6.2 has no column for "its row keeps the project's start try for that launch".
+    pub launch_try: Option<i64>,
 }
 
 impl Agent {
@@ -100,6 +103,17 @@ impl Agent {
     /// The fence is down and the close is not accounted for yet: a close is owed.
     pub fn close_owed(&self) -> bool {
         self.fenced() && self.close_outcome.is_none()
+    }
+
+    /// The close of this generation is accounted for: its outcome is recorded.
+    pub fn accounted(&self) -> bool {
+        self.fenced() && self.close_outcome.is_some()
+    }
+
+    /// The present generation is known dead with no close owed, or closed with its close
+    /// accounted for: only then may a new generation be claimed (runtime.md 12.4).
+    pub fn claimable(&self) -> bool {
+        (self.state == AgentState::Stopped && !self.close_owed()) || (self.state == AgentState::Closed && self.accounted())
     }
 }
 
@@ -139,8 +153,8 @@ impl Harness {
 /// One reminder sent (runtime.md 6): its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reminder {
-    /// The idle agent it is about.
-    pub subject: AgentId,
+    /// What it is about: the task for a task's reminder, the idle agent for the others.
+    pub subject: String,
     pub kind: String,
     pub stage: u32,
     /// When that idle period began: one reminder of a kind and stage per idle period.
@@ -171,7 +185,8 @@ pub trait Port: Backend {
     /// The agent named `name` in `intent` (or, with none, among the project's managers).
     /// Needs: read in a unit, no other unit takes the name before it commits.
     fn named(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, name: &str) -> Result<Option<Agent>, Fault>;
-    /// The agents of `machine` in one of `states`, in the order they were made.
+    /// The agents of `machine` in one of `states`, in the order they were made. A list says
+    /// where to look; each is decided from its row read again in the unit that acts.
     fn in_states(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, states: &[AgentState]) -> Result<Vec<Agent>, Fault>;
     /// The agents of `machine` whose close was accepted and is not accounted for.
     fn closes_owed(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault>;
@@ -182,9 +197,11 @@ pub trait Port: Backend {
     /// were made: after `after`, at most `limit`.
     fn page(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, after: Option<&AgentId>, limit: u32) -> Result<Vec<Agent>, Fault>;
 
-    /// Writes a harness row of `harness.machine` as it now is, made or replaced.
+    /// Writes a harness row of `harness.machine` as it now is, made or replaced: the whole row
+    /// from what the unit read. Needs: a harness row read in a unit cannot change before that
+    /// unit commits (detection, a quota notice and a failed start each read, then write it).
     fn put_harness(&self, own: Own, unit: &mut Self::Unit<'_>, harness: &Harness) -> Result<(), Fault>;
-    /// The harness rows of `machine`, by name.
+    /// The harness rows of `machine`, by name. Needs: read in a unit, as `put_harness` says.
     fn harnesses(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Harness>, Fault>;
 
     /// Whether that reminder was sent.

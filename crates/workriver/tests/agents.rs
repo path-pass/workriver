@@ -2,7 +2,7 @@
 //! runtime (README 9.1): T14-T17, X8, X10-X14, X18, X25 and `agents`' part of X2 and of a
 //! close's fence; R12 and R3's harness rows. Every effect outside the database is counted on
 //! the stand-in, never inferred from action ids (code.md checklist row 14), and each kill the
-//! stand-in offers is followed by a "restart" (a new [`UnderWay`]) that finds the work again
+//! stand-in offers is followed by a "restart" (new [`Steps`]) that finds the work again
 //! in the rows: no effect twice, none lost.
 
 mod node;
@@ -33,6 +33,21 @@ fn invalid<T: std::fmt::Debug>(r: Result<T, Error>, says: &str) {
     }
 }
 
+/// A pass's targets, each of which came to something (a fault for one fails the test).
+fn done<K: std::fmt::Debug, T: std::fmt::Debug>(each: Each<K, T>) -> Vec<(K, T)> {
+    each.into_iter().map(|(k, r)| (k, r.unwrap_or_else(|e| panic!("a target failed: {e}")))).collect()
+}
+
+/// The targets a pass acted on.
+fn yes<K: std::fmt::Debug>(each: Result<Each<K, bool>, Error>) -> Vec<K> {
+    done(each.unwrap()).into_iter().filter(|(_, y)| *y).map(|(k, _)| k).collect()
+}
+
+/// The managers X12 claimed.
+fn started(each: Result<Each<workriver::ids::ProjectId, Option<AgentId>>, Error>) -> Vec<AgentId> {
+    done(each.unwrap()).into_iter().filter_map(|(_, a)| a).collect()
+}
+
 fn det(name: &str) -> Detected {
     Detected { harness: name.into(), path: format!("/usr/local/bin/{name}"), version: Some("1.0".into()), models: None }
 }
@@ -42,7 +57,7 @@ fn det(name: &str) -> Detected {
 struct Rig {
     w: World,
     rt: StandIn,
-    uw: UnderWay,
+    uw: Steps,
     posts: work::ChatPosts<'static, Sqlite>,
 }
 
@@ -58,17 +73,17 @@ impl Rig {
         let w = World::new();
         agents::record_harnesses(w.n.b, &w.n.me, &[det("claude"), det("codex")]).unwrap();
         let posts = work::ChatPosts { b: w.n.b, chat: w.n.chat, counter: w.n.stand };
-        Rig { w, rt: StandIn::new(), uw: UnderWay::default(), posts }
+        Rig { w, rt: StandIn::new(), uw: Steps::default(), posts }
     }
 
     fn ag(&self) -> Agents<'_, Sqlite> {
-        Agents { b: self.w.n.b, here: &self.w.here, data: self.w.n.dir.path(), runtime: &self.rt, chat: self.w.n.chat, others: self.w.n.stand, under_way: &self.uw }
+        Agents { b: self.w.n.b, here: &self.w.here, data: self.w.n.dir.path(), runtime: &self.rt, chat: self.w.n.chat, others: self.w.n.stand, steps: &self.uw }
     }
 
     /// The same daemon's `agents` after a restart (`uw` new): nothing of the earlier one's
     /// memory.
-    fn with<'a>(&'a self, uw: &'a UnderWay) -> Agents<'a, Sqlite> {
-        Agents { under_way: uw, ..self.ag() }
+    fn with<'a>(&'a self, uw: &'a Steps) -> Agents<'a, Sqlite> {
+        Agents { steps: uw, ..self.ag() }
     }
 
     fn work(&self) -> Work<'_, Sqlite> {
@@ -101,7 +116,7 @@ impl Rig {
         self.work().delegate(&self.w.mc, &intent, &self.w.n.me, None, None).unwrap();
         let lead = self.work().start_team(&Caller::workriver(), &intent).unwrap().expect("X1 claims the teamlead");
         assert_eq!(self.row(&lead).state, AgentState::Starting);
-        assert_eq!(self.ag().spawn_claimed().unwrap(), vec![(lead.clone(), Launched::Up)]);
+        assert_eq!(self.ag().spawn_claimed().map(done).unwrap(), vec![(lead.clone(), Launched::Up)]);
         let tl = self.caller(&lead);
         Crew { intent, lead, tl }
     }
@@ -109,7 +124,7 @@ impl Rig {
     /// A worker started by the teamlead and spawned.
     fn worker(&self, c: &Crew, name: &str) -> AgentId {
         let id = self.ag().start_worker(&c.tl, &c.intent, &new_worker(name, "claude", Some("opus"))).unwrap();
-        assert_eq!(self.ag().spawn_claimed().unwrap(), vec![(id.clone(), Launched::Up)]);
+        assert_eq!(self.ag().spawn_claimed().map(done).unwrap(), vec![(id.clone(), Launched::Up)]);
         id
     }
 
@@ -169,7 +184,7 @@ fn agent_start_refuses_only_a_harness_the_machine_lacks_and_lists_what_it_has() 
     // With any model it starts; the stand-in's error for an unknown model comes back as it is.
     r.rt.refuse_model("no-such-model", "model no-such-model is not available");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "codex", Some("no-such-model"))).unwrap();
-    assert_eq!(r.ag().spawn_claimed().unwrap(), vec![(w.clone(), Launched::Failed("model no-such-model is not available".into()))]);
+    assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![(w.clone(), Launched::Failed("model no-such-model is not available".into()))]);
     let row = r.w.n.b.read(|v| agents::show_agent(r.w.n.b, v, &c.tl, &w)).unwrap();
     assert_eq!((row.state, row.start_error.as_deref()), (AgentState::Stopped, Some("model no-such-model is not available")));
     // The name is taken in the intent.
@@ -182,7 +197,7 @@ fn a_start_that_fails_for_a_missing_harness_updates_its_row() {
     let c = r.crew("one");
     r.rt.missing("codex");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "codex", None)).unwrap();
-    assert!(matches!(&r.ag().spawn_claimed().unwrap()[0].1, Launched::Failed(_)));
+    assert!(matches!(&r.ag().spawn_claimed().map(done).unwrap()[0].1, Launched::Failed(_)));
     let h = r.w.n.b.read(|v| agents::harnesses(r.w.n.b, v, &r.w.user, &r.w.n.me)).unwrap();
     assert!(!h.iter().find(|h| h.harness == "codex").unwrap().installed());
     assert_eq!(r.row(&w).state, AgentState::Stopped);
@@ -201,7 +216,7 @@ fn only_the_teamlead_starts_a_worker_and_only_while_its_team_works() {
     not_allowed(r.ag().start_worker(&other.tl, &c.intent, &new_worker("x", "claude", None)));
     // The fence: after the team finished, a start is refused.
     r.ag().close(&c.tl, &w, 1).unwrap();
-    r.ag().carry_out_closes().unwrap();
+    r.ag().carry_out_closes().map(done).unwrap();
     r.work().finish_team(&c.tl, &c.intent, "the handoff").unwrap();
     invalid(r.ag().start_worker(&c.tl, &c.intent, &new_worker("x", "claude", None)), "not working");
 }
@@ -217,8 +232,8 @@ fn a_launch_is_spawned_once_with_its_tokens_and_the_approval_mode_and_comes_up_i
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", Some("opus"))).unwrap();
     let row = r.row(&w);
     assert_eq!((row.state, row.generation, row.started_by.clone()), (AgentState::Starting, 1, By::Agent(c.lead.clone())));
-    assert_eq!(r.ag().spawn_claimed().unwrap(), vec![(w.clone(), Launched::Up)]);
-    assert_eq!(r.ag().spawn_claimed().unwrap(), vec![], "run again: nothing claimed");
+    assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![(w.clone(), Launched::Up)]);
+    assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![], "run again: nothing claimed");
     assert_eq!(r.rt.spawns_of(&w), 1);
     let row = r.row(&w);
     assert_eq!((row.state, row.runs_model.as_deref()), (AgentState::Idle, Some("opus-2026")));
@@ -238,12 +253,12 @@ fn each_kill_of_a_spawn_is_found_again_from_the_rows_with_one_effect() {
         let c = r.crew("one");
         let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
         r.rt.fail_next(fault);
-        assert_eq!(r.ag().spawn_claimed().unwrap(), vec![(w.clone(), Launched::InDoubt)], "{fault:?}");
+        assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![(w.clone(), Launched::InDoubt)], "{fault:?}");
         assert_eq!(r.row(&w).state, AgentState::Starting, "{fault:?}: the claim stays");
         // The daemon restarts: what is claimed is found again, and the runtime is asked first.
-        let uw = UnderWay::default();
+        let uw = Steps::default();
         for _ in 0..3 {
-            r.with(&uw).spawn_claimed().unwrap();
+            r.with(&uw).spawn_claimed().map(done).unwrap();
         }
         let row = r.row(&w);
         assert_eq!(row.state, AgentState::Idle, "{fault:?}");
@@ -261,8 +276,8 @@ fn a_kill_between_the_claim_and_the_spawn_spawns_once_after_the_restart() {
     let c = r.crew("one");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
     // The daemon died after the claim committed: nothing was asked of the runtime.
-    let uw = UnderWay::default();
-    assert_eq!(r.with(&uw).spawn_claimed().unwrap(), vec![(w.clone(), Launched::Up)]);
+    let uw = Steps::default();
+    assert_eq!(r.with(&uw).spawn_claimed().map(done).unwrap(), vec![(w.clone(), Launched::Up)]);
     assert_eq!(r.rt.spawns_of(&w), 1);
 }
 
@@ -272,10 +287,10 @@ fn an_unreachable_runtime_leaves_the_claim_for_later() {
     let c = r.crew("one");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
     r.rt.unreachable(true);
-    assert_eq!(r.ag().spawn_claimed().unwrap(), vec![(w.clone(), Launched::InDoubt)]);
+    assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![(w.clone(), Launched::InDoubt)]);
     assert_eq!((r.row(&w).state, r.rt.spawns_of(&w)), (AgentState::Starting, 0));
     r.rt.unreachable(false);
-    assert_eq!(r.ag().spawn_claimed().unwrap(), vec![(w.clone(), Launched::Up)]);
+    assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![(w.clone(), Launched::Up)]);
     assert_eq!(r.rt.spawns_of(&w), 1);
 }
 
@@ -286,26 +301,34 @@ fn a_close_accepted_while_starting_takes_the_claim_and_the_late_spawn_is_ended_b
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
     r.rt.hold_spawns(true);
     std::thread::scope(|s| {
-        let spawning = s.spawn(|| r.ag().spawn_claimed().unwrap());
+        let spawning = s.spawn(|| r.ag().spawn_claimed().map(done).unwrap());
         let _release = Release(&r.rt);
         while r.rt.held() == 0 {
             assert!(!spawning.is_finished(), "the spawn returned without being held");
             std::thread::yield_now();
         }
-        // A second run while the first is under way spawns nothing.
-        assert_eq!(r.ag().spawn_claimed().unwrap(), vec![(w.clone(), Launched::UnderWay)]);
-        assert_eq!(r.ag().close(&c.tl, &w, 1).unwrap(), CloseAccepted::Fenced { manager_closed: None });
+        // A second run while the first is under way waits for the agent's turn.
+        let second = s.spawn(|| r.ag().spawn_claimed().map(done).unwrap());
+        while r.uw.waiting() == 0 {
+            std::thread::yield_now();
+        }
+        assert_eq!(r.ag().close(&c.tl, &w, 1).unwrap(), CloseAccepted::Fenced);
         assert_eq!(r.row(&w).state, AgentState::Closed, "the claim is gone at once");
-        // Not accounted for while the spawn is under way: the close is not confirmed.
-        assert_eq!(r.ag().carry_out_closes().unwrap(), vec![]);
+        // Not accounted for while the spawn is under way: the close waits for its turn.
+        let closing = s.spawn(|| r.ag().carry_out_closes().map(done).unwrap());
+        while r.uw.waiting() < 2 {
+            std::thread::yield_now();
+        }
         assert_eq!(r.w.n.b.read(|v| agents::close_outcome(r.w.n.b, v, &w, 1)).unwrap(), None);
         r.rt.release();
         assert_eq!(spawning.join().unwrap(), vec![(w.clone(), Launched::Ended)]);
+        assert_eq!(second.join().unwrap(), vec![(w.clone(), Launched::Nothing)]);
+        assert_eq!(closing.join().unwrap(), vec![(w.clone(), Closing::Nothing)]);
     });
     assert_eq!((r.rt.spawns_of(&w), r.rt.closes_of(&w), r.rt.up(&w)), (1, 1, vec![]));
     let outcome = r.w.n.b.read(|v| agents::close_outcome(r.w.n.b, v, &w, 1)).unwrap().expect("accounted for");
-    assert!(outcome.contains("ended"), "{outcome}");
-    assert_eq!(r.ag().spawn_claimed().unwrap(), vec![]);
+    assert!(outcome.contains("ended") && outcome.contains("\"pid\""), "{outcome}");
+    assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![]);
 }
 
 #[test]
@@ -316,7 +339,7 @@ fn a_teamlead_whose_launch_comes_back_after_its_team_stopped_leaves_the_team_sto
     let lead = r.work().start_team(&Caller::workriver(), &intent).unwrap().unwrap();
     r.rt.hold_spawns(true);
     std::thread::scope(|s| {
-        let spawning = s.spawn(|| r.ag().spawn_claimed().unwrap());
+        let spawning = s.spawn(|| r.ag().spawn_claimed().map(done).unwrap());
         let _release = Release(&r.rt);
         while r.rt.held() == 0 {
             assert!(!spawning.is_finished(), "the spawn returned without being held");
@@ -325,7 +348,7 @@ fn a_teamlead_whose_launch_comes_back_after_its_team_stopped_leaves_the_team_sto
         r.work().abandon(&r.w.mc, &intent, None).unwrap();
         let named = r.work().stop_team(&Caller::workriver(), &intent).unwrap();
         assert_eq!(named, vec![lead.clone()]);
-        r.ag().close_for_stopped(&named).unwrap();
+        r.ag().close_for_stopped(&named).map(done).unwrap();
         r.rt.release();
         assert_eq!(spawning.join().unwrap(), vec![(lead.clone(), Launched::Ended)]);
     });
@@ -341,12 +364,12 @@ fn a_teamlead_s_failed_start_fails_a_starting_team_and_leaves_a_working_one_work
     let intent = r.w.intent("fails");
     r.work().delegate(&r.w.mc, &intent, &r.w.n.me, None, None).unwrap();
     let lead = r.work().start_team(&Caller::workriver(), &intent).unwrap().unwrap();
-    assert!(matches!(&r.ag().spawn_claimed().unwrap()[0].1, Launched::Failed(_)));
+    assert!(matches!(&r.ag().spawn_claimed().map(done).unwrap()[0].1, Launched::Failed(_)));
     let team = r.w.n.b.read(|v| work::team(r.w.n.b, v, &intent, &r.w.n.me)).unwrap().unwrap();
     assert_eq!((team.state, team.fail_reason.as_deref()), (TeamState::Failed, Some("no such model")));
     assert_eq!(r.row(&lead).state, AgentState::Stopped);
     // X10 leaves a teamlead whose start failed to `intent start-again`.
-    assert_eq!(r.ag().recover().unwrap(), vec![]);
+    assert_eq!(yes(r.ag().recover()), vec![]);
 }
 
 // --- closes (T16, X2, the fence) ---
@@ -361,12 +384,12 @@ fn a_close_is_for_its_generation_only() {
     r.pump();
     assert_eq!(r.row(&w).state, AgentState::Stopped);
     assert_eq!(r.ag().resume(&c.tl, &w).unwrap(), 2);
-    r.ag().spawn_claimed().unwrap();
+    r.ag().spawn_claimed().map(done).unwrap();
     assert_eq!(r.rt.launch(&w, 2).unwrap().resume.as_deref(), Some(format!("session-{w}-1").as_str()), "a resume resumes the session");
     invalid(r.ag().close(&c.tl, &w, 1), "has moved to generation 2");
     assert_eq!((r.rt.closes_of(&w), r.row(&w).state), (0, AgentState::Idle));
     r.ag().close(&c.tl, &w, 2).unwrap();
-    assert_eq!(r.ag().carry_out_closes().unwrap().len(), 1);
+    assert_eq!(r.ag().carry_out_closes().map(done).unwrap().len(), 1);
     assert_eq!(r.rt.effects().iter().filter(|e| matches!(e, Effect::Close { generation: 2, .. })).count(), 1);
     assert_eq!(r.row(&w).state, AgentState::Closed);
     // Its tokens ended with it.
@@ -375,7 +398,7 @@ fn a_close_is_for_its_generation_only() {
     let old = access::authenticate(r.w.n.b, &r.rt.agent_token(&w, 1).unwrap());
     assert!(matches!(&old, Err(Error::NotAuthenticated(why)) if why.contains("generation 2")), "{old:?}");
     // Run again: nothing more is owed, nothing ended twice.
-    assert_eq!(r.ag().carry_out_closes().unwrap(), vec![]);
+    assert_eq!(r.ag().carry_out_closes().map(done).unwrap(), vec![]);
     assert_eq!(r.ag().close(&c.tl, &w, 2).unwrap(), CloseAccepted::AlreadyClosed);
 }
 
@@ -387,9 +410,9 @@ fn a_close_lost_on_its_way_is_carried_out_again_from_the_row_and_ends_once() {
         let w = r.worker(&c, "w");
         r.ag().close(&c.tl, &w, 1).unwrap();
         r.rt.fail_next(fault);
-        assert_eq!(r.ag().carry_out_closes().unwrap(), vec![(w.clone(), Closing::InDoubt)], "{fault:?}");
-        let uw = UnderWay::default();
-        assert!(matches!(&r.with(&uw).carry_out_closes().unwrap()[..], [(_, Closing::Closed(_))]), "{fault:?}");
+        assert_eq!(r.ag().carry_out_closes().map(done).unwrap(), vec![(w.clone(), Closing::InDoubt)], "{fault:?}");
+        let uw = Steps::default();
+        assert!(matches!(&r.with(&uw).carry_out_closes().map(done).unwrap()[..], [(_, Closing::Closed(_))]), "{fault:?}");
         assert_eq!((r.rt.closes_of(&w), r.rt.up(&w), r.row(&w).state), (1, vec![], AgentState::Closed), "{fault:?}");
     }
 }
@@ -408,14 +431,14 @@ fn a_stopped_team_s_agents_are_found_again_after_a_kill_and_closed_once_each() {
     let again: Vec<IntentId> = r.work().teams_to_stop().unwrap();
     assert_eq!(again, vec![c.intent.clone()]);
     let named = r.work().stop_team(&Caller::workriver(), &c.intent).unwrap();
-    r.ag().close_for_stopped(&named[..1]).unwrap();
-    r.ag().carry_out_closes().unwrap();
+    r.ag().close_for_stopped(&named[..1]).map(done).unwrap();
+    r.ag().carry_out_closes().map(done).unwrap();
     // After one closes, X2 names only the rest.
     let rest = r.work().stop_team(&Caller::workriver(), &c.intent).unwrap();
     assert_eq!(rest.len(), 2);
-    r.ag().close_for_stopped(&rest).unwrap();
-    r.ag().close_for_stopped(&rest).unwrap();
-    r.ag().carry_out_closes().unwrap();
+    r.ag().close_for_stopped(&rest).map(done).unwrap();
+    r.ag().close_for_stopped(&rest).map(done).unwrap();
+    r.ag().carry_out_closes().map(done).unwrap();
     assert_eq!(r.work().stop_team(&Caller::workriver(), &c.intent).unwrap(), vec![]);
     for a in [&c.lead, &w1, &w2] {
         assert_eq!((r.rt.closes_of(a), r.row(a).state, r.row(a).closed_by.clone()), (1, AgentState::Closed, Some(By::Workriver)));
@@ -430,31 +453,31 @@ fn a_dead_teamlead_of_a_working_team_is_recovered_and_of_a_finished_team_or_clos
     let c = r.crew("one");
     r.rt.die(&c.lead, 1);
     r.pump();
-    assert_eq!(r.ag().recover().unwrap(), vec![c.lead.clone()]);
-    assert_eq!(r.ag().spawn_claimed().unwrap(), vec![(c.lead.clone(), Launched::Up)]);
+    assert_eq!(yes(r.ag().recover()), vec![c.lead.clone()]);
+    assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![(c.lead.clone(), Launched::Up)]);
     assert_eq!(r.row(&c.lead).generation, 2);
     // A worker is not recovered: its teamlead decides.
     let tl = r.caller(&c.lead);
     let w = r.ag().start_worker(&tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-    r.ag().spawn_claimed().unwrap();
+    r.ag().spawn_claimed().map(done).unwrap();
     r.rt.die(&w, 1);
     r.pump();
-    assert_eq!(r.ag().recover().unwrap(), vec![]);
+    assert_eq!(yes(r.ag().recover()), vec![]);
     // The user closes the teamlead: it stays closed, also when it is found dead later.
     let me = r.w.n.me.clone();
     let accepted = r.w.n.b.write(&Side::Machine(me.clone()), |u| agents::accept_close(r.w.n.b, u, &me, &c.lead, 2, By::Human)).unwrap();
-    assert_eq!(accepted, CloseAccepted::Fenced { manager_closed: None });
+    assert_eq!(accepted, CloseAccepted::Fenced);
     r.rt.die(&c.lead, 2);
     r.pump();
-    assert_eq!(r.ag().recover().unwrap(), vec![]);
-    r.ag().carry_out_closes().unwrap();
+    assert_eq!(yes(r.ag().recover()), vec![]);
+    r.ag().carry_out_closes().map(done).unwrap();
     assert_eq!(r.row(&c.lead).closed_by, Some(By::Human));
     // A finished team's dead teamlead is not recovered.
     let d = r.crew("two");
     r.work().finish_team(&d.tl, &d.intent, "done").unwrap();
     r.rt.die(&d.lead, 1);
     r.pump();
-    assert_eq!(r.ag().recover().unwrap(), vec![]);
+    assert_eq!(yes(r.ag().recover()), vec![]);
 }
 
 #[test]
@@ -462,51 +485,54 @@ fn the_page_machine_starts_each_open_project_s_manager_and_one_the_user_closed_s
     let r = Rig::new();
     // The world's manager runs (a fixture): one manager per project, nothing more is started.
     let m = r.w.manager.id.clone();
-    assert_eq!(r.ag().start_managers().unwrap(), vec![]);
+    assert_eq!(started(r.ag().start_managers()), vec![]);
     // A project made while the page runs gets its manager.
     let new = projects::NewProject { title: "two".into(), manager: model("claude", None), lead: model("codex", None), approvals: Approvals::Ask };
     let two = projects::add_project(r.w.n.b, &r.w.here, &r.w.user, &new).unwrap();
-    let started = r.ag().start_managers().unwrap();
-    assert_eq!(started.len(), 1);
-    assert_eq!(r.ag().start_managers().unwrap(), vec![], "run again: nothing more");
-    r.ag().spawn_claimed().unwrap();
-    assert_eq!(r.row(&started[0]).dir, projects::manager_dir(r.w.n.dir.path(), &two).display().to_string());
+    let two_m = started(r.ag().start_managers());
+    assert_eq!(two_m.len(), 1);
+    assert_eq!(started(r.ag().start_managers()), vec![], "run again: nothing more");
+    r.ag().spawn_claimed().map(done).unwrap();
+    assert_eq!(r.row(&two_m[0]).dir, projects::manager_dir(r.w.n.dir.path(), &two).display().to_string());
     // The page service stops: the managers are closed by workriver, and start with the service.
-    assert_eq!(r.ag().stop_managers(true).unwrap().len(), 2);
-    r.ag().carry_out_closes().unwrap();
+    assert_eq!(yes(r.ag().stop_managers(true)).len(), 2);
+    r.ag().carry_out_closes().map(done).unwrap();
     assert_eq!((r.row(&m).state, r.row(&m).closed_by.clone()), (AgentState::Closed, Some(By::Workriver)));
-    assert_eq!(r.ag().start_managers().unwrap(), vec![m.clone(), started[0].clone()]);
-    r.ag().spawn_claimed().unwrap();
+    assert_eq!(started(r.ag().start_managers()), vec![m.clone(), two_m[0].clone()]);
+    r.ag().spawn_claimed().map(done).unwrap();
     assert_eq!(r.row(&m).generation, 2);
     projects::archive_project(r.w.n.b, &r.w.here, &r.w.user, &two).unwrap();
-    assert_eq!(r.ag().stop_managers(false).unwrap(), vec![started[0].clone()]);
-    r.ag().carry_out_closes().unwrap();
+    assert_eq!(yes(r.ag().stop_managers(false)), vec![two_m[0].clone()]);
+    r.ag().carry_out_closes().map(done).unwrap();
     // The user closes it: X24 remembers it in the project; a restart of the page service does
     // not start it.
     let me = r.w.n.me.clone();
     let accepted = r.w.n.b.write(&Side::Machine(me.clone()), |u| agents::accept_close(r.w.n.b, u, &me, &m, 2, By::Human)).unwrap();
-    let CloseAccepted::Fenced { manager_closed: Some((project, at)) } = accepted else { panic!("{accepted:?}") };
-    projects::remember_manager_closed(r.w.n.b, &r.w.here, &Caller::workriver(), &project, at).unwrap();
-    r.ag().carry_out_closes().unwrap();
-    r.ag().stop_managers(true).unwrap();
-    assert_eq!(r.ag().start_managers().unwrap(), vec![]);
-    assert_eq!(r.ag().recover().unwrap(), vec![]);
+    assert_eq!(accepted, CloseAccepted::Fenced);
+    // X24, from the row.
+    assert_eq!(done(r.ag().remember_manager_closes().unwrap()).len(), 1);
+    assert_eq!(rd::project(&r.w.n, &r.w.project).manager_closed_try, Some(0));
+    assert!(done(r.ag().remember_manager_closes().unwrap()).is_empty(), "run again: nothing more");
+    r.ag().carry_out_closes().map(done).unwrap();
+    yes(r.ag().stop_managers(true));
+    assert_eq!(started(r.ag().start_managers()), vec![]);
+    assert_eq!(yes(r.ag().recover()), vec![]);
     // Only the user's newer start brings it back.
     projects::start_manager_again(r.w.n.b, &r.w.here, &r.w.user, &r.w.project, |_| Ok(true)).unwrap();
-    assert_eq!(r.ag().start_managers().unwrap(), vec![m.clone()]);
+    assert_eq!(started(r.ag().start_managers()), vec![m.clone()]);
 }
 
 #[test]
 fn an_archived_project_s_manager_is_closed() {
     let r = Rig::new();
     let m = r.w.manager.id.clone();
-    assert_eq!(r.ag().stop_managers(false).unwrap(), vec![], "an open project's manager stays");
+    assert_eq!(yes(r.ag().stop_managers(false)), vec![], "an open project's manager stays");
     projects::archive_project(r.w.n.b, &r.w.here, &r.w.user, &r.w.project).unwrap();
-    assert_eq!(r.ag().stop_managers(false).unwrap(), vec![m.clone()]);
-    r.ag().carry_out_closes().unwrap();
+    assert_eq!(yes(r.ag().stop_managers(false)), vec![m.clone()]);
+    r.ag().carry_out_closes().map(done).unwrap();
     // The fixture had no sidecar up: the close found nothing to end and is accounted for.
     assert_eq!((r.row(&m).state, r.row(&m).close_outcome.is_some()), (AgentState::Closed, true));
-    assert_eq!(r.ag().start_managers().unwrap(), vec![], "an archived project gets no manager");
+    assert_eq!(started(r.ag().start_managers()), vec![], "an archived project gets no manager");
 }
 
 // --- X8: hand-over, and the delivery's action record ---
@@ -550,7 +576,7 @@ fn an_idle_agent_is_handed_one_message_in_its_form_and_a_busy_one_is_never_inter
     assert_eq!((receipt.progress, receipt.outcome, receipt.turn), (Progress::Confirmed, Some(Outcome::Ended), Some(turn)));
     assert!(matches!(r.ag().hand_one(&w).unwrap(), Handed::Confirmed(_)));
     assert_eq!(r.rt.prompts_of(&w).len(), 2);
-    assert_eq!(r.ag().hand_over().unwrap().iter().filter(|(a, _)| a == &w).count(), 0, "working: not idle");
+    assert_eq!(r.ag().hand_over().map(done).unwrap().iter().filter(|(a, _)| a == &w).count(), 0, "working: not idle");
 }
 
 #[test]
@@ -571,9 +597,9 @@ fn each_kill_of_a_prompt_ends_in_one_receipt_and_never_a_second_effect() {
         assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::Unconfirmed, "{fault:?}");
         let receipt = receipt_of_assigned(&r, &c, &t);
         assert_eq!((receipt.progress, receipt.reason), (Progress::Unconfirmed, None), "{fault:?}: being reconciled");
-        let uw = UnderWay::default();
-        r.with(&uw).reconcile_deliveries().unwrap();
-        r.with(&uw).reconcile_deliveries().unwrap();
+        let uw = Steps::default();
+        r.with(&uw).reconcile_deliveries().map(done).unwrap();
+        r.with(&uw).reconcile_deliveries().map(done).unwrap();
         assert_eq!(r.rt.prompts_of(&w).len(), prompts, "{fault:?}: effects counted");
         let receipt = receipt_of_assigned(&r, &c, &t);
         assert_eq!((receipt.progress, receipt.reason), end, "{fault:?}");
@@ -602,12 +628,12 @@ fn a_kill_after_the_acceptance_gives_the_prompt_once_after_the_restart() {
     assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::InProgress);
     let receipt = receipt_of_assigned(&r, &c, &t);
     assert_eq!(receipt.progress, Progress::Accepted, "in progress while the sidecar does not answer");
-    let uw = UnderWay::default();
-    assert!(matches!(r.with(&uw).reconcile_deliveries().unwrap()[..], [(_, Handed::InProgress)]));
+    let uw = Steps::default();
+    assert!(matches!(r.with(&uw).reconcile_deliveries().map(done).unwrap()[..], [(_, Handed::InProgress)]));
     r.rt.unreachable(false);
-    assert!(matches!(r.with(&uw).reconcile_deliveries().unwrap()[..], [(_, Handed::Confirmed(_))]));
+    assert!(matches!(r.with(&uw).reconcile_deliveries().map(done).unwrap()[..], [(_, Handed::Confirmed(_))]));
     assert_eq!(r.rt.prompts_of(&w).len(), 1);
-    assert_eq!(r.with(&uw).reconcile_deliveries().unwrap(), vec![]);
+    assert_eq!(r.with(&uw).reconcile_deliveries().map(done).unwrap(), vec![]);
 }
 
 #[test]
@@ -617,7 +643,7 @@ fn a_prompt_possibly_given_to_an_agent_now_gone_ends_agent_gone_and_one_never_gi
     r.rt.fail_next(Fault::DieAfterWrite);
     r.ag().hand_one(&w).unwrap();
     r.rt.die(&w, 1);
-    r.ag().reconcile_deliveries().unwrap();
+    r.ag().reconcile_deliveries().map(done).unwrap();
     assert_eq!(receipt_of_assigned(&r, &c, &t).reason, Some(Reason::AgentGone));
 
     let r = Rig::new();
@@ -625,7 +651,7 @@ fn a_prompt_possibly_given_to_an_agent_now_gone_ends_agent_gone_and_one_never_gi
     r.rt.fail_next(Fault::DieAfterMark);
     r.ag().hand_one(&w).unwrap();
     r.rt.die(&w, 1);
-    r.ag().reconcile_deliveries().unwrap();
+    r.ag().reconcile_deliveries().map(done).unwrap();
     // Marked and never written: the record says possibly given; nothing shows it, it is gone.
     assert_eq!(receipt_of_assigned(&r, &c, &t).reason, Some(Reason::AgentGone));
     assert_eq!(r.rt.prompts_of(&w).len(), 0);
@@ -635,7 +661,7 @@ fn a_prompt_possibly_given_to_an_agent_now_gone_ends_agent_gone_and_one_never_gi
     r.rt.fail_next(Fault::DieBeforeMark);
     r.ag().hand_one(&w).unwrap();
     r.rt.die(&w, 1);
-    r.ag().reconcile_deliveries().unwrap();
+    r.ag().reconcile_deliveries().map(done).unwrap();
     assert_eq!(receipt_of_assigned(&r, &c, &t).reason, Some(Reason::NotIssued));
 }
 
@@ -661,14 +687,14 @@ fn a_notice_is_dropped_unless_it_is_from_the_present_generation_s_sidecar_on_its
     r.rt.die(&w, 1);
     r.pump();
     r.ag().resume(&c.tl, &w).unwrap();
-    r.ag().spawn_claimed().unwrap();
+    r.ag().spawn_claimed().map(done).unwrap();
     assert!(matches!(r.ag().notice(&old, &w, &state).unwrap(), Recorded::Dropped(_)));
     assert!(matches!(r.ag().notice(&r.sidecar(&w, 2), &w, &state).unwrap(), Recorded::Written { .. }));
     assert_eq!((r.row(&w).state, r.row(&w).turn), (AgentState::Working, 7));
     // A closed agent's.
     let live = r.sidecar(&w, 2);
     r.ag().close(&c.tl, &w, 2).unwrap();
-    r.ag().carry_out_closes().unwrap();
+    r.ag().carry_out_closes().map(done).unwrap();
     assert!(matches!(r.ag().notice(&live, &w, &state).unwrap(), Recorded::Dropped(_)));
 }
 
@@ -716,15 +742,20 @@ fn at_the_daemon_s_start_an_agent_with_no_sidecar_is_stopped_and_one_not_answere
     let w = r.worker(&c, "w");
     r.rt.die(&w, 1);
     r.rt.take_notices();
-    let uw = UnderWay::default();
-    let checked = r.with(&uw).check_running().unwrap();
-    assert!(checked.contains(&(w.clone(), AgentState::Stopped)));
+    let uw = Steps::default();
+    let checked = r.with(&uw).check_running().map(done).unwrap();
+    assert!(checked.contains(&(w.clone(), Some(AgentState::Stopped))));
     assert_eq!(r.row(&c.lead).state, AgentState::Idle);
     r.rt.unreachable(true);
-    let checked = r.with(&uw).check_running().unwrap();
-    assert!(checked.contains(&(c.lead.clone(), AgentState::Lost)));
+    let checked = r.with(&uw).check_running().map(done).unwrap();
+    assert!(checked.contains(&(c.lead.clone(), Some(AgentState::Lost))));
+    // Not known leaves it as it is; the check never writes idle or working: the sidecar's
+    // hello at its reconnect does.
     r.rt.unreachable(false);
-    assert!(r.with(&uw).check_running().unwrap().contains(&(c.lead.clone(), AgentState::Idle)));
+    assert!(r.with(&uw).check_running().map(done).unwrap().contains(&(c.lead.clone(), None)));
+    assert_eq!(r.row(&c.lead).state, AgentState::Lost);
+    r.pump();
+    assert_eq!(r.row(&c.lead).state, AgentState::Idle);
 }
 
 #[test]
@@ -756,15 +787,15 @@ fn idle_reminders_go_once_per_idle_period_to_whom_runtime_md_names() {
     let at = |m: u64| idle + Duration::from_secs(m * 60);
     // Before the first threshold nothing; the deadline is its time.
     let first = r.ag().remind(at(5)).unwrap();
-    assert!(first.sent.iter().all(|s| s.subject != w));
+    assert!(first.sent.iter().all(|s| s.agent != w));
     assert!(first.next.is_some_and(|n| n <= at(10)));
     let sent = r.ag().remind(at(11)).unwrap().sent;
-    assert!(sent.contains(&Sent { subject: w.clone(), kind: "task", stage: 1 }));
+    assert!(sent.contains(&Sent { subject: t.to_string(), agent: w.clone(), kind: "task", stage: 1 }));
     // The teamlead, idle longer while its team works, in the intent's channel.
-    assert!(sent.contains(&Sent { subject: c.lead.clone(), kind: "lead", stage: 1 }));
-    assert!(r.ag().remind(at(12)).unwrap().sent.iter().all(|s| s.subject != w), "once per idle period");
+    assert!(sent.contains(&Sent { subject: c.lead.to_string(), agent: c.lead.clone(), kind: "lead", stage: 1 }));
+    assert!(r.ag().remind(at(12)).unwrap().sent.iter().all(|s| s.agent != w), "once per idle period");
     let sent = r.ag().remind(at(31)).unwrap().sent;
-    assert!(sent.contains(&Sent { subject: w.clone(), kind: "task", stage: 2 }));
+    assert!(sent.contains(&Sent { subject: t.to_string(), agent: w.clone(), kind: "task", stage: 2 }));
     let root = r.w.n.b.read(|v| work::show_task(r.w.n.b, v, r.w.n.stand, &r.w.user, &t)).unwrap().task.thread_root;
     let thread: Vec<Message> = r.messages(&Place::thread(Channel::Intent(c.intent.clone()), root)).into_iter().filter(|m| m.record.as_ref().is_some_and(|x| x.kind == "agent")).collect();
     let to: Vec<_> = thread.iter().map(|m| m.recipient.clone()).collect();
@@ -779,9 +810,9 @@ fn no_reminder_while_the_agent_waits_on_the_user_and_a_worker_with_no_task_is_le
     let w = r.worker(&c, "w");
     let later = SystemTime::now() + Duration::from_secs(11 * 60);
     r.w.n.flag(&format!("waits:{w}"), true);
-    assert!(r.ag().remind(later).unwrap().sent.iter().all(|s| s.subject != w));
+    assert!(r.ag().remind(later).unwrap().sent.iter().all(|s| s.agent != w));
     r.w.n.flag(&format!("waits:{w}"), false);
-    assert!(r.ag().remind(later).unwrap().sent.contains(&Sent { subject: w.clone(), kind: "free", stage: 1 }));
+    assert!(r.ag().remind(later).unwrap().sent.contains(&Sent { subject: w.to_string(), agent: w.clone(), kind: "free", stage: 1 }));
     let to_lead: Vec<Message> = r.messages(&channel(&c.intent)).into_iter().filter(|m| m.text.contains("idle agents hold memory")).collect();
     assert_eq!(to_lead.len(), 1);
     assert_eq!(to_lead[0].recipient, Some(workriver_chat::Recipient::Teamlead));
@@ -829,12 +860,299 @@ fn close_and_resume_are_the_teamlead_s_for_its_own_workers_and_resume_only_a_sto
     r.ag().close(&c.tl, &w, 1).unwrap();
     invalid(r.ag().resume(&c.tl, &w), "closed");
     // A finished team resumes nothing.
-    r.ag().carry_out_closes().unwrap();
+    r.ag().carry_out_closes().map(done).unwrap();
     r.rt.die(&w2, 1);
     r.pump();
     r.ag().close(&c.tl, &w2, 1).unwrap();
-    r.ag().carry_out_closes().unwrap();
+    r.ag().carry_out_closes().map(done).unwrap();
     r.work().finish_team(&c.tl, &c.intent, "done").unwrap();
     invalid(r.ag().resume(&c.tl, &w2), "not working");
     assert_eq!(r.rt.spawns_of(&w), 1);
+}
+
+// --- the reviews' rows, each by its own case (fix round 1) ---
+
+/// A message by the user to `to` in the intent's channel, written in P with its `ord`.
+fn user_post(r: &Rig, intent: &IntentId, to: workriver_chat::Recipient) {
+    use workriver::access::chat::{self as ac, PlaceFacts};
+    use workriver::inputs::Counter;
+    let n = &r.w.n;
+    let place = channel(intent);
+    n.b.write(&Side::Project, |u| {
+        let view = Sqlite::view(u);
+        let by = ac::scope(n.b, view, &r.w.user.principal(view)?)?;
+        let team = work::team_of(n.b, view, intent)?;
+        let named = match &to {
+            workriver_chat::Recipient::Agent(id) => agents::agent(n.b, view, id)?.map(|a| agents::reference(&a)),
+            _ => None,
+        };
+        let mut routing = ac::routing(&by, &place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
+        routing.ord = Some(n.stand.next_ord(u)?);
+        n.chat.post(u, &by, place.clone(), "from the user", routing, workriver_chat::AuthorTurn(None), None)?;
+        Ok::<_, Error>(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn messages_written_in_p_are_handed_over_in_ord_across_agents() {
+    // Code review P2-2: B's message first, though A was made first.
+    let r = Rig::new();
+    let c = r.crew("one");
+    let a = r.worker(&c, "a");
+    let b = r.worker(&c, "b");
+    user_post(&r, &c.intent, workriver_chat::Recipient::Agent(b.clone()));
+    user_post(&r, &c.intent, workriver_chat::Recipient::Agent(a.clone()));
+    let handed: Vec<AgentId> = r.ag().hand_over().map(done).unwrap().into_iter().filter(|(_, h)| matches!(h, Handed::Confirmed(_))).map(|(id, _)| id).collect();
+    assert_eq!(handed, vec![b.clone(), a.clone()]);
+    let order: Vec<AgentId> = r.rt.effects().into_iter().filter_map(|e| if let Effect::Prompt { agent: who, .. } = e { Some(who) } else { None }).collect();
+    assert_eq!(order, vec![b, a]);
+}
+
+#[test]
+fn a_delivery_its_recipient_may_no_longer_read_ends_not_issued_and_the_others_go_on() {
+    // Code review P2-3; OPEN 2 as recommended: `not_issued`.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    r.rt.unreachable(true);
+    assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::InProgress);
+    let review = r.work().add_task(&c.tl, &c.intent, &NewTask { blind: true, reviews: Some(t.clone()), ..new_task(Kind::Review, "review it") }).unwrap();
+    r.work().assign(&c.tl, &review, &w).unwrap();
+    r.rt.unreachable(false);
+    let done_ = r.ag().reconcile_deliveries().map(done).unwrap();
+    assert_eq!(done_.iter().map(|(_, h)| h.clone()).collect::<Vec<_>>(), vec![Handed::NotIssued]);
+    assert_eq!(receipt_of_assigned(&r, &c, &t).reason, Some(Reason::NotIssued));
+    assert_eq!(r.rt.prompts_of(&w).len(), 0);
+    // The blind review's own message is offered now.
+    assert!(matches!(r.ag().hand_one(&w).unwrap(), Handed::Confirmed(_)));
+}
+
+#[test]
+fn a_manager_whose_launch_failed_waits_for_the_user_s_start_again() {
+    // Code review P2-5; OPEN 1 as recommended.
+    let r = Rig::new();
+    let new = projects::NewProject { title: "two".into(), manager: model("claude", Some("bad")), lead: model("codex", None), approvals: Approvals::Ask };
+    let two = projects::add_project(r.w.n.b, &r.w.here, &r.w.user, &new).unwrap();
+    r.rt.refuse_model("bad", "no model bad");
+    let m = started(r.ag().start_managers());
+    assert_eq!(m.len(), 1);
+    assert!(matches!(&r.ag().spawn_claimed().map(done).unwrap()[..], [(_, Launched::Failed(_))]));
+    for _ in 0..3 {
+        assert_eq!(started(r.ag().start_managers()), vec![]);
+        assert_eq!(yes(r.ag().recover()), vec![]);
+        r.ag().spawn_claimed().map(done).unwrap();
+    }
+    assert_eq!(r.rt.spawns_of(&m[0]), 1, "not tried again by itself");
+    projects::start_manager_again(r.w.n.b, &r.w.here, &r.w.user, &two, |_| Ok(true)).unwrap();
+    assert_eq!(started(r.ag().start_managers()), m);
+    r.ag().spawn_claimed().map(done).unwrap();
+    assert_eq!((r.rt.spawns_of(&m[0]), r.row(&m[0]).generation), (2, 2));
+}
+
+#[test]
+fn a_deduplicating_harness_gets_a_possibly_issued_prompt_once_and_never_twice() {
+    // Code review P2-6, robustness P2-4: marked and never written → written now, once.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    r.rt.dedupes_prompts(true);
+    r.rt.fail_next(Fault::DieAfterMark);
+    assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::Unconfirmed);
+    assert!(matches!(&r.ag().reconcile_deliveries().map(done).unwrap()[..], [(_, Handed::Confirmed(1))]));
+    assert_eq!(r.rt.prompts_of(&w).len(), 1);
+    assert_eq!(receipt_of_assigned(&r, &c, &t).progress, Progress::Confirmed);
+    // Written, its confirmation lost, its turn over: the same id again starts no second turn.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    r.rt.dedupes_prompts(true);
+    r.rt.fail_next(Fault::LoseConfirmation);
+    r.ag().hand_one(&w).unwrap();
+    let action = ActionId::delivery(&r.w.n.b.read(|v| r.w.n.chat.in_progress(v, &Side::Machine(r.w.n.me.clone()))).unwrap()[0].key);
+    r.rt.end_turn(&w, 1, How::Finished, None, Posts::Unknown);
+    r.pump();
+    // The turn's end names it: the evidence confirms it, nothing is sent again.
+    assert_eq!(r.ag().reconcile_deliveries().map(done).unwrap(), vec![]);
+    assert_eq!(receipt_of_assigned(&r, &c, &t).progress, Progress::Confirmed);
+    assert_eq!(r.rt.prompt(&action, &w, 1, "again"), Ok(Prompted::Turn(1)), "the same id, after its turn ended");
+    assert_eq!(r.rt.prompts_of(&w).len(), 1);
+}
+
+#[test]
+fn the_stand_in_s_record_only_goes_forward_and_keeps_a_refusal() {
+    // Code review P2-7, P3-4.
+    let r = Rig::new();
+    let c = r.crew("one");
+    let w = r.worker(&c, "w");
+    let close = ActionId::close(&w, 1);
+    r.rt.fail_next(Fault::DieAfterWrite);
+    assert_eq!(r.rt.close(&close, &w, 1), Err(Fail::Lost));
+    r.rt.fail_next(Fault::DieBeforeMark);
+    assert_eq!(r.rt.close(&close, &w, 1), Err(Fail::Lost));
+    assert_eq!(r.rt.asked(&w, 1, &close).unwrap(), ActionState::PossiblyIssued, "never back to accepted");
+    r.rt.refuse_model("bad", "no model bad");
+    let x = r.ag().start_worker(&c.tl, &c.intent, &new_worker("x", "claude", Some("bad"))).unwrap();
+    r.ag().spawn_claimed().map(done).unwrap();
+    let launch = Launch { model: Some("bad".into()), ..r.rt.launch(&w, 1).unwrap() };
+    let launch = Launch { agent: x.clone(), ..launch };
+    assert_eq!(r.rt.spawn(&ActionId::spawn(&x, 1), &launch).unwrap_err(), Fail::Harness("no model bad".into()), "the saved refusal");
+    // A held spawn with a lost confirmation is still held.
+    let y = r.ag().start_worker(&c.tl, &c.intent, &new_worker("y", "claude", None)).unwrap();
+    r.rt.hold_spawns(true);
+    r.rt.fail_next(Fault::LoseConfirmation);
+    std::thread::scope(|s| {
+        let spawning = s.spawn(|| r.ag().spawn_claimed().map(done).unwrap());
+        let _release = Release(&r.rt);
+        while r.rt.held() == 0 {
+            assert!(!spawning.is_finished(), "returned without being held");
+            std::thread::yield_now();
+        }
+        r.rt.release();
+        assert!(matches!(&spawning.join().unwrap()[..], [(_, Launched::InDoubt)]));
+    });
+    assert_eq!(r.rt.spawns_of(&y), 1);
+}
+
+#[test]
+fn reminders_name_each_doing_task_and_leave_a_worker_holding_a_todo_alone() {
+    // Code review P2-9; robustness P3-1.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    let later = SystemTime::now() + Duration::from_secs(11 * 60);
+    assert!(r.ag().remind(later).unwrap().sent.iter().all(|s| s.agent != w), "a todo assigned: no reminder");
+    let t2 = r.task(&c);
+    r.work().assign(&c.tl, &t2, &w).unwrap();
+    r.work().start_task(&r.caller(&w), &t).unwrap();
+    r.work().start_task(&r.caller(&w), &t2).unwrap();
+    let at = r.row(&w).state_since + Duration::from_secs(11 * 60);
+    let mine: Vec<String> = r.ag().remind(at).unwrap().sent.into_iter().filter(|s| s.agent == w).map(|s| s.subject).collect();
+    assert_eq!(mine.len(), 2);
+    assert!(mine.contains(&t.to_string()) && mine.contains(&t2.to_string()));
+    // A close accepted for it: no reminder.
+    let x = r.worker(&c, "x");
+    r.ag().close(&c.tl, &x, 1).unwrap();
+    let at = r.row(&x).state_since + Duration::from_secs(11 * 60);
+    assert!(r.ag().remind(at).unwrap().sent.iter().all(|s| s.agent != x));
+}
+
+#[test]
+fn an_agent_stopped_recovered_or_closed_is_told_to_whom_decides() {
+    // Code review P2-10.
+    let r = Rig::new();
+    let c = r.crew("one");
+    r.rt.die(&c.lead, 1);
+    r.pump();
+    assert_eq!(yes(r.ag().recover()), vec![c.lead.clone()]);
+    let to_manager: Vec<String> = r.messages(&channel(&c.intent)).into_iter().filter(|m| m.recipient == Some(workriver_chat::Recipient::Manager) && m.record.as_ref().is_some_and(|x| x.kind == "agent")).map(|m| m.text).collect();
+    assert_eq!(to_manager.len(), 2, "{to_manager:?}");
+    assert!(to_manager[0].contains("stopped") && to_manager[1].contains("started again"));
+}
+
+#[test]
+fn a_new_generation_reports_only_what_its_own_harness_said() {
+    // Code review P2-11; robustness P2-5: the session is kept, what it runs comes from its hello.
+    let r = Rig::new();
+    let c = r.crew("one");
+    r.rt.reports("opus", "opus-1");
+    let w = r.worker(&c, "w");
+    assert_eq!(r.row(&w).runs_model.as_deref(), Some("opus-1"));
+    r.rt.die(&w, 1);
+    r.pump();
+    r.ag().resume(&c.tl, &w).unwrap();
+    let row = r.row(&w);
+    assert_eq!((row.runs_model, row.runs_version, row.session.is_some()), (None, None, true));
+    // Its spawn's return lost: completed from the live generation's hello.
+    r.rt.reports("opus", "opus-2");
+    r.rt.fail_next(Fault::DieAfterWrite);
+    r.ag().spawn_claimed().map(done).unwrap();
+    assert!(matches!(&r.ag().spawn_claimed().map(done).unwrap()[..], [(_, Launched::Up)]));
+    assert_eq!(r.row(&w).runs_model.as_deref(), Some("opus-2"));
+    assert_eq!(r.rt.launch(&w, 2).unwrap().resume.as_deref(), Some(format!("session-{w}-1").as_str()));
+}
+
+#[test]
+fn a_later_quota_notice_fills_the_time_and_a_teamlead_s_own_goes_to_the_manager_in_its_task() {
+    // Code review P3-1.
+    let r = Rig::new();
+    let c = r.crew("one");
+    let t = r.task(&c);
+    r.work().start_task(&c.tl, &t).unwrap();
+    r.rt.quota(&c.lead, 1, None);
+    r.rt.quota(&c.lead, 1, Some("tomorrow"));
+    r.pump();
+    assert_eq!(r.row(&c.lead).quota_until.as_deref(), Some("tomorrow"));
+    let root = r.w.n.b.read(|v| work::show_task(r.w.n.b, v, r.w.n.stand, &r.w.user, &t)).unwrap().task.thread_root;
+    let notes: Vec<Message> = r.messages(&Place::thread(Channel::Intent(c.intent.clone()), root)).into_iter().filter(|m| m.text.contains("waiting for quota")).collect();
+    assert_eq!(notes.len(), 1, "one message for one exhaustion");
+    assert_eq!(notes[0].recipient, Some(workriver_chat::Recipient::Manager));
+}
+
+#[test]
+fn the_model_is_passed_to_the_harness_as_it_is() {
+    // Code review P3-2.
+    let r = Rig::new();
+    let c = r.crew("one");
+    r.rt.refuse_model(" ", "a blank model is no model");
+    let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", Some(" "))).unwrap();
+    assert_eq!(r.ag().spawn_claimed().map(done).unwrap(), vec![(w, Launched::Failed("a blank model is no model".into()))]);
+}
+
+#[test]
+fn while_the_teamlead_s_close_is_owed_or_it_is_lost_nothing_starts_it_and_the_request_is_kept() {
+    // Architecture review P2-3; code review P1-2; runtime.md 12.4.
+    let r = Rig::new();
+    let c = r.crew("one");
+    let me = r.w.n.me.clone();
+    r.rt.unreachable(true);
+    r.w.n.b.write(&Side::Machine(me.clone()), |u| agents::accept_close(r.w.n.b, u, &me, &c.lead, 1, By::Human)).unwrap();
+    assert!(matches!(&r.ag().carry_out_closes().map(done).unwrap()[..], [(_, Closing::InDoubt)]));
+    let facts = r.w.n.facts_of(&c.lead);
+    assert_eq!((facts.life, facts.close_owed(), facts.closed_by_human().is_some()), (work::Life::Running, true, true));
+    r.work().start_team_again(&r.w.user, &c.intent).unwrap();
+    assert_eq!(r.work().start_team(&Caller::workriver(), &c.intent).unwrap(), None);
+    let tried = |r: &Rig| r.w.n.b.read(|v| work::team(r.w.n.b, v, &c.intent, &r.w.n.me)).unwrap().unwrap().tried;
+    assert_eq!(tried(&r), 0, "the request is kept");
+    r.rt.unreachable(false);
+    r.ag().carry_out_closes().map(done).unwrap();
+    assert_eq!(r.work().start_team(&Caller::workriver(), &c.intent).unwrap(), Some(c.lead.clone()));
+    assert_eq!(r.row(&c.lead).generation, 2);
+}
+
+#[test]
+fn a_prompt_to_a_harness_that_began_a_turn_by_itself_waits_and_is_given_when_the_turn_ends() {
+    // Code review P1-3; robustness P1-5; runtime.md 12.5.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    r.rt.own_turn(&w, 1);
+    assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::Busy, "the row said idle; the sidecar says busy");
+    assert_eq!((r.rt.prompts_of(&w).len(), receipt_of_assigned(&r, &c, &t).progress), (0, Progress::Accepted));
+    assert!(r.uw.due().is_some(), "asked again by itself");
+    r.pump();
+    assert!(matches!(&r.ag().reconcile_deliveries().map(done).unwrap()[..], [(_, Handed::InProgress)]));
+    r.rt.end_turn(&w, 1, How::Finished, None, Posts::Unknown);
+    r.pump();
+    assert!(matches!(&r.ag().reconcile_deliveries().map(done).unwrap()[..], [(_, Handed::Confirmed(2))]));
+    assert_eq!(r.rt.prompts_of(&w).len(), 1);
+}
+
+#[test]
+fn an_earlier_turn_s_end_or_idle_does_not_move_the_row() {
+    // Code review P2-1; robustness P1-3.
+    let r = Rig::new();
+    let (c, w, _) = assigned(&r);
+    r.ag().hand_one(&w).unwrap();
+    r.rt.end_turn(&w, 1, How::Finished, None, Posts::Unknown);
+    let late = r.rt.take_notices();
+    r.ag().reconcile_deliveries().map(done).unwrap();
+    let t2 = r.task(&c);
+    r.work().assign(&c.tl, &t2, &w).unwrap();
+    for (a, g, n) in &late {
+        r.ag().notice(&r.sidecar(a, *g), a, n).unwrap();
+    }
+    assert!(matches!(r.ag().hand_one(&w).unwrap(), Handed::Confirmed(2)));
+    // Turn 1's end and idle once more, late: the row stays on turn 2.
+    for (a, g, n) in &late {
+        r.ag().notice(&r.sidecar(a, *g), a, n).unwrap();
+    }
+    let row = r.row(&w);
+    assert_eq!((row.state, row.turn), (AgentState::Working, 2));
+    assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::Nothing);
 }

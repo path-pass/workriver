@@ -471,6 +471,9 @@ pub fn standing<B: AccessStore>(b: &B, me: &MachineId, kind: Standing) -> Result
 pub enum End {
     /// The agent started generation `.0`: every token of an earlier one ends.
     NewGeneration(u32),
+    /// A new pair is issued for generation `.0` (a spawn known not to have been written):
+    /// the earlier pair of that generation ends, with every older one.
+    Reissued(u32),
     /// The agent was closed: every token of it ends.
     Closed,
 }
@@ -480,6 +483,7 @@ pub enum End {
 pub fn end<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, why: End) -> Result<usize, Error> {
     let (before, reason) = match why {
         End::NewGeneration(g) => (Some(g), format!("the agent started generation {g}")),
+        End::Reissued(g) => (Some(g.saturating_add(1)), format!("a new pair was issued for generation {g}")),
         End::Closed => (None, "the agent was closed".to_string()),
     };
     Ok(b.end_tokens(unit, agent, before, &reason)?)

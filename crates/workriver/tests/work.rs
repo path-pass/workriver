@@ -1180,7 +1180,7 @@ fn x1_a_managers_start_alone_after_the_users_close_starts_nothing_and_is_taken_u
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
     assert_eq!(b.work(&here).start_team(&wr(), &id).unwrap(), None);
     assert!(b.work(&here).teams_to_start().unwrap().is_empty());
-    assert_eq!(b.teamleads(&id), vec![(lead.clone(), 1, Life::Closed { by_human: true, at_try: Some(0) })]);
+    assert_eq!(b.teamleads(&id), vec![(lead.clone(), 1, Life::Closed)]);
     w.work().start_team_again(&w.user, &id).unwrap();
     copy(&w.n, &b, &workriver_store::Stream::PROJECT);
     assert_eq!(b.work(&here).start_team(&wr(), &id).unwrap(), Some(lead.clone()));

@@ -1,10 +1,10 @@
-//! The agent runtime as `agents` sees it, in the terms of runtime.md section 2: commands go
-//! down, each with an action id and its exact target; events come up. The sidecar keeps three
-//! durable states per action id (`accepted`, `possibly_issued`, `done` with its outcome) and
-//! answers `asked` with them. An action id alone does not prove an effect.
+//! The agent runtime as `agents` sees it, in the terms of runtime.md sections 2 and 12:
+//! commands go down, each with an action id and its exact target; events come up. The sidecar
+//! keeps three durable states per action id (`accepted`, `possibly_issued`, `done` with its
+//! outcome) and answers `asked` with them. An action id alone does not prove an effect.
 //!
-//! N1 has one implementation, the stand-in of README 9.1 ([`super::stand_in`]); N2 brings the
-//! sidecar behind the same trait. Code that knows a harness is never here.
+//! N1 has one implementation, the stand-in of README 9.1 ([`super::stand_in`], for tests
+//! only); N2 brings the sidecar behind the same trait. Code that knows a harness is never here.
 
 use std::fmt;
 
@@ -16,7 +16,8 @@ use crate::projects::Approvals;
 
 /// An action id (runtime.md 2): what a sidecar keeps its three states by. A delivery's is
 /// its key (chat.md 3.2); a launch's and a close's name their agent and generation; an
-/// order's is the order's id.
+/// order's is the order's id. It is always asked of one agent and generation
+/// ([`Runtime::asked`]), or, for a sweep, of the machine ([`Runtime::asked_sweep`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ActionId(String);
 
@@ -121,7 +122,7 @@ impl fmt::Debug for Launch {
     }
 }
 
-/// What a launch that came up reports of itself.
+/// What a launch that came up reports of itself: what its `hello` carries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spawned {
     pub runs_model: Option<String>,
@@ -129,28 +130,38 @@ pub struct Spawned {
     pub session: Option<String>,
 }
 
-/// What a close ended and what it left (inputs.md 1.2: `closed` / `failed` + why).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CloseOutcome {
-    /// The processes it ended.
-    pub ended: Vec<String>,
-    /// What it could not end.
-    pub left: Vec<String>,
-}
-
-impl CloseOutcome {
-    /// As `agent.close_outcome` keeps it.
-    pub fn json(&self) -> String {
-        serde_json::json!({ "ended": self.ended, "left": self.left }).to_string()
-    }
-}
-
-/// A process as the page listed it for a sweep: there is no "all" (inputs.md 2.4).
+/// A process as the page lists it, and as a close's outcome names it, so that a sweep can
+/// name it again (runtime.md 5; inputs.md 2.4: there is no "all").
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Process {
     pub pid: u32,
     pub start: String,
     pub marker: String,
+}
+
+impl Process {
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({ "pid": self.pid, "start": self.start, "marker": self.marker })
+    }
+}
+
+/// What a close found, in runtime.md 5's three kinds (data.md 6.2, `close_outcome`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloseOutcome {
+    /// The processes it ended.
+    pub ended: Vec<Process>,
+    /// What it could not end.
+    pub alive: Vec<Process>,
+    /// What it could not tell: an environment it could not read. Never signalled.
+    pub unverifiable: Vec<Process>,
+}
+
+impl CloseOutcome {
+    /// As `agent.close_outcome` keeps it.
+    pub fn json(&self) -> String {
+        let list = |v: &[Process]| v.iter().map(Process::json).collect::<Vec<_>>();
+        serde_json::json!({ "ended": list(&self.ended), "alive": list(&self.alive), "unverifiable": list(&self.unverifiable) }).to_string()
+    }
 }
 
 /// What a sweep did to one process (inputs.md 1.2).
@@ -165,11 +176,12 @@ pub enum ProcessOutcome {
 /// was done; something may have been done; the harness refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fail {
-    /// The sidecar does not answer: the command did not reach it.
+    /// Not reached: the sidecar does not answer and nothing was done.
     Unreachable,
-    /// The command went out and no answer came: it may have taken effect. Ask.
+    /// No answer: the command went out and nothing came back; it may have taken effect. Ask.
     Lost,
-    /// Written to the harness; the harness's own confirmation did not come.
+    /// No confirmation: written to the harness, or it may have been (a repeat of an id
+    /// `possibly_issued` that is not issued again), and the harness did not confirm it.
     NoConfirmation,
     /// The harness is not installed on this machine.
     HarnessMissing,
@@ -194,6 +206,8 @@ impl fmt::Display for Fail {
 pub enum How {
     Finished,
     Interrupted,
+    /// Not known: the sidecar restarted and cannot tell (runtime.md 2).
+    Unknown,
 }
 
 /// A state the sidecar reports of a running agent.
@@ -205,14 +219,49 @@ pub enum Live {
     Blocked,
 }
 
+/// What a sidecar says at each connect (runtime.md 2, `hello`; S1): its agent's state and
+/// turn, and what its harness reports it runs. The approvals' pending set is `inputs`' (X19).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hello {
+    pub state: Live,
+    pub turn: u32,
+    pub session: Option<String>,
+    pub runs_model: Option<String>,
+    pub runs_version: Option<String>,
+}
+
+/// Liveness has three answers (runtime.md 12.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Liveness {
+    /// A sidecar of that generation is connected, bound by its `hello`, which it carries.
+    Alive(Hello),
+    /// Known dead: the sidecar said so, or the machine shows it. Never a missing connection.
+    Dead,
+    /// Everything else. Nothing irreversible follows from it.
+    NotKnown,
+}
+
+/// What a prompt came to at the sidecar (runtime.md 12.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompted {
+    /// Given; it started this turn (or, repeated, the turn it started then).
+    Turn(u32),
+    /// Not written: a turn runs, a request is open, or another prompt may be in the harness.
+    /// The id stays `accepted`.
+    Busy,
+}
+
 /// What a sidecar tells the daemon of its agent (runtime.md 2, sidecar → daemon), as far as
-/// N1 has it. The approvals' `pending` notices are `inputs`' (X19) and not here yet.
+/// N1 has it. What each may change is runtime.md 12.3's table, in `agents`' `rule`. The
+/// approvals' `pending` notices are `inputs`' (X19) and not here yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
+    /// S1, at each connect.
+    Hello(Hello),
     /// S2: its state and its turn.
     State { state: Live, turn: u32 },
-    /// S2: what the harness reports it really runs.
-    Runs { model: Option<String>, version: Option<String>, session: Option<String> },
+    /// S2: the harness died and the sidecar knows it: known dead.
+    Stopped,
     /// S2: the quota is exhausted, until when if it said.
     Quota { until: Option<String> },
     /// S5: the prompt with this action id was taken and started `turn`.
@@ -220,27 +269,38 @@ pub enum Notice {
     /// S6: a turn ended; the action that started it, if one did; for an interrupted turn,
     /// the stop that names it, if one does; whether every post of the turn was seen.
     TurnEnded { turn: u32, how: How, started_by: Option<ActionId>, stopped_by: Option<ActionId>, posts: Posts },
-    /// S7: the agent was closed.
+    /// S7: the generation was closed.
     Closed { outcome: CloseOutcome },
-    /// The harness died and the sidecar knows it: known dead.
-    Gone,
 }
 
 /// The agent runtime: one implementation in N1, the stand-in. Every method is synchronous
-/// and is called outside any unit of work (code.md checklist row 7: accept, act, record).
+/// and is called outside any unit of work (code.md checklist row 7: accept, act, record),
+/// by the step that holds that agent's turn (runtime.md 12.1 item 3).
+///
+/// **Every call returns within a bound** (N2 sets the numbers) and ends one of three ways:
+/// with its outcome; [`Fail::Unreachable`] (nothing was done); [`Fail::Lost`] or
+/// [`Fail::NoConfirmation`] (something may have been done: ask). After the last two no row
+/// changes, so `agents` keeps a deadline and asks again (runtime.md 12.1).
 pub trait Runtime: Send + Sync {
-    /// Starts the launch's sidecar and harness for that generation.
+    /// Starts the launch's sidecar and harness for that generation. A launch of a generation
+    /// is never made beside a lower one of the same agent: `agents` claims a new generation
+    /// only when the present one is known dead or its close is accounted for.
     fn spawn(&self, action: &ActionId, launch: &Launch) -> Result<Spawned, Fail>;
-    /// Gives the prompt to that generation; returns the turn it started.
-    fn prompt(&self, action: &ActionId, agent: &AgentId, generation: u32, text: &str) -> Result<u32, Fail>;
+    /// Gives the prompt to that generation, under the sidecar's checks of runtime.md 12.5:
+    /// its record first, then `busy`.
+    fn prompt(&self, action: &ActionId, agent: &AgentId, generation: u32, text: &str) -> Result<Prompted, Fail>;
     /// Stops that turn of that generation.
     fn interrupt(&self, action: &ActionId, agent: &AgentId, generation: u32, turn: u32) -> Result<(), Fail>;
     /// Closes that generation, and only it.
     fn close(&self, action: &ActionId, agent: &AgentId, generation: u32) -> Result<CloseOutcome, Fail>;
     /// Signals the named processes that still match (pid, start, marker), and only those.
     fn sweep(&self, action: &ActionId, processes: &[Process]) -> Result<Vec<(Process, ProcessOutcome)>, Fail>;
-    /// Which of the three states an action id is in, with its outcome (`asked`).
-    fn asked(&self, action: &ActionId) -> Result<ActionState, Fail>;
-    /// Whether a sidecar of that generation is up.
-    fn live(&self, agent: &AgentId, generation: u32) -> Result<bool, Fail>;
+    /// Which of the three states an action of that agent and generation is in, with its
+    /// outcome (`asked`): through its sidecar, or from its file when none is connected, where
+    /// only `done` is final while the generation is not known dead.
+    fn asked(&self, agent: &AgentId, generation: u32, action: &ActionId) -> Result<ActionState, Fail>;
+    /// The same for a sweep, whose record the machine's daemon keeps (it names no agent).
+    fn asked_sweep(&self, action: &ActionId) -> Result<ActionState, Fail>;
+    /// Whether that generation is alive, known dead, or not known (runtime.md 12.2).
+    fn live(&self, agent: &AgentId, generation: u32) -> Liveness;
 }

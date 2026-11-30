@@ -53,5 +53,11 @@ libproc = "0.15.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 procfs = { version = "0.18.0", default-features = false }
 
+[features]
+# The agent runtime's stand-in (src/agents/stand_in.rs, README 9.1): for tests only, so that
+# `node` has no default runtime. The crate's own tests turn it on (below).
+stand-in = []
+
 [dev-dependencies]
 jsonschema = { version = "0.61.2", default-features = false }
+workriver = { path = ".", features = ["stand-in"] }

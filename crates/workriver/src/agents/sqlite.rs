@@ -17,6 +17,7 @@ const AGENT: Table = Table {
     columns: &[
         "id", "owner", "created_at", "updated_at", "project_id", "intent_id", "role", "name", "harness", "model", "dir", "runs_model", "runs_version", "session",
         "generation", "turn", "state", "state_since", "quota_until", "started_by", "closed_by", "closed_generation", "closed_try", "close_outcome", "start_error",
+        "launch_try",
     ],
     key: &["id"],
     streams: Streams::Machine,
@@ -43,7 +44,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, name TEXT NOT NULL, harness TEXT NOT NULL, model TEXT,
             dir TEXT NOT NULL, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
             state TEXT NOT NULL, state_since TEXT NOT NULL, quota_until TEXT, started_by TEXT NOT NULL, closed_by TEXT,
-            closed_generation INTEGER, closed_try INTEGER, close_outcome TEXT, start_error TEXT);
+            closed_generation INTEGER, closed_try INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER);
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(owner, state);
@@ -134,12 +135,12 @@ fn by(table: &str, s: &str) -> Result<By, Fault> {
 
 // --- agent ---
 
-const AGENT_COLUMNS: &str = "id, owner, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, quota_until, started_by, closed_by, closed_generation, closed_try, close_outcome, start_error";
+const AGENT_COLUMNS: &str = "id, owner, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, quota_until, started_by, closed_by, closed_generation, closed_try, close_outcome, start_error, launch_try";
 
 struct AgentRow(Vec<Value>);
 
 fn agent_row(r: &Row<'_>) -> SqlResult<AgentRow> {
-    (0..23).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
+    (0..24).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
 }
 
 fn text(table: &str, v: &Value) -> Result<String, Fault> {
@@ -209,6 +210,7 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
         closed_try: opt_int(T, &v[20])?,
         close_outcome: opt_text(T, &v[21])?,
         start_error: opt_text(T, &v[22])?,
+        launch_try: opt_int(T, &v[23])?,
     })
 }
 
@@ -273,8 +275,8 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session,
-                        generation, turn, state, state_since, quota_until, started_by, closed_by, closed_generation, closed_try, close_outcome, start_error)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
+                        generation, turn, state, state_since, quota_until, started_by, closed_by, closed_generation, closed_try, close_outcome, start_error, launch_try)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
                 ),
                 params![
                     a.id.as_str(),
@@ -300,6 +302,7 @@ impl Port for Sqlite {
                     a.closed_try,
                     a.close_outcome,
                     a.start_error,
+                    a.launch_try,
                 ],
             )
             .map_err(fault)?;
@@ -314,7 +317,7 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
                         generation = ?9, turn = ?10, state = ?11, state_since = ?12, quota_until = ?13, started_by = ?14, closed_by = ?15,
-                        closed_generation = ?16, closed_try = ?17, close_outcome = ?18, start_error = ?19
+                        closed_generation = ?16, closed_try = ?17, close_outcome = ?18, start_error = ?19, launch_try = ?21
                      WHERE id = ?1 AND owner = ?20"
                 ),
                 params![
@@ -338,6 +341,7 @@ impl Port for Sqlite {
                     a.close_outcome,
                     a.start_error,
                     unit.owner(),
+                    a.launch_try,
                 ],
             )
             .map_err(fault)?;
@@ -463,7 +467,7 @@ impl Port for Sqlite {
             .conn()
             .query_row(
                 "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 AND idle_since = ?4 AND owner = ?5",
-                params![r.subject.as_str(), r.kind, r.stage, time(r.idle_since), r.machine.as_str()],
+                params![r.subject, r.kind, r.stage, time(r.idle_since), r.machine.as_str()],
                 |_| Ok(()),
             )
             .optional()
@@ -476,7 +480,7 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!("INSERT INTO reminder(subject_id, kind, stage, idle_since, owner, created_at) VALUES (?1, ?2, ?3, ?4, ?5, {NOW})"),
-                params![r.subject.as_str(), r.kind, r.stage, time(r.idle_since), unit.owner()],
+                params![r.subject, r.kind, r.stage, time(r.idle_since), unit.owner()],
             )
             .map_err(fault)?;
         Ok(())

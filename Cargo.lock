@@ -2275,6 +2275,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "workriver",
  "workriver-chat",
  "workriver-core",
  "workriver-data",
