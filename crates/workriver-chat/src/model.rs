@@ -357,11 +357,14 @@ pub struct Message {
 pub struct Cursor(pub(crate) Mark);
 
 /// Reading back from the newest goes through the unplaced tail first, newest first (its
-/// messages with an `ord`, then those without), then the placed messages by `pos`.
+/// messages with an `ord`, then those without), then the placed messages by `pos`. A cursor in
+/// the tail keeps `top`, the highest `pos` placed when the reading began: what is placed
+/// later stays in the tail of that reading, and the placed messages after it start below
+/// `top`, so nothing is shown twice or missed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
-    TailOrd { ord: Ord, created_at: String, id: MessageId },
-    TailRest { created_at: String, id: MessageId },
+    TailOrd { ord: Ord, created_at: String, id: MessageId, top: Pos },
+    TailRest { created_at: String, id: MessageId, top: Pos },
     Placed(Pos),
 }
 

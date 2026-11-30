@@ -185,16 +185,16 @@ fn late_evidence_promotes_only_what_may_have_been_issued() {
         let r = n.receipt(&d.message).unwrap();
         assert_eq!((r.progress, r.reason), (Progress::Unconfirmed, Some(reason)));
     }
-    for reason in [Reason::NoEcho, Reason::AgentGone] {
+    for (t, reason) in [(5, Reason::NoEcho), (6, Reason::AgentGone)] {
         let d = accepted(&n, &format!("{reason:?}"));
         n.end(&on(X), &d, reason).unwrap();
-        n.confirm(&on(X), &d, &turn(WORKER, 1, 5)).unwrap();
+        n.confirm(&on(X), &d, &turn(WORKER, 1, t)).unwrap();
         let r = n.receipt(&d.message).unwrap();
         assert_eq!((r.progress, r.reason, r.outcome), (Progress::Confirmed, None, Some(Outcome::Handed)));
     }
     let d = accepted(&n, "by the end");
     n.end(&on(X), &d, Reason::AgentGone).unwrap();
-    n.ended(&on(X), &turn(WORKER, 1, 6), Some(&d), Posts::Unknown).unwrap();
+    n.ended(&on(X), &turn(WORKER, 1, 7), Some(&d), Posts::Unknown).unwrap();
     assert_eq!(n.receipt(&d.message).unwrap().outcome, Some(Outcome::Ended));
 }
 

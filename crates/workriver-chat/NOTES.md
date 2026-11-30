@@ -17,54 +17,77 @@ built as written.
    `Later` is considered: they are program errors whatever the agent's state.
 3. **`waiting` returns each message** (`Pending.message` is never none there): it takes no
    scope, and the runtime that calls it gives nothing of it to an agent.
-4. **Between channels in the hand-over order**: the waiting machine-stream message earliest
-   by time, then id, picks the channel; that channel's earliest by `pos` is returned. Where
-   time and `pos` agree, as on one machine's clock, this is chat.md 3's order.
+4. **Between channels in the hand-over order** each channel's own head is compared, by time
+   then id. A channel's head is found without reading its queue: its first waiting message by
+   time and id, then any waiting one its writer placed before it in the same or a later
+   millisecond (an earlier position with an earlier time cannot be waiting). This rests on the
+   writer's clock not going back between two of its writes; where it did, the head may be a
+   later position of that channel, and no message is lost.
+5. **Steps after the acceptance on a delivery whose input left P.** `reconciling`, `confirm`,
+   `end_unconfirmed` and `turn_ended` all go through one function that ends such a receipt
+   (in progress, its message gone) `input_lost`, whatever the step asked, and answers without
+   an error, so the step's unit commits it. A confirmed one stays as it is (inputs.md 4.11).
+6. **One turn, one delivery.** A confirmation, or a turn's end, that would bind a turn already
+   bound to another delivery is refused, and settles nothing. Two bindings stored anyway (rows
+   written around chat's rules) count as not certain: no place is answered for that turn.
+7. **A resend carries its `ord`**: it is an input of the user, written for the page machine's
+   side; the adapter then refuses it in any other side's unit.
+8. **A cursor in the unplaced tail keeps `top`**, the highest position placed when the reading
+   began. The continuation reads the tail as it was then (a message placed since stays there,
+   with its `pos`) and then the placed messages up to `top`: a placement between two reads
+   neither repeats nor drops a message. A cursor among the placed messages needs no more.
 
 ## Rules
 
-5. **Removed characters**, at the post: bidirectional embeddings, overrides, isolates and
+9. **Removed characters**, at the post: bidirectional embeddings, overrides, isolates and
    marks (U+202A–202E, U+2066–2069, U+200E, U+200F, U+061C); zero width space, word joiner,
    invisible operators, byte order mark, Mongolian vowel separator (U+200B, U+2060–2064,
    U+FEFF, U+180E); tags (U+E0000–E007F). Joiners (U+200C, U+200D) and variation selectors
    stay: emoji and scripts need them.
-6. **The unplaced tail's order**, for reading and placing: by `ord`, then time, then id; a
+10. **The unplaced tail's order**, for reading and placing: by `ord`, then time, then id; a
    message of the tail without an `ord` (a machine-stream message of a project channel,
    which the page machine places) comes before those with one. The cursor keeps the two
    groups apart, since SQLite compares no row value with a `NULL` in it.
-7. **"Another delivery in progress for the agent"** counts every receipt that names the
-   agent and is in progress, its message here or not: one whose input left P holds the agent
-   until it is ended `input_lost`.
-8. **Ids** are UUIDv7 made by the adapter from SQLite's clock and randomness. `uuid` was
+11. **"Another delivery in progress for the agent"** counts a receipt in progress that names the
+   agent and is the side's its message names; one whose message left P cannot be told apart
+   by side and counts too, until it is ended `input_lost`.
+12. **Ids** are UUIDv7 made by the adapter from SQLite's clock and randomness. `uuid` was
    turned down: it would be the crate's one outside dependency for ten lines, and its `v7`
    feature brings `getrandom`.
 
 ## The SQLite adapter
 
-9. `chat_order` and `chat_read` store an absent intent or root as empty text, so a place is
+13. `chat_order` and `chat_read` store an absent intent or root as empty text, so a place is
    one comparable key; `message` stores them as `NULL`. `chat_delivery` has `updated_at`, and
    `agent_id` and `generation` are nullable (a refusal with no agent).
-10. **perf.md 3 item 3's partial index is widened** to `chat_order(project_id, intent_id,
+14. **perf.md 3 item 3's partial index is widened** to `chat_order(project_id, intent_id,
     thread_root, owner, pos) WHERE at_human = 1`: with the place and the orderer in the key,
     the read position is the lower bound of each place's search, so a place read to its end
     costs one probe however long its history (the unit test counts SQLite's VM steps at 60
     and 60,000 mentions). The places that have mentions are found by a few seeks each.
-11. Indexes besides: `chat_order(project_id, intent_id, owner, pos)` for the next `pos`;
+15. Indexes besides: `chat_order(project_id, intent_id, owner, pos)` for the next `pos`;
     `message(intent_id, ord, created_at, id)` and the partial `message(project_id, ord,
     created_at, id) WHERE intent_id IS NULL` for a channel's tail and placing;
-    `message(recipient, ord, created_at, id)` for what waits for an agent;
+    `message(recipient, ord, created_at, id)` for the inputs that wait for an agent;
+    `message(recipient, ord, project_id, intent_id, created_at, id)` for its machine-stream
+    messages, channel by channel;
     `message(recipient_side, ord)` for `waiting`; `message(author, author_generation,
     author_turn)`; the partial `message(resend_of)`; `chat_delivery(agent_id, progress,
     reason)`, `(agent_id, generation, turn)` and `(owner, progress, reason)`.
-12. Without statistics SQLite picks other indexes, so the queries name theirs
+16. Without statistics SQLite picks other indexes, so the queries name theirs
     (`INDEXED BY`); unit tests assert the plans and the VM steps.
 
 ## Open
 
 - **Walks over history that remain**, each one index probe per row: the first waiting
-  message of an agent skips the messages already receipted for it; the tail and the
+  input of an agent, and its first waiting message of a channel, skip the messages already
+  receipted for it; finding its channels visits each channel it ever had a message in; the tail and the
   placing of a channel skip the messages another stream wrote that are placed already;
   `waiting` with no `after` skips the side's receipted inputs. Bounded by that agent's,
   channel's or side's history, not by the database; to measure with the perf generator.
 - **The two resend questions** are built as reading (a) of each, in the one function
   `resendable`: only the user's own message, once per message.
+- **A receipt of a wrong side whose message is gone** still holds the agent it names: with
+  the message gone, nothing tells its side from the right one. Such a row is written only
+  around chat's rules.
+- **A channel's head and a writer's clock that went back** (reading 4).

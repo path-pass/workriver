@@ -42,7 +42,7 @@ use workriver_unit::Side;
 pub use model::*;
 pub use store::ChatChanged;
 
-use store::{Addressed, ChannelKey, Cut, NewMessage, Own, Port, TailFrom, Waiting};
+use store::{Addressed, Bound, ChannelKey, Cut, NewMessage, Own, Port, TailFrom, Waiting};
 
 /// Chat's storage port, as a bound: every backend that implements the port, inside this crate,
 /// has it. Its methods are not reachable through it.
@@ -224,7 +224,7 @@ impl<B: ChatStore> Chat<B> {
         self.b.place(OWN, tx, &id, &info.orderer)?;
         // A post that certainly belongs to a turn that ended without a visible answer.
         if let Some(t) = &turn.0
-            && let Some(b) = self.b.bound_to(OWN, B::view(tx), t)?
+            && let Bound::One(b) = self.b.bound_to(OWN, B::view(tx), t)?
             && b.receipt.outcome == Some(Outcome::Ended)
             && b.channel == info.key
             && b.root == place.root
@@ -250,6 +250,9 @@ impl<B: ChatStore> Chat<B> {
         resendable(&m, self.b.resent(OWN, view, &m.id)?)?;
         if routing.recipient != m.recipient {
             return refuse(Refusal::Routing("a resend goes to the original's recipient"));
+        }
+        if routing.ord.is_none() {
+            return refuse(Refusal::Routing("a resend is an input of the user: written for the page machine's side, with its ord"));
         }
         fits(&info, routing.recipient.as_ref(), routing.side.as_ref())?;
         let id = self.b.put_message(OWN, tx, &NewMessage {
@@ -304,10 +307,10 @@ impl<B: ChatStore> Chat<B> {
     /// The messages written in P that name `side` and have no receipt, by `ord`, after
     /// `after`, at most `limit`; none while inputs are held (chat.md 4, `waiting`).
     pub fn waiting(&self, read: &B::View<'_>, side: &Side, inputs: Inputs, after: Option<Ord>, limit: u32) -> Result<Vec<Pending>> {
-        if inputs == Inputs::Held {
+        if inputs == Inputs::Held || limit == 0 {
             return Ok(Vec::new());
         }
-        let found = self.b.inputs_for(OWN, read, side, after, limit.clamp(1, MOST_PER_PAGE))?;
+        let found = self.b.inputs_for(OWN, read, side, after, limit.min(MOST_PER_PAGE))?;
         found.into_iter().map(|w| Ok(Pending { key: DeliveryKey { message: w.id.clone(), recipient: w.recipient }, input: true, ord: w.ord, message: self.b.message(OWN, read, &w.id, None)? })).collect()
     }
 
@@ -324,7 +327,11 @@ impl<B: ChatStore> Chat<B> {
         let mut who = vec![Addressed { recipient: Recipient::Agent(agent.clone()), project: None, intent: None }];
         match (role, &scope.read) {
             (Role::Manager, Places::Project(p)) => who.push(Addressed { recipient: Recipient::Manager, project: Some(p.clone()), intent: None }),
-            (Role::Teamlead, Places::Intent(i)) => who.push(Addressed { recipient: Recipient::Teamlead, project: None, intent: Some(i.clone()) }),
+            (Role::Teamlead, Places::Intent(i)) => {
+                if let Some(info) = self.info(read, &Channel::Intent(i.clone()))? {
+                    who.push(Addressed { recipient: Recipient::Teamlead, project: Some(info.key.project), intent: Some(i.clone()) });
+                }
+            }
             _ => {}
         }
         let mut next: Option<Waiting> = None;
@@ -338,17 +345,8 @@ impl<B: ChatStore> Chat<B> {
             }
         }
         if next.is_none() {
-            let mut earliest: Option<Waiting> = None;
-            for w in &who {
-                if let Some(c) = self.b.first_spoken(OWN, read, w)?
-                    && earliest.as_ref().is_none_or(|e| (&c.created_at, &c.id) < (&e.created_at, &e.id))
-                {
-                    earliest = Some(c);
-                }
-            }
-            if let Some(e) = earliest {
-                next = self.b.head_of(OWN, read, &who, &e.channel)?.or(Some(e));
-            }
+            // Each channel's own head, then the earliest of the heads by time and id.
+            next = self.b.heads(OWN, read, &who)?.into_iter().min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
         }
         let Some(next) = next else { return Ok(None) };
         let message = match self.b.message(OWN, read, &next.id, None)? {
@@ -365,7 +363,13 @@ impl<B: ChatStore> Chat<B> {
         if let Some(r) = self.b.receipt(OWN, B::view(tx), &d)? {
             return Ok(Taken::Already(r));
         }
-        let Some(m) = self.b.message(OWN, B::view(tx), &d.message, None)? else { return refuse(Refusal::NoSuchMessage) };
+        let Some(m) = self.b.message(OWN, B::view(tx), &d.message, None)? else {
+            // The message left P; the receipt this side wrote for it is still the answer.
+            return match self.b.held(OWN, tx, &d)? {
+                Some((r, _)) => Ok(Taken::Already(r)),
+                None => refuse(Refusal::NoSuchMessage),
+            };
+        };
         if m.recipient.as_ref() != Some(&d.recipient) || d.recipient == Recipient::Human {
             return refuse(Refusal::Delivery("the message has another recipient"));
         }
@@ -419,10 +423,27 @@ impl<B: ChatStore> Chat<B> {
         Ok(taken)
     }
 
+    /// The receipt of `d` this unit's side holds, for a step after the acceptance; every such
+    /// step comes through here. One in progress whose message left P is ended `input_lost`
+    /// here, whatever the step (chat.md 3.2): it answers [`After::Lost`] then, and the step
+    /// does nothing more.
+    fn after(&self, tx: &mut B::Unit<'_>, d: &DeliveryKey) -> Result<After> {
+        let Some((r, here)) = self.b.held(OWN, tx, d)? else { return Ok(After::None) };
+        if r.in_progress() && !here {
+            self.b.put_receipt(OWN, tx, d, &Receipt { progress: Progress::Unconfirmed, reason: Some(Reason::InputLost), ..r })?;
+            return Ok(After::Lost);
+        }
+        Ok(After::Held(r, here))
+    }
+
     /// The prompt was handed on and no confirmation came: `accepted` becomes `unconfirmed`
     /// with no reason; every other receipt stays as it is.
     pub fn reconciling(&self, tx: &mut B::Unit<'_>, d: DeliveryKey) -> Result<()> {
-        let Some((r, _)) = self.b.held(OWN, tx, &d)? else { return refuse(Refusal::Delivery("no receipt here")) };
+        let r = match self.after(tx, &d)? {
+            After::Held(r, _) => r,
+            After::Lost => return Ok(()),
+            After::None => return refuse(Refusal::Delivery("no receipt here")),
+        };
         if r.progress != Progress::Accepted {
             return Ok(());
         }
@@ -433,9 +454,16 @@ impl<B: ChatStore> Chat<B> {
     /// from what the runtime returned, as chat.md 3.2's table allows.
     pub fn confirm(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, turn: Turn, outcome: Confirm) -> Result<()> {
         let Confirm::Handed = outcome;
-        let Some((r, _)) = self.b.held(OWN, tx, &d)? else { return refuse(Refusal::Delivery("no receipt to confirm")) };
+        let r = match self.after(tx, &d)? {
+            After::Held(r, _) => r,
+            After::Lost => return Ok(()),
+            After::None => return refuse(Refusal::Delivery("no receipt to confirm")),
+        };
         if r.target != Some((turn.agent.clone(), turn.generation)) {
             return refuse(Refusal::Delivery("the turn is of another agent or generation"));
+        }
+        if !self.binds(tx, &turn, &d)? {
+            return refuse(Refusal::Delivery("the turn is bound to another delivery"));
         }
         match r.progress {
             Progress::Confirmed if r.turn == Some(turn.n) => Ok(()),
@@ -454,7 +482,11 @@ impl<B: ChatStore> Chat<B> {
         if !reason.is_unconfirmed() {
             return refuse(Refusal::Delivery("not a reason for ending unconfirmed"));
         }
-        let Some((r, _)) = self.b.held(OWN, tx, &d)? else { return refuse(Refusal::Delivery("no receipt to end")) };
+        let r = match self.after(tx, &d)? {
+            After::Held(r, _) => r,
+            After::Lost => return Ok(()),
+            After::None => return refuse(Refusal::Delivery("no receipt to end")),
+        };
         if !r.in_progress() {
             return Ok(());
         }
@@ -468,9 +500,9 @@ impl<B: ChatStore> Chat<B> {
     /// message is gone. A turn the harness started by itself (`by` none) settles nothing.
     pub fn turn_ended(&self, tx: &mut B::Unit<'_>, turn: Turn, by: Option<DeliveryKey>, posts: Posts) -> Result<()> {
         let Some(d) = by else { return Ok(()) };
-        let Some((r, here)) = self.b.held(OWN, tx, &d)? else { return Ok(()) };
+        let After::Held(r, here) = self.after(tx, &d)? else { return Ok(()) };
         let matches = r.target == Some((turn.agent.clone(), turn.generation)) && r.turn.is_none_or(|n| n == turn.n);
-        if !matches || !(r.progress == Progress::Confirmed || promotable(&r)) {
+        if !matches || !(r.progress == Progress::Confirmed || promotable(&r)) || !self.binds(tx, &turn, &d)? {
             return Ok(());
         }
         let message = if here { self.b.message(OWN, B::view(tx), &d.message, None)? } else { None };
@@ -501,6 +533,16 @@ impl<B: ChatStore> Chat<B> {
         Ok(self.b.put_receipt(OWN, tx, &d, &settled)?)
     }
 
+    /// Whether `turn` may be bound to `d`: it is bound to nothing yet, or to `d` alone. One
+    /// turn has one delivery (chat.md 3.2).
+    fn binds(&self, tx: &mut B::Unit<'_>, turn: &Turn, d: &DeliveryKey) -> Result<bool> {
+        Ok(match self.b.bound_to(OWN, B::view(tx), turn)? {
+            Bound::Nothing => true,
+            Bound::One(b) => b.key == *d,
+            Bound::Several => false,
+        })
+    }
+
     /// Every delivery in progress whose receipt `side` wrote, at most one per agent, each
     /// saying whether its message is still here (chat.md 4, `in_progress`).
     pub fn in_progress(&self, read: &B::View<'_>, side: &Side) -> Result<Vec<InProgress>> {
@@ -519,32 +561,30 @@ impl<B: ChatStore> Chat<B> {
         let limit = limit.clamp(1, MOST_PER_PAGE);
         let want = limit + 1;
         let root = place.root.as_ref();
-        let mut got = match &before {
-            Some(Cursor(Mark::Placed(_))) => Vec::new(),
-            _ => {
-                let from = match &before {
-                    Some(Cursor(Mark::TailOrd { ord, created_at, id })) => TailFrom::Ord { ord: *ord, created_at, id },
-                    Some(Cursor(Mark::TailRest { created_at, id })) => TailFrom::Rest { created_at, id },
-                    _ => TailFrom::Newest,
-                };
-                self.b.tail(OWN, read, &info.key, root, &info.orderer, &from, want, CUT)?
-            }
+        // The tail first (as it was when the reading began), then the placed messages below it.
+        let (from, top) = match &before {
+            None => (Some(TailFrom::Newest), self.b.top(OWN, read, &info.key, &info.orderer)?),
+            Some(Cursor(Mark::TailOrd { ord, created_at, id, top })) => (Some(TailFrom::Ord { ord: *ord, created_at, id }), *top),
+            Some(Cursor(Mark::TailRest { created_at, id, top })) => (Some(TailFrom::Rest { created_at, id }), *top),
+            Some(Cursor(Mark::Placed(pos))) => (None, *pos - 1),
         };
+        let tail = match &from {
+            Some(from) => self.b.tail(OWN, read, &info.key, root, &info.orderer, top, from, want, CUT)?,
+            None => Vec::new(),
+        };
+        let in_tail = tail.len();
+        let mut got = tail;
         if got.len() < want as usize {
-            let before = match &before {
-                Some(Cursor(Mark::Placed(pos))) => Some(*pos),
-                _ => None,
-            };
-            got.extend(self.b.placed(OWN, read, &info.key, root, &info.orderer, before, want - got.len() as u32, CUT)?);
+            got.extend(self.b.placed(OWN, read, &info.key, root, &info.orderer, Some(top + 1), want - got.len() as u32, CUT)?);
         }
         let more = got.len() > limit as usize;
         got.truncate(limit as usize);
         let older = match (more, got.last()) {
-            (true, Some(m)) => Some(Cursor(match (m.pos, m.ord) {
-                (Some(pos), _) => Mark::Placed(pos),
-                (None, Some(ord)) => Mark::TailOrd { ord, created_at: m.created_at.clone(), id: m.id.clone() },
-                (None, None) => Mark::TailRest { created_at: m.created_at.clone(), id: m.id.clone() },
+            (true, Some(m)) if got.len() <= in_tail => Some(Cursor(match m.ord {
+                Some(ord) => Mark::TailOrd { ord, created_at: m.created_at.clone(), id: m.id.clone(), top },
+                None => Mark::TailRest { created_at: m.created_at.clone(), id: m.id.clone(), top },
             })),
+            (true, Some(m)) => Some(Cursor(Mark::Placed(m.pos.expect("a placed message has its pos")))),
             _ => None,
         };
         got.reverse();
@@ -604,7 +644,7 @@ impl<B: ChatStore> Chat<B> {
         if scope.agent().is_none_or(|(id, _)| *id != turn.agent) {
             return refuse(Refusal::TurnOfAnother);
         }
-        let Some(b) = self.b.bound_to(OWN, read, turn)? else { return Ok(None) };
+        let Bound::One(b) = self.b.bound_to(OWN, read, turn)? else { return Ok(None) };
         let channel = match &b.channel.intent {
             Some(i) => Channel::Intent(i.clone()),
             None => Channel::Project(b.channel.project.clone()),
@@ -686,4 +726,14 @@ fn resendable(m: &Message, resent_already: bool) -> Result<()> {
         return refuse(Refusal::NotResendable("it was resent already"));
     }
     Ok(())
+}
+
+/// A receipt as a step after the acceptance finds it.
+enum After {
+    /// None on this side.
+    None,
+    /// It was in progress and its message left P: it was ended `input_lost` just now.
+    Lost,
+    /// The receipt, and whether its message is here.
+    Held(Receipt, bool),
 }

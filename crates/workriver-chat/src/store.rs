@@ -75,6 +75,15 @@ pub struct Waiting {
     pub created_at: String,
 }
 
+/// What is bound to a turn: nothing, one delivery, or (rows written around chat's rules)
+/// more than one, which is not certain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Bound {
+    Nothing,
+    One(InTurn),
+    Several,
+}
+
 /// The delivery a turn is bound to, with the place of its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InTurn {
@@ -144,10 +153,15 @@ pub trait Port: Backend {
     #[allow(clippy::too_many_arguments)]
     fn placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, before: Option<Pos>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// Up to `n` messages of a place that another stream wrote and `orderer` has not placed
-    /// yet, newest first in the order it will place them, from `from`.
+    /// The highest `pos` `orderer` has given in the channel, or 0.
+    fn top(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side) -> Result<Pos, Fault>;
+
+    /// Up to `n` messages of a place that another stream wrote and `orderer` had not placed
+    /// at or below `boundary`, newest first in the order it places them, from `from`. A
+    /// message placed since (above `boundary`) is still read here, with its `pos`, so a reader
+    /// paging back from before that placement neither misses nor repeats it.
     #[allow(clippy::too_many_arguments)]
-    fn tail(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+    fn tail(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, boundary: Pos, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
     /// The receipt of the side the message names, never another side's.
     /// Needs: a receipt is read from the side the message names only.
@@ -163,7 +177,8 @@ pub trait Port: Backend {
     /// Needs: the receipt this unit read cannot change before it commits.
     fn put_receipt(&self, own: Own, unit: &mut Self::Unit<'_>, key: &DeliveryKey, receipt: &Receipt) -> Result<(), Fault>;
 
-    /// Whether a delivery to the agent is in progress.
+    /// Whether a delivery to the agent is in progress: a receipt of the side its message
+    /// names, or one whose message left P (it holds the agent until it is ended).
     /// Needs: serial with every other acceptance for the same agent, so that two units
     /// cannot both find none and both accept.
     fn busy(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
@@ -171,12 +186,10 @@ pub trait Port: Backend {
     /// The waiting message (no receipt) of `who` written in P with the lowest `ord`.
     fn first_input(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Option<Waiting>, Fault>;
 
-    /// The waiting message of `who` written in a machine stream, earliest by time, then id.
-    fn first_spoken(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Option<Waiting>, Fault>;
-
-    /// The waiting message written in a machine stream of any of `who` in `channel`, earliest
-    /// by the `pos` its writer gave it.
-    fn head_of(&self, own: Own, view: &Self::View<'_>, who: &[Addressed], channel: &ChannelKey) -> Result<Option<Waiting>, Fault>;
+    /// For each channel with a waiting message of any of `who` written in a machine stream,
+    /// that channel's head: its earliest such message by the `pos` its writer gave it (by
+    /// time and id where it has no `pos` of its writer).
+    fn heads(&self, own: Own, view: &Self::View<'_>, who: &[Addressed]) -> Result<Vec<Waiting>, Fault>;
 
     /// Up to `limit` messages written in P that name `side` and have no receipt, by `ord`,
     /// after `after`.
@@ -185,8 +198,9 @@ pub trait Port: Backend {
     /// The receipts in progress that `side` wrote, with whether their message is here.
     fn in_progress(&self, own: Own, view: &Self::View<'_>, side: &Side) -> Result<Vec<(DeliveryKey, Receipt, bool)>, Fault>;
 
-    /// The delivery that the turn is bound to, when there is one.
-    fn bound_to(&self, own: Own, view: &Self::View<'_>, turn: &Turn) -> Result<Option<InTurn>, Fault>;
+    /// What the turn is bound to.
+    /// Needs: serial with every other binding of the turn (a confirmation, a turn's end).
+    fn bound_to(&self, own: Own, view: &Self::View<'_>, turn: &Turn) -> Result<Bound, Fault>;
 
     /// Whether the agent posted in the place in that turn.
     fn posted_in(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, turn: &Turn) -> Result<bool, Fault>;
