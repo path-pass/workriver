@@ -64,10 +64,16 @@ SQLite adapter uses read-only connections.
    says where to look, like a change notice; a reaction run again after that return was
    lost finds the same work in the rows. `work` finds what follows from a team's state.
    `agents` finds what follows from an agent's row.
+7. **A pass treats each target on its own.** A reaction that goes over several rows (the
+   claims to spawn, the closes owed, the idle agents) decides for each from that row as
+   read in the unit that acts on it, never from the list. A fault or a refusal for one is
+   logged and leaves that one for the next run; the others are still done. For an agent's
+   row and the effects on it, what keeps two runs apart is
+   [runtime.md](runtime.md) section 12.1.
 
 | Module | Looks at | Does |
 |---|---|---|
-| `work` | **With project state current**, also at the daemon's start: an intent delegated to this machine with no team, or with `start_try` above `team.tried` (and above the teamlead's `closed_try` when the user closed it) | Writes `team`; writes the teamlead's row `starting` (the launch's claim) through `agents`, in the same unit. **It spawns nothing: the claim is found by `agents`** (below). While the teamlead's row is already `starting` it only takes `tried` up: no second claim |
+| `work` | **With project state current**, also at the daemon's start: an intent delegated to this machine with no team, or with `start_try` above `team.tried` (and, when the user closed the teamlead, `human_try` above its `closed_try`). **Not while a close of the teamlead is owed or its row is `lost`: then nothing, and `tried` is left** ([runtime.md](runtime.md) section 12.4) | Writes `team`; writes the teamlead's row `starting` (the launch's claim) through `agents`, in the same unit. **It spawns nothing: the claim is found by `agents`** (below). While the teamlead's row is already `starting` it only takes `tried` up: no second claim |
 | | **With project state current**: a live team whose intent is abandoned, or is no longer in P | `team.stopped`, and nothing else in that unit |
 | | Also at the daemon's start, with no condition on project state: a `stopped` team with an agent that is not `closed` | Asks `agents` to close each; writes nothing. Run again it names only those still not closed |
 | | A finished team whose teamlead is idle and has no request pending | Closes the teamlead |
@@ -76,11 +82,16 @@ SQLite adapter uses read-only connections.
 | | Receipts `accepted`, or `unconfirmed` without a reason | Dispatches if the exact target still matches; reconciles |
 | | The approvals of an agent that closed or changed generation | Marks them gone |
 | `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
-| `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued | Hands one message over |
+| `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued. No close accepted for it; its team not `stopped` | Hands one message over, under the two conditions of [runtime.md](runtime.md) section 12.5. Messages written in P are taken in `ord` across agents |
+| | A delivery accepted for an agent and not yet written, the agent idle again | Gives it now (the same two conditions) |
 | | An agent row `starting` for a generation with no spawn of this daemon under way and no live sidecar of that generation. Its team, if any, is not `stopped` | Spawns the claimed launch of a teamlead, worker or manager. At daemon start N2 must account for a spawn before the crash: identify it by its marker or claim a new generation |
 | | A spawn that returned | Completes the launch only if the row is still `starting` for that generation (a close sets it `closed`); else ends the process and accounts for it. A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
-| | A manager or teamlead whose process died and that nobody closed | Recovers it (a new generation) |
-| | A sidecar's notices | Writes `agent`, `machine_harness`; gives approvals and evidence to `inputs`; ends turns in chat |
+| | A close accepted for an agent's present generation, with no outcome yet | Closes that generation and records the outcome; a spawn of it that returns is ended first |
+| | A manager or teamlead whose row is `stopped` (known dead; never `lost`) and for which no close is accepted | Recovers it (a new generation) |
+| | An agent recorded as running, at the daemon's start and when its connection is lost | Asks liveness: `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2) |
+| | A manager's row closed by the user whose `closed_try` is above `project.manager_closed_try` | Writes `project.manager_closed_try` (X24) |
+| | What a runtime call left in doubt | Asks again: at the daemon's start, when the sidecar connects, at a deadline it keeps |
+| | A sidecar's notices | Writes `agent`, `machine_harness`, each notice as far as [runtime.md](runtime.md) section 12.3 lets it; gives approvals and evidence to `inputs`; ends turns in chat |
 | | This machine's harnesses, at the daemon's start | Writes `machine_harness` |
 | `sync` | New packets | Pushes, or sends "changed" |
 | | A higher page machine seen in a `hello` or an applied `hub` row | Remembers it first; stops this machine's page service if it was serving |
@@ -184,12 +195,12 @@ binary depends on all five.
 | Module | State it owns | Outward | Called by |
 |---|---|---|---|
 | `access` | `token` | Token → principal; `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and `Routing`; the one function that says what a blind worker may reach | The entry; every module's write and read |
-| `projects` | `hub`, `machine`, `project`, `repository`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is) |
+| `projects` | `hub`, `machine`, `project`, `repository`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is); `access` (the page machine, for a chat scope's `hub`) |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
 | `merges` | `merge_request`, `merge`, `merge_result` | Request, withdraw, result (the team's); queue, turn, return (the manager's); what a merge request shows | The entry; `work` (a team's finish) |
-| `inputs` | `counter` (the inputs' `ord`), `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; dispatch and reconcile; settle an approval from the runtime's events; the close fence | The entry; its own reactions; `agents` |
+| `inputs` | `counter` (the inputs' `ord`), `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; dispatch and reconcile; settle an approval from the runtime's events; a stop's and a close's receipt, the teamlead's local ones included (the fence itself is `agents`': its columns, written through `agents`' function in the accepting unit) | The entry; its own reactions; `agents` |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
-| `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children | Start, resume, stop, close; hand a message over; read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
+| `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children; whose turn it is to work on each agent ([runtime.md](runtime.md) section 12.1) | Start, resume; the fence and carrying a close out; dispatching a stop; hand a message over; an agent's facts for `work` (state, the fence, whether its close is accounted for); read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
 | `sync` | `sync_state`; the sessions with peers; `meta.seen_hub_n`, `seen_hub_machine` | The page machine's pull and push; a peer's answers; the page machine number and what `workriver serve` checks | The entry (`/api/peer`), `link`, the user's commands |
 | `link` | The ssh children | Open the connection to a machine; open a fetch channel | `sync`; the entry's fetches |
 | `metrics` | Its own sample files | Sampling, alerts, history | The entry |
@@ -203,6 +214,14 @@ binary depends on all five.
 - A route handler does three things: takes the parameters, calls one module function, turns
   the result into an answer.
 - `brief` is a module of its own so that no domain module grows into "everything else".
+- `access` reads `projects` for the page machine when it builds a chat scope, and every
+  command of `work` and `merges` builds one. So each of them needs a `hub` row here, also
+  one that posts nothing; without it the command is refused ("no page machine is on record
+  here"). That does not arise in use: a project's rows come with the stream that carries
+  the `hub` row.
+- `node` is given its agent runtime by its caller and has no default. N1's stand-in
+  ([README.md](README.md) section 9.1) is compiled for tests only, behind a cargo feature
+  the test targets turn on.
 - Each module that owns tables has the shape `mod.rs` (the outward functions and rules,
   generic over the backend), `store.rs` (its port and its change notice) and `sqlite.rs`
   (the port implemented for the SQLite backend); section 4.5. `sync` has no port: it is the
@@ -483,6 +502,46 @@ they are and are listed, not solved:
 (checklist row 14). No backend is written as a stand-in for tests, in memory or otherwise:
 a backend exists because a deployment runs on it. (A backend for another deployment is not
 "two mechanisms side by side" in row 12's sense: one running daemon has one.)
+
+### 4.6 Paged reads **[one-way]** as a rule
+
+Every list is read in pages, and every paged read of every module keeps the same promise.
+A page is `{ items, next }`; a reading is the first page and those after it, each from the
+`next` of the one before.
+
+1. **Order.** The rows are in a total order of keys, each read's own. `next` is a position
+   in that order, the key of the last row returned, made by the read and passed back as it
+   is: never a count of rows, and never something the caller works out. A page goes on from
+   the position itself, not from where the row it names stands now.
+2. **More.** `next` is set exactly when a further page, read now, would return a row the
+   reader may see.
+3. **Exactly once** for a row that stays at the same key, visible, for the whole reading.
+   **At most once** for a row that moves, appears or disappears between pages: at its old
+   place, at its new one, or not at all; never twice.
+4. **Visibility first.** What the reader may not see is left out before the limit, and never
+   makes `next` set (a blind worker's notes: none, and no `next`).
+5. **Each page seeks.** A page starts at its position by an index: its cost does not grow
+   with the rows read before it or with how deep it is in the reading.
+
+The keys that can change, and what a reading does about them:
+
+- **An intent's rank** (R4; the tail of the merge queue). A reading in rank order leaves out
+  the intents ranked or made after it began (`intent.ranked_no` above the highest there was
+  then): an intent ranked anew during a reading is left out of the rest of it, with its
+  requests in the tail.
+- **A request's place in the queue** (R9). A request queued while the queue is read is seen
+  at the end of the queue while the reading is there, and may be missed once the reading is
+  in the tail. One sent back keeps its number and its place; a turn, a withdrawal or a
+  result moves nothing.
+
+**The one read that also walks: the tail of the merge queue** (the requests not queued,
+by their intent's rank). "A request with no `merge` row" cannot be indexed across two
+tables that different machines write, so a page of the tail costs in proportion to the
+requests of the intents it passes over (the queued ones, which the tail leaves out,
+included), never to the rows read before it. Measured: about 27,000 SQLite VM steps for a
+page that passes over 2,000 requests; a page inside one intent costs the same at 20 and at
+2,000. That is the accepted ceiling. If it ever matters: the store runs an owner's derive
+step inside an apply, and `merges` keeps a local table of the tail.
 
 ## 5. Review checklist
 

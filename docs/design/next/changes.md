@@ -172,6 +172,55 @@ queue ties, and added seven N1 acceptance cases. The `commit_link` table is not 
   `reviewed_sha` in order, since several reviewers of one commit are one round
   (pending the user's answer).
 
+**Added after, the three reviews of the agents module (architecture, robustness, code),
+and what the rounds on work, merges and the wiring owed.** The reviews' P1 findings come
+from six causes; the text was silent on each. No decision of the user changes, and none of
+the fixed parts: the tokens, the action record and its three states, the tuple (agent,
+generation, turn).
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| What serializes work on one agent | Unsaid; "no spawn of this daemon under way" was the daemon's memory | Four things: the row is decided in the unit that writes it (`Needs:` the row read cannot change before the commit); a reaction's conditions are checked in the last unit before the effect; one step at a time per agent in its machine's daemon, holding no fact; under it the sidecar's instance lock and action record. A second backend gives the `Needs:` only | runtime.md §12.1, §3; code.md §2 rule 7, §4.3; permissions.md X8, X25 |
+| A spawn that returns to a row no longer `starting` | "Is ended" | Ended only when the row says the claim is gone (a close accepted for that generation, or a later one); a row already up was completed by another run | runtime.md §12.1; permissions.md X11 |
+| A pass over several rows | Unsaid | Each target on its own; a fault for one leaves that one for the next run | code.md §2 rule 7 |
+| What a notice may change | 7.1's three conditions only | A table: notice kind, what it may change, what it must match (its turn against the row's, the row's state). An earlier turn's end or `idle` does not move the row; a `closed` is recorded once per generation; the binding is the latest `hello`'s. The position in the event log stays N2's and is added to the table | runtime.md §12.3; permissions.md §7.1, S1, S7, X18 |
+| What is owed for an earlier generation | Unsaid; a close owed for generation 1 was lost when 2 was claimed | Nothing ever is: a new generation is claimed only when the present one is known dead or its close is accounted for. A process of a generation the row has left is a leftover | runtime.md §12.4; data.md §6.2 `agent`; inputs.md §2.4; permissions.md X12, T17 |
+| "Closed by the user" | Read from `state = closed` | The fence: a close accepted for the present generation, whatever the state. While it is owed, or the row is `lost`, X1 neither claims nor takes `tried` up | runtime.md §12.4; R §5.2; permissions.md X1, X10; code.md §2 |
+| The user's close on a fence that is not the user's | Unsaid; it was lost | It takes the fence over; X24 is read from the row | runtime.md §12.4; inputs.md §2.4; permissions.md X24 |
+| Liveness | "Whether a sidecar is up", two answers | Three: alive, dead (known), not known. A table of what each caller does; not known leads to nothing that cannot be taken back; the check never writes `idle` or `working` | runtime.md §12.2, §7; inputs.md §1.4 |
+| `asked` | Named an action only | Asked of one agent and generation; read from that agent's file when no sidecar is connected; a sweep's record is the daemon's own | runtime.md §2, §12.2 |
+| When a prompt may be issued | "When it is idle", from the daemon's row | Two places: the accepting unit (idle, no close accepted, the team not stopped), and the sidecar at the write, which answers `busy` and marks nothing while a turn runs. A repeat of a `possibly_issued` prompt is the sidecar's to decide | runtime.md §2, §12.5; inputs.md §1.4; permissions.md X8 |
+| A teamlead's stop or close | A receipt "of its own"; when it is written unsaid | Written `accepted` in the command's unit, with the fence for a close, before anything is sent. workriver's own close: the fence is the row | runtime.md §12.6; inputs.md §2.4; permissions.md X23 |
+| What stays in doubt | Unsaid; nothing asked again | Asked again at the daemon's start, when the sidecar connects, and at a deadline `agents` keeps. A runtime call returns within a bound | runtime.md §12.1; code.md §2 |
+| The reminders | The table | What they look at; one per `doing` task (the row's subject is the task); none for an agent with a close accepted or in a stopped team; all checked in the writing unit | runtime.md §6; data.md §6.2 `reminder`; permissions.md X14 |
+| Quota | One sentence | A later notice fills the time and posts nothing; the teamlead's own goes to the manager | runtime.md §6, §12.3 |
+| `agent` columns | `close_outcome` "JSON"; no `start_error` | `start_error`; `close_outcome` is three lists for `closed_generation` alone; `runs_model` and `runs_version` are emptied by a new generation, `session` kept | data.md §6.2 |
+| Tokens | Ended by a new generation or a close | Also: one live pair per generation; issuing again ends the pair before | runtime.md §4.1 |
+| The fence's owner | "The close fence" under `inputs` | `agents`' columns and function, called in `inputs`' accepting unit | code.md §4.3 |
+| `node`'s runtime | Unsaid | Given by its caller, no default; the stand-in is for tests only | code.md §4.3; R §9.1 |
+| The user's start after the user's close | `start_try` above `closed_try` and `start_by` is `human`; a later request by the manager hid the user's | `intent.human_try`, the user's own request, above `closed_try`. A request that may not start the team is taken up | R §5.2; data.md §6.1 `intent`; permissions.md X1; code.md §2; inputs.md §2.4 |
+| Paged reads | Unsaid | One rule for every paged read: a position the read returns, exactly once for a row that stays, at most once for one that moves, visibility before the limit, each page seeks; `intent.ranked_no`; the queue tail's cost and its accepted ceiling | code.md §4.6; data.md §6.1 `intent`; R §5.6 |
+| Several messages' beginnings | `full`, one message whole | `beginnings`: by id, the scope checked for each message, the ones not readable or not here left out | chat.md §4 |
+| `access` and `projects` | Unsaid | `access` reads `projects` for the page machine; every command of `work` and `merges` needs a `hub` row | code.md §4.3 |
+
+**Open, for the user** (two readings fit the text and what is started, sent or shown would
+differ; the text is unchanged on the first two):
+
+- **A manager whose launch failed** (a model the harness refuses). The text leaves a
+  teamlead whose last start failed to `intent start-again`; for a manager it says nothing,
+  and the build tried again at every run. Either the same as a teamlead: it stays `stopped`
+  with the reason until `project start-again` (the row then keeps the try it failed at); or
+  it is tried again when the page service starts. Recommended: the first.
+- **A delivery accepted, not yet written, whose recipient was given a blind review
+  meanwhile.** Either it runs to its end as accepted (the blind worker is given a message
+  from outside its thread, once); or it ends `not_issued` ("it did not reach the agent",
+  with Resend, which is then refused as not visible). Recommended: `not_issued`; the blind
+  boundary has no exception.
+- **An idle worker with a task assigned and not started.** The table of reminders has no
+  row for it. Written as: no reminder (the assignment's own delivery shows). The other
+  reading: the reminder of a `doing` task, in that task's thread. Recommended: none
+  (pending the user's answer).
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The

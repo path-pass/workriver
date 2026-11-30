@@ -135,11 +135,12 @@ A gate answer has no external effect: steps 1 and 4 are one transaction.
 `unconfirmed` with no reason is not left for the user. The side reconciles it against facts,
 at once and again whenever the sidecar reconnects or the daemon starts. Nothing is redone
 before reconciling. **While the sidecar cannot be reached the receipt stays "in progress"**;
-it becomes final when the sidecar answers or is known dead.
+it becomes final when the sidecar answers or is known dead. "Alive", "gone" and "not known"
+are the three answers of [runtime.md](runtime.md) section 12.2; not known decides nothing.
 
 | Kind | The facts | Outcome |
 |---|---|---|
-| Message | The sidecar's state for the action id; the echo; a turn's end that names the action | `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written now. Only `accepted` and the agent gone → `not_issued`. `possibly_issued`, harness alive, no evidence → `no_echo` (issued again only if the harness deduplicates). `possibly_issued`, sidecar and agent gone → `agent_gone` |
+| Message | The sidecar's state for the action id; the echo; a turn's end that names the action | `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written now, **if the agent runs no turn; while it runs one the receipt stays `accepted` and the prompt is given when that turn ends** ([runtime.md](runtime.md) section 12.5). Only `accepted` and the agent gone → `not_issued`. `possibly_issued`, harness alive, no evidence → `no_echo` (issued again only if the harness deduplicates). `possibly_issued`, sidecar and agent gone → `agent_gone` |
 | Approval answer | The sidecar's state; whether that request is still open | `done` → `confirmed`. Only `accepted`: written now if the request is open; `not_issued` if it has ended. `possibly_issued` and the request open → issued again **only under the last condition of 1.3**; else it stays in progress until the request settles. `possibly_issued` and the request ended → `request_ended` |
 | Stop turn | Whether that turn is still running; how it ended; which action the end names | Still running → sent again. Ended, and **the turn's end names this order, or this order was the only stop issued for that exact turn** → `confirmed`, `stopped`. Ended otherwise → `confirmed`, `already_ended` |
 | Close | The sidecar's record; whether that generation's process is there | A recorded outcome is kept. Gone → `confirmed`, `closed`. There → sent again. What could not be ended → `confirmed`, `failed`, with it |
@@ -289,7 +290,9 @@ fits; `void_at` is empty; **and no other answer to that request is in flight**.
 The user may stop any agent's current turn and close any agent. Closing leftover processes
 is the user's alone. A teamlead does the first two to its own workers with a local command:
 the same handler, the same exact target, the same sidecar record, and a receipt of its own
-(below) so the action is durable and can be reconciled without an input row.
+(below) so the action is durable and can be reconciled without an input row. **That receipt
+is written `accepted` in the command's own unit, with the fence for a close, before
+anything is sent**; its `order_id` is the action id ([runtime.md](runtime.md) section 12.6).
 
 **`agent_order`** (P)
 
@@ -329,10 +332,19 @@ From then on:
   listed as left.
 - The same tuple (agent, generation) is checked again when the close is dispatched and when
   it is recorded.
-- **What the user closed, only the user starts again**, and only by a start request newer
-  than the close: `start_try` above `closed_try` (for a manager, `project.start_try` above
-  `manager_closed_try`), raised by the user. A start request saved before the close does not
-  count. The manager's `intent start-again` is refused for a teamlead the user closed.
+- **What the user closed, only the user starts again**, and only by a start request of the
+  user newer than the close: `intent.human_try` above `closed_try` (for a manager,
+  `project.start_try` above `manager_closed_try`). A start request saved before the close
+  does not count. The manager's `intent start-again` is refused for a teamlead the user
+  closed.
+- **The user's close takes over a fence that is not the user's.** When workriver's or an
+  agent's close of that generation is accepted and not yet accounted for, the user's close
+  is accepted too: `closed_by` becomes `human`, `closed_try` the counter as it stands then,
+  and for a manager `project.manager_closed_try` follows from the row. The close is carried
+  out once, and every receipt of it is confirmed from its one outcome.
+- **Nothing starts the agent while its close is owed**: a new generation is claimed only
+  after the close is accounted for, and a start request that arrives meanwhile is kept, not
+  used up ([runtime.md](runtime.md) section 12.4).
 - An agent that died by itself is recovered as before. A manager stopped because the page
   service stopped was closed by workriver, not by the user: it starts with the service.
 - While a teamlead is closed its intent shows it; the workers may finish and deliver what

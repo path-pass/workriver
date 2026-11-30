@@ -362,8 +362,17 @@ run a second time.
   on the page machine: nothing starts such a team. A request that crosses a finish or a stop
   on its way is recorded and starts nothing; the page shows the team's end state. For a
   teamlead the user closed it is the user's alone, whatever the team's state (a `failed`
-  team included): a manager's request there would also replace who asked (`start_by`), and
-  with it the user's own request.
+  team included). The user's request is its own fact, `intent.human_try`, which a later
+  request by the manager does not replace: X1 starts such a teamlead only when `human_try`
+  is above the try it was closed at (`closed_try`), whoever raised `start_try` last. A
+  request that may not start the team is taken up all the same: `tried` reaches it and
+  nothing is claimed, so the team leaves the start list until a newer request.
+- **"Closed by the user" is the fence**: a close accepted for the teamlead's present
+  generation, from the moment it is accepted, whatever the row's state says meanwhile.
+  **While that close is still being carried out, or the teamlead is `lost`, X1 neither
+  claims nor takes `tried` up**: the request waits, and starts the teamlead once the close
+  is accounted for. A new generation is never claimed beside one that may still run
+  ([runtime.md](runtime.md) section 12.4).
 - **What N1 leaves for `agents` (N2).** In N1 `agents` is a stand-in: `work` writes the
   claim through it, lists the `stopped` teams that still have an agent not closed beside
   the live teams to stop, and names those agents each time it is asked. N2's `agents`
@@ -492,8 +501,9 @@ sending back that crossed a result changes nothing.
   order across intents and repositories, with ties broken by request id. A request sent
   back keeps its number. Requests the manager has not queued
   have no place: they are shown after the queue, as "not in the order yet", by their
-  intent's rank and then as their team made them (a fixed tie-break, not an order that
-  matters).
+  intent's rank and then as their team made them, which is by request id (a fixed
+  tie-break, not an order that matters). Every list here is read in pages under one rule
+  ([code.md](code.md) section 4.6).
 
 - **`merge request`** is refused unless the line is `closed` (so it has a handoff), **names a
   repository** (a line that produces no code has nothing to merge), and the team is
@@ -642,7 +652,9 @@ One machine. No agent runtime, no sync, no page. What stands in for them:
   three states of an action id as a sidecar would, **counts every effect it is asked for**,
   and can be told, independently: to lose the confirmation while the effect happened; to die
   before the mark, after the mark, after the write, after the outcome; to be unreachable; to
-  return a spawn late.
+  return a spawn late. It answers liveness with three answers and a prompt to a busy harness
+  with `busy`, as a sidecar must ([runtime.md](runtime.md) section 12), and it is compiled
+  for tests only: `node` has no default runtime ([code.md](code.md) section 4.3).
 - **Merges are recorded only**: the script playing the teamlead calls `merge done` with a
   commit id it made up. workriver runs no git in any segment; a real team merging for real
   is N5's.
@@ -1002,6 +1014,12 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
 
 - Moving a request within the queue (pending the user's answer).
 - How a review round is counted (pending the user's answer).
+- A manager whose launch failed: left to `project start-again`, or tried again (pending the
+  user's answer).
+- A delivery accepted and not yet written when its recipient is given a blind review: runs
+  on, or ends `not_issued` (pending the user's answer).
+- An idle worker with a task assigned and not started: no reminder, or the reminder of a
+  `doing` task (pending the user's answer).
 
 Both readings of each question are in [changes.md](changes.md), revision 3.4.
 

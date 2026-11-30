@@ -336,6 +336,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>,
                 limit: u32, hub: Hub) -> Result<Page>;
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message>;
+    /// Several messages by id, each as a page gives it: a long one as its beginning.
+    pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
     /// The place of the delivery this turn is bound to, when that is certain (3.2).
     pub fn answer_place(&self, read: &B::View<'_>, scope: &Scope, turn: &Turn) -> Result<Option<Place>>;
@@ -453,6 +455,13 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   `pos`. A page says which of its messages are unplaced, and whether older ones remain.
 - A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200
   characters and at most 12 lines, marked long; `full` returns it whole.
+- **`beginnings`** returns the messages named, each as `read` gives it in a page (a long
+  text as its beginning, marked long; `full` returns it whole). **The scope is checked for
+  each message on its own**: a message the scope may not read, and one that is not here,
+  are left out, and nothing says which of the two it was; neither is an error. The answer
+  is in the order asked, without the ones left out. At most 200 ids; more is refused. It is
+  for a caller that holds ids in its own rows (the delivery notes of a page of tasks) and
+  would otherwise call `full` once per message and carry every text whole.
 - `subscribe` exists for the user's page alone and refuses anyone else. A notice says only
   which kind of chat record changed, so nothing in it is filtered by scope; the page then
   reads, and the reads are filtered. A subscription that is not being read holds one
@@ -474,6 +483,7 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 | Page service | `read`, `full`, `post`, `resend`, `mark_read`, `request_void`, `subscribe`, `unread` | The user reads and speaks |
 | Command line, through the local API | `post`, `read`, `full` | An agent speaks and looks back |
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
+| Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
 | Command line, for a post that names no place | `answer_place` | 3.2 |
 | Agent runtime | `waiting`, `next_for`, `accept`, `reconciling`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress` | Hand a message to an idle agent; reconcile what is in progress |
