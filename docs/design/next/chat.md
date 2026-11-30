@@ -43,7 +43,7 @@ interface.
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `recipient_side?` | The side that answers for that recipient: `hub`, or the team's machine. Fixed when the message is written. Empty for `human` and for none |
-| `ord?`, `void_at?` | When it is an input: [inputs.md](inputs.md) section 1.1. Every message written in P has an `ord` |
+| `ord?`, `void_at?` | When it is an input: [inputs.md](inputs.md) section 1.1. Every message written in P has an `ord`, and no other message has one; the write refuses either mismatch (section 4) |
 | `resend_of?` | The message this one re-sends |
 
 - Insert only. No edit, no delete. `void_at` is the one column that changes.
@@ -68,6 +68,13 @@ interface.
   machine's side, wherever the intent runs.
 - `human`: no delivery. The message counts as unread for the user until read (3.3).
 - A recipient the author may not reach (section 5) refuses the post, with the reason.
+  `access` decides that, and resolves the user's post without an @ to the channel's owner,
+  when it builds the routing: both rules are there and nowhere else. Chat checks only that
+  what it is given fits: the recipient, its side and the place (`manager` with the page
+  machine's side, `teamlead` in an intent channel with the machine of that intent's team,
+  the user and nobody with no side), and that a post of the user has a recipient.
+- **Chat does not know who holds a role.** The recipient's side resolves it and passes the
+  agent, with its role, when it asks for or accepts a delivery (section 4).
 
 ## 3. Order, delivery, read
 
@@ -95,10 +102,13 @@ threads included. `at_human` says the message's recipient is the user.
   in the same transaction as the message.
 - **Otherwise** (the user or the manager posting in an intent channel, even one that runs on
   the page machine), the ordering machine writes the order row in a transaction of its own
-  when the message is there, in `ord` order. Idempotent by its key.
+  when the message is there, in `ord` order. Idempotent by its key. A backlog is placed
+  a bounded number of messages per transaction (section 4, `order_arrived`), so other
+  writes on that machine do not wait for the whole of it.
 - Only an order row written by the channel's ordering machine is read.
 - A message is in its channel once it has an order row. Until then the page shows it at the
-  end.
+  end: the **unplaced tail**, in `ord` order (every such message was written in P). The tail
+  is read in pages like the rest (section 4, `read`); it is never returned whole.
 - **An order row whose message is not here is not shown and not counted** (its message may
   have been in a voided tail of P). Reads and counts join to the message.
 - **Delivery does not wait for another machine's order row.**
@@ -114,7 +124,9 @@ same between agents. To stop a turn there is "stop turn".
 **A message is given to an agent in one form.** First a head written by workriver: who said
 it; that sender's role, **taken from workriver's records, never from what the sender
 claims**; the place (the channel and, if any, the thread's root); and the message's id.
-Then the text as it is, line breaks kept.
+Then the text as it is, line breaks kept. Chat builds the form; the role is the one thing
+in it chat cannot read, so the caller that hands the message over passes it, from the
+records.
 
 - There is no distinction between "instruction" and "content", and the product keeps no
   table of whose word counts as what. Whose word an agent follows is said in the agents'
@@ -123,7 +135,9 @@ Then the text as it is, line breaks kept.
 - Others' text gets no quote marks and none of the cleaning that went with them: it is not
   folded into one line and no quote character in it is replaced.
 - **One thing is still removed: characters that hide text or reverse its display order**, so
-  that the page and the agent see the same text.
+  that the page and the agent see the same text. They are removed at the post, so the
+  stored text is the shown and the delivered one. A text that is empty after that is
+  refused, for every post.
 - A system notice that carries someone's words names their author in the same way.
 - Defences against an agent that sets out to deceive (a message that claims to be the
   user's) are not built: the head says who workriver knows the sender to be, and a model
@@ -133,7 +147,8 @@ Then the text as it is, line breaks kept.
 of the message that started its turn, but only when the daemon knows that delivery for
 certain** (the post carries its turn, and that turn is the one the delivery was bound to).
 Where it does not, the post without a place is refused: the agent names the place, which
-the prompt gave it.
+the prompt gave it. The caller asks chat for that place (section 4, `answer_place`) before
+it authorizes and routes the post, so `post` always takes a place.
 
 **`chat_delivery`** — the receipt. Key: `message_id`, `recipient`, `owner`.
 **In P when the recipient is the manager; in the team's machine's stream when it is a
@@ -142,13 +157,58 @@ read.
 
 | Column | |
 |---|---|
-| `agent_id`, `generation` | Who it was accepted for |
+| `agent_id?`, `generation?` | Who it was accepted for. Empty only in a refusal for which the side found no agent (below) |
 | `turn?` | The turn the runtime said that prompt started; bound when it is confirmed, not before |
 | `progress`, `reason?`, `result?` | [inputs.md](inputs.md) section 1.2. Result: `handed`; after that turn ended: `answered`, `not_answered`, or `ended` |
 
 - The action id of a delivery is `(message_id, recipient)`.
 - **Accepting asks the scope again**: a message written when the recipient could read its
-  place and accepted when it cannot is `not_accepted`.
+  place and accepted when it cannot is `not_accepted`, `not_visible`. A void seen at
+  acceptance comes first: `not_accepted`, `voided`.
+- **Only a new acceptance lets the runtime prompt.** A receipt is written once per action
+  id. Accepting a delivery that already has its receipt writes nothing and answers with
+  that receipt as it is: its progress, and the agent and generation it names. The caller
+  never prompts on that answer, whoever it asked for: an existing receipt is reconciled
+  ([inputs.md](inputs.md) section 1.4) or left as it is. So a retry after a restart, a
+  second arrival, and a role whose holder was replaced since cannot give an old message to
+  another agent or generation: **an accepted delivery never moves**.
+- **One delivery in progress per agent.** In progress is `accepted`, or `unconfirmed` with
+  no reason. While an agent has one, no other message is offered for it and none is
+  accepted for it: the acceptance writes nothing and answers "later", and the message stays
+  without a receipt. The check is made in the accepting transaction, which the backend
+  keeps serial with every other acceptance for that agent.
+- **A refusal may have no agent.** When the side finds nobody to accept for (`no_target`:
+  no such agent on this side; `intent_abandoned`: the owner of a stopped team; or a void
+  seen first for a role nobody holds), the receipt is `not_accepted` with that code and
+  `agent_id` and `generation` empty. No agent or generation is made up for it.
+- **Held inputs.** Where project state is not current ([inputs.md](inputs.md) section 1.6)
+  a message written in P is neither offered nor accepted (the acceptance answers "later"),
+  and the messages written in a machine stream go on in their own order: a held input never
+  stands in front of a team's own message. The caller says which it is, from the one
+  predicate; chat does not compute it.
+- **Handed on, not confirmed.** When the prompt was handed on and no confirmation came, the
+  receipt becomes `unconfirmed` with no reason, and reconciling ends it: `confirmed`, or a
+  reason, which is final.
+- **What may still change a receipt** ([inputs.md](inputs.md) sections 1.2 and 1.4). A
+  confirmation, or a turn's end that names the delivery, for the agent and generation the
+  receipt names:
+
+  | The receipt is | It becomes |
+  |---|---|
+  | `accepted`; `unconfirmed` with no reason | `confirmed`, bound to that turn |
+  | `unconfirmed`, `no_echo` or `agent_gone` (final) | `confirmed`, bound to that turn: the one promotion of a final receipt |
+  | `confirmed` for that turn | No change, except the result's own steps below |
+  | `confirmed` for another turn | No change; the confirmation is refused |
+  | `unconfirmed`, `not_issued` or `input_lost`; `not_accepted` | No change, ever. The confirmation is refused, and a turn's end settles nothing |
+
+  A reason is given only to a receipt in progress; giving one to a final receipt changes
+  nothing.
+- **A receipt outlives its message.** When P was replaced and the message of a delivery in
+  progress is no longer here, the receipt is still found (by its key, on its side) and is
+  ended `input_lost`; nothing else is done with it ([inputs.md](inputs.md) section 1.4).
+  The functions that follow an acceptance do not need the message to be here.
+- **After a restart the side finds its deliveries in progress again** by asking chat for
+  them (section 4, `in_progress`), not by remembering their keys.
 - **A turn's end settles only the delivery it names**, and only when it matches that
   receipt's action id, agent and generation. That delivery's result becomes:
   - `answered`, when a message of that agent in the same place carries that
@@ -199,6 +259,7 @@ optional ones stored as empty text when absent). `upto` (a `pos`).
   machine that adopts another page machine's P adopts its read positions with it. Nothing is
   remapped. Positions of an intent's channel are its team's machine's and are not affected
   by a change of page machine.
+- **A read position never moves back**: a mark-read below the stored `upto` changes nothing.
 - Only the user has a read position.
 
 ## 4. The interface **[one-way]**
@@ -206,43 +267,100 @@ optional ones stored as empty text when absent). `upto` (a `pos`).
 Written as Rust to fix the boundary; it is not the implementation.
 
 ```rust
-/// What the caller may read and where it may post, as the database says now.
-pub struct Scope { who: Author, read: Places, post: Places }
+/// Who acts, what it may read and where it may post, as the database says now; and the
+/// page machine now. `access` builds it, anew at every call.
+pub struct Scope { who: Who, read: Places, post: Places, hub: Hub }
+pub enum Who { Human, Agent { id: AgentId, role: Role }, System }
+/// A set of places, as a rule and not a list (section 5's table).
+pub enum Places {
+    All,                                             // the user; workriver itself
+    Project(ProjectId),                              // a manager: the project channel and every intent channel of it
+    Intent(IntentId),                                // a teamlead, a worker
+    Thread { intent: IntentId, root: MessageId },    // a blind worker
+}
+/// The one fact of others chat needs: an intent channel's project and its team's machine
+/// (the channel's ordering machine); none while the intent is not delegated. `node` gives
+/// it when it assembles; `work` answers it.
+pub type TeamOf<B> = fn(&<B as Backend>::View<'_>, &IntentId)
+    -> Result<Option<(ProjectId, MachineId)>, Fault>;
 
 /// Facts the caller has authorized and resolved; chat does not look them up.
-pub struct Routing { recipient: Option<Recipient>, side: Option<Side> }   // workriver-unit's Side
+pub struct Routing { recipient: Option<Recipient>, side: Option<Side>,   // workriver-unit's Side
+                     ord: Option<Ord> }      // from `inputs`' counter, in the same unit
 pub struct AuthorTurn(pub Option<Turn>);     // None when it is not certain
 
+/// Whether messages written in P may be taken up: "project state is current", as `node`
+/// hands it out (inputs.md 1.6).
+pub enum Inputs { Open, Held }
+/// The agent a delivery is accepted for: its scope as built now, and its generation.
+pub struct Target<'a> { scope: &'a Scope, generation: u32 }
+pub enum Accept { Accepted, NotAccepted(Reason) }       // what the runtime decided
+pub enum Taken {
+    Accepted,                // newly accepted: the only answer the runtime prompts on
+    NotAccepted(Reason),     // newly refused; chat's own checks (voided, not_visible) come first
+    Already(Receipt),        // the receipt that was there, unchanged
+    Later,                   // nothing written: the agent has a delivery in progress, or inputs are held
+}
+pub struct Pending { key: DeliveryKey, input: bool, message: Option<Message> }
+pub struct InProgress { key: DeliveryKey, receipt: Receipt, message_here: bool }
+pub enum Posts { Complete, Unknown }                    // the sidecar's statement (3.2)
+
 impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
+    pub fn new(backend: Arc<B>, team_of: TeamOf<B>) -> Chat<B>;
+
     // Writes take the caller's open unit of work.
     pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
                 routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId>;
+    pub fn resend(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId,
+                  routing: Routing) -> Result<MessageId>;
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos, hub: Hub) -> Result<()>;
 
     // The delivery side, called by the agent runtime on the recipient's side.
-    pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, agent: AgentId) -> Result<Option<Pending>>;
-    pub fn accept(&self, tx: &mut B::Unit<'_>, scope: &Scope, d: DeliveryKey,
-                  agent: AgentId, generation: u32, outcome: Accept) -> Result<()>;
+    pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, agent: AgentId,
+                    inputs: Inputs) -> Result<Option<Pending>>;
+    pub fn accept(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, target: Option<Target<'_>>,
+                  outcome: Accept, inputs: Inputs) -> Result<Taken>;
+    pub fn reconciling(&self, tx: &mut B::Unit<'_>, d: DeliveryKey) -> Result<()>;
     pub fn confirm(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, turn: Turn, outcome: Confirm) -> Result<()>;
     pub fn end_unconfirmed(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, reason: Reason) -> Result<()>;
-    pub fn turn_ended(&self, tx: &mut B::Unit<'_>, turn: Turn, by: Option<DeliveryKey>) -> Result<()>;
+    pub fn turn_ended(&self, tx: &mut B::Unit<'_>, turn: Turn, by: Option<DeliveryKey>,
+                      posts: Posts) -> Result<()>;
+    pub fn in_progress(&self, read: &B::View<'_>, side: &Side) -> Result<Vec<InProgress>>;
 
     // Reads. A long message comes with its beginning only; `full` fetches it.
-    pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Pos>,
+    pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>,
                 limit: u32, hub: Hub) -> Result<Page>;
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message>;
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
+    /// The place of the delivery this turn is bound to, when that is certain (3.2).
+    pub fn answer_place(&self, read: &B::View<'_>, scope: &Scope, turn: &Turn) -> Result<Option<Place>>;
 
     // The user's page only.
-    pub fn subscribe(&self, scope: &Scope) -> Subscription;
+    pub fn subscribe(&self, scope: &Scope) -> Result<Subscription>;
 
     // The module's own reaction: order messages that arrived from another stream.
-    pub fn order_arrived(&self, tx: &mut B::Unit<'_>) -> Result<u32>;
+    pub fn order_arrived(&self, tx: &mut B::Unit<'_>, side: &Side, limit: u32) -> Result<u32>;
 }
 ```
 
-- `Hub` is the page machine: its number and its machine.
+- `Hub` is the page machine: its number and its machine. `Scope.hub` is the page machine as
+  the database says now; `read` and `mark_read` refuse a `Hub` from the page that is not it
+  (3.3).
+- **A scope is a rule, not a list of channels.** Why: it is built at every call, and the
+  user's, a manager's and workriver's own would otherwise list every intent the project
+  ever had, read from `work`'s tables each time. A rule is tested against a place or a
+  stored message (which carries its project, intent and root) with no lookup. What chat
+  still needs of an intent channel, its project and its team's machine, it asks for one
+  channel at a time through `team_of`, in the view or unit of the call; the project
+  channel's ordering machine is `Scope.hub`'s. `Places::Project(p)` holds an intent channel
+  when `team_of` says its project is `p`. An intent `team_of` answers none for has no usable
+  channel (3.1).
+- **The types here are chat's, and `access` builds them**: `Scope`, `Who`, `Role`, `Places`,
+  `Place`, `Recipient`, `Routing`, `Hub`. `access` keeps no types of its own for them; it
+  keeps the rules (who may reach whom, the owner of a channel). The ids (`AgentId`,
+  `MessageId`, `ProjectId`, `IntentId`) are one type each for chat and the binary, in
+  `workriver-unit` beside `MachineId` ([code.md](code.md) section 4.2).
 - `B::Unit` is the caller's unit of work and `B::View` a consistent read: opaque handles of
   the backend ([code.md](code.md) section 4.5). Chat passes them to its own storage port and
   can do nothing else with them. The port, `ChatStore`, is a trait on the backend, so
@@ -250,39 +368,106 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   posts in one unit is generic over `B: InputsStore + ChatStore`. A unit is opened for a
   side and carries no principal: who acts is in `Scope`. A delivery's functions are called
   in a unit of the side the delivery belongs to (the page machine's side for a manager's);
-  the SQLite backend maps the side to the stream.
+  the SQLite backend maps the side to the stream. A receipt is written only in a unit of
+  the side its message names, and read only from that side.
+- **Outside the crate `ChatStore` is a bound and nothing more**: its methods can be neither
+  called nor implemented there ([code.md](code.md) section 4.5 item 2). The functions above
+  are the whole interface.
 - `Side` in `Routing` is `workriver-unit`'s `Side`, the same type a unit is opened for:
   `Project` is what section 2 writes as `hub`.
 - A caller's closure may be run again by the backend ([code.md](code.md) section 4.5 item
   3), so nothing here has an effect outside the unit: subscribers hear of a post from the
   backend's change notice after the commit, not from `post`.
+- `post` looks nothing up but `team_of`: the caller passes the place, the one recipient,
+  its side, the `ord`, and the author's turn or none. `access` builds `Scope` and the
+  recipient and side of `Routing` in the same transaction; whoever opens the unit adds the
+  `ord`. For an agent's post that names no place the caller first asks `answer_place` (the
+  case of 3.2), then authorizes and routes with the place it got; none refuses the post.
+- **`Routing.ord` and the unit's side go together**: a post in a unit of the page machine's
+  side carries an `ord`, which the caller took from `inputs`' counter in that unit; a post in
+  a unit of a machine's side carries none. Chat's logic cannot ask a unit its side, so the
+  port's write holds this: it refuses a message that breaks either half, on every backend.
+- **`resend`** is the user's, for the user's own message whose delivery is final and is
+  `no_echo`, `agent_gone` or `not_issued`; it checks that in the unit and refuses otherwise
+  ([inputs.md](inputs.md) section 1.4). It writes a new message in the same place with the
+  same text and `resend_of` set, which nothing else sets. The recipient is the original's as
+  stored: an agent named stays that agent; a role is resolved anew when the new delivery is
+  accepted. `routing` carries that recipient, its side as it is now, and a new `ord`; a
+  routing with another recipient is refused. The original's receipt is not touched.
+- `next_for` returns one message, never a list: the first in the hand-over order (section
+  3) for which the agent's side answers. It returns none while that agent has a delivery in
+  progress. With `Inputs::Held` it passes over every message written in P and returns the
+  first of the others. `Pending.input` says the message was written in P.
+  `Pending.message` is none when the agent may not read the place now; accepting it then
+  records `not_visible`.
+- **Which messages wait for an agent**: those that name it, and those that name the role its
+  scope says it holds: for a manager, whose scope is `Project(p)`, the `manager` messages of
+  `p`'s channels; for a teamlead, whose scope is `Intent(i)`, the `teamlead` messages of
+  `i`'s channel. This rests on section 5's table (one project for a manager, one intent for
+  a teamlead); a change there must change this sentence first.
+- **`accept`** follows the rules of 3.2 in this order: an existing receipt → `Already`, with
+  nothing checked and nothing written; `Inputs::Held` and a message written in P, or
+  another delivery in progress for the target's agent → `Later`; `void_at` set →
+  `NotAccepted(voided)`; the target may not read the place → `NotAccepted(not_visible)`;
+  otherwise what the runtime decided. With no `target` only a refusal is taken, and of a
+  reason that names no agent. A target that is not the message's recipient (another agent,
+  or not the holder of the role) is refused as an error and writes nothing.
+  Needs: serial with every other `accept` for the same agent.
 - **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
-  returned.
-- `post` does not look anything up: the caller passes the one recipient, its side, and the
-  author's turn or none. `access` builds `Scope` and `Routing` in the same transaction.
-- `next_for` returns one message, never a list. It never returns a message while an earlier
-  delivery to the same agent is `accepted` and not yet issued.
-- `subscribe` exists for the user's page alone.
+  returned. `Confirm` has one value, `handed`.
+- `reconciling` moves `accepted` to `unconfirmed` with no reason. `end_unconfirmed` gives a
+  receipt in progress its final reason. `confirm`, `end_unconfirmed` and `turn_ended`
+  change a receipt only as the table of 3.2 allows, and work when the message is gone.
+- `in_progress` returns every delivery whose receipt on that side is in progress: at most
+  one per agent, so the list is bounded by the agents of the side. `message_here` is false
+  when the message left P; that receipt is ended `input_lost`. It is the runtime's alone
+  and takes no scope.
+- `read` returns at most `limit` messages, the unplaced tail's counted (a limit is clamped
+  to 1..=200). `Cursor` is opaque and comes from the `Page` before: reading back from the
+  newest goes through the unplaced tail first, newest first, then the placed messages by
+  `pos`. A page says which of its messages are unplaced, and whether older ones remain.
+- A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200
+  characters and at most 12 lines, marked long; `full` returns it whole.
+- `subscribe` exists for the user's page alone and refuses anyone else. A notice says only
+  which kind of chat record changed, so nothing in it is filtered by scope; the page then
+  reads, and the reads are filtered. A subscription that is not being read holds one
+  pending notice, not one per commit.
+- `order_arrived` places what the side it is called for orders: for the page machine's side
+  the project channels, for a machine the intent channels whose team `team_of` says it is.
+  It takes no scope. It places at most `limit` messages and returns how many; the reaction
+  calls it again, in a new unit, while it returns `limit`.
 
 **State the module owns**: `message`, `chat_order`, `chat_delivery`, `chat_read`. Nothing in
-memory but subscribers. The crate exports no table name and no SQL. Inside it, the rules call
-chat's storage port; the module `sqlite` implements the port for the SQLite backend
-(`impl ChatStore for Sqlite`) and is the only one that names `workriver-store`
-([code.md](code.md) section 4.5).
+memory but subscribers. The crate exports no table name and no SQL, except what its adapter
+hands to `node` to register its tables and create them (`sqlite::tables`, `sqlite::create`).
+Inside it, the rules call chat's storage port; the module `sqlite` implements the port for
+the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
+`workriver-store` ([code.md](code.md) section 4.5).
 
 | Caller | Uses | For |
 |---|---|---|
-| Page service | `read`, `full`, `post`, `mark_read`, `request_void`, `subscribe`, `unread` | The user reads and speaks |
+| Page service | `read`, `full`, `post`, `resend`, `mark_read`, `request_void`, `subscribe`, `unread` | The user reads and speaks |
 | Command line, through the local API | `post`, `read`, `full` | An agent speaks and looks back |
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
-| Agent runtime | `next_for`, `accept`, `confirm`, `end_unconfirmed`, `turn_ended` | Hand a message to an idle agent |
-| `access` | builds `Scope` and `Routing` | Section 5 |
+| Command line, for a post that names no place | `answer_place` | 3.2 |
+| Agent runtime | `next_for`, `accept`, `reconciling`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress` | Hand a message to an idle agent; reconcile what is in progress |
+| `node` | `new` with `work`'s `team_of`; its reaction calls `order_arrived` | Assemble; place what another stream wrote |
+| `access` | builds `Scope` (the caller's, or an agent's from its row) and `Routing` | Section 5 |
 
 ## 5. Who reads, who posts **[one-way]**
 
-`access` builds the `Scope`; the module filters `read`, `full`, `next_for`, `accept`,
-`unread` and `subscribe` with the same function.
+`access` builds the `Scope`; the module filters `read`, `full`, `next_for`, `accept` (by
+its target's scope), `answer_place` and `unread` with the same function. `subscribe` is the
+user's alone and its notices carry nothing to filter (section 4).
+
+**The scope of an agent that is not the caller.** `next_for` and `accept` need the
+recipient's scope, and the runtime that calls them acts as workriver and holds no
+credential of that agent. `access` builds a scope from the agent's row and its undelivered
+blind task, if any (`scope_of`), which the runtime reads from `agents` and `work` in the
+same view or unit; the scope of a calling agent is built by that same function from the row
+its credential resolved to. No principal is made for the recipient: a principal still comes
+only from a credential.
 
 | Who | Project channel and its threads | Intent channel and its threads |
 |---|---|---|
