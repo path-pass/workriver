@@ -1,0 +1,318 @@
+# next: changes
+
+The main document is [README.md](README.md), "R" below. First revision 3.4 (several
+repositories); then revisions 3.3, 3.2 and 3.1; then revision 3's ledger.
+
+# Revision 3.4
+
+One thing: the user's decision 57. **A project may have several repositories.** A project
+with one repository is a list of one; there is no special case.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| A project's code source | Three columns of `project`: one source per project | A table `repository` in the project stream: `project_id`, `name`, `source_kind`, `source`, `source_machine?`, `state`. Each repository has its own source, a remote URL or a local path | data.md §2 (the writer matrix), §6.1 |
+| A line | A branch | A branch **in one repository**: `line.repository_id`, set when the line is made and not changed. An intent may have lines in several repositories | data.md §6.2; permissions.md T2 |
+| A merge request and its result | Followed their line | The same, and each carries `repository_id` | data.md §6.2; R §5.6 |
+| The fixed place | `<data>/repos/<project>/` | `<data>/repos/<project>/<repository>/`. `.local/` stays at the project's level, a convention only | data.md §6.1; runtime.md §7 |
+| A local path | The whole project lived on one machine; a delegation was refused elsewhere (W12) | The repository lives on one machine. `line add` refuses a line in it on any other machine. So an intent that needs it is delegated to that machine, and no intent can use local-path repositories of two machines. Delegation checks nothing about repositories | data.md §6.1; permissions.md W12, T2; R §10.6, §11 item 1c |
+| The merge queue | The project's | The project's, **across its repositories**, each entry with its repository. The manager orders merges across them (the user's example: three repositories whose CI/CD share one environment). Still nothing enforced | R §5.6; permissions.md R9; runtime.md §7 (the manager's brief) |
+| A change that spans repositories | — | Not merged atomically, and not solved: several requests, shown together for the intent; the manager coordinates | R §5.6, §10.6a |
+| A diff on the page | Run at the project's place | Run at the place of **the line's repository**, on the line's team's machine | permissions.md R17, P11; sync.md §7 |
+| The teamlead's brief | "Where the project's code is" | Each repository's name and place on this machine, and which cannot be used here | runtime.md §7 |
+| Permission rows naming a code source | W1 (with the project), W3 (`project edit --source`), R2 | W1 makes a project without a source; W3 is `project repo add / edit / remove`; R2a reads the list of repositories | permissions.md §3, §6 |
+| Commands | — | `project repo add \| edit \| remove`; `line add --repository` | runtime.md §11 |
+| N1's acceptance | A project with its code source | Item 8: two repositories, lines in each, the local-path refusal, a list of one through the same commands, the brief's places. Item 12: the queue across repositories, an intent's requests together, one merged and one failed | R §9.1 |
+| The one-way doors | Door 32 said "one code source" | Door 32 reworded; door 36 added | R §3.3 |
+
+Also confirmed in the text, as the manager's reading the user did not object to: a
+`merge done` without a turn is recorded and shown as such, not refused (R §5.6, §11 item 1b;
+permissions.md T13a).
+
+**Added after, the user's decision 58: the layout of the fixed place.** One `.local/` at the
+project's level (by convention `.local/<repository>/` for one repository's own files, and
+what several share directly in it; nothing reads it); `<repository>/` is the base clone,
+used only to fetch and never worked in; `<repository>.worktrees/` holds the worktrees the
+teamlead makes. For a local path the base is that path and the worktrees go in the same
+place. Written in data.md §6.1 and in runtime.md §7 (where an agent works; the teamlead's
+brief). Nothing else changed.
+
+**Added after, the user's decision 61: one form for a delivered message.**
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| How a message is given to an agent | A first line, then others' text passed through "the one quoting function" (quote marks, folded into one line, quote characters replaced) | A head written by workriver (who said it, the sender's role from workriver's records, the place, the message's id), then the text as it is, line breaks kept | chat.md §3.2 |
+| "Instruction" against "content" | Told apart by the product | No such distinction and no table of whose word counts as what. Whose word an agent follows is in the agents' guides | chat.md §3.2; runtime.md §11 |
+| What is still removed from a text | — | Only characters that hide text or reverse its display order, so that the page and the agent see the same | chat.md §3.2 |
+| A system notice that carries someone's words | — | Names their author in the same way | chat.md §3.2 |
+| `server/delivery/quote.rs` as material | Carried over as the one quoting function | Not carried over as it is; only that removal is material | code.md §3 |
+
+The user's reason: a model that cannot tell "this message claims to be the user" from the
+sender workriver named should be replaced, not fenced; and defences against a
+prompt-injected, malicious agent are not built.
+
+**Added after, the user's decision 67: storage behind ports.** The user's words:
+«按adapter模式做。 我想的是以后更容易拓展到cloud，那时候用一个共同的aurora，然后把同步机制扔掉就行了», and on
+what would be thrown away: «页面机器拉取并同步各个机器的sqllite-》相当于手写分布式的这部分».
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| How a domain reaches storage | It wrote SQL inside the store's write transaction; the store re-exported `rusqlite` to the layers above | Each owner defines its own storage port in its own terms; its logic depends on the port only. No generic database layer | code.md §4.1 rule 6, §4.5 |
+| Who sees SQLite | Every domain module | The owner's `sqlite` submodule (chat's module `sqlite`), `sync`, and `node`. `workriver-store` is unchanged, under the adapters | code.md §4.2, §4.5 |
+| One write over two owners (an input and its message) | The caller passed the store's `WriteTx` | The caller passes an opaque unit of work, `B::Unit`; a read, `B::View`. Domain logic is generic over the backend, so it cannot use the handle for SQL | code.md §4.5 item 3; chat.md §4; data.md §4 |
+| Crates | Four; chat on the store | Five: `workriver-unit` (the two handles, nothing that reads or writes); chat on it, and on the store in its adapter alone | code.md §4.2 |
+| What a unit carries | "The stream and the principal" | The side it was opened for (`Project`, or a machine); no principal (the store built in N1 takes none) | code.md §4.5; chat.md §4 |
+| Streams, packets and watermarks, the one-writing-machine rule (`owner`) | Named by the domains | The SQLite adapter's alone (confirmed by the user). A port says who is responsible for a record: a side, or a field named for the fact; a receipt read returns only the responsible side's | code.md §4.5 items 4, 5; data.md §4 |
+| The old `ports/` under "Goes" | Read as "no ports" | The present one port for everything goes; one port per owner comes | code.md §3 |
+| The exchange between machines | A module among the others | `sync` and `link` belong to the SQLite backend, have no port, and are in no port's signature | code.md §4.5 item 4 |
+| Change notices | By table name | In the owner's terms; the adapter maps its tables | code.md §4.5 item 3 |
+| The review checklist | Rows 1, 6, 9 | Reworded; row 16 added | code.md §5 |
+| The one-way doors | — | Door 37; door 9 reworded | R §3.3 |
+
+**Added after, the two reviews of "storage behind ports" and the user's decision 70.** The
+architecture review found the direction right, with two blocking points; the over-design
+check proposed concrete types in place of traits. The user's words: «按照fable的吧。
+我考虑的是sqlite和云原生两种模式同时存在，agy的方案就难以应对» (Follow the architecture review. I have in
+mind SQLite and a cloud-native mode existing at the same time; the other proposal can hardly
+serve that.) So the traits stay and two backends must be able to stand in one codebase.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| The shape of a port | `trait InputsStore<B: Backend>`, a port object per owner; how `Chat<B>` got its port was unsaid | A trait on the backend, `trait InputsStore: Backend`, implemented for `Sqlite` in the owner's `sqlite.rs`. Logic has one parameter and holds no port object | code.md §4.5 item 2; chat.md §4 |
+| Where the SQLite backend's types live | Nowhere: "`Unit` is the store's `WriteTx`", the store unchanged and depending on none of ours | In `workriver-store`, which depends on `workriver-unit` and exports `Sqlite`, its unit and its view. Not a sixth crate: the backend needs the `Commit` and an apply's connection, both inside the store; a second backend depends on `workriver-unit` alone either way. The backend, not `node`, receives the `Commit` | code.md §4.2, §4.5 item 3 |
+| The closure of a unit | `FnOnce` | `Fn`: a backend may run it again after a rolled-back run; it has no effect outside its unit; an error it returns is not run again | code.md §4.5 item 3 |
+| `Fault` | No kind | `Unavailable` (nothing written, may succeed later), `Broken` (the storage is wrong); no backend's type | code.md §4.5 item 3 |
+| Sync or async | Unsaid | Ports and closures are synchronous; units run on blocking threads; an asynchronous database client waits behind the same ports | code.md §4.5 item 3 |
+| Change notices | "The adapter maps its tables when it registers them; `node` turns the `Commit` into notices" | The backend's obligation: every committed change, by this process or not, yields the owner's notice, after commit, never less than changed. The type is the owner's, beside its port; delivered through the port's `watch`, which `node` connects. Under SQLite one function per adapter from a `Commit`'s table names; no registration, nothing in `node` | code.md §4.5 item 3; data.md §4 |
+| `Side` | "Not a stream"; `Backend::side(unit)` | Said plainly: under SQLite it is the stream in the model's words. No accessor on the trait | code.md §4.5 item 3 |
+| `link` | "Removed whole" with the SQLite backend | Stays: only `sync`'s use of it goes. Fetches of diffs, attachments and output use it whatever the database is | code.md §4.3, §4.5 item 4 |
+| `counter` | `projects`' table, moved by `inputs`' port | `inputs`' table | code.md §4.3, §4.5 item 1 |
+| What a method needs of the backend | Unsaid | A `Needs:` doc line on such a method | code.md §4.5 item 3, checklist row 16 |
+| The SQLite rule | Forbade the sidecar's output file as worded | About the main database; the output file is the sidecar crate's own | code.md §4.1 rule 6, checklist row 9 |
+| Door 37, checklist row 16 | Named the mechanism (generic over the backend, the opaque handle) | Name the boundary: what an owner's logic may not see, and that two backends can stand in one codebase | R §3.3; code.md §5 |
+| Wording | The old terms in places | `Routing.side` is `workriver-unit`'s `Side`; the backend names the stream; inputs.md 1, 1.1, 1.6; N1's acceptance | chat.md §4; data.md §4; inputs.md §1; R §9.1 |
+
+Rejected by the user's decision above, and not applied: the over-design check's first three
+points (no `Backend` trait and no type parameter; no `workriver-unit` crate; concrete
+per-owner store types in place of port traits). Taken from it: the door and the checklist
+name the boundary and not the mechanism; the notice mapping and the framing of `Side` are
+made smaller. Nothing of a cloud backend is designed beyond what the table says.
+
+# Revision 3.3
+
+One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The
+manager merges" was never the user's decision; it was the manager's own addition and is
+withdrawn, with the sentence of decision 54 that the manager fetches and merges at the fixed
+place.
+
+| What moved | From | To | Where |
+|---|---|---|---|
+| Doing the merge (fetch, merge, push) | The manager, on the page machine | The teamlead, or a worker it gives the job, on the team's own machine | R §1, §5.6, §7.1; runtime.md §7 (the briefs) |
+| The result of a merge: the resulting commit and how, or that it failed and why | Columns of `merge`, in P, written by the manager | A new row, `merge_result`, in the team's machine's stream, written by the teamlead | data.md §2, §6.2; permissions.md T13a |
+| `merge` in P | The manager's handling and its outcome: `queued` / `merged` / `returned` | The manager's coordination only: `queued` / `turn` / `returned`, the candidate it saw, a note | data.md §2, §6.1 |
+| The commands | `merge queue`, `merge done`, `merge return` for the manager | The manager: `merge queue`, `merge turn`, `merge return`. The teamlead: `merge request`, `merge withdraw`, `merge done`, `merge failed` | runtime.md §11; permissions.md W19–W21, T12–T13a |
+| The notices, each one message with one recipient | A result, to the teamlead | A request and a result, to the manager; a turn and a sending back, to the teamlead | chat.md §7 |
+| A manager's place and what it reads | The project's code place on the page machine; code diffs | An empty directory; no code diff (R17 refuses a manager) | data.md §6.1; runtime.md §7; permissions.md R17 |
+| A manager's brief | "Where the project's code is" and merge handling | The project's merge queue, who has the turn, each result; no code place | runtime.md §7 |
+| A teamlead's brief | — | Its merge requests: queued, its turn (then it merges), sent back and why | runtime.md §7 |
+| A project with a local path | Could be delegated and merged only while its machine was the page machine; an open question; a "pending" mark on W12; a condition in X12 | Delegated only to a team on that machine; the page machine does not matter. The question, the mark and the condition are gone | data.md §6.1; permissions.md W12, X12; R §10.6, §11, §12 |
+| `team finish` | Five conditions | A sixth: every merge request of the intent has a result or is withdrawn | R §5.2, §11 item 1a |
+| `intent done` | Did not depend on a merge | Still does not; said so | R §5.6 |
+| N1's acceptance | "`merge done` takes a made-up commit" by the manager | Item 12: who writes what, the path, the refusals, and what is recorded without being refused | R §9.1 |
+| The one-way doors | — | Door 35: who writes what of a merge | R §3.3 |
+
+Unchanged: the request stays tied to an exact candidate commit; a line's close and its
+handoff come before a request; the product enforces no workflow (how many have the turn,
+whether the user is asked, whether CI is awaited); two teams pushing at once is git's to
+refuse.
+
+# Revision 3.2
+
+Two things: the eleven smallest fixes of the verification of revision 3.1 (all accepted),
+with its permission audit and its notes on the case cells; and the user's decision 54.
+
+## 1. The eleven fixes
+
+| # | The fix | What changed | Where |
+|---|---|---|---|
+| 1 | A stopped switch keeps existing receipts and identifies the old target | The stopped page machine gives one final watermark for its project stream (whole if its packets are gone) **and its own stream**. A clean stop drains the managers; a killed one may leave receipts `accepted`. Every existing receipt is kept; only outstanding rows go on, by the ordinary rules. A message to the old manager by name is never given to the new one; "closed" is said from the old machine's own stream | sync.md §5.1; inputs.md §4.10; permissions.md P6 |
+| 2 | An ended request is not proof the answer had no effect | Three facts stored apart: `not_issued` (definitely); `unconfirmed` + `request_ended` (possibly issued, the request ended; the row claims nothing); `no_echo` / `agent_gone`. A possibly issued answer is issued again only when the earlier write cannot have a second effect. Evidence is matched by action id, or by being the only action issued for that exact target; a stop is `stopped` only so. A final uncertain receipt may be promoted to `confirmed`, and X7 allows exactly that. A vanished input: `input_lost`, no dispatch, **no lookup** | inputs.md §1.2, §1.3, §1.4, §2.3; runtime.md §2; permissions.md §7.1, X6, X7 |
+| 3 | A close invalidates a launch under way; a restart is ordered after the close | An accepted close sets a row that is still `starting` to `closed`, so the launch's completion fails; the close's receipt is `confirmed` only after the spawned process is accounted for; the tuple is checked again at dispatch and record. `closed_try` records the start counter at the close; only a newer start request by the user clears a human fence. A manager's fence is also in P (`project.manager_closed_try`), so it survives a switch; X12 honours it. A stop of the page service closes managers as `workriver`, not as the user | inputs.md §2.4; data.md §6.1, §6.2; permissions.md X1, X11, X12, X24 |
+| 4 | The remembered higher page machine governs start-up and the release of effects | `workriver serve` first compares what is applied with what is remembered (number and machine); a mismatch means "does not serve", after a restart and after a failed replacement too. The gate is bound to the present authenticated session and its last reported head, cleared on an error or a change of identity; settlement is a transaction of its own, then acceptance. A message written in P passes the same gate whichever reaction hands it over; only what depends on P waits during a backlog | sync.md §5.1, §5.2; inputs.md §1.6; code.md §2; data.md §6.3; permissions.md X5, X8, X20 |
+| 5 | The whole content and equal numbers at the authority boundary | A disagreement is never a reason to send, or to accept, an ordinary whole content: the same `seq` with another `id` is refused, except the user's repair and P from a higher page machine. What a peer announces and what is applied must agree, or the apply rolls back. A third machine that sees two holders of one number refuses both. `--keep` is allowed only on a machine that saw the dispute; it takes the next number with `how = keep`. A machine's own stream is never rewritten. One operator is assumed for a switch | sync.md §1, §3, §4, §5; data.md §5.3, §5.4, §6.1; permissions.md L4, P3, P4, X15, X21 |
+| 6 | Complete the default-deny inventory | See section 2 below | permissions.md |
+| 7 | The third delivery result is evidence-based; implicit replies are routed safely | `not_answered` only when the sidecar states it saw that turn's posts completely; otherwise `ended`, which may later become `answered` and never `not_answered`. Evidence is matched to the receipt's action, agent and generation. A post with no place is accepted only when the daemon knows the delivery for certain; else the agent names the place | chat.md §3.2; runtime.md §2, §11; permissions.md W23, T18 |
+| 8 | Physical key isolation agrees with the schema | `counter` is keyed by (`name`, `owner`). `owner` is compared as exact text, binary collation, in every key and unique index; the store's check at open includes it. The check runs on the captured changeset before commit at a local write, and before any change at an apply; an incoming changeset that declares another key is refused | data.md §1, §4 item 8, §5.2, §6.1 |
+| 9 | Cursors are qualified; ties and absence are defined across the three orders | A read and a mark-read carry the page machine, number **and** machine, with the channel and root. A stored read position is valid in the copy of P it is in; nothing is remapped. Hand-over order: P's messages by `ord`; then within a channel by `pos`; between channels by `created_at`, then `id`. No candidate waits for publication | chat.md §3, §3.3, §4; R §9.1 items 18, 19 |
+| 10 | Terminal-team gaps closed without losing late approvals | `agent resume` requires a working team, like every spawn. What still goes through after `finished` or `stopped` is listed, and nothing else does. A request from a turn that was running when the team ended is opened and answered and blocks `intent done`; the teamlead closes only when idle with nothing pending. A notice of a new request for a closed generation is dropped. The handoff stays in the intent's channel | R §5.2; inputs.md §2.3, §2.4; permissions.md T17, S3, X3 |
+| 11 | Rebase is tested without a forbidden migration | N1's migration test: the positive case uses a row-local conversion, with stale copies, rows written while away, and a re-base through the page machine; it asserts the refusals by named decision points. The cross-stream backfill is a negative control, labelled | R §9.1 item 6; data.md §5.4 |
+
+Where two fixes interact, R §11 items 2 to 5 and 8 say how they were reconciled.
+
+## 2. The permission audit (fix 6)
+
+| The audit's surface | Rows added or narrowed |
+|---|---|
+| Local user entry | A new section 4: L1 `machine route`; L2–L4 `workriver serve`, `--emergency`, `--keep`, each with its allowed state; L5 local harness commands. W35 and X21: repair. Signing in is declared an authentication-layer exception (rule 10) |
+| Harnesses | W33 / P9 / X13 detection; W34 / P10 / X22 the behaviour test and its result. The site probe is gone with decision 54 |
+| Aliases and compound writes | Rule 9 maps `chat read`, `task show/list`, `agent status/read/list` to their R rows. `agent start --task` is dropped (T14). T8, T9: the teamlead's scope is written out. W19 is split into W19 queue, W20 record, W21 return, each with its state |
+| Read projections | R18 grants exactly the predecessor's handoff message and the dependency delivery notes. R8 says what a blind worker's task read returns and that foreign references are ids only. P7, P8, P11 name the object and the condition at the answering machine |
+| Sidecar notices | 7.1: a notice needs the bound connection, the present generation and an agent that is not closed; each notice names the reaction that writes for it (X18, X19, X7, X8, X16); the tokens' end is X18 |
+| Peer calls | P0 ping; P3 / P4 split (P; another machine's stream, never the answerer's own); P5 scoped; P6 the stopped-source exception, not a general right; P7–P12 with state |
+| Reactions | X17 a gate made to wait and the dropped-predecessor projection; X11 completes or fails a launch and sets `team.working` / `failed`; X12 the managers' start, stop and the close policy; X23 a teamlead's local stop or close with its own durable receipt (`order_receipt.origin = local`); X20 remembering a higher page machine; X21 repair; X5 and X8 tell P-origin from machine-origin; X9 names who writes a record's message and X4 how the other stream's order row is keyed |
+
+## 3. The case cells (the verification's section 4)
+
+Sections 4.6 and 4.11 of inputs.md are now two full tables each (one per branch), every cell
+with receipt, page, system and user. Tightened as asked: 4.1 (which operations leave a
+message; a failed close is an outcome, not a closure); 4.2 (the sweep's re-check; `stopped`
+on matched evidence); 4.4 and 4.5 (`already_answered` against `request_ended`; an empty
+result on refusal; the ordinary result of a close for a live matching generation); 4.6
+("taken up", not "handed"; no effect on the winning branch); 4.7 to 4.9 (the retry branch
+named by the harness's capability; `not_issued` against `request_ended`; a recorded outcome
+kept before anything is inferred; an accepted delivery never moves to another agent); 4.10
+(existing receipts stand); 4.11 (no lookup; the request is whatever the sidecar says);
+4.12 (one answer effect, not one issue; no new target, not one signal); 4.13 (the page
+machine, not a number; a stop and a close of one generation each with its own outcome).
+
+## 4. Decision 54: no sites
+
+| Removed | Replaced by |
+|---|---|
+| The `site` table, registering "machine:directory", `site add / edit / remove` | A project records one code source: `source_kind`, `source`, `source_machine?` (data.md §6.1) |
+| `intent.site_id`, `team.site_id` | `intent.machine_id`: a delegation names a machine |
+| The check that a directory exists and is a checkout; revision 3.1's open question 1 | Nothing. No directory is registered or checked |
+| The per-site approval mode | `project.approvals`, and `project_machine.approvals` per machine when set |
+| "A project with no directory on the page machine cannot be merged" | For a remote URL: the fixed place `<data>/repos/<project id>/` on every machine, where the teamlead and the manager run git themselves. For a local path: that repository, on that machine only (R §11.1, §12.1) |
+| The permission rows of a site (W6, W7, the probe in P8) and R3's sites | W1, W3, W4 (the code source and the approval modes); W12 names a machine |
+| N1's site cases | R §9.1 item 8: a delegation to a machine; a local path to its own machine only; the brief names the place and `.local/`; which approval mode an agent starts with |
+| — | The convention `<data>/repos/<project id>/.local/` for files that are not in git. No mechanism; those files are not solved in this version (R §10.7) |
+
+Touched for it: data.md §2, §6.1, §6.2; runtime.md §7, §9, §11; sync.md §7; code.md §2, §4;
+permissions.md §3, §6; README §1, §2, §3.3, §5.1, §7.1, §8, §9.1, §10.
+
+# Revision 3.1
+
+Round 3 said N1 may not start, with eleven blocking one-way findings. The user settled them
+by a prototype (branch `spike/n1-proto`, commit 7d7217c, 118 tests) and this correction.
+Test names are the prototype's; `findings.rs` unless a file is given. They are evidence for
+a rule, not N1's tests: N1's own are R §9.1.
+
+## 1. The eleven blockers
+
+| Blocker | The rule that closes it | Where | Prototype test that showed it | Decision 53 |
+|---|---|---|---|---|
+| **P1-1** deliveries have several writers | A delivery is handled and receipted by the side its recipient lives on: the manager's in P, a teamlead's or worker's in its machine's stream; the user has none. A message has one recipient with its side fixed when written; only a delivery from that side is read; a void is all or nothing | data.md §2; chat.md §2, §3.2; inputs.md §1.1, §1.5 | `p1_1_one_message_two_sides_each_side_writes_its_own_delivery`, `p1_1_the_two_directions_are_the_same_mechanism`, `p1_1_emergency_the_old_receipt_is_in_the_voided_tail_and_nothing_collides` | **Made the handover half unnecessary**: no cut during a running handover, so no rule for a delivery accepted but not issued at it. What remains is the general rule for a delivery whose agent is not there (inputs.md 4.10) |
+| **P1-2** an action id does not prove an effect | The sidecar keeps `accepted`, `possibly_issued` (before the write), `done`. A possibly issued id is issued again only when the harness deduplicates, the effect is idempotent on its exact target, or the target still waits. One answer in flight per request. Evidence from the target overrides the receipt. Final reasons instead of a silent state; Resend only for final eligible deliveries, checked in the transaction | inputs.md §1.3, §1.4, §2.3; runtime.md §2 | `p1_2_a_kill_of_the_daemon_at_each_boundary_one_receipt_one_effect`, `p1_2_a_sidecar_fault_at_each_point_never_a_second_effect`, `p1_2_control_issuing_a_possibly_issued_prompt_again_is_a_second_execution`, `p1_2_evidence_from_the_target_confirms_what_the_reply_lost`, `p1_2_control_without_serialization_two_answers_are_in_flight_for_one_request` | Not affected. (The review's "reconcile receipts after an emergency" is reduced to one lookup, R §11.5) |
+| **P1-3** target of close and sweep | A stop and a close name the generation; a close for a newer one is refused (`agent_restarted`); a sweep carries its captured, non-empty list; there is no "all". An accepted close is a fence: recovery leaves the agent alone, a launch under way loses and its process is ended, the check is repeated at dispatch and at record. What the user closed only the user starts again | inputs.md §2.4; data.md §3, §6.2 (`closed_by`, `closed_generation`, the `starting` row as the claim) | `p1_3_an_input_must_name_its_exact_target`, `p1_3_a_close_for_a_generation_does_not_close_the_next_one`, `p1_3_an_accepted_close_wins_over_recovery_until_the_user_starts_it_again`, `p1_3_a_sweep_run_again_after_a_crash_touches_only_what_was_named`. The launch that returns after a close is **beyond the prototype** (its review's probe failed); it is R §9.1 item 25 | Not affected |
+| **P1-4** no shared release gate | One predicate, "project state is current": the connection from the highest-numbered page machine is open, P's apply is not stopped, this copy of P is based and not waiting to be replaced, and P's progress equals the head reported **last**; on the page machine: it is serving and its number is the highest seen. It holds back accepting an input and starting a team from a delegation, nothing else. Settled means the team's row is `stopped`. An intent gone from P stops its team | inputs.md §1.6; code.md §2; sync.md §3 | `p1_4_after_a_restart_no_input_is_taken_and_no_team_started_from_an_old_delegation`, `p1_4_a_failed_apply_closes_the_gate_while_the_connection_stays_up`, `p1_4_control_the_literal_gate_hands_a_message_into_an_abandoned_intent`, `p1_4_an_intent_that_is_gone_after_p_was_replaced_stops_its_team` | **Made part unnecessary**: no rule for what an old page machine may still accept while it hands over. A page machine that sees a higher number simply stops serving |
+| **P1-5** pruning removes the proof | No proof is carried. A number goes up each time a machine takes the role; a machine accepts project data only from the highest number it has seen; a lower one stops serving and takes P whole; equal ones stop and ask the user. A retry below the retained floor is passed over; a whole content below the receiver's progress is refused, except P from a higher number | sync.md §5; data.md §5.3, §5.4, §6.1 (`hub.n`), §6.3 (`seen_hub_n`) | sync.rs `emergency_activation_voids_the_tail_and_the_old_page_machine_returns`, `two_emergency_activations_are_two_lineages`; store.rs `a_retry_below_the_retained_floor_is_passed_over_and_changes_nothing`, `a_stale_whole_content_and_ones_own_stream_are_refused` | **Replaced most of it.** The prototype's chain of `hub` rows with `(prev_seq, prev_id)` and its four-case comparison, and the review's set-aside state and equal-height checks, are not needed: one number does it. N1 tests the number (R §9.1 items 28–30), not the prototype's lineage |
+| **P1-6** the permission surface | A complete inventory: every command and route, read, sidecar notice, peer call and reaction with its action, canonical target, who may, scope and state. Default deny for everyone. Resolve, then authorize, inside the operation's transaction. A credential serves one purpose | permissions.md (new); R §6 | The prototype only stubbed it: `p1_6_reads_the_flows_need_and_ids_that_carry_no_right`, `p1_6_the_service_actions_have_their_own_principals`. The inventory is this correction's; every row is a test case of N1 (R §9.1 item 31) | Removed the handover rows; added P5 (pull P from a stopped page machine) |
+| **P1-7** chat's interface lacks inputs | `post` is given the recipient, its side and the author's turn or none; `accept` takes no turn and asks the scope again; `confirm` binds the turn the runtime returned; an agent holds at most one undelivered blind review; a thread is a message's optional root; a post's turn is recorded only when certain, and `answered` / `not_answered` are claimed only from it | chat.md §1–5 | `p1_7_one_undelivered_blind_review_per_agent_is_its_whole_scope`, `p1_7_the_scope_is_asked_again_when_the_delivery_is_accepted`, `p1_7_a_delivery_is_accepted_without_a_turn_and_bound_to_the_one_the_runtime_returns`. The prototype's "the turn the daemon knows" was **shown wrong** by its review's probe; the rule here is the conservative one | Not affected |
+| **P2-1** the validator | The real table is checked against the registry before any change; a whole content is inserts only and checked before the delete; every key and unique index is `id` or contains `owner`; no foreign key, no trigger; the store refuses to open a database that breaks this; the key flag is a place, an update's owner is read from the table | data.md §1, §4 item 8, §5.2, §5.4 | store.rs `a_missing_or_narrower_physical_table_is_refused_not_skipped`, `whole_content_is_validated_before_anything_is_deleted`, `an_empty_whole_content_is_valid_and_empties_the_copy`, `an_unscoped_unique_couples_two_writers_and_the_lint_finds_it`. The check **at open** is beyond the prototype (its review reopened a broken database) | Not affected |
+| **P2-2** the orders | Three orders, each its own: acceptance by `ord`, hand-over per agent, publication by `pos`. `ord` is a counter row of P. A read and a mark-read carry the page machine number. An order row whose message is gone is neither shown nor counted | chat.md §3; inputs.md §1.1, §1.6; data.md §6.1 | `p2_2_inputs_of_the_four_kinds_are_taken_up_in_the_order_written`, `p2_2_the_counter_is_a_row_of_the_project_stream_and_goes_with_it`, `p2_2_a_recipient_elsewhere_is_served_before_the_orderer_placed_the_message` | **Simplified it**: the review's lineage-qualified cursor is one integer, the page machine number |
+| **P2-3** `finished` as an end state | Every operation that adds work or agents checks `team.state = working` in its transaction; a launch writes its row first; `intent done` needs the finished team, its handoff message and order row in the intent's channel, every agent closed, no approval pending, on a based copy | R §5.1, §5.2; permissions.md §4 | `p2_3_the_mechanism_refusals_of_team_finish`, `p2_3_finish_and_a_launch_cannot_pass_each_other`, `p2_3_control_without_the_fence_a_finished_team_gets_a_live_worker`, `p2_3_intent_done_needs_the_handoff_in_the_channel_and_a_quiet_team` | Not affected |
+| **P2-4** migration across stale copies | After a migration every stream is sent whole once, each beginning at its writer; a copy not yet based takes no increment, is not forwarded, and is not used by an action that must be sure; a migration converts each row from itself alone | data.md §5.5; sync.md §6 | sync.rs `upgrade_as_designed_copies_in_step_stay_different_for_ever`, `upgrade_every_stream_is_sent_whole_once_from_its_writer`, `upgrade_rows_written_while_away_are_converted_and_arrive` | Not affected |
+
+Round 3's two-way findings, where this correction touched them: P2-5 (N1's items now name
+their entry point and count effects, R §9.1); P2-6 (what a task shows of its model,
+data.md §6.2; the site check is open question 1); P3-1 (decision 42 is the scope; the
+question is gone); P3-2 (one vocabulary of five states, inputs.md §1.2; `passed_version`
+kept apart from the latest outcome); P3-3 (`packet.actor` dropped; the watermark's time kept
+in `stream_progress`; the key prose fixed in data.md §6).
+
+## 2. The user's decisions 43–53
+
+| # | Decision (short) | Where it landed |
+|---|---|---|
+| 43 | No per-intent range of worker models; `agent start` refuses only a harness the machine lacks and lists what it has; the harness's own error for a model is returned | data.md §6.1 (the field is gone); runtime.md §9; permissions.md T14 (no range row); R §9.1 item 13. Revision 3's open question 1 is gone |
+| 44 | The daemon detects harnesses at every start, writes them as its machine's rows; "detect again"; a failed start updates the row; no polling; a model list for reference only | data.md §6.2 (`machine_harness`); runtime.md §9; permissions.md P8, X13 |
+| 45–46 | One @ mechanism, two sides; each recipient's delivery receipted by its side; the user has no delivery row; every notice is one message with an @; @manager allowed in an intent channel | data.md §2; chat.md §2, §3.2, §7; R §5.2 (the handoff is in the intent's channel) |
+| 47 | Not in the task | R §11.1, §12.3 |
+| 48 | At most one @ recipient per message; one delivery state; a void all or nothing; the case table 56 → 52 | chat.md §2, §8; inputs.md §1.5, §4 |
+| 49 | Slack's threads: any message may have one; a task's thread is under its announcing message; an agent answers in the same thread by default; the blind range is still its task's thread | chat.md §1, §3.2, §5, §6; data.md §6.2 (`task.thread_root`) |
+| 50 | What the user closed stays closed until the user starts it again; a close names the generation; the manager may not restart it; the intent shows it; workers go on | inputs.md §2.4; data.md §6.2; permissions.md W13, X1, X10; R §5.2 |
+| 51 | Emergency activation for the page machine only, simple: void, no compensation; state the two known costs | sync.md §5.3; inputs.md §4.11; R §10.7 |
+| 52 | The page shows five states; "did not take effect" covers a refusal and "accepted, then the target went away", told apart by fixed reason codes; an approval answer whose agent restarted reads "did not take effect: the agent restarted and the request ended with it" | inputs.md §1.2 |
+| 53 | The page machine changes only by the user running `workriver serve`, in two cases; three rules of a number; no transfer while the previous one runs; the removals | sync.md §5; data.md §6.1, §6.3; inputs.md §4.10, §4.11; R §3.3 |
+
+## 3. What the correction did not touch
+
+The direction-only parts (runtime.md sections 1, 3, 5–8, 10; sync.md sections 1, 2, 4, 7;
+perf.md; R §8) stand as in revision 3, except where a decision above removed something from
+them (handover, the model range) or a blocker's rule had to be stated there (the action
+record in runtime.md §2).
+
+# Revision 3
+
+### What changed in kind
+
+| | Revision 2 | Revision 3 |
+|---|---|---|
+| Language | Chinese | English, with a glossary (R §2) |
+| Scope | Everything detailed at once | N1's part fixed; N2–N6 direction; one-way doors listed (R §3) |
+| Packets | Kept for ever; a new machine replays from 1; schema append-only | Kept only to be sent; a stream can be sent whole; schema free (data.md §5) |
+| Input status | One outcome per input, plus "unknown" | Progress and result, two columns; a full case table (inputs.md) |
+| Stream of a row | By who wrote it ("all the manager writes is P", "all an agent says is M") | By what the record is (data.md §2) |
+| Chat's writes | Chat opened its own transactions | Chat joins the caller's transaction (chat.md §4) |
+| Recipients | Parsed mentions | Stored effective recipients; `owner` resolved at hand-over (chat.md §2) |
+| Output log | A JSONL file | A SQLite file per agent (runtime.md §3) |
+| Reminders | Retired as workflow | Idle reminders kept; the merge reminder dropped (runtime.md §6) |
+| Files | 8 | 9: `sync.md` split from `data.md` so the fixed part stands alone |
+
+### The user's decisions 25–41
+
+| # | Decision (short) | Done | Where |
+|---|---|---|---|
+| 25 | The user may stop any turn and close any agent from the page; close asks once, stop does not; both leave a system message; a stop names the turn; leftovers are the user's only | `agent_order` with `stop` (turn required), `close`, `sweep`; the system message on confirmation; re-arranging is the teamlead's. A closed manager or teamlead stays closed until "start again" | inputs.md §2.4; R §6, §8; R §11.6 |
+| 26 | Models: the manager's is a project setting; an intent carries the teamlead's and the workers' range; defaults from the project; `agent start` refuses outside the range; the product shows what really runs and does not judge | Columns on `project` and `intent`; the refusal at the command; `agent.runs_model`, `runs_version` | data.md §6.1, §6.2; runtime.md §9; R §9.1 item 10 |
+| 27 | The output log is one SQLite file per agent, written by the sidecar, not synced, not captured; indexed; bounded paging; no retention; size shown, warning near 10 GB; the harnesses' own files are not ours | As decided | runtime.md §3; R §8 |
+| 28 | Quota exhausted: record and show only | `agent.state = waiting_quota`, `quota_until`; the machine's quota state; a system message to the teamlead; nothing automatic | runtime.md §6; data.md §6.2 |
+| 29 | Idle reminders stay (10 and 30 minutes); judge the merge reminder | Kept, three situations, the `reminder` table against repeats, a deadline not a poll. The merge reminder is workflow: dropped, with the reason | runtime.md §6; code.md §3; data.md §6.2 |
+| 30 | Install and upgrade manual; versions on the machine page; a mismatch stops only sync; a daemon restart stops no agent; autostart is the user's; after a reboot the team is gone until the daemon starts | As decided | runtime.md §1, §10; sync.md §3, §6; R §10 |
+| 31 | Cutover complete and direct; nothing for old data | Stated; nothing in any table or module for it | data.md §6.4; R §1; code.md §5 item 12 |
+| 32 | English | Done; glossary | R §2 |
+| 33 | An @ never interrupts a running turn; "not delivered: busy"; the same between agents | As decided | chat.md §3.2; inputs.md §4.2 |
+| 34 | `react-virtuoso` approved, only it; measure a 10,000-message channel first | As decided | chat.md §9; R §9.2 N4 |
+| 35 | Emergency activation voids the whole unsynced tail; what synced stays; outside facts are not undone; the confirmation shows the watermark | As decided; receipts whose input is gone are listed | sync.md §5.2, §5.3; inputs.md §4.11 |
+| 36 | Only the teamlead decides findings; chores removed; no "mark as to-do" | As decided. The manager's own `todo` list stays; it is not a user's to-do | R §5.5, §11.9; data.md §6 |
+| 37 | The behaviour test is triggered from the machine page, never blocks; the page shows the executable, its version, the last passing version, "not tested" or the failure | Columns on `machine_harness`; the page | data.md §6.2; runtime.md §8; R §8 |
+| 38 | Progress and result are two columns; "cannot be confirmed" is reconciled by the system; every action has its id; one case left to the user, with Resend | As decided. One wrinkle: an approval answer whose agent died ends as "not accepted: the target is gone" | inputs.md §1.2–1.4; R §11.2 |
+| 39 | A complete case table: four kinds × fourteen situations, each cell an acceptance case | Written out in full, no "see elsewhere" | inputs.md §4; R §9.1 item 16 |
+| 40 | Reverses "keep every changeset": two ways to send in one format; packets deleted once everyone has them; a limit for offline machines; schema not restricted; the three-step upgrade; inputs processed because they have no result; of P1-2 only the shape check stays; no history page | As decided. Table shapes fixed now; the exchange is direction | data.md §5; sync.md §3, §4, §6; inputs.md §1.6 |
+| 41 | Performance: partial refresh on the "someone else's message" tier; "many changes at once" is a condition, not a number; switching to a large intent stays 200/500 ms, its graph's first layout 1 s / 1.5 s with a placeholder | As decided | perf.md §2 |
+
+### Round 2's findings
+
+All 24 are accepted, except where a decision replaces them (noted).
+
+| # | Finding (short) | Done | Where |
+|---|---|---|---|
+| P1-1 | A session per transaction; non-null keys; no empty packets | Fixed now | data.md §4; R §9.1 items 1, 2 |
+| P1-2 | Equal schema version does not stop an old packet skipping a table | Replaced by decision 40 except the shape check, which is fixed now: every change's table shape is checked before apply | data.md §5.2, §5.5 |
+| P1-3 | The same machine is not the same stream; chat cannot join an outer transaction | Fixed now: the writer matrix by record; chat takes the caller's transaction; a cross-stream order row is an idempotent second transaction | data.md §2, §4; chat.md §3.1, §4 |
+| P1-4 | Replay, reconnect and start-up reactions lack one gate | Fixed now: inputs are taken up only when project state is current and settled, in `ord`; `ord` is a stored counter, not a clock; reactions read present state and history triggers nothing | inputs.md §1.6; code.md §2; data.md §3 |
+| P1-5 | The external effects have no common receipt boundary | Fixed now: accept, act, confirm, record; action ids on every effect; an approval stays pending until an answer is confirmed; `sweep` may name a closed or unknown agent; the reactions' permission to carry out the user's operations is in the table | inputs.md §1.3, §2.3, §2.4; R §6 |
+| P1-6 | Delivery needs stable recipients and the real turn | Fixed now: `chat_recipient`; delivery bound to generation and turn; the turn's end names the action; per-recipient state and a summary | chat.md §2, §3.2; inputs.md §4.14 |
+| P1-7 | The blind boundary misses the brief, subscriptions and fetches | Fixed now: one function for every read path; the blind brief has no dependency notes; agents hold no subscriptions; attachments and diffs by the object's permission | R §6; chat.md §5; runtime.md §7 |
+| P1-8 | Handover and emergency rebuild lack crash-safe boundaries | Direction: settled in **N6**. Decided now what it rests on: the whole content replaces P in one transaction; receipts are kept and listed; no arbitration | sync.md §5; data.md §5.4 |
+| P1-9 | Completion can skip the handoff or leave a working team | Fixed now: `team finish` with its five conditions and its own handoff message; `intent done` needs the finished team; nothing restarts a finished team | R §5.1, §5.2; chat.md §7 |
+| P2-1 | Requesting a void and winning the race must show apart | Fixed now: a void is a request; the page shows "void requested" until the receipt; per recipient for a message | inputs.md §1.5, §4.6, §4.14 |
+| P2-2 | Machine identity must bind the connection, the stream's source and the input's target | Fixed now: a receipt only from the machine the input names, an order row only from the ordering machine; `attachment.held_by`. The pairing and the session binding: **N5** | runtime.md §4.2; data.md §6.2; sync.md §1 |
+| P2-3 | A stopped sync must tell retry, repair and loss apart | Direction: **N5**. The table of cases is given | sync.md §4 |
+| P2-4 | An exact-commit merge needs a verifiable record and a meaning for withdrawal | Fixed now: `request_sha`, `merged_sha`, `how`; the withdrawal read before merging; unverifiable is not recorded; review evidence bound to the line; what counts as unhandled | R §5.6; data.md §6.1 |
+| P2-5 | Module ownership would drift back to a centre | Fixed now for N1's modules: the store's registry; reads through the owner; `inputs` alone settles approvals; `work` split into `projects`, `work`, `merges`; `brief` its own module | code.md §4 |
+| P2-6 | Recovery lacks a durable event position and clear end states | Direction: **N2**. Decided now: close wins over recovery; a project made while the page runs gets its manager | runtime.md §2, §7, §11 |
+| P2-7 | Claude's N0 conditions and the leftover scan must be narrowed | Direction: **N3** (and N2 for the scan). The narrowed statements are in | runtime.md §5, §8 |
+| P2-8 | No comparable identity for "this project's checkout" | Fixed now: only "exists and is a git checkout" is checked; a past quota time is "last seen" | runtime.md §9; R §11.11 |
+| P2-9 | Segment acceptance and performance timing can pass without proving | Fixed now for N1 (stand-ins named; one database for the generator; four machines moved to N5). The measuring rules (trace id, commit time as the start, DOM assertion, frame windows, void batches, the sidebar's checks): **N4/N5** | R §9.1; perf.md §2, §5, §6 |
+| P2-10 | Delivery latency and unread counts are loosely defined | "Delivered" means handed to the agent; unread means @ of the user, with its index; the large intent keeps 200/500 ms (decision 41); one connection under load is item 21, **N5** | perf.md §2, §3, §4; chat.md §3.3 |
+| P3-1 | Drop the per-row history page | Dropped (also decision 40) | data.md §5.1; R §10.12 |
+| P3-2 | No reply protocol for the stop; keep merge queue fields only if used | The manager is prompted once, no protocol; `merge.rank` removed | runtime.md §7; data.md §6.1; R §11.12 |
+| P3-3 | Behaviour tests instead of source greps and a blanket 3× rule | Done: no grep test; the crate hides chat's tables; indexes and curves checked, the tiers are the gates; a segment re-runs what it changed | code.md §5 item 14; perf.md §3, §6 |
+| P3-4 | Chat's five tables: one purpose each; no plug-in interface; bounded pending | Done: recipients written once; a concrete service; `next_for` returns one | chat.md §2, §4 |
+| P3-5 | One wording of the status values; fewer time columns; a log that pages | Done: progress and result defined once (inputs.md §1.2) and referred to; `updated_at` only where shown; the output file is indexed | inputs.md §1.2; data.md §6; runtime.md §3 |
+
+The review's sections 4 and 5 (its view of revision 2's 14 objections and 11 open
+questions) agree with revision 2 except open question 2, which decision 41 settles; they are
+carried out as above. Its section 6 (what must be fixed before N1's tables, its domain
+logic, its command line and permissions) is the list of what is "fixed now" in R §3.
