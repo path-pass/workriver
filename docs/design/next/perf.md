@@ -1,144 +1,157 @@
-# next（第 2 版）：大数据量下的性能基准
+# next, revision 3: performance on a large data set
 
-主文档是 [README.md](README.md)。大量数据下页面的性能和延迟是验收基准之一。数值是用户定的，
-分两档，都在大数据量上量，取 p95：
+**Status: the numbers are the user's and are fixed.** The way of measuring is direction for
+N4 (one machine) and N5 (across machines); what it needs of the tables is fixed now
+(section 3). The main document is [README.md](README.md).
 
-- **努力目标**：达不到不阻塞，记为待改善。
-- **阻塞目标**：达不到，该段验收不通过。
+Two tiers, measured on the large data set, at p95:
 
-## 1. 大数据量
+- **Aim**: missing it does not block; it is recorded as "to improve".
+- **Blocking**: missing it fails that segment's acceptance.
 
-**定义**（用户定）：共约 50 万条消息（对话量按现在的 10–40 倍估）；至少一个 1 万条以上的
-频道；至少一个几百条消息的任务线程；几十个同时进行的 intent；其余对象按一年的量。
+## 1. The large data set
 
-现在的库大约两周攒下 1.36 万条事件、一百多个 unit、五百多条消息，约 16 MB。一年是 26 倍。
+The user's definition: about 500,000 messages in all (10 to 40 times today's conversation
+volume); at least one channel over 10,000 messages; at least one task thread of several
+hundred; dozens of intents under way at once; every other object at a year's volume.
 
-| | 现在（约两周） | 「一年」数据集 | 怎么得来 |
-|---|---|---|---|
-| 项目 / 机器 | 几个 / 2–3 | 6 / 4 | |
-| intent | 约 50 | 1 500 | ×26，取整 |
-| 分支线 | 一百多（unit） | 3 500 | ×26，取整 |
-| 任务 | 约一千 | 30 000 | 每条线 8–9 个 |
-| finding | | 45 000 | 每个审查任务 3–5 条 |
-| **消息** | 五百多 | **500 000** | 用户定的总量 |
-| agent（历史上起过的） | | 12 000 | |
-| 变更集（包） | 1.36 万条事件 | 约 1 400 000 | 每条消息约 2 个包（消息、排序或投递），其余写入约 40 万 |
-| 库的大小 | 约 16 MB | 生成后实测，写进报告 | 第 3 节第 19 项 |
+Today's database gathered in about two weeks: 13,600 events, a hundred-odd units, five
+hundred-odd messages, about 16 MB. A year is 26 times that.
 
-数据集里做出这几种形状：
-
-| 形状 | 内容 | 压的是什么 |
-|---|---|---|
-| **长频道** | 一个 intent 频道 60 000 条消息；另有 5 个在 10 000 条以上 | 打开频道、翻历史、未读 |
-| **长线程** | 一个任务线程 800 条；另有 20 个在 300 条以上 | 打开线程 |
-| **长消息** | 5% 的消息是交付说明或 handoff，每条 2–20 KB | 列表里的摘要、展开 |
-| **并发多** | 60 个 intent 同时在进行，分布在 4 台机器上，200 个活着的 agent 行，30 件在「等你」 | 侧边栏、变更流、局部刷新 |
-| **大 intent** | 一个 intent 有 120 条分支线、1 500 个任务、4 000 条 finding | workflow 图、任务列表、`brief` |
-
-另有一份「小」数据集（现在两周的量）作对照，用来区分「数据多了才慢」和「本来就慢」。
-
-## 2. 页面：量什么，目标是多少
-
-| # | 项目 | 起止 | 努力 | 阻塞 |
-|---|---|---|---|---|
-| 1 | 点击、打字、@ 补全、展开折叠 | 输入事件 → 下一帧画出 | 100 ms | 200 ms |
-| 2 | 切换 intent（含它的 workflow 和频道最新一屏） | 点击 → 可用 | 200 ms | 500 ms |
-| 3 | 打开频道（量长频道） | 点击 → 可用 | 200 ms | 500 ms |
-| 4 | 打开任务线程（量长线程） | 点击 → 可用 | 200 ms | 500 ms |
-| 5 | 打开任务详情 | 点击 → 可用 | 200 ms | 500 ms |
-| 6 | 自己发的消息出现在频道（先标未送达） | 按发送 → 画出 | 100 ms | 200 ms |
-| 7 | 未送达变已送达，单机 | 按发送 → 标记改变 | 100 ms | 300 ms |
-| 8 | 未送达变已送达，跨机器 | 同上 | 网络往返 + 100 ms | 网络往返 + 500 ms |
-| 9 | 别人的新消息从写入到显示，单机 | 对方的写入提交 → 画出 | 300 ms | 1 s |
-| 10 | 别人的新消息从写入到显示，跨机器 | 同上 | 500 ms | 1.5 s |
-| 11 | 往上翻加载一页历史（50 条） | 触发 → 画出，位置不跳 | 300 ms | 1 s |
-| 12 | 滚动（长频道、长线程、侧边栏） | 连续滚动 10 秒 | 不掉帧 | 不低于 30 帧，且没有超过 100 ms 的单次卡顿 |
-| 13 | 首次打开到可操作（冷，已登录） | 导航开始 → 侧边栏和当前视图可用 | 2.5 s | 5 s |
-| 14 | agent 实时输出从产生到显示 | sidecar 写进日志 → 画出（单机、跨机器各量） | 500 ms | 2 s |
-
-「可用」指该视图画完、能点。第 7、8 项的「已送达」指消息有了排序（进了频道）；
-被 @ 的 agent 收到提示是另一个时刻，报告里一并给出，不设目标（它取决于 agent 忙不忙）。
-
-用户没有单独给数、并入上面某一档的三项（并入方式是我定的，见主文档未决问题 2）：
-
-| # | 项目 | 并入 |
-|---|---|---|
-| 15 | 数据变更后的局部刷新（一个任务的状态变了 → 页面上那个节点变了） | 第 9、10 项的数；**另加一条：只发与该视图有关的请求**（脚本数请求数，多发即不合格） |
-| 16 | 并发多时的变更流（60 个 intent 每秒共 20 次变更，持续 60 秒） | 第 1、12 项的数：这期间点击和滚动仍达标 |
-| 17 | 大 intent 的 workflow 图（120 条线、1 500 个任务） | 第 2 项的阻塞值放宽到 1.5 s，拖动按第 12 项。这种 intent 少见 |
-
-## 3. 由此而来的硬要求
-
-1. **频道和线程分页读取。** 读接口按 `pos` 分页（[chat.md](chat.md) 第 4 节的 `read`），
-   一页 50 条，靠 `chat_order(intent_id, thread_id, pos)` 的索引。没有「读整个频道」的接口。
-2. **只渲染可见部分。** 消息列表、侧边栏、任务列表都窗口化。
-3. **「等你」和未读数靠索引，不扫表。**
-   - 未读：排序机器写 `chat_order` 时填一列 `at_human`（这条消息 @ 了人）。
-     建部分索引 `chat_order(intent_id, pos) WHERE at_human = 1`。
-     未读数 = 这个索引上 `pos > chat_read.upto` 的行数。
-   - 等你：gate 用部分索引 `task(intent_id) WHERE kind = 'gate' AND state = 'waiting'`；
-     审批用 `approval(agent_id) WHERE state = 'pending'`。
-   - 侧边栏只查进行中的 intent（`intent(project_id, rank) WHERE state IN ('draft','delegated')`），
-     不碰已结束的。
-4. **长消息在列表里显示摘要。** 交付说明、handoff 这类长消息在频道里只显示开头
-   （前 12 行或 1 200 字，取先到者），带「展开」。读接口对超过 4 KB 的正文只返回开头和
-   `long: true`；展开时再按消息 `id` 取全文。系统消息的卡片（交付、合并请求）显示的是结构化
-   记录的要点，正文同样折叠。任务详情里的交付说明和 handoff 显示全文。
-5. **任何读接口的耗时不随历史总量增长。** 小数据集和一年数据集上同一个接口的服务端耗时
-   相差 3 倍以上即不合格，不管绝对值（大 intent 的 workflow 接口随该 intent 的大小增长，
-   不在此列）。
-
-## 4. 同步一侧
-
-| # | 项目 | 怎么量 | 目标 |
-|---|---|---|---|
-| 18 | 新机器从头重放全部变更集（约 140 万个包） | 空库的机器加入 → 追平。本机回环和真实远端各量 | **只量，报告数字**；重放期间页面机器上第 6–10 项仍须达到阻塞目标 |
-| 19 | 库和变更集的增长 | 一年数据集生成后：库的总大小、`packet` 表的大小、平均每包字节数、`packet` 占库的比例 | 只量，报告数字 |
-| 20 | 落后一天的机器追平（约 5 000 个包） | 重连 → 追平 | 只量 |
-| 21 | 写入的吞吐 | 单机每秒写 200 条消息，持续 60 秒 | 这期间第 6、7、9 项仍达到阻塞目标 |
-
-第 18、19 项的数字决定「变更集全部保留、从头重放」能撑多久。数字难看是要让用户知道的
-事实，不是悄悄去做压缩或快照的理由。
-
-## 5. 怎么量（脚本化、可重复）
-
-**生成数据**：`workriver dev seed --profile small|year --seed N`（只在开发构建里有）。
-
-- 经存储层的写入函数写，所以每一行都有对应的变更集，和真实使用产生的库是同一种东西。
-- 同一个 `--seed` 生成相同的内容（ID 和时间戳由种子推出）。
-- 生成 4 台机器各自的库：先各写各的流，再按正常的同步追平。这顺带就是第 18 项的输入。
-
-**量页面**：`frontend/web/perf/` 下的 Playwright 脚本，无头 Chromium，固定的窗口大小。
-
-- 页面在关键点打标记（`performance.mark`）：视图可用、一条消息画出、标记改变、节点更新、
-  一行输出画出。只在带 `?perf=1` 时打。
-- 脚本读标记和 Resource Timing，数请求数；帧率和卡顿用 `requestAnimationFrame` 的间隔和
-  长任务（`PerformanceObserver`）算。
-- 写入一侧的时刻由脚本记（它调 API 的返回时刻）。跨机器的项目里，远端的时刻经一条控制
-  连接取，按同步探针的做法估时钟偏移，报告里写出误差上界和链路的网络往返时间。
-- 每项 50 次有效样本，前 3 次热身不计，p95 取排序后的第 48 个（和同步探针一致）。
-- 跨机器的两种环境：本机两个数据目录经 `ssh localhost`（可重复，进 CI）；真实的远端
-  （人工触发）。
-
-**量服务端**：每个读接口的耗时写进页面性能日志。
-
-**输出**：一个 JSON 加一页 Markdown 的表：每项的 p50 / p95、两档目标、达到哪一档、
-数据集的实际大小、机器和版本。存成该段任务的附件。`workriver perf` 负责汇总。
-
-**现有的页面性能日志：保留机制，换内容。** 现有的是：页面把首屏各请求的 Resource Timing
-按路由模板上报，服务端写日志，`workriver perf` 出汇总（`server/http/page_load.rs`、
-`api/initial-requests.ts`、`common/diagnostics/`）。它量的是旧的整库快照接口。
-路由模板全部换成新的读接口；上报、日志、汇总三段留用；新增交互的标记。
-不引入外部的性能监控服务。
-
-## 6. 放在哪一段验收
-
-| 段 | 量哪些 |
+| | The "year" set |
 |---|---|
-| N1 | 生成器；第 19、21 项的写入部分；每个读接口的服务端耗时和第 3 节第 5 条 |
-| N4（页面，单机） | 第 1–7、9、11–17 项；第 14 项的单机部分 |
-| N5（两台机器） | 第 8、10、18、20 项；第 14 项的跨机器部分 |
-| N6 及以后每一段 | 重跑全部；任何一项比上一段差 20% 以上要说明原因 |
+| Projects / machines | 6 / 4 |
+| Intents | 1,500 |
+| Lines | 3,500 |
+| Tasks | 30,000 |
+| Findings | 45,000 |
+| **Messages** | **500,000** |
+| Agents ever started | 12,000 |
 
-阻塞目标没达到：该段验收不通过。努力目标没达到：报告里记为待改善，写明差多少、
-慢在哪一层（接口、传输、画）。不允许为了达标去掉功能或把数据集改小。
+Shapes built into it:
+
+| Shape | Content |
+|---|---|
+| Long channels | One intent channel of 60,000 messages; five more over 10,000 |
+| Long threads | One task thread of 800; twenty more over 300 |
+| Long messages | 5% of messages are delivery notes or handoffs of 2 to 20 KB |
+| Many at once | 60 intents under way on 4 machines, 200 live agent rows, 30 intents "needing you" |
+| A large intent | 120 lines, 1,500 tasks, 4,000 findings |
+
+A "small" set (today's two weeks) is the control: it tells "slow because of volume" from
+"slow anyway".
+
+## 2. What is measured, and the tiers
+
+| # | Item | From → to | Aim | Blocking |
+|---|---|---|---|---|
+| 1 | A click, typing, @ completion, expand and collapse | The input event → the frame that shows it | 100 ms | 200 ms |
+| 2 | Switching to an intent: its title, its task list and the last screen of its channel usable. **Also for the large intent** | Click → usable | 200 ms | 500 ms |
+| 3 | Opening a channel (the long one) | Click → usable | 200 ms | 500 ms |
+| 4 | Opening a task thread (the long one) | Click → usable | 200 ms | 500 ms |
+| 5 | Opening a task's detail | Click → usable | 200 ms | 500 ms |
+| 6 | My own message appears in the channel, marked "not delivered" | Send → drawn | 100 ms | 200 ms |
+| 7 | "Not delivered" becomes delivered, one machine | Send → the mark changes | 100 ms | 300 ms |
+| 8 | The same, across machines | Send → the mark changes | round trip + 100 ms | round trip + 500 ms |
+| 9 | Someone else's new message, written → shown, one machine | The writer's commit → drawn | 300 ms | 1 s |
+| 10 | The same, across machines | The same | 500 ms | 1.5 s |
+| 11 | Paging up one page of history (50 messages) | Trigger → drawn, the anchor holding | 300 ms | 1 s |
+| 12 | Scrolling (a long channel, a long thread, the sidebar) | 10 s of scrolling | No dropped frame | Never under 30 frames a second over any 1 s window; no single frame over 100 ms |
+| 13 | First open to usable (cold, signed in) | Navigation start → the sidebar and the current view usable | 2.5 s | 5 s |
+| 14 | An agent's live output, produced → shown (one machine, and across) | The sidecar's write → drawn | 500 ms | 2 s |
+| 15 | **Partial refresh**: a task's state changes → that node changes on the page | The commit → drawn | As 9 and 10 | As 9 and 10 |
+| 16 | **The workflow graph's first layout** of the large intent; a placeholder shows until then | The data arrives → laid out | 1 s | 1.5 s |
+
+- "Usable" means the expected elements are in the DOM with their content and take a click.
+- **"Delivered" in 7 and 8 means handed to the agent**, not merely placed in the channel.
+  The scenario uses a scripted agent that is already idle. The two moments before it are
+  reported too: drawn optimistically, placed in the channel. A busy agent is a separate
+  scenario with no target.
+- Item 15 also requires that only requests belonging to that view are made; the script
+  counts them.
+- **"Many things changing at once" has no number of its own.** It is a test condition: 60
+  intents making 20 changes a second in all, for 60 seconds. Under it items 1, 2, 3 and 12
+  are measured again against their own tiers.
+- The sidebar has its own scripted checks: its request, what it draws, and its update when an
+  intent starts or stops needing the user; timed under items 13 and 15.
+
+## 3. What this requires — FIXED NOW where it touches tables
+
+1. **Channels and threads are read in pages**, 50 at a time, by `pos`, on an index
+   `chat_order(project_id, intent_id, thread_id, pos)`. No call reads a whole channel.
+2. **Only what is visible is rendered**: message lists, the sidebar, task lists are windowed
+   ([chat.md](chat.md) section 9).
+3. **"Needs you" and unread counts come from indexes, never from a scan.**
+   - Unread is "messages that @ the user after the read position": the partial index
+     `chat_order(project_id, intent_id, pos) WHERE at_human = 1`.
+   - A waiting gate: `task(intent_id) WHERE kind = 'gate' AND state = 'waiting'`.
+   - A pending approval: `approval(agent_id) WHERE state = 'pending'`.
+   - The sidebar reads intents under way only:
+     `intent(project_id, rank) WHERE state IN ('draft', 'delegated')`.
+4. **A long message shows as a summary in a list**: its first 12 lines or 1,200 characters,
+   with "expand". `read` returns only the beginning of a text over 4 KB and says it is long;
+   `full` fetches the rest. A task's detail shows delivery notes and handoffs whole.
+5. For the frequent queries the acceptance checks the index used, the rows returned, and
+   the curve from the small set to the year set. The hard gates are the tiers of section 2.
+
+## 4. The sync side (direction, N5)
+
+| # | Item | How | Target |
+|---|---|---|---|
+| 17 | A new machine receives everything (whole contents of every stream of the year set) | An empty machine joins → in step. Loopback and a real remote | Measured and reported, no target yet. Meanwhile items 6 to 10 must hold their blocking tier on the page machine |
+| 18 | Database and packet growth | After generating the year set and after packets are trimmed: file size, rows and bytes per table and index, the `packet` table before and after trimming | Measured and reported |
+| 19 | A machine a day behind catches up | Reconnect → in step | Measured and reported |
+| 20 | Write throughput | 200 messages a second on one machine for 60 s | Meanwhile items 6, 7 and 9 hold their blocking tier (the page half is measured in N4) |
+| 21 | One connection for notices and data | A backlog and a whole content being sent while short messages are written | Items 8 and 10 hold their blocking tier |
+
+## 5. How it is measured (direction; scripted and repeatable)
+
+**Generating**: `workriver dev seed --profile small|year --seed N`, in development builds
+only. It writes through the store's write function, so every row has its packet. The same
+seed gives the same content. In N1 it makes one database with a valid project stream and
+valid machine streams; bringing four machines in step with it is N5's.
+
+**The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium, a fixed
+window, a fixed 60 Hz frame clock.
+
+- One **trace id** follows an action through the write's commit, the output's append and
+  the page's mark, so start and end belong to the same event. The start is the commit's own
+  timestamp, not the moment the API call returned.
+- The page marks (`performance.mark`, only with `?perf=1`) after the expected DOM is there;
+  the script then asserts that DOM's content.
+- Frames come from `requestAnimationFrame` intervals and long tasks.
+- Across machines the two clocks' offset is estimated before and after each condition, as the
+  sync probe did; the report gives the error bound and the link's round trip, taken as a
+  light ping on the sync connection itself. A sample whose error bound exceeds its tier's
+  margin is void.
+- 50 valid samples an item, 3 warm-ups not counted, p95 the 48th.
+- A cold first open is reset the same way each time (a new browser context, the daemon
+  restarted, the OS file cache as left by a fixed warm-up read).
+- Two cross-machine environments: two data directories on one machine through
+  `ssh localhost` (repeatable; if no sshd answers, the batch is void, not passed), and a real
+  remote (run by hand).
+
+**The server**: each read call's time goes to the page performance log.
+
+**Output**: one JSON and one Markdown table: p50 and p95 per item, both tiers, which tier was
+met, the data set's real size, the environment. Attached to that segment's task.
+
+**The present page performance log is kept as a mechanism and re-pointed.** Today the page
+reports the first load's Resource Timing by route template, the service logs it, and
+`workriver perf` summarizes (`server/http/page_load.rs`, `api/initial-requests.ts`,
+`common/diagnostics/`). The route templates are replaced by the new read calls; reporting,
+logging and summary stay; the interaction marks are added. No outside monitoring service.
+
+## 6. Where each item is accepted
+
+| Segment | Items |
+|---|---|
+| N1 | The generator; the write half of item 20; section 3's indexes and curves on the read calls |
+| N4 (page, one machine) | 1–7, 9, 11–13, 15, 16; item 14 on one machine; the page half of item 20; "many things changing at once" |
+| N5 (two machines) | 8, 10, 17–19, 21; item 14 across machines; item 15 across machines |
+| N6 | Everything once more, as the whole system's acceptance |
+
+A segment re-runs the items of the paths it changed. A blocking tier missed fails the
+segment. An aim missed is recorded as "to improve" with how far and in which layer (the
+call, the transport, the drawing). A tier is not met by removing a feature or shrinking the
+data set.

@@ -1,102 +1,78 @@
-# next：第 2 版改了什么
+# next: changes in revision 3
 
-主文档是 [README.md](README.md)。本文逐条对应三样输入，各写处理结果和所在位置，方便复审：
-用户 11-30 的 24 条决定；任务开始后的追加；架构审查的 25 条意见。
-「R」指主文档 README.md。
+The main document is [README.md](README.md), "R" below. For each of the user's decisions 25
+to 41 and each of round 2's 24 findings: what was done and where. For a finding on a part
+that is direction only, the segment that will settle it is named.
 
-## 1. 整章重写的
+## 1. What changed in kind
 
-| 章 | 第 1 版 | 第 2 版 |
+| | Revision 2 | Revision 3 |
 |---|---|---|
-| 对话 | `message` 一张表，有 `reply_to` 和选项 | 频道 + 任务线程，独立模块，窄接口。新文件 chat.md |
-| 人的输入 | `decision` + `receipt` 两张通用表 | gate、审批、对 agent 的操作各自的表和结果。新文件 inputs.md |
-| 同步 | 自造的变更记录，页面机器与各机器互发各自的行，不转发 | session 扩展的变更集；页面机器是 hub，拉、推、转发；全部保留。data.md 第 4、5 节 |
-| 归属 | 每行 `owner` 是机器，接管时改 `owner` | `owner` 是 `hub` 或机器；项目流换一台机器接着写。data.md 第 1 节 |
-| 接管 | `epoch` 裁决、`orphan` 列表、两边都接管 | 正常交接 + 应急启用。data.md 第 6 节 |
-| Claude | A / B 两个候选 | 只有 A，并入实测。runtime.md 第 4、5 节 |
-| 模型分工 | `staffing` 规则和两处检查 | 只记录和显示。runtime.md 第 8 节 |
-| 代码划分 | 9 个 crate | 4 个 crate 加模块，放在最后。code.md 第 6 节 |
-| 性能 | 没有 | 新文件 perf.md，并入各段验收 |
+| Language | Chinese | English, with a glossary (R §2) |
+| Scope | Everything detailed at once | N1's part fixed; N2–N6 direction; one-way doors listed (R §3) |
+| Packets | Kept for ever; a new machine replays from 1; schema append-only | Kept only to be sent; a stream can be sent whole; schema free (data.md §5) |
+| Input status | One outcome per input, plus "unknown" | Progress and result, two columns; a full case table (inputs.md) |
+| Stream of a row | By who wrote it ("all the manager writes is P", "all an agent says is M") | By what the record is (data.md §2) |
+| Chat's writes | Chat opened its own transactions | Chat joins the caller's transaction (chat.md §4) |
+| Recipients | Parsed mentions | Stored effective recipients; `owner` resolved at hand-over (chat.md §2) |
+| Output log | A JSONL file | A SQLite file per agent (runtime.md §3) |
+| Reminders | Retired as workflow | Idle reminders kept; the merge reminder dropped (runtime.md §6) |
+| Files | 8 | 9: `sync.md` split from `data.md` so the fixed part stands alone |
 
-## 2. 用户的 24 条决定
+## 2. The user's decisions 25–41
 
-| # | 决定（摘要） | 处理 | 位置 |
+| # | Decision (short) | Done | Where |
 |---|---|---|---|
-| 1 | 输入写成页面机器的行，对方在自己的事务里核对后执行并回执；重连先收齐并落实项目级状态，再按顺序处理；每条必有结果；保留最小的作废 | 照做。执行和结果同一事务；作废是改自己那一行的 `voided_at`。**一处做不到**：要对外做事的输入多一种「结果未知」 | inputs.md 第 1 节；data.md 第 5.4 节；R 第 10 节第 2 条 |
-| 2 | gate、审批、对话三样分开设计 | 照做：各有表、目标写法、处理代码、结果的含义。另加第四样「对 agent 的操作」 | inputs.md 第 2–4 节；chat.md；R 第 10 节第 3 条 |
-| 3 | 对话改成频道形式；@ 决定打断谁；agent 只用命令发言；不摘录；已读未回；每个任务一个线程；盲审只见自己的线程；结构化记录以系统消息露出；顺序由 team 所在机器定；指示效力 | 照做。「打断」理解为空闲时交付，不停进行中的回合 | chat.md 全文；R 第 10 节第 4 条 |
-| 4 | worker 中途向 lead 提问由任务线程解决 | 照做 | chat.md 第 6 节 |
-| 5 | 审批断线期间一直等，不超时，不代答，不加额外机制 | 照做 | inputs.md 第 3 节 |
-| 6 | 对话是独立模块，窄接口；首版一种实现；后端范围划死；写「不做的」清单；界面先看现有组件 | 照做：`workriver-chat` crate；接口、范围、清单、对现有组件的判断 | chat.md 第 4、8、9 节；code.md 第 6.1 节 |
-| 7 | 评估用 SQLite 现成件替代自造同步协议 | 已被决定 23、24 和探针回答 | — |
-| 8 | 页面机器是 hub，只有它拉和推并转发；每台全量；接收规则改为只接受当前页面机器发来的数据；保留一条只传信号的长连接 | 照做。**一处合并**：信号和数据合用一条常开的连接 | data.md 第 5.1–5.3 节；R 第 10 节第 1 条 |
-| 9 | 人不直接建或改任务；人直接建的只有项目和 intent | 照做。并据此去掉人直接决定 finding 和 chore | R 第 5 节；R 第 10 节第 9 条 |
-| 10 | 人只能在页面机器上写入 | 照做 | R 第 5 节；runtime.md 第 6 节 |
-| 11 | 审查轮数上限不做成产品规则；工作流不由 workriver 强制，也不由内置指引规定 | 照做：去掉 `review_cap`，只统计显示；指引只教机制 | R 第 4.4、8 节 |
-| 12 | 三处改成只记录和显示：审查通过才能提合并、审查换厂商、合并前人确认 | 照做：去掉拒绝、`review_differs`、`staffing`、`merge_confirm`；合并请求上如实显示 | R 第 4.6 节；runtime.md 第 8 节 |
-| 13 | 流程规则来自项目的规则，经委派说明带给 teamlead；首版不带模板库 | 照做 | R 第 8 节；runtime.md 第 7.5 节 |
-| 14 | handoff 分层：任务只要一句交付说明；分支线、intent 结束强制 handoff；交付内容是频道里的消息；行里只存指向 | 照做 | chat.md 第 7 节；data.md 第 3.2 节 |
-| 15 | 不做强制接管的裁决；只做正常接管；应急命令带确认，旧机器作为普通机器重新加入，未同步的项目级改动作废 | 照做。作废的范围取得宽（含人的输入和 manager 的话） | data.md 第 6 节；R 第 10 节第 8 条 |
-| 16 | 推送被拦是审批或 gate；代码只走 git 远端；去掉 bundle、ssh 取分支、push 三级设置；合并请求记已推的分支和提交号；没有共同远端只能单机 | 照做 | R 第 1、4.6、6.1 节；data.md 第 3.2 节 |
-| 17 | crate / 模块最后重划；写明拥有什么状态、谁能调用 | 照做：4 个 crate，其余模块，各有状态和调用者 | code.md 第 6 节 |
-| 18 | manager 常驻，每个项目一个，不按需启动 | 照做 | runtime.md 第 9 节；R 第 1 节 |
-| 19 | Claude 选 A，不写 B；验收加协议的语言无关测试、升级后的行为测试、完整 PATH；并入 N0 的发现 | 照做 | runtime.md 第 2、4、5 节；R 第 12 节 N2、N3 |
-| 20 | 能力简化：机器记 harness 和版本、最近一次额度；地点只记审批方式；目录委派前现查，去掉 `site_probe`；不事先判断能否跑起来；委派不拿能力拦截 | 照做。现查确定不是检出时仍拒绝委派 | runtime.md 第 8 节；data.md 第 3 节；R 第 10 节第 10 条 |
-| 21 | 主键 UUIDv7；命令行只认完整 ID；编号只是页面的显示；引用任务像 @ 一样选中，存 ID；给 agent 的通知带 ID 和编号；可复制 ID | 照做 | data.md 第 2 节；chat.md 第 2 节 |
-| 22 | 首版不带模板库、`workriver ask` 与讨论；机器负载监控保留为单独模块 | 照做 | code.md 第 4、6.2 节 |
-| 23 | 同步尽量用现成件；对话延迟是首要指标；先验证再定 | 探针已做，结论并入；延迟进了性能目标 | data.md 第 5.2 节；perf.md |
-| 24 | 选 session 扩展 + 长连接；接受构建依赖；先对版本；冲突一律中止；写入只走挂 session 的连接；应用前核对归属；一律存 SQLite，无库外快路径 | 照做。另加「一次写入事务只写一条流」。「sqlite3_rsync 留作可选」一句已被追加作废 | data.md 第 4、5 节；R 第 10 节第 7 条 |
+| 25 | The user may stop any turn and close any agent from the page; close asks once, stop does not; both leave a system message; a stop names the turn; leftovers are the user's only | `agent_order` with `stop` (turn required), `close`, `sweep`; the system message on confirmation; re-arranging is the teamlead's. A closed manager or teamlead stays closed until "start again" | inputs.md §2.4; R §6, §8; R §11.6 |
+| 26 | Models: the manager's is a project setting; an intent carries the teamlead's and the workers' range; defaults from the project; `agent start` refuses outside the range; the product shows what really runs and does not judge | Columns on `project` and `intent`; the refusal at the command; `agent.runs_model`, `runs_version` | data.md §6.1, §6.2; runtime.md §9; R §9.1 item 10 |
+| 27 | The output log is one SQLite file per agent, written by the sidecar, not synced, not captured; indexed; bounded paging; no retention; size shown, warning near 10 GB; the harnesses' own files are not ours | As decided | runtime.md §3; R §8 |
+| 28 | Quota exhausted: record and show only | `agent.state = waiting_quota`, `quota_until`; the machine's quota state; a system message to the teamlead; nothing automatic | runtime.md §6; data.md §6.2 |
+| 29 | Idle reminders stay (10 and 30 minutes); judge the merge reminder | Kept, three situations, the `reminder` table against repeats, a deadline not a poll. The merge reminder is workflow: dropped, with the reason | runtime.md §6; code.md §3; data.md §6.2 |
+| 30 | Install and upgrade manual; versions on the machine page; a mismatch stops only sync; a daemon restart stops no agent; autostart is the user's; after a reboot the team is gone until the daemon starts | As decided | runtime.md §1, §10; sync.md §3, §6; R §10 |
+| 31 | Cutover complete and direct; nothing for old data | Stated; nothing in any table or module for it | data.md §6.4; R §1; code.md §5 item 12 |
+| 32 | English | Done; glossary | R §2 |
+| 33 | An @ never interrupts a running turn; "not delivered: busy"; the same between agents | As decided | chat.md §3.2; inputs.md §4.2 |
+| 34 | `react-virtuoso` approved, only it; measure a 10,000-message channel first | As decided | chat.md §9; R §9.2 N4 |
+| 35 | Emergency activation voids the whole unsynced tail; what synced stays; outside facts are not undone; the confirmation shows the watermark | As decided; receipts whose input is gone are listed | sync.md §5.2, §5.3; inputs.md §4.11 |
+| 36 | Only the teamlead decides findings; chores removed; no "mark as to-do" | As decided. The manager's own `todo` list stays; it is not a user's to-do | R §5.5, §11.9; data.md §6 |
+| 37 | The behaviour test is triggered from the machine page, never blocks; the page shows the executable, its version, the last passing version, "not tested" or the failure | Columns on `machine_harness`; the page | data.md §6.2; runtime.md §8; R §8 |
+| 38 | Progress and result are two columns; "cannot be confirmed" is reconciled by the system; every action has its id; one case left to the user, with Resend | As decided. One wrinkle: an approval answer whose agent died ends as "not accepted: the target is gone" | inputs.md §1.2–1.4; R §11.2 |
+| 39 | A complete case table: four kinds × fourteen situations, each cell an acceptance case | Written out in full, no "see elsewhere" | inputs.md §4; R §9.1 item 16 |
+| 40 | Reverses "keep every changeset": two ways to send in one format; packets deleted once everyone has them; a limit for offline machines; schema not restricted; the three-step upgrade; inputs processed because they have no result; of P1-2 only the shape check stays; no history page | As decided. Table shapes fixed now; the exchange is direction | data.md §5; sync.md §3, §4, §6; inputs.md §1.6 |
+| 41 | Performance: partial refresh on the "someone else's message" tier; "many changes at once" is a condition, not a number; switching to a large intent stays 200/500 ms, its graph's first layout 1 s / 1.5 s with a placeholder | As decided | perf.md §2 |
 
-## 3. 任务开始后的追加
+## 3. Round 2's findings
 
-| 追加 | 处理 | 位置 |
-|---|---|---|
-| 同步只用一套机制；sqlite3_rsync 完全不用；新机器和落后的机器从头或从进度重放；变更集全部保留，不压缩不快照；写明增长和「缺失时明确报错」 | 照做。由此带来对改表的限制，单列说明 | data.md 第 4.2、4.4、5.3 节；R 第 10 节第 6 条 |
-| 大数据量下的页面性能和延迟作为验收基准：数据规模与三种形状、要量的项目、量法、是否保留现有的页面性能日志、同步侧的重放耗时和增长 | 照做 | perf.md 全文 |
-| 用户定了两档数值（努力 / 阻塞）和大数据量的定义；硬要求：分页、只渲染可见部分、未读靠索引、长消息摘要还是全文、量重放耗时；数值直接写进验收 | 照做。用户没单独给数的三项并入了已有的档，列为未决问题 2 | perf.md 第 1–4、6 节；chat.md 第 3.1、3.4、4 节；R 第 12 节 |
+All 24 are accepted, except where a decision replaces them (noted).
 
-## 4. 架构审查的 25 条
+| # | Finding (short) | Done | Where |
+|---|---|---|---|
+| P1-1 | A session per transaction; non-null keys; no empty packets | Fixed now | data.md §4; R §9.1 items 1, 2 |
+| P1-2 | Equal schema version does not stop an old packet skipping a table | Replaced by decision 40 except the shape check, which is fixed now: every change's table shape is checked before apply | data.md §5.2, §5.5 |
+| P1-3 | The same machine is not the same stream; chat cannot join an outer transaction | Fixed now: the writer matrix by record; chat takes the caller's transaction; a cross-stream order row is an idempotent second transaction | data.md §2, §4; chat.md §3.1, §4 |
+| P1-4 | Replay, reconnect and start-up reactions lack one gate | Fixed now: inputs are taken up only when project state is current and settled, in `ord`; `ord` is a stored counter, not a clock; reactions read present state and history triggers nothing | inputs.md §1.6; code.md §2; data.md §3 |
+| P1-5 | The external effects have no common receipt boundary | Fixed now: accept, act, confirm, record; action ids on every effect; an approval stays pending until an answer is confirmed; `sweep` may name a closed or unknown agent; the reactions' permission to carry out the user's operations is in the table | inputs.md §1.3, §2.3, §2.4; R §6 |
+| P1-6 | Delivery needs stable recipients and the real turn | Fixed now: `chat_recipient`; delivery bound to generation and turn; the turn's end names the action; per-recipient state and a summary | chat.md §2, §3.2; inputs.md §4.14 |
+| P1-7 | The blind boundary misses the brief, subscriptions and fetches | Fixed now: one function for every read path; the blind brief has no dependency notes; agents hold no subscriptions; attachments and diffs by the object's permission | R §6; chat.md §5; runtime.md §7 |
+| P1-8 | Handover and emergency rebuild lack crash-safe boundaries | Direction: settled in **N6**. Decided now what it rests on: the whole content replaces P in one transaction; receipts are kept and listed; no arbitration | sync.md §5; data.md §5.4 |
+| P1-9 | Completion can skip the handoff or leave a working team | Fixed now: `team finish` with its five conditions and its own handoff message; `intent done` needs the finished team; nothing restarts a finished team | R §5.1, §5.2; chat.md §7 |
+| P2-1 | Requesting a void and winning the race must show apart | Fixed now: a void is a request; the page shows "void requested" until the receipt; per recipient for a message | inputs.md §1.5, §4.6, §4.14 |
+| P2-2 | Machine identity must bind the connection, the stream's source and the input's target | Fixed now: a receipt only from the machine the input names, an order row only from the ordering machine; `attachment.held_by`. The pairing and the session binding: **N5** | runtime.md §4.2; data.md §6.2; sync.md §1 |
+| P2-3 | A stopped sync must tell retry, repair and loss apart | Direction: **N5**. The table of cases is given | sync.md §4 |
+| P2-4 | An exact-commit merge needs a verifiable record and a meaning for withdrawal | Fixed now: `request_sha`, `merged_sha`, `how`; the withdrawal read before merging; unverifiable is not recorded; review evidence bound to the line; what counts as unhandled | R §5.6; data.md §6.1 |
+| P2-5 | Module ownership would drift back to a centre | Fixed now for N1's modules: the store's registry; reads through the owner; `inputs` alone settles approvals; `work` split into `projects`, `work`, `merges`; `brief` its own module | code.md §4 |
+| P2-6 | Recovery lacks a durable event position and clear end states | Direction: **N2**. Decided now: close wins over recovery; a project made while the page runs gets its manager | runtime.md §2, §7, §11 |
+| P2-7 | Claude's N0 conditions and the leftover scan must be narrowed | Direction: **N3** (and N2 for the scan). The narrowed statements are in | runtime.md §5, §8 |
+| P2-8 | No comparable identity for "this project's checkout" | Fixed now: only "exists and is a git checkout" is checked; a past quota time is "last seen" | runtime.md §9; R §11.11 |
+| P2-9 | Segment acceptance and performance timing can pass without proving | Fixed now for N1 (stand-ins named; one database for the generator; four machines moved to N5). The measuring rules (trace id, commit time as the start, DOM assertion, frame windows, void batches, the sidebar's checks): **N4/N5** | R §9.1; perf.md §2, §5, §6 |
+| P2-10 | Delivery latency and unread counts are loosely defined | "Delivered" means handed to the agent; unread means @ of the user, with its index; the large intent keeps 200/500 ms (decision 41); one connection under load is item 21, **N5** | perf.md §2, §3, §4; chat.md §3.3 |
+| P3-1 | Drop the per-row history page | Dropped (also decision 40) | data.md §5.1; R §10.12 |
+| P3-2 | No reply protocol for the stop; keep merge queue fields only if used | The manager is prompted once, no protocol; `merge.rank` removed | runtime.md §7; data.md §6.1; R §11.12 |
+| P3-3 | Behaviour tests instead of source greps and a blanket 3× rule | Done: no grep test; the crate hides chat's tables; indexes and curves checked, the tiers are the gates; a segment re-runs what it changed | code.md §5 item 14; perf.md §3, §6 |
+| P3-4 | Chat's five tables: one purpose each; no plug-in interface; bounded pending | Done: recipients written once; a concrete service; `next_for` returns one | chat.md §2, §4 |
+| P3-5 | One wording of the status values; fewer time columns; a log that pages | Done: progress and result defined once (inputs.md §1.2) and referred to; `updated_at` only where shown; the output file is indexed | inputs.md §1.2; data.md §6; runtime.md §3 |
 
-「接受」栏是 manager 的结论；后面是这一版实际怎么处理。
-
-| # | 意见（摘要） | 接受 | 处理 | 位置 |
-|---|---|---|---|---|
-| P1-1 | 强制接管与「只有一台页面机器」冲突；交接凭据不持久 | 因决定 15 缩小 | 不做强制接管。正常交接：交出的凭据是项目流里落盘的最后一包，旧机器重启后读得到，推到新机器前一直重试。应急启用的双写后果写明 | data.md 第 6.1、6.3 节；R 第 9 节第 6 条 |
-| P1-2 | 换主后项目行没有可用的安装和清理规则 | 因决定 15 缩小 | 没有「改 `owner`」这一步了：项目流换一台机器接着写。应急后对不上的机器把项目级数据从头重放重建。孤立的 team（它的 intent 正是被作废的改动）：重建后按「已放弃」停掉，要继续由 manager 新建 intent 接替 | data.md 第 1、6.3 节 |
-| P1-3 | 增量和快照没有一致的恢复边界 | ✓ | 变更集按流连续编号并带前一包的 `id`；跳号拒绝，同号不同包判为发散；行、包、进度同一事务。没有快照，只有重放 | data.md 第 4.1、5.3 节 |
-| P1-4 | 旧页面发出的决定仍会被 team 执行 | 因决定 15 缩小 | 人的输入在项目流里：正常交接前全部同步完；应急启用时没同步出来的一并作废。重连后先落实项目级状态再处理输入，每条核对目标 | data.md 第 5.4、6 节；inputs.md 第 1 节 |
-| P1-5 | 回执与执行分离会记错 | ✓ | 执行和结果同一事务；结果表的主键是输入的 `id`；对外做事用输入的 `id` 作幂等键，sidecar 记「已接单 / 已写出」，中断的记「结果未知」不自动重做；启动时补偿 `team.starting` 等 | inputs.md 第 1、3 节；runtime.md 第 2、7.3 节 |
-| P1-6 | 取消和审批要绑定用户看到的回合和请求 | ✓ | 取消的目标是（agent、代次、回合）；审批的目标是（agent、代次、请求键）；sidecar 最后再核对；审批区分选项和结构化回答 | inputs.md 第 3、4 节 |
-| P1-7 | 分出在旧 team 同意前就启动新 team | ✓ | 先让出再开新的，写成机制的用法；接替做成一次写入。产品不检查分出的顺序（决定 11） | R 第 6.3、6.4 节；R 第 10 节第 12 条 |
-| P1-8 | 「审查通过」「等人确认」没有绑定到实际合并的提交 | ✓，按决定 12 改 | 「必须审查通过」「必须人确认」改成只记录和显示。**保留**：合并请求绑定提交号；`merge` 记处理时看到的提交号和合并结果；撤回与合并的先后；git 成功而记录失败时按请求幂等补记 | R 第 4.6 节；data.md 第 3 节 |
-| P1-9 | 禁止 push 的项目没有主干分发路径 | 因决定 16 消失 | 代码只走 git 远端；没有共同远端的项目只能单机用，写成前提 | R 第 1 节 |
-| P1-10 | 盲审和统一授权表不构成实际的读写边界 | ✓ | 盲审按线程划范围，列表、直接读、订阅、附件、`brief` 用同一个范围；权限表按对象 × 动作重写；反应有自己的主体和一列；对端的权限写明；权限与状态核对同一事务；N1 用手写反例验收 | R 第 5 节；chat.md 第 5 节 |
-| P2-1 | 人的权限与异地操作有空档 | ✓ | 人不能启动 worker；人对别的机器上 agent 的取消、关闭、恢复、清残留走输入；地点由人和 manager 登记；接替是一次写入 | inputs.md 第 4 节；R 第 5 节 |
-| P2-2 | 合并之外的终态有推不动的路径 | ✓ | intent 终态优先；`team.failed` 和重试；`finished` 等 manager 的显示；gate 可 `dropped`；`finished` 的条件；停不要条件。审查上限和人覆盖 finding 两条因决定 9、11 不再存在 | R 第 4.1、4.2、4.4 节 |
-| P2-3 | 令牌签发方向和接管后的连接没交代 | ✓ | 机器之间不交换密钥：逐步写明谁核对什么；交接和应急后别的机器凭什么接受新的页面机器；移除机器；命令行不回退到人的令牌，启动 harness 时清掉人的开关 | runtime.md 第 6 节；data.md 第 6 节 |
-| P2-4 | 恢复没有区分连接中断和进程死亡 | ✓ | `lost` 与 `stopped` 分开；确认死亡才换代、才作废令牌；`hello` 加 `events` 补齐；worker 的恢复和重新指派命令；没有检出的 manager 的工作目录 | runtime.md 第 2、3、7 节 |
-| P2-5 | A 的握手承诺超出已核验的协议；B 的代价可更准确 | ✓ | 握手只核实测能核的；其余靠行为测试；Codex 完整选项要契约测试。B 不再写 | runtime.md 第 4.1、4.4、4.6 节 |
-| P2-6 | 地点能力、角色恢复、阶段验收没对齐 | 部分（manager 启动按决定 18，能力按决定 20） | N1 就交付统一的鉴权入口，测试夹具签发真令牌；跨厂商的检查已不存在；黑洞靠 ssh 保活判定并进 N5 验收；各段验收拆出失败和重试 | R 第 12 节；code.md 第 3.1 节 |
-| P2-7 | UUIDv7 的八位前缀不能作标识 | ✓ | 命令行只认完整 ID | data.md 第 2 节 |
-| P2-8 | 删掉首版的撤回协议 | 改为保留最小的作废（决定 1） | 作废是改输入自己那一行；目标处理到它时看到已作废就记失效；有结果后不提供作废。不再有「先收到撤回」的时序问题 | inputs.md 第 1 节 |
-| P2-9 | 减少重复的持久状态 | ✓ | 分支线不存合并状态；请求方和处理方各存自己的；审批只有 `pending` / `settled` 加结算方式 | data.md 第 3 节；inputs.md 第 3 节 |
-| P2-10 | 首版不必同时做按表快照和两套进度 | ✓ | 没有快照；进度就是每条流应用到第几包 | data.md 第 4、5 节 |
-| P2-11 | 九个 crate 可缩成模块 | 按决定 17 最后重划 | 4 个 crate；`node` 只装配，恢复逻辑在各自模块 | code.md 第 6 节 |
-| P3-1 | 现状清单和依赖表的口径 | ✓ | 更正了「现有没有审查上限」的说法；依赖只有一句话，不再有图和表两份 | R 第 14 节；code.md 第 6.1 节 |
-| P3-2 | 模型分工先写实际规则，推迟候选矩阵 | ✓，按决定 12 改 | 整个去掉，只记录和显示；修复任务靠 `cause` 识别 | runtime.md 第 8 节 |
-| P3-3 | 推迟交付路径未消费的配置与视图 | ✓ | 去掉 `site_probe`、消息里的选项、`merge_confirm`、push 设置；逐行历史的界面不在首版的验收里 | data.md 第 3.3 节 |
-| P3-4 | 验收看行为，不用机械阈值 | ✓ | 检查项改成所有权和行为；权限用手写反例；中断测试；不再数锁和定时器 | code.md 第 5 节；R 第 12 节 |
-
-manager 没有列为接受的（P1-1、P1-2、P1-4、P1-9、P2-6、P2-11）都因用户的决定而变了形，
-处理见上表。
-
-## 5. 第 1 版里保留下来的
-
-- 概念：项目、地点、intent 与 team 两半、teamlead、分支线、任务、finding、gate、接替、分出、待办。
-- 掉线不停工：agent 的命令只到本机。
-- sidecar 经 WebSocket 连守护进程；一套令牌，一个入口。
-- worker 只经 `workriver agent start` 产生。
-- 会话恢复靠 `workriver brief`；先试 harness 自己的恢复。
-- 重做就做彻底：旧机制去掉，不并存。
-- 代码差分、附件不随行同步，现取。
-- 分段的次序：先单机，再跨机器。
+The review's sections 4 and 5 (its view of revision 2's 14 objections and 11 open
+questions) agree with revision 2 except open question 2, which decision 41 settles; they are
+carried out as above. Its section 6 (what must be fixed before N1's tables, its domain
+logic, its command line and permissions) is the list of what is "fixed now" in R §3.

@@ -1,262 +1,302 @@
-# next（第 2 版）：对话——频道与任务线程
+# next, revision 3: chat — channels and task threads
 
-主文档是 [README.md](README.md)。对话是一个独立的模块（`workriver-chat`）。它对外只有
-第 4 节那一组接口；任务规则、agent 运行时、页面、命令行都只经这组接口用它，不碰它的表。
-首版只有一种实现：本机 SQLite 加现有的同步。不做可插拔的框架。
+**Status: FIXED NOW**, except section 9 (the page's components), which is direction for N4.
+The main document is [README.md](README.md).
 
-## 1. 形状
+Chat is one module, the crate `workriver-chat`. It owns its tables. The work rules, the
+agent runtime, the page service and the command line use it through the functions of
+section 4 and never read or write its tables. There is one implementation: the main SQLite
+database and the ordinary sync. It is a concrete service, not a plug-in interface.
 
-| | 是什么 | 谁在里面 | 负责人 |
+## 1. Shape **[one-way]**
+
+| | What | Who is in it | Owner |
 |---|---|---|---|
-| **项目频道** | 每个项目一个 | 人、manager | manager |
-| **intent 频道** | 每个 intent 一个，委派后可用 | 人、manager、该 intent 的 teamlead 和 worker | teamlead |
-| **任务线程** | 每个任务一个，挂在它的 intent 频道下 | 同 intent 频道 | teamlead |
+| **Project channel** | One per project | The user, the manager | The manager |
+| **Intent channel** | One per intent; usable once delegated | The user, the manager, that intent's teamlead and workers | The teamlead |
+| **Task thread** | One per task, under its intent's channel | As the intent channel | The teamlead |
 
-- 一个频道就是一条线。没有「回复挂在某条消息上」，没有待回复的跟踪。
-- 线程只有任务线程这一种。任务的说明、worker 的提问、交付通知、finding 都在它的线程里。
-- 频道和线程不用建：项目频道由项目 `id` 指代，intent 频道由 intent `id` 指代，线程由任务
-  `id` 指代。没有频道表，没有成员表；谁在里面由角色算出（第 5 节）。
-- 模块自己不认识「任务」「intent」：它只见三种不透明的位置
-  `Place::Project(id)`、`Place::Intent(id)`、`Place::Thread { intent, thread }`。
+- A channel is one line. There is no reply attached to a message and no tracking of replies
+  owed.
+- A task thread is the only kind of thread. A task's text, its worker's questions, its
+  delivery, its findings are in its thread.
+- Channels and threads are not created. A project's id names its channel, an intent's id its
+  channel, a task's id its thread. There is no channel table and no member table.
+- The module does not know what a task or an intent is. It knows three opaque places:
+  `Place::Project(id)`, `Place::Intent(id)`, `Place::Thread { intent, thread }`.
 
-## 2. 消息
+## 2. Messages
 
-**`message`**（写的人在页面机器上 → 项目流；agent 写的 → 它所在机器的机器流）
+**`message`** — stream: the stream of the transaction that writes it
+([data.md](data.md) section 2).
 
-| 列 | 说明 |
+| Column | |
 |---|---|
-| `project_id` `intent_id?` `thread_id?` | 位置。三种 `Place` 各对应一种填法 |
-| `author` | `human`、agent 的 `id`，或 `system` |
+| `project_id`, `intent_id?`, `thread_id?` | The place |
+| `author` | `human`, an agent's id, or `system` |
+| `author_generation?`, `author_turn?` | For an agent: the turn it posted in |
 | `kind` | `text` / `system` |
-| `text` | 正文。Markdown |
-| `record_kind?` `record_id?` | 系统消息指向的结构化记录（第 7 节） |
-| `voided_at?` | 人作废一条还没送达的消息（[inputs.md](inputs.md) 第 1 节） |
+| `text` | Markdown |
+| `record_kind?`, `record_id?` | A system message's record (section 7) |
+| `ord?`, `machine_id?`, `void_at?` | When it is an input: [inputs.md](inputs.md) section 1.1. Every message in P has an `ord` |
+| `resend_of?` | The message this one re-sends |
 
-- 只插入。没有编辑，没有删除（作废只对未送达的、人写的消息）。
-- **@**：正文里写成 `<@agent:ID>`、`<@human>`；引用任务写成 `<#task:ID>`。页面的输入框里
-  像选人一样选中，存进去的是 ID；显示时换成名字和显示编号。命令行里 agent 直接写这种记号
-  （通知里给它的就是这种记号，照抄即可）。
-- 被 @ 的对象另存一张表，供投递查询：
+- Insert only. No edit, no delete. `void_at` is the one column that changes.
+- A reference in the text is written `<@agent:ID>`, `<@human>`, `<#task:ID>`. The page's
+  input box picks them like names; what is stored is the id.
 
-**`mention`**（`message_id`，`target`：`human` 或 agent 的 `id`）与消息同一事务写入。
+**`chat_recipient`** — who is to be prompted. Written once, with the message, in the same
+transaction. **[one-way]**
 
-## 3. 顺序、投递、已读
-
-### 3.1 顺序由频道的排序机器定
-
-| 频道 | 排序机器 |
+| Column | |
 |---|---|
-| 项目频道 | 页面机器 |
-| intent 频道和它的任务线程 | team 所在机器 |
+| `message_id`, `recipient` (the key) | `recipient` is `human`, `agent:<id>`, or `owner` |
+| `why` | `mention` / `default` / `system` |
 
-**`chat_order`**（`message_id` 主键，`project_id`，`intent_id?`，`thread_id?`，`pos` INTEGER，
-`at_human` INTEGER：这条消息 @ 了人）
-由排序机器写（项目频道 → 项目流；intent 频道 → 那台机器的机器流）。`pos` 在一个频道内
-（连同它的所有线程）从 1 递增。
-
-- 排序机器自己写的消息：与消息同一事务写 `chat_order`。
-- 别的机器写的消息（人在页面机器上发到 intent 频道）：同步到排序机器后，它写 `chat_order`。
-- **一条消息有了 `chat_order` 才算进了频道。** 之前页面把它显示在末尾，标「未送达」。
-  所以对话的「未送达」有两层，页面用同一个标记：还没排上（没到 team 所在机器）；
-  排上了但还没交给被 @ 的 agent（见下）。
-- intent 没委派时没有排序机器，它的频道不可用；这时人和 manager 在项目频道里谈它。
-- intent 结束或放弃后，它的频道还能读。排序机器在线时还能发，但没有 agent 会被交付。
-
-### 3.2 @ 决定打断谁
-
-| 谁发的 | 带 @ | 不带 @ |
+| Who wrote it | With @ | Without @ |
 |---|---|---|
-| 人 | 交给被 @ 的 agent | 交给负责人（项目频道：manager；intent 频道和线程：teamlead） |
-| agent | 交给被 @ 的 agent；`<@human>` 让该 intent（或项目）标「等你」 | 只是发在频道里，谁也不打断 |
-| 系统消息 | 按第 7 节各自写明的对象 | |
+| The user | Each agent named | `owner`: the channel's owner |
+| An agent | Each agent named; `<@human>` marks the intent (or project) "needs you" | Nobody. It is in the channel and interrupts no one |
+| A system message | As section 7 says for its record | |
 
-「交给」的意思是：那个 agent 空闲时，把这条消息作为一次提示发给它。它正在一个回合里就等
-回合结束，**不打断正在进行的回合**（停回合是另一个明确的操作，[inputs.md](inputs.md) 第 4 节）。
-交付时提示的开头写明谁说的、在哪个频道或线程、消息的 ID，以及「此前还有 N 条你没读过，
-用 `workriver chat read` 看」。别人写的正文经 `quote` 包起来。
+- A named agent is that agent and no other, for ever.
+- `owner` is resolved **when the message is handed over**, by the machine where the owner
+  runs: the project's manager, or the intent's teamlead (`team.lead_agent_id`). The delivery
+  row records which agent it was.
+- Once a delivery row exists for a recipient, that recipient is never prompted with this
+  message again by the system, whatever changes later.
+- Duplicates are removed when the message is written. A recipient the author may not reach
+  (section 5) is not written; the post is refused with the reason.
 
-**指示的效力**写在提示的开头，也写在指引里：人的话对所有 agent 是指示；teamlead 的话对
-自己的 worker 是指示；manager 的话对 teamlead 是项目级的安排；worker 的话只是提问和报告。
+## 3. Order, delivery, read
 
-### 3.3 投递记录
+### 3.1 Order
 
-**`chat_delivery`**（`message_id`，`agent_id` 联合主键；写在该 agent 所在机器的机器流）
-
-| 列 | 说明 |
+| Channel | Its ordering machine |
 |---|---|
-| `generation` | 交给了哪一代 |
-| `state` | `delivered` / `answered` / `no_reply` / `unknown` / `void` |
-| `reason?` | `void` 的原因：agent 已关闭、intent 已放弃、消息已作废、盲审期间不可见 |
+| Project channel | The page machine |
+| Intent channel and its threads | The team's machine |
 
-| 页面显示 | 条件 |
+**`chat_order`** (`message_id` the key, `project_id`, `intent_id?`, `thread_id?`,
+`pos` INTEGER, `at_human` INTEGER) — written by the ordering machine: in P for the project
+channel, in its machine stream for an intent channel. `pos` counts within a channel, its
+threads included. `at_human` says the message @s the user.
+
+- **When the message's stream is the channel's ordering stream**, the order row is written
+  in the same transaction as the message.
+- **Otherwise** (the user or the manager posting in an intent channel, even one that runs on
+  the page machine; a teamlead's handoff into the project channel), the ordering machine
+  writes the order row in a transaction of its own when the message is there. It is
+  idempotent by its key.
+- A message is in its channel once it has an order row. Until then the page shows it at the
+  end, "not delivered".
+- An intent's channel cannot be used before the intent is delegated: it has no ordering
+  machine. After the intent ends, its channel can be read.
+
+### 3.2 Delivery
+
+To deliver is to give the message to the agent as a prompt when it is idle. **An @ never
+interrupts a running turn**: it is delivered at once to an idle agent and held for a busy
+one. This holds between agents too. To stop a turn there is "stop turn".
+
+The prompt begins with who said it, where, the message's id, and how many messages in that
+place the agent has not seen. Text written by others goes through the one quoting function.
+
+How much a message binds is said in that first line and in the guides: the user's words
+bind every agent; a teamlead's bind its workers; a manager's are project-level arrangements
+for a teamlead; a worker's are questions and reports.
+
+**`chat_delivery`** — the receipt, in the stream of the machine the recipient runs on.
+
+| Column | |
 |---|---|
-| 未送达 | 还没有 `chat_order`，或该交付的 agent 还没有 `chat_delivery` |
-| 已送达 | `delivered`：已作为提示交给 agent，它的回合还没结束 |
-| （无标记） | `answered`：那个回合里 agent 在同一个频道或线程发过言 |
-| **已读未回** | `no_reply`：那个回合结束了，agent 没有在同一个频道或线程发言 |
-| 结果未知 | `unknown`：交给 sidecar 后没等到确认。不自动重发；人可以再 @ 一次 |
-| 失效 | `void` 加原因 |
+| `message_id`, `recipient` (the key) | As in `chat_recipient` |
+| `agent_id`, `generation`, `turn?` | Who it was handed to, and the turn that prompt started |
+| `progress`, `reason?`, `result?` | [inputs.md](inputs.md) section 1.2. Result: `handed`, then `answered` / `not_answered` |
 
-- 「已读未回」只是如实标出，不追。人看到了再问一次。
-- agent 的发言只有 `workriver chat post` 这一种方式。**不从 agent 的输出里自动摘录。**
-- 交付用消息的 `id` 作幂等键（同 [inputs.md](inputs.md) 第 3 节的做法）。
-- 回合结束的判定来自 sidecar 的通知。agent 自己开始的回合（没有人发话）不算
-  （[runtime.md](runtime.md) 第 4.2 节）。
+- The action id of a delivery is `(message_id, recipient)`.
+- The turn's end comes from the sidecar with the turn and the prompt that started it. Only
+  the delivery whose action id is that prompt is settled: `answered` if the agent posted in
+  the same place with that `author_turn`, else `not_answered`. A turn the harness started by
+  itself settles nothing.
+- "Read, not answered" is shown and nothing more. Nobody is chased.
+- An agent speaks only by `workriver chat post`. Nothing is taken from its output.
 
-### 3.4 人的已读
+What the page shows for one recipient:
 
-**`chat_read`**（项目流）（`project_id`，`intent_id?`，`thread_id?`，`upto`：读到的 `pos`）
+| Shown | When |
+|---|---|
+| not delivered: B offline | No order row, and the machine is offline |
+| not delivered: busy | Ordered, no delivery row, the agent is working or blocked |
+| not delivered | Ordered, no delivery row, otherwise |
+| delivered | `confirmed`, `handed`, the turn still running |
+| (nothing) | `answered` |
+| read, not answered | `not_answered` |
+| not accepted: reason | `not_accepted` |
+| checking / could not confirm | `unconfirmed` ([inputs.md](inputs.md) section 1.4) |
 
-- 侧边栏的「等你」和未读数用它算：`chat_order` 里 `at_human = 1` 且 `pos > upto` 的行数，
-  走部分索引，不扫消息表（[perf.md](perf.md) 第 3 节）。
-- 只有人有已读位置。agent 的「读没读」看 `chat_delivery`；`workriver chat read` 不留记录。
+A message with several recipients shows each recipient's mark; its summary is the least
+advanced one.
 
-## 4. 对外的接口
+### 3.3 The user's read position
 
-模块对外只有这些。类型写成 Rust 的样子是为了说清边界，不是实现。
+**`chat_read`** (P): `project_id`, `intent_id?`, `thread_id?`, `upto` (a `pos`).
+
+- "Unread" means messages that @ the user and lie after `upto`: rows of `chat_order` with
+  `at_human = 1` and `pos > upto`. It is counted on a partial index
+  `chat_order(project_id, intent_id, pos) WHERE at_human = 1`, never by scanning messages.
+- Only the user has a read position.
+
+## 4. The interface **[one-way]**
+
+Written as Rust to fix the boundary; it is not the implementation.
 
 ```rust
-/// 调用者算好的可见范围。模块只照它过滤，不自己判断角色。
-struct Scope { who: Author, places: Vec<PlaceFilter> }
+/// What a caller may read and where it may post. Built by `access` from the database,
+/// for the caller and the moment of the call.
+pub struct Scope { who: Author, read: Places, post: Places }
 
-trait Chat {
-    /// 发一条。返回消息的 id。检查：who 在 scope 里能不能在这个 place 发。
-    fn post(&self, scope: &Scope, place: Place, text: &str, record: Option<RecordRef>) -> Result<MessageId>;
+impl Chat {
+    // Writes take the caller's open transaction. The message, its recipients, and (when the
+    // streams agree) its order row commit with whatever else the caller writes in it.
+    pub fn post(&self, tx: &mut WriteTx, scope: &Scope, place: Place, text: &str,
+                record: Option<RecordRef>) -> Result<MessageId>;
+    pub fn request_void(&self, tx: &mut WriteTx, scope: &Scope, message: MessageId) -> Result<()>;
+    pub fn mark_read(&self, tx: &mut WriteTx, scope: &Scope, place: Place, upto: Pos) -> Result<()>;
 
-    /// 按频道或线程读，按 pos 排序，分页。带上每条的投递状态。
-    /// 长消息只带开头；全文用 full 取。
-    fn read(&self, scope: &Scope, place: Place, before: Option<Pos>, limit: u32) -> Result<Page>;
-    fn full(&self, scope: &Scope, message: MessageId) -> Result<Message>;
+    // The delivery side, called by the agent runtime.
+    pub fn next_for(&self, read: &ReadTx, agent: AgentId) -> Result<Option<Pending>>;   // one, in order
+    pub fn accept(&self, tx: &mut WriteTx, d: DeliveryKey, to: Turn, outcome: Accept) -> Result<()>;
+    pub fn confirm(&self, tx: &mut WriteTx, d: DeliveryKey, outcome: Confirm) -> Result<()>;
+    pub fn turn_ended(&self, tx: &mut WriteTx, turn: Turn, by: Option<DeliveryKey>) -> Result<()>;
 
-    /// 一个 agent 该被交付而还没交付的消息，按顺序。
-    fn pending_for(&self, scope: &Scope, agent: AgentId) -> Result<Vec<Message>>;
+    // Reads. A long message comes with its beginning only; `full` fetches it.
+    pub fn read(&self, read: &ReadTx, scope: &Scope, place: Place, before: Option<Pos>, limit: u32) -> Result<Page>;
+    pub fn full(&self, read: &ReadTx, scope: &Scope, message: MessageId) -> Result<Message>;
+    pub fn unread(&self, read: &ReadTx, scope: &Scope) -> Result<Vec<Unread>>;
 
-    /// 投递标记：已交给 agent；它的那个回合结束了；交付失效。
-    fn mark_delivered(&self, message: MessageId, agent: AgentId, generation: u32, outcome: Delivered) -> Result<()>;
-    fn mark_turn_ended(&self, agent: AgentId, generation: u32) -> Result<()>;
+    // The user's page only.
+    pub fn subscribe(&self, scope: &Scope) -> Subscription;
 
-    /// 人的已读位置。
-    fn mark_read(&self, scope: &Scope, place: Place, upto: Pos) -> Result<()>;
-
-    /// 作废一条还没送达的消息（只有人，只对自己写的）。
-    fn void(&self, scope: &Scope, message: MessageId) -> Result<()>;
-
-    /// 订阅 scope 内的新消息、排序、投递状态的变化。
-    fn subscribe(&self, scope: &Scope) -> Subscription;
-
-    /// 未读和「等你」的计数，给侧边栏。
-    fn unread(&self, scope: &Scope) -> Result<Vec<Unread>>;
+    // The module's own reaction: order a message that arrived from another stream.
+    pub fn order_arrived(&self, tx: &mut WriteTx) -> Result<u32>;
 }
 ```
 
-模块内部还有一件事不对外：收到别的机器写的消息时，如果本机是那个频道的排序机器，
-给它写 `chat_order`。这是模块自己对变更通知的反应。
+- `WriteTx` is the store's write transaction. It carries the stream and the principal.
+  `post` takes the message's stream from it.
+- `next_for` returns one message, never a list: the queue can be as long as a channel.
+- `Turn` is `(agent, generation, turn)`.
+- `subscribe` exists for the user's page alone. Agents have no subscription: the command line
+  asks and gets an answer.
 
-**模块拥有的状态**：`message`、`mention`、`chat_order`、`chat_delivery`、`chat_read`
-五张表，别无其它（没有内存里的队列）。它经存储层的写入函数写这些表；别的模块的代码里
-不出现这五个表名，有一条测试守着。
+**State the module owns**: `message`, `chat_recipient`, `chat_order`, `chat_delivery`,
+`chat_read`. Nothing in memory but subscribers. The crate exports no table name and no SQL;
+other code cannot reach these tables except through the functions above.
 
-**谁通过它做什么**
-
-| 调用者 | 用哪些 | 做什么 |
+| Caller | Uses | For |
 |---|---|---|
-| 页面服务 | `read`、`post`、`mark_read`、`void`、`subscribe`、`unread` | 人看、人说、未读、局部刷新 |
-| 命令行（经本机 API） | `post`、`read` | agent 发言和回看 |
-| 任务规则 | `post`（系统消息） | 交付、gate、finding、合并请求、handoff 的露出；拿回消息 `id` 存进自己的行 |
-| 人的输入的处理 | `post`（系统消息） | gate 被回答、审批的结果 |
-| agent 运行时 | `pending_for`、`mark_delivered`、`mark_turn_ended` | agent 空闲时取该交给它的消息，经 sidecar 发出后标记 |
-| 权限 | 构造 `Scope` | 见第 5 节 |
+| Page service | `read`, `full`, `post`, `mark_read`, `request_void`, `subscribe`, `unread` | The user reads and speaks |
+| Command line, through the local API | `post`, `read`, `full` | An agent speaks and looks back |
+| Work rules | `post` with a record, inside their own transaction | Delivery, handoff, findings, merge requests; they store the returned id in their own row |
+| Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
+| Agent runtime | `next_for`, `accept`, `confirm`, `turn_ended` | Hand a message to an idle agent |
+| `access` | builds `Scope` | Section 5 |
 
-## 5. 谁看得到、谁能说
+## 5. Who reads, who posts **[one-way]**
 
-`Scope` 由权限模块从库里算（[README.md](README.md) 第 5 节），模块的 `read`、`pending_for`、
-`subscribe`、`unread` 用同一个过滤函数。所以列表、直接读、订阅、交付四条路不会各有一套规则。
+`access` builds the `Scope`; the module filters `read`, `full`, `next_for`, `unread` and
+`subscribe` with the same function. A list, a direct read, a delivery and a subscription
+cannot disagree.
 
-| 谁 | 项目频道 | intent 频道 | 任务线程 |
+| Who | Project channel | Intent channel | Task thread |
 |---|---|---|---|
-| 人 | 读、发 | 读、发 | 读、发 |
-| manager | 读、发 | 本项目的：读、发 | 读、发 |
-| teamlead | 只能发 intent 结束的 handoff（一条系统消息）；不能读 | 自己的 intent：读、发 | 读、发 |
-| worker | — | 自己的 intent：读、发 | 读、发 |
-| **盲审 worker**（盲审任务交付前） | — | — | **只有自己任务的线程**：读、发 |
+| The user | read, post | read, post | read, post |
+| Manager | read, post | its project's: read, post | read, post |
+| Teamlead | no read; no post (its handoff arrives there through `team finish`, section 7) | its intent's: read, post | read, post |
+| Worker | — | its intent's: read, post | read, post |
+| **Blind worker** | — | — | **its own task's thread only**: read, post |
 
-盲审 worker 的范围：`places` 里只有它那个任务的线程。别的线程里即使有人 @ 它，也不交付
-（记 `void`：「盲审期间不可见」），发的人看得到这个结果。交付后它成为普通 worker。
+A blind worker is a worker holding a blind review task not yet delivered. Its scope is that
+one thread, for every function. A message elsewhere that @s it is not delivered
+(`not_accepted`: not visible during a blind review), and its author sees that. A system
+message in its thread shows the record's own text only; a card that refers to an object
+outside the thread shows no more than the id. After it delivers, it is an ordinary worker;
+the scope is built anew at every call, so nothing carries over.
 
-## 6. 任务线程里有什么
+## 6. What is in a task thread
 
-| 内容 | 谁发 | 形式 | 交给谁 |
+| Content | Written by | Form | Recipient |
 |---|---|---|---|
-| 任务的说明 | 建任务时系统发 | 系统消息，指向任务 | 任务有 agent 时 @ 它 |
-| teamlead 给 worker 的话 | teamlead | 文本，@worker | worker |
-| worker 中途的提问、报告 | worker | 文本，@teamlead | teamlead |
-| 交付 | worker 的 `task deliver` | 系统消息：交付说明，指向任务 | @teamlead |
-| finding | 审查任务交付时系统逐条发 | 系统消息，指向 finding | 随交付一起 @teamlead |
-| finding 的决定 | 系统 | 系统消息 | 不 @ |
-| gate 开始等人 / 被回答 | 系统 | 系统消息，指向 gate | 等人时 `<@human>`；回答后 @teamlead |
+| The task's text | The system, when the task is made or assigned | System message | The task's agent |
+| The teamlead to the worker | Teamlead | Text, @worker | The worker |
+| The worker's questions and reports | Worker | Text, @teamlead | The teamlead |
+| Delivery | `task deliver` | System message: the delivery note | The teamlead |
+| Findings | The review's delivery, one each | System message | With the delivery, the teamlead |
+| A finding decided | The system | System message | Nobody |
+| A gate waiting / answered | The system | System message | Waiting: the user. Answered: the teamlead |
+| A reminder, a quota notice, a stop or a close | The system | System message | [runtime.md](runtime.md) section 6 |
 
-原来的 `agent prompt` 就是「在线程里 @worker」。没有另一条给 agent 发话的路。
+There is no other way to speak to an agent than to @ it in a thread or a channel.
 
-## 7. 系统消息
+## 7. System messages
 
-交付、gate、审批、合并仍然是各自的结构化记录。频道里的系统消息只是把它们露出来：
-`kind = system`，`record_kind` 和 `record_id` 指向那条记录，`text` 是给人和 agent 读的一句话。
-页面按 `record_kind` 把它画成卡片（审批卡、gate 表单、合并请求），数据从那条记录读。
+A delivery, a gate, an approval, a merge are structured records of their own. A system
+message shows one in a channel: `kind = system`, `record_kind`, `record_id`, and one
+sentence of `text` for people and agents. It is written in the transaction that writes the
+record, and so in that record's stream. The page draws it as a card from the record.
 
-| 记录 | 发在哪 | @ 谁 |
+| Record | Where | Recipient |
 |---|---|---|
-| 任务交付（一句交付说明） | 任务线程 | teamlead |
-| 分支线结束的 handoff | intent 频道 | manager |
-| intent 结束的 handoff | 项目频道 | manager |
-| 合并请求 | intent 频道 | manager |
-| 合并结果（已合并 / 退回和原因） | intent 频道 | teamlead |
-| gate 等人 | 任务线程 | 人 |
-| 审批等人 | 发请求的 agent 当前任务的线程；没有任务时在 intent 频道（manager 的在项目频道） | 人 |
-| 审批的结果、分类器的拒绝 | 同上 | 不 @ |
-| agent 停了、恢复了、等额度 | intent 频道 | teamlead 停了时 @manager |
-| intent 被放弃、被接替 | intent 频道 | teamlead |
+| A task's delivery | Its thread | The teamlead |
+| A line's handoff | The intent channel | The manager |
+| An intent's handoff | The project channel | The manager |
+| A merge request | The intent channel | The manager |
+| A merge result | The intent channel | The teamlead |
+| A gate waiting | Its thread | The user |
+| An approval waiting | The agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
+| An approval settled; a classifier's refusal | The same place | Nobody |
+| An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel | The teamlead; for a teamlead, the manager |
+| An intent abandoned or superseded | The intent channel | The teamlead |
 
-**handoff 就是消息**：任务、分支线、team 的行不存 handoff 的正文，只存那条消息的 `id`
-（`delivery_message_id`、`handoff_message_id`）。任务交付只要一句交付说明；分支线结束和
-intent 结束必须有 handoff，没有就拒绝结束、拒绝提合并请求。产品只检查「有这条消息、
-正文不为空」，不检查写得够不够。
+**A handoff is a message.** The rows of a task, a line and a team hold no handoff text, only
+the id of the message. The three commands write that message themselves, in their own
+transaction, and store its id: `task deliver --note` (one sentence is enough),
+`line close --handoff-file`, `team finish --handoff-file`. No command takes the id of an
+existing message as a handoff. The product checks that the text is not empty, not that it is
+good.
 
-## 8. 后端的范围，和不做的
+## 8. What the backend does, and what it does not
 
-**做**：消息表；按频道和线程读；@ 投递给空闲的 agent；「未送达」「已读未回」；人的已读位置；
-系统消息；订阅。
+**Does**: messages; reading by channel and thread, in pages; delivery of an @ to an idle
+agent; "not delivered", "read, not answered"; the user's read position; system messages;
+the user's subscription.
 
-**不做的聊天功能**（首版都没有，也不为它们留接口）：
+**Does not, in this version, and keeps no place for:**
 
-- 表情回应
-- 编辑消息、编辑历史、删除消息
-- 私聊（两个人或两个 agent 之间不在频道里的对话）
-- 搜索
-- 在线状态
-- 「正在输入」
-- 推送通知（浏览器、手机）
-- 多端（同一个人在几处的已读同步）
-- 回复挂在某条消息上、待回复跟踪
-- 置顶、收藏、提醒
-- 建频道、归档频道、拉人进频道
-- 从 agent 的输出里自动摘录发言
-- 消息里的可选项按钮（第 1 版的 A2UI 选项）：人要选就用文字答，或者用 gate
+- reactions
+- editing, edit history, deleting
+- direct messages
+- search
+- presence
+- "is typing"
+- push notifications
+- several devices for one user
+- replies attached to a message; tracking of replies owed
+- pins, bookmarks, reminders set by a person
+- making, archiving, inviting to a channel
+- taking an agent's speech from its output
+- option buttons in a message (the user answers in words, or through a gate)
 
-## 9. 界面
+## 9. The page's components (direction, N4)
 
-现有 `frontend/web/src/conversations/` 是 1 874 行（含测试）。逐个看过导出的组件后的判断：
-
-| 现有 | 能不能用 |
-|---|---|
-| `Manager.tsx` 的 `Box`（输入框：草稿、发送、拖放和粘贴文件） | 能用。要加 @ 选人和选任务 |
-| `Turns.tsx` 的 `Mine` / `Theirs` / `Head`（一条消息的两种气泡和抬头） | 能用 |
-| `Turns.tsx` 的 `Step`（投递状态的一行字） | 改成四种状态后能用 |
-| `Turns.tsx` 的 `Questions` / `ThreadBody` / `ThreadRow`、`Discussion.tsx`、`Rating`、`Question` | 不用：它们是 `workriver ask`、讨论、评分、选项的界面 |
-| `content/` 的 `Markdown`、`Prose` | 能用 |
-
-缺的是三样：长列表的窗口化（一个频道几万条时只画看得见的）、向上滚动加载更早的消息并保持
-位置、@ 的选择框。前两样是性能基准的硬要求（[perf.md](perf.md) 第 3 节），不该自己写。**建议**：先用现有气泡和输入框搭出频道，列表用一个
-只管虚拟滚动的小库（候选 `react-virtuoso`，它带「聊天式倒序加载」的现成做法）；
-@ 选择框用已有的 shadcn 的 `popover` 加命令列表。不引入整套聊天组件库：它们自带消息模型和
-样式，和这里的系统消息卡片、三种语言、现有主题对不上的地方比省下的多。
-加 `react-virtuoso` 这一个依赖要用户同意（主文档未决问题 5）。性能基准见 [perf.md](perf.md)。
+- From the present `frontend/web/src/conversations/`: the input box (`Box` in `Manager.tsx`),
+  the two bubbles and their head (`Mine`, `Theirs`, `Head` in `Turns.tsx`), the status line
+  (`Step`), and `content/`'s Markdown are material. The rest of that folder served
+  `workriver ask`, discussions, ratings and options, and goes.
+- Long lists are windowed with **`react-virtuoso`** (MIT; approved). Not the same author's
+  commercial `@virtuoso.dev/message-list`. No chat component library.
+- N4 starts by measuring a 10,000-message channel: Markdown of varying height, the anchor
+  holding while paging up, a long message expanding. If it fails, another library needs the
+  user's approval again.
+- The @ picker is the existing `popover` with a command list.

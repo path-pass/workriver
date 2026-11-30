@@ -1,662 +1,726 @@
-# next：新模型的整体设计（第 2 版）
+# next: the design of the new model, revision 3
 
-状态：待用户确认的设计。只有设计，没有实现。第 2 版并入了用户 11-30 逐条确认的 24 条决定
-和之后的追加、三份实测（Claude 接法及其复核、同步探针）、架构审查的 25 条意见。
-冲突时的优先级：用户的决定 > 实测 > 审查 > 第 1 版。逐条的处理结果在 [changes.md](changes.md)。
+Status: a design for confirmation. No implementation. Revision 3 takes in the user's
+decisions 25 to 41, round 2's review (24 findings and a SQLite probe), and the scope the user
+set: **what segment N1 needs is fixed now; the later segments are direction only.** Round 3
+reviews the fixed part and blocks only on one-way doors.
 
-| 文件 | 内容 |
-|---|---|
-| 本文 | 概览、概念、架构图、状态机、权限、端到端流程、页面、仍然存在的出入、对输入的异议、未决问题、分段计划 |
-| [data.md](data.md) | 归属和两种流、ID、表、变更集、同步、页面机器的交接与应急启用 |
-| [inputs.md](inputs.md) | 人的输入：gate、审批、对 agent 的操作，各自的表、核对、结果 |
-| [chat.md](chat.md) | 对话：频道与任务线程、@ 的投递、未送达与已读未回、对外的窄接口、不做的功能 |
-| [runtime.md](runtime.md) | 进程与连接、sidecar 协议、Claude（Rust 直连）与 Codex、残留清扫、身份、会话恢复、能力、命令 |
-| [code.md](code.md) | 请求的路径、反应、机器间的连接、现有代码的素材与弃用、审查检查项、最后的划分 |
-| [perf.md](perf.md) | 大数据量的定义、两档性能目标、硬要求、量法 |
-| [changes.md](changes.md) | 第 2 版改了什么：对应 24 条决定、追加、25 条审查意见 |
+Precedence where inputs disagree: the user's decisions > measurements > review > revision 2.
 
-## 1. 一页概览
-
-- **项目 → intent。** 没有 workspace，没有 unit，没有 Herdr，没有终端。
-- **一个项目一个 manager**，常驻在页面机器上，只管项目级的事。**一个 intent 交给一个 team**，
-  team 整体在一台机器的一个地点上，由 teamlead 自己组织；worker 只由 teamlead 用命令创建。
-- **人直接建的只有项目和 intent。** 其余由 agent 做；人通过频道、gate、审批干预。
-  人只能在页面机器上写入。
-- **对话是频道。** 项目一个频道（人与 manager），每个 intent 一个频道，每个任务一个线程。
-  @ 决定交给谁。交付、handoff、gate、审批、合并都以系统消息在频道里露出。
-- **工作流不由产品强制。** 审查几轮、审查换不换厂商、合并前要不要人确认，产品只记录和显示。
-  产品强制的只有机制：任务交付要有一句交付说明；分支线结束和 intent 结束要有 handoff。
-- **每台机器一个库，全量。** 每行只有一个写者：项目级的行和人、manager 写的行归「页面机器」
-  这个角色（项目流）；其余归写它的机器（机器流）。
-- **同步只有一套**：SQLite session 扩展的变更集，经页面机器发起的一条常开的连接传。
-  页面机器是 hub：只有它拉和推，并把各机器的流转发给其它机器。变更集全部保留，
-  新机器和落后的机器从头或从自己的进度重放。冲突一律中止。
-- **人的输入是一行，对方的处理结果是另一行。** 没有结果就是「未送达」；每条必有结果。
-- **agent 都由 workriver 启动和持有**：每个 agent 一个 Rust sidecar，直连本机的 `claude`
-  或 `codex`。身份只有一套令牌，从同一个入口进。
-- **页面机器同一时刻只有一台。** 换机器是旧机器先停写再交出。旧机器回不来时有一条带确认的
-  应急命令，代价是它没同步出来的项目级改动作废。
-- **前提**：多台机器合作的项目要有各机器都够得着的 git 远端。代码在机器之间只走 git，
-  workriver 不传代码。没有共同远端的项目只能单机用。
-- **性能是验收的一部分**：在约 50 万条消息的数据上量，两档目标（[perf.md](perf.md)）。
-
-## 2. 概念
-
-同一个概念全文只用下面这个词。
-
-| 词 | 含义 | 表 |
+| File | Holds | Status |
 |---|---|---|
-| 机器 | 一台跑 workriver 的电脑 | `machine` |
-| 页面机器 | 当前开着页面服务的那台机器；同步的 hub | `hub` |
-| 项目流 / 机器流 | 变更集的两种流：页面机器这个角色写的；某台机器自己写的 | `packet` |
-| 项目 | 一个代码仓库及其目标 | `project` |
-| 地点 | 「机器:目录」：项目在某台机器上的检出。只带审批方式 | `site` |
-| manager | 项目的 agent，面向人，常驻。把人的话变成 intent、选地点委派、排优先级、按顺序合并、向人汇总 | `agent` |
-| intent | 一件自主完成的工作 | `intent`（项目一侧）+ `team`（执行一侧） |
-| team | 执行一个 intent 的全部 agent，在一个地点上 | `team` |
-| teamlead | team 的负责 agent。自己做，或开 worker。向 manager 汇总 | `agent` |
-| worker | teamlead 用 `workriver agent start` 开的 agent | `agent` |
-| 分支线 | intent 内的一条分支，加上围绕它的任务。不面向人；页面上是 workflow 里的一条泳道 | `line` |
-| 任务 | 交给一个 agent 的一件事（实现、审查、调研），或只有人能做的 gate | `task` |
-| finding | 审查发现的问题：接受、拒绝、推迟。由 teamlead 决定 | `finding` |
-| gate | 只有人能做的任务 | `task`（`kind = gate`） |
-| 合并请求 | teamlead 对一条分支线的一个已推送的提交提出；manager 处理 | `merge_request`、`merge` |
-| 交付说明 | 任务交付时的一句话，是任务线程里的一条消息 | `message` |
-| handoff | 分支线结束、intent 结束时必须写的交付物，是频道里的一条消息 | `message` |
-| 频道 / 线程 | 项目频道、intent 频道；任务线程 | `message`、`chat_order` |
-| 输入 | 人在页面上做的、要作用到别的机器上的事：gate 的回答、审批的回答、对 agent 的操作、频道里的话 | 各自的表 |
-| 结果 | 目标机器对一条输入的处理结果：已执行、失效、（对外做事时）结果未知 | 各自的表 |
-| 审批 | harness 请人放行一个操作 | `approval` |
-| 委派 / 接替 / 分出 | 把 intent 交给一个地点 / 新 intent 接替旧的 / 新 intent 从旧的分出 | `intent` 的列 |
-| 待办 | 项目下悬而未决的事 | `todo` |
-| sidecar | 持有一个 agent 进程的小进程 | — |
-| 守护进程 | 每台机器一个，持有本机的库（暂定名） | — |
+| This file | Overview, glossary, what is fixed, architecture, state machines, permissions, flows, segments and N1's acceptance, objections, open questions | Fixed, except sections 8 and 9.2 |
+| [data.md](data.md) | Ownership and streams, the writer of every record, ids, transactions, packets, tables | **Fixed** |
+| [inputs.md](inputs.md) | The four kinds of input, progress and result, order, void, the case table | **Fixed** |
+| [chat.md](chat.md) | Channels and threads, recipients, delivery, the interface, who reads and posts | **Fixed** (its section 9: direction) |
+| [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, models and commands **fixed** |
+| [sync.md](sync.md) | Sync between machines, handover, emergency activation, upgrade | Direction (N5, N6) |
+| [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction (N4, N5) |
+| [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
+| [changes.md](changes.md) | What revision 3 did with decisions 25–41 and round 2's 24 findings | |
 
-## 3. 架构
+## 1. In one page
+
+- **Project → intent.** No workspace, no unit, no Herdr, no terminal.
+- **One manager per project**, always there on the page machine, for project-level things.
+  **One team per intent**, whole on one machine at one site, organized by its teamlead.
+  Workers come only from the teamlead's command.
+- **The user makes projects and intents and nothing else directly.** The user steers through
+  channels, gates and approvals, and may stop any turn and close any agent. The user writes
+  on the page machine only.
+- **Conversation is channels**: one per project, one per intent, a thread per task. An @
+  says who is prompted; it never interrupts a running turn.
+- **The product does not enforce workflow.** How many reviews, who reviews, whether a person
+  confirms a merge: recorded and shown. What it enforces is mechanism: a delivery has a
+  note; a line's close and a team's finish have a handoff.
+- **Every machine has one database with everything in it.** Every row has one writer: the
+  role "page machine" (the project stream) or one machine (its machine stream).
+- **One way to sync**: the SQLite session extension's changesets, on one connection the page
+  machine opens, either as increments or as the whole content of a stream. Any conflict
+  stops; nothing is overwritten.
+- **An input is one row and its receipt another.** Progress and result are two columns.
+  What cannot be confirmed is reconciled by the system; one case is left to the user.
+- **workriver starts and holds every agent**: a Rust sidecar per agent, on the local `claude`
+  or `codex`. One kind of token, one entry.
+- **One page machine at a time.** A handover makes the old one stop first. An emergency
+  activation voids the old one's unsynced tail.
+- **Code travels by git only.** A project worked on from several machines has a remote they
+  all reach.
+- **The switch to the new system is complete and direct.** Nothing reads the old data.
+
+## 2. Glossary
+
+One term per concept, used in every file.
+
+| Term | Means | Table |
+|---|---|---|
+| machine | A computer running workriver | `machine` |
+| page machine | The machine that serves the page now. In sync it is the hub; the owner value of its role is `hub` | `hub` |
+| project stream (P) | The rows the page machine's role writes, and their packets | `packet` |
+| machine stream (M) | The rows one machine writes, and their packets | `packet` |
+| packet | One transaction's changeset in a stream | `packet` |
+| whole content | Everything an owner currently owns, as one changeset at a watermark | — |
+| project | A repository and its goal | `project` |
+| site | A project's checkout on a machine: machine and directory | `site` |
+| manager | A project's agent, facing the user | `agent` |
+| intent | One piece of work done on its own | `intent` (the project's half), `team` (the execution half) |
+| team | All agents carrying out one intent, at one site | `team` |
+| teamlead | The team's leading agent | `agent` |
+| worker | An agent a teamlead started with `workriver agent start` | `agent` |
+| line | A branch within an intent and the tasks around it. Not a concept the user handles | `line` |
+| task | One thing for one agent (implement, review, research), or a gate | `task` |
+| gate | A task only the user can do | `task` |
+| finding | A problem a review found; the teamlead accepts, rejects or defers it | `finding` |
+| merge request | A teamlead's request to merge one pushed commit of a line | `merge_request`, `merge` |
+| delivery note | The sentence a task is delivered with; a message in its thread | `message` |
+| handoff | What a line's close and a team's finish must write; a message | `message` |
+| channel | The project channel; an intent channel | `message`, `chat_order` |
+| thread | A task's thread, the only kind | the same |
+| recipient | Who a message is to be handed to | `chat_recipient` |
+| input | What the user does on the page that takes effect on another machine's row: a channel message, a gate answer, an approval answer, an operation on an agent | each its table |
+| receipt | The target machine's one row about an input: its progress and its result | each its table |
+| approval | A harness's request that the user allow an operation | `approval` |
+| delegate / supersede / split | Give an intent to a site / a new intent replaces an abandoned one / a new intent takes part of another | columns of `intent` |
+| to-do | A manager's note of something unfinished in a project | `todo` |
+| sidecar | The small process that holds one agent's process | — |
+| daemon | The one process per machine that holds the main database | — |
+| reaction | Code that reads the present state after a change and brings things in line | — |
+
+## 3. What is fixed now and what is direction
+
+### 3.1 Fixed now
+
+Everything N1 builds, and every one-way door whichever segment builds on it:
+
+- [data.md](data.md) whole; [inputs.md](inputs.md) whole; [chat.md](chat.md) sections 1–8.
+- This file's sections 5 (state machines, `team finish`, `intent done`), 6 (permissions),
+  9.1 (N1's acceptance).
+- [runtime.md](runtime.md) sections 4.1, 9, 11, and the brief's contents in section 7. [code.md](code.md) sections 1, 2, 4.1 and
+  N1's rows of 4.2 and 4.3. [perf.md](perf.md) section 3.
+
+### 3.2 Direction
+
+N2: the sidecar's details, recovery, close. N3: Claude. N4: the page. N5 and N6: the sync
+exchange, handover, emergency activation, upgrade. Each is detailed and reviewed before it
+starts. What these files say about them is revision 2 where it still holds, corrected by the
+decisions, and not expanded.
+
+### 3.3 The one-way doors
+
+A one-way door is a decision later segments build on and could not undo without changing
+tables or meanings. All are decided now.
+
+| # | The decision | Where |
+|---|---|---|
+| 1 | Every synced row has an `owner`, `hub` or a machine id, that never changes; two kinds of stream | [data.md](data.md) §1 |
+| 2 | Which stream each kind of record belongs to: by record, not by process | [data.md](data.md) §2 |
+| 3 | No row is deleted through a stream; no foreign key across streams; a missing referred row is "not here yet" | [data.md](data.md) §1 |
+| 4 | UUIDv7 text keys; full ids only at the command line and the API | [data.md](data.md) §3 |
+| 5 | An agent's id is stable; `(agent, generation, turn)` and `(agent, generation, request)` name targets | [data.md](data.md) §3 |
+| 6 | Order across machines is a stored integer from one machine (`ord`, `pos`), never ids or clocks | [data.md](data.md) §3 |
+| 7 | One write connection; a session per transaction; one transaction, one stream, one packet | [data.md](data.md) §4 |
+| 8 | Chat joins the caller's transaction | [data.md](data.md) §4, [chat.md](chat.md) §4 |
+| 9 | The packet and progress tables; consecutive `seq` and the `prev` chain; packets kept only to be sent, no replay from 1, no history | [data.md](data.md) §5.1 |
+| 10 | The check before a write and before an apply, the table's shape included; any conflict aborts | [data.md](data.md) §5.2, §5.3 |
+| 11 | The whole content of a stream: same format and apply, replaces everything of that owner at a watermark | [data.md](data.md) §5.4 |
+| 12 | Schema changes are free because versions must be equal to sync and every machine runs the same migration | [data.md](data.md) §5.5 |
+| 13 | An input is a row in P with `ord` and its target machine; its receipt is one row in that machine's stream keyed by the input's id | [inputs.md](inputs.md) §1.1 |
+| 14 | Progress and result are two columns, with these values | [inputs.md](inputs.md) §1.2 |
+| 15 | Accept, act, confirm, record; every action carries its id; nothing is redone before reconciling | [inputs.md](inputs.md) §1.3, §1.4 |
+| 16 | Inputs are taken up when project state is current and settled, in `ord` order; history triggers nothing | [inputs.md](inputs.md) §1.6 |
+| 17 | The shape of chat: three places, no replies; recipients fixed when written, `owner` resolved at hand-over; delivery bound to a generation and turn; an ordering machine per channel | [chat.md](chat.md) §1–3 |
+| 18 | Chat's interface and that only it reaches its tables | [chat.md](chat.md) §4 |
+| 19 | The permission model: token → principal → `authorize(principal, action, object)`; no inheritance; reactions have their own principal; a blind worker's scope is one thread, for every way of reading | this file §6; [runtime.md](runtime.md) §4.1 |
+| 20 | An intent is two rows: the project's half and the team's half | [data.md](data.md) §6 |
+| 21 | Handoffs and delivery notes are messages written by their own command; rows hold only the id | [chat.md](chat.md) §7 |
+| 22 | A receipt is honoured only from the machine its input names; an order row only from the ordering machine | [runtime.md](runtime.md) §4.2 |
+| 23 | The sidecar never touches the main database; an agent's output is a file of its own, not synced | [runtime.md](runtime.md) §1, §3 |
+| 24 | Every sidecar command with an effect carries an action id and can be asked about | [runtime.md](runtime.md) §2 |
+| 25 | A reaction reads present state and is safe to repeat | [code.md](code.md) §2 |
+| 26 | One owner per state; the store owns the mechanism, the domains own the tables; reads go through the owner | [code.md](code.md) §4.1 |
+| 27 | Code travels by git only; workriver carries none | [sync.md](sync.md) §7 |
+| 28 | Nothing for the old system's data | [data.md](data.md) §6.4 |
+
+**Two-way doors** (changeable later without re-tabling): column and command names; display
+numbers; thresholds (reminders, retention, the log's warning size); whether `worker_models`
+is JSON or rows; the time columns a table carries; the split into modules; the page's
+layout; the library that windows lists; how performance is scripted.
+
+## 4. Architecture
 
 ```mermaid
 flowchart TB
-  human((人)) --> page[浏览器页面]
+  human((User)) --> page[Browser page]
 
-  subgraph hubm[页面机器 H]
+  subgraph hubm[Page machine H]
     direction TB
-    page -- "HTTP + 变更流" --> entryH
-    subgraph nodeH[守护进程]
+    page -- "HTTP + change stream" --> entryH
+    subgraph nodeH[Daemon]
       direction TB
-      entryH[入口：令牌 → 主体 → 权限] --> modsH[工作 / 输入 / 对话 / agent 运行时]
-      modsH --> storeH[(存储：一个写连接 + session<br/>表 + 全部流的变更集)]
-      storeH -. "变更通知 → 各模块的反应" .-> modsH
-      syncH[同步：拉、推、转发]
+      entryH[Entry: token → principal → permission] --> modsH[projects / work / merges / inputs / chat / agents]
+      modsH --> storeH[(Store: one write connection,<br/>a session per transaction;<br/>tables + packets of P and M_H)]
+      storeH -. "change notices → reactions" .-> modsH
+      syncH[sync: pull, push, forward]
       storeH -.-> syncH
     end
-    modsH -- "启动" --> scM[sidecar] -- "管道" --> mgr[manager × 每个项目]
+    modsH -- "starts" --> scM[Sidecar] -- "pipe" --> mgr[Manager, one per project]
     scM == "WebSocket" ==> entryH
-    mgr -. "workriver 命令" .-> entryH
+    mgr -. "workriver commands" .-> entryH
   end
 
-  subgraph bm[机器 B]
+  subgraph bm[Machine B]
     direction TB
-    subgraph nodeB[守护进程]
+    subgraph nodeB[Daemon]
       direction TB
-      entryB[入口] --> modsB[工作 / 输入 / 对话 / agent 运行时]
-      modsB --> storeB[(存储)]
-      storeB -. "变更通知" .-> modsB
-      syncB[同步：应答]
+      entryB[Entry] --> modsB[work / inputs / chat / agents]
+      modsB --> storeB[(Store: tables + packets of M_B)]
+      storeB -. "change notices" .-> modsB
+      syncB[sync: answers]
     end
-    modsB -- "启动" --> scB1[sidecar] -- "管道" --> tlB[teamlead]
-    modsB -- "启动" --> scB2[sidecar] -- "管道" --> wB[worker]
+    modsB -- "starts" --> scB1[Sidecar] -- "pipe" --> tlB[Teamlead]
+    modsB -- "starts" --> scB2[Sidecar] -- "pipe" --> wB[Worker]
     scB1 == "WebSocket" ==> entryB
     scB2 == "WebSocket" ==> entryB
-    tlB -. "workriver 命令" .-> entryB
-    wB -. "workriver 命令" .-> entryB
-    repoB[(检出)]
+    tlB -. "workriver commands" .-> entryB
+    wB -. "workriver commands" .-> entryB
+    outB[(Output file per agent)]
+    scB1 --> outB
   end
 
-  subgraph cm[机器 C]
-    nodeC[守护进程 + sidecar + agent<br/>同 B]
+  subgraph cm[Machine C]
+    nodeC[Daemon, sidecars, agents: as B]
   end
 
-  syncH <== "一条常开的连接（ssh 子进程）<br/>B 说「有变化」；H 拉 B 的流，推项目流和别人的流" ==> syncB
-  syncH <== "同上" ==> nodeC
-  nodeH -- "另开通道现取：附件、agent 输出、差分" --> nodeB
-  tlB -- "git push" --> remote[(git 远端)]
-  mgr -- "git fetch / merge / push" --> remote
+  syncH <== "one open connection (an ssh child):<br/>B says changed; H pulls M_B, pushes P and the others' streams" ==> syncB
+  syncH <== "the same" ==> nodeC
+  nodeH -- "other channels, on demand: attachments, output, diffs" --> nodeB
+  tlB -- "git push" --> remote[(git remote)]
+  mgr -- "git fetch, merge, push" --> remote
 ```
 
-| 线 | 含义 |
+| Line | Means |
 |---|---|
-| 细实线 | 请求、命令、启动；`sidecar → agent` 是子进程管道 |
-| 粗线 | 常开的连接：sidecar 连守护进程；页面机器连别的机器 |
-| 虚线 | agent 的 `workriver` 命令，只到本机；库的变更通知 |
-| B 和 C 之间 | 没有线。它们的数据经页面机器转发 |
+| Thin, solid | A request, a command, a start; sidecar to agent is the child's pipe |
+| Thick | A connection that stays open |
+| Dotted | An agent's `workriver` command, to its own machine only; the store's change notices |
+| Between B and C | Nothing. Their data goes through the page machine |
 
-数据怎样流：
+## 5. State machines
 
-1. 写入只发生在写者那里：入口 → 模块（先授权，再检查）→ 存储（一个事务：改行、取变更集、
-   存包）。
-2. 提交后发变更通知。各模块据此做自己的反应；同步据此推包或告诉页面机器「有变化」；
-   页面服务据此告诉页面。
-3. 页面机器拉来各机器的包，应用，存下，再推给其它机器。每台机器最终有全量。
-4. 代码只走 git 远端。附件、agent 的输出、差分不随行同步，看的时候现取。
-
-## 4. 状态机
-
-### 4.1 intent（项目流）
+### 5.1 Intent (project stream)
 
 ```mermaid
 stateDiagram-v2
-  [*] --> draft: 人或 manager 建
-  draft --> delegated: 委派到一个地点
+  [*] --> draft: the user or the manager makes it
+  draft --> delegated: delegated to a site
   draft --> abandoned
-  delegated --> done: manager 标完成
-  delegated --> abandoned: 放弃 / 被接替
+  delegated --> done: intent done
+  delegated --> abandoned: abandoned, or superseded
   done --> [*]
   abandoned --> [*]
 ```
 
-接替在页面机器上是一次写入：旧 intent 标 `abandoned`，新 intent 带 `supersedes` 建出来。
-intent 的终态优先：`abandoned` 之后 team 那边不管是什么状态，页面都显示已放弃。
+- Superseding is one transaction on the page machine: the old intent `abandoned`, the new
+  one made with `supersedes`.
+- **`intent done`** — the manager or the user, on the page machine. Refused unless the
+  intent's `team` row, as synced here, is `finished` and has its handoff. A draft cannot be
+  done, only abandoned. Abandoning needs nothing.
+- An intent's end state wins on the page whatever its team's row says.
 
-### 4.2 team（机器流）
+### 5.2 Team (machine stream)
 
 ```mermaid
 stateDiagram-v2
-  [*] --> starting: 收到委派
-  starting --> working: teamlead 就绪
-  starting --> failed: 起不来（原因记下）
-  failed --> starting: 人或 manager 要求重试
-  working --> finished: 发了 intent 的 handoff
-  starting --> stopped: intent 已放弃
-  working --> stopped: intent 已放弃
-  failed --> stopped: intent 已放弃
+  [*] --> starting: the delegation arrives
+  starting --> working: the teamlead is ready
+  starting --> failed: it could not start; the reason is kept
+  failed --> starting: start again
+  working --> finished: team finish
+  starting --> stopped: the intent is abandoned
+  working --> stopped: the intent is abandoned
+  failed --> stopped: the intent is abandoned
   finished --> [*]
   stopped --> [*]
 ```
 
-`finished` 的条件（机制，会拒绝）：发了 handoff；每条分支线是 `closed` 或 `dropped`；
-没有 `todo` / `doing` 的任务。停（`stopped`）不要任何条件。
+**`workriver team finish --handoff-file F`** — the teamlead only, one transaction in its
+machine's stream. Refused unless all hold:
 
-页面上 intent 显示的状态，按下面的顺序取第一个成立的：
+1. Every task of the intent is `delivered`, `dropped` or `answered`. A gate `waiting` or
+   `todo` refuses it.
+2. Every line is `closed` or `dropped`.
+3. No approval of the team's agents is `pending`.
+4. Every worker of the intent is `closed`.
+5. The handoff text is not empty.
 
-| 显示 | 条件 |
+Then it writes the handoff as a message into the project channel to the manager, stores its
+id in `team.handoff_message_id`, and sets `finished`. Afterwards the teamlead is closed when
+its turn ends, and nothing starts this team again.
+
+`stopped` needs no condition and no handoff. Inputs that clean up (close, sweep) are still
+taken for a stopped or finished team.
+
+What the page shows for an intent is the first of these that holds:
+
+| Shown | When |
 |---|---|
-| 已放弃 / 已完成 | `intent.abandoned` / `intent.done` |
-| 草稿 | `intent.draft` |
-| 版本不一致 / 同步停了 | 到 team 所在机器的连接对版本失败 / 同步出了冲突或缺包 |
-| 掉线 | 到 team 所在机器的连接断着。同时显示最后同步的时间 |
-| 启动失败 | `team.failed`，显示原因和「重试」 |
-| 等待开始 | 已委派，还没有 `team` 行，或 `team.starting` |
-| **等你** | 该 intent 有：`waiting` 的 gate、`pending` 的审批、@ 了人而人没读的消息 |
-| 卡住 | teamlead 是 `stopped` 或 `lost` |
-| 已做完，等 manager | `team.finished` 而 intent 还是 `delegated` |
-| 进行中 | `team.working` |
+| Abandoned / Done | `intent.abandoned` / `intent.done` |
+| Draft | `intent.draft` |
+| Version differs / Sync stopped | The connection to the team's machine failed the version check / a stream stopped |
+| Offline | The connection to the team's machine is down; with the time of the last sync |
+| Start failed | `team.failed`, with the reason and "start again" |
+| Waiting to start | Delegated; no `team` row yet, or `starting` |
+| **Needs you** | A gate `waiting`, an approval `pending`, or an unread message that @s the user |
+| Stuck | The teamlead is `stopped`, `lost` or `closed` while the team is `working` |
+| Waiting for quota | The teamlead is `waiting_quota` |
+| Finished, with the manager | `team.finished`, the intent still `delegated` |
+| Under way | `team.working` |
 
-「掉线」排在「等你」前面：掉线时人答了也到不了。
+"Offline" comes before "needs you": while offline an answer cannot arrive.
 
-### 4.3 分支线
+### 5.3 Line
 
-`open` → `closed`（必须有 handoff）或 `dropped`。合并是另一件事，不是线的状态。
+`open` → `closed` or `dropped`; `closed` → `open` by `line reopen` (a returned merge).
+**`line close --handoff-file F`** writes the handoff into the intent channel to the manager
+and stores its id. A merge is not a state of the line.
 
-### 4.4 任务
+### 5.4 Task
 
 ```mermaid
 stateDiagram-v2
   [*] --> todo
   todo --> doing: start
-  doing --> delivered: deliver（必须带一句交付说明）
+  doing --> delivered: deliver --note
   todo --> dropped
   doing --> dropped
   delivered --> [*]
   dropped --> [*]
 ```
 
-gate：`todo` → `waiting`（前置任务都已交付）→ `answered`（人的回答）；任何时候 teamlead
-可以把它 `dropped`。前置任务被放弃而 gate 等不到时，页面在 workflow 上标「这个 gate 的前置
-已放弃」，由 teamlead 处理。
+- **`task deliver --note`** writes the note as a message in the task's thread to the
+  teamlead and stores its id. Refused without a note. A review's delivery carries its
+  findings (possibly none) and the commit it reviewed.
+- A gate: `todo` → `waiting` (every task it comes after is delivered) → `answered` (the
+  user's answer); the teamlead may drop it at any time. When a task it waits on was dropped,
+  the workflow marks the gate "its predecessor was dropped"; the teamlead deals with it.
+- A blind review: until delivered, its agent reaches its own task and thread only.
+- Review rounds are counted and shown. There is no limit.
 
-- 盲审：`blind` 的审查任务在交付前，做它的 agent 只看得到自己的任务和它的线程。
-- 审查任务交付时带 finding（可以为零条）和审的是哪个提交。
-- 审查轮数：产品只统计和显示（一条线上已交付的审查任务数），不设上限。
+### 5.5 Finding
 
-### 4.5 finding
+`open` → `accepted` (it may lead to a fix task) / `rejected` / `deferred`. Only the teamlead
+decides. When unsure it @s the user in the task's thread and decides from the answer; when
+it must block, it makes a gate.
 
-`open` → `accepted`（可引出修复任务）/ `rejected` / `deferred`。teamlead 决定。
-
-### 4.6 合并
+### 5.6 Merge
 
 ```mermaid
 stateDiagram-v2
-  [*] --> requested: teamlead 对一个已推送的提交提出（必须有分支线的 handoff）
-  requested --> withdrawn: teamlead 撤回
-  requested --> queued: manager 排进顺序
-  queued --> merged: manager 合并了那个提交
-  queued --> returned: 退回（冲突或别的原因）
+  [*] --> requested: the teamlead, for one pushed commit of a closed line
+  requested --> withdrawn: the teamlead
+  requested --> queued: the manager
+  queued --> merged: the manager merged that commit
+  queued --> returned: the manager, with the reason
   merged --> [*]
-  returned --> [*]: 修好后提新的请求
+  returned --> [*]
   withdrawn --> [*]
 ```
 
-- 请求方的状态在 `merge_request`（team 所在机器写），处理方的状态在 `merge`（项目流）。
-  两处不重复存对方的结果。
-- **合并请求绑定到提交号。** manager 合并的必须是请求里的 `head_sha`：`merge.request_sha`
-  记下处理时看到的提交号，`merged_sha` 记合并的结果。分支后来又动了，就是一条新的请求。
-- 撤回和合并撞上时以 `merge` 为准：manager 已经记了 `merged`，撤回就显示「撤回晚了」。
-- git 已经合并而记录没写上（进程中途退出）：`workriver merge done` 按请求的 `id` 幂等，
-  再执行一次就补上。
-- **产品不拒绝没有审查记录的合并请求。** 合并请求上如实显示：这个提交有没有审查记录
-  （有没有 `reviewed_sha` 等于它的已交付审查任务）、未处理的 finding 有几条、实现和审查
-  各用了什么模型。要不要人确认是 manager 的工作规则。
+- **`merge request`** is refused unless the line is `closed` (so it has a handoff). Nothing
+  else is required.
+- The requesting side's state is in `merge_request` (the team's machine); the handling
+  side's in `merge` (P). Neither copies the other.
+- **A merge request is bound to a commit.** `merge.request_sha` is the commit the manager
+  saw; `merged_sha` and `how` (fast-forward, merge commit, other) are what resulted. A branch
+  that moved is a new request.
+- Before merging the manager reads the request as synced; a withdrawal already here stops
+  it. A withdrawal that arrives after `merged` is shown "withdrawn too late".
+- `merge done` is keyed by the request: run again after a crash, it records once. The
+  manager verifies the result in git; what it cannot verify it does not record, and the
+  request stays `queued`.
+- **The product refuses no merge request for lack of review.** The request shows, as they
+  are: the review tasks **of this line** whose `reviewed_sha` is this commit; findings of
+  this line by state (`open`, and `accepted` whose fix task is not delivered, count as
+  unhandled); the model the implementation and each review ran on.
 
-### 4.7 agent
+## 6. Permissions
 
-见 [runtime.md](runtime.md) 第 3 节：`starting` → `idle` ⇄ `working` ⇄ `blocked`；
-连接断了是 `lost`，核实进程没了才是 `stopped`；恢复时代次加 1；`closed`。
+The entry turns a token into a principal ([runtime.md](runtime.md) section 4.1). Then one
+function decides: `authorize(principal, action, object)`, from one table in code (`access`).
+Every route, every command and every reaction goes through it. **Containing gives no
+right**: containment only says whether an object is in a principal's range; what may be done
+to each kind of object is written out.
 
-## 5. 权限
-
-入口把令牌变成主体（[runtime.md](runtime.md) 第 6 节），然后只有一个函数：
-`authorize(主体, 动作, 目标)`，一张写在代码里的表（`access` 模块）。每条路由、每个命令、
-每个反应都先过它。**包含关系不传递权限**：包含只用来判断目标在不在主体的范围里；
-每种对象上能做什么，各自明写。
-
-| 主体 | 范围 |
+| Principal | Range |
 |---|---|
-| 人 | 全部。只在页面机器上能写 |
-| manager | 它的项目 |
-| teamlead | 它的 intent |
-| worker | 它所属的 intent 里，表中写明的对象。「它的任务」指 `task.agent_id` 是它的任务 |
-| 盲审 worker | 手上有未交付的盲审任务的 worker：只有那个任务和它的线程 |
-| sidecar | 它那个 agent 那一代的 `/api/sidecar` |
-| 对端 | 经 ssh 进来的另一台机器：同步和现取。只有记录里的页面机器能推项目流和别人的流；对端只能被拉走它自己的流 |
-| 本机的 workriver | 反应的主体。只能做表里最后一列写明的事 |
+| The user | Everything. Writes on the page machine only |
+| Manager | Its project |
+| Teamlead | Its intent |
+| Worker | In its intent, what the table says. "Its task" is one whose `agent_id` it is |
+| Blind worker | A worker holding an undelivered blind review: that task and its thread, nothing else |
+| Sidecar | `/api/sidecar` for its agent and generation |
+| Peer | `/api/peer`: sync and fetch, as [sync.md](sync.md) section 1 allows each side |
+| workriver itself | The reactions' principal: only what its column says |
 
-「—」是不许。列里写的是许可的条件。
+"—" is refused.
 
-| 对象 · 动作 | 人 | manager | teamlead | worker | 盲审 worker | 本机的 workriver（反应） |
+| Object · action | User | Manager | Teamlead | Worker | Blind worker | workriver itself |
 |---|---|---|---|---|---|---|
-| 项目 · 建、改、归档 | ✓ | — | — | — | — | — |
-| 机器 · 登记、移除、设 ssh 目标 | ✓ | — | — | — | — | — |
-| 地点 · 登记、移除 | ✓ | ✓ | — | — | — | — |
-| 地点 · 改审批方式 | ✓ | — | — | — | — | — |
-| 页面机器 · 交接、应急启用 | ✓ | — | — | — | — | — |
-| 项目、机器、地点、harness 与额度 · 读 | ✓ | ✓ | ✓ | ✓ | — | — |
-| intent · 建、改、排序 | ✓ | ✓ | — | — | — | — |
-| intent · 委派、重试启动、标完成 | ✓ | ✓ | — | — | — | — |
-| intent · 放弃、接替、分出 | ✓ | ✓ | — | — | — | — |
-| intent · 读 | ✓ | 本项目 | 自己的，和它接替 / 分出自的那个 | 自己的 | — | — |
-| 待办 · 读写 | ✓ | ✓ | — | — | — | — |
-| team · 建、改状态 | — | — | — | — | — | 收到委派、放弃、重试时 |
-| team · 结束（发 handoff） | — | — | ✓ | — | — | — |
-| 分支线 · 建、改、结束、放弃 | — | — | ✓ | — | — | — |
-| 分支线 · 读 | ✓ | ✓ | ✓ | ✓ | — | — |
-| 任务 · 建、改、指派、放弃 | — | — | ✓ | — | — | — |
-| 任务 · 开始、交付、记证据、记进度 | — | — | ✓ | 它的任务 | 它的盲审任务 | — |
-| 任务 · 读（含交付说明、证据、finding） | ✓ | ✓ | ✓ | ✓ | 只有它的盲审任务 | — |
-| finding · 决定 | — | — | ✓ | — | — | — |
-| gate · 回答、作废自己的回答 | ✓ | — | — | — | — | — |
-| gate · 写结果 | — | — | — | — | — | 处理回答时 |
-| 合并请求 · 提、撤回 | — | — | ✓ | — | — | — |
-| 合并 · 排序、记合并、退回 | ✓ | ✓ | — | — | — | — |
-| 频道和线程 · 读、发 | [chat.md](chat.md) 第 5 节的表 | | | | | 发系统消息；写排序和投递记录 |
-| 审批 · 回答、作废自己的回答 | ✓ | — | — | — | — | — |
-| 审批 · 写请求、写结果 | — | — | — | — | — | sidecar 报来时；处理回答时 |
-| agent · 启动 worker | — | — | 自己的 intent | — | — | — |
-| agent · 启动 manager、teamlead；自动恢复它们 | — | — | — | — | — | 页面服务启动、收到委派、进程没了时 |
-| agent · 取消回合、关闭、恢复 | ✓（任何 agent，经输入） | — | 自己 intent 的 worker | — | — | intent 放弃时关闭 |
-| agent · 读状态 | ✓ | 本项目 | 自己的 intent | 自己的 intent | — | — |
-| agent · 读输出 | ✓ | — | 自己 intent 的 worker | — | — | — |
-| 残留进程 · 列出 | ✓ | — | 自己的 intent | — | — | — |
-| 残留进程 · 结束 | ✓ | — | — | — | — | — |
-| 附件 · 加、读 | ✓ | ✓ | ✓ | ✓ | 只有它的任务线程里的 | — |
-| 机器负载 · 读 | ✓ | ✓ | — | — | — | — |
-| harness · 探测、跑行为测试 | ✓ | — | — | — | — | 启动时探测 |
+| Project · make, edit, archive, start its manager again | ✓ | — | — | — | — | — |
+| Machine · register, remove; set ssh routes | ✓ | — | — | — | — | — |
+| Site · register, remove | ✓ | ✓ | — | — | — | — |
+| Site · change the approval mode | ✓ | — | — | — | — | — |
+| Page machine · hand over, activate in an emergency | ✓ | — | — | — | — | — |
+| Projects, machines, sites, harnesses and quota · read | ✓ | ✓ | ✓ | ✓ | — | — |
+| Intent · make, edit, rank, set its models | ✓ | ✓ | — | — | — | — |
+| Intent · delegate, start again, done | ✓ | ✓ | — | — | — | — |
+| Intent · abandon, supersede, split | ✓ | ✓ | — | — | — | — |
+| Intent · read | ✓ | Its project's | Its own; the one it supersedes or was split from | Its own | — | — |
+| To-do · read, write | ✓ | ✓ | — | — | — | — |
+| Team · make, change state | — | — | — | — | — | On a delegation, an abandonment, a start-again |
+| Team · finish | — | — | ✓ | — | — | — |
+| Line · make, edit, close, reopen, drop | — | — | ✓ | — | — | — |
+| Line · read | ✓ | ✓ | ✓ | ✓ | — | — |
+| Task · make, edit, assign, drop | — | — | ✓ | — | — | — |
+| Task · start, deliver, add evidence, add a note | — | — | ✓ | Its tasks | Its blind task | — |
+| Task · read (text, delivery, evidence, findings) | ✓ | ✓ | ✓ | ✓ | Its blind task only | — |
+| Finding · decide | — | — | ✓ | — | — | — |
+| Gate · answer; ask to void the answer | ✓ | — | — | — | — | — |
+| Gate · write the receipt, complete the gate | — | — | — | — | — | Handling the answer |
+| Merge request · make, withdraw | — | — | ✓ | — | — | — |
+| Merge · queue, record, return | ✓ | ✓ | — | — | — | — |
+| Channel and thread · read, post | [chat.md](chat.md) section 5 | | | | | Post system messages; write order rows and deliveries |
+| Approval · answer; ask to void the answer | ✓ | — | — | — | — | — |
+| Approval · write the request, the receipt, settle it | — | — | — | — | — | From the sidecar's events; handling the answer |
+| Agent · start a worker (within the intent's models) | — | — | Its intent | — | — | — |
+| Agent · start and recover a manager or a teamlead | — | — | — | — | — | With the page service; on a delegation; when the process died and it was not closed |
+| Agent · stop a turn, close | ✓ any agent, as an input | — | Its intent's workers, locally | — | — | Carrying out the user's input; closing an abandoned or finished team's agents |
+| Agent · resume a stopped worker | — | — | Its intent's workers | — | — | — |
+| Agent · read state | ✓ | Its project | Its intent | Its intent | — | — |
+| Agent · read output | ✓ | — | Its intent's workers | — | — | — |
+| Leftover processes · list | ✓ | — | Its intent's | — | — | — |
+| Leftover processes · end | ✓ as an input | — | — | — | — | Carrying out the user's input |
+| Attachment · add | ✓ | ✓ | ✓ | ✓ | In its thread | — |
+| Attachment, code diff · read | ✓ | Its project's | Its intent's | Its intent's | **Attachments of its thread only; no diff through workriver** | — |
+| Brief · read | — | Its own | Its own | Its own | Its task's text and its thread only | — |
+| Reminder · write | — | — | — | — | — | ✓ |
+| Machine load · read | ✓ | ✓ | — | — | — | — |
+| Harness · probe; run the behaviour test | ✓ | — | — | — | — | Probes at its start |
 
-说明：
+Notes:
 
-- **盲审按线程划范围。** 盲审 worker 的那一列对列表、直接读、订阅、附件、`brief` 都一样：
-  这些读的入口先算出同一个范围（它的任务 + 它的线程），再去读。它读不到项目和机器的清单，
-  也读不到 intent 的任何别的东西。交付后它是普通 worker。
-- **人不直接建或改任务、分支线、finding。** 人通过频道让 teamlead 去做。
-- **人对别的机器上的 agent 的操作**（取消、关闭、恢复、结束残留）是输入
-  （[inputs.md](inputs.md) 第 4 节），目标机器上由「本机的 workriver」执行。
-- **权限和状态核对在同一个事务里。** 「能不能做」之后紧接着是「目标现在还是不是那个状态」，
-  两样之间库不会变。
-- 不防的事：同一账户下绕过 workriver 直接改库文件、互读环境变量或令牌。
+- **One function computes what a blind worker reaches**, and every read path uses it: lists,
+  direct reads, deliveries, attachments, diffs, the brief, and the references inside a card.
+  An id it happens to know (a task's, an attachment's hash) gives it nothing. What it reviews
+  is named in its task's text by the teamlead; it reads the code with git in its own
+  directory, which is not workriver's to permit.
+- A principal's range is read from the database at each call, inside the writing
+  transaction for a write. The check "may it" and the check "is the object still in that
+  state" cannot be separated by another write.
+- Agents hold no subscriptions; only the user's page does.
+- The user does not make or edit tasks, lines or findings; the user tells the teamlead.
+- Not guarded: someone of the same account editing the database file, or reading another's
+  environment or token.
 
-## 6. 端到端流程
+## 7. Flows
 
-### 6.1 提需求 → 委派 → 执行 → gate → 合并
+### 7.1 A request, to a merge
 
 ```mermaid
 sequenceDiagram
-  actor U as 人
-  participant M as manager（页面机器 H）
-  participant H as H 的库
-  participant B as B 的库
-  participant T as teamlead（机器 B）
-  participant W as worker（机器 B）
-  U->>H: 项目频道里说需求
-  H->>M: 交给 manager
-  M->>H: 建 intent；委派到 B 的地点（委派说明里带项目的规则）
-  H-->>B: 推项目流
-  B->>T: 反应：写 team，启动 teamlead，首条提示 = 机制指引 + brief
-  T->>B: 建分支线、任务；agent start worker；任务线程里 @worker
-  W->>B: 线程里 @teamlead 提问 / task deliver（一句交付说明）
-  T->>B: 审查任务 → finding → 决定 → 修
-  T->>B: gate
-  B-->>H: 拉 B 的流；页面在该 intent 上标「等你」
-  U->>H: 回答 gate（一行输入）
-  H-->>B: 推
-  B->>T: 核对后执行：gate 改为 answered，写结果，线程里 @teamlead
-  T->>T: git push 分支
-  T->>B: 分支线的 handoff（intent 频道 @manager）+ 合并请求（分支、提交号）
-  B-->>H: 拉
-  M->>M: git fetch；合并那个提交；推主干
-  M->>H: merge（merged）
-  H-->>B: 推；intent 频道 @teamlead
-  T->>B: intent 的 handoff（项目频道 @manager）；team finished
-  B-->>H: 拉
-  M->>H: intent done；项目频道里向人汇总
+  actor U as User
+  participant M as Manager (page machine H)
+  participant H as H's database
+  participant B as B's database
+  participant T as Teamlead (machine B)
+  participant W as Worker (machine B)
+  U->>H: says what is wanted, in the project channel
+  H->>M: handed to the manager
+  M->>H: makes the intent, delegates it to a site on B (the note carries the project's rules)
+  H-->>B: P is pushed
+  B->>T: reaction: the team row, the teamlead starts, first prompt = guide + brief
+  T->>B: lines, tasks, agent start, @worker in the task's thread
+  W->>B: @teamlead with a question, task deliver --note
+  T->>B: a review task, findings, decisions, a fix
+  T->>B: a gate
+  B-->>H: M(B) is pulled, the intent shows "needs you"
+  U->>H: answers the gate (an input)
+  H-->>B: pushed
+  B->>T: accepted and applied in one transaction, the receipt, @teamlead in the thread
+  T->>T: git push
+  T->>B: line close --handoff-file, merge request (branch, commit)
+  B-->>H: pulled
+  M->>M: git fetch, merges that commit, pushes
+  M->>H: merge done
+  H-->>B: pushed, @teamlead in the intent channel
+  T->>B: team finish --handoff-file (into the project channel, to the manager)
+  B-->>H: pulled
+  M->>H: intent done, tells the user in the project channel
 ```
 
-推送被拦（地点的审批方式是 `ask`，或项目的 hook 拦住）时，就是一条普通的审批：
-页面上出审批卡，人答了才推得出去。
+A push that is held back (the site asks, or a hook of the project) is an ordinary approval.
 
-### 6.2 掉线与恢复
+### 7.2 Other flows
 
-1. 连接断了。页面机器把机器 B 标为掉线，B 上的 intent 显示「掉线，最后同步于〈时间〉」。
-2. B 上一切照旧：agent 的命令只到 B 的守护进程。
-3. 这期间人给 B 的输入和在 B 的频道里说的话写进项目流，页面显示「未送达：B 掉线」。
-   B 上等人的 gate 和审批一直等着，没有超时。
-4. 页面机器按退避重连。连上后先对版本和身份。
-5. B 先收齐项目流，落实项目级状态，再按人写下的顺序逐条处理输入；每条写结果。
-   页面机器拉回 B 这段时间的流，页面更新，「未送达」消失或变成「失效：原因」。
+- **Offline and back**: [inputs.md](inputs.md) sections 4.3 and 4.4.
+- **Supersede**: one transaction abandons X and makes Y; Y's brief has what had synced of X;
+  when X's machine returns, project-level state is settled first, so X's team stops before
+  any of its waiting inputs is looked at, and those are then "not accepted: the intent is
+  abandoned".
+- **Split**: the product records `split_from` and nothing more. That the old team should let
+  go of the part before the new team starts is how the mechanism is used, written in the
+  manager's guide as a consequence of the commands, not checked.
+- **Stuck**: a worker stopped or idle → the idle reminders and the teamlead; a teamlead
+  stopped → recovered by workriver unless closed; quota → shown, nothing done; a machine
+  offline → shown, the user decides to wait or supersede.
+- **Handover, emergency activation, upgrade**: [sync.md](sync.md) sections 5 and 6.
 
-### 6.3 接替
+## 8. The page (direction, N4)
 
-1. manager 提出，人在项目频道里同意（或人直接做）。
-2. 一次写入：X 标 `abandoned`；新建 Y（`supersedes = X`），委派说明里写从哪里接着做
-   （X 已推到远端的分支；没有就是重做）。委派 Y。
-3. Y 的 teamlead 的 `brief` 里有 X 最后同步到的任务、交付说明、handoff、进度记录。
-4. 旧机器回来：先收齐项目流，看到 X 已放弃 → 关闭 X 的 agent，`team.stopped`。
-   它掉线期间攒下的输入逐条得到「失效：intent 已放弃」。它提过的合并请求由 manager 退回。
+- **Sidebar**: project → intent. Intents under way only; ended ones behind "ended". An
+  intent's row: display number, title, its machine, its state (5.2). "Needs you" stands out,
+  sorts first, carries the unread count.
+- **Middle**: a project shows its channel and its intents in rank order. An intent shows the
+  workflow (a lane per line, tasks as nodes, gates and merge requests on the lane) over its
+  channel.
+- **In a channel**: messages; cards for delivery, handoff, gate, approval, merge; the marks
+  of [chat.md](chat.md) section 3.2; long messages as summaries.
+- **A task**: its detail and its thread; code diff and attachments load when opened.
+- **An agent**: its live output, its state, what it really runs, "stop turn" (no question
+  asked) and "close" (asked once).
+- **Machine page**: machines and their versions (one that differs from the page machine's is
+  marked and not synced); connection and sync state; sites and approval modes; per harness
+  the executable, its version, the last version that passed the behaviour test, "not tested"
+  or the failure; quota as last seen; load; leftover processes in three kinds; output files'
+  sizes with a warning above about 10 GB; inputs lost in an emergency activation that had
+  taken effect; handover.
+- Every object's id can be copied.
 
-### 6.4 分出
+## 9. Segments
 
-行不在 intent 之间移动。先后顺序很要紧：先让旧 team 让出，再开新 team。
+Each has its own branch and its own review, and runs on its own at its end. Reviews use
+[code.md](code.md) section 5. Performance items are placed by [perf.md](perf.md) section 6.
 
-1. manager 提出，人同意。
-2. manager 在 X 的 intent 频道里 @teamlead：哪些部分要分出去。
-3. X 的 teamlead 把那些还没开始的任务标 `dropped`（说明「分给新 intent」），处理依赖它们的
-   任务，然后在频道里回复：让出了什么；已经开工而不能让的有哪些。
-4. manager 按回复新建 Z（`split_from = X`），委派。Z 的 teamlead 自己建任务。
+### 9.1 N1 — the store, the domains, chat, inputs, permissions, the command line. FIXED
 
-X 掉线时第 3 步等不到，分出就做不了：这时用接替。这四步是机制的用法，写在 manager 的
-机制指引里；产品不检查顺序。
+One machine. No agent runtime, no sync, no page. What stands in for them:
 
-### 6.5 卡住
+- **Agents are scripts.** The test harness gets real tokens for them through the real entry;
+  the production binary has no notion of a test credential.
+- **The runtime is a stand-in** behind the `agents` module's own functions: it "starts" an
+  agent by writing its row, "hands over" a message by recording the action id, and can be
+  told to confirm, to stay silent, or to die. It keeps action ids as a sidecar would.
+- **Merges are recorded only**: `merge done` takes a commit id the script made up.
+- **Two streams on one machine**: P and M(this machine). A second machine's stream is
+  produced by a second data directory and carried over by a test helper that calls the
+  store's build and apply functions directly; the connection is N5's.
 
-| 谁卡住 | 谁处理 | 怎么知道 |
+Acceptance, all through the real binary and command line:
+
+**Store**
+
+1. The review's SQLite probe as Rust tests: same schema; a table missing or with fewer
+   columns is **refused by the shape check** (the extension alone would report success); a
+   stale old value conflicts and aborts; two transactions in a row give two packets with one
+   transaction's changes each; after a rollback the next packet is clean; the first local
+   write after an apply holds only its own changes.
+2. A read connection cannot write. A transaction that touches two streams rolls back. A
+   changeset with a `DELETE`, a changed `owner` or a changed key is refused. A transaction
+   that changes no synced row makes no packet.
+3. An increment: a repeat is skipped; a gap is refused; the same `seq` with another `id`
+   stops; `packet.schema` unequal to the local version is refused.
+4. A whole content: built at a watermark while writes go on, it agrees with its watermark;
+   applied to a copy with stale and extra rows of that owner, the copy equals the source;
+   increments continue from the watermark; a machine refuses the whole content of its own
+   stream.
+5. A migration: two copies migrated apart are equal row for row; after it the packets are
+   gone and the progress stands.
+
+**Writer matrix** ([data.md](data.md) section 2)
+
+6. One case per row of the matrix, each asserting the packet's stream. Among them: the
+   manager posting in the channel of an intent that runs on the page machine (P), and its
+   order row (M of that machine, a second transaction); a teamlead's handoff into the
+   project channel (M) and its order row (P).
+
+**Domains**
+
+7. The whole path: a project, a site, an intent, a delegation, the team, lines, tasks, a
+   question and its answer in a thread, a delivery, a review, the three decisions of a
+   finding, a fix, a gate, a line's close, a merge request, a merge, the team's finish, the
+   intent done.
+8. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
+   a handoff; a merge request on an open line; `team finish` with a waiting gate, with an
+   open task, with a pending approval, with a live worker; `intent done` before the team is
+   finished; no command accepts an existing message's id as a handoff.
+9. Recorded, not refused: a merge request with no review is accepted and shows "no review of
+   this commit"; a review on the implementer's model is accepted and shown; a review of
+   another line with the same commit is not counted.
+10. Models: `agent start` outside the intent's range is refused at the command; inside, it
+    starts; the agent's row shows what was named and what it reports it runs.
+11. Superseding is one packet. After `team finish` nothing starts that team again.
+
+**Chat**
+
+12. Recipients: the user with and without @; an agent with and without @; `owner` resolved
+    at hand-over; a named agent never replaced; duplicates removed.
+13. Delivery and turns: idle → handed at once; busy → held, "not delivered: busy", handed
+    when idle, never interrupting; a turn's end settles only the delivery it names; two
+    turns of one generation in a row; a post from the command line inside the turn makes it
+    `answered`; a turn the harness started settles nothing; the end and the hand-over
+    arriving in the other order.
+14. The interface: a message, its recipients and the pointer in the caller's row commit or
+    roll back together (a kill before commit leaves none of them); `next_for` returns one;
+    a long message comes as a summary and `full` returns it whole.
+15. Counts come from the indexes of [perf.md](perf.md) section 3 (the query plans are
+    asserted).
+
+**Inputs**
+
+16. **Every cell of the case table** ([inputs.md](inputs.md) section 4), with the stand-in
+    runtime and the second data directory. For each: the two columns' values, and what the
+    read call for the page returns.
+17. Order: inputs of the four kinds written interleaved are accepted in `ord` order; with
+    the project stream not current, none is taken up; an abandonment written before them is
+    settled first; a held message does not block a stop, a close or an approval answer.
+18. A kill at each boundary of 1.3 (before the accept commits, after it, after the action
+    was handed on, before the record): after restart there is one receipt, the right one, and
+    the stand-in saw each action id once.
+
+**Permissions**
+
+19. For every row of section 6, hand-written allowed and refused cases through the real
+    entry.
+20. Counter-cases: another intent of the same project; another's task in the same intent;
+    a teamlead reading or posting in the project channel; a worker starting an agent.
+21. The blind worker: through a list, a direct read by a known id, a delivery of an @
+    elsewhere, an attachment by its hash, a diff, the brief, a card's reference — nothing
+    but its task and thread. A worker given a blind task after ordinary ones loses the rest
+    at once; after delivering it has them back.
+22. Tokens: an ended generation's token is refused with the reason; with `WORKRIVER_TOKEN`
+    set and refused, the command line does not fall back to the user's.
+
+**Brief and performance**
+
+23. `workriver brief` for the three roles holds what [runtime.md](runtime.md) section 7
+    lists; a blind worker's holds only its task and thread.
+24. [perf.md](perf.md): the generator; the write half of item 20; section 3's indexes and
+    curves.
+
+### 9.2 The later segments (direction)
+
+Each gets its own detailed design and review before it starts.
+
+| Segment | Builds | Its acceptance will at least cover |
 |---|---|---|
-| agent 等审批 | 人，在页面上答 | `approval`；intent 标「等你」 |
-| worker 停了、空转、做错方向 | teamlead：线程里 @它、取消、恢复、换人 | `workriver agent status`；交付通知 |
-| worker 问了没人答 | teamlead 被 @ 而没回 → 线程里标「已读未回」 | 人或 worker 再问 |
-| teamlead 停了 | 守护进程自动恢复；恢复不了，intent 频道里系统消息 @manager，manager 报告人 | `agent.state` |
-| 额度用完 | 等。频道里有系统消息和恢复时间 | `machine_harness.quota` |
-| 机器掉线 | manager 报告人；人决定等还是接替 | 连接状态 |
+| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | The protocol's language-neutral tests; the case table's sidecar cells for real; connection lost against process dead; a daemon restart that stops no agent and applies no event twice; close wins over recovery; a kill at each boundary; leftovers in three kinds, checked again before a signal; a project made while the page runs gets its manager |
+| N3 | The Claude adapter, the behaviour test, PATH | What N0 did not test (the approval card's full options, structured answers, two approvals at once, a late answer with input open, stop on 2.1.330, the `WNOWAIT` close); the classifier's two forms; no MCP configuration in the arguments; the message echo that confirms a hand-over |
+| N4 | The page | Every user action; the cards and marks; first, the 10,000-message channel with `react-virtuoso`; its performance items |
+| N5 | The connection, the exchange, fetching, registering machines | A new machine by whole content; three machines; version mismatch stops sync only; a failed check, a conflict, a gap, a lost packet each show what they are; the abnormal disconnects; one connection for notices and data under load; pairing against a wrong target; its performance items |
+| N6 | Offline, supersede, split, handover, emergency activation, upgrade | The case table's offline, handover and emergency cells for real; a handover killed at each step; an emergency activation and the old machine's return; an upgrade with one machine offline across it; everything measured once more |
 
-### 6.6 页面机器的交接和应急启用
+**The end**: N6 passes — from a request to a delegation, the work, a gate and a merge on two
+machines, with a machine going offline and returning.
 
-见 [data.md](data.md) 第 6 节。
+## 10. Consequences that remain
 
-## 7. 页面
+These follow from the decisions and cannot be designed away.
 
-- **侧边栏**：项目 → intent。只列进行中的；已结束的收在「已结束」里，点开才读。
-  intent 行：显示编号和标题、所在机器的短名、状态（4.2 的表）。「等你」用醒目的标记并排在
-  项目内最前，带未读数。项目行上汇总有几件在等人。本机没有检出的项目标「不能合并」。
-- **中间**：选中项目时是项目频道和 intent 列表（顺序即优先级；可在这里建 intent）。
-  选中 intent 时：上面是 workflow（每条分支线一条泳道，任务是节点，gate 和合并请求在线上），
-  下面是 intent 频道。
-- **频道里**：消息；系统消息的卡片（交付、handoff、gate 的表单、审批卡、合并请求和结果）；
-  「未送达」「已读未回」「失效」的标记；输入框里 @ 人和任务。长消息折叠成摘要
-  （[perf.md](perf.md) 第 3 节）。
-- **点任务**：右侧打开任务详情和它的线程（说明、提问、交付说明、finding、证据、
-  实现和审查各用的模型）。代码差分、附件点进去才加载。
-- **点 agent**：它的输出（实时），状态，停止当前回合、关闭、恢复。
-- **机器页**：机器、连接状态、同步的进度和错误、每个地点的审批方式、harness 版本与是否跑过
-  行为测试、额度、负载、残留进程（三类：已结束、还活着、无法核实）、库和变更集的大小、
-  交接。
-- 每个对象可以复制 ID。
-- 数据：每个视图读自己的接口，分页，只画看得见的部分；变更流告诉页面哪些东西变了，
-  页面只重读相关的那一块。
+1. The user's answer takes effect only when it has synced to the team's machine.
+2. A team cut off stops at its first approval or gate until it is connected again.
+3. An intent's channel is ordered by the team's machine: while that machine is offline what
+   the user says there waits at the end; before delegation the channel cannot be used.
+4. Long-term rules live in the page machine's memriver and do not move with the page.
+5. A project without a common git remote works on one machine only.
+6. An emergency activation loses the old page machine's unsynced tail without a trace of
+   its content; only receipts of what had already taken effect remain. If the old machine
+   was in fact in use, two machines wrote and merged.
+7. Every machine holds everything. Packets are trimmed, rows are not.
+8. Commands and commit trailers use UUIDs.
+9. A machine on another version does not sync; when the page machine is upgraded first,
+   every team is "not delivered" until its machine is upgraded too.
+10. After a remote machine reboots its team is gone until its daemon is started.
+11. A Claude handshake that passes does not show that approvals, stop or resume work; only
+    the behaviour test does, and the user runs it.
+12. There is no history of a row: packets are deleted once everyone has them.
 
-## 8. 机制指引（agent 读的）
+## 11. Objections
 
-workriver 内置的指引只教机制：命令、任务、线程、交付、handoff、合并请求、`brief`、
-分出和接替怎么做。三份：manager、teamlead、worker。流程规则（审查几轮、谁审、合并前要不要
-人确认、用哪家模型）不在里面：它们来自人给项目定的规则，manager 用本机的 memriver 记着，
-委派时写进委派说明。首版没有模板库。
+What I find wrong, contradictory, impossible or unverified in the inputs, and what this
+revision does about it. Nothing is changed silently.
 
-## 9. 这一版仍然存在的出入
+1. **The task says "decisions 25–42"; it lists 25 to 41.** I worked from the 17 listed. If a
+   decision 42 exists, it is not in this revision.
+2. **Decision 38 says "cannot be confirmed" disappears by itself. For an approval answer
+   whose agent died, it can only disappear into "not accepted: the target is gone"**, after
+   the receipt had said `accepted`. So progress may go `accepted` → `unconfirmed` →
+   `not_accepted`. The alternative, a result such as "ended with the agent", would put a
+   non-result into the result column. I chose the first.
+3. **"A message was handed to the agent" needs a confirmation from the harness** (decision
+   38: "was the message echoed"). For Claude this design relies on
+   `--replay-user-messages`; for Codex on the answer to `turn/start`. Neither was measured by
+   N0. If a harness gives none, the fallback is "the turn that prompt started was seen to
+   begin". N2 and N3 must verify it; it is an assumption today.
+4. **Decision 40's whole content needs a deletion**, against "rows are never deleted": the
+   receiver removes its copy of that owner's rows before applying. It is local, not
+   captured, in one transaction with the apply, and written as the one exception
+   ([data.md](data.md) section 5.4).
+5. **Decision 39 makes every cell an acceptance case; in N1 the cells with a sidecar, a
+   second machine, a handover or an emergency cannot be real.** N1 runs them with a stand-in
+   runtime and a second data directory; N2, N5 and N6 run them again for real (section 9).
+6. **Decision 25 lets the user close any agent; revision 2 recovered managers and teamleads
+   by themselves.** Close must win, or a closed agent would come back. So a closed manager or
+   teamlead stays closed until the user starts it again; I added that action
+   (`start-again`), and dropped revision 2's user-side "resume". (Open question 2.)
+7. **Decision 26 says the range is set "when the intent is made or delegated".** I also let
+   the manager or the user change `worker_models` later: with a quota exhausted the range is
+   the only lever left, since nothing switches by itself (decision 28). (Open question 1.)
+8. **Decision 29 asks me to judge the "merge" reminder.** It is workflow, and dropped: it
+   nudges the manager to record a merge that git could not show. Nothing of a resource
+   depends on it.
+9. **Decision 36 says "no mark as to-do"; the `todo` table stays.** They are different
+   things: `todo` is the manager's own list of unfinished project matters, which the
+   handover relies on. The user has no "mark as to-do".
+10. **Decision 34 gives `react-virtuoso` 4.18.24 as checked.** I did not check the version
+    or the licence myself.
+11. **Round 2's P2-8 and decision 20**: whether a directory is *this project's* checkout
+    cannot be judged without an identity for a repository, and comparing remote URLs refuses
+    the same repository under another URL. This revision checks only "exists and is a git
+    checkout"; the user's registration is the link.
+12. **Round 2's P3-2**: the manager's reply before a stop or a handover has no protocol now;
+    it is prompted once and the stop goes on. A to-do the manager did not write is lost with
+    its session's memory. That is the cost of not building a confirmation protocol.
+13. **Decision 30 with decision 40**: upgrading the page machine first cuts every team off
+    from the user until its machine is upgraded. It is consistent, and worth knowing before
+    an upgrade (section 10, item 9).
+14. **One connection for notices and data** is still unmeasured (the probe had two). It is
+    direction, to be verified in N5; if it fails, a second connection changes no table.
 
-设计照着用户的决定做了，但下面这些后果是决定本身带来的，消不掉。列出来让用户知道。
+## 12. Open questions for the user
 
-1. **人的回答在同步到之前不生效。** team 所在机器掉线时，答了只是「未送达」。
-2. **掉线的 team 一遇到审批或 gate 就停在那里**，直到连上。这是用户定的（不加超时、
-   不代答）。掉线期间能走多远取决于地点的审批方式。
-3. **intent 频道的顺序由 team 所在机器定**，所以那台机器掉线时，人在这个频道里说的话排不进
-   频道，只能挂在末尾标「未送达」。intent 委派前它的频道不可用。
-4. **长期规则不跨机器。** 它们在页面机器的 memriver 里。页面交给另一台机器后，新的 manager
-   没有这些规则；正常交接时旧 manager 把仍然有效的规则写进一条 `todo`，应急启用时没有这一步。
-5. **没有共同 git 远端的项目只能单机用。**
-6. **应急启用作废的改动不留痕。** 旧页面机器没同步出来的项目级改动（含人的输入和 manager
-   的话）直接没了。旧机器如果其实还活着、有人在用，那段时间会有两处在写、在合并，
-   workriver 不处理。
-7. **库只增不减，每台机器都是全量。** 变更集全部保留，库约为历史数据总量的两倍。
-8. **显示编号不能用于命令行。** agent 和人在命令里、提交尾注里用的都是 UUID。
-9. **对方掉线时看不了**它上面的代码差分、附件、agent 的输出。
-10. **握手通过不代表 Claude 的审批、取消、恢复可用。** 只能靠升级后人去跑一次行为测试。
-
-## 10. 对这次输入的异议、矛盾和做不到的
-
-每条写明：冲突或问题在哪、这一版怎么处理。没有悄悄改的。
-
-1. **决定 8 说「保留一条 ssh 长连接只传『有变化』信号」，实测说「数据长连接必须常开」。**
-   两条都常开没有必要。这一版合成一条：信号和数据走同一条常开的连接。大块的现取另开通道，
-   所以信号不会被堵。（未决问题 3）
-2. **决定 1 说每条输入「已执行 / 失效」两种结果，做不到只有两种。** 要对外做事的输入
-   （把审批的回答交给 harness、停一个回合、交付一条消息）在「已交出去但没等到确认」时
-   中途断了，两种都不敢说。这一版多一种「结果未知」，不自动重做，由人看现状再定。
-   只改库的输入（gate）确实只有两种。
-3. **决定 2 说三样分开设计（gate、审批、对话）。这一版有第四样：对 agent 的操作**
-   （停回合、关闭、恢复、结束残留）。没有终端之后人必须能做这些，目标又可能在别的机器上，
-   审查也要求它绑定到具体的回合和代次。它用同一种「一行输入 + 一行结果」。
-4. **决定 3 的「@ 决定打断谁」**，这一版理解为「交给谁」：对方空闲时作为提示发给它，
-   不打断进行中的回合。要打断就用「停止回合」。（未决问题 4）
-5. **决定 3 说项目频道里是人和 manager；决定 14 说 intent 的 handoff 发到项目频道 @manager。**
-   发的是 teamlead。这一版允许 teamlead 往项目频道发这一条（系统消息），别的不能发，也不能读。
-6. **追加的「变更集全部保留、从头重放」限制了以后怎么改表。** 旧的变更集要能应用到新的
-   表上，所以 schema 只能加表、在末尾加列。这依赖 session 扩展的一个行为，本文没有验证，
-   N1 第一步验证。如果不成立，或者以后非要改名删列，就得在「按版本分段重放」和「升级时
-   重写旧包」里选一个，那时要用户再定。
-7. **决定 24 的「所有写入只走挂了 session 的连接」之外，这一版多加一条：一次写入事务只写
-   一条流的行。** 否则一个变更集里混着两条流的改动，归属核对和转发都说不清。
-8. **决定 15 的「未同步出来的项目级改动作废」，范围这一版取得宽**：人的输入、人和 manager
-   在频道里的话都在项目流里，一并作废。理由：它们是「页面机器这个角色」写的；留着它们，
-   旧页面发出的决定会在很久以后被执行（审查的 P1-4）。（未决问题 6）
-9. **决定 9 说人通过频道、gate、审批干预。据此这一版去掉了两样第 1 版有的东西**：
-   人直接决定 finding；chore（agent 请人做的不挡人的事，改成在频道里 @人）。（未决问题 7）
-10. **决定 20 说委派时不拿能力做拦截。** 这一版仍然在「现查确定那个目录不是这个项目的检出」
-    时拒绝委派：那不是能力，是委派的对象不存在。机器掉线查不了时不拦。
-11. **决定 16 说合并请求记已推上去的分支和提交号。** workriver 不碰 git 远端，所以它不验证
-    那个提交真的在远端上；记的是 teamlead 报的。manager 取不到就退回。
-12. **审查 P1-7 要求分出时先冻结旧 team 再开新 team；决定 11 说流程不由产品强制。**
-    这一版把先后顺序写成机制的用法（6.4），不做产品检查。接替的原子性做成了产品行为
-    （一次写入）。
-13. **决定 19 要求「本机 claude 升级后跑行为测试」，决定 20 说「不事先判断能否跑起来」。**
-    这一版：测试由人触发、不拦启动，机器页如实显示「未跑」。（未决问题 8）
-14. **性能目标里的「跨机器：网络往返 + 100 ms」** 假设页面机器能随时知道到那台机器的网络往返
-    时间。量法里按探针的做法每次测量前后各估一次。目标本身没有问题，只是说明它怎么判。
-
-## 11. 未决问题（需要用户决定）
-
-| # | 问题 | 推荐 |
+| # | Question | Recommendation |
 |---|---|---|
-| 1 | 文档用中文写在 `docs/design/` 下，而仓库规则是该目录只放英文 | 按任务书用中文；确认后并入正式规格时译成英文 |
-| 2 | 性能里用户没单独给数的三项（局部刷新、并发多时的变更流、大 intent 的 workflow 图）怎么判；新机器重放只量不设目标 | 按 [perf.md](perf.md) 第 2 节末尾的并入方式；重放先看到真实数字再定目标 |
-| 3 | 信号和数据合用一条常开的连接（第 10 节第 1 条） | 合用 |
-| 4 | @ 不打断进行中的回合（第 10 节第 4 条） | 不打断 |
-| 5 | 页面的长列表要窗口化（性能的硬要求）。加一个只管虚拟滚动的依赖 `react-virtuoso`，不引入整套聊天组件库（[chat.md](chat.md) 第 9 节） | 同意加这一个。用哪个库在 N4 开头用长频道实测后定，实测不行再换 |
-| 6 | 应急启用时作废的范围含人的输入和人、manager 的话（第 10 节第 8 条） | 含 |
-| 7 | 去掉人直接决定 finding 和 chore（第 10 节第 9 条） | 去掉 |
-| 8 | Claude 行为测试由人触发、不拦启动（第 10 节第 13 条） | 如此 |
-| 9 | agent 的输出日志保留多久 | 首版不清理；机器页显示大小 |
-| 10 | 远端守护进程开机自启 | 由用户自己配，文档给写法；workriver 不替用户装 |
-| 11 | 「对 agent 的操作」作为第四种输入（第 10 节第 3 条） | 保留 |
+| 1 | May an intent's worker model range be changed after the intent is delegated? | Yes, by the manager or the user. `agent start` checks the range as it stands then. Without it a team whose only allowed model is out of quota can do nothing but wait |
+| 2 | A manager or teamlead the user closed stays closed until the user starts it again. Is that right, rather than recovering by itself? | Yes. Otherwise "close" does not close |
+| 3 | An approval answer whose agent died before confirming is shown as "not accepted: the agent is gone", though it had been accepted. Acceptable wording? | Yes. The agent asks again after recovery if it still needs it |
+| 4 | Is there a decision 42? | If so, send it; it is not in this revision |
 
-## 12. 分段实施
+## 13. Changes in revision 3
 
-每段有自己的分支，单独审查，结束时能独立运行。每段的审查对照 [code.md](code.md) 第 5 节。
-性能项按 [perf.md](perf.md) 第 6 节分到各段：**阻塞目标没达到，该段不通过。**
+[changes.md](changes.md): each of decisions 25–41 and each of round 2's 24 findings, what
+was done and where.
 
-### N0 Claude 接法的验收 —— 已完成
+## 14. What was checked for this revision
 
-结论：选 A（Rust 直连）。发现已并入 [runtime.md](runtime.md)。它没测到的归入 N3。
-
-### N1 存储、工作、对话、输入、权限、命令行（单机，没有 agent 运行时）
-
-`workriver-store`（写连接、session、变更集）、`workriver-chat`、`access`、`work`、`inputs`、
-`http` 的本机 API、`cli`、`node`。统一的鉴权入口在这一段就做完；agent 用脚本扮演
-（测试夹具给它们签发真的令牌，走同一个入口；生产的二进制里没有「测试凭据」这回事）。
-
-验收（脚本经真实的二进制和命令行走）：
-
-1. **先验证 session 扩展的行为**：表末尾多出可空列时旧变更集仍可应用；不成立就停下报告
-   （第 10 节第 6 条）。
-2. 全程：建项目、登记地点、建 intent、委派、team、分支线、任务、线程里提问和回答、交付、
-   审查、finding 的三种决定、修复、gate、分支线的 handoff、合并请求、合并、intent 的 handoff、
-   完成。
-3. 机制的拒绝：没有交付说明的交付；没有 handoff 的分支线结束、合并请求、team 结束。
-4. 只记录不拒绝：没有审查记录的合并请求被接受，并显示「无审查记录」；审查和实现同一个模型
-   被接受并显示。
-5. 接替是一次写入；被放弃的 intent 的 gate 回答得到「失效」。
-6. 权限：第 5 节每一行都有手写的允许和拒绝用例。另有反例：同项目别的 intent；
-   同 intent 别人的任务；盲审 worker 经列表、直接读、订阅、附件、`brief`、别的线程里的 @
-   都读不到别的东西。
-7. 存储：只读连接写不进去；一次写入恰好一个包；混了两条流的写入被回滚；变更集里有
-   `DELETE` 或改 `owner` 被拒绝。
-8. 输入：gate 的每一种失效原因；作废只对没有结果的输入有效；在「提交前、提交后写结果前」
-   杀掉进程后重启，结果只有一行且正确。
-9. 对话：@ 的三种去向；未送达、已送达、已读未回、结果未知四种状态；长消息的摘要；
-   别的模块的源码里没有对话的五个表名。
-10. `workriver brief` 对三种角色的输出包含 [runtime.md](runtime.md) 第 7.4 节的每一项。
-11. 性能：生成器；[perf.md](perf.md) 第 19、21 项的写入部分；读接口的服务端耗时不随历史
-    总量增长。
-
-### N2 agent 运行时（单机，Codex）
-
-`workriver-sidecar`（协议、本体、Codex 适配、关闭和清扫）、`agents` 模块、反应接上真的
-agent、会话恢复。
-
-验收（脚本化的 harness 走全部；真实 Codex 走第 1、4、6 项）：
-
-1. 委派后 teamlead 自动启动，首条提示含 `brief`；teamlead 用命令启动 worker；线程里 @worker
-   后 worker 收到；任务交给不在 `agent` 表里的名字被拒绝。
-2. sidecar 协议的语言无关测试全过。
-3. 审批：出现 → 审批卡的数据 → 人回答 → agent 继续 → 结果。旧回合的取消、旧代次的回答、
-   被收回的请求、重复的回答各得到正确的失效；Codex 三类请求的全部选项有契约测试。
-4. 断开和死亡分得清：只断连接（sidecar 活着）→ 同一代重连，不开新的一代；
-   杀 harness、杀 sidecar、重启守护进程、重启后旧审批的回答晚到，各自结果正确。
-5. 在「接单后、写管道前」「写管道后、记录前」「写结果前」三处杀进程：重启后是「结果未知」
-   或正确的结果，没有第二次写入。
-6. 关闭后没有带标记的进程残留；留一个脱离的子进程能列出、由人结束；读不到环境的进程
-   列为「无法核实」，不发信号；发信号前换掉进程（同 pid 不同启动时间）不会被误杀。
-7. `team.starting` 时杀守护进程，重启后 teamlead 被补起来。
-
-### N3 Claude（单机）
-
-sidecar 的 `adapter/claude/`、`workriver harness check`、PATH。
-
-验收（真实订阅）：
-
-1. N2 的第 1、3、4、6 项用 Claude 重跑。
-2. N0 没测到的：审批卡的选项和终端里一样完整（含请求带的建议）；`AskUserQuestion` 的结构化
-   回答；主回合结束后的审批在宿主不回答、输入已关时的结局；2.1.330 上进行中回合的取消；
-   Rust 的 `WNOWAIT` 关闭。
-3. 分类器：单次拒绝显示为通知，没有审批卡；连续第 3 次起出审批卡。
-4. `result` 之后的审批和自发回合：状态正确走 `idle → blocked → working → idle`；
-   「已读未回」不被自发回合误触发；空 `result` 不算回合。
-5. 用户登录 shell 的完整 PATH 到了 `claude`：依赖 `uvx` 的用户 hook 不再报 127。
-6. 进程参数里没有 MCP 配置。
-7. 换一个 `claude` 版本：机器页显示「未跑行为测试」；`harness check` 跑过后消失；
-   握手只在 `initialize` 失败或缺 `interrupt_receipt_v1` 时拒绝。
-
-### N4 页面（单机）
-
-页面服务，`frontend/web` 按 [code.md](code.md) 第 6.3 节重排。开头先用长频道实测列表的做法
-（未决问题 5）。
-
-验收（浏览器里，真实 agent）：
-
-1. 侧边栏、项目频道、intent 的 workflow 和频道、任务详情和线程、agent 的输出、机器页。
-2. 人的全部动作：说需求、建 intent、@ 人和任务、回答 gate、答审批（选项和结构化两种）、
-   作废未送达的输入、停回合、关闭和恢复 agent、结束残留进程、登记机器和地点。
-3. 系统消息的卡片：交付、handoff、gate、审批、合并请求和结果。
-4. 「未送达」「已读未回」「失效」「结果未知」都看得到、看得懂。
-5. 每个对象可复制 ID；输入框里引用任务存的是 ID。
-6. 三种语言齐全。
-7. **性能**：[perf.md](perf.md) 第 1–7、9、11–17 项和第 14 项的单机部分，在一年数据集上。
-
-### N5 两台机器：连接与同步
-
-`link`、`sync`、现取、机器和地点的登记。
-
-验收（本机两个数据目录经 `ssh localhost`，和真实的远端各一遍）：
-
-1. 登记机器 B：B 从第 1 包重放到追平；B 的 harness 出现在页面上。
-2. 第 6.1 节的全程，team 在 B 上，代码经共同的 git 远端。
-3. 三台机器：C 上有 B 的数据（经页面机器转发）；B、C 之间没有连接。
-4. 版本不一致时两边都不同步，页面显示两边的版本；升级后恢复。
-5. 归属：对端发来的包里有不属于该流的行 → 整包拒绝并显示。非页面机器来推项目流 → 拒绝。
-6. 冲突即中止：手工改掉 B 上的一行再同步 → 停下并显示表和行，不覆盖。
-7. 缺包：删掉 `packet` 里的一行 → 明确报「缺失」，那条流停下。
-8. **连接异常断开后的恢复**：传输中途杀掉 ssh、重启对方机器、杀对方守护进程、黑洞
-   （丢弃所有包）四种情况下自己恢复，数据不丢不重；黑洞在约 30 秒内被判为掉线。
-9. 现取：B 上的差分、附件、agent 的输出在页面上能看；B 掉线时显示「暂时看不到」。
-10. Linux 上的标记清扫（远端机器）。
-11. **性能**：[perf.md](perf.md) 第 8、10、18、20 项和第 14 项的跨机器部分。
-
-### N6 掉线、接替、分出、交接、应急启用
-
-验收（N5 的环境）：
-
-1. 断开 10 分钟：B 上 team 继续干活并交付；这期间人给 B 写了 gate 的回答、两条消息、
-   一次作废，页面机器上还把另一个 intent 放弃了。连上后：先落实放弃，再按顺序处理输入；
-   被放弃的 intent 上的输入得到「失效」；被作废的那条得到「已被作废」；其余已执行。
-2. 接替：B 掉线时接替到 H；B 回来后旧 team 自己停下，它的合并请求被退回。
-3. 分出：按 6.4 的四步走通；X 掉线时分出做不了的情形有清楚的显示。
-4. 正常交接：预查缺 ssh 目标时会说；manager 先核对待办；交接中途杀掉旧页面机器，重启后
-   它知道自己已不是页面机器并继续把最后一包推给新机器；C 接受新的页面机器。
-5. 应急启用：H 断开时在 B 上启用（有确认提示）；C 上项目流比 B 新时 B 先取来；
-   H 回来后停下页面和 manager，重建项目级数据，它没同步出来的项目级改动不在了，
-   它的机器流照常同步。
-6. 性能全部重跑，和 N5 的数字比。
-
-**终点**：N6 通过，即「两台机器上从提需求到委派、执行、gate、合并走通，加上掉线和恢复」。
-
-## 13. 第 2 版改了什么
-
-逐条对应用户的 24 条决定、之后的追加、审查的 25 条意见：见 [changes.md](changes.md)。
-
-## 14. 写这一版时核对过什么
-
-- 读了四份输入的全文：N0 报告和复核、同步探针、架构审查。本文引用的数字都出自它们。
-- 现有代码：`frontend/web/src/conversations/` 各文件的导出和行数（[chat.md](chat.md) 第 9 节）；
-  其余现状沿用第 1 版核对过的（`App` 的 51 个字段、`Body` 67 种、两张表、现有的 ssh 隧道）。
-  审查指出第 1 版一处说错：现有的架构审查指引里有三轮的上限，所以「审查上限」原本是流程
-  规则而不是没有；这一版它不再是产品规则。
-- **没有验证的**：session 扩展对「表比变更集多出末尾的列」的行为（N1 第 1 项）；
-  `rusqlite` 的 `session` 特性确切带出哪些构建依赖（按用户给的信息写的）；
-  Rust sidecar 的任何一行（N0 用的是 Python 探针）；Linux 上读进程环境；
-  约 140 万个包从头重放要多久。
-- 没有跑任何模型，没有碰运行中的服务。Mermaid 图用仓库里已有的 mermaid 解析过。
+- Read in full: round 2's review with its probe; the task's decisions; the present
+  `server/delivery/reminders.rs` and the merge reminder in `server/app/progress.rs`
+  (thresholds today: 10 minutes for a stalled task, 30 for an idle worker, 24 hours for a
+  ready unit).
+- Taken from the review's probe, not re-run: one session per transaction; a table the
+  extension cannot match is skipped silently.
+- **Not verified**: that `--replay-user-messages` gives the echo this design uses; the
+  `rusqlite` feature set's build needs (as the task stated them); any line of a Rust sidecar;
+  reading a process's environment on Linux; one connection for notices and data;
+  `react-virtuoso`'s version and licence.
+- No model was run. The running service was not touched. The Mermaid blocks were parsed with
+  the mermaid already in the repository.
