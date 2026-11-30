@@ -1,10 +1,63 @@
-# next: changes in revision 3
+# next: changes
 
-The main document is [README.md](README.md), "R" below. For each of the user's decisions 25
-to 41 and each of round 2's 24 findings: what was done and where. For a finding on a part
-that is direction only, the segment that will settle it is named.
+The main document is [README.md](README.md), "R" below. First revision 3.1, a narrow
+correction; then revision 3's ledger, unchanged except where 3.1 superseded a row.
 
-## 1. What changed in kind
+# Revision 3.1
+
+Round 3 said N1 may not start, with eleven blocking one-way findings. The user settled them
+by a prototype (branch `spike/n1-proto`, commit 7d7217c, 118 tests) and this correction.
+Test names are the prototype's; `findings.rs` unless a file is given. They are evidence for
+a rule, not N1's tests: N1's own are R §9.1.
+
+## 1. The eleven blockers
+
+| Blocker | The rule that closes it | Where | Prototype test that showed it | Decision 53 |
+|---|---|---|---|---|
+| **P1-1** deliveries have several writers | A delivery is handled and receipted by the side its recipient lives on: the manager's in P, a teamlead's or worker's in its machine's stream; the user has none. A message has one recipient with its side fixed when written; only a delivery from that side is read; a void is all or nothing | data.md §2; chat.md §2, §3.2; inputs.md §1.1, §1.5 | `p1_1_one_message_two_sides_each_side_writes_its_own_delivery`, `p1_1_the_two_directions_are_the_same_mechanism`, `p1_1_emergency_the_old_receipt_is_in_the_voided_tail_and_nothing_collides` | **Made the handover half unnecessary**: no cut during a running handover, so no rule for a delivery accepted but not issued at it. What remains is the general rule for a delivery whose agent is not there (inputs.md 4.10) |
+| **P1-2** an action id does not prove an effect | The sidecar keeps `accepted`, `possibly_issued` (before the write), `done`. A possibly issued id is issued again only when the harness deduplicates, the effect is idempotent on its exact target, or the target still waits. One answer in flight per request. Evidence from the target overrides the receipt. Final reasons instead of a silent state; Resend only for final eligible deliveries, checked in the transaction | inputs.md §1.3, §1.4, §2.3; runtime.md §2 | `p1_2_a_kill_of_the_daemon_at_each_boundary_one_receipt_one_effect`, `p1_2_a_sidecar_fault_at_each_point_never_a_second_effect`, `p1_2_control_issuing_a_possibly_issued_prompt_again_is_a_second_execution`, `p1_2_evidence_from_the_target_confirms_what_the_reply_lost`, `p1_2_control_without_serialization_two_answers_are_in_flight_for_one_request` | Not affected. (The review's "reconcile receipts after an emergency" is reduced to one lookup, R §11.5) |
+| **P1-3** target of close and sweep | A stop and a close name the generation; a close for a newer one is refused (`agent_restarted`); a sweep carries its captured, non-empty list; there is no "all". An accepted close is a fence: recovery leaves the agent alone, a launch under way loses and its process is ended, the check is repeated at dispatch and at record. What the user closed only the user starts again | inputs.md §2.4; data.md §3, §6.2 (`closed_by`, `closed_generation`, the `starting` row as the claim) | `p1_3_an_input_must_name_its_exact_target`, `p1_3_a_close_for_a_generation_does_not_close_the_next_one`, `p1_3_an_accepted_close_wins_over_recovery_until_the_user_starts_it_again`, `p1_3_a_sweep_run_again_after_a_crash_touches_only_what_was_named`. The launch that returns after a close is **beyond the prototype** (its review's probe failed); it is R §9.1 item 25 | Not affected |
+| **P1-4** no shared release gate | One predicate, "project state is current": the connection from the highest-numbered page machine is open, P's apply is not stopped, this copy of P is based and not waiting to be replaced, and P's progress equals the head reported **last**; on the page machine: it is serving and its number is the highest seen. It holds back accepting an input and starting a team from a delegation, nothing else. Settled means the team's row is `stopped`. An intent gone from P stops its team | inputs.md §1.6; code.md §2; sync.md §3 | `p1_4_after_a_restart_no_input_is_taken_and_no_team_started_from_an_old_delegation`, `p1_4_a_failed_apply_closes_the_gate_while_the_connection_stays_up`, `p1_4_control_the_literal_gate_hands_a_message_into_an_abandoned_intent`, `p1_4_an_intent_that_is_gone_after_p_was_replaced_stops_its_team` | **Made part unnecessary**: no rule for what an old page machine may still accept while it hands over. A page machine that sees a higher number simply stops serving |
+| **P1-5** pruning removes the proof | No proof is carried. A number goes up each time a machine takes the role; a machine accepts project data only from the highest number it has seen; a lower one stops serving and takes P whole; equal ones stop and ask the user. A retry below the retained floor is passed over; a whole content below the receiver's progress is refused, except P from a higher number | sync.md §5; data.md §5.3, §5.4, §6.1 (`hub.n`), §6.3 (`seen_hub_n`) | sync.rs `emergency_activation_voids_the_tail_and_the_old_page_machine_returns`, `two_emergency_activations_are_two_lineages`; store.rs `a_retry_below_the_retained_floor_is_passed_over_and_changes_nothing`, `a_stale_whole_content_and_ones_own_stream_are_refused` | **Replaced most of it.** The prototype's chain of `hub` rows with `(prev_seq, prev_id)` and its four-case comparison, and the review's set-aside state and equal-height checks, are not needed: one number does it. N1 tests the number (R §9.1 items 28–30), not the prototype's lineage |
+| **P1-6** the permission surface | A complete inventory: every command and route, read, sidecar notice, peer call and reaction with its action, canonical target, who may, scope and state. Default deny for everyone. Resolve, then authorize, inside the operation's transaction. A credential serves one purpose | permissions.md (new); R §6 | The prototype only stubbed it: `p1_6_reads_the_flows_need_and_ids_that_carry_no_right`, `p1_6_the_service_actions_have_their_own_principals`. The inventory is this correction's; every row is a test case of N1 (R §9.1 item 31) | Removed the handover rows; added P5 (pull P from a stopped page machine) |
+| **P1-7** chat's interface lacks inputs | `post` is given the recipient, its side and the author's turn or none; `accept` takes no turn and asks the scope again; `confirm` binds the turn the runtime returned; an agent holds at most one undelivered blind review; a thread is a message's optional root; a post's turn is recorded only when certain, and `answered` / `not_answered` are claimed only from it | chat.md §1–5 | `p1_7_one_undelivered_blind_review_per_agent_is_its_whole_scope`, `p1_7_the_scope_is_asked_again_when_the_delivery_is_accepted`, `p1_7_a_delivery_is_accepted_without_a_turn_and_bound_to_the_one_the_runtime_returns`. The prototype's "the turn the daemon knows" was **shown wrong** by its review's probe; the rule here is the conservative one | Not affected |
+| **P2-1** the validator | The real table is checked against the registry before any change; a whole content is inserts only and checked before the delete; every key and unique index is `id` or contains `owner`; no foreign key, no trigger; the store refuses to open a database that breaks this; the key flag is a place, an update's owner is read from the table | data.md §1, §4 item 8, §5.2, §5.4 | store.rs `a_missing_or_narrower_physical_table_is_refused_not_skipped`, `whole_content_is_validated_before_anything_is_deleted`, `an_empty_whole_content_is_valid_and_empties_the_copy`, `an_unscoped_unique_couples_two_writers_and_the_lint_finds_it`. The check **at open** is beyond the prototype (its review reopened a broken database) | Not affected |
+| **P2-2** the orders | Three orders, each its own: acceptance by `ord`, hand-over per agent, publication by `pos`. `ord` is a counter row of P. A read and a mark-read carry the page machine number. An order row whose message is gone is neither shown nor counted | chat.md §3; inputs.md §1.1, §1.6; data.md §6.1 | `p2_2_inputs_of_the_four_kinds_are_taken_up_in_the_order_written`, `p2_2_the_counter_is_a_row_of_the_project_stream_and_goes_with_it`, `p2_2_a_recipient_elsewhere_is_served_before_the_orderer_placed_the_message` | **Simplified it**: the review's lineage-qualified cursor is one integer, the page machine number |
+| **P2-3** `finished` as an end state | Every operation that adds work or agents checks `team.state = working` in its transaction; a launch writes its row first; `intent done` needs the finished team, its handoff message and order row in the intent's channel, every agent closed, no approval pending, on a based copy | R §5.1, §5.2; permissions.md §4 | `p2_3_the_mechanism_refusals_of_team_finish`, `p2_3_finish_and_a_launch_cannot_pass_each_other`, `p2_3_control_without_the_fence_a_finished_team_gets_a_live_worker`, `p2_3_intent_done_needs_the_handoff_in_the_channel_and_a_quiet_team` | Not affected |
+| **P2-4** migration across stale copies | After a migration every stream is sent whole once, each beginning at its writer; a copy not yet based takes no increment, is not forwarded, and is not used by an action that must be sure; a migration converts each row from itself alone | data.md §5.5; sync.md §6 | sync.rs `upgrade_as_designed_copies_in_step_stay_different_for_ever`, `upgrade_every_stream_is_sent_whole_once_from_its_writer`, `upgrade_rows_written_while_away_are_converted_and_arrive` | Not affected |
+
+Round 3's two-way findings, where this correction touched them: P2-5 (N1's items now name
+their entry point and count effects, R §9.1); P2-6 (what a task shows of its model,
+data.md §6.2; the site check is open question 1); P3-1 (decision 42 is the scope; the
+question is gone); P3-2 (one vocabulary of five states, inputs.md §1.2; `passed_version`
+kept apart from the latest outcome); P3-3 (`packet.actor` dropped; the watermark's time kept
+in `stream_progress`; the key prose fixed in data.md §6).
+
+## 2. The user's decisions 43–53
+
+| # | Decision (short) | Where it landed |
+|---|---|---|
+| 43 | No per-intent range of worker models; `agent start` refuses only a harness the machine lacks and lists what it has; the harness's own error for a model is returned | data.md §6.1 (the field is gone); runtime.md §9; permissions.md T14 (no range row); R §9.1 item 13. Revision 3's open question 1 is gone |
+| 44 | The daemon detects harnesses at every start, writes them as its machine's rows; "detect again"; a failed start updates the row; no polling; a model list for reference only | data.md §6.2 (`machine_harness`); runtime.md §9; permissions.md P8, X13 |
+| 45–46 | One @ mechanism, two sides; each recipient's delivery receipted by its side; the user has no delivery row; every notice is one message with an @; @manager allowed in an intent channel | data.md §2; chat.md §2, §3.2, §7; R §5.2 (the handoff is in the intent's channel) |
+| 47 | Not in the task | R §11.1, §12.3 |
+| 48 | At most one @ recipient per message; one delivery state; a void all or nothing; the case table 56 → 52 | chat.md §2, §8; inputs.md §1.5, §4 |
+| 49 | Slack's threads: any message may have one; a task's thread is under its announcing message; an agent answers in the same thread by default; the blind range is still its task's thread | chat.md §1, §3.2, §5, §6; data.md §6.2 (`task.thread_root`) |
+| 50 | What the user closed stays closed until the user starts it again; a close names the generation; the manager may not restart it; the intent shows it; workers go on | inputs.md §2.4; data.md §6.2; permissions.md W13, X1, X10; R §5.2 |
+| 51 | Emergency activation for the page machine only, simple: void, no compensation; state the two known costs | sync.md §5.3; inputs.md §4.11; R §10.7 |
+| 52 | The page shows five states; "did not take effect" covers a refusal and "accepted, then the target went away", told apart by fixed reason codes; an approval answer whose agent restarted reads "did not take effect: the agent restarted and the request ended with it" | inputs.md §1.2 |
+| 53 | The page machine changes only by the user running `workriver serve`, in two cases; three rules of a number; no transfer while the previous one runs; the removals | sync.md §5; data.md §6.1, §6.3; inputs.md §4.10, §4.11; R §3.3 |
+
+## 3. What the correction did not touch
+
+The direction-only parts (runtime.md sections 1, 3, 5–8, 10; sync.md sections 1, 2, 4, 7;
+perf.md; R §8) stand as in revision 3, except where a decision above removed something from
+them (handover, the model range) or a blocker's rule had to be stated there (the action
+record in runtime.md §2).
+
+# Revision 3
+
+### What changed in kind
 
 | | Revision 2 | Revision 3 |
 |---|---|---|
@@ -19,7 +72,7 @@ that is direction only, the segment that will settle it is named.
 | Reminders | Retired as workflow | Idle reminders kept; the merge reminder dropped (runtime.md §6) |
 | Files | 8 | 9: `sync.md` split from `data.md` so the fixed part stands alone |
 
-## 2. The user's decisions 25–41
+### The user's decisions 25–41
 
 | # | Decision (short) | Done | Where |
 |---|---|---|---|
@@ -41,7 +94,7 @@ that is direction only, the segment that will settle it is named.
 | 40 | Reverses "keep every changeset": two ways to send in one format; packets deleted once everyone has them; a limit for offline machines; schema not restricted; the three-step upgrade; inputs processed because they have no result; of P1-2 only the shape check stays; no history page | As decided. Table shapes fixed now; the exchange is direction | data.md §5; sync.md §3, §4, §6; inputs.md §1.6 |
 | 41 | Performance: partial refresh on the "someone else's message" tier; "many changes at once" is a condition, not a number; switching to a large intent stays 200/500 ms, its graph's first layout 1 s / 1.5 s with a placeholder | As decided | perf.md §2 |
 
-## 3. Round 2's findings
+### Round 2's findings
 
 All 24 are accepted, except where a decision replaces them (noted).
 

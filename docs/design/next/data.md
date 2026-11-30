@@ -1,4 +1,4 @@
-# next, revision 3: ownership, streams, ids, tables, transactions, packets
+# next, revision 3.1: ownership, streams, ids, tables, transactions, packets
 
 **Status: FIXED NOW.** Segment N1 builds on this file. The main document is
 [README.md](README.md). Chat's tables are in [chat.md](chat.md); the inputs' tables are in
@@ -23,48 +23,59 @@ Every machine has one SQLite file, the main database. Every row of every synced 
 - Rows of synced tables are never deleted through a stream. A row ends by a state.
   **[one-way]** (The one deletion is local and controlled: replacing a whole stream's rows,
   section 5.4.)
-- No SQL foreign key crosses streams. A row that refers to another stream's row holds its id
-  only; the referred row may not have arrived yet, or may never arrive. Readers treat a
-  missing row as "not here yet". **[one-way]**
+- No SQL foreign key crosses streams, and a synced table has no foreign key and no trigger
+  at all. A row that refers to another stream's row holds its id only; the referred row may
+  not have arrived yet, or may be gone after P was replaced. Readers treat a missing row as
+  "not here". **[one-way]**
+- **Two machines that each wrote a valid row never stop each other's stream.** So every
+  primary key and every unique index of a synced table is either the writer-made `id` alone,
+  or contains `owner`. **[one-way]** (A receipt's key is the input's id *and* `owner`; who
+  may write it is checked when it is read, sections 2 and [inputs.md](inputs.md) 1.1.)
 
 ## 2. Who writes what: by record, not by process
 
 The stream of a row follows what the record is, not which process wrote it. **[one-way]**
 
+There are two sides. The **page machine's side**: the user and the managers (a manager
+always runs on the page machine). The **team's machine**: its teamlead and workers.
+
 | Record | Stream | Why |
 |---|---|---|
 | `hub`, `machine`, `project`, `site`, `intent`, `todo`, `merge` | P | Project-level decisions |
+| `counter` (the inputs' `ord`) | P | Moved in the input's own transaction; goes with the role |
 | Every input of the user: a channel message, `gate_answer`, `approval_answer`, `agent_order` | P | The user writes only on the page machine |
 | The user's read position (`chat_read`) | P | The user's |
 | A manager's business writes (an intent made, delegated, abandoned; a merge recorded) | P | The manager acts for the project |
 | A manager's words in any channel, **also in the channel of an intent that runs on the page machine itself** | P | The manager's speech is the project's, wherever the intent runs |
+| **A delivery to a manager** (`chat_delivery` whose recipient is the manager) | **P** | The page machine's side handles and receipts it; the receipt moves with the role |
 | The order row (`chat_order`) of a message in the project channel | P | The page machine orders the project channel |
 | `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `commit_link`, `merge_request`, `note` | M(team's machine) | The team's work |
-| A teamlead's or worker's words, in an intent channel, a task thread, **or the project channel (a remote teamlead's handoff)** | M(that agent's machine) | An agent's speech belongs to the machine it runs on |
+| A teamlead's or worker's words, in its intent's channel or a thread of it | M(that agent's machine) | An agent's speech belongs to the machine it runs on |
+| **A delivery to a teamlead or a worker** | M(that agent's machine) | The team's machine handles and receipts it |
 | The order row of a message in an intent channel or its threads | M(team's machine) | The team's machine orders its channel |
 | `agent` (every agent, **the manager's too**) | M(the machine it runs on) | A fact about a process on that machine |
 | `approval` (a request; **a manager's too**) | M(the agent's machine) | Raised by a process on that machine |
-| Every receipt: `gate_receipt`, `approval_receipt`, `order_receipt`, `chat_delivery` | M(the machine that handles the input) | The handler's own record |
+| `gate_receipt`, `approval_receipt`, `order_receipt` | M(the machine the input names) | The handler's own record |
 | A system message | The stream of the transaction that produces it | It is written with the record it shows |
 | `machine_harness`, `reminder` | M(that machine) | Observed there |
 | `attachment` | P when the user uploaded it; else M(the uploading agent's machine) | The uploader's |
 
-So on the page machine two streams are written: P, and M(page machine) for what runs there.
-The same machine, two streams, never mixed in one transaction (section 4).
+- The user as a recipient has no delivery row: only the read position.
+- On the page machine two streams are written: P, and M(page machine) for what runs there.
+  The same machine, two streams, never mixed in one transaction (section 4).
+- A manager's input and the manager's receipt for it are both in P, in two transactions.
 
 ## 3. Ids and display numbers
 
 - Primary keys are UUIDv7, as text, made by the writing machine. **[one-way]**
-- The command line and the API take full ids only. No prefixes, no `i12#7`. **[one-way]**
-- Display numbers are how the page shows things, nothing else: an intent's `no` counts within
-  its project (the page machine assigns it), a task's `no` within its intent (the team's
-  machine), a finding's within its review task. **[two-way]**
+- The command line and the API take full ids only. No prefixes, no `i12#7`.
+- Display numbers are how the page shows things, nothing else. **[two-way]**
 - A message stores ids where it refers to an agent or a task ([chat.md](chat.md) section 2).
-- A notice to an agent carries both the id and the display number.
 - A commit's trailer is `Task: <task id>`.
-- **An agent's id is stable for its whole life.** A restart or a resume raises its
+- **An agent's id is stable for its whole life.** A start or a resume raises its
   `generation`; turns count within a generation. `(agent, generation, turn)` names a turn;
-  `(agent, generation, request)` names an approval request. **[one-way]**
+  `(agent, generation, request)` names an approval request; `(machine, pid, start time,
+  marker)` names a process. An input names its exact target with these. **[one-way]**
 - Order between rows written on different machines is never taken from ids or clocks. Where an
   order matters it is a stored integer assigned by one machine: `ord` for inputs
   ([inputs.md](inputs.md) section 1), `pos` for messages ([chat.md](chat.md) section 3).
@@ -72,30 +83,28 @@ The same machine, two streams, never mixed in one transaction (section 4).
 
 ## 4. Transactions
 
-1. **One write connection.** The store has one connection that writes. Every other
-   connection is opened read-only; a write on one fails in SQLite. **[one-way]**
+1. **One write connection.** Every other connection is opened read-only; a write on one
+   fails in SQLite. **[one-way]**
 2. **One session per transaction.** Each local write transaction creates a session object
-   on the write connection, attaches the synced tables, and destroys it at the end. A session
-   is never shared by two transactions (the review's probe: a shared session puts the previous
-   transaction's changes into the next packet). **[one-way]**
+   on the write connection, attaches the registered synced tables one by one, and destroys it
+   at the end. A session is never shared by two transactions. **[one-way]**
 3. **One transaction, one stream, one packet.** The caller names the stream. Before commit
    the store takes the changeset, checks every change against section 5.2, and inserts one
-   row into `packet`. The changeset and the changes commit together. A transaction that
-   changed nothing in a synced table makes no packet. **[one-way]**
+   row into `packet`. A transaction whose net change to synced tables is nothing makes no
+   packet. **[one-way]**
 4. **Applying a received packet is not captured.** No session is attached while a packet is
    applied; the packet is stored as it came, with the stream's progress, in the same
    transaction.
 5. **A write that needs both streams is two transactions.** The second is a reaction to the
-   first: idempotent, keyed by the first record's id, safe to run again after a crash
-   (examples in [chat.md](chat.md) section 3 and [inputs.md](inputs.md) section 1).
-6. **No write transaction is held across an external wait** (a call to a sidecar, a child
-   process, another machine). Accept in one transaction, act outside, record in another
-   ([inputs.md](inputs.md) section 1).
-7. **Chat joins the caller's transaction.** Chat's functions take the caller's open
-   transaction; a message, its recipients, and the record that points at it commit together
-   ([chat.md](chat.md) section 4). **[one-way]**
-8. Every synced table has an explicit primary key, every column of it `NOT NULL`. The session
-   extension ignores rows whose key is NULL.
+   first: idempotent, keyed by the first record's id, safe to run again after a crash.
+6. **No write transaction is held across an external wait.** Accept in one transaction, act
+   outside, record in another ([inputs.md](inputs.md) section 1).
+7. **Chat joins the caller's transaction** ([chat.md](chat.md) section 4). **[one-way]**
+8. **What the store checks when it opens, and after a migration** **[one-way]**: every
+   registered synced table exists with exactly the registered columns, in order, and its
+   key; every key column is `NOT NULL`; no key is an expression; no foreign key, no trigger;
+   every primary key and unique index is `id` alone or contains `owner`. A database that
+   fails is not opened.
 
 ## 5. Packets
 
@@ -107,13 +116,15 @@ packet(stream TEXT NOT NULL,      -- 'P' or a machine id
        id TEXT NOT NULL,          -- this packet's own UUID
        prev TEXT,                 -- id of seq-1 in this stream; NULL for seq 1
        schema INTEGER NOT NULL,   -- schema_version when written
-       at TEXT NOT NULL, actor TEXT NOT NULL,
+       at TEXT NOT NULL,          -- shown with a watermark in confirmations and diagnostics
        changeset BLOB NOT NULL,
        PRIMARY KEY (stream, seq))
 
-stream_progress(stream TEXT PRIMARY KEY,   -- every stream this machine holds
-                seq INTEGER NOT NULL,      -- the last packet applied (or written, for own streams)
-                id TEXT NOT NULL)          -- that packet's id
+stream_progress(stream TEXT PRIMARY KEY,
+                seq INTEGER NOT NULL,          -- the last packet applied (or written, for own streams)
+                id TEXT NOT NULL,              -- that packet's id
+                at TEXT NOT NULL,              -- that packet's time; survives the packet
+                base_schema INTEGER NOT NULL)  -- the schema this copy was last based on (5.5)
 ```
 
 Both are local, unsynced tables. **[one-way]** for: per-stream consecutive `seq`; the chain
@@ -121,23 +132,29 @@ by `prev`; progress kept apart from the packets (so packets can be deleted).
 
 - `stream_progress` moves in the same transaction as the write or the apply.
 - **Packets are kept only to be sent.** A packet may be deleted once every registered
-  machine has applied it. There is no promise that a stream can be replayed from 1, and no
-  per-row history page. **[one-way]**
-- What is kept for an offline machine has a limit (a count or an age, **[two-way]**). Past it
-  that machine is sent the whole content when it returns (5.4).
+  machine has applied it. No stream is promised to be replayable from 1; there is no
+  per-row history. **[one-way]**
+- What is kept for an offline machine has a limit (**[two-way]**). Past it that machine is
+  sent the whole content when it returns (5.4).
 
 ### 5.2 The check, at a local write and at an apply
 
-One function, both places. For each change in the changeset: **[one-way]**
+One function, both places, before any row is changed. **[one-way]**
 
-1. The table is a registered synced table.
-2. **Shape.** The change's column count and primary-key columns equal the registered shape
-   of that table for the local `schema_version`. If not: stop. (The session extension skips a
-   table it cannot match and reports success; so the shape is checked before apply.)
+1. **The real table.** For every table the changeset touches: the table as SQLite reports it
+   equals the registered shape for the local `schema_version` (names, order, key). (The
+   session extension skips a table it cannot match and reports success. A registry alone
+   would not notice a missing table.)
+2. **The change's shape.** Its column count and key columns equal that shape. The changeset
+   header marks a key column with its place in the key (1, 2, 3), not with 1; the check
+   compares "non-zero".
 3. `INSERT`: the new row's `owner` equals the packet's stream (`hub` for P).
 4. `UPDATE`: the existing row's `owner` equals the packet's stream; `owner` and the key do
-   not change.
+   not change. An update carries old values only for the key and the changed columns: the
+   row's owner is read from the table by the key.
 5. `DELETE`: refused.
+6. **In a whole content: `INSERT` only**, every row's `owner` the stream. The check runs
+   over the whole changeset before anything is deleted.
 
 A local write that fails the check rolls back (a program error). A received packet that
 fails is refused whole and that stream stops for that peer, with the reason shown.
@@ -146,58 +163,77 @@ fails is refused whole and that stream stops for that peer, with the reason show
 
 In one transaction:
 
-1. `packet.schema` equals the local `schema_version`; else refuse.
-2. `seq` is progress + 1 and `prev` is the progress's `id`. A `seq` at or below progress with
-   the same `id` is a repeat: skip. A gap: refuse and ask again from progress. The same `seq`
-   with another `id`: the streams have diverged; stop and show.
+1. `packet.schema` equals the local `schema_version`, and this copy of the stream is based
+   on it (`base_schema`); else refuse (5.5).
+2. `seq` is progress + 1 and `prev` is the progress's `id`.
+   - A `seq` at or below progress is a repeat when its `id` equals the one here (the
+     progress row, or a retained packet): skip. When that packet is no longer retained it
+     cannot be compared; it is passed over, since it can change nothing.
+   - A gap: refuse and ask again from progress.
+   - The same `seq` with another `id`, **from the same page machine number**
+     ([sync.md](sync.md) section 5): the stream has diverged; stop and show.
 3. The check of 5.2.
-4. Apply the changeset. **Any conflict aborts**: nothing is overwritten. With one writer
-   per row and packets in order, a conflict means a program error or a hand-edited database.
+4. Apply the changeset. **Any conflict aborts**: nothing is overwritten.
 5. Store the packet; move `stream_progress`.
 
 ### 5.4 The whole content of a stream
 
 When increments cannot line up, a stream is sent as **everything its owner currently owns**:
 one changeset of `INSERT`s for every row whose `owner` is that stream, tied to a watermark
-`(seq, id)`. **[one-way]** Same format, same connection, same apply function as an increment.
+`(seq, id, at)`. **[one-way]** Same format, same connection, same apply function as an
+increment.
 
 - It is built from a read transaction, so the rows and the watermark agree.
-- Any machine that holds a stream can build its whole content at its own progress.
-- The receiver, in one transaction and without capture: deletes its rows whose `owner` is
-  that stream, applies the changeset through 5.2 and the same apply (conflict aborts), deletes
-  its packets of that stream, sets `stream_progress` to the watermark.
-- Increments continue from the watermark.
-- A machine never receives the whole content of its own machine stream: what it owns stays
-  its own.
-- It serves: a new machine; a machine that was offline past the retention limit; a machine
-  across an upgrade; a machine whose project-level data must be replaced after an emergency
-  activation.
+- The receiver, in one transaction and without capture: runs the check over the whole
+  changeset; deletes its rows whose `owner` is that stream; applies (conflict aborts and
+  everything rolls back, the other owners' rows untouched); deletes its packets of that
+  stream; sets `stream_progress` to the watermark and `base_schema` to the present schema.
+- An empty whole content is valid and empties the copy.
+- A whole content whose watermark is below the receiver's progress is refused. The one
+  exception is the project stream from a page machine with a higher number
+  ([sync.md](sync.md) section 5): that replaces P whatever the receiver's progress.
+- A machine never receives the whole content of its own machine stream.
+- It serves: a new machine; a machine offline past the retention limit; every stream once
+  after an upgrade (5.5); the project stream after the page machine changed and increments
+  do not line up.
 
 ### 5.5 Schema changes
 
-- The schema is free to change: tables and columns may be added, renamed, dropped.
-  **[one-way]** for the rule that makes this possible: *sync requires equal versions, and
-  every machine runs the same migration locally.*
-- A migration is local, not captured, and deterministic: the same rows in, the same rows out,
-  on every machine. It makes no ids and reads no clock.
-- After a migration a machine deletes all its packets (they have the old shape) and keeps
-  `stream_progress`. Peers that were in step continue with increments from the same progress;
-  a peer that was behind receives the whole content.
+- The schema is free to change. **[one-way]** for the rule that makes this possible:
+  *sync requires equal versions, every machine runs the same migration locally, and after a
+  migration every stream is sent whole once from its writer.*
+- A migration is local, not captured, deterministic. It makes no ids and reads no clock.
+- **A migration converts each row from that row alone.** It must not derive a value of the
+  machine's own stream from another stream's rows: the copies would be equal row for row and
+  the value stale. **[one-way]**
+- After a migration a machine deletes all its packets. Its own streams stay based on itself
+  (for the page machine, P too). Every copy it holds of another's stream is marked as not
+  based on the present schema (`base_schema` lower):
+  - no increment is applied to it and it is not forwarded,
+  - until a whole content **that began at that stream's writer** replaced it. The page
+    machine takes a writer's whole content and forwards that; it never forwards its own
+    merely migrated copy.
+- **What may use a copy that is not based**: the page shows it, marked stale. No action that
+  must be sure of another stream's state uses it: `intent done`, taking up an input, starting
+  a team from a delegation all wait.
 - Each domain module registers its tables' shape per `schema_version` with the store
-  ([code.md](code.md) section 4). The store checks from that registry; it holds no business
+  ([code.md](code.md) section 4). The store checks from that registry and holds no business
   rule.
 
 ## 6. Tables
 
-Every synced table has `id`, `owner` and `created_at` (UTC, RFC 3339). A table has
-`updated_at` only where a reader shows it; those are marked `+u`. Types are `TEXT` unless
-said; `?` is nullable. Column names are **[two-way]**; which record lives in which stream is
-section 2.
+A synced table has `owner` and `created_at` (UTC, RFC 3339). It has an `id` when its key is
+the writer-made id; a table whose key is something else says so. `+u` marks a table with
+`updated_at`. Types are `TEXT` unless said; `?` is nullable. Column names are **[two-way]**.
 
 ### 6.1 Project stream
 
-**`hub`** — who the page machine is. Insert only; the newest row holds.
-`machine_id`; `how`: `first` / `handover` / `emergency`.
+**`hub`** — who the page machine is. Insert only.
+`n` INTEGER (it goes up by one each time a machine takes the role), `machine_id`,
+`how`: `first` / `switch` / `emergency`. The row with the highest `n` holds
+([sync.md](sync.md) section 5). **[one-way]**: the number.
+
+**`counter`** — key `name`. One row, `name = 'ord'`, `next` INTEGER.
 
 **`machine`** `+u` — `name`; `state`: `active` / `removed`.
 
@@ -208,11 +244,9 @@ section 2.
 | `title`; `state`: `open` / `archived` | |
 | `manager_harness`, `manager_model?` | What the project's manager runs |
 | `lead_harness`, `lead_model?` | Default for an intent's teamlead |
-| `worker_models` | Default range for an intent's workers: a JSON list of `{harness, model}` |
-| `start_try` INTEGER | Raised when the user asks to start the manager again |
+| `start_try` INTEGER | Raised when the user starts the manager again |
 
-**`site`** `+u` — a project's checkout on a machine.
-`project_id`, `machine_id`, `dir` (unique together); `approvals`: `ask` / `auto`;
+**`site`** `+u` — `project_id`, `machine_id`, `dir`; `approvals`: `ask` / `auto`;
 `state`: `registered` / `removed`.
 
 **`intent`** `+u` — the project's half of an intent.
@@ -224,28 +258,27 @@ section 2.
 | `state` | `draft` / `delegated` / `done` / `abandoned` |
 | `rank` INTEGER | Order within the project |
 | `site_id?` | Where it is delegated; not changed after |
-| `brief?` | The delegation note; the project's working rules go in here |
-| `lead_harness?`, `lead_model?`, `worker_models?` | This intent's settings; copied from the project when the intent is made; set by the manager or the user. `worker_models` may be changed later too: `agent start` checks the range as it is then |
+| `brief?` | The delegation note |
+| `lead_harness?`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
 | `supersedes?`, `split_from?` | |
-| `start_try` INTEGER | Raised when the user or the manager asks to start the team again |
+| `start_try` INTEGER, `start_by?` | Raised to start the team again; who raised it (`human` or the manager's agent id) |
 | `close_note?` | |
 
-**`todo`** `+u` — `project_id`, `intent_id?`, `text`, `state`: `open` / `done`.
+There is no range of worker models: a worker's harness and model are the teamlead's choice.
 
-**`merge`** `+u` — the manager's handling of a merge request.
-`request_id` (unique), `request_sha`, `state`: `queued` / `merged` / `returned`,
-`merged_sha?`, `how?` (`fast-forward` / `merge-commit` / `other`), `note?`.
+**`todo`** `+u` — `project_id`, `intent_id?`, `text`, `state`: `open` / `done`. The
+manager's own notes of what is unfinished; the brief reads them.
 
-The order of the merge queue is the order the manager queued (`created_at` on one machine);
-there is no `rank`.
+**`merge`** `+u` — `request_id`, `request_sha`, `state`: `queued` / `merged` / `returned`,
+`merged_sha?`, `how?`, `note?`.
 
 ### 6.2 Machine streams
 
-**`team`** `+u` — the execution half of an intent. At most one per intent.
+**`team`** `+u` — the execution half of an intent.
 
 | Column | |
 |---|---|
-| `intent_id` (unique), `site_id` | |
+| `intent_id`, `site_id` | Key: `id`. One team per intent **per machine**; the page reads the one written by the intent's site's machine |
 | `state` | `starting` / `working` / `finished` / `stopped` / `failed` |
 | `lead_agent_id?` | |
 | `tried` INTEGER | The `intent.start_try` it last acted on |
@@ -265,19 +298,18 @@ there is no `rank`.
 | `state` | `todo` / `doing` / `delivered` / `dropped`; a gate: `todo` / `waiting` / `answered` / `dropped` |
 | `agent_id?` | An `agent` row of the same machine; empty for a gate |
 | `blind` INTEGER | |
+| `thread_root` | The system message posted when the task was made; its thread is the task's thread |
 | `reviews?`, `reviewed_sha?` | A review: which task, which commit |
 | `cause?` | The finding that led to it |
-| `harness?`, `model?` | Copied from its agent at delivery, for display |
+| `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
 | `result?`, `answer_id?` | A gate: `pass` / `fail`, and the answer that completed it |
 
-**`task_dep`** (`task_id`, `after_id`; both are the key) · **`evidence`** (`task_id`,
-`command`, `result`, `attachment_id?`) · **`commit_link`** (`task_id`, `sha`, `subject`) ·
-**`note`** (`intent_id`, `task_id?`, `agent_id`, `text`).
+**`task_dep`** (key: `task_id`, `after_id`, `owner`) · **`evidence`** · **`commit_link`** ·
+**`note`** — as revision 3.
 
-**`finding`** `+u` — `task_id`, `no`, `level` (`P1`/`P2`/`P3`), `text`,
+**`finding`** `+u` — `task_id`, `no`, `level`, `text`,
 `state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`.
-Only the teamlead decides.
 
 **`merge_request`** `+u` — `line_id`, `intent_id`, `branch`, `head_sha`,
 `state`: `requested` / `withdrawn`.
@@ -295,38 +327,45 @@ Only the teamlead decides.
 | `state` | `starting` / `idle` / `working` / `blocked` / `waiting_quota` / `lost` / `stopped` / `closed` |
 | `state_since`, `quota_until?` | |
 | `started_by` | An agent id, `human`, or `workriver` |
+| `closed_by?`, `closed_generation?` | Who closed it (`human`, an agent id, `workriver`) and which generation. **An agent the user closed is started again only by the user** |
 | `close_outcome?` | JSON |
 
-**`machine_harness`** `+u`
+A start writes the row as `starting` with its new generation **before** anything is spawned:
+that row is the launch's claim ([inputs.md](inputs.md) section 2.4).
+
+**`machine_harness`** `+u` — key: `machine_id`, `harness`, `owner`.
 
 | Column | |
 |---|---|
-| `machine_id`, `harness` (unique together) | |
-| `path`, `version` | The executable really used and its version |
-| `checked_version?`, `check_result?`, `check_summary?`, `checked_at?` | The behaviour test: `passed` / `failed`, and a failure's summary |
-| `quota`, `quota_until?`, `quota_seen_at?` | `ok` / `exhausted`; the last limit met, nothing more |
+| `path?`, `version?` | The executable found and its version; empty when not installed |
+| `models?` | JSON: the models the harness offers, when it says. For reference only; never used to refuse |
+| `seen_at` | When it was last detected |
+| `passed_version?`, `check_result?`, `check_summary?`, `checked_at?` | The behaviour test: the last version that passed; the latest run's outcome and, for a failure, its summary |
+| `quota`, `quota_until?`, `quota_seen_at?` | `ok` / `exhausted`; the last limit met |
 
-**`reminder`** — (`subject_id`, `kind`, `stage`, `idle_since`; all four are the key). One row
-per reminder sent, so none is sent twice ([runtime.md](runtime.md) section 6).
+Written by the daemon at every start, on "detect again", and when a start fails because the
+harness is missing. No polling.
 
-**`attachment`** — `sha256`, `name`, `mime`, `size`, `held_by` (the machine that has the
-bytes), and where it belongs: `project_id`, `intent_id?`, `thread_id?`. Only this row is
-synced; the bytes stay on `held_by`.
+**`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`, `owner`.
+
+**`attachment`** — `sha256`, `name`, `mime`, `size`, `held_by`, and the message it was
+posted with: `message_id`. A reader may fetch it when it may read that message; the hash
+alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 
 ### 6.3 Local, unsynced tables
 
 | Table | Holds |
 |---|---|
-| `meta` | `machine_id`, `schema_version`, the app version |
+| `meta` | `machine_id`, `schema_version`, the app version, **`seen_hub_n`**: the highest page machine number this machine has seen, and whose it was |
 | `packet`, `stream_progress` | Section 5 |
 | `token` | [runtime.md](runtime.md) section 4 |
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
 
-An agent's output is in none of these: it is a file of its own
-([runtime.md](runtime.md) section 3).
+An agent's output and its sidecar's record of actions are in none of these: they are a file
+of that agent ([runtime.md](runtime.md) section 3).
 
 ### 6.4 What does not exist
 
 Nothing reads, imports or converts the present system's data, and no column or table is kept
-for it. The switch to the new system is complete and direct.
+for it.

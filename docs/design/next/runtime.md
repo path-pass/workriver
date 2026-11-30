@@ -1,4 +1,4 @@
-# next, revision 3: the agent runtime
+# next, revision 3.1: the agent runtime
 
 The main document is [README.md](README.md). Each section says its status.
 
@@ -37,18 +37,31 @@ The only boundary between the daemon and a harness. JSON-RPC on the WebSocket.
 | Direction | Messages |
 |---|---|
 | Sidecar → daemon, at each connect | `hello {agent, generation, protocol, session?, state, turn, pending, head, harness, version, runs_model}` |
-| Daemon → sidecar | `prompt {action, text}` · `stop {action, turn}` · `answer {action, request, option \| answer}` · `close {action}` · `asked {action}` · `read {…}` · `request {request}` · `events {after}` |
+| Daemon → sidecar | `prompt {action, text}` · `stop {action, turn}` · `answer {action, request, option \| answer}` · `close {action, generation}` · `asked {action}` · `read {…}` · `request {request}` · `events {after}` |
 | Sidecar → daemon | `state` · `pending {added, settled}` · `turn_ended {turn, how, by_action?}` · `echo {action}` · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
 
 Decided now, because the inputs' meaning rests on it **[one-way]**:
 
-- Every command that has an effect carries an **action id**. The sidecar records the id
-  durably before acting and answers a repeat with its first outcome.
-- `asked {action}` answers what the sidecar knows of an id: unknown, accepted, written,
-  echoed or taken, done with its outcome. Reconciliation uses it
-  ([inputs.md](inputs.md) section 1.4).
-- A turn's end names the turn and the action that started it; a turn the harness began by
-  itself names none.
+- Every command that has an effect carries an **action id** and its **exact target**: a
+  prompt its agent and generation; a stop its turn; an answer its request; a close its
+  generation.
+- **The sidecar keeps three durable states per action id**: `accepted` when the command
+  arrives; `possibly_issued` **before** it writes to the harness; `done` with the outcome
+  when the harness's own confirmation is in. An action id alone does not prove an effect.
+- A repeat of a `done` id gets that outcome. An id only `accepted` is written now. An id
+  `possibly_issued` is issued again only under the three conditions of
+  [inputs.md](inputs.md) section 1.3; otherwise never.
+- `asked {action}` answers which of the three states an id is in, with its outcome.
+- A turn's end names the turn, how it ended (finished, interrupted), and the action that
+  started it; a turn the harness began by itself names none.
+- A notice for a generation that is not the agent's present one is dropped
+  ([permissions.md](permissions.md) section 6).
+
+What N2 and N3 must show for each real harness, since the rules have a branch for each
+answer: whether a prompt is echoed with its action id; whether a prompt is deduplicated by
+id; whether a restarted sidecar can learn how a request or a turn ended; whether a post can
+carry its turn with certainty. A sidecar that stays unreachable is a visible state
+("in progress: the sidecar does not answer"), not a promise of a confirmation.
 
 To settle in N2 (round 2's P2-6): the protocol's version in `hello`; where the daemon keeps
 the event position it has applied, so a repeated event after a restart is not applied twice
@@ -91,8 +104,9 @@ known dead, and its tokens end only then.
 ### 4.1 Tokens and principals — FIXED NOW **[one-way]**
 
 The daemon's entry does three things, in this one place:
-**token → principal → `authorize(principal, action, object)`**. No code after it asks who
-the caller is. The permission table is in [README.md](README.md) section 6.
+**token → principal**. No code after it asks who the caller is. What each principal may do
+is the inventory in [permissions.md](permissions.md); the target is resolved and authorized
+inside the operation's own transaction, not at the entry.
 
 | Principal | Token from | Bound to | Carried |
 |---|---|---|---|
@@ -113,7 +127,7 @@ the caller is. The permission table is in [README.md](README.md) section 6.
   reading another's environment or token.
 - **The user writes on the page machine only.** On another machine the user's command line
   reads, with two exceptions that are the user's own acts on that machine: setting ssh
-  routes, and the emergency activation ([sync.md](sync.md) section 5).
+  routes, and running `workriver serve` there ([sync.md](sync.md) section 5).
 
 ### 4.2 Between machines (direction, N5)
 
@@ -126,8 +140,9 @@ stream; a session is bound to the expected peer, its role and the streams it may
 changing or removing a machine closes its open sessions; `workriver fetch` is the same
 principal with the object's own permission.
 
-Decided now: a receipt is honoured only from the machine the input names (`machine_id`); an
-order row only from the channel's ordering machine. **[one-way]**
+Decided now **[one-way]**: a receipt is read only when its `owner` is the side its input
+names; an order row only from the channel's ordering machine; project data only from the
+machine that holds the highest page machine number seen ([sync.md](sync.md) section 5.2).
 
 ## 5. Process ownership and leftover processes (direction, N2/N3)
 
@@ -165,10 +180,11 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 
 | Situation | First threshold | Still idle at the second |
 |---|---|---|
-| A task is `doing` and its agent has been idle without delivering | A system message in the task's thread to that agent | The same thread, to the teamlead |
-| A teamlead is idle and its intent is `working` | A system message in the intent channel to it | The project channel, to the manager |
-| A worker is idle with no task | A system message in the intent channel to the teamlead: close it, idle agents hold memory | — |
+| A task is `doing` and its agent has been idle without delivering | A message in the task's thread to that agent | The same thread, to the teamlead (the task is the teamlead's own: the intent channel, to the manager) |
+| A teamlead is idle and its team is `working` | A message in the intent channel to it | The same channel, to the manager |
+| A worker is idle with no task | A message in the intent channel to the teamlead: close it, idle agents hold memory | — |
 
+- Every reminder is an ordinary message with its one recipient; there is no other route.
 - Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
   is pending) or `waiting_quota`.
 - One row in `reminder` per reminder sent (`subject_id`, `kind`, `stage`, `idle_since`), so
@@ -182,7 +198,8 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 
 **Quota exhausted**: the product records and shows, nothing else. The agent's state becomes
 `waiting_quota` with `quota_until`; the machine's `machine_harness` row gets the quota state;
-a system message goes into the task's thread to the teamlead. No automatic switch of model,
+a message goes into the task's thread to the teamlead (an agent with no task: the intent
+channel; a manager: the project channel, to the user). No automatic switch of model,
 no automatic new worker, no "wake at reset".
 
 ## 7. Recovery (direction, N2)
@@ -193,8 +210,13 @@ no automatic new worker, no "wake at reset".
 
 - A manager and a teamlead are recovered by workriver. A worker is not: its teamlead sees it
   `stopped` and decides (`agent resume`, or a new worker and `task assign`).
-- **Closed is not recovered.** An agent the user or a teamlead closed stays closed; a
-  finished or stopped team's agents are not started again. Close wins over recovery.
+- **Closed is not recovered.** An accepted close is a fence for that agent
+  ([inputs.md](inputs.md) section 2.4): recovery leaves it alone, and a launch under way
+  loses. **A manager or teamlead the user closed stays closed until the user starts it
+  again**; the manager may not restart a teamlead the user closed. One that died by itself
+  is recovered as before. While a teamlead is closed its intent shows it, and its workers
+  may finish and deliver what they hold. A finished or stopped team's agents are not
+  started again.
 - A manager's directory: the project's site on the page machine if there is one; else
   `<data>/projects/<project id>/`, where it cannot merge.
 - At its start the daemon compares the records with the processes: a `starting` team without
@@ -210,9 +232,9 @@ no automatic new worker, no "wake at reset".
   | Manager | Each intent's state, site and whether its machine is online; merge requests and their handling; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
   | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after |
-- Before the page service stops or is handed over, each manager is prompted once to record
-  what is unfinished as `todo`. There is no reply protocol: the stop goes on after the
-  manager's turn ends or the user says not to wait.
+- The managers stop with the page service and start with it. Before it stops, each manager
+  is prompted once to note what is unfinished as `todo`; the stop goes on when that turn
+  ends or the user says not to wait. There is no reply protocol.
 - Long-term rules are not tabled in this version. One section of the manager's mechanism
   guide says how to keep them (the user's memriver) and to copy what applies into
   `intent.brief`. No code reads or writes rules.
@@ -242,37 +264,45 @@ Kept from revision 2, with the review's narrowing (P2-7):
 - **The behaviour test** is triggered by the user from the machine page, uses real quota, and
   never blocks a start. It uses a controlled configuration with fixed stimuli and asserts on
   files and frames. The machine page shows, per harness: the executable really used, its
-  version, the last version that passed, and "not tested" or the failure's summary.
+  version, the last version that passed (kept apart from the latest run's outcome), and
+  "not tested" or the failure's summary.
 - Not claimed: that hooks, skills and MCP behave as in a terminal under every configuration.
   N3 states what was verified.
 - Codex: `codex app-server --listen stdio://`. The full option mapping for its three request
   kinds is a contract test of N2.
 - Code that knows a harness lives only in the sidecar's `adapter/`.
 
-## 9. Models and capability — FIXED NOW
+## 9. Models and harnesses — FIXED NOW
 
 | What | Where | Set by |
 |---|---|---|
 | The manager's harness and model | `project.manager_harness`, `manager_model` | The user |
 | An intent's teamlead harness and model | `intent.lead_harness`, `lead_model` | Default from the project; the manager or the user, when the intent is made or delegated |
-| The harnesses and models its workers may use | `intent.worker_models` | The same |
-| Which of those a worker uses | `agent start --harness --model` | The teamlead alone |
+| A worker's harness and model | `agent start --harness --model` | **The teamlead's free choice among the harnesses installed on its machine** |
 
-- **`agent start` refuses a harness or model outside the intent's range, at the command.**
+- **There is no per-intent range of worker models and no refusal by range.**
+- **`agent start` refuses only a harness that machine does not have**, and lists what it
+  has. The model is passed to the harness; the harness's own error is returned as it is.
 - The product starts what is named and shows what each agent really runs (`agent.runs_model`,
   `runs_version`). It does not judge the pairing of implementer and reviewer.
-- A task records its agent's harness and model at delivery, for display.
-- A machine records the harnesses it has (path, version; probed by itself at the daemon's
-  start and on `workriver harness probe`) and the last quota limit met.
+- A task records at delivery what its agent was started with and what the harness reported
+  it ran; where the harness reported nothing the page says "not reported".
+
+**Harness detection.** The daemon detects the installed harnesses (path, version) at every
+start and writes them as rows of its own machine (`machine_harness`), synced to all. The
+machine page has "detect again". A start that fails because the harness is missing updates
+the row. No polling. A list of models is recorded when the harness offers one, for reference
+only, never to refuse.
+
 - A site records only its approval mode.
 - Before a delegation the page machine asks the site's machine whether the directory exists
   and is a git checkout. Missing, or not a checkout: the delegation is refused with the
   reason. The machine cannot be asked: the delegation goes ahead, and a failed start is
   recorded in `team.fail_reason`. Whether it is *this project's* checkout is not judged: the
-  user's registration of the site is the link.
-- Capability never blocks a delegation or a start. A failure is reported as it is.
-- A quota time that has passed, or was never given, is shown as "last seen", not as a
-  present state.
+  user's registration of the site is the link (README open question 1).
+- Nothing else about capability blocks a delegation or a start. A failure is reported as it
+  is.
+- A quota time that has passed, or was never given, is shown as "last seen".
 
 ## 10. Install, upgrade, autostart (direction; the rule is the user's)
 
@@ -291,10 +321,10 @@ each write is one command with one transaction is not.
 
 ```
 workriver brief
-workriver chat post (--project ID | --intent ID | --task ID) --text …
-workriver chat read (--project ID | --intent ID | --task ID) [--before POS] [--limit N]
-workriver project add | edit | start-again                                   # the user
-workriver machine add | route | remove        workriver site add | remove    # the user; site add: the manager too
+workriver chat post [--project ID | --intent ID] [--thread MESSAGE] [--to RECIPIENT] --text …
+workriver chat read (--project ID | --intent ID) [--thread MESSAGE] [--before POS] [--limit N]
+workriver project add | edit | archive | start-again                         # the user
+workriver machine add | route | remove        workriver site add | edit | remove   # the user; site add: the manager too
 workriver intent add | edit | rank | delegate | start-again | abandon | supersede | split | done   # the manager, the user
 workriver team finish --handoff-file F                                       # the teamlead
 workriver line add | edit | close --handoff-file F | reopen | drop           # the teamlead
@@ -303,11 +333,15 @@ workriver finding decide ID accept|reject|defer --note …                     #
 workriver merge request LINE --branch B --sha S | withdraw ID                # the teamlead
 workriver merge queue ID | done ID --sha S --how H | return ID --note …      # the manager
 workriver agent start NAME --harness H [--model M] [--dir D] [--task ID]     # the teamlead
-workriver agent status | read | stop --turn N | close | resume | list
-workriver note …     workriver todo …     workriver attachment add | get
-workriver harness probe | check          workriver hub handover | activate --emergency   # the user
+workriver agent status | read | stop --generation G --turn N | close --generation G | resume | list
+workriver note …     workriver todo …
+workriver harness detect | check                                             # the user
+workriver serve [--emergency | --keep]                                       # the user, on that machine
 ```
 
+- `chat post` takes **at most one** `--to`. With no place given, an agent's post goes to the
+  place of the message that started its turn. Every operation and who may run it is a row of
+  [permissions.md](permissions.md).
 - **A worker has one origin**: a teamlead's `workriver agent start`. A harness's own
   sub-agents and processes an agent starts are not workers: no task can be given to them and
   they have no token.

@@ -1,4 +1,4 @@
-# next, revision 3: a request's path, reactions, the division of the code
+# next, revision 3.1: a request's path, reactions, the division of the code
 
 The main document is [README.md](README.md).
 
@@ -44,24 +44,33 @@ Reads use read-only connections and go through the owning module's read function
    against what is there now.
 4. A reaction that writes uses its own module's write, in its own transaction, in its own
    stream; one that acts outside calls the agent runtime.
-5. **The principal of a reaction is "workriver itself"**, with its own column in the
-   permission table ([README.md](README.md) section 6). It borrows nobody's rights.
+5. **The principal of a reaction is "workriver itself"**, with its own rows in the
+   permission inventory ([permissions.md](permissions.md) section 7). It borrows nobody's
+   rights.
 6. What waits is a row, not memory: a message to deliver is "a recipient without a
    delivery"; an input to take up is "mine, without a receipt".
 
 | Module | Looks at | Does |
 |---|---|---|
-| `work` | An intent delegated to a site of this machine with no team, or with `start_try` above `team.tried` | Writes `team`; asks the runtime to start the teamlead; a failure is `team.failed` |
-| | An abandoned intent with a live team | Asks the runtime to close its agents; `team.stopped` |
+| `work` | **With project state current**: an intent delegated to a site of this machine with no team, or with `start_try` above `team.tried` | Writes `team`; writes the teamlead's row `starting` (the launch's claim); asks the runtime to start it; a failure is `team.failed` |
+| | **With project state current**: a live team whose intent is abandoned, or is no longer in P | Asks the runtime to close its agents; `team.stopped` |
 | | A finished team whose teamlead is idle | Closes the teamlead |
-| `merges` | A `merge` whose result the team has not been told | A system message in the intent channel |
-| `inputs` | Inputs that are mine and have no receipt | Section 1.6 of [inputs.md](inputs.md) |
-| | Receipts `accepted` or `unconfirmed` | Reconciles |
-| `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row |
-| `agents` | Recipients without a delivery whose agent is idle | Hands one message over |
-| | A sidecar's notices | Writes `agent`, `machine_harness`; gives approvals to `inputs`; ends turns in chat |
+| `inputs` | **With project state current and settled**: inputs that name this side and have no receipt | Accepts in `ord` ([inputs.md](inputs.md) 1.6) |
+| | Receipts `accepted`, or `unconfirmed` without a reason | Dispatches if the exact target still matches; reconciles |
+| | The approvals of an agent that closed or changed generation | Marks them gone |
+| `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
+| `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued | Hands one message over |
+| | A spawn that returned | Completes the launch only if the row is still `starting` for that generation; else ends the process |
+| | A manager or teamlead whose process died and that nobody closed | Recovers it (a new generation) |
+| | A sidecar's notices | Writes `agent`, `machine_harness`; gives approvals and evidence to `inputs`; ends turns in chat |
+| | This machine's harnesses, at the daemon's start | Writes `machine_harness` |
 | `sync` | New packets | Pushes, or sends "changed" |
 | page service | Any change | Tells subscribed pages |
+
+Every reaction, its target, the state it needs and what it may write is a row of
+[permissions.md](permissions.md) section 7. "Project state is current" is one predicate
+([inputs.md](inputs.md) section 1.6); it holds back accepting an input and starting a team
+from a delegation, and nothing else.
 
 ## 3. The present code: material, and what goes (direction)
 
@@ -106,6 +115,7 @@ new structure; where it does not fit, it is rewritten.
 | `work/chores.rs`, backlog findings, `skills/workriver-backlog-import/` | An agent asks the user by @; a finding not done is `deferred` |
 | `server/views/cache.rs`'s whole-database snapshot, `/api/workspace` | Each view reads its own tables |
 | `runtime/acp/journal.rs` (the JSONL journal) | The output log is a SQLite file |
+| The spike `spikes/n1-proto` (branch `spike/n1-proto`) | Evidence for the rules of revision 3.1, not a base to build on: its code is not carried over |
 
 ## 4. The division
 
@@ -129,8 +139,8 @@ the other layers; a module otherwise. Each says what state it owns and who may c
 
 | Crate | Why a crate | State it owns | Outward | Called by |
 |---|---|---|---|---|
-| `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open; register a table's shape; `write(stream, principal, f)` giving a `WriteTx`; read connections and `ReadTx`; change notices; build and apply an increment or a whole content; trim packets | Everything in the daemon; `workriver-chat` |
-| `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its five tables | [chat.md](chat.md) section 4 | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
+| `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a table's shape; `write(stream, principal, f)` giving a `WriteTx`; read connections and `ReadTx`; change notices; build and apply an increment or a whole content; trim packets | Everything in the daemon; `workriver-chat` |
+| `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its four tables | [chat.md](chat.md) section 4 | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
 | `workriver-sidecar` | Another process with one protocol; it must not know the main database | The instance directory, the output file, the harness child | The protocol's types; the `host` entry; a read-only reader of an output file | The binary's `host` entry; `agents` |
 | `workriver-scan` | It exists and is independent | None | As today | The page's code view; the site check |
 
@@ -141,14 +151,14 @@ binary depends on all four.
 
 | Module | State it owns | Outward | Called by |
 |---|---|---|---|
-| `access` | `token` | Token → principal; `authorize`; builds chat's `Scope`; the one function that says what a blind worker may reach | The entry; every module's write and read |
-| `projects` | `hub`, `machine`, `project`, `site`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is) |
+| `access` | `token` | Token → principal; `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and `Routing`; the one function that says what a blind worker may reach | The entry; every module's write and read |
+| `projects` | `hub`, `counter`, `machine`, `project`, `site`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is) |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `commit_link`, `note` | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
 | `merges` | `merge_request`, `merge` | Request, withdraw, queue, done, return; what a merge request shows | The entry; `work` (a line's closing) |
-| `inputs` | `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt`; the `ord` counter | Write an input; request a void; take inputs up in order; settle an approval from the runtime's events | The entry; its own reactions; `agents` |
+| `inputs` | `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; dispatch and reconcile; settle an approval from the runtime's events; the close fence | The entry; its own reactions; `agents` |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
 | `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children | Start, resume, stop, close; hand a message over; read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
-| `sync` | `sync_state`; the sessions with peers | The page machine's pull and push; a peer's answers; handover and emergency activation | The entry (`/api/peer`), `link`, the user's commands |
+| `sync` | `sync_state`; the sessions with peers; `meta.seen_hub_n` | The page machine's pull and push; a peer's answers; the page machine number and what `workriver serve` checks | The entry (`/api/peer`), `link`, the user's commands |
 | `link` | The ssh children | Open the connection to a machine; open a fetch channel | `sync`; the entry's fetches |
 | `metrics` | Its own sample files | Sampling, alerts, history | The entry |
 | `http` | The listening port; sign-in sessions; the change stream's subscribers | The routes; the static page | — |
@@ -189,5 +199,5 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 11 | No limit, cut or budget against a runaway agent. No workflow rule made a product rule (recorded and shown only). Idle reminders are not workflow |
 | 12 | No two mechanisms side by side; nothing for the old system's data; no switch kept for later |
 | 13 | A task's `agent_id` is a row of `agent` |
-| 14 | Behaviour is tested through the real entry: hand-written allow and refuse cases for permissions; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. No test that greps the source for names |
+| 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the action ids.** No test that greps the source for names |
 | 15 | UI text through the i18n dictionaries; three languages in step |
