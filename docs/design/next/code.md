@@ -1,4 +1,4 @@
-# next, revision 3.3: a request's path, reactions, the division of the code
+# next, revision 3.4: a request's path, reactions, the division of the code
 
 The main document is [README.md](README.md).
 
@@ -156,7 +156,7 @@ binary depends on all four.
 | Module | State it owns | Outward | Called by |
 |---|---|---|---|
 | `access` | `token` | Token → principal; `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and `Routing`; the one function that says what a blind worker may reach | The entry; every module's write and read |
-| `projects` | `hub`, `counter`, `machine`, `project`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is) |
+| `projects` | `hub`, `counter`, `machine`, `project`, `repository`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is) |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `commit_link`, `note` | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
 | `merges` | `merge_request`, `merge`, `merge_result` | Request, withdraw, result (the team's); queue, turn, return (the manager's); what a merge request shows | The entry; `work` (a line's closing, a team's finish) |
 | `inputs` | `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; dispatch and reconcile; settle an approval from the runtime's events; the close fence | The entry; its own reactions; `agents` |

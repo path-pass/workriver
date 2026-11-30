@@ -1,4 +1,4 @@
-# next, revision 3.3: the permission inventory
+# next, revision 3.4: the permission inventory
 
 **Status: FIXED NOW.** The main document is [README.md](README.md).
 
@@ -54,9 +54,9 @@ All require the state "page machine, serving". Agents here are managers.
 
 | # | Operation | Action · canonical target | Allowed | Scope | State required |
 |---|---|---|---|---|---|
-| W1 | `project add` | project.make · the new project, its code source | user | — | a remote URL, or a local path with its machine |
+| W1 | `project add` | project.make · the new project | user | — | — |
 | W2 | `project edit` (title, models, approvals) | project.edit · the project | user | — | not archived |
-| W3 | `project edit --source` | project.source · the project | user | — | no intent of it is delegated |
+| W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project; a remote URL, or a local path with its machine. edit of the source, and remove: no line in that repository is open |
 | W4 | `project machine --approvals` | project.machine_approvals · the project and the machine | user | — | the machine registered |
 | W5 | `project archive` | project.archive · the project | user | — | open |
 | W6 | `project start-again` | project.start_manager · the project | user | — | its manager is closed or stopped |
@@ -65,7 +65,7 @@ All require the state "page machine, serving". Agents here are managers.
 | W9 | `intent edit` (title, goal, brief) | intent.edit · the intent | user; manager | its project | draft or delegated |
 | W10 | `intent edit --lead-harness/--lead-model` | intent.lead_model · the intent | user; manager | its project | draft |
 | W11 | `intent rank` | intent.rank · the intent | user; manager | its project | draft or delegated |
-| W12 | `intent delegate --machine` | intent.delegate · the intent and the machine | user; manager | the intent is in its project | draft; the machine registered and active; **a project with a local path: that machine only** |
+| W12 | `intent delegate --machine` | intent.delegate · the intent and the machine | user; manager | the intent is in its project | draft; the machine registered and active. (Nothing about repositories is checked here: which ones an intent needs is not known yet; T2 refuses a line in a local-path repository of another machine) |
 | W13 | `intent start-again` | intent.start_team · the intent | user; manager | its project | user: the team is `failed`, or its teamlead is closed or stopped. **manager: the same, except when the teamlead's `closed_by` is `human`** |
 | W14 | `intent abandon` | intent.abandon · the intent | user; manager | its project | draft or delegated |
 | W15 | `intent supersede` | intent.supersede · the old intent and the new one | user; manager | its project | the old one draft or delegated; one transaction |
@@ -112,7 +112,7 @@ agents or turns is fenced by it.**
 | # | Operation | Action · canonical target | Allowed | Scope | State required |
 |---|---|---|---|---|---|
 | T1 | `team finish` | team.finish · the team | teamlead | its intent | working; README section 5.2's conditions |
-| T2 | `line add`, `line edit` | line.write · the line | teamlead | its intent | team working |
+| T2 | `line add`, `line edit` | line.write · the line, and the repository it names | teamlead | its intent; the repository is of that intent's project | team working; the repository `active`; **a local-path repository: only when this machine is its machine**. The repository of a line is not changed after it is made |
 | T3 | `line close`, `line drop` | line.end · the line | teamlead | its intent | team working; the line open; close: a handoff text |
 | T4 | `line reopen` | line.reopen · the line | teamlead | its intent | team working; the line closed |
 | T5 | `task add`, `task edit` | task.write · the task | teamlead | its intent | team working |
@@ -124,7 +124,7 @@ agents or turns is fenced by it.**
 | T11 | `finding decide` | finding.decide · the finding | teamlead | the finding's task is in its intent | `open` |
 | T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed |
 | T13 | `merge withdraw` | merge.withdraw · the merge request | teamlead | its intent | `requested`; no result |
-| T13a | `merge done --sha --how`, `merge failed --note` | merge.result · the merge request | teamlead | its intent | team working; the request `requested`, with no result yet. Writes `merge_result` and a message in the intent's channel to the manager, in one transaction. **Whether it has the turn is not checked**: a result without a turn is recorded and shown as such. The teamlead may have a worker do the merge; the teamlead records it |
+| T13a | `merge done --sha --how`, `merge failed --note` | merge.result · the merge request | teamlead | its intent | team working; the request `requested`, with no result yet. Writes `merge_result` and a message in the intent's channel to the manager, in one transaction. **Whether it has the turn is not checked**: a result without a turn is recorded and shown as such, not refused. The teamlead may have a worker do the merge; the teamlead records it |
 | T14 | `agent start` | agent.start_worker · the new agent in its intent | teamlead | its intent | team working; **the harness is installed on this machine** (else refused with the list of what is); the name free. It assigns no task: that is T6 |
 | T15 | `agent stop --generation --turn` | agent.stop · the agent, generation, turn | teamlead | a worker of its intent | — |
 | T16 | `agent close --generation` | agent.close · the agent, generation | teamlead | a worker of its intent | that generation |
@@ -140,14 +140,15 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | # | Read | Target · what is returned | Allowed | Scope |
 |---|---|---|---|---|
 | R1 | The sidebar | Open projects; intents under way with state, machine, needs-you and unread counts | user | — |
-| R2 | A project | Title, state, code source, approvals, model settings | user; manager | its project |
+| R2 | A project | Title, state, approvals, model settings | user; manager | its project |
+| R2a | A project's repositories | Each one's name, source kind, source, its machine for a local path, state | user; manager; teamlead; worker | its project / the project of its intent (blind worker: refused) |
 | R3 | Machines, harnesses and quota | Name, state, version, `machine_harness` rows | user; manager; teamlead; worker | — (blind worker: refused) |
 | R4 | An intent | The `intent` row. A teamlead also: the row of the intent it supersedes or was split from | user; manager; teamlead; worker | its project / its intent |
 | R5 | A team | The `team` row written by the intent's machine | user; manager; teamlead; worker | its project / its intent |
 | R6 | Lines of an intent; one line | The `line` rows; the handoff message's id | user; manager; teamlead; worker | its project / its intent |
 | R7 | Tasks of an intent; one task | Text, state, agent, models, delivery note, evidence, findings, dependencies, thread root | user; manager; teamlead; worker | its project / its intent |
 | R8 | Its blind task | That task's text, state and thread root; the findings and evidence it wrote itself. **Tasks it depends on, the task it reviews, and anything a card refers to: the id only.** A list returns that one task | blind worker | its blind task |
-| R9 | A merge request, its place in the order, its result | `merge_request`, `merge`, `merge_result`, and what the request shows. A manager also: the queue of its whole project | user; manager; teamlead; worker | its project / its intent |
+| R9 | A merge request, its place in the order, its result | `merge_request`, `merge`, `merge_result`, each with its repository, and what the request shows. A manager also: the queue of its whole project, across its repositories | user; manager; teamlead; worker | its project / its intent |
 | R10 | An approval's summary | The `approval` row and its answers' receipts | user; manager; teamlead; the agent that raised it | manager: an agent of its project; teamlead: an agent of its intent |
 | R11 | An approval's full request | The request's text, fetched by P8 | user | — |
 | R12 | An agent's state | The `agent` row | user; manager; teamlead; worker | its project / its intent |
@@ -155,7 +156,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R14 | A channel or thread, one page; one message whole | [chat.md](chat.md) section 4, within the scope of its section 5 | user; manager; teamlead; worker; blind worker | chat.md section 5 |
 | R15 | Unread counts | Per channel | user | — |
 | R16 | An attachment: its row, its bytes | The row; the bytes, fetched by P7 when held elsewhere | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
-| R17 | A code diff | For a line or a commit of it, computed by P11 on the machine where the code is | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
+| R17 | A code diff | For a line or a commit of it, **in that line's repository**, computed by P11 on the line's team's machine | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
 | R18 | `workriver brief` | The caller's own brief ([runtime.md](runtime.md) section 7). **It includes, and this row grants, exactly:** for a teamlead, the handoff message of the intent it supersedes or was split from (that one message, not that channel); for a worker, the delivery notes of the tasks its task comes after (those messages). A blind worker's: its task and its thread only | manager; teamlead; worker; blind worker | itself |
 | R19 | Leftover processes | Per machine: process, start, the agent its marker names, kind | user; teamlead | teamlead: those whose marker names an agent of its intent |
 | R20 | Machine load | Samples and alerts, fetched by P12 | user; manager | — |
@@ -207,7 +208,7 @@ as the highest.
 | P8 | Fetch an agent's output; an approval's full request | the page machine | that agent is on the answerer; the page machine authorized its reader by R13 / R11 | Pages of that agent's output; that request's text |
 | P9 | Detect harnesses again | the page machine, for W33 | — | X13 on the answerer |
 | P10 | Run the behaviour test | the page machine, for W34 | that harness is installed | X22 on the answerer |
-| P11 | Run git for a diff | the page machine | the project's place is on the answerer; the page machine authorized its reader by R17; the line or commit is of that project | The diff |
+| P11 | Run git for a diff | the page machine | the line is on the answerer and names a repository; the diff is run at that repository's place there; the page machine authorized its reader by R17 | The diff |
 | P12 | Fetch machine load | the page machine, for R20 | — | Samples |
 
 The page machine authorizes the reader (section 6) before it asks; the answerer authorizes

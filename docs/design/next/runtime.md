@@ -1,4 +1,4 @@
-# next, revision 3.3: the agent runtime
+# next, revision 3.4: the agent runtime
 
 The main document is [README.md](README.md). Each section says its status.
 
@@ -223,14 +223,16 @@ no automatic new worker, no "wake at reset".
   is recovered as before. While a teamlead is closed its intent shows it, and its workers
   may finish and deliver what they hold. A finished or stopped team's agents are not
   started again.
-- Where an agent works: a project with a remote URL has the fixed place
-  `<data>/repos/<project id>/` on every machine; the teamlead clones, fetches and makes
-  worktrees there, and merges its line into the trunk there when it has the turn.
-  A project with a local path is worked on in that repository, on that machine only.
+- Where an agent works: each repository of a project with a remote URL has the fixed place
+  `<data>/repos/<project id>/<repository name>/` on every machine; the teamlead clones,
+  fetches and makes worktrees there, and merges its line into that repository's trunk there
+  when it has the turn. A repository with a local path is worked on in that repository, on
+  that machine only.
   **A manager has no code**: it works in `<data>/projects/<project id>/`, an empty
   directory, on whichever machine is the page machine.
-  workriver runs no git; the brief says the place and mentions `.local/` under it, the
-  convention for machine-local files that are not in git.
+  workriver runs no git; the brief says each repository's place and mentions `.local/` at
+  the project's level (`<data>/repos/<project id>/.local/`), the convention for
+  machine-local files that are not in git.
 - At its start the daemon compares the records with the processes: a `starting` team without
   a live teamlead is started; an abandoned intent's live agents are closed; `accepted` and
   `unconfirmed` receipts are reconciled; an agent recorded as running with no process is
@@ -240,8 +242,8 @@ no automatic new worker, no "wake at reset".
 
   | Role | Holds |
   |---|---|
-  | Teamlead | Where the project's code is on this machine; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests: which are queued, which has the turn (then it merges: fetch the trunk, merge the candidate commit, push, record the result), which were sent back and why**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
-  | Manager | Each intent's state, its machine and whether that is online; **the project's merge queue: every request, its candidate commit, which has the turn, each result** (it coordinates the order and never merges); open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
+  | Teamlead | **The project's repositories: each one's name and its place on this machine, and which ones cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests: which are queued, which has the turn (then it merges: fetch the trunk, merge the candidate commit, push, record the result), which were sent back and why**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
+  | Manager | Each intent's state, its machine and whether that is online; **the project's merge queue across its repositories: every request, its repository, its candidate commit, which has the turn, each result** (it coordinates the order and never merges); each repository's source and machine; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
   | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after |
 - The managers stop with the page service and start with it. Before it stops, each manager
@@ -308,8 +310,9 @@ only, never to refuse.
 
 - **The approval mode** is the project's (`project.approvals`), with an optional setting per
   machine (`project_machine.approvals`). It is given to the harness when an agent starts.
-- **A delegation names a machine.** No directory is registered and none is checked. A
-  project with a local path can be delegated to its own machine only.
+- **A delegation names a machine.** No directory is registered and none is checked. A line
+  in a repository with a local path can be made only on that repository's machine, so an
+  intent that needs one is delegated there ([data.md](data.md) section 6.1).
 - Nothing about capability blocks a delegation or a start. A failure is reported as it is
   (`team.fail_reason`).
 - A quota time that has passed, or was never given, is shown as "last seen".
@@ -334,11 +337,12 @@ workriver brief
 workriver chat post [--project ID | --intent ID] [--thread MESSAGE] [--to RECIPIENT] --text …
 workriver chat read (--project ID | --intent ID) [--thread MESSAGE] [--before POS] [--limit N]
 workriver project add | edit | archive | start-again                         # the user
+workriver project repo add | edit | remove                                   # the user
 workriver project machine --approvals                                        # the user
 workriver machine add | route | remove                                       # the user
 workriver intent add | edit | rank | delegate --machine M | start-again | abandon | supersede | split | done   # the manager, the user
 workriver team finish --handoff-file F                                       # the teamlead
-workriver line add | edit | close --handoff-file F | reopen | drop           # the teamlead
+workriver line add [--repository R] | edit | close --handoff-file F | reopen | drop   # the teamlead
 workriver task add | edit | assign | start | deliver --note … | drop | show | list
 workriver finding decide ID accept|reject|defer --note …                     # the teamlead
 workriver merge request LINE --branch B --sha S | withdraw ID                # the teamlead

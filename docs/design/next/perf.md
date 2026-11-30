@@ -1,4 +1,4 @@
-# next, revision 3.3: performance on a large data set
+# next, revision 3.4: performance on a large data set
 
 **Status: the numbers are the user's and are fixed.** The way of measuring is direction for
 N4 (one machine) and N5 (across machines); what it needs of the tables is fixed now

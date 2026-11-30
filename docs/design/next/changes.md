@@ -1,7 +1,32 @@
 # next: changes
 
-The main document is [README.md](README.md), "R" below. First revision 3.3 (who merges);
-then revisions 3.2 and 3.1; then revision 3's ledger.
+The main document is [README.md](README.md), "R" below. First revision 3.4 (several
+repositories); then revisions 3.3, 3.2 and 3.1; then revision 3's ledger.
+
+# Revision 3.4
+
+One thing: the user's decision 57. **A project may have several repositories.** A project
+with one repository is a list of one; there is no special case.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| A project's code source | Three columns of `project`: one source per project | A table `repository` in the project stream: `project_id`, `name`, `source_kind`, `source`, `source_machine?`, `state`. Each repository has its own source, a remote URL or a local path | data.md §2 (the writer matrix), §6.1 |
+| A line | A branch | A branch **in one repository**: `line.repository_id`, set when the line is made and not changed. An intent may have lines in several repositories | data.md §6.2; permissions.md T2 |
+| A merge request and its result | Followed their line | The same, and each carries `repository_id` | data.md §6.2; R §5.6 |
+| The fixed place | `<data>/repos/<project>/` | `<data>/repos/<project>/<repository>/`. `.local/` stays at the project's level, a convention only | data.md §6.1; runtime.md §7 |
+| A local path | The whole project lived on one machine; a delegation was refused elsewhere (W12) | The repository lives on one machine. `line add` refuses a line in it on any other machine. So an intent that needs it is delegated to that machine, and no intent can use local-path repositories of two machines. Delegation checks nothing about repositories | data.md §6.1; permissions.md W12, T2; R §10.6, §11 item 1c |
+| The merge queue | The project's | The project's, **across its repositories**, each entry with its repository. The manager orders merges across them (the user's example: three repositories whose CI/CD share one environment). Still nothing enforced | R §5.6; permissions.md R9; runtime.md §7 (the manager's brief) |
+| A change that spans repositories | — | Not merged atomically, and not solved: several requests, shown together for the intent; the manager coordinates | R §5.6, §10.6a |
+| A diff on the page | Run at the project's place | Run at the place of **the line's repository**, on the line's team's machine | permissions.md R17, P11; sync.md §7 |
+| The teamlead's brief | "Where the project's code is" | Each repository's name and place on this machine, and which cannot be used here | runtime.md §7 |
+| Permission rows naming a code source | W1 (with the project), W3 (`project edit --source`), R2 | W1 makes a project without a source; W3 is `project repo add / edit / remove`; R2a reads the list of repositories | permissions.md §3, §6 |
+| Commands | — | `project repo add \| edit \| remove`; `line add --repository` | runtime.md §11 |
+| N1's acceptance | A project with its code source | Item 8: two repositories, lines in each, the local-path refusal, a list of one through the same commands, the brief's places. Item 12: the queue across repositories, an intent's requests together, one merged and one failed | R §9.1 |
+| The one-way doors | Door 32 said "one code source" | Door 32 reworded; door 36 added | R §3.3 |
+
+Also confirmed in the text, as the manager's reading the user did not object to: a
+`merge done` without a turn is recorded and shown as such, not refused (R §5.6, §11 item 1b;
+permissions.md T13a).
 
 # Revision 3.3
 

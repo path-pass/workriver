@@ -1,4 +1,4 @@
-# next, revision 3.3: sync between machines, changing the page machine, upgrade
+# next, revision 3.4: sync between machines, changing the page machine, upgrade
 
 **Status: DIRECTION** for segments N5 and N6, **except section 5, which is FIXED NOW** (it
 decides what a machine accepts and when it may serve; N1's tables carry it). The main
@@ -180,11 +180,11 @@ not sync. Its team keeps working on its own stream.
 
 ## 7. What is not synced
 
-Code goes through git only. A code diff is computed on the machine where the code is, at the
-project's place there ([data.md](data.md) section 6.1). An attachment's bytes, an agent's
+Code goes through git only. A code diff is computed on the line's team's machine, at the
+place of the line's repository there ([data.md](data.md) section 6.1). An attachment's bytes, an agent's
 output, an approval request's full text and machine load are fetched on demand over separate
 exec channels, each authorized as the object it reads ([permissions.md](permissions.md)
 section 7.2).
 
-**Premise**: a project worked on from several machines records a remote URL they all reach.
-A project that records a local path lives on that machine only.
+**Premise**: a repository worked on from several machines records a remote URL they all
+reach. A repository that records a local path lives on that machine only.

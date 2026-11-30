@@ -1,4 +1,4 @@
-# next, revision 3.3: ownership, streams, ids, tables, transactions, packets
+# next, revision 3.4: ownership, streams, ids, tables, transactions, packets
 
 **Status: FIXED NOW.** Segment N1 builds on this file. The main document is
 [README.md](README.md). Chat's tables are in [chat.md](chat.md); the inputs' tables are in
@@ -44,7 +44,7 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 
 | Record | Stream | Why |
 |---|---|---|
-| `hub`, `machine`, `project`, `project_machine`, `intent`, `todo` | P | Project-level decisions |
+| `hub`, `machine`, `project`, **`repository`**, `project_machine`, `intent`, `todo` | P | Project-level decisions. A project's list of repositories is the project's |
 | **`merge`: the place of a merge request in the order, and "your turn"** | P | The manager's coordination across intents |
 | `counter` (the inputs' `ord`) | P | Moved in the input's own transaction; goes with the role |
 | Every input of the user: a channel message, `gate_answer`, `approval_answer`, `agent_order` | P | The user writes only on the page machine |
@@ -257,7 +257,6 @@ the writer-made id; a table whose key is something else says so. `+u` marks a ta
 | `title`; `state`: `open` / `archived` | |
 | `manager_harness`, `manager_model?` | What the project's manager runs |
 | `lead_harness`, `lead_model?` | Default for an intent's teamlead |
-| `source_kind`, `source`, `source_machine?` | **The one code source**: `remote` with a URL; or `local` with a path and the machine it is on |
 | `approvals` | `ask` / `auto`: the approval mode agents of this project are started with |
 | `start_try` INTEGER | Raised when the user starts the manager again |
 | `manager_closed_try?` | The `start_try` at which the user closed the manager ([inputs.md](inputs.md) section 2.4) |
@@ -265,20 +264,39 @@ the writer-made id; a table whose key is something else says so. `+u` marks a ta
 **`project_machine`** `+u` — key: `project_id`, `machine_id`, `owner`. `approvals?`: an
 approval mode for this project on that machine, when it differs from the project's.
 
-**Where a project's code is.** There is no site: no directory is registered and none is
-checked. **[one-way]** for the rule; the path is **[two-way]**.
+**`repository`** `+u` — one of a project's repositories. **A project has a list of them**; a
+project with one repository is a list of one, with no special case. **[one-way]**
 
-| Code source | Which machine can host a team | The place on a machine |
+| Column | |
+|---|---|
+| `project_id`, `name` | The name is unique within the project (the unique index is `project_id`, `name`, `owner`) and is a plain directory name |
+| `source_kind`, `source`, `source_machine?` | **Its own code source**: `remote` with a URL; or `local` with a path and the machine it is on |
+| `state` | `active` / `removed` |
+
+**Where the code is.** There is no site: no directory is registered and none is checked.
+**[one-way]** for the rule; the path is **[two-way]**.
+
+| A repository's source | Which machine can work in it | Its place on a machine |
 |---|---|---|
-| A remote URL | Any registered machine | `<data>/repos/<project id>/`, fixed. The teamlead itself clones and fetches there, makes worktrees, works, **merges its line into the trunk when it has the turn, pushes**, and removes the worktrees |
+| A remote URL | Any registered machine | `<data>/repos/<project id>/<repository name>/`, fixed. The teamlead itself clones and fetches there, makes worktrees, works, **merges its line into the trunk when it has the turn, pushes**, and removes the worktrees |
 | A local path | That machine only | That repository. The teamlead makes worktrees on it directly and merges there. Which machine is the page machine does not matter |
 
+- **A line says which repository it is in.** An intent may have lines in several
+  repositories. A merge request and its result follow their line and carry the repository.
+- **A line in a local-path repository can be made only by a team on that repository's
+  machine**: `line add` refuses it elsewhere, with the reason. A team is on one machine, so
+  an intent that needs such a repository must be delegated to that machine, and no intent
+  can use local-path repositories of two different machines. The product does not know at
+  delegation which repositories an intent will need: the manager sees each repository's
+  source and machine and chooses; a wrong choice shows at the first `line add`, and the
+  intent is then superseded onto the right machine.
 - workriver runs no git. It tells the teamlead the place, in the brief.
 - **The page machine needs no checkout of any project.** A manager works in an empty
   directory of its own, `<data>/projects/<project id>/`.
 - **Files that are not in git** (installed dependencies, local configuration, secrets,
   caches) are not solved in this version. One convention only: `<data>/repos/<project
-  id>/.local/` is where such machine-local files of a project live, kept across worktrees.
+  id>/.local/`, at the project's level beside its repositories, is where such machine-local
+  files of a project live, kept across worktrees.
   The brief mentions it. There is no mechanism behind it.
 
 **`intent`** `+u` — the project's half of an intent.
@@ -318,7 +336,9 @@ manager's own notes of what is unfinished; the brief reads them.
 | `fail_reason?` | |
 | `handoff_message_id?` | Set by `team finish` only |
 
-**`line`** `+u` — `intent_id`, `no`, `title`, `branch?`, `base?`, `worktree?`,
+**`line`** `+u` — `intent_id`, `no`, `title`, **`repository_id?`** (which repository it is
+in; empty, with the next three, for a line that produces no code), `branch?`, `base?`,
+`worktree?`,
 `state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only).
 
 **`task`** `+u`
@@ -344,10 +364,12 @@ manager's own notes of what is unfinished; the brief reads them.
 **`finding`** `+u` — `task_id`, `no`, `level`, `text`,
 `state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`.
 
-**`merge_request`** `+u` — `line_id`, `intent_id`, `branch`, `head_sha` (the exact candidate
-commit), `state`: `requested` / `withdrawn`.
+**`merge_request`** `+u` — `line_id`, `intent_id`, **`repository_id`** (its line's, copied so
+that the project's queue reads it without the line), `branch`, `head_sha` (the exact
+candidate commit), `state`: `requested` / `withdrawn`.
 
-**`merge_result`** — `request_id`, `request_sha` (the candidate that was merged or tried),
+**`merge_result`** — `request_id`, **`repository_id`**, `request_sha` (the candidate that was
+merged or tried),
 `outcome`: `merged` / `failed`, `merged_sha?` (the resulting commit), `how?`
 (`fast-forward` / `merge-commit` / `other`), `note?` (why it failed). At most one per
 request on a machine; the page reads the one written by the request's own machine.

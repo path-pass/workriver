@@ -1,7 +1,8 @@
-# next: the design of the new model, revision 3.3
+# next: the design of the new model, revision 3.4
 
-Status: a design for confirmation. No implementation. **Revision 3.3 changes one thing: who
-merges** (the user's decision 56: the manager only coordinates; the team merges). Revision
+Status: a design for confirmation. No implementation. **Revision 3.4 changes one thing: a
+project may have several repositories** (the user's decision 57). Revision 3.3 changed who
+merges (decision 56: the manager only coordinates; the team merges). Revision
 3.2 was a small correction of revision 3.1: the eleven smallest fixes of its verification,
 and the user's decision 54 (there are no sites). Revision 3.1 was itself a narrow correction of revision 3: it closed
 round 3's eleven blocking findings with the rules a prototype tested (branch
@@ -21,7 +22,7 @@ round 3 > revision 3.
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
-| [changes.md](changes.md) | Revisions 3.3, 3.2, 3.1, and revision 3's ledger | |
+| [changes.md](changes.md) | Revisions 3.4, 3.3, 3.2, 3.1, and revision 3's ledger | |
 
 ## 1. In one page
 
@@ -58,10 +59,13 @@ round 3 > revision 3.
   stopped (nothing is lost), or, when the previous one cannot be reached, after the user
   confirms an emergency (its unsynced tail is void). A number goes up each time; the highest
   number wins.
-- **Code travels by git only, and there are no sites.** A project records one code source:
-  a remote URL (then any machine can host a team, and on each machine the code has a fixed
-  place under workriver's data directory) or a local path (then it lives on that machine
-  only). A delegation names a machine. workriver runs no git; it tells the agent the place.
+- **Code travels by git only, and there are no sites.** A project has a list of
+  repositories, each with a name and its own code source: a remote URL (then any machine can
+  work in it, and on each machine it has a fixed place under workriver's data directory) or
+  a local path (then it lives on that machine only). A line says which repository it is in;
+  an intent may have lines in several. The merge queue is the project's, across its
+  repositories. A delegation names a machine. workriver runs no git; it tells the agent the
+  places.
 - **The switch to the new system is complete and direct.** Nothing reads the old data.
 
 ## 2. Glossary
@@ -79,13 +83,14 @@ One term per concept, used in every file.
 | packet | One transaction's changeset in a stream | `packet` |
 | whole content | Everything an owner currently owns, as one changeset at a watermark | — |
 | project | A repository and its goal | `project` |
-| code source | Where a project's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/` (remote) or at that path (local) | `project.source` |
+| repository | One of a project's repositories: a name and a code source. A project with one is a list of one | `repository` |
+| code source | Where a repository's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/<repository name>/` (remote) or at that path (local) | `repository.source` |
 | manager | A project's agent, facing the user. It coordinates across intents (priorities, the order of merges, conflicts between intents) and never touches code | `agent` |
 | intent | One piece of work done on its own | `intent` (the project's half), `team` (the execution half) |
 | team | All agents carrying out one intent, on one machine | `team` |
 | teamlead | The team's leading agent | `agent` |
 | worker | An agent a teamlead started with `workriver agent start` | `agent` |
-| line | A branch within an intent and the tasks around it. Not a concept the user handles | `line` |
+| line | A branch in one repository within an intent, and the tasks around it. Not a concept the user handles | `line` |
 | task | One thing for one agent (implement, review, research), or a gate | `task` |
 | gate | A task only the user can do | `task` |
 | finding | A problem a review found; the teamlead accepts, rejects or defers it | `finding` |
@@ -164,7 +169,8 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 30 | Code travels by git only | [sync.md](sync.md) §7 | |
 | 31 | Nothing for the old system's data | [data.md](data.md) §6.4 | |
 | 35 | **Who writes what of a merge: the request and the result are the team's machine's rows (the team merges); the order and the turn are the page machine's (the manager coordinates). The request names an exact candidate commit; the result records the resulting one. The page machine needs no checkout** | [data.md](data.md) §2, §6; this file §5.6 | 3.3 |
-| 32 | **No sites: a project has one code source; a delegation names a machine; no directory is registered or checked; the code's place on a machine follows from the project** | [data.md](data.md) §6.1 | 3.2 |
+| 32 | **No sites: a delegation names a machine; no directory is registered or checked; the code's place on a machine follows from the project and the repository** | [data.md](data.md) §6.1 | 3.2 |
+| 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case); the rows are the project stream's. A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine. The merge queue is the project's, across repositories** | [data.md](data.md) §2, §6.1, §6.2; this file §5.6 | 3.4 |
 | 33 | **Three facts are stored apart: definitely not issued; possibly issued and the request ended; possibly issued and nothing shows. A final uncertain receipt can only be promoted, on evidence matched to it. A lost input ends `input_lost` with no lookup** | [inputs.md](inputs.md) §1.2, §1.4 | 3.2 |
 | 34 | **`owner` is compared as exact text in every key; a divergence is never overwritten by an ordinary whole content** | [data.md](data.md) §1, §5.4 | 3.2 |
 
@@ -406,9 +412,12 @@ stateDiagram-v2
 ```
 
 **The manager coordinates; the team merges.** The manager sees the merge requests of all its
-project's intents as one queue and decides the order: intents 1 and 2 are both ready and may
-conflict, so intent 1 goes first and intent 2 waits and takes the result into its line; or
-the project's CI runs one merge at a time, so each waits for the one before it. It never
+project's intents **and all its repositories** as one queue and decides the order: intents
+1 and 2 are both ready and may conflict, so intent 1 goes first and intent 2 waits and takes
+the result into its line; or three repositories' CI/CD share one development environment,
+so the manager orders the merges across all three and waits for the one before to finish
+its CI/CD before giving the next turn. The order can matter across repositories, which is
+why the queue is the project's and not a repository's. It never
 fetches, merges or pushes, and it reads no code. The teamlead (or a worker it gives the
 job) merges its line into the trunk on its own machine, pushes to the remote, and the
 teamlead records what happened.
@@ -443,14 +452,20 @@ What the page shows as the state above is read from the three rows; none copies 
   record once. workriver does not look into git; it records what the teamlead reports.
 - **Not enforced, as before; these are the project's rules**: whether only one request has
   the turn at a time; whether the user is asked before a turn is given; whether the team
-  waits for CI before or after; whether a team merges without a turn (a result recorded
-  without one is shown as that). The product records and shows the queue, who has the turn,
+  waits for CI before or after; whether a team merges without a turn (**a `merge done` without a turn is recorded
+  and shown as such, not refused**). The product records and shows the queue, who has the turn,
   and each result.
 - **The product refuses no merge request for lack of review.** The request shows, as they
   are: the review tasks **of this line** whose `reviewed_sha` is this commit; findings of
   this line by state (`open`, and `accepted` whose fix task is not delivered, count as
   unhandled); what the implementation and each review were started with and what the harness
   reported it ran ("not reported" where it said nothing).
+- **Every request and result carries its repository**, taken from its line. The page shows
+  the project's queue with the repository of each entry, and an intent's merge requests
+  together.
+- **A change that spans repositories is not merged atomically.** The product does not solve
+  that: it is several requests, each for one commit in one repository, each with its own
+  turn and result; one can be merged while another fails. The manager coordinates.
 - `intent done` does not look at merges: by then the team has finished, and a team cannot
   finish with a request still open (5.2).
 
@@ -610,14 +625,20 @@ what the page's read call returns.
 
 **Domains** [api]
 
-8. The whole path: a project with its code source, an intent, a delegation to a machine,
-   the team, lines, tasks, a
+8. The whole path: a project with two repositories, an intent, a delegation to a machine,
+   the team, lines in each repository, tasks, a
    question and its answer in a task's thread, a delivery, a review, the three decisions of
    a finding, a fix, a gate, a line's close, a merge request, a merge, the team's finish in
    the intent channel, the intent done.
-   A project with a local path is delegated to its own machine only; the brief names the
-   code's place and `.local/`; the approval mode an agent is started with is the project's,
-   or that machine's for the project when set.
+   Repositories: a project made with one repository behaves as a list of one, through the
+   same commands; `line add` names its repository and the line keeps it; a line in a
+   local-path repository is refused on a machine that is not that repository's, with the
+   reason, and accepted on it; an intent with lines in a remote repository and in a
+   local-path one on its team's machine works; a repository whose source is being edited or
+   removed while a line in it is open is refused. The teamlead's brief names each
+   repository's place (`<data>/repos/<project>/<repository>/`), which ones cannot be used
+   here, and `.local/` at the project's level. The approval mode an agent is started with is
+   the project's, or that machine's for the project when set.
 9. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
    a handoff; a merge request on an open line; `team finish` with a waiting gate, an open
    task, a pending approval, a live worker, a launch under way, a merge request with no
@@ -637,7 +658,11 @@ what the page's read call returns.
     teamlead; a manager reading a code diff; a withdrawal after a result; a second result.
     **Recorded, not refused**: two requests with the turn at once; a turn given without
     asking the user; a result recorded without a turn, shown as that; a turn given to a
-    request withdrawn meanwhile, shown as that. Two intents: the manager gives intent 1 the
+    request withdrawn meanwhile, shown as that. **Across repositories**: the manager's queue lists
+    requests of three repositories of one project, each with its repository; it gives the
+    turn in an order of its own across them; an intent with requests in two repositories
+    shows them together, and one merged while the other failed is shown as exactly that.
+    Two intents: the manager gives intent 1 the
     turn, sends intent 2 back with "take the result in first", and intent 2 makes a new
     request for a new commit. `merge done` run twice records once. A project with a local
     path is delegated to its own machine while another machine is the page machine, and its
@@ -787,9 +812,13 @@ These follow from the decisions and cannot be designed away.
    page machine's side.) Before delegation the channel cannot be used.
 4. A message prompts at most one agent. To tell two, the user writes two messages.
 5. Long-term rules live in the page machine's memriver and do not move with the page.
-6. A project with a remote URL can have teams on any machine. A project with a local path
-   lives on one machine: its teams are there and merge there. Which machine is the page
-   machine does not matter: the page machine needs no checkout of anything.
+6. A repository with a remote URL can be worked on from any machine. A repository with a
+   local path lives on one machine: an intent that needs it must be delegated there, and no
+   intent can use local-path repositories of two machines. The product does not know at
+   delegation which repositories an intent will need; a wrong machine shows at the first
+   line. Which machine is the page machine does not matter.
+6a. A change that spans repositories is several merges, not one: it can end half merged.
+   The product shows the requests together and the manager coordinates; nothing more.
 7. **Files that are not in git are not solved.** Dependencies, local configuration, secrets
    and caches of a project are the user's to put in place on each machine; `.local/` under
    the project's place is only where they are expected.
@@ -827,10 +856,15 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
    ended with a merge request still waiting could never merge it. So `team finish` has one
    more condition: every merge request of the intent has a result or is withdrawn (5.2).
    This is mechanism, like the other conditions of a finish, not a rule about workflow.
-1b. **"Not enforced: whether only one request has the turn" goes as far as recording a merge
-   made without any turn.** I read the decision that way: `merge done` does not check for a
-   turn; a result without one is recorded and shown as that. If the user wants the turn to
-   be required before a result can be recorded, it is one condition on one row (T13a).
+1b. **A `merge done` without a turn is recorded and shown as such, not refused.** This was my
+   reading of "not enforced" in revision 3.3; the manager relayed it and the user did not
+   object, so it stands as the rule.
+1c. **Decision 57 asks what a local-path repository means for delegating.** The product
+   cannot check it at delegation: which repositories an intent will touch is the teamlead's
+   to find out. So the rule sits where it can be checked, at `line add`; delegation checks
+   nothing about repositories. A wrong delegation costs one refused `line add` and a
+   supersede. I did not add a declaration of an intent's repositories at delegation: it
+   would be a second place to keep in step with the lines.
 2. **Fix 2 and decision 52 pull apart, and both are kept.** Decision 52 says an approval
    answer whose agent restarted reads "did not take effect". Fix 2 says a request that
    disappeared is not proof the answer had no effect. Reconciled: the *stored* row keeps
@@ -882,8 +916,8 @@ not answered" is accepted; there is no decision 47 for the design.
 
 ## 13. Changes
 
-[changes.md](changes.md): revision 3.3 first (who merges), then revisions 3.2 and 3.1, then
-revision 3's ledger.
+[changes.md](changes.md): revision 3.4 first (several repositories), then revisions 3.3, 3.2
+and 3.1, then revision 3's ledger.
 
 ## 14. What was checked for this correction
 

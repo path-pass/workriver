@@ -1,4 +1,4 @@
-# next, revision 3.3: chat — channels and threads
+# next, revision 3.4: chat — channels and threads
 
 **Status: FIXED NOW**, except section 9 (the page's components), which is direction for N4.
 The main document is [README.md](README.md).
