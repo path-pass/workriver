@@ -364,6 +364,8 @@ project with one repository is a list of one, with no special case. **[one-way]*
 | `lead_harness?`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
 | `supersedes?`, `split_from?` | |
 | `start_try` INTEGER, `start_by?` | Raised to start the team again; who raised it (`human` or the manager's agent id) |
+| `human_try` INTEGER | The highest `start_try` the user asked for (`intent start-again` by the user); 0 when none. A start by the manager leaves it as it is |
+| `ranked_no` INTEGER | One above the highest of every intent, taken when the intent is made and whenever its rank changes. A reading in rank order (R4, the queue's tail) leaves out the intents whose `ranked_no` is above the highest there was when it began |
 | `close_note?` | |
 
 There is no range of worker models: a worker's harness and model are the teamlead's choice.
@@ -448,18 +450,21 @@ request on a machine; the page reads the one written by the request's own machin
 | `project_id`, `intent_id?` | A manager has no intent |
 | `role` | `manager` / `teamlead` / `worker` |
 | `name`, `harness`, `model?`, `dir` | What it was started with |
-| `runs_model?`, `runs_version?` | What the harness reports it really runs |
-| `session?` | The harness's own session id |
-| `generation` INTEGER, `turn` INTEGER | |
+| `runs_model?`, `runs_version?` | What the harness of the present generation reports it really runs; emptied when a new generation is claimed |
+| `session?` | The harness's own session id; kept across generations, since a launch resumes it |
+| `generation` INTEGER, `turn` INTEGER | The turn only goes up within a generation; a new generation starts at 0 |
+| `start_error?` | Why the last launch failed, as the harness said it; emptied when a new generation is claimed |
 | `state` | `starting` / `idle` / `working` / `blocked` / `waiting_quota` / `lost` / `stopped` / `closed` |
 | `state_since`, `quota_until?` | |
 | `started_by` | An agent id, `human`, or `workriver` |
-| `closed_by?`, `closed_generation?`, `closed_try?` | Who closed it (`human`, an agent id, `workriver`), which generation, and its intent's `start_try` at that moment. **An agent the user closed is started again only by a start request of the user that is newer** |
-| `close_outcome?` | JSON |
+| `closed_by?`, `closed_generation?`, `closed_try?` | Who closed it (`human`, an agent id, `workriver`), which generation, and its intent's `start_try` at that moment. **An agent the user closed is started again only by a start request of the user that is newer**. Written when the close is accepted (the fence), and they stay until the next close: they are that generation's |
+| `close_outcome?` | JSON, the outcome of the close of `closed_generation` and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Emptied when a close is accepted; a close is accounted for when it is set |
 
 A start writes the row as `starting` with its new generation **before** anything is spawned:
 that row is the launch's claim. A close that is accepted while it is `starting` sets it
-`closed`, which ends the claim ([inputs.md](inputs.md) section 2.4).
+`closed`, which ends the claim ([inputs.md](inputs.md) section 2.4). A new generation is
+claimed only when the present one is known dead or its close is accounted for, so the row
+never owes anything for a generation it has left ([runtime.md](runtime.md) section 12.4).
 
 **`machine_harness`** `+u` — key: `machine_id`, `harness`, `owner`.
 
@@ -474,7 +479,9 @@ that row is the launch's claim. A close that is accepted while it is `starting` 
 Written by the daemon at every start, on "detect again", and when a start fails because the
 harness is missing. No polling.
 
-**`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`, `owner`.
+**`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`, `owner`. The subject is
+the task for a reminder about a task that is `doing`, the agent for the others
+([runtime.md](runtime.md) section 6).
 
 **`attachment`** — `sha256`, `name`, `mime`, `size`, `held_by`, and the message it was
 posted with: `message_id`. A reader may fetch it when it may read that message; the hash

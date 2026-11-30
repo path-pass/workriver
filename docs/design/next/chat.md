@@ -117,9 +117,9 @@ threads included. `at_human` says the message's recipient is the user.
 
 ### 3.2 Delivery
 
-To deliver is to give the message to the agent as a prompt when it is idle. **An @ never
-interrupts a running turn**: delivered at once to an idle agent, held for a busy one. The
-same between agents. To stop a turn there is "stop turn".
+To deliver is to give the message to the agent as a prompt when it is idle. The sidecar
+holds a new prompt while it sees the harness is busy ([runtime.md](runtime.md) section
+12.5). This also applies to messages between agents. To interrupt a turn use "stop turn".
 
 **A message is given to an agent in one form.** First a head written by workriver: who said
 it; that sender's role, **taken from workriver's records, never from what the sender
@@ -336,6 +336,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>,
                 limit: u32, hub: Hub) -> Result<Page>;
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message>;
+    /// Several messages by id, each as a page gives it: a long one as its beginning.
+    pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
     /// The place of the delivery this turn is bound to, when that is certain (3.2).
     pub fn answer_place(&self, read: &B::View<'_>, scope: &Scope, turn: &Turn) -> Result<Option<Place>>;
@@ -431,9 +433,12 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   nothing checked and nothing written; `Inputs::Held` and a message written in P, or
   another delivery in progress for the target's agent → `Later`; `void_at` set →
   `NotAccepted(voided)`; the target may not read the place → `NotAccepted(not_visible)`;
-  otherwise what the runtime decided. With no `target` only a refusal is taken, and of a
-  reason that names no agent. A target that is not the message's recipient (another agent,
-  or not the holder of the role) is refused as an error and writes nothing.
+  otherwise what the runtime decided. A named agent with a close accepted gets
+  `NotAccepted(agent_closed)` immediately. A named worker whose team is stopped and whose
+  close has yet to be accepted gets `NotAccepted(intent_abandoned)` (inputs 1.6 and 4.4).
+  A busy agent without either condition waits without a receipt. With no `target` only a
+  refusal is taken, and of a reason that names no agent. A target that is not the message's
+  recipient (another agent, or not the holder of the role) is refused as an error and writes nothing.
   Needs: serial with every other `accept` for the same agent.
 - **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
   returned. `Confirm` has one value, `handed`.
@@ -453,6 +458,13 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   `pos`. A page says which of its messages are unplaced, and whether older ones remain.
 - A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200
   characters and at most 12 lines, marked long; `full` returns it whole.
+- **`beginnings`** returns the messages named, each as `read` gives it in a page (a long
+  text as its beginning, marked long; `full` returns it whole). **The scope is checked for
+  each message on its own**: a message the scope may not read, and one that is not here,
+  are left out, and nothing says which of the two it was; neither is an error. The answer
+  is in the order asked, without the ones left out. At most 200 ids; more is refused. It is
+  for a caller that holds ids in its own rows (the delivery notes of a page of tasks) and
+  would otherwise call `full` once per message and carry every text whole.
 - `subscribe` exists for the user's page alone and refuses anyone else. A notice says only
   which kind of chat record changed, so nothing in it is filtered by scope; the page then
   reads, and the reads are filtered. A subscription that is not being read holds one
@@ -474,6 +486,7 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 | Page service | `read`, `full`, `post`, `resend`, `mark_read`, `request_void`, `subscribe`, `unread` | The user reads and speaks |
 | Command line, through the local API | `post`, `read`, `full` | An agent speaks and looks back |
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
+| Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
 | Command line, for a post that names no place | `answer_place` | 3.2 |
 | Agent runtime | `waiting`, `next_for`, `accept`, `reconciling`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress` | Hand a message to an idle agent; reconcile what is in progress |
@@ -506,7 +519,8 @@ only from a credential.
   most one undelivered blind review**; `task assign` and `task start` refuse a second. So
   its scope is one thread: the replies under `task.thread_root` of that task, and that root.
 - A message elsewhere that @s it is `not_accepted` (not visible during a blind review), and
-  its author sees that.
+  its author sees that. A delivery from outside the thread already accepted but still
+  unwritten when the review was assigned ends `not_issued` with Resend (pending the user's answer).
 - In its thread a system message shows the record's own text; a card that refers to an
   object outside the thread shows the id and no more. An attachment is readable when its
   message is.
