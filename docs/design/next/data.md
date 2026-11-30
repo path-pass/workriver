@@ -232,6 +232,12 @@ increment.
   changeset; deletes its rows whose `owner` is that stream; applies (conflict aborts and
   everything rolls back, the other owners' rows untouched); deletes its packets of that
   stream; sets `stream_progress` to the watermark and `base_schema` to the present schema.
+- In that same transaction, after the copy's rows are in and before verification, the store
+  empties every local table its owner registered as derived from synced rows (6.3), whichever
+  stream is replaced. A rollback restores the derived rows too. The store checks that each
+  registered table exists and has no trigger, both at open and in the migration that reaches
+  the newest version. A schema step that rewrites a source table empties its derived tables
+  in that step.
 - A stream that has never had a packet has no watermark and no rows. Rows without a
   watermark are refused, as is a watermark with `seq` below 1. A whole content without a
   watermark is older than any packet. When accepted, it empties the copy and removes its
@@ -245,6 +251,10 @@ increment.
 - It serves: a new machine; a machine offline past the retention limit; every stream once
   after an upgrade (5.5); the project stream after the page machine changed and increments
   do not line up.
+
+Owners rely on two properties. A replacement is one transaction. An increment only
+continues its stream's history, so a copy of another history comes whole. N5 keeps both
+properties when sending and applying in chunks, or states which guarantee changes.
 
 ### 5.5 Schema changes
 
@@ -285,6 +295,8 @@ the writer-made id; a table whose key is something else says so. `+u` marks a ta
 ([sync.md](sync.md) section 5). **[one-way]**: the number.
 
 **`counter`** — key: `name`, `owner`. One row, `name = 'ord'`, `next` INTEGER.
+The counter moves in the input's own transaction. Within the same copy of P, an input
+that arrives has an `ord` above every input already here.
 
 **`machine`** `+u` — `name`; `state`: `active` / `removed`.
 
@@ -496,6 +508,12 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `token` | [runtime.md](runtime.md) section 4 |
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
+| `chat_settled` | Chat's SQLite adapter records how far it may skip machine-stream messages for a recipient code in a channel on the answering side. It tracks arrival here, message time and id, the orderer's `pos`, and which arrivals those searches still cover. A message passed is settled (it has the receipt of the side it names), names another side for the role, or is still found by another search. |
+| `chat_settled_input` | For a recipient code, its lookup scope (all channels for an agent id, a project for a manager, an intent for a teamlead) and answering side, the `ord` through which every input is settled or names another side for the role. |
+
+Chat registers both tables as derived. They decide nothing about delivery. Any whole-content
+apply empties both (5.4), and the next lookup can answer from the records alone
+([chat.md](chat.md) section 3.2).
 
 An agent's output and its sidecar's record of actions are in none of these: they are a file
 of that agent ([runtime.md](runtime.md) section 3).

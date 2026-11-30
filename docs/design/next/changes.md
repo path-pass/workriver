@@ -220,6 +220,8 @@ generation, turn).
   reading: the reminder of a `doing` task, in that task's thread. Recommended: none
   (pending the user's answer).
 
+Chat's hand-over bounds, their lifetime under replacement, the input counter and the answering side are recorded in data.md §§5.4, 6.1, 6.3, chat.md §§3–4 and code.md §§4.2, 5. The two measured ceilings are in perf.md §6 and the emergency hand-over case in R §9.2.
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The

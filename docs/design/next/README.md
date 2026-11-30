@@ -905,7 +905,16 @@ Each gets its own detailed design and review before it starts.
 | N3 | The Claude adapter, the behaviour test, PATH | The same per-harness answers for Claude; what N0 did not test; the classifier's two forms; no MCP configuration in the arguments |
 | N4 | The page | Every user action; the five states; threads; first, the 10,000-message channel with `react-virtuoso`; its performance items |
 | N5 | The connection, the exchange, fetching, registering machines | Send and apply a whole content in chunks to bring a new machine up to date. Measure peak memory on both sides as the stream grows. Check that local writes can proceed without a long wait. Refuse an absurd frame length. Verify P across a push whose announced `hub` row arrives last, and one where it never arrives ([sync.md](sync.md) §5.2). Three machines; version mismatch stops sync only; each kind of stop shows what it is; the abnormal disconnects; one connection for notices and data under load; pairing against a wrong target; real git for a merge; its performance items |
-| N6 | Offline, supersede, split, changing the page machine, upgrade | The case table's offline, switch and emergency cells for real; `workriver serve` in each situation of [sync.md](sync.md) section 5.1; an old page machine returning; two with the same number; an upgrade with one machine offline across it; everything measured once more |
+| N6 | Offline, supersede, split, changing the page machine, upgrade | The case table's offline, switch and emergency cells for real; `workriver serve` in each situation of [sync.md](sync.md) section 5.1; an old page machine returning; two with the same number; an upgrade with one machine offline across it; the hand-over case below; everything measured once more |
+
+**N6 hand-over after an emergency takeover.** The two page machines delegated the same
+draft to different machines, G and X. In the copy of P that survives, X has the team.
+G's still-live former teamlead
+is offered an input only X can receipt. Its own direct message waits until X's receipt
+syncs. An earlier machine-stream `@teamlead` message naming G can remain visible as
+“not delivered” even then. Test both live leads with X's input still pending. Resolve role
+candidates for the side asking, so G can take its direct message and the old role message
+is found on the side it names.
 
 **The end**: N6 passes — from a request to a delegation, the work, a gate and a merge on two
 machines, with a machine going offline and returning.
