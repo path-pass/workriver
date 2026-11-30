@@ -1,0 +1,147 @@
+//! The unit of work every storage port names (docs/design/next/code.md section 4.5).
+//!
+//! An owner of tables defines its port as a trait on [`Backend`] and writes its rules
+//! against that trait alone; each backend implements every port once. What a port's method
+//! gets is a [`Backend::Unit`] (one atomic write) or a [`Backend::View`] (one consistent
+//! read): opaque handles, so an owner's logic can do nothing with them but hand them to a
+//! port. Two owners write in one unit by passing the same `&mut Unit` along.
+//!
+//! This crate depends on nothing, so a backend needs no other backend's crate. Nothing here
+//! reads or writes a row.
+
+use std::fmt;
+
+/// A storage backend: a database and the way to open units and views on it.
+pub trait Backend: Send + Sync + 'static {
+    /// One atomic write: all of it commits, or none.
+    type Unit<'a>;
+    /// One consistent read.
+    type View<'a>;
+
+    /// Runs `f` in one unit opened for `side` and commits it when `f` succeeds; on an error
+    /// nothing of it is written.
+    ///
+    /// `f` may be run more than once, each time on a fresh unit after the one before was
+    /// rolled back whole: a backend reruns a run it lost (a serialization failure, a
+    /// deadlock), whatever `f` returned, and returns the result of a run it did not lose
+    /// without retrying. So `f` has no effect outside its unit: it sends nothing, starts
+    /// nothing, changes nothing it captured, and opens no other unit or view. A backend that
+    /// gave up running it again answers [`FaultKind::Unavailable`].
+    fn write<T, E: From<Fault>>(&self, side: &Side, f: impl Fn(&mut Self::Unit<'_>) -> Result<T, E>) -> Result<T, E>;
+
+    /// Runs `f` on one consistent view; the same rule as [`Backend::write`] holds for `f`.
+    fn read<T, E: From<Fault>>(&self, f: impl Fn(&Self::View<'_>) -> Result<T, E>) -> Result<T, E>;
+
+    /// A unit reads its own writes: the state check runs in the unit that writes.
+    fn view<'u>(unit: &'u Self::Unit<'_>) -> &'u Self::View<'u>;
+}
+
+/// What a unit is opened for: whose records it writes. `Project` is the page machine's side
+/// (the user's and the managers' decisions); `Machine` a team's machine. A backend with one
+/// shared database accepts any side.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    Project,
+    Machine(MachineId),
+}
+
+/// A machine's id in its one canonical spelling, a lower-case UUID, so that two different
+/// machines are never equal as text. Only [`MachineId::parse`] makes one.
+///
+/// ```compile_fail,E0603
+/// let _ = workriver_unit::MachineId(String::new());
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MachineId(String);
+
+impl MachineId {
+    pub fn parse(id: &str) -> Result<MachineId, BadMachineId> {
+        let canonical = id.len() == 36
+            && id.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+            });
+        if !canonical {
+            // Keep at most 64 characters, even when the input is much larger.
+            let given = match id.char_indices().nth(63) {
+                Some((end, last)) if end + last.len_utf8() < id.len() => format!("{}…", &id[..end]),
+                _ => id.to_owned(),
+            };
+            return Err(BadMachineId(given));
+        }
+        Ok(MachineId(id.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for MachineId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A text that is not a machine id. [`BadMachineId::given`] keeps at most 64 characters
+/// of diagnostic text, including a trailing ellipsis for a shortened input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BadMachineId(String);
+
+impl BadMachineId {
+    pub fn given(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for BadMachineId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a machine id in its canonical spelling (a lower-case UUID)")
+    }
+}
+
+impl std::error::Error for BadMachineId {}
+
+/// A failure of storage, as a port reports it. No backend's type is in it, and none of its
+/// kinds is ever replaced by a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub kind: FaultKind,
+    /// What happened, for a log or an answer; not for a rule to read.
+    pub detail: String,
+}
+
+impl Fault {
+    pub fn new(kind: FaultKind, detail: impl Into<String>) -> Fault {
+        Fault { kind, detail: detail.into() }
+    }
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.kind, self.detail)
+    }
+}
+
+impl std::error::Error for Fault {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FaultKind {
+    /// It did not happen and nothing was written; the same call may succeed later.
+    Unavailable,
+    /// The storage itself is wrong: damaged, of a schema this code does not know, or
+    /// holding a row that is not its record. Trying again does not help.
+    Broken,
+    /// The store refused the operation the caller attempted.
+    Refused,
+}
+
+impl fmt::Display for FaultKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            FaultKind::Unavailable => "unavailable",
+            FaultKind::Broken => "broken",
+            FaultKind::Refused => "refused",
+        })
+    }
+}

@@ -46,7 +46,11 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 
 10. **What a commit reports.** `write`, `apply` and `apply_whole` return a `Commit`: the
     stream, its new mark, the tables changed (not the keys: a whole content may hold every
-    row of a stream). Sending notices is the business of the one holder of the `Store`.
+    row of a stream). Sending notices is the business of the one holder of the `Store`:
+    `Sqlite`, which hands the changed tables to its `on_commit` listeners. If a listener
+    panics, the panic hook receives the original panic and the dispatcher reports the
+    failed listener on stderr. It continues with the remaining listeners and returns the
+    committed operation's result.
 
 11. **No principal and no notices inside the store.** No rule of data.md reads a principal;
     the owning module authorizes with its own argument.
@@ -58,6 +62,36 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     and compares that count with the change in SQLite's `total_changes` across the apply.
     The comparison excludes the whole content's initial delete and the store's bookkeeping.
     A mismatch returns `NotApplied` with the names of the tables in that changeset.
+
+13. **The local tables a write changed** (code.md 4.5 item 6) are taken from the guard's
+    authorizer: in a write it notes each table of `main` a statement may insert into,
+    update or delete from, when the statement is prepared (the guard empties the statement
+    cache first, so every statement of the closure is prepared). So a notice may name a
+    local table no row of which changed, never miss one. Synced tables come from the
+    `Commit` alone.
+
+14. **Fault kinds at a port** (code.md 4.5 item 4). Both `SqliteFailure` and
+    `SqlInputError` use the primary SQLite result code. The fault retains the original
+    text for diagnosis. `sync` reads the store's `Error` directly.
+
+    | Kind | SQLite primary codes | Reason |
+    | --- | --- | --- |
+    | `Refused` | `CONSTRAINT`, `AUTH` | A constraint or the guard's authorizer refused the operation. |
+    | `Unavailable` | `BUSY`, `LOCKED`, `FULL`, `IOERR`, `CANTOPEN`, `NOMEM`, `PROTOCOL`, `SCHEMA`, `INTERRUPT`, `ABORT`, `PERM`, `READONLY` | The operation can succeed once the interruption, resource shortage or access problem clears. |
+    | `Broken` | `ERROR` (`ErrorCode::Unknown`) | The adapter owns its SQL. A generic error can indicate incompatible storage or an adapter defect, including a malformed statement on a healthy database. |
+    | `Broken` | `CORRUPT`, `NOTADB`, `NOLFS` | The database is damaged or incompatible with the host. |
+    | `Broken` | `INTERNAL`, `NOTFOUND`, `MISUSE`, `RANGE`, `MISMATCH`, `TOOBIG` | The engine failed internally, the adapter used an unsupported operation or binding, or its SQL encountered a type or size SQLite cannot handle. Unexpected result codes also need investigation. |
+
+    A rusqlite input conversion failure (invalid path, embedded NUL or conversion to a
+    SQL value) is `Refused`. Other rusqlite errors are `Broken`, including a wrong
+    parameter count, a missing result column, an undecodable value or an unexpected row
+    count. `WriterHeld`, `NotBased` and filesystem I/O errors are `Unavailable` except
+    for an invalid filename or input, which is `Refused`. `NotWal`, `WrongMachine`,
+    `BadMeta`, `Registry`, `SchemaTooNew` and a registered schema mismatch (`Schema`)
+    are `Broken`. The store's own refusals of a write or apply are `Refused`.
+
+15. **A panic inside a unit** rolls its transaction back and turns the guard off, so the
+    lock it poisoned guards a consistent store; `Sqlite` takes the lock back and goes on.
 
 ## Two choices kept
 

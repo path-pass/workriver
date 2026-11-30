@@ -2320,7 +2320,12 @@ dependencies = [
  "rusqlite",
  "tempfile",
  "thiserror",
+ "workriver-unit",
 ]
+
+[[package]]
+name = "workriver-unit"
+version = "0.1.0"
 
 [[package]]
 name = "writeable"

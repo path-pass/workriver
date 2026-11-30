@@ -1,0 +1,9 @@
+[package]
+name = "workriver-unit"
+description = "The unit of work every storage port names: Backend, its unit and view, Side, MachineId, Fault. No dependency, no row."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]

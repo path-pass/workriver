@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+use rusqlite::ErrorCode;
+use workriver_unit::{BadMachineId, Fault, FaultKind};
+
 use crate::stream::Stream;
 
 #[derive(Debug, thiserror::Error)]
@@ -192,6 +195,59 @@ pub enum ConflictKind {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+impl From<BadMachineId> for Error {
+    fn from(e: BadMachineId) -> Error {
+        Error::BadMachineId(label(e.given()))
+    }
+}
+
+/// What a port reports of a store error (code.md 4.5 item 4): the kind, and the error's text.
+impl From<Error> for Fault {
+    fn from(e: Error) -> Fault {
+        Fault::new(kind(&e), e.to_string())
+    }
+}
+
+/// Maps an adapter's SQLite error to the same port fault as a store operation.
+pub fn fault(error: rusqlite::Error) -> Fault {
+    Fault::from(Error::from(error))
+}
+
+fn kind(e: &Error) -> FaultKind {
+    use FaultKind::*;
+    match e {
+        Error::Sql(e) => sql_kind(e),
+        Error::Io(e) if matches!(e.kind(), std::io::ErrorKind::InvalidFilename | std::io::ErrorKind::InvalidInput) => Refused,
+        // It did not happen; the same call may succeed later (another writer gone, the copy
+        // re-based by a whole content).
+        Error::Io(_) | Error::WriterHeld | Error::NotBased(_) => Unavailable,
+        // The database is not one this code can use as it is.
+        Error::NotWal(_) | Error::WrongMachine { .. } | Error::BadMeta(_) | Error::Registry(_) | Error::SchemaTooNew { .. } | Error::Schema { .. } => Broken,
+        // The store refused what it was asked to do.
+        Error::NotOwnStream(_) | Error::Change { .. } | Error::TransactionLost | Error::BadMachineId(_) | Error::Envelope(_) | Error::OwnStream(_) => Refused,
+        Error::SchemaMismatch { .. } | Error::Gap { .. } | Error::Diverged { .. } | Error::Conflict { .. } | Error::NotApplied { .. } | Error::Stale { .. } => Refused,
+    }
+}
+
+fn sql_kind(e: &rusqlite::Error) -> FaultKind {
+    use FaultKind::*;
+    match e {
+        rusqlite::Error::SqliteFailure(f, _) | rusqlite::Error::SqlInputError { error: f, .. } => match f.code {
+            ErrorCode::ConstraintViolation | ErrorCode::AuthorizationForStatementDenied => Refused,
+            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Unavailable,
+            ErrorCode::DiskFull | ErrorCode::SystemIoFailure | ErrorCode::CannotOpen | ErrorCode::OutOfMemory => Unavailable,
+            ErrorCode::FileLockingProtocolFailed | ErrorCode::SchemaChanged | ErrorCode::OperationInterrupted => Unavailable,
+            ErrorCode::PermissionDenied | ErrorCode::ReadOnly | ErrorCode::OperationAborted => Unavailable,
+            // The adapter owns its SQL. A generic SQL error or an unexpected engine
+            // failure needs investigation even when SQLite supplies no diagnostic.
+            _ => Broken,
+        },
+        rusqlite::Error::InvalidPath(_) | rusqlite::Error::NulError(_) | rusqlite::Error::ToSqlConversionFailure(_) => Refused,
+        // Includes binding a fixed statement incorrectly and failing to decode its rows.
+        _ => Broken,
+    }
+}
+
 /// Text received from elsewhere, as an error may show it: escaped and at most 64 characters.
 pub(crate) fn label(s: &str) -> String {
     let mut out = String::new();
@@ -211,7 +267,57 @@ pub(crate) fn label(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::label;
+    use rusqlite::ffi;
+    use rusqlite::types::Type;
+    use workriver_unit::{Fault, FaultKind};
+
+    use super::{ChangeFault, Error, SchemaFault, label};
+    use crate::stream::Stream;
+
+    fn sqlite(code: i32) -> Error {
+        Error::Sql(rusqlite::Error::SqliteFailure(ffi::Error::new(code), None))
+    }
+
+    #[test]
+    fn each_store_error_is_a_fault_of_its_kind() {
+        use FaultKind::*;
+        let cases = [
+            (sqlite(ffi::SQLITE_BUSY), Unavailable),
+            (sqlite(ffi::SQLITE_LOCKED), Unavailable),
+            (sqlite(ffi::SQLITE_FULL), Unavailable),
+            (sqlite(ffi::SQLITE_IOERR), Unavailable),
+            (sqlite(ffi::SQLITE_PERM), Unavailable),
+            (sqlite(ffi::SQLITE_READONLY), Unavailable),
+            (sqlite(ffi::SQLITE_ABORT_ROLLBACK), Unavailable),
+            (Error::Io(std::io::Error::other("x")), Unavailable),
+            (Error::WriterHeld, Unavailable),
+            (Error::NotBased(Stream::PROJECT), Unavailable),
+            (sqlite(ffi::SQLITE_CORRUPT), Broken),
+            (sqlite(ffi::SQLITE_NOTADB), Broken),
+            (sqlite(ffi::SQLITE_ERROR), Broken),
+            (sqlite(ffi::SQLITE_INTERNAL), Broken),
+            (sqlite(ffi::SQLITE_NOTFOUND), Broken),
+            (sqlite(ffi::SQLITE_TOOBIG), Broken),
+            (sqlite(ffi::SQLITE_MISMATCH), Broken),
+            (sqlite(ffi::SQLITE_MISUSE), Broken),
+            (sqlite(ffi::SQLITE_NOLFS), Broken),
+            (sqlite(ffi::SQLITE_RANGE), Broken),
+            (Error::Sql(rusqlite::Error::InvalidColumnType(0, "text".into(), Type::Blob)), Broken),
+            (Error::Sql(rusqlite::Error::QueryReturnedNoRows), Broken),
+            (Error::Schema { table: "note".into(), fault: SchemaFault::Missing }, Broken),
+            (Error::SchemaTooNew { stored: 3, known: 2 }, Broken),
+            (Error::BadMeta("schema_version"), Broken),
+            (Error::NotOwnStream(Stream::PROJECT), Refused),
+            (Error::Change { table: "note".into(), fault: ChangeFault::NotOwned }, Refused),
+            (Error::TransactionLost, Refused),
+            (sqlite(ffi::SQLITE_CONSTRAINT), Refused),
+        ];
+        for (e, kind) in cases {
+            let text = e.to_string();
+            let f = Fault::from(e);
+            assert_eq!((f.kind, f.detail.as_str()), (kind, text.as_str()));
+        }
+    }
 
     #[test]
     fn the_escaped_label_including_its_ellipsis_fits_in_64_characters() {

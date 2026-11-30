@@ -258,7 +258,7 @@ fn a_schema_version_the_store_did_not_write_is_an_error_not_a_panic() {
 #[test]
 fn a_machine_id_is_a_lower_case_uuid_and_a_stream_name_is_p_or_one() {
     for id in ["", "hub", "P", "A", "0193A000-0000-7000-8000-00000000000A", "0193a000000070008000000000000000000a"] {
-        assert!(matches!(MachineId::parse(id), Err(Error::BadMachineId(_))), "{id:?}");
+        assert!(matches!(MachineId::parse(id).map_err(Error::from), Err(Error::BadMachineId(_))), "{id:?}");
         if id != "P" {
             assert!(matches!(Stream::from_name(id), Err(Error::BadMachineId(_))), "{id:?}");
         }
