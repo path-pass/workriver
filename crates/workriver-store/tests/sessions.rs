@@ -226,6 +226,29 @@ fn after_sqlite_rolls_the_transaction_back_by_itself_nothing_commits_without_a_p
 }
 
 #[test]
+fn a_new_savepoint_after_a_full_rollback_cannot_finish_the_write() {
+    let a = Machine::new(A);
+    a.note(&P, "n1", "one").unwrap();
+    let notes = a.notes();
+    let packets = a.packets(&P, 0);
+    let result = a.store.write(&P, |tx| {
+        let conn = tx.conn();
+        conn.execute("UPDATE note SET text = 'changed' WHERE id = 'n1'", [])?;
+        let err = conn.execute("INSERT OR ROLLBACK INTO note VALUES ('n1', 'hub', 'duplicate')", []).unwrap_err();
+        assert_eq!(err.sqlite_error_code(), Some(workriver_store::rusqlite::ErrorCode::ConstraintViolation));
+        assert!(conn.is_autocommit());
+        conn.execute_batch("SAVEPOINT fresh; INSERT INTO note VALUES ('n2', 'hub', 'lost');")?;
+        assert!(!conn.is_autocommit());
+        Ok::<_, Error>(())
+    });
+    assert!(matches!(result, Err(Error::TransactionLost)), "{result:?}");
+    assert_eq!(a.notes(), notes);
+    assert_eq!(a.packets(&P, 0), packets);
+    a.note(&P, "n2", "two").unwrap();
+    assert_eq!(a.seq(&P), 2);
+}
+
+#[test]
 fn a_savepoint_is_captured_as_what_it_leaves_and_its_release_commits_nothing() {
     let a = Machine::new(A);
     a.note(&P, "n1", "one").unwrap();

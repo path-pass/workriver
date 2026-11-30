@@ -31,6 +31,28 @@ fn a_cancelled_migration_keeps_the_previous_version_and_packets() {
     assert_eq!((a.store.schema_version(), a.seq(&P), a.packet_count(&P)), (1, 1, 1));
 }
 
+#[test]
+fn a_replacement_transaction_cannot_finish_a_rolled_back_backfill() {
+    let a = Machine::new(A);
+    a.note(&P, "n1", "before").unwrap();
+    let notes = a.notes();
+    let progress = a.progress(&P);
+    let packets = a.packets(&P, 0);
+    let v2 = Schema::new(vec![
+        Version { tables: vec![NOTE, COUNTER], step: create_v1 },
+        Version { tables: vec![NOTE, COUNTER], step: |c| c.execute_batch("UPDATE note SET text = 'after'; ROLLBACK; BEGIN") },
+    ]).unwrap();
+
+    let (dir, result) = a.reopen("", &v2);
+    assert!(matches!(result, Err(Error::TransactionLost)), "expected a lost transaction, got {:?}", result.err());
+    let store = Store::open(&db(dir.path()), &mid(A), &schema()).unwrap();
+    let a = Machine { dir, store };
+    assert_eq!(a.store.schema_version(), 1);
+    assert_eq!(a.notes(), notes);
+    assert_eq!(a.progress(&P), progress);
+    assert_eq!(a.packets(&P, 0), packets);
+}
+
 /// Version 2, FORBIDDEN (the negative control): a machine stream's rows take a value from
 /// the project stream's rows.
 const NOTE_TOPIC: Table = Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: Streams::Either };

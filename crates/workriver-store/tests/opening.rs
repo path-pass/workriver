@@ -114,12 +114,32 @@ fn a_trigger_is_not_opened() {
 fn a_temporary_trigger_on_a_synced_table_is_not_opened() {
     fn step(c: &Connection) -> rusqlite::Result<()> {
         create_v1(c)?;
-        c.execute_batch("CREATE TEMP TRIGGER observed AFTER INSERT ON main.note BEGIN SELECT 1; END")
+        c.execute_batch(
+            "ATTACH ':memory:' AS staging;
+             CREATE TABLE staging.note(id TEXT);
+             CREATE TEMP TRIGGER staged AFTER INSERT ON staging.note BEGIN SELECT 1; END;
+             CREATE TEMP TRIGGER observed AFTER INSERT ON main.note BEGIN SELECT 1; END",
+        )
     }
     let schema = Schema::new(vec![Version { tables: vec![NOTE, COUNTER], step }]).unwrap();
     let dir = tempfile::TempDir::new().unwrap();
     let result = Store::open(&db(dir.path()), &mid(A), &schema);
     assert!(matches!(result, Err(Error::Schema { fault: SchemaFault::Trigger(ref t), .. }) if t == "observed"), "{:?}", result.err());
+}
+
+#[test]
+fn a_temporary_trigger_on_an_attached_table_named_like_a_synced_table_opens() {
+    fn step(c: &Connection) -> rusqlite::Result<()> {
+        create_v1(c)?;
+        c.execute_batch(
+            "ATTACH ':memory:' AS staging;
+             CREATE TABLE staging.note(id TEXT);
+             CREATE TEMP TRIGGER observed AFTER INSERT ON staging.note BEGIN SELECT 1; END",
+        )
+    }
+    let schema = Schema::new(vec![Version { tables: vec![NOTE, COUNTER], step }]).unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    Store::open(&db(dir.path()), &mid(A), &schema).unwrap();
 }
 
 #[test]

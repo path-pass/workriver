@@ -74,9 +74,14 @@ impl Guard {
             }
         }
         conn.flush_prepared_statement_cache();
-        self.rolled_back.store(false, Ordering::Relaxed);
         self.mode.store(mode as u8, Ordering::Relaxed);
         let _off = Off(&self.mode);
+        self.without_rollback(f)
+    }
+
+    /// A full rollback invalidates the callback even if it starts a replacement transaction.
+    pub(crate) fn without_rollback<T, E: From<Error>>(&self, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        self.rolled_back.store(false, Ordering::Relaxed);
         let out = f()?;
         if self.rolled_back.load(Ordering::Relaxed) {
             return Err(Error::TransactionLost.into());
@@ -101,24 +106,5 @@ fn refused(action: &AuthAction, read_only: bool) -> bool {
         Insert { table_name } | Delete { table_name } | Update { table_name, .. } => read_only || own(table_name),
         Savepoint { .. } => read_only,
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Connection, Guard, Mode};
-    use crate::error::Error;
-
-    #[test]
-    fn a_guarded_callback_reports_a_full_rollback() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        let guard = Guard::install(&mut conn).unwrap();
-        conn.execute_batch("CREATE TABLE scratch(n INTEGER UNIQUE); BEGIN; INSERT INTO scratch VALUES (1)").unwrap();
-        let result = guard.around(&conn, Mode::Write, || {
-            let err = conn.execute("INSERT OR ROLLBACK INTO scratch VALUES (1)", []).unwrap_err();
-            assert_eq!(err.sqlite_error_code(), Some(rusqlite::ErrorCode::ConstraintViolation));
-            Ok::<_, Error>(())
-        });
-        assert!(matches!(result, Err(Error::TransactionLost)), "{result:?}");
     }
 }

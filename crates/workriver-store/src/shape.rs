@@ -95,18 +95,38 @@ pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> 
         if foreign > 0 {
             return fault(SchemaFault::ForeignKey);
         }
-        let trigger: Option<String> = conn
-            .query_row(
-                "SELECT name FROM main.sqlite_master WHERE type = 'trigger' AND lower(tbl_name) = lower(?1)
-                 UNION ALL SELECT name FROM temp.sqlite_master WHERE type = 'trigger' AND lower(tbl_name) = lower(?1)",
-                [t.name], |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(name) = trigger {
+        if let Some(name) = trigger_on_main_table(conn, t)? {
             return fault(SchemaFault::Trigger(name));
         }
     }
     Ok(())
+}
+
+fn trigger_on_main_table(conn: &Connection, t: &Table) -> rusqlite::Result<Option<String>> {
+    let candidate: Option<(bool, String)> = conn
+        .query_row(
+            "SELECT 0, name FROM main.sqlite_master WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE
+             UNION ALL SELECT 1, name FROM temp.sqlite_master WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE",
+            [t.name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match candidate {
+        None => return Ok(None),
+        Some((false, name)) => return Ok(Some(name)),
+        Some((true, _)) => {}
+    }
+    // temp.sqlite_master omits the target database. When compiling a DROP, bundled SQLite
+    // emits a DropTrigger instruction for each trigger bound to that exact table. EXPLAIN
+    // lists those instructions without running them, even for triggers with invalid bodies.
+    let mut plan = conn.prepare(&format!("EXPLAIN DROP TABLE main.\"{}\"", t.name))?;
+    let mut steps = plan.query([])?;
+    while let Some(step) = steps.next()? {
+        if step.get_ref("opcode")?.as_str()? == "DropTrigger" {
+            return step.get("p4").map(Some);
+        }
+    }
+    Ok(None)
 }
 
 /// The first `ON CONFLICT <policy>` of a CREATE TABLE statement whose policy is not ABORT

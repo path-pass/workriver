@@ -63,7 +63,7 @@ impl Store {
             check_database(&conn, &schema.version(stored).tables)?;
         }
         for n in stored + 1..=schema.latest() {
-            migrate(&conn, schema, n, &me)?;
+            migrate(&conn, &guard, schema, n, &me)?;
         }
         let tables: Arc<[Table]> = schema.version(schema.latest()).tables.clone().into();
         let read = ReadHandle { path: path.into(), tables: Arc::clone(&tables), version: schema.latest() };
@@ -108,10 +108,10 @@ impl Store {
 /// and the check of the real schema. After it every packet is deleted; this machine's own
 /// stream stays based on itself; every other copy keeps its lower base, so no increment is
 /// applied to it and it is not forwarded until a whole content from its writer replaced it.
-fn migrate(conn: &Connection, schema: &Schema, n: i64, me: &Stream) -> Result<()> {
+fn migrate(conn: &Connection, guard: &Guard, schema: &Schema, n: i64, me: &Stream) -> Result<()> {
     let version = schema.version(n);
     let tx = local::begin(conn)?;
-    (version.step)(conn)?;
+    guard.without_rollback(|| (version.step)(conn).map_err(Error::from))?;
     if conn.is_autocommit() {
         return Err(Error::TransactionLost);
     }
