@@ -12,6 +12,10 @@ const PROJECT: &str = "P";
 
 /// A machine's id in its one canonical spelling, a lower-case UUID, so that two different
 /// owners are never equal as text (data.md section 1). Only [`MachineId::parse`] makes one.
+///
+/// ```compile_fail,E0603
+/// let _ = workriver_store::MachineId(String::new());
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MachineId(String);
 

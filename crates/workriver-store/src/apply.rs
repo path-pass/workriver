@@ -1,21 +1,17 @@
 //! Applying a received increment (data.md 5.3). Not captured: no session exists on the
 //! write connection outside a local write.
 
-use std::io::Read;
 use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
-use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
-use rusqlite::hooks::Action;
-use rusqlite::session::{ChangesetIter, ConflictAction, ConflictType};
-use rusqlite::types::ToSqlOutput;
+use rusqlite::session::{ConflictAction, ConflictType};
 
-use crate::check::{Mode, check_changeset};
+use crate::check::{Checked, Mode, check_changeset};
 use crate::error::{ConflictKind, Error, Result, label};
 use crate::guard::Mode as Guarded;
 use crate::local::{self, Commit, Packet};
-use crate::registry::Table;
 use crate::store::Store;
+use crate::stream::Stream;
 
 /// What an increment did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,25 +27,29 @@ pub enum Applied {
 impl Store {
     /// Applies one packet of another's stream, in one transaction: the schema and the base;
     /// the place in the chain; the check; the changeset, any conflict aborting, and the
-    /// check that every change is now in its table; the packet stored and the progress
+    /// check that SQLite made the expected number of changes; the packet stored and the progress
     /// moved. A refusal changes nothing.
     ///
     /// The store does not bound what it is given: the caller (the exchange) bounds the size
     /// of a packet before it passes it on.
     pub fn apply(&self, p: &Packet) -> Result<Applied> {
-        self.apply_verified(p, |_| Ok::<(), Error>(()))
+        self.apply_with(p, || Ok::<(), Error>(()))
     }
 
     /// [`Store::apply`], then `verify` on the result inside the same transaction, which may
     /// refuse it: the page machine's `hub` row of sync.md 5.2 rule 1. It reads only.
     pub fn apply_verified<E: From<Error>>(&self, p: &Packet, verify: impl FnOnce(&Connection) -> Result<(), E>) -> Result<Applied, E> {
+        self.apply_with(p, || self.guard.around(&self.conn, Guarded::Read, || verify(&self.conn)))
+    }
+
+    fn apply_with<E: From<Error>>(&self, p: &Packet, verify: impl FnOnce() -> Result<(), E>) -> Result<Applied, E> {
         if p.stream == self.me {
             return Err(Error::OwnStream(p.stream.clone()).into());
         }
         let tx = local::begin(&self.conn)?;
         let applied = self.increment(p)?;
         if matches!(applied, Applied::Applied(_)) {
-            self.guard.around(&self.conn, Guarded::Read, || verify(&self.conn))?;
+            verify()?;
         }
         tx.commit().map_err(Error::from)?;
         Ok(applied)
@@ -81,21 +81,21 @@ impl Store {
         if p.prev != id {
             return Err(Error::Diverged { stream: p.stream.clone(), seq: p.seq });
         }
-        let tables = check_changeset(conn, &self.tables, &p.stream, &p.changeset, Mode::Increment)?;
-        apply_changeset(conn, &self.tables, &p.stream, &p.changeset)?;
+        let checked = check_changeset(conn, &self.tables, &p.stream, &p.changeset, Mode::Increment)?;
+        apply_changeset(conn, &checked, &p.stream, &p.changeset)?;
         local::insert_packet(conn, p)?;
         local::advance(conn, &p.stream, &p.mark(), self.version)?;
-        Ok(Applied::Applied(Commit { stream: p.stream.clone(), mark: Some(p.mark()), tables }))
+        Ok(Applied::Applied(Commit { stream: p.stream.clone(), mark: Some(p.mark()), tables: checked.tables }))
     }
 }
 
-/// Applies a checked changeset; the first conflict of any kind aborts it. Then every insert
-/// and update is looked up in its table: SQLite's success is not taken on its word.
-pub(crate) fn apply_changeset(conn: &Connection, tables: &[Table], stream: &crate::stream::Stream, changeset: &[u8]) -> Result<()> {
+/// Applies a checked changeset. A conflict or a change count mismatch aborts the transaction.
+pub(crate) fn apply_changeset(conn: &Connection, checked: &Checked, stream: &Stream, changeset: &[u8]) -> Result<()> {
     // The handler must be `Send + 'static`, hence the shared cell.
     let conflict = Arc::new(Mutex::new(None));
     let seen = Arc::clone(&conflict);
     let mut input: &[u8] = changeset;
+    let before = conn.total_changes();
     let applied = conn.apply_strm(&mut input, None::<fn(&str) -> bool>, move |kind, item| {
         let kind = match kind {
             ConflictType::SQLITE_CHANGESET_DATA => ConflictKind::Data,
@@ -109,43 +109,11 @@ pub(crate) fn apply_changeset(conn: &Connection, tables: &[Table], stream: &crat
         ConflictAction::SQLITE_CHANGESET_ABORT
     });
     match (applied, conflict.lock().expect("the conflict record").take()) {
-        (Ok(()), _) => confirm(conn, tables, stream, changeset),
+        (Ok(()), _) if conn.total_changes() - before == checked.count => Ok(()),
+        (Ok(()), _) => Err(Error::NotApplied { stream: stream.clone(), table: checked.tables.join(", ") }),
         (Err(_), Some((table, kind))) => Err(Error::Conflict { stream: stream.clone(), table, kind }),
         (Err(e), None) => Err(e.into()),
     }
-}
-
-/// Every insert is in its table with all its values, every update with its new values.
-fn confirm(conn: &Connection, tables: &[Table], stream: &crate::stream::Stream, changeset: &[u8]) -> Result<()> {
-    let mut input: &[u8] = changeset;
-    let input: &mut dyn Read = &mut input;
-    let mut changes = ChangesetIter::start_strm(&input)?;
-    while let Some(item) = changes.next()? {
-        let op = item.op()?;
-        let t = tables.iter().find(|t| t.name == op.table_name()).expect("checked before");
-        let mut filter = Vec::new();
-        let mut values: Vec<ToSqlOutput> = Vec::new();
-        for (i, c) in t.columns.iter().enumerate() {
-            let v = match op.code() {
-                Action::SQLITE_UPDATE if t.key.contains(c) => item.old_value(i),
-                _ => item.new_value(i),
-            };
-            match v {
-                Ok(v) => {
-                    values.push(ToSqlOutput::Borrowed(v));
-                    filter.push(format!("\"{c}\" IS ?{}", values.len()));
-                }
-                Err(rusqlite::Error::InvalidColumnIndex(_)) => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        let sql = format!("SELECT count(*) FROM main.\"{}\" WHERE {}", t.name, filter.join(" AND "));
-        let n: i64 = conn.prepare_cached(&sql)?.query_row(rusqlite::params_from_iter(values), |r| r.get(0))?;
-        if n != 1 {
-            return Err(Error::NotApplied { stream: stream.clone(), table: t.name.to_string() });
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -155,10 +123,8 @@ mod tests {
 
     use super::apply_changeset;
     use crate::error::Error;
-    use crate::registry::{Streams, Table};
+    use crate::check::Checked;
     use crate::stream::Stream;
-
-    const NOTE: Table = Table { name: "note", columns: &["id", "owner", "text"], key: &["id"], streams: Streams::Either };
 
     #[test]
     fn what_sqlite_skipped_without_a_conflict_is_found_after_the_apply() {
@@ -173,7 +139,31 @@ mod tests {
         sender.execute_batch("INSERT INTO note VALUES ('x', 'hub', 'ours')").unwrap();
         let mut cs = Vec::new();
         s.changeset_strm(&mut cs).unwrap();
-        let r = apply_changeset(&here, &[NOTE], &Stream::PROJECT, &cs);
+        let r = apply_changeset(&here, &Checked { tables: vec!["note"], count: 1 }, &Stream::PROJECT, &cs);
         assert!(matches!(r, Err(Error::NotApplied { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn applying_checked_inserts_does_not_query_the_rows_again() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+        let ddl = "CREATE TABLE note(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, text TEXT)";
+        let sender = Connection::open_in_memory().unwrap();
+        sender.execute_batch(ddl).unwrap();
+        let mut session = Session::new(&sender).unwrap();
+        session.attach(Some("note")).unwrap();
+        sender.execute_batch("INSERT INTO note VALUES ('a','hub','one'), ('b','hub','two')").unwrap();
+        let mut cs = Vec::new();
+        session.changeset_strm(&mut cs).unwrap();
+
+        let mut here = Connection::open_in_memory().unwrap();
+        here.execute_batch(ddl).unwrap();
+        // The apply itself needs no aggregate query over the rows.
+        here.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Function { function_name: "count" } => Authorization::Deny,
+            _ => Authorization::Allow,
+        })).unwrap();
+        apply_changeset(&here, &Checked { tables: vec!["note"], count: 2 }, &Stream::PROJECT, &cs).unwrap();
+        assert_eq!(here.total_changes(), 2);
     }
 }

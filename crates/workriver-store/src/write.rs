@@ -82,7 +82,7 @@ impl Store {
     /// Checks the captured changeset and stores it as the stream's next packet.
     fn seal(&self, stream: &Stream, last: Option<Mark>, changeset: Vec<u8>) -> Result<Commit> {
         let conn = &self.conn;
-        let tables = check_changeset(conn, &self.tables, stream, &changeset, Mode::Local)?;
+        let tables = check_changeset(conn, &self.tables, stream, &changeset, Mode::Local)?.tables;
         let seq = last.as_ref().map_or(Some(1), |m| m.seq.checked_add(1)).ok_or(Error::Envelope(EnvelopeFault::SeqOutOfRange))?;
         let mark = Mark { seq, id: local::new_id(conn)?, at: local::now(conn)? };
         let packet = Packet { stream: stream.clone(), seq, id: mark.id.clone(), prev: last.map(|m| m.id), schema: self.version, at: mark.at.clone(), changeset };

@@ -86,6 +86,19 @@ fn a_conflict_clause_other_than_abort_is_not_opened() {
 }
 
 #[test]
+fn quoted_words_in_a_default_or_constraint_name_are_not_conflict_clauses() {
+    for declaration in [
+        "text TEXT DEFAULT 'it''s ON CONFLICT IGNORE here'",
+        r#"text TEXT CONSTRAINT "quoted "" ON CONFLICT FAIL here" CHECK (1)"#,
+        "text TEXT CONSTRAINT `quoted `` ON CONFLICT FAIL here` CHECK (1)",
+        "text TEXT CONSTRAINT [quoted ON CONFLICT FAIL here] CHECK (1)",
+    ] {
+        let sql = format!("{NEW_NOTE}(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, {declaration})");
+        Machine::new(A).reopen(&sql, &schema()).1.unwrap();
+    }
+}
+
+#[test]
 fn a_foreign_key_from_or_to_a_synced_table_is_not_opened() {
     let from = format!("{NEW_NOTE}(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, text TEXT REFERENCES counter(name))");
     assert_eq!(fault(&from), ("note".into(), SchemaFault::ForeignKey));
@@ -95,6 +108,30 @@ fn a_foreign_key_from_or_to_a_synced_table_is_not_opened() {
 #[test]
 fn a_trigger_is_not_opened() {
     assert_eq!(fault("CREATE TRIGGER t AFTER INSERT ON note BEGIN SELECT 1; END").1, SchemaFault::Trigger("t".into()));
+}
+
+#[test]
+fn a_temporary_trigger_on_a_synced_table_is_not_opened() {
+    fn step(c: &Connection) -> rusqlite::Result<()> {
+        create_v1(c)?;
+        c.execute_batch("CREATE TEMP TRIGGER observed AFTER INSERT ON main.note BEGIN SELECT 1; END")
+    }
+    let schema = Schema::new(vec![Version { tables: vec![NOTE, COUNTER], step }]).unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    let result = Store::open(&db(dir.path()), &mid(A), &schema);
+    assert!(matches!(result, Err(Error::Schema { fault: SchemaFault::Trigger(ref t), .. }) if t == "observed"), "{:?}", result.err());
+}
+
+#[test]
+fn an_integer_primary_key_must_also_be_scoped() {
+    const LINE: Table = Table { name: "line", columns: &["ordinal", "owner"], key: &["ordinal"], streams: Streams::Either };
+    fn step(c: &Connection) -> rusqlite::Result<()> {
+        c.execute_batch("CREATE TABLE line(ordinal INTEGER PRIMARY KEY NOT NULL, owner TEXT NOT NULL)")
+    }
+    let schema = Schema::new(vec![Version { tables: vec![LINE], step }]).unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    let result = Store::open(&db(dir.path()), &mid(A), &schema);
+    assert!(matches!(result, Err(Error::Schema { fault: SchemaFault::UnscopedUnique(_), .. })), "{:?}", result.err());
 }
 
 #[test]

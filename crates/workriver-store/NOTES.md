@@ -33,7 +33,10 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 7. **The guard on the caller's SQL** (`guard.rs`) is not in the design. It turns a mistake
    in trusted code that would silently lose sync (a `COMMIT`, a schema change, a write to
    `packet`) into an error; its comment lists what it does not cover. Savepoints are
-   allowed in a write.
+   allowed in a write. A full rollback during the callback invalidates that write, even if
+   the callback continues in a new transaction. After a migration step returns, the store
+   checks that a transaction is still open before recording its version or changing progress.
+   A step that committed its own SQL may already have persisted those changes.
 
 8. **A stream with no packet.** Its whole content has no watermark and no row; applying it
    removes the receiver's progress row. A copy with no progress counts as based.
@@ -50,8 +53,11 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 
 12. **What the session extension would skip is refused before it is asked**: generated and
     hidden columns, a conflict clause other than ABORT, a patchset, an insert without every
-    value, an update without the old value of a column it changes, an increment with no
-    change. After an apply every insert and update is looked up in its table.
+    value, an update with no new value or without the old value of a column it changes,
+    and an empty increment. For each changeset the store counts the records during validation
+    and compares that count with the change in SQLite's `total_changes` across the apply.
+    The comparison excludes the whole content's initial delete and the store's bookkeeping.
+    A mismatch returns `NotApplied` with the names of the tables in that changeset.
 
 ## Two choices kept
 

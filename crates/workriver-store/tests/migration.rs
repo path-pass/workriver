@@ -16,6 +16,21 @@ fn row_local() -> Schema {
     Schema::new(vec![Version { tables: vec![NOTE, COUNTER], step: create_v1 }, Version { tables: vec![NOTE_SHOUT, COUNTER], step: shout }]).unwrap()
 }
 
+#[test]
+fn a_cancelled_migration_keeps_the_previous_version_and_packets() {
+    let a = Machine::new(A);
+    a.note(&P, "n1", "one").unwrap();
+    let v2 = Schema::new(vec![
+        Version { tables: vec![NOTE, COUNTER], step: create_v1 },
+        Version { tables: vec![NOTE, COUNTER], step: |c| c.execute_batch("ROLLBACK") },
+    ]).unwrap();
+    let (dir, result) = a.reopen("", &v2);
+    assert!(matches!(result, Err(Error::TransactionLost)), "{:?}", result.err());
+    let store = Store::open(&db(dir.path()), &mid(A), &schema()).unwrap();
+    let a = Machine { dir, store };
+    assert_eq!((a.store.schema_version(), a.seq(&P), a.packet_count(&P)), (1, 1, 1));
+}
+
 /// Version 2, FORBIDDEN (the negative control): a machine stream's rows take a value from
 /// the project stream's rows.
 const NOTE_TOPIC: Table = Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: Streams::Either };

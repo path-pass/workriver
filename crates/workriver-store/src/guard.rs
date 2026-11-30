@@ -11,7 +11,8 @@
 //!   prepared earlier (by a migration step) is prepared again and asked again.
 //! - A commit hook turns any commit into a rollback: also the commit of a statement run
 //!   after SQLite rolled the transaction back by itself (a full disk), which the caller's
-//!   code might not notice. The store then finds the transaction gone and refuses.
+//!   code might not notice. A rollback hook remembers the loss even if later statements
+//!   start another transaction.
 //!
 //! `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` are allowed in a write: inside the store's
 //! transaction a release never commits (and the commit hook would refuse it), and the
@@ -23,12 +24,12 @@
 //! limit or a `db_config`), and statements of a function the caller registered itself.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::local::OWN_TABLES;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub(crate) enum Mode {
 /// Installed once on the write connection; on only while the caller's code runs.
 pub(crate) struct Guard {
     mode: Arc<AtomicU8>,
+    rolled_back: Arc<AtomicBool>,
 }
 
 impl Guard {
@@ -57,11 +59,14 @@ impl Guard {
         }))?;
         let seen = Arc::clone(&mode);
         conn.commit_hook(Some(move || seen.load(Ordering::Relaxed) != Mode::Off as u8))?;
-        Ok(Guard { mode })
+        let rolled_back = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&rolled_back);
+        conn.rollback_hook(Some(move || seen.store(true, Ordering::Relaxed)))?;
+        Ok(Guard { mode, rolled_back })
     }
 
     /// Runs the caller's `f` with the guard in `mode`; it is off again however `f` ends.
-    pub(crate) fn around<T>(&self, conn: &Connection, mode: Mode, f: impl FnOnce() -> T) -> T {
+    pub(crate) fn around<T, E: From<Error>>(&self, conn: &Connection, mode: Mode, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         struct Off<'a>(&'a AtomicU8);
         impl Drop for Off<'_> {
             fn drop(&mut self) {
@@ -69,14 +74,19 @@ impl Guard {
             }
         }
         conn.flush_prepared_statement_cache();
+        self.rolled_back.store(false, Ordering::Relaxed);
         self.mode.store(mode as u8, Ordering::Relaxed);
         let _off = Off(&self.mode);
-        f()
+        let out = f()?;
+        if self.rolled_back.load(Ordering::Relaxed) {
+            return Err(Error::TransactionLost.into());
+        }
+        Ok(out)
     }
 }
 
 /// Pragmas that take an argument and only describe (the session extension asks `table_info`).
-const DESCRIBING: [&str; 6] = ["table_info", "table_xinfo", "index_list", "index_info", "index_xinfo", "foreign_key_list"];
+const DESCRIBING: [&str; 7] = ["table_info", "table_xinfo", "table_list", "index_list", "index_info", "index_xinfo", "foreign_key_list"];
 
 fn refused(action: &AuthAction, read_only: bool) -> bool {
     use AuthAction::*;
@@ -91,5 +101,24 @@ fn refused(action: &AuthAction, read_only: bool) -> bool {
         Insert { table_name } | Delete { table_name } | Update { table_name, .. } => read_only || own(table_name),
         Savepoint { .. } => read_only,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Connection, Guard, Mode};
+    use crate::error::Error;
+
+    #[test]
+    fn a_guarded_callback_reports_a_full_rollback() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let guard = Guard::install(&mut conn).unwrap();
+        conn.execute_batch("CREATE TABLE scratch(n INTEGER UNIQUE); BEGIN; INSERT INTO scratch VALUES (1)").unwrap();
+        let result = guard.around(&conn, Mode::Write, || {
+            let err = conn.execute("INSERT OR ROLLBACK INTO scratch VALUES (1)", []).unwrap_err();
+            assert_eq!(err.sqlite_error_code(), Some(rusqlite::ErrorCode::ConstraintViolation));
+            Ok::<_, Error>(())
+        });
+        assert!(matches!(result, Err(Error::TransactionLost)), "{result:?}");
     }
 }

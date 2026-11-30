@@ -40,21 +40,25 @@ pub enum Replace {
 impl Store {
     /// Replaces this copy of another's stream by a whole content, in one transaction and
     /// without capture: the watermark; the check over the whole changeset; the delete of that
-    /// owner's rows; the inserts, any conflict rolling back everything, each looked up after;
+    /// owner's rows; the inserts, their change count checked, any conflict rolling back everything;
     /// the stream's packets dropped; the progress set to the watermark and based on the
     /// present schema. Like [`Store::apply`], it does not bound what it is given.
     pub fn apply_whole(&self, w: &Whole, replace: Replace) -> Result<Commit> {
-        self.apply_whole_verified(w, replace, |_| Ok::<(), Error>(()))
+        self.apply_whole_with(w, replace, || Ok::<(), Error>(()))
     }
 
     /// [`Store::apply_whole`], then `verify` on the result inside the same transaction.
     pub fn apply_whole_verified<E: From<Error>>(&self, w: &Whole, replace: Replace, verify: impl FnOnce(&Connection) -> Result<(), E>) -> Result<Commit, E> {
+        self.apply_whole_with(w, replace, || self.guard.around(&self.conn, Guarded::Read, || verify(&self.conn)))
+    }
+
+    fn apply_whole_with<E: From<Error>>(&self, w: &Whole, replace: Replace, verify: impl FnOnce() -> Result<(), E>) -> Result<Commit, E> {
         if w.stream == self.me {
             return Err(Error::OwnStream(w.stream.clone()).into());
         }
         let tx = local::begin(&self.conn)?;
         let commit = self.replace(w, replace)?;
-        self.guard.around(&self.conn, Guarded::Read, || verify(&self.conn))?;
+        verify()?;
         tx.commit().map_err(Error::from)?;
         Ok(commit)
     }
@@ -83,14 +87,17 @@ impl Store {
         for t in self.tables.iter() {
             check_table(conn, "main", t)?;
         }
-        let mut tables = check_changeset(conn, &self.tables, &w.stream, &w.changeset, Mode::Whole)?;
+        let checked = check_changeset(conn, &self.tables, &w.stream, &w.changeset, Mode::Whole)?;
+        let mut deleted_tables = Vec::new();
         for t in self.tables.iter() {
             let deleted = conn.execute(&format!("DELETE FROM main.\"{}\" WHERE \"{OWNER}\" = ?1", t.name), [w.stream.owner()])?;
-            if deleted > 0 && !tables.contains(&t.name) {
-                tables.push(t.name);
+            if deleted > 0 && !checked.tables.contains(&t.name) {
+                deleted_tables.push(t.name);
             }
         }
-        apply_changeset(conn, &self.tables, &w.stream, &w.changeset)?;
+        apply_changeset(conn, &checked, &w.stream, &w.changeset)?;
+        let mut tables = checked.tables;
+        tables.extend(deleted_tables);
         local::delete_packets(conn, &w.stream, i64::MAX)?;
         local::reset(conn, &w.stream, w.mark.as_ref(), self.version)?;
         Ok(Commit { stream: w.stream.clone(), mark: w.mark.clone(), tables })
@@ -181,5 +188,24 @@ mod tests {
             b.apply(&p).unwrap();
         }
         assert_eq!(count(&b), 2);
+    }
+
+    #[test]
+    fn plain_apply_preserves_the_statement_cache() {
+        use rusqlite::StatementStatus;
+
+        let (da, db) = (tempfile::TempDir::new().unwrap(), tempfile::TempDir::new().unwrap());
+        let a = open(&da, "0193a000-0000-7000-8000-00000000000a");
+        let b = open(&db, "0193a000-0000-7000-8000-00000000000b");
+        note(&a, "n1");
+        let sql = "SELECT 'cached'";
+        b.conn.prepare_cached(sql).unwrap().query_row([], |_| Ok(())).unwrap();
+        let run_count = || b.conn.prepare_cached(sql).unwrap().get_status(StatementStatus::Run);
+        let packet = a.read_handle().packets_after(&Stream::PROJECT, 0).unwrap().unwrap().remove(0);
+        b.apply(&packet).unwrap();
+        let after_increment = run_count();
+        let whole = a.read_handle().build_whole(&Stream::PROJECT).unwrap();
+        b.apply_whole(&whole, Replace::Ordinary).unwrap();
+        assert_eq!((after_increment, run_count()), (1, 1));
     }
 }

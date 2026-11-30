@@ -81,6 +81,10 @@ pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> 
                 Some(_) => {}
             }
         }
+        // An INTEGER PRIMARY KEY can alias the rowid and have no index of its own.
+        if t.key != [ID] && !t.key.contains(&OWNER) {
+            return fault(SchemaFault::UnscopedUnique(format!("PRIMARY KEY ({})", t.key.join(", "))));
+        }
         let foreign: i64 = conn.query_row(
             "SELECT (SELECT count(*) FROM pragma_foreign_key_list(?1, 'main'))
                   + (SELECT count(*) FROM main.sqlite_master m, pragma_foreign_key_list(m.name, 'main') f
@@ -92,7 +96,11 @@ pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> 
             return fault(SchemaFault::ForeignKey);
         }
         let trigger: Option<String> = conn
-            .query_row("SELECT name FROM main.sqlite_master WHERE type = 'trigger' AND lower(tbl_name) = lower(?1)", [t.name], |r| r.get(0))
+            .query_row(
+                "SELECT name FROM main.sqlite_master WHERE type = 'trigger' AND lower(tbl_name) = lower(?1)
+                 UNION ALL SELECT name FROM temp.sqlite_master WHERE type = 'trigger' AND lower(tbl_name) = lower(?1)",
+                [t.name], |r| r.get(0),
+            )
             .optional()?;
         if let Some(name) = trigger {
             return fault(SchemaFault::Trigger(name));
@@ -102,21 +110,32 @@ pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> 
 }
 
 /// The first `ON CONFLICT <policy>` of a CREATE TABLE statement whose policy is not ABORT
-/// (SQLite's default), comments removed. With IGNORE or REPLACE (on a key, a unique or a
-/// NOT NULL constraint) SQLite would skip or replace a row without the conflict the apply
-/// must see. Text in quotes is not told apart: such a table is refused too.
+/// (SQLite's default), ignoring comments and quoted text. With IGNORE or REPLACE (on a key,
+/// a unique or a NOT NULL constraint) SQLite would skip or replace a row without the
+/// conflict the apply must see.
 fn conflict_policy(sql: &str) -> Option<String> {
     let mut plain = String::with_capacity(sql.len());
     let mut rest = sql;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("--") {
+    while let Some(c) = rest.chars().next() {
+        if matches!(c, '\'' | '"' | '`' | '[') {
+            let end = if c == '[' { ']' } else { c };
+            rest = &rest[1..];
+            loop {
+                rest = rest.split_once(end).map_or("", |(_, tail)| tail);
+                // Only the quote forms (not brackets) double the closing character to escape it.
+                if c == '[' || !rest.starts_with(end) {
+                    break;
+                }
+                rest = &rest[1..];
+            }
+            plain.push_str(" ? ");
+        } else if let Some(after) = rest.strip_prefix("--") {
             rest = after.split_once('\n').map_or("", |(_, r)| r);
             plain.push(' ');
         } else if let Some(after) = rest.strip_prefix("/*") {
             rest = after.split_once("*/").map_or("", |(_, r)| r);
             plain.push(' ');
         } else {
-            let c = rest.chars().next().expect("not empty");
             plain.push(if c == '(' || c == ')' || c == ',' { ' ' } else { c });
             rest = &rest[c.len_utf8()..];
         }
@@ -127,4 +146,18 @@ fn conflict_policy(sql: &str) -> Option<String> {
 
 fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::conflict_policy;
+
+    #[test]
+    fn quoted_comment_delimiters_preserve_the_following_tokens() {
+        // These are token fragments. MARKER lets us see where the scan resumes.
+        for quoted in ["'/*'", "'--'", "\"x\"\"/*\"", "`x``--`", "[/*]"] {
+            let fragment = format!("{quoted} ON CONFLICT MARKER");
+            assert_eq!(conflict_policy(&fragment).as_deref(), Some("MARKER"), "{fragment}");
+        }
+    }
 }

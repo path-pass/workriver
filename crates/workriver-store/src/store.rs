@@ -112,6 +112,9 @@ fn migrate(conn: &Connection, schema: &Schema, n: i64, me: &Stream) -> Result<()
     let version = schema.version(n);
     let tx = local::begin(conn)?;
     (version.step)(conn)?;
+    if conn.is_autocommit() {
+        return Err(Error::TransactionLost);
+    }
     local::set_meta(conn, VERSION_KEY, &n.to_string())?;
     check_database(conn, &version.tables)?;
     local::delete_all_packets(conn)?;

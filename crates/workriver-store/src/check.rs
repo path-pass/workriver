@@ -25,13 +25,18 @@ pub(crate) enum Mode {
     Whole,
 }
 
+pub(crate) struct Checked {
+    pub(crate) tables: Vec<&'static str>,
+    pub(crate) count: u64,
+}
+
 /// Every change of `changeset`: a full changeset, not a patchset; its table is synced, may
 /// be in this kind of stream, and is, in the database, as registered; its column count and
 /// key places are the registered ones; an insert has a value for every column and its row
 /// is the stream's; an update carries the old value of each column it changes, addresses a
 /// row of the stream (read from the table by the key), and changes neither the owner nor the
-/// key; nothing is deleted. Returns the tables it touches, in order.
-pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stream, changeset: &[u8], mode: Mode) -> Result<Vec<&'static str>> {
+/// key; nothing is deleted. Returns the change count and the tables touched, in order.
+pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stream, changeset: &[u8], mode: Mode) -> Result<Checked> {
     if changeset.first().is_some_and(|b| *b != b'T') {
         return Err(Error::Envelope(EnvelopeFault::Patchset));
     }
@@ -39,7 +44,9 @@ pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stre
     let input: &mut dyn Read = &mut input;
     let mut changes = ChangesetIter::start_strm(&input)?;
     let mut touched: Vec<(&Table, Vec<u8>)> = Vec::new();
+    let mut count = 0;
     while let Some(item) = changes.next()? {
+        count += 1;
         let op = item.op()?;
         let Some(t) = tables.iter().find(|t| t.name == op.table_name()) else {
             return Err(Error::Change { table: label(op.table_name()), fault: ChangeFault::NotSynced });
@@ -91,10 +98,9 @@ pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stre
                 }
                 // A full changeset carries the old value of every column it changes; a
                 // patchset does not, and a stale update would then overwrite.
-                for i in 0..t.columns.len() {
-                    if present(item.new_value(i))? && !present(item.old_value(i))? {
-                        return refuse(ChangeFault::MissingValue);
-                    }
+                let columns = (0..t.columns.len()).map(|i| Ok((present(item.old_value(i))?, present(item.new_value(i))?)));
+                if !complete_update(columns)? {
+                    return refuse(ChangeFault::MissingValue);
                 }
                 match row_owner(conn, t, item)? {
                     None => return Err(Error::Conflict { stream: stream.clone(), table: t.name.to_string(), kind: ConflictKind::NotFound }),
@@ -108,7 +114,7 @@ pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stre
     if mode == Mode::Increment && touched.is_empty() {
         return Err(Error::Envelope(EnvelopeFault::NoChange));
     }
-    Ok(touched.into_iter().map(|(t, _)| t.name).collect())
+    Ok(Checked { tables: touched.into_iter().map(|(t, _)| t.name).collect(), count })
 }
 
 /// The owner of the row an update addresses, read from the table by the update's key.
@@ -133,4 +139,29 @@ pub(crate) fn present(v: rusqlite::Result<ValueRef>) -> Result<bool> {
 
 fn is(v: ValueRef, owner: &str) -> bool {
     matches!(v, ValueRef::Text(t) if t == owner.as_bytes())
+}
+
+/// Checks the presence of old and new values across an update's columns.
+fn complete_update(columns: impl Iterator<Item = Result<(bool, bool)>>) -> Result<bool> {
+    let mut changed = false;
+    for column in columns {
+        let (old, new) = column?;
+        changed |= new;
+        if new && !old {
+            return Ok(false);
+        }
+    }
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::complete_update;
+
+    #[test]
+    fn an_update_requires_at_least_one_new_value() {
+        let check = |columns: &[(bool, bool)]| complete_update(columns.iter().copied().map(Ok)).unwrap();
+        assert!(check(&[(true, false), (true, true)]));
+        assert!(!check(&[(true, false), (false, false)]));
+    }
 }

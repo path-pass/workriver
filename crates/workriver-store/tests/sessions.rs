@@ -327,3 +327,12 @@ fn every_connection_waits_when_the_database_is_busy() {
     let (w, _) = a.store.write(&P, |tx| Ok::<i64, Error>(tx.conn().query_row("PRAGMA busy_timeout", [], |r| r.get(0))?)).unwrap();
     assert!(t > 0 && w > 0);
 }
+
+#[test]
+fn a_write_can_describe_a_named_table() {
+    let a = Machine::new(A);
+    let (name, _) = a.store.write(&P, |tx| {
+        Ok::<String, Error>(tx.conn().query_row("PRAGMA main.table_list('note')", [], |r| r.get("name"))?)
+    }).unwrap();
+    assert_eq!(name, "note");
+}

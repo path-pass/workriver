@@ -38,9 +38,8 @@ pub enum Error {
     /// is shown bounded and escaped.
     #[error("a change of {table}: {fault}")]
     Change { table: String, fault: ChangeFault },
-    /// SQLite ended the transaction while the caller's code ran (after an error such as a
-    /// full disk); nothing of it was committed.
-    #[error("the transaction ended while the caller's code ran; nothing was committed")]
+    /// The caller's code returned after its transaction ended.
+    #[error("the transaction ended while the caller's code ran")]
     TransactionLost,
     /// A machine writes its own machine stream and the project stream, no other.
     #[error("this machine does not write stream {0}")]
@@ -62,8 +61,9 @@ pub enum Error {
     /// data.md 5.3 item 4, 5.4: any conflict aborts; nothing is overwritten.
     #[error("{stream}: conflict at apply in {table} ({kind:?})")]
     Conflict { stream: Stream, table: String, kind: ConflictKind },
-    /// SQLite reported success, yet a change is not in the table as the changeset has it.
-    #[error("{stream}: a change of {table} is not in the table after the apply")]
+    /// SQLite reported success with a different row change count. `table` names the
+    /// table or tables in the changeset.
+    #[error("{stream}: unexpected number of row changes applying {table}")]
     NotApplied { stream: Stream, table: String },
     /// data.md 5.4: a whole content below the receiver's progress.
     #[error("{stream}: whole content at {got} is below the progress here, {have}")]
@@ -82,7 +82,7 @@ pub enum SchemaFault {
     Nullable(String),
     /// A unique index over an expression.
     ExpressionKey(String),
-    /// A unique index that is neither `id` alone nor contains the owner column.
+    /// A primary key or unique index that is neither `id` alone nor contains the owner column.
     UnscopedUnique(String),
     /// The owner, or the id of an index of the id alone, compares with another collation
     /// than BINARY.
@@ -103,7 +103,7 @@ impl fmt::Display for SchemaFault {
             SchemaFault::Key { registered, real } => write!(f, "key {real:?}, registered {registered:?}"),
             SchemaFault::Nullable(c) => write!(f, "column {c} may be NULL"),
             SchemaFault::ExpressionKey(i) => write!(f, "unique index {i} is over an expression"),
-            SchemaFault::UnscopedUnique(i) => write!(f, "unique index {i} is neither the id alone nor contains the owner"),
+            SchemaFault::UnscopedUnique(i) => write!(f, "key {i} is neither the id alone nor contains the owner"),
             SchemaFault::Collation(i) => write!(f, "unique index {i} compares with another collation than BINARY"),
             SchemaFault::ConflictPolicy(p) => write!(f, "a conflict clause ON CONFLICT {p}"),
             SchemaFault::ForeignKey => write!(f, "a foreign key from or to it"),
@@ -194,9 +194,29 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Text received from elsewhere, as an error may show it: escaped and at most 64 characters.
 pub(crate) fn label(s: &str) -> String {
-    let mut out: String = s.chars().take(64).flat_map(char::escape_debug).collect();
-    if s.chars().nth(64).is_some() {
-        out.push('…');
+    let mut out = String::new();
+    let mut chars = s.chars().peekable();
+    let mut width = 0;
+    while let Some(c) = chars.next() {
+        let escaped = c.escape_debug();
+        width += escaped.len();
+        if width + usize::from(chars.peek().is_some()) > 64 {
+            out.push('…');
+            break;
+        }
+        out.extend(escaped);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::label;
+
+    #[test]
+    fn the_escaped_label_including_its_ellipsis_fits_in_64_characters() {
+        assert_eq!(label(&"a".repeat(64)), "a".repeat(64));
+        let shown = label(&"\n".repeat(40));
+        assert!(shown.ends_with('…') && shown.chars().count() <= 64, "{shown:?}");
+    }
 }
