@@ -556,6 +556,21 @@ fn r9_the_projects_queue_and_its_tail() {
 }
 
 #[test]
+fn r9_the_queue_finds_the_only_request_after_200_empty_intents() {
+    let w = World::new();
+    for _ in 0..200 {
+        w.intent("empty");
+    }
+    let t = w.team("last");
+    let line = w.line(&t, Some(&w.remote));
+    w.work().close_line(&t.tl, &line, "h").unwrap();
+    let request = w.merges().request(&t.tl, &line, "b", "c").unwrap();
+
+    let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 1)).unwrap();
+    assert_eq!(page.map(|v| v.request.id), Page { items: vec![request], next: None });
+}
+
+#[test]
 fn r9_an_intents_requests() {
     for seed in 0..SEEDS {
         let mut rng = Rng(seed);
@@ -662,6 +677,44 @@ fn deep_tail_page(n: usize) -> u64 {
 }
 
 #[test]
+fn a_tail_page_filled_from_one_intent_costs_the_same_as_later_intents_grow() {
+    let w = World::new();
+    let a = w.team("A");
+    let b = w.team("B");
+    let a_line = w.line(&a, Some(&w.remote));
+    let b_line = w.line(&b, Some(&w.remote));
+    w.work().close_line(&a.tl, &a_line, "ready").unwrap();
+    w.work().close_line(&b.tl, &b_line, "ready").unwrap();
+    let first = w.merges().request(&a.tl, &a_line, "a", "a1").unwrap();
+    let more = w.merges().request(&a.tl, &a_line, "a", "a2").unwrap();
+    let first = first.min(more);
+
+    let mut queued = 0;
+    let mut at = None;
+    let costs = [20, 200, 2_000].map(|n| {
+        for k in queued..n {
+            let request = w.merges().request(&b.tl, &b_line, "b", &format!("b{k}")).unwrap();
+            w.merges().queue(&w.mc, &request).unwrap();
+        }
+        // Read B's newly queued rows up to the boundary with A's two tail rows.
+        while queued < n {
+            let limit = (n - queued).min(merges::MOST_PER_PAGE);
+            let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), limit)).unwrap();
+            assert_eq!(page.items.len(), limit as usize);
+            at = Some(page.next.expect("A follows the numbered queue"));
+            queued += limit;
+        }
+        let (page, cost) = steps(&w, |v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 1).unwrap());
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].request.id, first);
+        assert_eq!(page.next, Some(QueueAt::Tail { rank: 1, intent_no: 1, intent: a.intent.clone(), request: first.clone(), epoch: 2 }));
+        cost
+    });
+    eprintln!("tail page with 20, 200 and 2,000 later queued requests: {costs:?}");
+    assert_eq!(costs, [costs[0]; 3]);
+}
+
+#[test]
 fn a_deep_page_of_the_queues_tail_costs_what_a_shallow_one_does() {
     let (twenty, two_thousand) = (deep_tail_page(20), deep_tail_page(2_000));
     eprintln!("the last page of a tail of 20: {twenty} steps; of 2,000: {two_thousand} steps");
@@ -690,13 +743,15 @@ fn sparse_tail_page(n: usize, late: bool) -> u64 {
     // the tail, or the last request of the queue.
     let before = if late { ids[0].clone() } else { ids[n - 2].clone() };
     let mut at: Option<QueueAt> = None;
-    loop {
+    for page_no in 1.. {
+        assert!(page_no <= n.div_ceil(200), "the pager did not reach the predecessor {before} in {n} requests");
         let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 200)).unwrap();
         if let Some(k) = page.items.iter().position(|v| v.request.id == before) {
-            at = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), k as u32 + 1)).unwrap().next;
+            let prefix = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), k as u32 + 1)).unwrap();
+            at = Some(prefix.next.expect("the last request follows the predecessor"));
             break;
         }
-        at = page.next;
+        at = Some(page.next.expect("the queue ended before the predecessor"));
     }
     let (page, steps) = steps(&w, |v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 1).unwrap());
     assert_eq!((page.items.len(), page.next.is_none(), &page.items[0].request.id), (1, true, &ids[n - 1]));
