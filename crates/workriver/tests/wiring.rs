@@ -397,3 +397,18 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_handed_over_on_the_page_machine_s
     let to_manager: Vec<_> = handed(&w, &w.manager.id, &Side::Project).into_iter().map(|(p, _)| p.key.message).collect();
     assert_eq!(to_manager, vec![handoff]);
 }
+
+#[test]
+fn a_teamlead_taking_an_unassigned_task_gets_the_assignment_reply_through_chat() {
+    let w = World::new();
+    let wired = Wired::new(&w);
+    let on_me = Side::Machine(w.n.me.clone());
+    let t = w.team("taken");
+    let id = wired.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "mine")).unwrap();
+    wired.work().start_task(&t.tl, &id).unwrap();
+    let in_thread = replies(&w, &t.intent, &task(&w, &id).thread_root);
+    let lead = Author::Agent(t.lead.id.clone());
+    assert_eq!(in_thread.iter().map(card).collect::<Vec<_>>(), vec![("task", id.as_str(), lead, Some(Recipient::Agent(t.lead.id.clone())), Some(on_me.clone()))]);
+    let to_lead: Vec<_> = handed(&w, &t.lead.id, &on_me).into_iter().map(|(p, _)| p.key.message).collect();
+    assert_eq!(to_lead, vec![in_thread[0].id.clone()]);
+}

@@ -1077,12 +1077,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let taken = task.agent.is_none();
             let agent = task.agent.clone().or(by.agent).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent")))?;
             self.blind_limit(view, row, &task, &agent)?;
+            // The task gets its agent here: the reply T6 makes goes to it (chat.md 6).
+            let to = if taken { Some(found("agent", &agent, self.others.agent(view, &agent)?)?.agent) } else { None };
             task.agent = Some(agent.clone());
             task.state = TaskState::Doing;
             self.b.update_task(O, unit, &task)?;
-            if taken {
-                // The task got its agent here: the reply T6 makes (chat.md 6).
-                self.posts.assigned(unit, &by.scope, &thread(&intent, &task), &task.id, &agent)?;
+            if let Some(to) = &to {
+                self.posts.assigned(unit, &by.scope, &thread(&intent, &task), &task.id, to)?;
             }
             Ok(())
         })
