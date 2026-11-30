@@ -1,0 +1,15 @@
+[package]
+name = "workriver-chat"
+description = "Chat of the next model: channels, threads, messages, their order, delivery and the user's read position, behind chat's own storage port."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+workriver-unit.workspace = true
+# Named only by the module `sqlite`, the port's adapter for the SQLite backend.
+workriver-store.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
