@@ -388,6 +388,12 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   recipient and side of `Routing` in the same transaction; whoever opens the unit adds the
   `ord`. For an agent's post that names no place the caller first asks `answer_place` (the
   case of 3.2), then authorizes and routes with the place it got; none refuses the post.
+- **A record's post carries its author's turn by the same rule as any post.** When an
+  agent's command writes the record (`task deliver`, `line close`, `merge request`), the
+  message's author is that agent and its turn is given when the entry knows it for certain,
+  else none; so a delivery note in the thread a worker was prompted in counts as its answer
+  there (3.2). A post written by workriver itself (a task made, a gate waiting) has the
+  author `system` and no turn.
 - **`Routing.ord` and the unit's side go together**: a post in a unit of the page machine's
   side carries an `ord`, which the caller took from `inputs`' counter in that unit; a post in
   a unit of a machine's side carries none. Chat's logic cannot ask a unit its side, so the

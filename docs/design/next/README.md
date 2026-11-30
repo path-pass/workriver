@@ -338,6 +338,39 @@ A notice of a new request for a generation that is closed is dropped.
 `stopped` needs no condition and no handoff. Inputs that clean up (close, sweep) are still
 taken for a stopped or finished team.
 
+**Starting, starting again, stopping: what must happen is read from rows, never kept in a
+return value** ([code.md](code.md) section 2, rule 6). A daemon that dies between a commit
+and the effect it calls for finds the effect again at its next start, and so does a reaction
+run a second time.
+
+- **The teamlead to spawn is the teamlead's row `starting`**, the launch's claim, written
+  with the team's row in one transaction. `agents` spawns what is claimed and not yet
+  spawned; nobody has to remember that a start was decided.
+- **One launch at a time.** While the teamlead's row is `starting`, a higher `start_try`
+  claims nothing new: the team takes `tried` up to it and the launch under way answers for
+  both requests. If that launch fails the team is `failed` as usual and is started again by
+  a newer request.
+- **A team that is `working` stays `working` when a new start of its teamlead fails**: the
+  diagram has no way out of `working` but finish and stop, and its workers go on. The
+  teamlead's row is `stopped`, and the reason is kept in `team.fail_reason` until the next
+  start is claimed; the page shows it with "Stuck". Only a `starting` team becomes `failed`.
+- **`stopped` is written first, and closes the fence at once; the closes follow from it.**
+  What is still to close is "a `stopped` team with an agent that is not `closed`", read
+  again each time: at the daemon's start, and whenever the reaction runs. A run that finds
+  the team already `stopped` writes nothing and names only the agents still not closed.
+- **`intent start-again` is refused for a team that is `finished` or `stopped`**, as synced
+  on the page machine: nothing starts such a team. A request that crosses a finish or a stop
+  on its way is recorded and starts nothing; the page shows the team's end state. For a
+  teamlead the user closed it is the user's alone, whatever the team's state (a `failed`
+  team included): a manager's request there would also replace who asked (`start_by`), and
+  with it the user's own request.
+- **What N1 leaves for `agents` (N2).** In N1 `agents` is a stand-in: `work` writes the
+  claim through it, lists the `stopped` teams that still have an agent not closed beside
+  the live teams to stop, and names those agents each time it is asked. N2's `agents`
+  carries out the spawn of every claim (X25, where it also settles how a claim whose spawn
+  may have been made before a crash is told from one that was never spawned) and the
+  closes; neither needs a new row or a new read of `work`.
+
 What the page shows for an intent is the first of these that holds:
 
 | Shown | When |
@@ -350,7 +383,7 @@ What the page shows for an intent is the first of these that holds:
 | Waiting to start | Delegated; no `team` row yet, or `starting` |
 | **Needs you** | A gate `waiting`, an approval `pending`, or an unread message that @s the user |
 | Teamlead closed | The teamlead is `closed` while the team is `working`: by whom, and "start again" (the user's alone when the user closed it). Its workers go on |
-| Stuck | The teamlead is `stopped` or `lost` while the team is `working` |
+| Stuck | The teamlead is `stopped` or `lost` while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" |
 | Waiting for quota | The teamlead is `waiting_quota` |
 | Finished, with the manager | `team.finished`, the intent still `delegated` |
 | Under way | `team.working` |
@@ -384,8 +417,15 @@ stateDiagram-v2
 - A gate: `todo` → `waiting` (every task it comes after is delivered) → `answered` (the
   user's answer); the teamlead may drop it at any time. When a task it waits on was dropped,
   the workflow marks the gate "its predecessor was dropped"; the teamlead deals with it.
+  **A gate is made to wait only while its intent is delegated to this machine and its team
+  is `working`**, checked in the transaction that makes it wait: a gate of an intent
+  abandoned meanwhile asks the user nothing.
 - A blind review: until delivered, its agent reaches its own task and thread only. An agent
-  holds at most one undelivered blind review.
+  holds at most one undelivered blind review. **Its agent is a worker, never the teamlead**:
+  a teamlead confined to one thread could lead nothing, so assigning a blind review to the
+  teamlead is refused, and so is the teamlead starting one, assigned or not.
+- A task's agent is changed only while the task is `todo` or `doing`: on a delivered task
+  it says who delivered.
 - Review rounds are counted and shown. There is no limit.
 
 ### 5.5 Finding
@@ -435,6 +475,22 @@ What the page shows as the state above is read from the three rows; none copies 
 recorded all the same. **A result always shows over the `merge` row's state**: a turn or a
 sending back that crossed a result changes nothing.
 
+- **Whether a result had the turn is the team's observation, written with the result**:
+  `merge_result.with_turn` says whether the `merge` row, as it was on the team's machine in
+  the transaction that wrote the result, said `turn`. It is written once, in the team's
+  stream, and nothing changes it. "Merged without a turn" is read from that column and never
+  worked out from the `merge` row, which may change afterwards: a turn the manager gave
+  before the result reached it, and that the team never saw, does not turn the record into
+  "merged with the turn".
+- **The order of the queue is the manager's, and it is stored**: `merge queue` gives the
+  request the next number of the project stream (`merge.queue_no`, one above the highest
+  there, taken in that transaction on the page machine). The project's queue is read in that
+  order, across intents and repositories; neither an intent's rank nor when a request was
+  made orders it. A request sent back keeps its number. Requests the manager has not queued
+  have no place: they are shown after the queue, as "not in the order yet", by their
+  intent's rank and then as their team made them (a fixed tie-break, not an order that
+  matters).
+
 - **`merge request`** is refused unless the line is `closed` (so it has a handoff), **names a
   repository** (a line that produces no code has nothing to merge), and the team is
   working. Nothing else is required.
@@ -463,9 +519,13 @@ sending back that crossed a result changes nothing.
   and each result.
 - **The product refuses no merge request for lack of review.** The request shows, as they
   are: the review tasks **of this line** whose `reviewed_sha` is this commit; findings of
-  this line by state (`open`, and `accepted` whose fix task is not delivered, count as
-  unhandled); what the implementation and each review were started with and what the harness
-  reported it ran ("not reported" where it said nothing).
+  this line by state (`open`, and `accepted` with no delivered task whose `cause` is that
+  finding, count as unhandled: a fix that was dropped and replaced is handled by the
+  replacement); what the implementation and each review were started with and what the
+  harness reported it ran ("not reported" where it said nothing). **When the request's line
+  is not in this copy, that entry shows "reviews not available"**, never "no review" and no
+  zero counts: what is not here is not known to be absent. The rest of the entry and of the
+  queue is shown.
 - **Every request and result carries its repository**, taken from its line. The page shows
   the project's queue with the repository of each entry, and an intent's merge requests
   together.
