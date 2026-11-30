@@ -10,6 +10,10 @@ license.workspace = true
 workriver-core.workspace = true
 workriver-data.workspace = true
 workriver-scan.workspace = true
+# The next model (src/lib.rs): the unit of work its ports name, and the SQLite backend
+# its adapters implement them for.
+workriver-unit.workspace = true
+workriver-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow = "1.0.104"
