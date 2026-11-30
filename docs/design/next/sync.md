@@ -123,7 +123,11 @@ When `workriver serve` starts on machine X, the first row that applies:
    machine stream is untouched.
 3. **Two machines with the same number** (each activated in an emergency while apart) stop
    syncing with each other. **A third machine that sees both refuses project data from
-   both** until one of them holds a higher number. The user says which stays by running
+   both** until one of them holds a higher number. So that this lasts: on seeing its
+   remembered number held by another machine, a machine leaves the remembered pair as it is
+   and sets a dispute mark for that number (`meta.hub_dispute`); while the mark stands it
+   accepts project data from no holder of that number, the remembered one included; only
+   remembering a higher number clears it. The user says which stays by running
    `workriver serve --keep` on it: allowed only on a machine that has itself seen such a
    dispute at its own number; it writes a `hub` row with the next number, `how = keep`. Rule
    2 does the rest.

@@ -82,7 +82,10 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 - Order between rows written on different machines is never taken from ids or clocks. Where an
   order matters it is a stored integer assigned by one machine: `ord` for inputs
   ([inputs.md](inputs.md) section 1), `pos` for messages ([chat.md](chat.md) section 3).
-  **[one-way]**
+  **[one-way]** One exception, which is not an order that matters: when one agent has waiting
+  messages from different channels, they are handed over by `created_at`, then `id`
+  ([chat.md](chat.md) section 3). That is a fixed tie-break evaluated on one machine, so that
+  the choice is the same every time; it claims nothing about which was written first.
 
 ## 4. Transactions
 
@@ -382,7 +385,7 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 
 | Table | Holds |
 |---|---|
-| `meta` | `machine_id`, `schema_version`, the app version, **`seen_hub_n`, `seen_hub_machine`**: the highest page machine this machine has seen, written before it acts on it ([sync.md](sync.md) section 5) |
+| `meta` | `machine_id`, `schema_version`, the app version, **`seen_hub_n`, `seen_hub_machine`**: the highest page machine this machine has seen, written before it acts on it; **`hub_dispute?`**: a number that this machine has seen held by two machines, until a higher one is seen ([sync.md](sync.md) section 5) |
 | `packet`, `stream_progress` | Section 5 |
 | `token` | [runtime.md](runtime.md) section 4 |
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |

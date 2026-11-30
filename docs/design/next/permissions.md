@@ -22,7 +22,7 @@ its scope and outside the state.
 6. **Authorization is not validation.** A refusal says which it was.
 7. **A credential serves one purpose.** A sidecar's token is good for `/api/sidecar`, for its
    agent and generation, on its present connection. A peer's is good for `/api/peer`.
-   Neither can call a route of sections 3 to 5.
+   Neither can call a route of sections 3 to 6.
 8. **Reactions run as "workriver itself"** and may do only what section 7 lists, on the
    target named there.
 9. **A command is an alias of its row.** `chat read` and reading a channel on the page are
@@ -65,7 +65,7 @@ All require the state "page machine, serving". Agents here are managers.
 | W9 | `intent edit` (title, goal, brief) | intent.edit · the intent | user; manager | its project | draft or delegated |
 | W10 | `intent edit --lead-harness/--lead-model` | intent.lead_model · the intent | user; manager | its project | draft |
 | W11 | `intent rank` | intent.rank · the intent | user; manager | its project | draft or delegated |
-| W12 | `intent delegate --machine` | intent.delegate · the intent and the machine | user; manager | the intent is in its project | draft; the machine registered and active; **a project with a local path: that machine only** |
+| W12 | `intent delegate --machine` | intent.delegate · the intent and the machine | user; manager | the intent is in its project | draft; the machine registered and active; **a project with a local path: that machine only** (whether that machine must also be the page machine: pending the user's answer to README open question 1) |
 | W13 | `intent start-again` | intent.start_team · the intent | user; manager | its project | user: the team is `failed`, or its teamlead is closed or stopped. **manager: the same, except when the teamlead's `closed_by` is `human`** |
 | W14 | `intent abandon` | intent.abandon · the intent | user; manager | its project | draft or delegated |
 | W15 | `intent supersede` | intent.supersede · the old intent and the new one | user; manager | its project | the old one draft or delegated; one transaction |
@@ -86,8 +86,8 @@ All require the state "page machine, serving". Agents here are managers.
 | W30 | end leftover processes | process.order_sweep · the machine and the named processes | user | — | the list is not empty |
 | W31 | resend | chat.resend · the delivery | user | — | final, and `no_echo`, `agent_gone` or `not_issued` |
 | W32 | attach a file to a post | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
-| W33 | `harness detect` ("detect again") | harness.detect · a machine | user | — | the machine registered; carried out there by P8 |
-| W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; carried out there by P9 |
+| W33 | `harness detect` ("detect again") | harness.detect · a machine | user | — | the machine registered; carried out there by P9 |
+| W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; carried out there by P10 |
 | W35 | repair | sync.repair · a machine and a stream | user | — | the stream is not that machine's own; carried out by X21 |
 
 ## 4. Local entries of the user, on any machine
@@ -148,16 +148,16 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R8 | Its blind task | That task's text, state and thread root; the findings and evidence it wrote itself. **Tasks it depends on, the task it reviews, and anything a card refers to: the id only.** A list returns that one task | blind worker | its blind task |
 | R9 | A merge request and its handling | `merge_request`, `merge`, and what the request shows | user; manager; teamlead; worker | its project / its intent |
 | R10 | An approval's summary | The `approval` row and its answers' receipts | user; manager; teamlead; the agent that raised it | manager: an agent of its project; teamlead: an agent of its intent |
-| R11 | An approval's full request | The request's text, fetched by P7 | user | — |
+| R11 | An approval's full request | The request's text, fetched by P8 | user | — |
 | R12 | An agent's state | The `agent` row | user; manager; teamlead; worker | its project / its intent |
-| R13 | An agent's output | Pages of its output file, fetched by P7 when it is elsewhere | user; teamlead | teamlead: a worker of its intent |
+| R13 | An agent's output | Pages of its output file, fetched by P8 when it is elsewhere | user; teamlead | teamlead: a worker of its intent |
 | R14 | A channel or thread, one page; one message whole | [chat.md](chat.md) section 4, within the scope of its section 5 | user; manager; teamlead; worker; blind worker | chat.md section 5 |
 | R15 | Unread counts | Per channel | user | — |
-| R16 | An attachment: its row, its bytes | The row; the bytes, fetched by P6 when held elsewhere | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
-| R17 | A code diff | For a line or a commit of it, computed by P10 on the machine where the code is | user; manager; teamlead; worker | its project / its intent (blind worker: refused) |
+| R16 | An attachment: its row, its bytes | The row; the bytes, fetched by P7 when held elsewhere | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
+| R17 | A code diff | For a line or a commit of it, computed by P11 on the machine where the code is | user; manager; teamlead; worker | its project / its intent (blind worker: refused) |
 | R18 | `workriver brief` | The caller's own brief ([runtime.md](runtime.md) section 7). **It includes, and this row grants, exactly:** for a teamlead, the handoff message of the intent it supersedes or was split from (that one message, not that channel); for a worker, the delivery notes of the tasks its task comes after (those messages). A blind worker's: its task and its thread only | manager; teamlead; worker; blind worker | itself |
 | R19 | Leftover processes | Per machine: process, start, the agent its marker names, kind | user; teamlead | teamlead: those whose marker names an agent of its intent |
-| R20 | Machine load | Samples and alerts, fetched by P11 | user; manager | — |
+| R20 | Machine load | Samples and alerts, fetched by P12 | user; manager | — |
 | R21 | To-dos | The project's `todo` rows | user; manager | its project |
 | R22 | The change stream | What changed, for the page | user | — (agents: refused) |
 | R23 | `workriver guide` | The embedded guides | any authenticated principal | — |
@@ -239,7 +239,7 @@ Each runs as `workriver`, reads the present state, and is safe to run again
 | X17 | Make a gate wait | A gate `todo` whose predecessors are all delivered; a gate with a dropped predecessor | — | `task.state = waiting` and its message to the user; for a dropped predecessor nothing is written: the read shows "its predecessor was dropped" |
 | X18 | Record a sidecar's notice | Its agent (S1, S2, S6, S7) | The conditions of 7.1 | `agent`; `machine_harness` quota; the tokens' end |
 | X19 | Open or settle an approval | A request of an agent on this machine (S3, S4) | The conditions of 7.1 | `approval` |
-| X20 | Remember a higher page machine | This machine's `meta` | A peer's `hello`, or an applied `hub` row, shows a higher number, or the same number with another machine | `seen_hub_n`, `seen_hub_machine`; **the page service stops if this machine was serving** |
+| X20 | Remember a higher page machine, or a dispute | This machine's `meta` | A peer's `hello`, or an applied `hub` row, shows a higher number, or the same number with another machine | A higher number: `seen_hub_n`, `seen_hub_machine`, and `hub_dispute` cleared. **The same number with another machine: the remembered pair is left as it is and `hub_dispute` is set to that number**; it is cleared only by a higher number. **The page service stops if this machine was serving** |
 | X21 | Carry out a repair | One machine's copy of one stream (W35) | The stream is not that machine's own | A whole content sent; on the receiver X15 |
 | X22 | Record a behaviour test | This machine's harness (P10, L5) | — | `machine_harness`: `passed_version`, `check_result`, `check_summary`, `checked_at` |
 | X23 | Carry out a teamlead's stop or close | The agent, generation (and turn) of T15, T16 | The same exact-target checks as X5–X7 | An `order_receipt` with `origin = local`; the fence for a close |

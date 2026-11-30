@@ -134,7 +134,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 4 | **Every key and unique index of a synced table is the writer-made `id` or contains `owner`**: two valid writers never stop each other | [data.md](data.md) §1, §4 | 3.1 |
 | 5 | UUIDv7 keys | [data.md](data.md) §3 | |
 | 6 | An agent's id is stable; an input names its exact target: `(agent, generation, turn)`, `(agent, generation, request)`, `(machine, pid, start, marker)`. **A close names a generation; a sweep carries its list; there is no "all"** | [data.md](data.md) §3; [inputs.md](inputs.md) §2.4 | 3.1 |
-| 7 | Order across machines is a stored integer from one machine (`ord`, `pos`), never ids or clocks. **Three orders: acceptance, hand-over per agent, publication** | [data.md](data.md) §3; [chat.md](chat.md) §3 | 3.1 |
+| 7 | Order across machines is a stored integer from one machine (`ord`, `pos`), never ids or clocks (the one fixed tie-break between channels, evaluated on one machine, is not such an order). **Three orders: acceptance, hand-over per agent, publication** | [data.md](data.md) §3; [chat.md](chat.md) §3 | 3.1 |
 | 8 | One write connection; a session per transaction; one transaction, one stream, one packet | [data.md](data.md) §4 | |
 | 9 | Chat joins the caller's transaction | [data.md](data.md) §4; [chat.md](chat.md) §4 | |
 | 10 | The packet and progress tables; consecutive `seq` and the `prev` chain; packets kept only to be sent | [data.md](data.md) §5.1 | |
@@ -143,7 +143,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 13 | Schema changes are free: equal versions to sync, the same migration everywhere, **every stream sent whole once after it, each row converted from itself alone** | [data.md](data.md) §5.5 | 3.1 |
 | 14 | An input is a row in P with `ord` (a counter row of P) and the side that must answer; its receipt is keyed by the input's id and `owner`, and read only from that side | [inputs.md](inputs.md) §1.1 | 3.1 |
 | 15 | Progress and result are two columns; **after `accepted` never `not_accepted`; a fixed set of reason codes; five states on the page** | [inputs.md](inputs.md) §1.2 | 3.1 |
-| 16 | Accept, act, confirm, record. **The sidecar marks `possibly_issued` before it writes; such an id is issued again only when the harness deduplicates, the effect is idempotent on its exact target, or the target still waits. One answer in flight per request. Evidence from the target overrides the receipt** | [inputs.md](inputs.md) §1.3, §1.4, §2.3; [runtime.md](runtime.md) §2 | 3.1 |
+| 16 | Accept, act, confirm, record. **The sidecar marks `possibly_issued` before it writes; such an id is issued again only when the earlier write cannot have a second effect: the harness deduplicates, the effect is idempotent on its exact target, or the harness takes one answer per request and that request is still open. One answer in flight per request. Evidence matched to a receipt confirms it; a final uncertain receipt can only be promoted** | [inputs.md](inputs.md) §1.3, §1.4, §2.3; [runtime.md](runtime.md) §2 | 3.1 |
 | 17 | **One predicate, "project state is current", holds back accepting an input and starting a team from a delegation, and nothing else.** Inputs are then accepted in `ord`; settled means the team's row is `stopped`; history triggers nothing | [inputs.md](inputs.md) §1.6 | 3.1 |
 | 18 | **A close is a fence from its acceptance; a launch writes its row first and loses to a close; what the user closed only the user starts again** | [inputs.md](inputs.md) §2.4 | 3.1 |
 | 19 | The shape of chat: two kinds of channel; **a thread is a message's optional root, flat; at most one recipient per message, with its side fixed when written; a role recipient resolved at acceptance; a delivery accepted without a turn and bound to the turn the runtime returns; a post's turn recorded only when certain** | [chat.md](chat.md) §1–3 | 3.1 |
@@ -152,7 +152,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 22 | Permissions: token → principal at the entry; **the target resolved and authorized inside the operation's transaction; default deny for everyone, the user and the services included; an id carries no right; a credential serves one purpose**; no inheritance; a blind worker's scope is one thread | [permissions.md](permissions.md) §1 | 3.1 |
 | 23 | An intent is two rows: the project's half and the team's half | [data.md](data.md) §6 | |
 | 24 | Handoffs and delivery notes are messages written by their own command; rows hold only the id | [chat.md](chat.md) §7 | |
-| 25 | **Every operation that adds work or agents is fenced by `team.state = working` in its transaction; `intent done` needs the finished team, its handoff in the channel, every agent closed, no approval pending, on a copy based on the present schema** | this file §5.1, §5.2; [permissions.md](permissions.md) §4 | 3.1 |
+| 25 | **Every operation that adds work or agents is fenced by `team.state = working` in its transaction; `intent done` needs the finished team, its handoff in the channel, every agent closed, no approval pending, on a copy based on the present schema** | this file §5.1, §5.2; [permissions.md](permissions.md) §5 | 3.1 |
 | 26 | **The page machine number: it goes up at each take; a machine remembers the highest page machine it has seen (number and machine) before acting on it, serves only when what it has applied is that one, and accepts project data only from it; what a peer announces and what is applied must agree; equal numbers stop, a third machine refuses both, and `--keep` on a machine that saw the dispute settles it** | [sync.md](sync.md) §5 | 3.1, 3.2 |
 | 27 | The sidecar never touches the main database; an agent's output and its action record are a file of its own | [runtime.md](runtime.md) §1, §3 | |
 | 28 | A reaction reads present state and is safe to repeat | [code.md](code.md) §2 | |
@@ -312,6 +312,10 @@ committed first refuses the launch. `agent resume` is fenced the same way.
   and answered as any other, and blocks `intent done` until it settles; the teamlead is
   closed only when it is idle with no request pending;
 - a close, a sweep, and their receipts;
+- **what carries no team state in the inventory, because it adds no work, no agent and no
+  turn of its own making**: a stop of a turn, by the user or the teamlead (W28, T15); a post
+  in the intent's channel or a thread of it (T18); adding a note or evidence to a task
+  (T10); deciding a finding (T11); withdrawing a merge request (T13);
 - for a `stopped` team: closing its agents.
 
 A notice of a new request for a generation that is closed is dropped.
