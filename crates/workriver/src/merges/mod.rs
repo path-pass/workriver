@@ -8,34 +8,65 @@
 //!
 //! Nothing of the workflow is enforced, only recorded and shown: whether one request has
 //! the turn at a time, whether the user was asked, whether a team merges without a turn (a
-//! result without a turn is recorded and shown as that), and whether a commit was reviewed.
-//! What the page shows of a request is read from its three rows; none copies another, and a
-//! result always shows over the `merge` row's state.
+//! result records whether the team saw the turn), and whether a commit was reviewed. The
+//! page reads the state of a request from its three rows; none copies another's state.
+//! `merge_result.with_turn` is what the team saw when it wrote the result. The queue's order
+//! is the manager's own calls, stored as `merge.queue_no`.
 
 pub mod sqlite;
 mod store;
 
-pub use store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, MergesStore, Outcome, RequestState, Way};
+pub use store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, Outcome, RequestState, Way};
 
-use workriver_unit::{Backend, Fault, Side};
+use store::{Own, Port};
+use workriver_unit::{Backend, Fault, FaultKind, Side};
 
-use crate::access::chat::Author;
-use crate::access::{Action, Caller, Error, Place, Principal, Row, Target, authorize};
-use crate::ids::{AgentId, IntentId, LineId, MergeId, MergeRequestId, MessageId, ProjectId, TaskId};
+use crate::access::chat::{self, Scope};
+use crate::access::{Action, Caller, Error, Place, Row, Target, authorize};
+use crate::ids::{IntentId, LineId, MergeId, MergeRequestId, MessageId, ProjectId, TaskId};
 use crate::projects::{Here, Model, ProjectsStore, require_serving};
-use crate::work::{self, FindingState, Intent, Kind, LineState, TaskState, TeamState, WorkStore};
+use crate::work::{self, FindingState, Intent, Kind, LineState, TaskState, WorkStore};
+
+/// `merges`' storage port, as a bound: every backend that implements the port, inside
+/// `merges`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
+/// takes a witness whose constructor is visible only inside `merges`, in a module no other
+/// module of the crate can name, so neither a sibling module nor another crate can make one.
+///
+/// ```compile_fail,E0277
+/// // A generic caller holding the bound cannot make the witness a port method takes.
+/// fn around<B: workriver::merges::MergesStore>(b: &B) {
+///     b.watch(Default::default(), Box::new(|_| {}));
+/// }
+/// ```
+///
+/// ```compile_fail
+/// // Nor can code outside implement the port: the trait with its methods has no name there.
+/// struct Elsewhere;
+/// impl workriver::merges::store::Port for Elsewhere {}
+/// ```
+pub trait MergesStore: Port {}
+
+impl<B: Port> MergesStore for B {}
+
+/// The witness every port call carries.
+const O: Own = Own(());
+
+/// The most requests one list returns.
+pub const MOST_PER_PAGE: u32 = 200;
 
 /// The messages `merges` posts, each in the unit that writes its record, all in the intent's
-/// channel. OPEN: the chat crate's `post`, wired in `node`.
+/// channel; each takes the author's chat scope as `access` builds it and the request. OPEN:
+/// the chat crate's `post`, wired in a later slice (with an `ord` for a post in the
+/// project's side).
 pub trait Posts<B: Backend>: Send + Sync {
     /// A request, to the manager.
-    fn requested(&self, unit: &mut B::Unit<'_>, channel: &Place, by: &Author, request: &MergeRequest) -> Result<MessageId, Fault>;
+    fn requested(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Fault>;
     /// "Your turn", to the teamlead.
-    fn turn(&self, unit: &mut B::Unit<'_>, channel: &Place, by: &Author, request: &MergeRequest) -> Result<MessageId, Fault>;
+    fn turn(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Fault>;
     /// A sending back with what to take in first, to the teamlead.
-    fn returned(&self, unit: &mut B::Unit<'_>, channel: &Place, by: &Author, request: &MergeRequest, note: &str) -> Result<MessageId, Fault>;
+    fn returned(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, note: &str) -> Result<MessageId, Fault>;
     /// A result, to the manager.
-    fn result(&self, unit: &mut B::Unit<'_>, channel: &Place, by: &Author, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Fault>;
+    fn result(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Fault>;
 }
 
 /// `merges` over one backend, with where it runs and what it posts through.
@@ -53,51 +84,28 @@ fn nonempty(what: &str, s: &str) -> Result<(), Error> {
     if s.trim().is_empty() { Err(Error::Invalid(format!("{what} is empty"))) } else { Ok(()) }
 }
 
-/// Who writes a post: the acting agent, or the user.
-fn author(by: &Option<AgentId>) -> Author {
-    match by {
-        Some(a) => Author::Agent(a.clone()),
-        None => Author::Human,
-    }
-}
-
 fn intent_of<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<Intent, Error> {
     found("intent", id, work::intent(b, view, id)?)
 }
 
 impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     /// A team-machine write of one request: binds, resolves, authorizes, checks that the
-    /// caller's agent row is on this machine.
-    /// `f` gets the acting agent: the principal stays in its view.
-    fn team_side<T>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Option<AgentId>, &Row, Intent, MergeRequest) -> Result<T, Error>) -> Result<T, Error> {
+    /// caller's agent row is on this machine. `f` gets the author's scope: the principal
+    /// stays in its view.
+    fn team_side<T>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Scope, &Row, Intent, MergeRequest) -> Result<T, Error>) -> Result<T, Error> {
         self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
-            let request = found("merge request", id, self.b.request(view, id)?)?;
+            let request = found("merge request", id, self.b.request(O, view, id)?)?;
             let intent = intent_of(self.b, view, &request.intent)?;
             let row = authorize(&p, action, &Target::intent(&intent.project, &intent.id))?;
-            self.on_this_machine(&p, row)?;
+            work::require_on_machine(&p, &self.here.me, row)?;
             if request.machine != self.here.me {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is machine {}'s", request.machine)));
             }
-            let by = p.agent_id().cloned();
+            let by = chat::scope(&p)?;
             f(unit, by, row, intent, request)
         })
-    }
-
-    fn on_this_machine(&self, p: &Principal<'_>, row: &Row) -> Result<(), Error> {
-        match p.agent() {
-            Some(a) if a.machine == self.here.me => Ok(()),
-            _ => Err(Error::Invalid(format!("{row}: the caller's agent row is not on this machine"))),
-        }
-    }
-
-    fn working(&self, view: &B::View<'_>, row: &Row, intent: &IntentId) -> Result<(), Error> {
-        match work::team(self.b, view, intent, &self.here.me)? {
-            Some(t) if t.state == TeamState::Working => Ok(()),
-            Some(t) => Err(Error::Invalid(format!("{row}: the team of intent {intent} is {:?}, not working", t.state))),
-            None => Err(Error::Invalid(format!("{row}: intent {intent} has no team on this machine"))),
-        }
     }
 
     /// T12 `merge request`: the teamlead; the team working; the line closed (so it has a
@@ -110,9 +118,9 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let l = found("line", line, work::line(self.b, view, line)?)?;
             let intent = intent_of(self.b, view, &l.intent)?;
             let row = authorize(&p, Action::MergeRequest, &Target::intent(&intent.project, &intent.id))?;
-            self.on_this_machine(&p, row)?;
-            self.working(view, row, &intent.id)?;
-            let by = author(&p.agent_id().cloned());
+            work::require_on_machine(&p, &self.here.me, row)?;
+            work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
+            let by = chat::scope(&p)?;
             if l.state != LineState::Closed {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", l.no, l.state)));
             }
@@ -131,8 +139,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 state: RequestState::Requested,
                 machine: self.here.me.clone(),
             };
-            self.b.insert_request(unit, &request)?;
-            self.posts.requested(unit, &work::channel(&intent), &by, &request)?;
+            self.b.insert_request(O, unit, &request)?;
+            self.posts.requested(unit, &by, &work::channel(&intent), &request)?;
             Ok(request.id)
         })
     }
@@ -143,18 +151,19 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if request.state != RequestState::Requested {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn")));
             }
-            if self.b.result(B::view(unit), id, &request.machine)?.is_some() {
+            if self.b.result(O, B::view(unit), id, &request.machine)?.is_some() {
                 return Err(Error::Invalid(format!("{row}: merge request {id} has a result")));
             }
             request.state = RequestState::Withdrawn;
-            self.b.update_request(unit, &request)?;
+            self.b.update_request(O, unit, &request)?;
             Ok(())
         })
     }
 
     /// T13a `merge done --sha --how`: the teamlead records that the team merged the
     /// request's commit, with the commit that resulted. Whether it had the turn is not
-    /// checked. Keyed by the request: the same result again records nothing more.
+    /// checked; whether this machine's copy of the order said `turn` is recorded with it.
+    /// Keyed by the request: the same result again records nothing more.
     pub fn done(&self, c: &Caller<'_, B>, id: &MergeRequestId, sha: &str, how: Way) -> Result<(), Error> {
         nonempty("the resulting commit", sha)?;
         self.record(c, id, Outcome::Merged { sha: sha.to_string(), how })
@@ -170,52 +179,55 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     fn record(&self, c: &Caller<'_, B>, id: &MergeRequestId, outcome: Outcome) -> Result<(), Error> {
         self.team_side(c, id, Action::MergeResult, |unit, by, row, intent, request| {
             let view = B::view(unit);
-            if let Some(r) = self.b.result(view, id, &request.machine)? {
+            if let Some(r) = self.b.result(O, view, id, &request.machine)? {
                 return if r.outcome == outcome { Ok(()) } else { Err(Error::Invalid(format!("{row}: merge request {id} has a result already"))) };
             }
-            self.working(view, row, &intent.id)?;
+            work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
             if request.state != RequestState::Requested {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn")));
             }
-            let result = MergeResult { request: id.clone(), machine: request.machine.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone() };
-            self.b.insert_result(unit, &result)?;
-            self.posts.result(unit, &work::channel(&intent), &author(&by), &request, &result)?;
+            let with_turn = self.b.merge_of(O, view, id)?.is_some_and(|m| m.state == MergeState::Turn);
+            let result = MergeResult { request: id.clone(), machine: request.machine.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone(), with_turn };
+            self.b.insert_result(O, unit, &result)?;
+            self.posts.result(unit, &by, &work::channel(&intent), &request, &result)?;
             Ok(())
         })
     }
 
     /// A page-machine write of one request's `merge` row: binds, resolves the request as
-    /// synced here, authorizes, checks serving; the request not withdrawn here and with no
-    /// result here.
-    fn page<T>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Option<AgentId>, &Row, Intent, MergeRequest, Option<Merge>) -> Result<T, Error>) -> Result<T, Error> {
+    /// synced here, authorizes, checks serving; the request with no result here.
+    fn page<T>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Scope, &Row, Intent, MergeRequest, Option<Merge>) -> Result<T, Error>) -> Result<T, Error> {
         self.b.write(&Side::Project, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
-            let request = found("merge request", id, self.b.request(view, id)?)?;
+            let request = found("merge request", id, self.b.request(O, view, id)?)?;
             let intent = intent_of(self.b, view, &request.intent)?;
             let row = authorize(&p, action, &Target::intent(&intent.project, &intent.id))?;
             require_serving(self.b, view, self.here, row)?;
-            if self.b.result(view, id, &request.machine)?.is_some() {
+            if self.b.result(O, view, id, &request.machine)?.is_some() {
                 return Err(Error::Invalid(format!("{row}: merge request {id} has a result here")));
             }
-            let merge = self.b.merge_of(view, id)?;
-            let by = p.agent_id().cloned();
+            let merge = self.b.merge_of(O, view, id)?;
+            let by = chat::scope(&p)?;
             f(unit, by, row, intent, request, merge)
         })
     }
 
     /// W19 `merge queue`: the user or the project's manager gives the request its place in
-    /// the order; `requested`, with no `merge` row yet. Records the commit it saw.
+    /// the order, the next `queue_no` of the project stream; `requested`, with no `merge`
+    /// row yet. Records the commit it saw.
     pub fn queue(&self, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<MergeId, Error> {
-        self.page(c, id, Action::MergeQueue, |unit, _, row, _, request, merge| {
+        self.page(c, id, Action::MergeQueue, |unit, _, row, intent, request, merge| {
             if request.state != RequestState::Requested {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn here")));
             }
             if merge.is_some() {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is in the order already")));
             }
-            let merge = Merge { id: MergeId::new(), request: id.clone(), request_sha: request.head_sha.clone(), state: MergeState::Queued, note: None };
-            self.b.insert_merge(unit, &merge)?;
+            let last = self.b.last_queue_no(O, B::view(unit))?;
+            let queue_no = last.unwrap_or(0).checked_add(1).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, "the queue's number is at its end")))?;
+            let merge = Merge { id: MergeId::new(), request: id.clone(), request_sha: request.head_sha.clone(), state: MergeState::Queued, note: None, queue_no, project: intent.project.clone() };
+            self.b.insert_merge(O, unit, &merge)?;
             Ok(merge.id)
         })
     }
@@ -234,14 +246,14 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 None => return Err(Error::Invalid(format!("{row}: merge request {id} is not in the order"))),
             };
             merge.state = MergeState::Turn;
-            self.b.update_merge(unit, &merge)?;
-            self.posts.turn(unit, &work::channel(&intent), &author(&by), &request)?;
+            self.b.update_merge(O, unit, &merge)?;
+            self.posts.turn(unit, &by, &work::channel(&intent), &request)?;
             Ok(())
         })
     }
 
     /// W21 `merge return`: `queued` or `turn`; with a note, what to take in first. Posts it to
-    /// the teamlead.
+    /// the teamlead. The request keeps its number.
     pub fn send_back(&self, c: &Caller<'_, B>, id: &MergeRequestId, note: &str) -> Result<(), Error> {
         self.page(c, id, Action::MergeReturn, |unit, by, row, intent, request, merge| {
             nonempty("the note", note)?;
@@ -252,8 +264,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             };
             merge.state = MergeState::Returned;
             merge.note = Some(note.to_string());
-            self.b.update_merge(unit, &merge)?;
-            self.posts.returned(unit, &work::channel(&intent), &author(&by), &request, note)?;
+            self.b.update_merge(O, unit, &merge)?;
+            self.posts.returned(unit, &by, &work::channel(&intent), &request, note)?;
             Ok(())
         })
     }
@@ -262,16 +274,16 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
 // --- reads (R9) ---
 
 /// The state a request shows, read from its three rows. A result shows over the `merge`
-/// row's state.
+/// row's state, with what the team saw of the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
     Requested,
     Queued,
     Turn,
     Returned,
-    /// Withdrawn; and whether it had been given the turn (a turn that crossed it).
+    /// Withdrawn; and whether this copy of the order had given it the turn (a crossing).
     Withdrawn { turn_given: bool },
-    /// Merged; and whether it had the turn when the result was recorded.
+    /// Merged; and whether the team's copy of the order said `turn` when it recorded it.
     Merged { with_turn: bool },
     Failed { with_turn: bool },
 }
@@ -285,8 +297,8 @@ pub struct Ran {
     pub ran_model: Option<String>,
 }
 
-/// The findings of the line's reviews, by state. Unhandled: open, and accepted whose fix
-/// task is not delivered.
+/// The findings of the line's reviews, by state. Unhandled: open, and accepted with no
+/// delivered task whose cause it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FindingCounts {
     pub open: usize,
@@ -307,6 +319,14 @@ pub struct Shows {
     pub findings: FindingCounts,
 }
 
+/// What a request's line lets it show: when the line is not in this copy, "reviews not
+/// available", never "no review" and no zero counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Showing {
+    Available(Shows),
+    NotAvailable,
+}
+
 /// A merge request as R9 returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeView {
@@ -315,19 +335,18 @@ pub struct MergeView {
     /// The result the request's own machine recorded.
     pub result: Option<MergeResult>,
     pub shown: Shown,
-    pub shows: Shows,
+    pub shows: Showing,
 }
 
 fn shown(request: &MergeRequest, merge: Option<&Merge>, result: Option<&MergeResult>) -> Shown {
-    let turn = merge.is_some_and(|m| m.state == MergeState::Turn);
     if let Some(r) = result {
         return match r.outcome {
-            Outcome::Merged { .. } => Shown::Merged { with_turn: turn },
-            Outcome::Failed { .. } => Shown::Failed { with_turn: turn },
+            Outcome::Merged { .. } => Shown::Merged { with_turn: r.with_turn },
+            Outcome::Failed { .. } => Shown::Failed { with_turn: r.with_turn },
         };
     }
     if request.state == RequestState::Withdrawn {
-        return Shown::Withdrawn { turn_given: turn };
+        return Shown::Withdrawn { turn_given: merge.is_some_and(|m| m.state == MergeState::Turn) };
     }
     match merge.map(|m| m.state) {
         None => Shown::Requested,
@@ -337,74 +356,111 @@ fn shown(request: &MergeRequest, merge: Option<&Merge>, result: Option<&MergeRes
     }
 }
 
-fn shows<B: WorkStore>(b: &B, view: &B::View<'_>, request: &MergeRequest) -> Result<Shows, Fault> {
-    let Some(line) = work::line(b, view, &request.line)? else { return Ok(Shows::default()) };
-    let tasks = work::tasks_of_line(b, view, &line)?;
+fn shows<B: WorkStore>(b: &B, view: &B::View<'_>, request: &MergeRequest) -> Result<Showing, Fault> {
+    if work::line(b, view, &request.line)?.is_none() {
+        return Ok(Showing::NotAvailable);
+    }
+    let tasks = work::tasks_of_line(b, view, &request.line)?;
     let ran = |t: &work::Task| Ran { task: t.id.clone(), asked: t.asked.clone(), ran_model: t.ran_model.clone() };
     let mut out = Shows {
         reviews: tasks.iter().filter(|t| t.kind == Kind::Review && t.state == TaskState::Delivered && t.reviewed_sha.as_deref() == Some(&request.head_sha)).map(ran).collect(),
         implementations: tasks.iter().filter(|t| t.kind == Kind::Implement).map(ran).collect(),
         findings: FindingCounts::default(),
     };
-    for review in tasks.iter().filter(|t| t.kind == Kind::Review) {
-        for f in work::findings_of(b, view, &review.id)? {
-            let c = &mut out.findings;
-            match f.state {
-                FindingState::Open => {
-                    c.open += 1;
+    let c = &mut out.findings;
+    for (state, handled) in work::line_findings(b, view, &request.line)? {
+        match state {
+            FindingState::Open => {
+                c.open += 1;
+                c.unhandled += 1;
+            }
+            FindingState::Accepted => {
+                c.accepted += 1;
+                if !handled {
                     c.unhandled += 1;
                 }
-                FindingState::Accepted => {
-                    c.accepted += 1;
-                    let fixed = match &f.fix_task {
-                        Some(t) => work::task(b, view, t)?.is_some_and(|t| t.state == TaskState::Delivered),
-                        None => false,
-                    };
-                    if !fixed {
-                        c.unhandled += 1;
-                    }
-                }
-                FindingState::Rejected => c.rejected += 1,
-                FindingState::Deferred => c.deferred += 1,
             }
+            FindingState::Rejected => c.rejected += 1,
+            FindingState::Deferred => c.deferred += 1,
         }
     }
-    Ok(out)
+    Ok(Showing::Available(out))
 }
 
-fn view_of<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, request: MergeRequest) -> Result<MergeView, Fault> {
-    let merge = b.merge_of(view, &request.id)?;
-    let result = b.result(view, &request.id, &request.machine)?;
+fn view_of<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, request: MergeRequest, merge: Option<Merge>) -> Result<MergeView, Fault> {
+    let result = b.result(O, view, &request.id, &request.machine)?;
     Ok(MergeView { shown: shown(&request, merge.as_ref(), result.as_ref()), shows: shows(b, view, &request)?, request, merge, result })
+}
+
+fn clamp(limit: u32) -> u32 {
+    limit.clamp(1, MOST_PER_PAGE)
 }
 
 /// R9 one merge request, with its place in the order, its result and what it shows: the
 /// user; the project's manager; the intent's teamlead and workers.
 pub fn show<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<MergeView, Error> {
     let p = c.principal(view)?;
-    let request = found("merge request", id, b.request(view, id)?)?;
+    let request = found("merge request", id, b.request(O, view, id)?)?;
     let intent = intent_of(b, view, &request.intent)?;
     authorize(&p, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
-    Ok(view_of(b, view, request)?)
+    let merge = b.merge_of(O, view, id)?;
+    Ok(view_of(b, view, request, merge)?)
 }
 
-/// R9 an intent's merge requests, together, in the order they were made.
-pub fn of_intent<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Vec<MergeView>, Error> {
+/// R9 a page of an intent's merge requests, together, in the order they were made: those
+/// after `after`, at most `limit`.
+pub fn of_intent<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeView>, Error> {
     let p = c.principal(view)?;
     let i = intent_of(b, view, intent)?;
     authorize(&p, Action::ReadMerges, &Target::intent(&i.project, intent))?;
-    b.requests_of(view, intent)?.into_iter().map(|r| Ok(view_of(b, view, r)?)).collect()
+    let mut out = Vec::new();
+    for r in b.requests_page(O, view, intent, after, clamp(limit))? {
+        let merge = b.merge_of(O, view, &r.id)?;
+        out.push(view_of(b, view, r, merge)?);
+    }
+    Ok(out)
 }
 
-/// R9 the queue of a whole project, across its repositories and intents (each entry carries
-/// its repository): the user; the project's manager. By intent rank, then as made.
-pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<MergeView>, Error> {
+/// R9 a page of the queue of a whole project, across its intents and repositories (each
+/// entry carries its repository): the user; the project's manager. The queued requests by
+/// `queue_no`, then request id; after them the requests not queued yet, by their intent's
+/// rank and then as their team made them. Those after the request `after`, at most `limit`.
+pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeView>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadMerges, &Target::project(project))?;
+    let limit = clamp(limit) as usize;
+    // Where `after` stands: in the queue (its number), or in the tail.
+    let (mut queued_after, mut tail_after) = (None, None::<MergeRequestId>);
+    if let Some(a) = after {
+        let r = found("merge request", a, b.request(O, view, a)?)?;
+        if &intent_of(b, view, &r.intent)?.project != project {
+            return Err(Error::Invalid(format!("merge request {a} is of another project")));
+        }
+        match b.merge_of(O, view, a)? {
+            Some(m) if &m.project == project => queued_after = Some(m.queue_no),
+            _ => tail_after = Some(a.clone()),
+        }
+    }
     let mut out = Vec::new();
-    for intent in work::intents_of(b, view, project)? {
-        for r in b.requests_of(view, &intent.id)? {
-            out.push(view_of(b, view, r)?);
+    if tail_after.is_none() {
+        let from = queued_after.zip(after);
+        for (r, m) in b.queued(O, view, project, from, limit as u32)? {
+            out.push(view_of(b, view, r, Some(m))?);
+        }
+    }
+    if out.len() < limit {
+        let mut skipping = tail_after.is_some();
+        'intents: for intent in work::intents_of(b, view, project)? {
+            for r in b.unqueued_of(O, view, &intent.id)? {
+                if skipping {
+                    skipping = Some(&r.id) != tail_after.as_ref();
+                    continue;
+                }
+                out.push(view_of(b, view, r, None)?);
+                if out.len() == limit {
+                    break 'intents;
+                }
+            }
         }
     }
     Ok(out)
@@ -413,10 +469,11 @@ pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'
 /// Whether an intent has a merge request with no result and not withdrawn, as synced here
 /// (`team finish`, README 5.2 condition 5).
 pub fn unsettled<B: MergesStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
-    for r in b.requests_of(view, intent)? {
-        if r.state == RequestState::Requested && b.result(view, &r.id, &r.machine)?.is_none() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    b.unsettled(O, view, intent)
+}
+
+/// Calls `f` after every committed change to `merges`' records, outside the unit: `node`
+/// connects the reactions and the page service once.
+pub fn watch<B: MergesStore>(b: &B, f: Box<dyn Fn(MergesChanged) + Send + Sync>) {
+    b.watch(O, f)
 }

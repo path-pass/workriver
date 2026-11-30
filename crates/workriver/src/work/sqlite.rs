@@ -1,16 +1,14 @@
 //! The SQLite adapter of `work`: the only code of `work` that names the store, SQL, a table
 //! or a column. It creates and registers `intent` (the project stream's) and `team`,
-//! `line`, `task`, `task_dep`, `evidence`, `finding`, `commit_link` and `note` (machine
-//! streams'; data.md 6). A record's machine (a team's) is the row's `owner`.
-//!
-//! `commit_link` is registered and written by nothing yet: OPEN, the command or scan that
-//! links a commit to its task by its `Task:` trailer.
+//! `line`, `task`, `task_dep`, `evidence`, `finding` and `note` (machine
+//! streams'; data.md 6). A record's machine (a team's) is the row's `owner`. `commit_link`
+//! is not in N1.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, StartBy, Task, TaskState, Team, TeamState, WorkChanged, WorkStore};
+use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 use crate::ids::{AgentId, BadId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::Model;
 
@@ -90,11 +88,10 @@ const FINDING: Table = Table {
     key: &["id"],
     streams: Streams::Machine,
 };
-const COMMIT_LINK: Table = Table { name: "commit_link", columns: &["id", "owner", "created_at", "task_id", "sha", "subject"], key: &["id"], streams: Streams::Machine };
 const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"], streams: Streams::Machine };
 
 /// The synced tables `work` registers at schema version 1.
-pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, COMMIT_LINK, NOTE];
+pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
 
 /// Schema version 1 of `work`'s tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
@@ -128,6 +125,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             delivery_message_id TEXT, result TEXT, answer_id TEXT);
          CREATE INDEX task_intent ON task(intent_id, no);
          CREATE INDEX task_agent ON task(agent_id, blind, state);
+         CREATE INDEX task_line ON task(line_id, no);
+         CREATE INDEX task_cause ON task(cause, state);
          CREATE TABLE task_dep(
             task_id TEXT NOT NULL, after_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL,
             PRIMARY KEY (task_id, after_id, owner));
@@ -140,10 +139,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             task_id TEXT NOT NULL, no INTEGER NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL,
             decided_note TEXT, fix_task_id TEXT);
          CREATE INDEX finding_task ON finding(task_id, no);
-         CREATE TABLE commit_link(
-            id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
-            task_id TEXT NOT NULL, sha TEXT NOT NULL, subject TEXT NOT NULL);
-         CREATE INDEX commit_link_task ON commit_link(task_id);
          CREATE TABLE note(
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, task_id TEXT, agent_id TEXT NOT NULL, text TEXT NOT NULL);
@@ -477,12 +472,14 @@ fn five<A: workriver_store::rusqlite::types::FromSql, B: workriver_store::rusqli
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
 }
 
-fn task_id(r: (String,)) -> Result<TaskId, Fault> {
-    id("task_dep", &r.0, TaskId::parse)
-}
-
 fn intent_id(r: (String,)) -> Result<IntentId, Fault> {
     id("intent", &r.0, IntentId::parse)
+}
+
+/// A list of texts as a JSON array, for `json_each`: one parameter however long the list.
+fn json<T: std::fmt::Display>(items: &[T]) -> String {
+    let quoted: Vec<String> = items.iter().map(|i| format!("{:?}", i.to_string())).collect();
+    format!("[{}]", quoted.join(","))
 }
 
 fn single(r: &Row<'_>) -> SqlResult<(String,)> {
@@ -493,8 +490,8 @@ fn number(r: &Row<'_>) -> SqlResult<Option<i64>> {
     r.get(0)
 }
 
-impl WorkStore for Sqlite {
-    fn insert_intent(&self, unit: &mut Unit<'_>, i: &Intent) -> Result<(), Fault> {
+impl Port for Sqlite {
+    fn insert_intent(&self, _: Own, unit: &mut Unit<'_>, i: &Intent) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!(
@@ -526,7 +523,7 @@ impl WorkStore for Sqlite {
         Ok(())
     }
 
-    fn update_intent(&self, unit: &mut Unit<'_>, i: &Intent) -> Result<(), Fault> {
+    fn update_intent(&self, _: Own, unit: &mut Unit<'_>, i: &Intent) -> Result<(), Fault> {
         let n = unit
             .conn()
             .execute(
@@ -557,27 +554,27 @@ impl WorkStore for Sqlite {
         one(n, "intent")
     }
 
-    fn intent(&self, view: &View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault> {
+    fn intent(&self, _: Own, view: &View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault> {
         first(view, &format!("SELECT {INTENT_COLUMNS} FROM intent WHERE id = ?1"), [id.as_str()], intent_row, intent)
     }
 
-    fn intents_of(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault> {
+    fn intents_of(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault> {
         all(view, &format!("SELECT {INTENT_COLUMNS} FROM intent WHERE project_id = ?1 ORDER BY rank, no, id"), [project.as_str()], intent_row, intent)
     }
 
-    fn last_intent_no(&self, view: &View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault> {
+    fn last_intent_no(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault> {
         view.conn().query_row("SELECT max(no) FROM intent WHERE project_id = ?1", [project.as_str()], number).map_err(fault)
     }
 
-    fn followed_by(&self, view: &View<'_>, intent: &IntentId) -> Result<Vec<IntentId>, Fault> {
+    fn followed_by(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<IntentId>, Fault> {
         all(view, "SELECT id FROM intent WHERE supersedes = ?1 UNION SELECT id FROM intent WHERE split_from = ?1 ORDER BY id", [intent.as_str()], single, intent_id)
     }
 
-    fn delegated_to(&self, view: &View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault> {
+    fn delegated_to(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault> {
         all(view, &format!("SELECT {INTENT_COLUMNS} FROM intent WHERE machine_id = ?1 AND state = 'delegated' ORDER BY created_at, id"), [machine.as_str()], intent_row, intent)
     }
 
-    fn insert_team(&self, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
+    fn insert_team(&self, _: Own, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
         own(unit, "team", &t.machine)?;
         unit.conn()
             .execute(
@@ -600,7 +597,7 @@ impl WorkStore for Sqlite {
         Ok(())
     }
 
-    fn update_team(&self, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
+    fn update_team(&self, _: Own, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
         own(unit, "team", &t.machine)?;
         let n = unit
             .conn()
@@ -612,15 +609,11 @@ impl WorkStore for Sqlite {
         one(n, "team")
     }
 
-    fn team(&self, view: &View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
+    fn team(&self, _: Own, view: &View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
         first(view, &format!("SELECT {TEAM_COLUMNS} FROM team WHERE intent_id = ?1 AND owner = ?2"), params![intent.as_str(), machine.as_str()], team_row, team)
     }
 
-    fn live_teams(&self, view: &View<'_>, machine: &MachineId) -> Result<Vec<Team>, Fault> {
-        all(view, &format!("SELECT {TEAM_COLUMNS} FROM team WHERE owner = ?1 AND state IN ('starting', 'working', 'failed') ORDER BY created_at, id"), [machine.as_str()], team_row, team)
-    }
-
-    fn insert_line(&self, unit: &mut Unit<'_>, l: &Line) -> Result<(), Fault> {
+    fn insert_line(&self, _: Own, unit: &mut Unit<'_>, l: &Line) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!(
@@ -645,7 +638,7 @@ impl WorkStore for Sqlite {
         Ok(())
     }
 
-    fn update_line(&self, unit: &mut Unit<'_>, l: &Line) -> Result<(), Fault> {
+    fn update_line(&self, _: Own, unit: &mut Unit<'_>, l: &Line) -> Result<(), Fault> {
         let n = unit
             .conn()
             .execute(
@@ -656,23 +649,23 @@ impl WorkStore for Sqlite {
         one(n, "line")
     }
 
-    fn line(&self, view: &View<'_>, id: &LineId) -> Result<Option<Line>, Fault> {
+    fn line(&self, _: Own, view: &View<'_>, id: &LineId) -> Result<Option<Line>, Fault> {
         first(view, &format!("SELECT {LINE_COLUMNS} FROM line WHERE id = ?1"), [id.as_str()], line_row, line)
     }
 
-    fn lines_of(&self, view: &View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault> {
+    fn lines_of(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault> {
         all(view, &format!("SELECT {LINE_COLUMNS} FROM line WHERE intent_id = ?1 ORDER BY no, id"), [intent.as_str()], line_row, line)
     }
 
-    fn last_line_no(&self, view: &View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault> {
+    fn last_line_no(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault> {
         view.conn().query_row("SELECT max(no) FROM line WHERE intent_id = ?1", [intent.as_str()], number).map_err(fault)
     }
 
-    fn open_line_in(&self, view: &View<'_>, repository: &RepositoryId) -> Result<bool, Fault> {
+    fn open_line_in(&self, _: Own, view: &View<'_>, repository: &RepositoryId) -> Result<bool, Fault> {
         Ok(view.conn().query_row("SELECT 1 FROM line WHERE repository_id = ?1 AND state = 'open' LIMIT 1", [repository.as_str()], |_| Ok(())).optional().map_err(fault)?.is_some())
     }
 
-    fn insert_task(&self, unit: &mut Unit<'_>, t: &Task) -> Result<(), Fault> {
+    fn insert_task(&self, _: Own, unit: &mut Unit<'_>, t: &Task) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!(
@@ -709,14 +702,14 @@ impl WorkStore for Sqlite {
         Ok(())
     }
 
-    fn update_task(&self, unit: &mut Unit<'_>, t: &Task) -> Result<(), Fault> {
+    fn update_task(&self, _: Own, unit: &mut Unit<'_>, t: &Task) -> Result<(), Fault> {
         let n = unit
             .conn()
             .execute(
                 &format!(
-                    "UPDATE task SET updated_at = {NOW}, line_id = ?2, title = ?3, text = ?4, state = ?5, agent_id = ?6, blind = ?7,
-                            reviews = ?8, reviewed_sha = ?9, cause = ?10, asked_harness = ?11, asked_model = ?12, ran_model = ?13,
-                            delivery_message_id = ?14, result = ?15, answer_id = ?16
+                    "UPDATE task SET updated_at = {NOW}, line_id = ?2, title = ?3, text = ?4, state = ?5, agent_id = ?6,
+                            reviews = ?7, reviewed_sha = ?8, cause = ?9, asked_harness = ?10, asked_model = ?11, ran_model = ?12,
+                            delivery_message_id = ?13, result = ?14, answer_id = ?15
                      WHERE id = ?1"
                 ),
                 params![
@@ -726,7 +719,6 @@ impl WorkStore for Sqlite {
                     t.text,
                     text(TASK_STATES, t.state),
                     t.agent.as_ref().map(|x| x.as_str()),
-                    t.blind,
                     t.reviews.as_ref().map(|x| x.as_str()),
                     t.reviewed_sha,
                     t.cause.as_ref().map(|x| x.as_str()),
@@ -742,34 +734,26 @@ impl WorkStore for Sqlite {
         one(n, "task")
     }
 
-    fn task(&self, view: &View<'_>, id: &TaskId) -> Result<Option<Task>, Fault> {
+    fn task(&self, _: Own, view: &View<'_>, id: &TaskId) -> Result<Option<Task>, Fault> {
         first(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"), [id.as_str()], task_row, task)
     }
 
-    fn tasks_of(&self, view: &View<'_>, intent: &IntentId) -> Result<Vec<Task>, Fault> {
-        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 ORDER BY no, id"), [intent.as_str()], task_row, task)
-    }
-
-    fn last_task_no(&self, view: &View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault> {
+    fn last_task_no(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault> {
         view.conn().query_row("SELECT max(no) FROM task WHERE intent_id = ?1", [intent.as_str()], number).map_err(fault)
     }
 
-    fn blind_held(&self, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
+    fn blind_held(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
         all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind = 1 AND state IN ('todo', 'doing') ORDER BY id"), [agent.as_str()], task_row, task)
     }
 
-    fn put_dep(&self, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {
+    fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {
         unit.conn()
             .execute(&format!("INSERT INTO task_dep(task_id, after_id, owner, created_at) VALUES (?1, ?2, ?3, {NOW})"), params![task.as_str(), after.as_str(), unit.owner()])
             .map_err(fault)?;
         Ok(())
     }
 
-    fn deps_of(&self, view: &View<'_>, task: &TaskId) -> Result<Vec<TaskId>, Fault> {
-        all(view, "SELECT after_id FROM task_dep WHERE task_id = ?1 ORDER BY after_id", [task.as_str()], single, task_id)
-    }
-
-    fn insert_finding(&self, unit: &mut Unit<'_>, f: &Finding) -> Result<(), Fault> {
+    fn insert_finding(&self, _: Own, unit: &mut Unit<'_>, f: &Finding) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!(
@@ -792,7 +776,7 @@ impl WorkStore for Sqlite {
         Ok(())
     }
 
-    fn update_finding(&self, unit: &mut Unit<'_>, f: &Finding) -> Result<(), Fault> {
+    fn update_finding(&self, _: Own, unit: &mut Unit<'_>, f: &Finding) -> Result<(), Fault> {
         let n = unit
             .conn()
             .execute(
@@ -803,15 +787,11 @@ impl WorkStore for Sqlite {
         one(n, "finding")
     }
 
-    fn finding(&self, view: &View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault> {
+    fn finding(&self, _: Own, view: &View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault> {
         first(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE id = ?1"), [id.as_str()], finding_row, finding)
     }
 
-    fn findings_of(&self, view: &View<'_>, task: &TaskId) -> Result<Vec<Finding>, Fault> {
-        all(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE task_id = ?1 ORDER BY no, id"), [task.as_str()], finding_row, finding)
-    }
-
-    fn insert_evidence(&self, unit: &mut Unit<'_>, e: &Evidence) -> Result<(), Fault> {
+    fn insert_evidence(&self, _: Own, unit: &mut Unit<'_>, e: &Evidence) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!("INSERT INTO evidence(id, owner, created_at, task_id, agent_id, command, result) VALUES (?1, ?2, {NOW}, ?3, ?4, ?5, ?6)"),
@@ -821,11 +801,7 @@ impl WorkStore for Sqlite {
         Ok(())
     }
 
-    fn evidence_of(&self, view: &View<'_>, task: &TaskId) -> Result<Vec<Evidence>, Fault> {
-        all(view, "SELECT id, task_id, agent_id, command, result FROM evidence WHERE task_id = ?1 ORDER BY created_at, id", [task.as_str()], five, evidence)
-    }
-
-    fn insert_note(&self, unit: &mut Unit<'_>, n: &Note) -> Result<(), Fault> {
+    fn insert_note(&self, _: Own, unit: &mut Unit<'_>, n: &Note) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!("INSERT INTO note(id, owner, created_at, intent_id, task_id, agent_id, text) VALUES (?1, ?2, {NOW}, ?3, ?4, ?5, ?6)"),
@@ -835,11 +811,129 @@ impl WorkStore for Sqlite {
         Ok(())
     }
 
-    fn notes_of(&self, view: &View<'_>, task: &TaskId) -> Result<Vec<Note>, Fault> {
-        all(view, "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE task_id = ?1 ORDER BY created_at, id", [task.as_str()], five, note)
+    fn teams_in(&self, _: Own, view: &View<'_>, machine: &MachineId, states: &[TeamState]) -> Result<Vec<Team>, Fault> {
+        let states: Vec<&str> = states.iter().map(|s| text(TEAM_STATES, *s)).collect();
+        all(view, &format!("SELECT {TEAM_COLUMNS} FROM team WHERE owner = ?1 AND state IN (SELECT value FROM json_each(?2)) ORDER BY created_at, id"), params![machine.as_str(), json(&states)], team_row, team)
     }
 
-    fn watch(&self, f: Box<dyn Fn(WorkChanged) + Send + Sync>) {
+    fn open_line(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Line>, Fault> {
+        first(view, &format!("SELECT {LINE_COLUMNS} FROM line WHERE intent_id = ?1 AND state = 'open' ORDER BY no, id LIMIT 1"), [intent.as_str()], line_row, line)
+    }
+
+    fn review_rounds(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<(LineId, i64)>, Fault> {
+        all(
+            view,
+            "SELECT line_id, count(DISTINCT reviewed_sha) FROM task
+             WHERE intent_id = ?1 AND kind = 'review' AND state = 'delivered' AND line_id IS NOT NULL AND reviewed_sha IS NOT NULL
+             GROUP BY line_id ORDER BY line_id",
+            [intent.as_str()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            |(l, n)| Ok((id("task", &l, LineId::parse)?, n)),
+        )
+    }
+
+    fn tasks_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<i64>, limit: u32) -> Result<Vec<Task>, Fault> {
+        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND (?2 IS NULL OR no > ?2) ORDER BY no, id LIMIT ?3"), params![intent.as_str(), after, limit], task_row, task)
+    }
+
+    fn unsettled_task(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Task>, Fault> {
+        first(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND state NOT IN ('delivered', 'dropped', 'answered') ORDER BY no, id LIMIT 1"), [intent.as_str()], task_row, task)
+    }
+
+    fn todo_gates(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {
+        all(view, "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'gate' AND state = 'todo' ORDER BY no, id", [intent.as_str()], single, |r| id("task", &r.0, TaskId::parse))
+    }
+
+    fn tasks_of_line(&self, _: Own, view: &View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
+        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE line_id = ?1 ORDER BY no, id"), [line.as_str()], task_row, task)
+    }
+
+    fn deps_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId)>, Fault> {
+        all(
+            view,
+            "SELECT task_id, after_id FROM task_dep WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, after_id",
+            [json(tasks)],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            |(t, a)| Ok((id("task_dep", &t, TaskId::parse)?, id("task_dep", &a, TaskId::parse)?)),
+        )
+    }
+
+    fn findings_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Finding>, Fault> {
+        all(
+            view,
+            &format!(
+                "SELECT {FINDING_COLUMNS} FROM (SELECT *, row_number() OVER (PARTITION BY task_id ORDER BY no, id) AS k FROM finding
+                 WHERE task_id IN (SELECT value FROM json_each(?1))) WHERE k <= ?2 ORDER BY task_id, no, id"
+            ),
+            params![json(tasks), each],
+            finding_row,
+            finding,
+        )
+    }
+
+    fn findings_page(&self, _: Own, view: &View<'_>, task: &TaskId, after: Option<i64>, limit: u32) -> Result<Vec<Finding>, Fault> {
+        all(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE task_id = ?1 AND (?2 IS NULL OR no > ?2) ORDER BY no, id LIMIT ?3"), params![task.as_str(), after, limit], finding_row, finding)
+    }
+
+    fn line_findings(&self, _: Own, view: &View<'_>, line: &LineId) -> Result<Vec<(FindingState, bool)>, Fault> {
+        all(
+            view,
+            "SELECT f.state, EXISTS (SELECT 1 FROM task x WHERE x.cause = f.id AND x.state = 'delivered')
+             FROM finding f JOIN task t ON t.id = f.task_id
+             WHERE t.line_id = ?1 AND t.kind = 'review' ORDER BY t.no, f.no",
+            [line.as_str()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+            |(s, handled)| Ok((from_text("finding", "a state", FINDING_STATES, &s)?, handled)),
+        )
+    }
+
+    fn evidence_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Evidence>, Fault> {
+        all(
+            view,
+            "SELECT id, task_id, agent_id, command, result FROM (SELECT *, row_number() OVER (PARTITION BY task_id ORDER BY created_at, id) AS k FROM evidence
+             WHERE task_id IN (SELECT value FROM json_each(?1))) WHERE k <= ?2 ORDER BY task_id, created_at, id",
+            params![json(tasks), each],
+            five,
+            evidence,
+        )
+    }
+
+    fn evidence_page(&self, _: Own, view: &View<'_>, task: &TaskId, after: Option<&EvidenceId>, limit: u32) -> Result<Vec<Evidence>, Fault> {
+        all(
+            view,
+            "SELECT id, task_id, agent_id, command, result FROM evidence
+             WHERE task_id = ?1 AND (?2 IS NULL OR (created_at, id) > (SELECT created_at, id FROM evidence WHERE id = ?2))
+             ORDER BY created_at, id LIMIT ?3",
+            params![task.as_str(), after.map(|a| a.as_str()), limit],
+            five,
+            evidence,
+        )
+    }
+
+    fn notes_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Note>, Fault> {
+        all(
+            view,
+            "SELECT id, intent_id, task_id, agent_id, text FROM (SELECT *, row_number() OVER (PARTITION BY task_id ORDER BY created_at, id) AS k FROM note
+             WHERE task_id IN (SELECT value FROM json_each(?1))) WHERE k <= ?2 ORDER BY task_id, created_at, id",
+            params![json(tasks), each],
+            five,
+            note,
+        )
+    }
+
+    fn notes_page(&self, _: Own, view: &View<'_>, task: &TaskId, after: Option<&NoteId>, limit: u32) -> Result<Vec<Note>, Fault> {
+        all(
+            view,
+            "SELECT id, intent_id, task_id, agent_id, text FROM note
+             WHERE task_id = ?1 AND (?2 IS NULL OR (created_at, id) > (SELECT created_at, id FROM note WHERE id = ?2))
+             ORDER BY created_at, id LIMIT ?3",
+            params![task.as_str(), after.map(|a| a.as_str()), limit],
+            five,
+            note,
+        )
+    }
+
+    fn watch(&self, _: Own, f: Box<dyn Fn(WorkChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
             if let Some(notice) = notice(tables) {
                 f(notice);
@@ -856,7 +950,7 @@ fn notice(tables: &[&str]) -> Option<WorkChanged> {
             "intent" => n.intents = true,
             "team" => n.teams = true,
             "line" => n.lines = true,
-            "task" | "task_dep" | "evidence" | "note" | "commit_link" => n.tasks = true,
+            "task" | "task_dep" | "evidence" | "note" => n.tasks = true,
             "finding" => n.findings = true,
             _ => {}
         }

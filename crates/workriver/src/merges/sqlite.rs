@@ -7,8 +7,8 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, MergesStore, Outcome, RequestState, Way};
-use crate::ids::{BadId, IntentId, LineId, MachineId, MergeId, MergeRequestId, RepositoryId};
+use super::store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, Outcome, Own, Port, RequestState, Way};
+use crate::ids::{BadId, IntentId, LineId, MachineId, MergeId, MergeRequestId, ProjectId, RepositoryId};
 
 const MERGE_REQUEST: Table = Table {
     name: "merge_request",
@@ -16,10 +16,15 @@ const MERGE_REQUEST: Table = Table {
     key: &["id"],
     streams: Streams::Machine,
 };
-const MERGE: Table = Table { name: "merge", columns: &["id", "owner", "created_at", "updated_at", "request_id", "request_sha", "state", "note"], key: &["id"], streams: Streams::Project };
+const MERGE: Table = Table {
+    name: "merge",
+    columns: &["id", "owner", "created_at", "updated_at", "request_id", "request_sha", "state", "note", "queue_no", "project_id"],
+    key: &["id"],
+    streams: Streams::Project,
+};
 const MERGE_RESULT: Table = Table {
     name: "merge_result",
-    columns: &["request_id", "owner", "created_at", "repository_id", "request_sha", "outcome", "merged_sha", "how", "note"],
+    columns: &["request_id", "owner", "created_at", "repository_id", "request_sha", "outcome", "merged_sha", "how", "note", "with_turn"],
     key: &["request_id", "owner"],
     streams: Streams::Machine,
 };
@@ -37,12 +42,15 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX merge_request_intent ON merge_request(intent_id, created_at);
          CREATE TABLE merge(
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            request_id TEXT NOT NULL, request_sha TEXT NOT NULL, state TEXT NOT NULL, note TEXT);
+            request_id TEXT NOT NULL, request_sha TEXT NOT NULL, state TEXT NOT NULL, note TEXT,
+            queue_no INTEGER NOT NULL, project_id TEXT NOT NULL);
          CREATE INDEX merge_request_of ON merge(request_id, created_at);
+         CREATE INDEX merge_queue ON merge(project_id, queue_no, request_id);
+         CREATE INDEX merge_queue_no ON merge(queue_no);
          CREATE TABLE merge_result(
             request_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, repository_id TEXT NOT NULL,
             request_sha TEXT NOT NULL, outcome TEXT NOT NULL, merged_sha TEXT, how TEXT, note TEXT,
-            PRIMARY KEY (request_id, owner));",
+            with_turn INTEGER NOT NULL, PRIMARY KEY (request_id, owner));",
     )
 }
 
@@ -130,25 +138,33 @@ fn request(r: RequestRow) -> Result<MergeRequest, Fault> {
 
 // --- merge ---
 
-fn merge(r: (String, String, String, String, Option<String>)) -> Result<Merge, Fault> {
+const MERGE_COLUMNS: &str = "m.id, m.request_id, m.request_sha, m.state, m.note, m.queue_no, m.project_id";
+
+type MergeRow = (String, String, String, String, Option<String>, i64, String);
+
+fn merge_row(r: &Row<'_>, at: usize) -> SqlResult<MergeRow> {
+    Ok((r.get(at)?, r.get(at + 1)?, r.get(at + 2)?, r.get(at + 3)?, r.get(at + 4)?, r.get(at + 5)?, r.get(at + 6)?))
+}
+
+fn merge(r: MergeRow) -> Result<Merge, Fault> {
     const T: &str = "merge";
-    let (id_, request, request_sha, state, note) = r;
+    let (id_, request, request_sha, state, note, queue_no, project) = r;
     let state = match state.as_str() {
         "queued" => MergeState::Queued,
         "turn" => MergeState::Turn,
         "returned" => MergeState::Returned,
         _ => return Err(broken(T, "a state")),
     };
-    Ok(Merge { id: id(T, &id_, MergeId::parse)?, request: id(T, &request, MergeRequestId::parse)?, request_sha, state, note })
+    Ok(Merge { id: id(T, &id_, MergeId::parse)?, request: id(T, &request, MergeRequestId::parse)?, request_sha, state, note, queue_no, project: id(T, &project, ProjectId::parse)? })
 }
 
 // --- merge_result ---
 
-type ResultRow = (String, String, String, String, String, Option<String>, Option<String>, Option<String>);
+type ResultRow = (String, String, String, String, String, Option<String>, Option<String>, Option<String>, bool);
 
 fn result(r: ResultRow) -> Result<MergeResult, Fault> {
     const T: &str = "merge_result";
-    let (request, owner, repository, request_sha, outcome, merged_sha, how, note) = r;
+    let (request, owner, repository, request_sha, outcome, merged_sha, how, note, with_turn) = r;
     let outcome = match (outcome.as_str(), merged_sha, how.as_deref(), note) {
         ("merged", Some(sha), Some(how), None) => Outcome::Merged {
             sha,
@@ -162,11 +178,19 @@ fn result(r: ResultRow) -> Result<MergeResult, Fault> {
         ("failed", None, None, Some(note)) => Outcome::Failed { note },
         _ => return Err(broken(T, "an outcome")),
     };
-    Ok(MergeResult { request: id(T, &request, MergeRequestId::parse)?, machine: machine(T, &owner)?, repository: id(T, &repository, RepositoryId::parse)?, request_sha, outcome })
+    Ok(MergeResult { request: id(T, &request, MergeRequestId::parse)?, machine: machine(T, &owner)?, repository: id(T, &repository, RepositoryId::parse)?, request_sha, outcome, with_turn })
 }
 
-impl MergesStore for Sqlite {
-    fn insert_request(&self, unit: &mut Unit<'_>, r: &MergeRequest) -> Result<(), Fault> {
+fn requests(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite::Params) -> Result<Vec<MergeRequest>, Fault> {
+    let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
+    let rows = st.query_map(args, request_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+    rows.into_iter().map(request).collect()
+}
+
+const R_COLUMNS: &str = "r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state";
+
+impl Port for Sqlite {
+    fn insert_request(&self, _: Own, unit: &mut Unit<'_>, r: &MergeRequest) -> Result<(), Fault> {
         own(unit, "merge request", &r.machine)?;
         unit.conn()
             .execute(
@@ -180,49 +204,99 @@ impl MergesStore for Sqlite {
         Ok(())
     }
 
-    fn update_request(&self, unit: &mut Unit<'_>, r: &MergeRequest) -> Result<(), Fault> {
+    fn update_request(&self, _: Own, unit: &mut Unit<'_>, r: &MergeRequest) -> Result<(), Fault> {
         own(unit, "merge request", &r.machine)?;
         let n = unit.conn().execute(&format!("UPDATE merge_request SET updated_at = {NOW}, state = ?2 WHERE id = ?1"), params![r.id.as_str(), request_state(r.state)]).map_err(fault)?;
         one(n, "merge_request")
     }
 
-    fn request(&self, view: &View<'_>, id: &MergeRequestId) -> Result<Option<MergeRequest>, Fault> {
+    fn request(&self, _: Own, view: &View<'_>, id: &MergeRequestId) -> Result<Option<MergeRequest>, Fault> {
         view.conn().query_row(&format!("SELECT {REQUEST_COLUMNS} FROM merge_request WHERE id = ?1"), [id.as_str()], request_row).optional().map_err(fault)?.map(request).transpose()
     }
 
-    fn requests_of(&self, view: &View<'_>, intent: &IntentId) -> Result<Vec<MergeRequest>, Fault> {
-        let mut st = view.conn().prepare_cached(&format!("SELECT {REQUEST_COLUMNS} FROM merge_request WHERE intent_id = ?1 ORDER BY created_at, id")).map_err(fault)?;
-        let rows = st.query_map([intent.as_str()], request_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
-        rows.into_iter().map(request).collect()
+    fn requests_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault> {
+        requests(
+            view,
+            &format!(
+                "SELECT {REQUEST_COLUMNS} FROM merge_request
+                 WHERE intent_id = ?1 AND (?2 IS NULL OR (created_at, id) > (SELECT created_at, id FROM merge_request WHERE id = ?2))
+                 ORDER BY created_at, id LIMIT ?3"
+            ),
+            params![intent.as_str(), after.map(|a| a.as_str()), limit],
+        )
     }
 
-    fn insert_merge(&self, unit: &mut Unit<'_>, m: &Merge) -> Result<(), Fault> {
+    fn unqueued_of(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<MergeRequest>, Fault> {
+        requests(
+            view,
+            &format!("SELECT {R_COLUMNS} FROM merge_request r WHERE r.intent_id = ?1 AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id) ORDER BY r.created_at, r.id"),
+            [intent.as_str()],
+        )
+    }
+
+    fn unsettled(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
+        let found = view
+            .conn()
+            .query_row(
+                "SELECT 1 FROM merge_request r WHERE r.intent_id = ?1 AND r.state = 'requested'
+                   AND NOT EXISTS (SELECT 1 FROM merge_result x WHERE x.request_id = r.id AND x.owner = r.owner) LIMIT 1",
+                [intent.as_str()],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(fault)?;
+        Ok(found.is_some())
+    }
+
+    fn insert_merge(&self, _: Own, unit: &mut Unit<'_>, m: &Merge) -> Result<(), Fault> {
         unit.conn()
             .execute(
-                &format!("INSERT INTO merge(id, owner, created_at, updated_at, request_id, request_sha, state, note) VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6)"),
-                params![m.id.as_str(), unit.owner(), m.request.as_str(), m.request_sha, merge_state(m.state), m.note],
+                &format!(
+                    "INSERT INTO merge(id, owner, created_at, updated_at, request_id, request_sha, state, note, queue_no, project_id)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8)"
+                ),
+                params![m.id.as_str(), unit.owner(), m.request.as_str(), m.request_sha, merge_state(m.state), m.note, m.queue_no, m.project.as_str()],
             )
             .map_err(fault)?;
         Ok(())
     }
 
-    fn update_merge(&self, unit: &mut Unit<'_>, m: &Merge) -> Result<(), Fault> {
+    fn update_merge(&self, _: Own, unit: &mut Unit<'_>, m: &Merge) -> Result<(), Fault> {
         let n = unit.conn().execute(&format!("UPDATE merge SET updated_at = {NOW}, state = ?2, note = ?3 WHERE id = ?1"), params![m.id.as_str(), merge_state(m.state), m.note]).map_err(fault)?;
         one(n, "merge")
     }
 
-    fn merge_of(&self, view: &View<'_>, request: &MergeRequestId) -> Result<Option<Merge>, Fault> {
+    fn merge_of(&self, _: Own, view: &View<'_>, request: &MergeRequestId) -> Result<Option<Merge>, Fault> {
         view.conn()
-            .query_row("SELECT id, request_id, request_sha, state, note FROM merge WHERE request_id = ?1 ORDER BY created_at, id LIMIT 1", [request.as_str()], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })
+            .query_row(&format!("SELECT {MERGE_COLUMNS} FROM merge m WHERE m.request_id = ?1 ORDER BY m.queue_no, m.id LIMIT 1"), [request.as_str()], |r| merge_row(r, 0))
             .optional()
             .map_err(fault)?
             .map(merge)
             .transpose()
     }
 
-    fn insert_result(&self, unit: &mut Unit<'_>, r: &MergeResult) -> Result<(), Fault> {
+    fn last_queue_no(&self, _: Own, view: &View<'_>) -> Result<Option<i64>, Fault> {
+        view.conn().query_row("SELECT max(queue_no) FROM merge", [], |r| r.get(0)).map_err(fault)
+    }
+
+    fn queued(&self, _: Own, view: &View<'_>, project: &ProjectId, after: Option<(i64, &MergeRequestId)>, limit: u32) -> Result<Vec<(MergeRequest, Merge)>, Fault> {
+        let mut st = view
+            .conn()
+            .prepare_cached(&format!(
+                "SELECT {R_COLUMNS}, {MERGE_COLUMNS} FROM merge m JOIN merge_request r ON r.id = m.request_id
+                 WHERE m.project_id = ?1 AND (?2 IS NULL OR (m.queue_no, m.request_id) > (?2, ?3))
+                 ORDER BY m.queue_no, m.request_id LIMIT ?4"
+            ))
+            .map_err(fault)?;
+        let rows = st
+            .query_map(params![project.as_str(), after.map(|a| a.0), after.map(|a| a.1.as_str()), limit], |r| Ok((request_row(r)?, merge_row(r, 8)?)))
+            .map_err(fault)?
+            .collect::<SqlResult<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter().map(|(r, m)| Ok((request(r)?, merge(m)?))).collect()
+    }
+
+    fn insert_result(&self, _: Own, unit: &mut Unit<'_>, r: &MergeResult) -> Result<(), Fault> {
         own(unit, "merge result", &r.machine)?;
         let (outcome, merged_sha, how, note) = match &r.outcome {
             Outcome::Merged { sha, how } => ("merged", Some(sha.as_str()), Some(way(*how)), None),
@@ -231,21 +305,21 @@ impl MergesStore for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO merge_result(request_id, owner, created_at, repository_id, request_sha, outcome, merged_sha, how, note)
-                     VALUES (?1, ?2, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8)"
+                    "INSERT INTO merge_result(request_id, owner, created_at, repository_id, request_sha, outcome, merged_sha, how, note, with_turn)
+                     VALUES (?1, ?2, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
                 ),
-                params![r.request.as_str(), unit.owner(), r.repository.as_str(), r.request_sha, outcome, merged_sha, how, note],
+                params![r.request.as_str(), unit.owner(), r.repository.as_str(), r.request_sha, outcome, merged_sha, how, note, r.with_turn],
             )
             .map_err(fault)?;
         Ok(())
     }
 
-    fn result(&self, view: &View<'_>, request: &MergeRequestId, machine: &MachineId) -> Result<Option<MergeResult>, Fault> {
+    fn result(&self, _: Own, view: &View<'_>, request: &MergeRequestId, machine: &MachineId) -> Result<Option<MergeResult>, Fault> {
         view.conn()
             .query_row(
-                "SELECT request_id, owner, repository_id, request_sha, outcome, merged_sha, how, note FROM merge_result WHERE request_id = ?1 AND owner = ?2",
+                "SELECT request_id, owner, repository_id, request_sha, outcome, merged_sha, how, note, with_turn FROM merge_result WHERE request_id = ?1 AND owner = ?2",
                 params![request.as_str(), machine.as_str()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
             )
             .optional()
             .map_err(fault)?
@@ -253,7 +327,7 @@ impl MergesStore for Sqlite {
             .transpose()
     }
 
-    fn watch(&self, f: Box<dyn Fn(MergesChanged) + Send + Sync>) {
+    fn watch(&self, _: Own, f: Box<dyn Fn(MergesChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
             if let Some(notice) = notice(tables) {
                 f(notice);

@@ -243,3 +243,10 @@ pub mod rd {
         n.b.read(|v| projects::project(n.b, v, id)).unwrap().unwrap()
     }
 }
+
+/// Sends `stream` whole from one node to another, as the exchange will (the connection is
+/// N5's): what a second machine sees once the stream has arrived.
+pub fn copy(from: &Node, to: &Node, stream: &Stream) {
+    let whole = from.b.read_handle().build_whole(stream).unwrap();
+    to.b.apply_whole(&whole, workriver_store::Replace::Ordinary).unwrap();
+}

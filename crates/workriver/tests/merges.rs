@@ -29,6 +29,14 @@ fn shown(w: &World, c: &Calling, id: &MergeRequestId) -> MergeView {
     w.n.b.read(|v| merges::show(w.n.b, v, c, id)).unwrap()
 }
 
+/// What the request shows; its line must be here.
+fn shows(v: MergeView) -> Shows {
+    match v.shows {
+        Showing::Available(s) => s,
+        Showing::NotAvailable => panic!("reviews not available"),
+    }
+}
+
 /// A closed line of the team in `repository`, ready for a request.
 fn closed_line(w: &World, t: &Team, repository: &RepositoryId) -> LineId {
     let line = w.line(t, Some(repository));
@@ -103,7 +111,7 @@ fn who_may_do_what_of_a_merge() {
     // A teamlead of another intent may not read it (substitution).
     let u = w.team("two");
     not_allowed(w.n.b.read(|v| merges::show(w.n.b, v, &u.tl, &id)));
-    not_allowed(w.n.b.read(|v| merges::queue(w.n.b, v, &t.tl, &w.project)));
+    not_allowed(w.n.b.read(|v| merges::queue(w.n.b, v, &t.tl, &w.project, None, 200)));
 }
 
 #[test]
@@ -176,7 +184,7 @@ fn two_intents_one_merges_first_the_other_is_sent_back_and_requests_again() {
     w.merges().queue(&w.mc, &r3).unwrap();
     w.merges().turn(&w.mc, &r3).unwrap();
     w.merges().done(&two.tl, &r3, "t3", Way::MergeCommit).unwrap();
-    let all = w.n.b.read(|v| merges::of_intent(w.n.b, v, &two.tl, &two.intent)).unwrap();
+    let all = w.n.b.read(|v| merges::of_intent(w.n.b, v, &two.tl, &two.intent, None, 200)).unwrap();
     assert_eq!(all.iter().map(|v| v.shown).collect::<Vec<_>>(), vec![Shown::Withdrawn { turn_given: false }, Shown::Merged { with_turn: true }]);
 }
 
@@ -197,13 +205,13 @@ fn the_queue_is_the_projects_across_its_repositories() {
     }
     w.merges().done(&one.tl, &a, "a2", Way::FastForward).unwrap();
     w.merges().failed(&one.tl, &b, "the tests fail on the trunk").unwrap();
-    let queue = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project)).unwrap();
+    let queue = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 200)).unwrap();
     assert_eq!(queue.iter().map(|v| (v.request.id.clone(), v.request.repository.clone())).collect::<Vec<_>>(), vec![
+        (c.clone(), third),
         (a.clone(), w.remote.clone()),
-        (b.clone(), w.local_here.clone()),
-        (c.clone(), third)
+        (b.clone(), w.local_here.clone())
     ]);
-    let together = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.user, &one.intent)).unwrap();
+    let together = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.user, &one.intent, None, 200)).unwrap();
     assert_eq!(together.iter().map(|v| v.shown).collect::<Vec<_>>(), vec![Shown::Merged { with_turn: true }, Shown::Failed { with_turn: true }]);
     assert_eq!(together[1].result.as_ref().unwrap().outcome, Outcome::Failed { note: "the tests fail on the trunk".into() });
 }
@@ -220,10 +228,10 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     w.work().close_line(&t.tl, &line, "h").unwrap();
     // No review of this commit: shown, not refused.
     let id = w.merges().request(&t.tl, &line, "feat/x", "c1").unwrap();
-    let v = shown(&w, &w.mc, &id);
-    assert!(v.shows.reviews.is_empty());
-    assert_eq!(v.shows.implementations.len(), 1);
-    assert_eq!((v.shows.implementations[0].asked.clone(), v.shows.implementations[0].ran_model.clone()), (Some(model("codex", Some("gpt-5"))), None));
+    let v = shows(shown(&w, &w.mc, &id));
+    assert!(v.reviews.is_empty());
+    assert_eq!(v.implementations.len(), 1);
+    assert_eq!((v.implementations[0].asked.clone(), v.implementations[0].ran_model.clone()), (Some(model("codex", Some("gpt-5"))), None));
     // A review on the implementer's model, of this commit, with a finding; a review of
     // another line with the same commit is not counted.
     w.n.set_runs_model(&reviewer.id, Some("gpt-5-real"));
@@ -235,16 +243,113 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
         .deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![workriver::work::NewFinding { level: workriver::work::Level::P2, text: "x".into() }], reviewed_sha: Some("c1".into()) })
         .unwrap();
     w.delivered(&t, Kind::Review, Some(&other), &reviewer.id, &rc, Some("c1"));
-    let v = shown(&w, &w.mc, &id);
-    assert_eq!(v.shows.reviews.iter().map(|r| (r.task.clone(), r.ran_model.clone())).collect::<Vec<_>>(), vec![(review, Some("gpt-5-real".into()))]);
-    assert_eq!((v.shows.findings.open, v.shows.findings.unhandled), (1, 1));
+    let v = shows(shown(&w, &w.mc, &id));
+    assert_eq!(v.reviews.iter().map(|r| (r.task.clone(), r.ran_model.clone())).collect::<Vec<_>>(), vec![(review, Some("gpt-5-real".into()))]);
+    assert_eq!((v.findings.open, v.findings.unhandled), (1, 1));
     // Accepted with its fix not delivered: still unhandled; once delivered, handled.
     w.work().decide(&t.tl, &found[0], workriver::work::FindingState::Accepted, None).unwrap();
     w.work().reopen_line(&t.tl, &line).unwrap();
     let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(found[0].clone()), line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
-    assert_eq!((shown(&w, &w.mc, &id).shows.findings.accepted, shown(&w, &w.mc, &id).shows.findings.unhandled), (1, 1));
+    let f = shows(shown(&w, &w.mc, &id)).findings;
+    assert_eq!((f.accepted, f.unhandled), (1, 1));
     w.work().assign(&t.tl, &fix, &worker.id).unwrap();
     w.work().start_task(&wc, &fix).unwrap();
     w.work().deliver(&wc, &fix, &note("fixed")).unwrap();
-    assert_eq!(shown(&w, &w.mc, &id).shows.findings.unhandled, 0);
+    assert_eq!(shows(shown(&w, &w.mc, &id)).findings.unhandled, 0);
+}
+
+// --- the fix round: the reviews' findings and README 9.1's new cases ---
+
+#[test]
+fn a_turn_crossing_a_result_does_not_turn_it_into_merged_with_the_turn() {
+    // README 9.1; robustness P2-5, code review P2 (T13a/W20/W21/R9).
+    let w = World::new();
+    let b = Node::new(B);
+    let id = w.intent("remote");
+    w.work().delegate(&w.mc, &id, &b.me, None, None).unwrap();
+    copy(&w.n, &b, &workriver_store::Stream::PROJECT);
+    let here = b.not_serving();
+    let (work, merges) = (b.work(&here), b.merges(&here));
+    let lead = work.start_team(&workriver::access::Caller::workriver(), &id).unwrap().unwrap();
+    b.b.write(&workriver_unit::Side::Machine(b.me.clone()), |u| workriver::work::launched(b.b, u, &workriver::access::Principal::workriver(), &b.me, &id, Ok(()))).unwrap();
+    b.set_life(&lead, "running", false, None);
+    let tl = b.caller_of(&b.stand_agent(&lead));
+    let line = work.add_line(&tl, &id, &workriver::work::NewLine { title: "l".into(), repository: Some(w.remote.clone()), ..Default::default() }).unwrap();
+    work.close_line(&tl, &line, "ready").unwrap();
+    let r = merges.request(&tl, &line, "topic", "candidate").unwrap();
+    copy(&b, &w.n, b.b.machine());
+    // The page gives the turn; before it reaches B, B records the merge.
+    w.merges().queue(&w.mc, &r).unwrap();
+    w.merges().turn(&w.mc, &r).unwrap();
+    merges.done(&tl, &r, "result", Way::MergeCommit).unwrap();
+    copy(&b, &w.n, b.b.machine());
+    copy(&w.n, &b, &workriver_store::Stream::PROJECT);
+    assert_eq!(shown(&w, &w.mc, &r).shown, Shown::Merged { with_turn: false });
+    assert_eq!(b.b.read(|v| merges::show(b.b, v, &tl, &r)).unwrap().shown, Shown::Merged { with_turn: false });
+}
+
+#[test]
+fn the_queue_is_in_the_order_the_manager_queued_b_before_a() {
+    // README 9.1; robustness P2-6, code review P2 (W19/R9).
+    let w = World::new();
+    let one = w.team("one");
+    let two = w.team("two");
+    let a = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "a", "a1").unwrap();
+    let b = w.merges().request(&two.tl, &closed_line(&w, &two, &w.local_here), "b", "b1").unwrap();
+    let c = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "c", "c1").unwrap();
+    w.merges().queue(&w.mc, &b).unwrap();
+    w.merges().queue(&w.mc, &a).unwrap();
+    let read = |after: Option<&MergeRequestId>, limit| w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, after, limit)).unwrap().into_iter().map(|v| v.request.id).collect::<Vec<_>>();
+    // B then A; C, not queued yet, after them.
+    assert_eq!(read(None, 200), vec![b.clone(), a.clone(), c.clone()]);
+    // A request sent back keeps its number.
+    w.merges().send_back(&w.mc, &b, "later").unwrap();
+    assert_eq!(read(None, 200), vec![b.clone(), a.clone(), c.clone()]);
+    // In pages.
+    assert_eq!(read(None, 1), vec![b.clone()]);
+    assert_eq!(read(Some(&b), 1), vec![a.clone()]);
+    assert_eq!(read(Some(&a), 1), vec![c.clone()]);
+    assert!(read(Some(&c), 1).is_empty());
+    let numbers: Vec<i64> = [&b, &a].iter().map(|id| shown(&w, &w.mc, id).merge.unwrap().queue_no).collect();
+    assert_eq!(numbers, vec![1, 2]);
+}
+
+#[test]
+fn a_request_whose_line_is_not_here_shows_reviews_not_available() {
+    // Robustness P2-7.
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, Some(&w.remote));
+    w.delivered(&t, Kind::Review, Some(&line), &t.lead.id, &t.tl, Some("head"));
+    w.work().close_line(&t.tl, &line, "ready").unwrap();
+    let r = w.merges().request(&t.tl, &line, "topic", "head").unwrap();
+    assert_eq!(shows(shown(&w, &w.user, &r)).reviews.len(), 1);
+    w.n.raw().execute("DELETE FROM line WHERE id = ?1", [line.as_str()]).unwrap();
+    let v = shown(&w, &w.user, &r);
+    assert_eq!((v.shows, v.shown), (Showing::NotAvailable, Shown::Requested));
+}
+
+#[test]
+fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
+    // Code review P2 (T5/T11/R9).
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, Some(&w.remote));
+    let (reviewer, rc) = w.worker(&t, &model("codex", None));
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), ..new_task(Kind::Review, "r") }).unwrap();
+    w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
+    w.work().start_task(&rc, &review).unwrap();
+    let f = w
+        .work()
+        .deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![workriver::work::NewFinding { level: workriver::work::Level::P2, text: "x".into() }], reviewed_sha: Some("c1".into()) })
+        .unwrap();
+    w.work().decide(&t.tl, &f[0], workriver::work::FindingState::Accepted, None).unwrap();
+    let first = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f[0].clone()), line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    w.work().drop_task(&t.tl, &first).unwrap();
+    let second = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f[0].clone()), line: Some(line.clone()), ..new_task(Kind::Implement, "fix again") }).unwrap();
+    w.work().start_task(&t.tl, &second).unwrap();
+    w.work().deliver(&t.tl, &second, &note("fixed")).unwrap();
+    w.work().close_line(&t.tl, &line, "h").unwrap();
+    let r = w.merges().request(&t.tl, &line, "b", "c1").unwrap();
+    assert_eq!(shows(shown(&w, &w.mc, &r)).findings, FindingCounts { accepted: 1, ..FindingCounts::default() });
 }

@@ -1,11 +1,17 @@
 //! The port of `work` (code.md 4.5): its records and their reads and writes, in its own
-//! terms, and its change notice. An intent is the project's record: a unit that writes it
+//! terms, and its change notice. The module is private: outside `work` the port is the bound
+//! [`super::WorkStore`] and nothing more, and every method takes [`Own`], which only `work`
+//! can make, so not even generic code holding that bound can call one (code.md 4.5 item 2). An intent is the project's record: a unit that writes it
 //! is opened for the project's side. Everything else here is the team's work, written by
 //! the team's machine: a unit that writes it is opened for that machine's side (data.md 2).
 
 use workriver_unit::{Backend, Fault};
 
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
+
+/// The witness of a call from inside `work`.
+#[derive(Clone, Copy)]
+pub struct Own(pub(in crate::work) ());
 use crate::projects::Model;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,91 +218,115 @@ pub struct WorkChanged {
     pub intents: bool,
     pub teams: bool,
     pub lines: bool,
-    /// Tasks, their dependencies, evidence, notes and commits.
+    /// Tasks, their dependencies, evidence and notes.
     pub tasks: bool,
     pub findings: bool,
 }
 
+/// `work`'s port: its reads and writes, in its own terms. Only `work` names it.
+///
 /// Every read of one record that a unit then writes on carries the same need: read in a
 /// unit, the record cannot change before that unit commits (the state check).
-pub trait WorkStore: Backend {
-    fn insert_intent(&self, unit: &mut Self::Unit<'_>, intent: &Intent) -> Result<(), Fault>;
+pub trait Port: Backend {
+    fn insert_intent(&self, own: Own, unit: &mut Self::Unit<'_>, intent: &Intent) -> Result<(), Fault>;
     /// Writes every field of an intent that is here but its project and number.
-    fn update_intent(&self, unit: &mut Self::Unit<'_>, intent: &Intent) -> Result<(), Fault>;
+    fn update_intent(&self, own: Own, unit: &mut Self::Unit<'_>, intent: &Intent) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
-    fn intent(&self, view: &Self::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault>;
-    /// A project's intents, by rank, then number.
-    fn intents_of(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault>;
+    fn intent(&self, own: Own, view: &Self::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault>;
+    /// A project's intents, by rank, then number, then id.
+    fn intents_of(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault>;
     /// The highest display number of a project's intents.
     /// Needs: serial with every other taker of a number in that project.
-    fn last_intent_no(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault>;
+    fn last_intent_no(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Option<i64>, Fault>;
     /// The intents that supersede `intent` or were split from it.
-    fn followed_by(&self, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<IntentId>, Fault>;
+    fn followed_by(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<IntentId>, Fault>;
     /// The intents delegated to `machine` and not ended, in the order they were made.
-    fn delegated_to(&self, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault>;
+    fn delegated_to(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault>;
 
     /// Writes a team as `team.machine`'s record: the unit must be opened for that side.
-    fn insert_team(&self, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
-    fn update_team(&self, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
+    fn insert_team(&self, own: Own, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
+    fn update_team(&self, own: Own, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
     /// The team of `intent` that `machine` wrote, if one is here.
     /// Needs: read in a unit, it cannot change before that unit commits (the fence).
-    fn team(&self, view: &Self::View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault>;
-    /// The teams `machine` wrote that are `starting`, `working` or `failed`.
-    fn live_teams(&self, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Team>, Fault>;
+    fn team(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault>;
+    /// The teams `machine` wrote that are in one of `states`, in the order they were made.
+    fn teams_in(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, states: &[TeamState]) -> Result<Vec<Team>, Fault>;
 
-    fn insert_line(&self, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
+    fn insert_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
     /// Writes the fields of a line that change: its title, branch, base, worktree, state and
     /// handoff. Its intent, number and repository stay.
-    fn update_line(&self, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
+    fn update_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
-    fn line(&self, view: &Self::View<'_>, id: &LineId) -> Result<Option<Line>, Fault>;
+    fn line(&self, own: Own, view: &Self::View<'_>, id: &LineId) -> Result<Option<Line>, Fault>;
     /// An intent's lines, by number.
+    fn lines_of(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault>;
+    /// The first open line of an intent, by number, if one.
     /// Needs: read in a unit, no other unit adds or reopens one before it commits (`team
     /// finish`).
-    fn lines_of(&self, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault>;
+    fn open_line(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<Line>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.
-    fn last_line_no(&self, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
+    fn last_line_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
     /// Whether a line in `repository` is open, of any machine whose rows are here.
     /// Needs: read in a unit, no line of this machine opens before it commits.
-    fn open_line_in(&self, view: &Self::View<'_>, repository: &RepositoryId) -> Result<bool, Fault>;
+    fn open_line_in(&self, own: Own, view: &Self::View<'_>, repository: &RepositoryId) -> Result<bool, Fault>;
+    /// How many review rounds each line of an intent had: its delivered reviews' distinct
+    /// reviewed commits. Lines with none are left out.
+    fn review_rounds(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<(LineId, i64)>, Fault>;
 
-    fn insert_task(&self, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
-    /// Writes every field of a task that is here but its intent, number, kind and thread.
-    fn update_task(&self, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
+    fn insert_task(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
+    /// Writes every field of a task that is here but its intent, number, kind, blindness and
+    /// thread.
+    fn update_task(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
-    fn task(&self, view: &Self::View<'_>, id: &TaskId) -> Result<Option<Task>, Fault>;
-    /// An intent's tasks, by number.
+    fn task(&self, own: Own, view: &Self::View<'_>, id: &TaskId) -> Result<Option<Task>, Fault>;
+    /// A page of an intent's tasks by number: those numbered above `after` (from the first
+    /// when none), at most `limit`.
+    fn tasks_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<i64>, limit: u32) -> Result<Vec<Task>, Fault>;
+    /// The first task of an intent, by number, that is not delivered, dropped or answered.
     /// Needs: read in a unit, no other unit adds or reopens one before it commits (`team
     /// finish`).
-    fn tasks_of(&self, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Task>, Fault>;
+    fn unsettled_task(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<Task>, Fault>;
+    /// The `todo` gates of an intent, by number.
+    fn todo_gates(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;
+    /// The tasks of a line, by number.
+    fn tasks_of_line(&self, own: Own, view: &Self::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.
-    fn last_task_no(&self, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
+    fn last_task_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
     /// The blind tasks `agent` holds that are not delivered or dropped.
     /// Needs: read in a unit, no other unit gives it one before that unit commits (at most
     /// one).
-    fn blind_held(&self, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
+    fn blind_held(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
     /// Records that `task` comes after `after`.
-    fn put_dep(&self, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault>;
-    /// The tasks `task` comes after.
+    fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault>;
+    /// What each of `tasks` comes after: (task, after) pairs.
     /// Needs: read in a unit, none of them changes state before it commits (a gate waits).
-    fn deps_of(&self, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<TaskId>, Fault>;
+    fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId)>, Fault>;
 
-    fn insert_finding(&self, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
+    fn insert_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
     /// Writes a finding's state, decided note and fix task.
-    fn update_finding(&self, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
+    fn update_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
-    fn finding(&self, view: &Self::View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault>;
-    /// A review task's findings, by number.
-    fn findings_of(&self, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<Finding>, Fault>;
+    fn finding(&self, own: Own, view: &Self::View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault>;
+    /// The findings of `tasks`, at most `each` per task, each task's by number.
+    fn findings_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Finding>, Fault>;
+    /// A page of one task's findings by number: those above `after`, at most `limit`.
+    fn findings_page(&self, own: Own, view: &Self::View<'_>, task: &TaskId, after: Option<i64>, limit: u32) -> Result<Vec<Finding>, Fault>;
+    /// The findings of a line's reviews: each one's state, and whether a delivered task has
+    /// it as its cause.
+    fn line_findings(&self, own: Own, view: &Self::View<'_>, line: &LineId) -> Result<Vec<(FindingState, bool)>, Fault>;
 
-    fn insert_evidence(&self, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
-    /// A task's evidence, in the order it was added.
-    fn evidence_of(&self, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<Evidence>, Fault>;
+    fn insert_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
+    /// The evidence of `tasks`, at most `each` per task, each task's in the order added.
+    fn evidence_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Evidence>, Fault>;
+    /// A page of one task's evidence in the order added: after `after`, at most `limit`.
+    fn evidence_page(&self, own: Own, view: &Self::View<'_>, task: &TaskId, after: Option<&EvidenceId>, limit: u32) -> Result<Vec<Evidence>, Fault>;
 
-    fn insert_note(&self, unit: &mut Self::Unit<'_>, note: &Note) -> Result<(), Fault>;
-    /// A task's notes, in the order they were added.
-    fn notes_of(&self, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<Note>, Fault>;
+    fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, note: &Note) -> Result<(), Fault>;
+    /// The notes of `tasks`, at most `each` per task, each task's in the order added.
+    fn notes_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], each: u32) -> Result<Vec<Note>, Fault>;
+    /// A page of one task's notes in the order added: after `after`, at most `limit`.
+    fn notes_page(&self, own: Own, view: &Self::View<'_>, task: &TaskId, after: Option<&NoteId>, limit: u32) -> Result<Vec<Note>, Fault>;
 
     /// Calls `f` after every committed change to these records, outside the unit.
-    fn watch(&self, f: Box<dyn Fn(WorkChanged) + Send + Sync>);
+    fn watch(&self, own: Own, f: Box<dyn Fn(WorkChanged) + Send + Sync>);
 }
