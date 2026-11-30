@@ -41,8 +41,9 @@ impl Store {
     /// Replaces this copy of another's stream by a whole content, in one transaction and
     /// without capture: the watermark; the check over the whole changeset; the delete of that
     /// owner's rows; the inserts, their change count checked, any conflict rolling back everything;
-    /// the stream's packets dropped; the progress set to the watermark and based on the
-    /// present schema. Like [`Store::apply`], it does not bound what it is given.
+    /// every derived table emptied ([`crate::Schema::with_derived`]); the stream's packets
+    /// dropped; the progress set to the watermark and based on the present schema. Like
+    /// [`Store::apply`], it does not bound what it is given.
     pub fn apply_whole(&self, w: &Whole, replace: Replace) -> Result<Commit> {
         self.apply_whole_with(w, replace, || Ok::<(), Error>(()))
     }
@@ -96,6 +97,11 @@ impl Store {
             }
         }
         apply_changeset(conn, &checked, &w.stream, &w.changeset)?;
+        // What was derived from rows that may have gone, come back in another order, or come
+        // from another history: none of it is kept.
+        for d in self.derived.iter() {
+            conn.execute(&format!("DELETE FROM main.\"{d}\""), [])?;
+        }
         let mut tables = checked.tables;
         tables.extend(deleted_tables);
         local::delete_packets(conn, &w.stream, i64::MAX)?;

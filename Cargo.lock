@@ -2283,6 +2283,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "workriver-chat"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "workriver-store",
+ "workriver-unit",
+]
+
+[[package]]
 name = "workriver-core"
 version = "0.1.0"
 dependencies = [

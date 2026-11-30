@@ -1,4 +1,5 @@
-//! The unit of work every storage port names (docs/design/next/code.md section 4.5).
+//! The unit of work every storage port names (docs/design/next/code.md section 4.5), and
+//! the ids two crates name (code.md section 4.2).
 //!
 //! An owner of tables defines its port as a trait on [`Backend`] and writes its rules
 //! against that trait alone; each backend implements every port once. What a port's method
@@ -56,18 +57,8 @@ pub struct MachineId(String);
 
 impl MachineId {
     pub fn parse(id: &str) -> Result<MachineId, BadMachineId> {
-        let canonical = id.len() == 36
-            && id.bytes().enumerate().all(|(i, b)| match i {
-                8 | 13 | 18 | 23 => b == b'-',
-                _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
-            });
-        if !canonical {
-            // Keep at most 64 characters, even when the input is much larger.
-            let given = match id.char_indices().nth(63) {
-                Some((end, last)) if end + last.len_utf8() < id.len() => format!("{}…", &id[..end]),
-                _ => id.to_owned(),
-            };
-            return Err(BadMachineId(given));
+        if !canonical(id) {
+            return Err(BadMachineId(bounded(id)));
         }
         Ok(MachineId(id.to_string()))
     }
@@ -82,6 +73,85 @@ impl fmt::Display for MachineId {
         f.write_str(&self.0)
     }
 }
+
+/// Whether `id` is a UUID in its one canonical spelling: lower case, hyphenated.
+fn canonical(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
+}
+
+/// At most 64 characters of `id`, even when the input is much larger.
+fn bounded(id: &str) -> String {
+    match id.char_indices().nth(63) {
+        Some((end, last)) if end + last.len_utf8() < id.len() => format!("{}…", &id[..end]),
+        _ => id.to_owned(),
+    }
+}
+
+macro_rules! ids {
+    ($($(#[$doc:meta])* $name:ident: $what:literal;)*) => {$(
+        $(#[$doc])*
+        /// One canonical spelling, a lower-case UUID, so that two different records are never
+        /// equal as text. Only `parse` makes one.
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn parse(id: &str) -> Result<$name, BadId> {
+                if !canonical(id) {
+                    return Err(BadId { what: $what, given: bounded(id) });
+                }
+                Ok($name(id.to_string()))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    )*};
+}
+
+ids! {
+    /// An agent's id, stable for its whole life (data.md section 3).
+    AgentId: "agent id";
+    /// A chat message's id.
+    MessageId: "message id";
+    /// A project's id; it names the project's channel.
+    ProjectId: "project id";
+    /// An intent's id; it names the intent's channel.
+    IntentId: "intent id";
+}
+
+/// A text that is not the id it was read as. [`BadId::given`] keeps at most 64 characters
+/// of diagnostic text, including a trailing ellipsis for a shortened input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BadId {
+    what: &'static str,
+    given: String,
+}
+
+impl BadId {
+    pub fn given(&self) -> &str {
+        &self.given
+    }
+}
+
+impl fmt::Display for BadId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "not a {} in its canonical spelling (a lower-case UUID)", self.what)
+    }
+}
+
+impl std::error::Error for BadId {}
 
 /// A text that is not a machine id. [`BadMachineId::given`] keeps at most 64 characters
 /// of diagnostic text, including a trailing ellipsis for a shortened input.
