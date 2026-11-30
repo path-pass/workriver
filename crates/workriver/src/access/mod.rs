@@ -26,7 +26,9 @@ use std::marker::PhantomData;
 
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
-pub use inventory::{Action, AgentRef, PeerFacts, Place, Row, Scope, Section, TaskRef, Target, authorize, rows};
+pub use inventory::{Action, AgentRef, PeerFacts, Row, Scope, Section, TaskRef, Target, authorize, rows};
+/// An agent's role, as its row says: chat's, one type for both.
+pub use workriver_chat::Role;
 pub use store::{AccessChanged, AccessStore, Bound, Standing, Token};
 
 use crate::ids::{self, AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
@@ -65,14 +67,6 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
-
-/// An agent's role, as its row says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Role {
-    Manager,
-    Teamlead,
-    Worker,
-}
 
 /// The kind of principal a row names (permissions.md section 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -315,7 +309,7 @@ fn principal<'v>(c: &Credential, binding: Binding<'_>) -> Result<Principal<'v>, 
 /// A binding that is not a record the owners write is damage, refused here and never a
 /// panic later: a manager has no intent, a teamlead and a worker have one, and a blind
 /// review is a worker's, in its intent.
-fn consistent(a: &AgentRef, blind: Option<&BlindTask>) -> Result<(), Error> {
+pub(crate) fn consistent(a: &AgentRef, blind: Option<&BlindTask>) -> Result<(), Error> {
     let broken = |why: String| Err(Error::Fault(Fault::new(FaultKind::Broken, why)));
     match (a.role, &a.intent) {
         (Role::Manager, Some(_)) => return broken(format!("manager {} has an intent", a.id)),
@@ -506,7 +500,7 @@ pub enum Thing<'a> {
     /// A finding or a piece of evidence: who wrote it, and for which task.
     Written { by: &'a AgentId, task: &'a TaskId },
     /// A message, by its place (and its id, for a thread's root).
-    Message(&'a Place, &'a MessageId),
+    Message(&'a chat::Place, &'a MessageId),
     /// Anything else a card refers to.
     Other,
 }
@@ -520,7 +514,7 @@ pub fn sight(p: &Principal<'_>, thing: Thing<'_>) -> Sight {
     let whole = match thing {
         Thing::Task(t) => t == &b.task,
         Thing::Written { by, task } => Some(by) == p.agent_id() && task == &b.task,
-        Thing::Message(place, id) => chat::Places::Thread { intent: b.intent.clone(), root: b.thread_root.clone() }.holds(place, Some(id)),
+        Thing::Message(place, id) => chat::holds(&chat::Places::Thread { intent: b.intent.clone(), root: b.thread_root.clone() }, None, place, Some(id)),
         Thing::Other => false,
     };
     if whole { Sight::Whole } else { Sight::IdOnly }

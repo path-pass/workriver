@@ -13,16 +13,18 @@
 //! `merge_result.with_turn` is what the team saw when it wrote the result. The queue's order
 //! is the manager's own calls, stored as `merge.queue_no`.
 
+mod posts;
 pub mod sqlite;
 mod store;
 
+pub use posts::ChatPosts;
 pub use store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, Outcome, RequestState, Way};
 
 use store::{Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
-use crate::access::chat::{self, Scope};
-use crate::access::{Action, Caller, Error, Place, Row, Target, authorize};
+use crate::access::chat::{self, Place, Scope};
+use crate::access::{Action, Caller, Error, Row, Target, authorize};
 use crate::ids::{IntentId, LineId, MergeId, MergeRequestId, MessageId, ProjectId, TaskId};
 use crate::projects::{Here, Model, ProjectsStore, require_serving};
 use crate::work::{self, FindingState, Intent, Kind, LineState, TaskState, WorkStore};
@@ -55,18 +57,19 @@ const O: Own = Own(());
 pub const MOST_PER_PAGE: u32 = 200;
 
 /// The messages `merges` posts, each in the unit that writes its record, all in the intent's
-/// channel; each takes the author's chat scope as `access` builds it and the request. OPEN:
-/// the chat crate's `post`, wired in a later slice (with an `ord` for a post in the
-/// project's side).
+/// channel (chat.md 7); each takes the author's chat scope as `access` builds it and the
+/// request. [`ChatPosts`] writes them through the chat crate. A post chat refuses refuses
+/// the command.
 pub trait Posts<B: Backend>: Send + Sync {
     /// A request, to the manager.
-    fn requested(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Fault>;
-    /// "Your turn", to the teamlead.
-    fn turn(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Fault>;
-    /// A sending back with what to take in first, to the teamlead.
-    fn returned(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, note: &str) -> Result<MessageId, Fault>;
+    fn requested(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error>;
+    /// "Your turn", to the teamlead. Written in the project's side.
+    fn turn(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error>;
+    /// A sending back with what to take in first, to the teamlead. Written in the project's
+    /// side.
+    fn returned(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, note: &str) -> Result<MessageId, Error>;
     /// A result, to the manager.
-    fn result(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Fault>;
+    fn result(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Error>;
 }
 
 /// `merges` over one backend, with where it runs and what it posts through.
@@ -103,7 +106,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if request.machine != self.here.me {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is machine {}'s", request.machine)));
             }
-            let by = chat::scope(&p)?;
+            let by = chat::scope(self.b, view, &p)?;
             f(unit, by, row, intent, request)
         })
     }
@@ -120,7 +123,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let row = authorize(&p, Action::MergeRequest, &Target::intent(&intent.project, &intent.id))?;
             work::require_on_machine(&p, &self.here.me, row)?;
             work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
-            let by = chat::scope(&p)?;
+            let by = chat::scope(self.b, view, &p)?;
             if l.state != LineState::Closed {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", l.no, l.state)));
             }
@@ -208,7 +211,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 return Err(Error::Invalid(format!("{row}: merge request {id} has a result here")));
             }
             let merge = self.b.merge_of(O, view, id)?;
-            let by = chat::scope(&p)?;
+            let by = chat::scope(self.b, view, &p)?;
             f(unit, by, row, intent, request, merge)
         })
     }

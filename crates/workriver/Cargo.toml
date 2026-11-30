@@ -14,6 +14,9 @@ workriver-scan.workspace = true
 # its adapters implement them for.
 workriver-unit.workspace = true
 workriver-store.workspace = true
+# Chat (docs/design/next/chat.md): `access` builds its scope and routing, `work` and
+# `merges` post their notices through it.
+workriver-chat.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow = "1.0.104"

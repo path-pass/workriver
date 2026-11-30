@@ -3,13 +3,18 @@
 //! so two different ids are never equal as text.
 //!
 //! An id carries no right (permissions.md section 1 rule 4): it only names a record.
+//!
+//! The ids two crates name (`MachineId`, `AgentId`, `MessageId`, `ProjectId`, `IntentId`)
+//! are `workriver-unit`'s, one type each for the chat crate and this one (code.md 4.2);
+//! they only parse there, and [`Fresh`] makes new ones here. The ids only this crate names
+//! are its own, below.
 
 use std::fmt;
 use std::io::Read;
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use workriver_unit::MachineId;
+pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId};
 
 /// A text that is not an id in its canonical spelling.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,14 +64,10 @@ macro_rules! id {
     };
 }
 
-id!(ProjectId);
 id!(RepositoryId);
 id!(TodoId);
 id!(HubId);
-id!(IntentId);
 id!(TaskId);
-id!(AgentId);
-id!(MessageId);
 id!(TeamId);
 id!(LineId);
 id!(FindingId);
@@ -78,6 +79,25 @@ id!(
     /// An input's id (inputs.md 1.1): a gate's answer names it.
     InputId
 );
+
+/// A new id of a record this machine writes, for the ids `workriver-unit` holds (which
+/// only parse there): `AgentId::new()` with this trait in scope.
+pub trait Fresh: Sized {
+    fn new() -> Self;
+}
+
+macro_rules! fresh {
+    ($($name:ident),*) => {$(
+        impl Fresh for $name {
+            fn new() -> $name {
+                // A UUIDv7 as made here is always in the canonical spelling.
+                $name::parse(&uuid_v7()).expect("a new UUIDv7 is canonical")
+            }
+        }
+    )*};
+}
+
+fresh!(AgentId, IntentId, MessageId, ProjectId);
 
 fn canonical(s: &str) -> bool {
     s.len() == 36
@@ -134,20 +154,30 @@ mod tests {
 
     #[test]
     fn a_new_id_is_a_canonical_uuid_v7() {
-        let id = ProjectId::new();
+        let id = TaskId::new();
         assert!(canonical(id.as_str()), "{id}");
         assert_eq!(&id.as_str()[14..15], "7");
         assert!(matches!(&id.as_str()[19..20], "8" | "9" | "a" | "b"));
+        assert_ne!(TaskId::new(), id);
+        assert_eq!(TaskId::parse(id.as_str()), Ok(id));
+    }
+
+    #[test]
+    fn workriver_unit_s_ids_are_made_here_the_same_way() {
+        let id = ProjectId::new();
+        assert!(canonical(id.as_str()), "{id}");
+        assert_eq!(&id.as_str()[14..15], "7");
         assert_ne!(ProjectId::new(), id);
         assert_eq!(ProjectId::parse(id.as_str()), Ok(id));
+        assert!(canonical(AgentId::new().as_str()) && canonical(IntentId::new().as_str()) && canonical(MessageId::new().as_str()));
     }
 
     #[test]
     fn only_the_canonical_spelling_parses() {
-        assert!(ProjectId::parse("0193A000-0000-7000-8000-00000000000A").is_err());
-        assert!(ProjectId::parse("0193a000000070008000000000000000").is_err());
-        assert!(ProjectId::parse("").is_err());
+        assert!(TaskId::parse("0193A000-0000-7000-8000-00000000000A").is_err());
+        assert!(TaskId::parse("0193a000000070008000000000000000").is_err());
+        assert!(TaskId::parse("").is_err());
         let long = "x".repeat(500);
-        assert_eq!(ProjectId::parse(&long).unwrap_err().0.chars().count(), 64);
+        assert_eq!(TaskId::parse(&long).unwrap_err().0.chars().count(), 64);
     }
 }

@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use workriver_unit::{Backend, Fault, Side};
 
 use crate::access::{Action, Caller, Error, Row, Target, authorize};
-use crate::ids::{HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
+use crate::ids::{Fresh, HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
 /// The page machine as a machine remembers it: its number and its machine (sync.md 5).
 #[derive(Clone, Debug, PartialEq, Eq)]

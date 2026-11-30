@@ -1,6 +1,7 @@
 //! A machine for the next model's module tests: the real SQLite backend over its own data
-//! directory with the schema of the modules built so far, put together as `node` will, and
-//! callers made the real way, from tokens, bound inside each operation's unit.
+//! directory with the schema of the modules built so far and the chat crate's, put together
+//! as `node` will (chat with `work`'s `team_of`), and callers made the real way, from tokens,
+//! bound inside each operation's unit.
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
@@ -8,7 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
-use workriver::ids::{AgentId, IntentId, MachineId, ProjectId, TodoId};
+use workriver::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TodoId};
+use workriver_chat::Chat;
 use workriver::projects::{self, Here, How, Machine, PageMachine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite::{self, Result as SqlResult};
 use workriver_store::{Schema, Sqlite, Stream, Version, View};
@@ -35,11 +37,14 @@ fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     projects::sqlite::v1(conn)?;
     workriver::work::sqlite::v1(conn)?;
     workriver::merges::sqlite::v1(conn)?;
+    workriver_chat::sqlite::create(conn)?;
     stand::v1(conn)
 }
 
 pub fn schema() -> Schema {
-    Schema::new(vec![Version { tables: [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat(), step: v1 }]).unwrap()
+    let mut tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat();
+    tables.extend(workriver_chat::sqlite::tables());
+    Schema::new(vec![Version { tables, step: v1 }]).unwrap()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests
@@ -71,6 +76,11 @@ impl TestFacts {
         self.agents.lock().unwrap().insert(row.agent.id.clone(), row);
     }
 
+    /// What the facts answer for `id` is `row`, whatever agent it names.
+    pub fn put_as(&self, id: &AgentId, row: AgentRow) {
+        self.agents.lock().unwrap().insert(id.clone(), row);
+    }
+
     pub fn remove(&self, agent: &AgentId) {
         self.agents.lock().unwrap().remove(agent);
     }
@@ -99,14 +109,18 @@ pub struct Node {
     pub stand: &'static Stand,
     /// What `sync` remembers as the highest page machine seen; read in each unit.
     pub remembered: Arc<Mutex<Option<PageMachine>>>,
+    /// Chat over this node's backend, with `work`'s `team_of`, as `node` puts it together.
+    pub chat: &'static Chat<Sqlite>,
 }
 
 impl Node {
     pub fn new(machine: &str) -> Node {
         let dir = TempDir::new().unwrap();
         let me = mid(machine);
-        let b: &'static Sqlite = Box::leak(Box::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap()));
-        Node { dir, b, me, facts: Box::leak(Box::default()), stand: Box::leak(Box::new(Stand { b })), remembered: Arc::default() }
+        let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap());
+        let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
+        let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i))));
+        Node { dir, b, me, facts: Box::leak(Box::default()), stand: Box::leak(Box::new(Stand { b })), remembered: Arc::default(), chat }
     }
 
     fn here(&self, service_runs: bool) -> Here<Sqlite> {

@@ -9,7 +9,7 @@ use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
-use crate::ids::{AgentId, BadId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
+use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::Model;
 
 const INTENT: Table = Table {
@@ -161,11 +161,11 @@ fn one(changed: usize, table: &str) -> Result<(), Fault> {
     }
 }
 
-fn id<T>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, BadId>) -> Result<T, Fault> {
+fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
     parse(s).map_err(|_| broken(table, "an id not in its canonical spelling"))
 }
 
-fn opt<T>(table: &str, s: Option<String>, parse: impl Fn(&str) -> Result<T, BadId>) -> Result<Option<T>, Fault> {
+fn opt<T, E>(table: &str, s: Option<String>, parse: impl Fn(&str) -> Result<T, E>) -> Result<Option<T>, Fault> {
     s.map(|s| id(table, &s, &parse)).transpose()
 }
 

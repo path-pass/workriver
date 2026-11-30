@@ -8,8 +8,9 @@
 mod node;
 
 use node::*;
-use workriver::access::{self, Action, AgentRef, BlindTask, Caller, Error, PeerFacts, Place, Principal, Role, TaskRef, Target, Who};
-use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use workriver::access::chat::{Channel, Place};
+use workriver::access::{self, Action, AgentRef, BlindTask, Caller, Error, PeerFacts, Principal, Role, TaskRef, Target, Who};
+use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use workriver_unit::Backend;
 
 use Action as A;
@@ -266,8 +267,8 @@ impl World {
             "raised" | "itself" => Target::agent(self.own(p)),
             "source" => Target { followed_by: vec![i], ..Target::intent(&self.p1, &self.i0) },
             "blind-task" => Target::task(&self.p1, &self.i1, TaskRef { id: self.blind.task.clone(), agent: Some(self.blind_agent.id.clone()) }),
-            "channels" => Target::place(Place { project: self.p1.clone(), intent: p.intent().cloned(), root: None }),
-            "thread" => Target::place(Place { project: self.p1.clone(), intent: Some(self.i1.clone()), root: Some(self.blind.thread_root.clone()) }),
+            "channels" => place_target(&self.p1, p.intent().cloned(), None),
+            "thread" => place_target(&self.p1, Some(self.i1.clone()), Some(self.blind.thread_root.clone())),
             "its-agent" => Target::agent(self.worker.clone()),
             "paired" => self.peer(|_| {}),
             "page" => self.peer(|f| f.page_machine = Some(mid(B))),
@@ -298,11 +299,11 @@ impl World {
             "source" => Target { followed_by: vec![self.i2.clone()], ..Target::intent(&self.p1, &self.i0) },
             "blind-task" => Target::task(&self.p1, &self.i1, TaskRef { id: TaskId::new(), agent: Some(self.blind_agent.id.clone()) }),
             "channels" => match p.who() {
-                Who::Manager => Target::place(Place { project: self.p2.clone(), intent: None, root: None }),
-                _ => Target::place(Place { project: self.p1.clone(), intent: Some(self.i2.clone()), root: None }),
+                Who::Manager => place_target(&self.p2, None, None),
+                _ => place_target(&self.p1, Some(self.i2.clone()), None),
             },
             // The channel of its own intent, and another thread of it.
-            "thread" => Target::place(Place { project: self.p1.clone(), intent: Some(self.i1.clone()), root: Some(MessageId::new()) }),
+            "thread" => place_target(&self.p1, Some(self.i1.clone()), Some(MessageId::new())),
             // Its agent at another generation.
             "its-agent" => Target::agent(AgentRef { generation: 2, ..self.worker.clone() }),
             // A call that is not a peer call; an unregistered peer is not bound at all.
@@ -318,6 +319,13 @@ impl World {
 }
 
 /// The scope of a row's second object, if it relates two.
+/// A chat place as a target: an intent's channel when `intent` is set, the project's
+/// otherwise; `project` is the place's project as `work`'s `team_of` says.
+fn place_target(project: &ProjectId, intent: Option<IntentId>, root: Option<MessageId>) -> Target {
+    let channel = intent.map_or(Channel::Project(project.clone()), Channel::Intent);
+    Target::place(project, Place { channel, root })
+}
+
 fn second(text: &'static str) -> Option<&'static str> {
     text.split("; ").find_map(|part| part.strip_prefix("second:"))
 }
@@ -411,7 +419,7 @@ fn section_8_substitution_is_refused() {
         assert!(access::authorize(worker, A::ReadTasks, &other_task).is_err());
         assert!(access::authorize(worker, A::ReadMerges, &Target::intent(&w.p1, &w.i2)).is_err());
         // R16 with a hash it knows from another message: the attachment's own message decides.
-        let elsewhere = Target::place(Place { project: w.p1.clone(), intent: Some(w.i2.clone()), root: None });
+        let elsewhere = place_target(&w.p1, Some(w.i2.clone()), None);
         assert!(access::authorize(worker, A::ReadAttachment, &elsewhere).is_err());
         // T15 with a worker of another intent.
         assert!(access::authorize(teamlead, A::AgentStop, &Target::agent(w.other_worker.clone())).is_err());
@@ -494,7 +502,7 @@ fn a_blind_worker_posts_in_its_thread_only_even_when_a_message_is_named() {
     let w = world();
     w.run(|principals| {
         let blind = &principals[4];
-        let main_line = Target { message: Some(w.blind.thread_root.clone()), ..Target::place(Place { project: w.p1.clone(), intent: Some(w.i1.clone()), root: None }) };
+        let main_line = Target { message: Some(w.blind.thread_root.clone()), ..place_target(&w.p1, Some(w.i1.clone()), None) };
         for action in [A::ChatPost, A::AttachmentAdd] {
             assert!(access::authorize(blind, action, &main_line).is_err(), "{action} on the main line");
         }
