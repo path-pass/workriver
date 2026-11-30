@@ -1,0 +1,420 @@
+//! permissions.md sections 3 to 7 at the table's level (README 9.1 item 31): for every row,
+//! each principal it allows succeeds within its scope and is refused outside it; every
+//! other principal is refused. The rows are written here a second time, from the text, so
+//! that the table in code is checked against the text and not against itself. A row's state
+//! is checked by the module that owns its target (tests/projects.rs for W1-W7, W18, L1).
+//! Also section 8's cases that are decided by authorization alone.
+
+mod node;
+
+use node::*;
+use workriver::access::{self, Action, AgentRef, BlindTask, Error, PeerFacts, Place, Principal, Role, TaskRef, Target, Who};
+use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+
+use Action as A;
+
+/// permissions.md, row by row: its actions, and "who:scope|scope; who:scope" as written there
+/// (a bare who has no scope).
+const TEXT: &[(&str, &[Action], &str)] = &[
+    ("W1", &[A::ProjectMake], "user"),
+    ("W2", &[A::ProjectEdit], "user"),
+    ("W3", &[A::ProjectRepository], "user"),
+    ("W4", &[A::ProjectMachineApprovals], "user"),
+    ("W5", &[A::ProjectArchive], "user"),
+    ("W6", &[A::ProjectStartManager], "user"),
+    ("W7", &[A::MachineRegister], "user"),
+    ("W8", &[A::IntentMake], "user; manager:project"),
+    ("W9", &[A::IntentEdit], "user; manager:project"),
+    ("W10", &[A::IntentLeadModel], "user; manager:project"),
+    ("W11", &[A::IntentRank], "user; manager:project"),
+    ("W12", &[A::IntentDelegate], "user; manager:project"),
+    ("W13", &[A::IntentStartTeam], "user; manager:project"),
+    ("W14", &[A::IntentAbandon], "user; manager:project"),
+    ("W15", &[A::IntentSupersede], "user; manager:project"),
+    ("W16", &[A::IntentSplit], "user; manager:project"),
+    ("W17", &[A::IntentDone], "user; manager:project"),
+    ("W18", &[A::TodoWrite], "user; manager:project"),
+    ("W19", &[A::MergeQueue], "user; manager:project"),
+    ("W20", &[A::MergeTurn], "user; manager:project"),
+    ("W21", &[A::MergeReturn], "user; manager:project"),
+    ("W22", &[A::ChatPost], "user"),
+    ("W23", &[A::ChatPost], "manager:channels"),
+    ("W24", &[A::ChatMarkRead], "user"),
+    ("W25", &[A::InputVoid], "user"),
+    ("W26", &[A::GateAnswer], "user"),
+    ("W27", &[A::ApprovalAnswer], "user"),
+    ("W28", &[A::AgentOrderStop], "user"),
+    ("W29", &[A::AgentOrderClose], "user"),
+    ("W30", &[A::ProcessOrderSweep], "user"),
+    ("W31", &[A::ChatResend], "user"),
+    ("W32", &[A::AttachmentAdd], "user; manager:channels"),
+    ("W33", &[A::HarnessDetect], "user"),
+    ("W34", &[A::HarnessCheck], "user"),
+    ("W35", &[A::SyncRepair], "user"),
+    ("L1", &[A::RouteSet], "user"),
+    ("L2", &[A::HubServe], "user"),
+    ("L3", &[A::HubEmergency], "user"),
+    ("L4", &[A::HubKeep], "user"),
+    ("L5", &[A::HarnessDetectHere, A::HarnessCheckHere], "user"),
+    ("T1", &[A::TeamFinish], "teamlead:intent"),
+    ("T2", &[A::LineWrite], "teamlead:intent+project"),
+    ("T3", &[A::LineEnd], "teamlead:intent"),
+    ("T4", &[A::LineReopen], "teamlead:intent"),
+    ("T5", &[A::TaskWrite], "teamlead:intent"),
+    ("T6", &[A::TaskAssign], "teamlead:task+agent"),
+    ("T7", &[A::TaskDrop], "teamlead:intent"),
+    ("T8", &[A::TaskStart], "worker:task; blind:blind-task; teamlead:task|unassigned"),
+    ("T9", &[A::TaskDeliver], "worker:task; blind:blind-task; teamlead:task"),
+    ("T10", &[A::TaskAnnotate], "worker:task; blind:blind-task; teamlead:intent"),
+    ("T11", &[A::FindingDecide], "teamlead:intent"),
+    ("T12", &[A::MergeRequest], "teamlead:intent"),
+    ("T13", &[A::MergeWithdraw], "teamlead:intent"),
+    ("T13a", &[A::MergeResult], "teamlead:intent"),
+    ("T14", &[A::AgentStartWorker], "teamlead:intent"),
+    ("T15", &[A::AgentStop], "teamlead:worker"),
+    ("T16", &[A::AgentClose], "teamlead:worker"),
+    ("T17", &[A::AgentResume], "teamlead:worker"),
+    ("T18", &[A::ChatPost], "teamlead:channels; worker:channels"),
+    ("T19", &[A::ChatPost], "blind:thread"),
+    ("T20", &[A::AttachmentAdd], "teamlead:channels; worker:channels; blind:thread"),
+    ("R1", &[A::ReadSidebar], "user"),
+    ("R2", &[A::ReadProject], "user; manager:project"),
+    ("R2a", &[A::ReadRepositories], "user; manager:project; teamlead:project; worker:project"),
+    ("R3", &[A::ReadMachines], "user; manager; teamlead; worker"),
+    ("R4", &[A::ReadIntent], "user; manager:project; teamlead:intent|source; worker:intent"),
+    ("R5", &[A::ReadTeam], "user; manager:project; teamlead:intent; worker:intent"),
+    ("R6", &[A::ReadLines], "user; manager:project; teamlead:intent; worker:intent"),
+    ("R7", &[A::ReadTasks], "user; manager:project; teamlead:intent; worker:intent"),
+    ("R8", &[A::ReadBlindTask], "blind:blind-task"),
+    ("R9", &[A::ReadMerges], "user; manager:project; teamlead:intent; worker:intent"),
+    ("R10", &[A::ReadApproval], "user; manager:agent-of-project|raised; teamlead:agent-of-intent|raised; worker:raised; blind:raised"),
+    ("R11", &[A::ReadApprovalRequest], "user"),
+    ("R12", &[A::ReadAgent], "user; manager:project; teamlead:intent; worker:intent"),
+    ("R13", &[A::ReadOutput], "user; teamlead:worker"),
+    ("R14", &[A::ReadChat], "user; manager:channels; teamlead:channels; worker:channels; blind:thread"),
+    ("R15", &[A::ReadUnread], "user"),
+    ("R16", &[A::ReadAttachment], "user; manager:channels; teamlead:channels; worker:channels; blind:thread"),
+    ("R17", &[A::ReadDiff], "user; teamlead:intent; worker:intent"),
+    ("R18", &[A::ReadBrief], "manager:itself; teamlead:itself; worker:itself; blind:itself"),
+    ("R19", &[A::ReadLeftovers], "user; teamlead:agent-of-intent"),
+    ("R20", &[A::ReadLoad], "user; manager"),
+    ("R21", &[A::ReadTodos], "user; manager:project"),
+    ("R22", &[A::ReadChanges], "user"),
+    ("R23", &[A::ReadGuide], "user; manager; teamlead; worker; blind"),
+    ("R24", &[A::ReadReceipt], "user"),
+    ("S1", &[A::SidecarHello], "sidecar:its-agent"),
+    ("S2", &[A::SidecarState], "sidecar:its-agent"),
+    ("S3", &[A::SidecarPendingAdded], "sidecar:its-agent"),
+    ("S4", &[A::SidecarPendingSettled], "sidecar:its-agent"),
+    ("S5", &[A::SidecarOutcome], "sidecar:its-agent"),
+    ("S6", &[A::SidecarTurnEnded], "sidecar:its-agent"),
+    ("S7", &[A::SidecarClosed], "sidecar:its-agent"),
+    ("S8", &[A::SidecarNotice], "sidecar:its-agent"),
+    ("P0", &[A::PeerPing], "peer:paired"),
+    ("P1", &[A::PeerHello], "peer:paired"),
+    ("P2", &[A::PeerPullOwn], "peer:page"),
+    ("P3", &[A::PeerPushProject], "peer:page"),
+    ("P4", &[A::PeerPushOther], "peer:page"),
+    ("P5", &[A::PeerChanged], "peer:to-page"),
+    ("P6", &[A::PeerStoppedSource], "peer:to-page"),
+    ("P7", &[A::PeerFetchAttachment], "peer:page|agent-machine"),
+    ("P8", &[A::PeerFetchOutput], "peer:page"),
+    ("P9", &[A::PeerDetect], "peer:page"),
+    ("P10", &[A::PeerCheck], "peer:page"),
+    ("P11", &[A::PeerDiff], "peer:page"),
+    ("P12", &[A::PeerLoad], "peer:page"),
+    ("X1", &[A::StartTeam], "workriver"),
+    ("X2", &[A::StopTeam], "workriver"),
+    ("X3", &[A::CloseFinishedTeamlead], "workriver"),
+    ("X4", &[A::OrderArrived], "workriver"),
+    ("X5", &[A::AcceptInput], "workriver"),
+    ("X6", &[A::Dispatch], "workriver"),
+    ("X7", &[A::Reconcile], "workriver"),
+    ("X8", &[A::HandMessage], "workriver"),
+    ("X9", &[A::PostForRecord], "workriver"),
+    ("X10", &[A::RecoverAgent], "workriver"),
+    ("X11", &[A::CompleteLaunch], "workriver"),
+    ("X12", &[A::StartStopManagers], "workriver"),
+    ("X13", &[A::DetectHarnesses], "workriver"),
+    ("X14", &[A::SendReminder], "workriver"),
+    ("X15", &[A::ApplyStream], "workriver"),
+    ("X16", &[A::MarkRequestsGone], "workriver"),
+    ("X17", &[A::MakeGateWait], "workriver"),
+    ("X18", &[A::RecordSidecarNotice], "workriver"),
+    ("X19", &[A::OpenSettleApproval], "workriver"),
+    ("X20", &[A::RememberPageMachine], "workriver"),
+    ("X21", &[A::CarryOutRepair], "workriver"),
+    ("X22", &[A::RecordCheck], "workriver"),
+    ("X23", &[A::CarryOutTeamleadOrder], "workriver"),
+    ("X24", &[A::RememberManagerClosed], "workriver"),
+];
+
+fn who(word: &str) -> Who {
+    match word {
+        "user" => Who::User,
+        "manager" => Who::Manager,
+        "teamlead" => Who::Teamlead,
+        "worker" => Who::Worker,
+        "blind" => Who::BlindWorker,
+        "sidecar" => Who::Sidecar,
+        "peer" => Who::Peer,
+        "workriver" => Who::Workriver,
+        _ => panic!("{word}"),
+    }
+}
+
+/// "user; manager:project" → [(User, []), (Manager, ["project"])].
+fn allowed(text: &'static str) -> Vec<(Who, Vec<&'static str>)> {
+    text.split("; ")
+        .map(|part| match part.split_once(':') {
+            Some((w, scopes)) => (who(w), scopes.split('|').collect()),
+            None => (who(part), vec![]),
+        })
+        .collect()
+}
+
+/// The records the cases speak of: one project with intents I1 and I2, another project
+/// with intent I3; this machine, machine B (the peer) and machine C.
+struct World {
+    /// Holds the data directory the principals' tokens are in.
+    _n: Node,
+    p1: ProjectId,
+    p2: ProjectId,
+    i0: IntentId,
+    i1: IntentId,
+    i2: IntentId,
+    manager: AgentRef,
+    teamlead: AgentRef,
+    worker: AgentRef,
+    blind_agent: AgentRef,
+    /// A worker of I2.
+    other_worker: AgentRef,
+    /// A worker of I3, in the other project.
+    foreign: AgentRef,
+    blind: BlindTask,
+    principals: Vec<Principal>,
+}
+
+fn world() -> World {
+    let n = Node::new(A);
+    let (p1, p2) = (ProjectId::new(), ProjectId::new());
+    let (i0, i1, i2, i3) = (IntentId::new(), IntentId::new(), IntentId::new(), IntentId::new());
+    let manager = agent(Role::Manager, &p1, None, &n.me);
+    let teamlead = agent(Role::Teamlead, &p1, Some(&i1), &n.me);
+    let worker = agent(Role::Worker, &p1, Some(&i1), &n.me);
+    let blind_agent = agent(Role::Worker, &p1, Some(&i1), &n.me);
+    let other_worker = agent(Role::Worker, &p1, Some(&i2), &n.me);
+    let foreign = agent(Role::Worker, &p2, Some(&i3), &n.me);
+    let blind = BlindTask { task: TaskId::new(), intent: i1.clone(), thread_root: MessageId::new() };
+    let principals = vec![
+        n.user(),
+        n.agent(&manager, None),
+        n.agent(&teamlead, None),
+        n.agent(&worker, None),
+        n.agent(&blind_agent, Some(blind.clone())),
+        n.sidecar(&worker),
+        n.peer(B),
+        Principal::workriver(),
+    ];
+    World { _n: n, p1, p2, i0, i1, i2, manager, teamlead, worker, blind_agent, other_worker, foreign, blind, principals }
+}
+
+impl World {
+    /// The agent row of principal `p`, for the cases that name the caller.
+    fn own(&self, p: &Principal) -> AgentRef {
+        p.agent().cloned().unwrap_or_else(|| self.worker.clone())
+    }
+
+    fn intent_of(&self, p: &Principal) -> IntentId {
+        p.intent().cloned().unwrap_or_else(|| self.i1.clone())
+    }
+
+    fn peer(&self, f: impl FnOnce(&mut PeerFacts)) -> Target {
+        let mut facts = PeerFacts { paired: true, page_machine: None, answerer_is_page_machine: false, agent_machine: None };
+        f(&mut facts);
+        Target::peer(facts)
+    }
+
+    /// A target within `scope` for `p`.
+    fn fit(&self, scope: &str, p: &Principal) -> Target {
+        let i = self.intent_of(p);
+        let me = p.agent_id().cloned();
+        match scope {
+            "project" => Target::project(&self.p1),
+            "intent" => Target::intent(&self.p1, &i),
+            "intent+project" => Target::intent(&self.p1, &i),
+            "task" => Target::task(&self.p1, &i, TaskRef { id: TaskId::new(), agent: me }),
+            "unassigned" => Target::task(&self.p1, &i, TaskRef { id: TaskId::new(), agent: None }),
+            "task+agent" => Target { agent: Some(self.worker.clone()), ..Target::task(&self.p1, &i, TaskRef { id: TaskId::new(), agent: None }) },
+            "worker" | "agent-of-intent" | "agent-of-project" => Target::agent(self.worker.clone()),
+            "raised" | "itself" => Target::agent(self.own(p)),
+            "source" => Target { followed_by: vec![i], ..Target::intent(&self.p1, &self.i0) },
+            "blind-task" => Target::task(&self.p1, &self.i1, TaskRef { id: self.blind.task.clone(), agent: Some(self.blind_agent.id.clone()) }),
+            "channels" => Target::place(Place { project: self.p1.clone(), intent: p.intent().cloned(), root: None }),
+            "thread" => Target::place(Place { project: self.p1.clone(), intent: Some(self.i1.clone()), root: Some(self.blind.thread_root.clone()) }),
+            "its-agent" => Target::agent(self.worker.clone()),
+            "paired" => self.peer(|_| {}),
+            "page" => self.peer(|f| f.page_machine = Some(mid(B))),
+            "to-page" => self.peer(|f| f.answerer_is_page_machine = true),
+            "agent-machine" => self.peer(|f| f.agent_machine = Some(mid(B))),
+            _ => panic!("{scope}"),
+        }
+    }
+
+    /// A target outside `scope` for `p`, and outside the row's other scopes too.
+    fn misfit(&self, scope: &str, p: &Principal) -> Target {
+        let i = self.intent_of(p);
+        let c = Some(mid(C));
+        match scope {
+            "project" => Target::project(&self.p2),
+            "intent" => Target::intent(&self.p1, &self.i2),
+            // The repository is of another project.
+            "intent+project" => Target::intent(&self.p2, &i),
+            // A task of its intent that is another's.
+            "task" | "unassigned" => Target::task(&self.p1, &i, TaskRef { id: TaskId::new(), agent: Some(AgentId::new()) }),
+            "task+agent" => Target { agent: Some(self.other_worker.clone()), ..Target::task(&self.p1, &i, TaskRef { id: TaskId::new(), agent: None }) },
+            "worker" | "agent-of-intent" => Target::agent(self.other_worker.clone()),
+            "agent-of-project" | "raised" => Target::agent(self.foreign.clone()),
+            "source" => Target { followed_by: vec![self.i2.clone()], ..Target::intent(&self.p1, &self.i0) },
+            "blind-task" => Target::task(&self.p1, &self.i1, TaskRef { id: TaskId::new(), agent: Some(self.blind_agent.id.clone()) }),
+            "channels" => match p.who() {
+                Who::Manager => Target::place(Place { project: self.p2.clone(), intent: None, root: None }),
+                _ => Target::place(Place { project: self.p1.clone(), intent: Some(self.i2.clone()), root: None }),
+            },
+            // The channel of its own intent, and another thread of it.
+            "thread" => Target::place(Place { project: self.p1.clone(), intent: Some(self.i1.clone()), root: Some(MessageId::new()) }),
+            // Its agent at another generation.
+            "its-agent" => Target::agent(AgentRef { generation: 2, ..self.worker.clone() }),
+            "paired" => self.peer(|f| f.paired = false),
+            "page" => self.peer(|f| f.page_machine = c),
+            "to-page" => self.peer(|_| {}),
+            "agent-machine" => self.peer(|f| f.agent_machine = c),
+            _ => panic!("{scope}"),
+        }
+    }
+}
+
+fn row_id(r: Result<&'static access::Row, Error>) -> Result<&'static str, Error> {
+    r.map(|row| row.id)
+}
+
+#[test]
+fn the_table_has_every_row_of_the_text_in_its_order() {
+    let code: Vec<&str> = access::rows().iter().map(|r| r.id).collect();
+    let text: Vec<&str> = TEXT.iter().map(|t| t.0).collect();
+    assert_eq!(code, text);
+    for (id, actions, _) in TEXT {
+        let row = access::rows().iter().find(|r| r.id == *id).unwrap();
+        assert_eq!(row.actions, *actions, "{id}");
+        assert_eq!(row.needs_page_machine(), id.starts_with('W'), "{id}: only section 3 needs the page machine serving");
+    }
+}
+
+#[test]
+fn each_row_allows_its_principals_within_their_scope_and_refuses_every_other() {
+    let w = world();
+    let mut cases = 0;
+    for (id, actions, text) in TEXT {
+        let allowed = allowed(text);
+        for action in *actions {
+            for p in &w.principals {
+                match allowed.iter().find(|(who, _)| *who == p.who()) {
+                    Some((_, scopes)) if scopes.is_empty() => {
+                        assert_eq!(row_id(access::authorize(p, *action, &Target::none())), Ok(*id), "{id} {action} as {}", p.who());
+                        cases += 1;
+                    }
+                    Some((_, scopes)) => {
+                        for scope in scopes {
+                            assert_eq!(row_id(access::authorize(p, *action, &w.fit(scope, p))), Ok(*id), "{id} {action} as {} within {scope}", p.who());
+                            if *scope != "itself" {
+                                let r = access::authorize(p, *action, &w.misfit(scope, p));
+                                assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {} outside {scope}: {r:?}", p.who());
+                            }
+                            cases += 2;
+                        }
+                    }
+                    None => {
+                        // Refused whatever the target: the scopes of the row, as they would fit this principal.
+                        let targets: Vec<Target> = allowed.iter().flat_map(|(_, s)| s.iter().map(|s| w.fit(s, p))).chain([Target::none()]).collect();
+                        for t in targets {
+                            let r = access::authorize(p, *action, &t);
+                            // Another row of the same action may allow this principal (chat.post, attachment.add).
+                            let other_row = TEXT.iter().any(|(o, acts, txt)| o != id && acts.contains(action) && self::allowed(txt).iter().any(|(who, _)| *who == p.who()));
+                            if other_row {
+                                assert_ne!(row_id(r), Ok(*id), "{id} {action} as {}", p.who());
+                            } else {
+                                assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {}: {r:?}", p.who());
+                            }
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(cases > 1000, "{cases}");
+}
+
+#[test]
+fn section_8_substitution_is_refused() {
+    let w = world();
+    let worker = &w.principals[3];
+    let teamlead = &w.principals[2];
+    // A worker reads R7 with a task of another intent; R9 with a merge request of another.
+    let other_task = Target::task(&w.p1, &w.i2, TaskRef { id: TaskId::new(), agent: Some(w.worker.id.clone()) });
+    assert!(access::authorize(worker, A::ReadTasks, &other_task).is_err());
+    assert!(access::authorize(worker, A::ReadMerges, &Target::intent(&w.p1, &w.i2)).is_err());
+    // R16 with a hash it knows from another message: the attachment's own message decides.
+    let elsewhere = Target::place(Place { project: w.p1.clone(), intent: Some(w.i2.clone()), root: None });
+    assert!(access::authorize(worker, A::ReadAttachment, &elsewhere).is_err());
+    // T15 with a worker of another intent.
+    assert!(access::authorize(teamlead, A::AgentStop, &Target::agent(w.other_worker.clone())).is_err());
+    // P7, P8, P11 naming an object of another machine.
+    let peer = &w.principals[6];
+    let of = |m: Option<MachineId>| Target::peer(PeerFacts { paired: true, page_machine: None, answerer_is_page_machine: false, agent_machine: m });
+    assert!(access::authorize(peer, A::PeerFetchAttachment, &of(Some(mid(C)))).is_err());
+    assert!(access::authorize(peer, A::PeerFetchAttachment, &of(Some(mid(B)))).is_ok());
+    for action in [A::PeerFetchOutput, A::PeerDiff] {
+        assert!(access::authorize(peer, action, &of(Some(mid(B)))).is_err(), "{action}: machine B is not the page machine");
+    }
+}
+
+#[test]
+fn section_8_old_generation_and_old_connection() {
+    let w = world();
+    let sidecar = &w.principals[5];
+    // A sidecar notice of G after G+1 began.
+    assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(AgentRef { generation: 2, ..w.worker.clone() })).is_err());
+    assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(w.teamlead.clone())).is_err());
+    assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(w.worker.clone())).is_ok());
+}
+
+#[test]
+fn section_8_a_credential_serves_one_purpose() {
+    let w = world();
+    // A sidecar and a peer call no route of sections 3 to 6.
+    for p in [&w.principals[5], &w.principals[6]] {
+        for row in access::rows().iter().filter(|r| !matches!(r.section, access::Section::Sidecar | access::Section::Peer)) {
+            for action in row.actions {
+                assert!(access::authorize(p, *action, &Target::none()).is_err(), "{} {action}", p.who());
+            }
+        }
+    }
+    // Workriver itself does only section 7.3.
+    let workriver = &w.principals[7];
+    for row in access::rows().iter().filter(|r| r.section != access::Section::Reaction) {
+        for action in row.actions {
+            assert!(access::authorize(workriver, *action, &Target::project(&w.p1)).is_err(), "workriver {action}");
+        }
+    }
+}
+
+#[test]
+fn a_refusal_names_the_row_or_says_none_allows_it() {
+    let w = world();
+    let r = access::authorize(&w.principals[1], A::TodoWrite, &Target::project(&w.p2));
+    assert!(matches!(&r, Err(Error::NotAllowed(why)) if why.starts_with("W18")), "{r:?}");
+    let r = access::authorize(&w.principals[0], A::TeamFinish, &Target::none());
+    assert!(matches!(&r, Err(Error::NotAllowed(why)) if why.contains("no row allows a user")), "{r:?}");
+    assert_eq!(w.manager.role, Role::Manager);
+}

@@ -2278,6 +2278,8 @@ dependencies = [
  "workriver-core",
  "workriver-data",
  "workriver-scan",
+ "workriver-store",
+ "workriver-unit",
 ]
 
 [[package]]
