@@ -16,3 +16,6 @@ dist/
 # Local secrets
 .env
 .env.*
+
+# IDE settings
+.idea/
