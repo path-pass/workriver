@@ -495,7 +495,7 @@ impl Target {
 
 /// Default deny: finds the row of `action` that allows `p`, then checks its scope against
 /// `target`. Returns that row, whose state the caller checks next.
-pub fn authorize(p: &Principal, action: Action, target: &Target) -> Result<&'static Row, Error> {
+pub fn authorize(p: &Principal<'_>, action: Action, target: &Target) -> Result<&'static Row, Error> {
     let who = p.who();
     let Some((row, scopes)) = INVENTORY.iter().filter(|r| r.actions.contains(&action)).find_map(|r| r.allowed.iter().find(|(w, _)| *w == who).map(|(_, s)| (r, *s)))
     else {
@@ -520,7 +520,7 @@ pub fn rows() -> &'static [Row] {
     INVENTORY
 }
 
-fn within(p: &Principal, scope: Scope, t: &Target) -> bool {
+fn within(p: &Principal<'_>, scope: Scope, t: &Target) -> bool {
     use Scope::*;
     let same = |a: Option<&IntentId>, b: Option<&IntentId>| a.is_some() && a == b;
     match scope {

@@ -224,11 +224,16 @@ pub fn manager_wanted(project: &Project) -> bool {
 /// Why `name` cannot name a repository (W3), if it cannot. A name is a directory under the
 /// project's place on every machine, so it is checked as one against mistakes: the portable
 /// file name characters only (letters, digits, `.`, `_`, `-`; not starting with `-`), not
-/// `.` or `..`, and, in any case, not `.local` and not ending in `.worktrees`.
+/// `.` or `..`, short enough that `<name>.worktrees` is a file name, and, in any case, not
+/// `.local` and not ending in `.worktrees`.
 pub(crate) fn bad_name(name: &str) -> Option<String> {
+    // The longest file name: the name and its `.worktrees` directory must both fit.
+    const LONGEST: usize = 255;
     let lower = name.to_ascii_lowercase();
     if name.is_empty() || name == "." || name == ".." || name.starts_with('-') || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)) {
         Some("it is not a plain directory name (letters, digits, `.`, `_`, `-`)".into())
+    } else if name.len() + ".worktrees".len() > LONGEST {
+        Some(format!("it is too long: its `.worktrees` directory would pass {LONGEST} bytes"))
     } else if lower == ".local" {
         Some("`.local` is the project's place for files not in git".into())
     } else if lower.ends_with(".worktrees") {

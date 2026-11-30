@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
-use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing};
+use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
 use workriver::ids::{AgentId, IntentId, MachineId, ProjectId, TodoId};
 use workriver::projects::{self, Here, How, Machine, PageMachine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite::{self, Result as SqlResult};
@@ -58,6 +58,15 @@ impl Facts<Sqlite> for TestFacts {
 }
 
 impl TestFacts {
+    /// The agent's row is now `row`.
+    pub fn put(&self, row: AgentRow) {
+        self.agents.lock().unwrap().insert(row.agent.id.clone(), row);
+    }
+
+    pub fn remove(&self, agent: &AgentId) {
+        self.agents.lock().unwrap().remove(agent);
+    }
+
     pub fn close(&self, agent: &AgentId) {
         self.agents.lock().unwrap().get_mut(agent).unwrap().closed = true;
     }
@@ -116,18 +125,20 @@ impl Node {
         *self.remembered.lock().unwrap() = Some(PageMachine { n, machine: machine.clone() });
     }
 
-    /// A caller bound now, in a view of its own.
-    pub fn bind(&self, c: &Calling) -> Principal {
-        self.b.read(|v| c.principal(v)).unwrap()
+    /// `f` of the caller bound in a view of its own, inside that view: a principal decides
+    /// only in the view it was bound in.
+    pub fn with<T>(&self, c: &Calling, f: impl Fn(&Principal<'_>) -> T) -> T {
+        self.b.read(|v| Ok::<_, Error>(f(&c.principal(v)?))).unwrap()
+    }
+
+    /// Binds the caller in a view of its own: who it is, or why it is refused.
+    pub fn bind(&self, c: &Calling) -> Result<Who, Error> {
+        self.b.read(|v| c.principal(v).map(|p| p.who()))
     }
 
     pub fn user_caller(&self) -> Calling {
         let secret = access::standing(&self.b, &self.me, Standing::User).unwrap();
         Caller::new(access::authenticate(&self.b, secret.expose()).unwrap(), Connection::default(), self.facts)
-    }
-
-    pub fn user(&self) -> Principal {
-        self.bind(&self.user_caller())
     }
 
     /// An agent's token for `row`'s generation, written on this machine's side.
@@ -143,10 +154,6 @@ impl Node {
         Caller::new(access::authenticate(&self.b, &self.agent_token(row)).unwrap(), Connection::default(), self.facts)
     }
 
-    pub fn agent(&self, row: &AgentRef, blind: Option<BlindTask>) -> Principal {
-        self.bind(&self.agent_caller(row, blind))
-    }
-
     /// A sidecar's caller for `row`'s agent and generation, on its hello connection.
     pub fn sidecar_caller(&self, row: &AgentRef) -> Calling {
         self.facts.agents.lock().unwrap().entry(row.id.clone()).or_insert(AgentRow { agent: row.clone(), closed: false });
@@ -155,19 +162,11 @@ impl Node {
         Caller::new(access::authenticate(&self.b, secret.expose()).unwrap(), Connection { on_hello: true, peer: None }, self.facts)
     }
 
-    pub fn sidecar(&self, row: &AgentRef) -> Principal {
-        self.bind(&self.sidecar_caller(row))
-    }
-
     /// A peer's caller: registered machine `machine` came in with this machine's peer token.
     pub fn peer_caller(&self, machine: &str) -> Calling {
         self.facts.machines.lock().unwrap().insert(mid(machine));
         let secret = access::standing(&self.b, &self.me, Standing::Peer).unwrap();
         Caller::new(access::authenticate(&self.b, secret.expose()).unwrap(), Connection { on_hello: false, peer: Some(mid(machine)) }, self.facts)
-    }
-
-    pub fn peer(&self, machine: &str) -> Principal {
-        self.bind(&self.peer_caller(machine))
     }
 
     /// A second connection that writes behind the store's back: damage, as a test makes it.

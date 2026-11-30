@@ -3,7 +3,7 @@
 //! `machine`, `project`, `project_machine`, `repository` and `todo` (data.md 6.1), and the
 //! local table `route` (data.md 6.3).
 
-use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, StatementStatus, params};
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
@@ -44,7 +44,12 @@ const REPOSITORY: Table = Table {
     key: &["id"],
     streams: Streams::Project,
 };
-const TODO: Table = Table { name: "todo", columns: &["id", "owner", "created_at", "updated_at", "project_id", "intent_id", "text", "state"], key: &["id"], streams: Streams::Project };
+const TODO: Table = Table {
+    name: "todo",
+    columns: &["id", "owner", "created_at", "updated_at", "project_id", "no", "intent_id", "text", "state"],
+    key: &["id"],
+    streams: Streams::Project,
+};
 
 /// The synced tables `projects` registers at schema version 1.
 pub const V1: &[Table] = &[HUB, MACHINE, PROJECT, PROJECT_MACHINE, REPOSITORY, TODO];
@@ -75,8 +80,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE UNIQUE INDEX repository_name ON repository(project_id, name, owner);
          CREATE TABLE todo(
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            project_id TEXT NOT NULL, intent_id TEXT, text TEXT NOT NULL, state TEXT NOT NULL);
-         CREATE INDEX todo_project ON todo(project_id, created_at, id);
+            project_id TEXT NOT NULL, no INTEGER NOT NULL, intent_id TEXT, text TEXT NOT NULL, state TEXT NOT NULL);
+         CREATE INDEX todo_project ON todo(project_id, no);
          CREATE TABLE route(machine_id TEXT NOT NULL PRIMARY KEY, ssh TEXT NOT NULL, updated_at TEXT NOT NULL);",
     )
 }
@@ -240,6 +245,33 @@ fn todo_state(s: TodoState) -> &'static str {
     }
 }
 
+/// Where a page of to-dos starts: after this `no`.
+type Cursor = i64;
+
+type TodoRow = (String, String, Option<String>, String, String);
+
+/// One page of a project's to-dos after `after`: the port's query, and the VM steps it took.
+/// The cursor is a plain bound on the index (`project_id`, `no`), so a page deep in a long
+/// list costs what one near its start does.
+fn todo_page(conn: &Connection, project: &str, after: Option<Cursor>, limit: u32) -> SqlResult<(Vec<TodoRow>, i32)> {
+    let mut st = match after {
+        None => conn.prepare_cached("SELECT id, project_id, intent_id, text, state FROM todo WHERE project_id = ?1 ORDER BY no LIMIT ?2")?,
+        Some(_) => conn.prepare_cached("SELECT id, project_id, intent_id, text, state FROM todo WHERE project_id = ?1 AND no > ?3 ORDER BY no LIMIT ?2")?,
+    };
+    st.reset_status(StatementStatus::VmStep);
+    let row = |r: &Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
+    let rows = match after {
+        None => st.query_map(params![project, limit], row)?.collect::<SqlResult<Vec<_>>>()?,
+        Some(no) => st.query_map(params![project, limit, no], row)?.collect::<SqlResult<Vec<_>>>()?,
+    };
+    Ok((rows, st.get_status(StatementStatus::VmStep)))
+}
+
+/// The cursor of a page after the to-do `id` (the caller checked it is here).
+fn cursor_of(conn: &Connection, id: &str) -> SqlResult<Cursor> {
+    conn.query_row("SELECT no FROM todo WHERE id = ?1", [id], |r| r.get(0))
+}
+
 // --- hub ---
 
 fn how_text(h: How) -> &'static str {
@@ -388,7 +420,7 @@ impl ProjectsStore for Sqlite {
     }
 
     fn machines(&self, view: &View<'_>) -> Result<Vec<Machine>, Fault> {
-        let mut st = view.conn().prepare_cached("SELECT id, name, state FROM machine ORDER BY created_at, id").map_err(fault)?;
+        let mut st = view.conn().prepare_cached("SELECT id, name, state FROM machine ORDER BY name, id").map_err(fault)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(machine).collect()
     }
@@ -419,7 +451,12 @@ impl ProjectsStore for Sqlite {
     fn insert_todo(&self, unit: &mut Unit<'_>, t: &Todo) -> Result<(), Fault> {
         unit.conn()
             .execute(
-                &format!("INSERT INTO todo(id, owner, created_at, updated_at, project_id, intent_id, text, state) VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6)"),
+                // `no`: the order it was written in, within its project, given in this unit
+                // (the writes of the project stream are serial), whatever the clock says.
+                &format!(
+                    "INSERT INTO todo(id, owner, created_at, updated_at, project_id, no, intent_id, text, state)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, (SELECT coalesce(max(no), 0) + 1 FROM todo WHERE project_id = ?3), ?4, ?5, ?6)"
+                ),
                 params![t.id.as_str(), unit.owner(), t.project.as_str(), t.intent.as_ref().map(|i| i.as_str()), t.text, todo_state(t.state)],
             )
             .map_err(fault)?;
@@ -444,25 +481,13 @@ impl ProjectsStore for Sqlite {
     }
 
     fn todos(&self, view: &View<'_>, project: &ProjectId, after: Option<&TodoId>, limit: u32) -> Result<Vec<Todo>, Fault> {
-        let mut st = view
-            .conn()
-            .prepare_cached(
-                "SELECT id, project_id, intent_id, text, state FROM todo
-                 WHERE project_id = ?1
-                   AND (?2 IS NULL OR (created_at, id) > (SELECT created_at, id FROM todo WHERE id = ?2))
-                 ORDER BY created_at, id LIMIT ?3",
-            )
-            .map_err(fault)?;
-        let rows = st
-            .query_map(params![project.as_str(), after.map(|a| a.as_str()), limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-            .map_err(fault)?
-            .collect::<SqlResult<Vec<_>>>()
-            .map_err(fault)?;
+        let after = after.map(|a| cursor_of(view.conn(), a.as_str())).transpose().map_err(fault)?;
+        let (rows, _) = todo_page(view.conn(), project.as_str(), after, limit).map_err(fault)?;
         rows.into_iter().map(todo).collect()
     }
 
     fn open_todos(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
-        let mut st = view.conn().prepare_cached("SELECT id, project_id, intent_id, text, state FROM todo WHERE project_id = ?1 AND state = 'open' ORDER BY created_at, id").map_err(fault)?;
+        let mut st = view.conn().prepare_cached("SELECT id, project_id, intent_id, text, state FROM todo WHERE project_id = ?1 AND state = 'open' ORDER BY no").map_err(fault)?;
         let rows = st
             .query_map([project.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             .map_err(fault)?
@@ -530,4 +555,41 @@ fn notice(tables: &[&str]) -> Option<ProjectsChanged> {
         }
     }
     (n != ProjectsChanged::default()).then_some(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use workriver_store::{Schema, Sqlite, Version};
+    use workriver_unit::{Backend, MachineId, Side};
+
+    use super::*;
+
+    /// code review P3-3: a page deep in a long list costs about what one near its start does.
+    #[test]
+    fn a_page_of_to_dos_costs_the_same_at_any_depth() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
+        let me = MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap();
+        let b = Sqlite::open(&dir.path().join("db.sqlite"), &me, &schema).unwrap();
+        let project = ProjectId::new();
+        let ids: Vec<TodoId> = b
+            .write(&Side::Project, |u| {
+                (0..50_000)
+                    .map(|i| {
+                        let t = Todo { id: TodoId::new(), project: project.clone(), intent: None, text: format!("t{i}"), state: TodoState::Open };
+                        b.insert_todo(u, &t).map(|_| t.id)
+                    })
+                    .collect::<Result<Vec<_>, Fault>>()
+            })
+            .unwrap();
+        let conn = b.read_handle().reader().unwrap();
+        let steps = |at: usize| {
+            let (rows, steps) = todo_page(&conn, project.as_str(), Some(cursor_of(&conn, ids[at].as_str()).unwrap()), 10).unwrap();
+            assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ids[at + 1..at + 11].iter().map(|i| i.as_str()).collect::<Vec<_>>());
+            steps
+        };
+        let (near, deep) = (steps(10), steps(49_000));
+        eprintln!("VM steps of a page of 10: after row 10: {near}; after row 49,000: {deep}");
+        assert!(deep <= near * 2 + 100, "VM steps after row 10: {near}; after row 49,000: {deep}");
+    }
 }

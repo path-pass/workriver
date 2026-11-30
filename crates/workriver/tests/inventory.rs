@@ -8,8 +8,9 @@
 mod node;
 
 use node::*;
-use workriver::access::{self, Action, AgentRef, BlindTask, Error, PeerFacts, Place, Principal, Role, TaskRef, Target, Who};
+use workriver::access::{self, Action, AgentRef, BlindTask, Caller, Error, PeerFacts, Place, Principal, Role, TaskRef, Target, Who};
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use workriver_unit::Backend;
 
 use Action as A;
 
@@ -194,7 +195,9 @@ struct World {
     /// A worker of I3, in the other project.
     foreign: AgentRef,
     blind: BlindTask,
-    principals: Vec<Principal>,
+    /// The user, a manager, a teamlead, a worker, a blind worker, a sidecar, a peer and
+    /// workriver itself, bound in each test's view.
+    callers: Vec<Calling>,
 }
 
 fn world() -> World {
@@ -208,20 +211,32 @@ fn world() -> World {
     let other_worker = agent(Role::Worker, &p1, Some(&i2), &n.me);
     let foreign = agent(Role::Worker, &p2, Some(&i3), &n.me);
     let blind = BlindTask { task: TaskId::new(), intent: i1.clone(), thread_root: MessageId::new() };
-    let principals = vec![
-        n.user(),
-        n.agent(&manager, None),
-        n.agent(&teamlead, None),
-        n.agent(&worker, None),
-        n.agent(&blind_agent, Some(blind.clone())),
-        n.sidecar(&worker),
-        n.peer(B),
-        Principal::workriver(),
+    let callers = vec![
+        n.user_caller(),
+        n.agent_caller(&manager, None),
+        n.agent_caller(&teamlead, None),
+        n.agent_caller(&worker, None),
+        n.agent_caller(&blind_agent, Some(blind.clone())),
+        n.sidecar_caller(&worker),
+        n.peer_caller(B),
+        Caller::workriver(),
     ];
-    World { _n: n, p1, p2, i0, i1, i2, manager, teamlead, worker, blind_agent, other_worker, foreign, blind, principals }
+    World { _n: n, p1, p2, i0, i1, i2, manager, teamlead, worker, blind_agent, other_worker, foreign, blind, callers }
 }
 
 impl World {
+    /// `f` with every principal bound in one view, inside that view.
+    fn run(&self, f: impl Fn(&[Principal<'_>])) {
+        self._n
+            .b
+            .read(|v| {
+                let principals = self.callers.iter().map(|c| c.principal(v)).collect::<Result<Vec<_>, Error>>()?;
+                f(&principals);
+                Ok::<_, Error>(())
+            })
+            .unwrap()
+    }
+
     /// The agent row of principal `p`, for the cases that name the caller.
     fn own(&self, p: &Principal) -> AgentRef {
         p.agent().cloned().unwrap_or_else(|| self.worker.clone())
@@ -326,125 +341,135 @@ fn the_table_has_every_row_of_the_text_in_its_order() {
 #[test]
 fn each_row_allows_its_principals_within_their_scope_and_refuses_every_other() {
     let w = world();
-    let mut cases = 0;
-    for (id, actions, text) in TEXT {
-        let allowed = allowed(text);
-        let second = second(text);
-        // A row that relates two objects names the second, within its scope for `p`.
-        let both = |t: Target, p: &Principal| match second {
-            Some(s) => t.and(w.fit(s, p)),
-            None => t,
-        };
-        for action in *actions {
-            for p in &w.principals {
-                match allowed.iter().find(|(who, _)| *who == p.who()) {
-                    Some((_, scopes)) if scopes.is_empty() => {
-                        assert_eq!(row_id(access::authorize(p, *action, &both(Target::none(), p))), Ok(*id), "{id} {action} as {}", p.who());
-                        if second.is_some() {
-                            let r = access::authorize(p, *action, &Target::none());
-                            assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {} without its second object: {r:?}", p.who());
-                        }
-                        cases += 1;
-                    }
-                    Some((_, scopes)) => {
-                        for scope in scopes {
-                            assert_eq!(row_id(access::authorize(p, *action, &both(w.fit(scope, p), p))), Ok(*id), "{id} {action} as {} within {scope}", p.who());
-                            let r = access::authorize(p, *action, &both(w.misfit(scope, p), p));
-                            assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {} outside {scope}: {r:?}", p.who());
-                            if let Some(s) = second {
-                                // The first object within its scope, the second outside, or not named.
-                                for t in [w.fit(scope, p).and(w.misfit(s, p)), w.fit(scope, p)] {
-                                    let r = access::authorize(p, *action, &t);
-                                    assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {}: second object {s}: {r:?}", p.who());
-                                }
-                            }
-                            cases += 2;
-                        }
-                    }
-                    None => {
-                        // Refused whatever the target: the scopes of the row, as they would fit this principal.
-                        let targets: Vec<Target> = allowed.iter().flat_map(|(_, s)| s.iter().map(|s| both(w.fit(s, p), p))).chain([both(Target::none(), p)]).collect();
-                        for t in targets {
-                            let r = access::authorize(p, *action, &t);
-                            // Another row of the same action may allow this principal (chat.post, attachment.add).
-                            let other_row = TEXT.iter().any(|(o, acts, txt)| o != id && acts.contains(action) && self::allowed(txt).iter().any(|(who, _)| *who == p.who()));
-                            if other_row {
-                                assert_ne!(row_id(r), Ok(*id), "{id} {action} as {}", p.who());
-                            } else {
-                                assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {}: {r:?}", p.who());
+    w.run(|principals| {
+        let mut cases = 0;
+        for (id, actions, text) in TEXT {
+            let allowed = allowed(text);
+            let second = second(text);
+            // A row that relates two objects names the second, within its scope for `p`.
+            let both = |t: Target, p: &Principal| match second {
+                Some(s) => t.and(w.fit(s, p)),
+                None => t,
+            };
+            for action in *actions {
+                for p in principals {
+                    match allowed.iter().find(|(who, _)| *who == p.who()) {
+                        Some((_, scopes)) if scopes.is_empty() => {
+                            assert_eq!(row_id(access::authorize(p, *action, &both(Target::none(), p))), Ok(*id), "{id} {action} as {}", p.who());
+                            if second.is_some() {
+                                let r = access::authorize(p, *action, &Target::none());
+                                assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {} without its second object: {r:?}", p.who());
                             }
                             cases += 1;
+                        }
+                        Some((_, scopes)) => {
+                            for scope in scopes {
+                                assert_eq!(row_id(access::authorize(p, *action, &both(w.fit(scope, p), p))), Ok(*id), "{id} {action} as {} within {scope}", p.who());
+                                let r = access::authorize(p, *action, &both(w.misfit(scope, p), p));
+                                assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {} outside {scope}: {r:?}", p.who());
+                                if let Some(s) = second {
+                                    // The first object within its scope, the second outside, or not named.
+                                    for t in [w.fit(scope, p).and(w.misfit(s, p)), w.fit(scope, p)] {
+                                        let r = access::authorize(p, *action, &t);
+                                        assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {}: second object {s}: {r:?}", p.who());
+                                    }
+                                }
+                                cases += 2;
+                            }
+                        }
+                        None => {
+                            // Refused whatever the target: the scopes of the row, as they would fit this principal.
+                            let targets: Vec<Target> = allowed.iter().flat_map(|(_, s)| s.iter().map(|s| both(w.fit(s, p), p))).chain([both(Target::none(), p)]).collect();
+                            for t in targets {
+                                let r = access::authorize(p, *action, &t);
+                                // Another row of the same action may allow this principal (chat.post, attachment.add).
+                                let other_row = TEXT.iter().any(|(o, acts, txt)| o != id && acts.contains(action) && self::allowed(txt).iter().any(|(who, _)| *who == p.who()));
+                                if other_row {
+                                    assert_ne!(row_id(r), Ok(*id), "{id} {action} as {}", p.who());
+                                } else {
+                                    assert!(matches!(r, Err(Error::NotAllowed(_))), "{id} {action} as {}: {r:?}", p.who());
+                                }
+                                cases += 1;
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    assert!(cases > 1000, "{cases}");
+        assert!(cases > 1000, "{cases}");
+    });
 }
 
 #[test]
 fn section_8_substitution_is_refused() {
     let w = world();
-    let worker = &w.principals[3];
-    let teamlead = &w.principals[2];
-    // A worker reads R7 with a task of another intent; R9 with a merge request of another.
-    let other_task = Target::task(&w.p1, &w.i2, TaskRef { id: TaskId::new(), agent: Some(w.worker.id.clone()) });
-    assert!(access::authorize(worker, A::ReadTasks, &other_task).is_err());
-    assert!(access::authorize(worker, A::ReadMerges, &Target::intent(&w.p1, &w.i2)).is_err());
-    // R16 with a hash it knows from another message: the attachment's own message decides.
-    let elsewhere = Target::place(Place { project: w.p1.clone(), intent: Some(w.i2.clone()), root: None });
-    assert!(access::authorize(worker, A::ReadAttachment, &elsewhere).is_err());
-    // T15 with a worker of another intent.
-    assert!(access::authorize(teamlead, A::AgentStop, &Target::agent(w.other_worker.clone())).is_err());
-    // P7, P8, P11 naming an object of another machine.
-    let peer = &w.principals[6];
-    let of = |m: Option<MachineId>| Target::peer(PeerFacts { agent_machine: m, ..PeerFacts::default() });
-    assert!(access::authorize(peer, A::PeerFetchAttachment, &of(Some(mid(C)))).is_err());
-    assert!(access::authorize(peer, A::PeerFetchAttachment, &of(Some(mid(B)))).is_ok());
-    for action in [A::PeerFetchOutput, A::PeerDiff] {
-        assert!(access::authorize(peer, action, &of(Some(mid(B)))).is_err(), "{action}: machine B is not the page machine");
-    }
+    w.run(|principals| {
+        let worker = &principals[3];
+        let teamlead = &principals[2];
+        // A worker reads R7 with a task of another intent; R9 with a merge request of another.
+        let other_task = Target::task(&w.p1, &w.i2, TaskRef { id: TaskId::new(), agent: Some(w.worker.id.clone()) });
+        assert!(access::authorize(worker, A::ReadTasks, &other_task).is_err());
+        assert!(access::authorize(worker, A::ReadMerges, &Target::intent(&w.p1, &w.i2)).is_err());
+        // R16 with a hash it knows from another message: the attachment's own message decides.
+        let elsewhere = Target::place(Place { project: w.p1.clone(), intent: Some(w.i2.clone()), root: None });
+        assert!(access::authorize(worker, A::ReadAttachment, &elsewhere).is_err());
+        // T15 with a worker of another intent.
+        assert!(access::authorize(teamlead, A::AgentStop, &Target::agent(w.other_worker.clone())).is_err());
+        // P7, P8, P11 naming an object of another machine.
+        let peer = &principals[6];
+        let of = |m: Option<MachineId>| Target::peer(PeerFacts { agent_machine: m, ..PeerFacts::default() });
+        assert!(access::authorize(peer, A::PeerFetchAttachment, &of(Some(mid(C)))).is_err());
+        assert!(access::authorize(peer, A::PeerFetchAttachment, &of(Some(mid(B)))).is_ok());
+        for action in [A::PeerFetchOutput, A::PeerDiff] {
+            assert!(access::authorize(peer, action, &of(Some(mid(B)))).is_err(), "{action}: machine B is not the page machine");
+        }
+    });
 }
 
 #[test]
 fn section_8_old_generation_and_old_connection() {
     let w = world();
-    let sidecar = &w.principals[5];
-    // A sidecar notice of G after G+1 began.
-    assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(AgentRef { generation: 2, ..w.worker.clone() })).is_err());
-    assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(w.teamlead.clone())).is_err());
-    assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(w.worker.clone())).is_ok());
+    w.run(|principals| {
+        let sidecar = &principals[5];
+        // A sidecar notice of G after G+1 began.
+        assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(AgentRef { generation: 2, ..w.worker.clone() })).is_err());
+        assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(w.teamlead.clone())).is_err());
+        assert!(access::authorize(sidecar, A::SidecarState, &Target::agent(w.worker.clone())).is_ok());
+    });
 }
 
 #[test]
 fn section_8_a_credential_serves_one_purpose() {
     let w = world();
-    // A sidecar and a peer call no route of sections 3 to 6.
-    for p in [&w.principals[5], &w.principals[6]] {
-        for row in access::rows().iter().filter(|r| !matches!(r.section, access::Section::Sidecar | access::Section::Peer)) {
-            for action in row.actions {
-                assert!(access::authorize(p, *action, &Target::none()).is_err(), "{} {action}", p.who());
+    w.run(|principals| {
+        // A sidecar and a peer call no route of sections 3 to 6.
+        for p in [&principals[5], &principals[6]] {
+            for row in access::rows().iter().filter(|r| !matches!(r.section, access::Section::Sidecar | access::Section::Peer)) {
+                for action in row.actions {
+                    assert!(access::authorize(p, *action, &Target::none()).is_err(), "{} {action}", p.who());
+                }
             }
         }
-    }
-    // Workriver itself does only section 7.3.
-    let workriver = &w.principals[7];
-    for row in access::rows().iter().filter(|r| r.section != access::Section::Reaction) {
-        for action in row.actions {
-            assert!(access::authorize(workriver, *action, &Target::project(&w.p1)).is_err(), "workriver {action}");
+        // Workriver itself does only section 7.3.
+        let workriver = &principals[7];
+        for row in access::rows().iter().filter(|r| r.section != access::Section::Reaction) {
+            for action in row.actions {
+                assert!(access::authorize(workriver, *action, &Target::project(&w.p1)).is_err(), "workriver {action}");
+            }
         }
-    }
+    });
 }
 
 #[test]
 fn a_refusal_names_the_row_or_says_none_allows_it() {
     let w = world();
-    let r = access::authorize(&w.principals[1], A::TodoWrite, &Target::project(&w.p2));
-    assert!(matches!(&r, Err(Error::NotAllowed(why)) if why.starts_with("W18")), "{r:?}");
-    let r = access::authorize(&w.principals[0], A::TeamFinish, &Target::none());
-    assert!(matches!(&r, Err(Error::NotAllowed(why)) if why.contains("no row allows a user")), "{r:?}");
-    assert_eq!(w.manager.role, Role::Manager);
+    w.run(|principals| {
+        let r = access::authorize(&principals[1], A::TodoWrite, &Target::project(&w.p2));
+        assert!(matches!(&r, Err(Error::NotAllowed(why)) if why.starts_with("W18")), "{r:?}");
+        let r = access::authorize(&principals[0], A::TeamFinish, &Target::none());
+        assert!(matches!(&r, Err(Error::NotAllowed(why)) if why.contains("no row allows a user")), "{r:?}");
+        assert_eq!(w.manager.role, Role::Manager);
+    });
 }
 
 // --- review round 1 ---
@@ -452,44 +477,52 @@ fn a_refusal_names_the_row_or_says_none_allows_it() {
 #[test]
 fn t2_needs_the_repository_s_project_and_refuses_another() {
     let w = world();
-    let teamlead = &w.principals[2];
-    // A line of its intent that names a repository: the target says only the intent.
-    let r = access::authorize(teamlead, A::LineWrite, &Target::intent(&w.p1, &w.i1));
-    assert!(matches!(r, Err(Error::NotAllowed(_))), "the repository's project is not named: {r:?}");
-    // A repository of another project, named as the second object.
-    let r = access::authorize(teamlead, A::LineWrite, &Target::intent(&w.p1, &w.i1).and(Target::project(&w.p2)));
-    assert!(matches!(r, Err(Error::NotAllowed(_))), "a repository of another project: {r:?}");
-    assert!(access::authorize(teamlead, A::LineWrite, &Target::intent(&w.p1, &w.i1).and(Target::project(&w.p1))).is_ok());
+    w.run(|principals| {
+        let teamlead = &principals[2];
+        // A line of its intent that names a repository: the target says only the intent.
+        let r = access::authorize(teamlead, A::LineWrite, &Target::intent(&w.p1, &w.i1));
+        assert!(matches!(r, Err(Error::NotAllowed(_))), "the repository's project is not named: {r:?}");
+        // A repository of another project, named as the second object.
+        let r = access::authorize(teamlead, A::LineWrite, &Target::intent(&w.p1, &w.i1).and(Target::project(&w.p2)));
+        assert!(matches!(r, Err(Error::NotAllowed(_))), "a repository of another project: {r:?}");
+        assert!(access::authorize(teamlead, A::LineWrite, &Target::intent(&w.p1, &w.i1).and(Target::project(&w.p1))).is_ok());
+    });
 }
 
 #[test]
 fn a_blind_worker_posts_in_its_thread_only_even_when_a_message_is_named() {
     let w = world();
-    let blind = &w.principals[4];
-    let main_line = Target { message: Some(w.blind.thread_root.clone()), ..Target::place(Place { project: w.p1.clone(), intent: Some(w.i1.clone()), root: None }) };
-    for action in [A::ChatPost, A::AttachmentAdd] {
-        assert!(access::authorize(blind, action, &main_line).is_err(), "{action} on the main line");
-    }
-    // Reading its thread's root whole stays allowed.
-    assert!(access::authorize(blind, A::ReadChat, &main_line).is_ok());
+    w.run(|principals| {
+        let blind = &principals[4];
+        let main_line = Target { message: Some(w.blind.thread_root.clone()), ..Target::place(Place { project: w.p1.clone(), intent: Some(w.i1.clone()), root: None }) };
+        for action in [A::ChatPost, A::AttachmentAdd] {
+            assert!(access::authorize(blind, action, &main_line).is_err(), "{action} on the main line");
+        }
+        // Reading its thread's root whole stays allowed.
+        assert!(access::authorize(blind, A::ReadChat, &main_line).is_ok());
+    });
 }
 
 #[test]
 fn task_show_is_one_action_r7_or_r8_by_who_calls() {
     let w = world();
-    let blind = &w.principals[4];
-    let own = Target::task(&w.p1, &w.i1, TaskRef { id: w.blind.task.clone(), agent: Some(w.blind_agent.id.clone()) });
-    assert_eq!(row_id(access::authorize(blind, A::ReadTasks, &own)), Ok("R8"));
-    assert_eq!(row_id(access::authorize(&w.principals[3], A::ReadTasks, &Target::intent(&w.p1, &w.i1))), Ok("R7"));
+    w.run(|principals| {
+        let blind = &principals[4];
+        let own = Target::task(&w.p1, &w.i1, TaskRef { id: w.blind.task.clone(), agent: Some(w.blind_agent.id.clone()) });
+        assert_eq!(row_id(access::authorize(blind, A::ReadTasks, &own)), Ok("R8"));
+        assert_eq!(row_id(access::authorize(&principals[3], A::ReadTasks, &Target::intent(&w.p1, &w.i1))), Ok("R7"));
+    });
 }
 
 #[test]
 fn p6_is_for_a_serve_session_to_the_page_machine_and_p5_is_not() {
     let w = world();
-    let peer = &w.principals[6];
-    let ordinary = Target::peer(PeerFacts { answerer_is_page_machine: true, ..PeerFacts::default() });
-    assert!(access::authorize(peer, A::PeerChanged, &ordinary).is_ok());
-    assert!(access::authorize(peer, A::PeerStoppedSource, &ordinary).is_err());
-    let serve = Target::peer(PeerFacts { answerer_is_page_machine: true, for_serve: true, ..PeerFacts::default() });
-    assert!(access::authorize(peer, A::PeerStoppedSource, &serve).is_ok());
+    w.run(|principals| {
+        let peer = &principals[6];
+        let ordinary = Target::peer(PeerFacts { answerer_is_page_machine: true, ..PeerFacts::default() });
+        assert!(access::authorize(peer, A::PeerChanged, &ordinary).is_ok());
+        assert!(access::authorize(peer, A::PeerStoppedSource, &ordinary).is_err());
+        let serve = Target::peer(PeerFacts { answerer_is_page_machine: true, for_serve: true, ..PeerFacts::default() });
+        assert!(access::authorize(peer, A::PeerStoppedSource, &serve).is_ok());
+    });
 }

@@ -103,7 +103,7 @@ pub struct PlaceFacts {
 /// the agent `asked` names, when it names one. A recipient the author may not reach refuses
 /// the post, with the reason. Authorizing the post itself is `authorize`'s (W22, W23, T18,
 /// T19); this assumes it passed.
-pub fn routing(p: &Principal, place: &Place, asked: Option<&Recipient>, facts: &PlaceFacts, agent: Option<&AgentRef>) -> Result<Routing, Error> {
+pub fn routing(p: &Principal<'_>, place: &Place, asked: Option<&Recipient>, facts: &PlaceFacts, agent: Option<&AgentRef>) -> Result<Routing, Error> {
     if place.intent.is_some() && facts.intent_machine.is_none() {
         return Err(Error::Invalid("an intent's channel is usable once the intent is delegated".into()));
     }
@@ -133,7 +133,7 @@ pub fn routing(p: &Principal, place: &Place, asked: Option<&Recipient>, facts: &
 
 /// Whether the author may reach the recipient in this place (chat.md sections 2 and 5;
 /// permissions.md W22, W23, T18, T19).
-fn reachable(p: &Principal, place: &Place, recipient: &Recipient, named: Option<&AgentRef>) -> Result<(), Error> {
+fn reachable(p: &Principal<'_>, place: &Place, recipient: &Recipient, named: Option<&AgentRef>) -> Result<(), Error> {
     let refuse = |why: &str| Err(Error::Invalid(format!("{} may not be the recipient here: {why}", show(recipient))));
     // An agent named is in this place when it is the project's manager, or an agent of the
     // intent whose channel this is.

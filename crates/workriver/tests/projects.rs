@@ -287,7 +287,7 @@ fn r2a_repositories_are_read_within_the_project() {
     let w = world();
     projects::add_repository(&w.n.b, &w.here, &w.user, &w.project, "app", &remote("https://example.org/u.git")).unwrap();
     for p in [&w.user, &w.manager, &w.teamlead, &w.worker] {
-        assert_eq!(rd::repositories(&w.n, p, &w.project).unwrap().len(), 1, "{:?}", w.n.bind(p).who());
+        assert_eq!(rd::repositories(&w.n, p, &w.project).unwrap().len(), 1, "{:?}", w.n.bind(p));
     }
     // Outside its scope; a blind worker; the services.
     for p in [&w.other_manager, &w.other_worker, &w.blind, &Caller::workriver(), &w.n.peer_caller(B)] {
@@ -551,4 +551,37 @@ fn r21_to_dos_come_in_pages_and_the_open_ones_directly() {
     let r = w.n.b.read(|v| projects::todos(&w.n.b, v, &w.manager, &w.project, Some(&theirs), 2));
     invalid(r, "another project");
     not_allowed(w.n.b.read(|v| projects::open_todos(&w.n.b, v, &w.other_manager, &w.project)));
+}
+
+// --- review round 2 ---
+
+#[test]
+fn w3_a_name_s_worktrees_directory_is_a_file_name_too() {
+    let w = world();
+    let add = |name: &str| projects::add_repository(&w.n.b, &w.here, &w.user, &w.project, name, &remote("https://example.org/a.git"));
+    // 245 bytes and `.worktrees` make 255, the longest file name.
+    assert!(add(&"a".repeat(245)).is_ok());
+    invalid(add(&"b".repeat(246)), "too long");
+}
+
+#[test]
+fn r3_machines_are_listed_by_name_not_by_when_they_were_registered() {
+    let w = world();
+    projects::add_machine(&w.n.b, &w.here, &w.user, &mid(C), "c").unwrap();
+    projects::add_machine(&w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
+    let names: Vec<String> = rd::machines(&w.n, &w.user).unwrap().into_iter().map(|m| m.name).collect();
+    assert_eq!(names, ["b", "c"]);
+}
+
+#[test]
+fn r21_to_dos_keep_the_order_they_were_written_whatever_the_clock_says() {
+    let w = world();
+    let first = add_todo(&w, &w.manager, None, "first").unwrap();
+    // The clock steps back before the second is written.
+    w.n.raw().execute("UPDATE todo SET created_at = '2999-01-01T00:00:00.000Z' WHERE id = ?1", [first.as_str()]).unwrap();
+    add_todo(&w, &w.manager, None, "second").unwrap();
+    let texts: Vec<String> = rd::todos(&w.n, &w.manager, &w.project).unwrap().into_iter().map(|t| t.text).collect();
+    assert_eq!(texts, ["first", "second"]);
+    let after_first = w.n.b.read(|v| projects::todos(&w.n.b, v, &w.manager, &w.project, Some(&first), 10)).unwrap();
+    assert_eq!(after_first.into_iter().map(|t| t.text).collect::<Vec<_>>(), ["second"]);
 }

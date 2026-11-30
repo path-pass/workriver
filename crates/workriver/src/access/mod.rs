@@ -22,6 +22,7 @@ pub mod sqlite;
 mod store;
 
 use std::fmt;
+use std::marker::PhantomData;
 
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
@@ -156,7 +157,7 @@ pub struct BlindTask {
 
 /// What the records say of a credential's binding, for [`principal`].
 #[derive(Clone, Debug)]
-pub enum Binding<'a> {
+enum Binding<'a> {
     /// A user's credential needs nothing more.
     User,
     /// An agent's: its row, if it is here, and the blind review it holds, if one.
@@ -169,9 +170,36 @@ pub enum Binding<'a> {
     Peer { machine: MachineId, confirmed: bool },
 }
 
-/// Who acts. Made only by [`principal`] (and [`Principal::workriver`] for reactions).
+/// Who acts. Made only by [`Caller::principal`], in a view (and [`Principal::workriver`]
+/// for reactions).
+///
+/// A principal is bound in an operation's view and decides only there: it cannot be taken
+/// out of the unit or view it was bound in and used later (review round 2, P2-1).
+///
+/// ```compile_fail
+/// use workriver::access::{Action, Caller, Target, authorize};
+/// use workriver_store::Sqlite;
+/// use workriver_unit::Backend;
+///
+/// fn decide_later(b: &Sqlite, caller: &Caller<'_, Sqlite>) {
+///     let p = b.read(|view| caller.principal(view)).unwrap();
+///     let _ = authorize(&p, Action::ReadGuide, &Target::none());
+/// }
+/// ```
+///
+/// Bound and used in the same view:
+///
+/// ```no_run
+/// use workriver::access::{Action, Caller, Error, Target, authorize};
+/// use workriver_store::Sqlite;
+/// use workriver_unit::Backend;
+///
+/// fn decide_in_view(b: &Sqlite, caller: &Caller<'_, Sqlite>) -> bool {
+///     b.read(|view| Ok::<_, Error>(authorize(&caller.principal(view)?, Action::ReadGuide, &Target::none()).is_ok())).unwrap()
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Principal(Inner);
+pub struct Principal<'v>(Inner, PhantomData<&'v ()>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Inner {
@@ -182,10 +210,14 @@ enum Inner {
     Workriver,
 }
 
-impl Principal {
+impl<'v> Principal<'v> {
+    fn new(inner: Inner) -> Principal<'v> {
+        Principal(inner, PhantomData)
+    }
+
     /// The principal of reactions (code.md section 2 rule 5). Never through the entry.
-    pub fn workriver() -> Principal {
-        Principal(Inner::Workriver)
+    pub fn workriver() -> Principal<'static> {
+        Principal::new(Inner::Workriver)
     }
 
     pub fn who(&self) -> Who {
@@ -250,30 +282,31 @@ impl Principal {
     }
 }
 
-/// The second half of token → principal: binds a credential to the records as they are now
-/// (permissions.md section 2). An agent's token is good only while its agent is not closed
-/// and at the token's generation; a sidecar's also only on the connection that sent `hello`.
-pub fn principal(c: &Credential, binding: Binding<'_>) -> Result<Principal, Error> {
+/// The second half of token → principal: binds a credential to the records as `view` holds
+/// them (permissions.md section 2). An agent's token is good only while its agent is not
+/// closed and at the token's generation; a sidecar's also only on the connection that sent
+/// `hello`. Only [`Caller::principal`] calls it, with what it read in that view.
+fn principal<'v>(c: &Credential, binding: Binding<'_>) -> Result<Principal<'v>, Error> {
     let refuse = |why: String| Err(Error::NotAuthenticated(why));
     match (&c.0, binding) {
-        (Bound::User, Binding::User) => Ok(Principal(Inner::User)),
+        (Bound::User, Binding::User) => Ok(Principal::new(Inner::User)),
         (Bound::Agent { agent, generation }, Binding::Agent { row, blind }) => {
             let a = live(agent, *generation, row)?;
             consistent(a, blind.as_ref())?;
-            Ok(Principal(Inner::Agent { agent: a.clone(), blind }))
+            Ok(Principal::new(Inner::Agent { agent: a.clone(), blind }))
         }
         (Bound::Sidecar { agent, generation }, Binding::Sidecar { row, on_hello_connection }) => {
             live(agent, *generation, row)?;
             if !on_hello_connection {
                 return refuse(format!("this is not the connection that sent hello for agent {agent}, generation {generation}"));
             }
-            Ok(Principal(Inner::Sidecar { agent: agent.clone(), generation: *generation }))
+            Ok(Principal::new(Inner::Sidecar { agent: agent.clone(), generation: *generation }))
         }
         (Bound::Peer, Binding::Peer { machine, confirmed }) => {
             if !confirmed {
                 return refuse(format!("machine {machine} is not a registered machine"));
             }
-            Ok(Principal(Inner::Peer { machine }))
+            Ok(Principal::new(Inner::Peer { machine }))
         }
         (bound, _) => refuse(format!("a {} credential bound as another kind", kind(bound))),
     }
@@ -359,8 +392,9 @@ impl<'a, B: Backend> Caller<'a, B> {
         Caller { who: Calling::Workriver, facts: None }
     }
 
-    /// The principal, bound to the records as `view` holds them.
-    pub fn principal(&self, view: &B::View<'_>) -> Result<Principal, Error> {
+    /// The principal, bound to the records as `view` holds them, its facts read through
+    /// [`Facts`] in that view. It lives no longer than the view: it decides only there.
+    pub fn principal<'v>(&self, view: &'v B::View<'_>) -> Result<Principal<'v>, Error> {
         let (c, connection) = match &self.who {
             Calling::Workriver => return Ok(Principal::workriver()),
             Calling::Credential(c, connection) => (c, connection),
@@ -481,7 +515,7 @@ pub enum Thing<'a> {
 /// section 5): its blind task, the findings and evidence it wrote itself for that task, and its thread,
 /// whole; anything else it meets, the id only. Every other principal sees whole what its
 /// row allowed it to read.
-pub fn sight(p: &Principal, thing: Thing<'_>) -> Sight {
+pub fn sight(p: &Principal<'_>, thing: Thing<'_>) -> Sight {
     let Some(b) = p.blind() else { return Sight::Whole };
     let whole = match thing {
         Thing::Task(t) => t == &b.task,

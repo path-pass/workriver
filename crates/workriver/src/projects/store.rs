@@ -144,7 +144,7 @@ pub trait ProjectsStore: Backend {
     fn update_project(&self, unit: &mut Self::Unit<'_>, project: &Project) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (the state check).
     fn project(&self, view: &Self::View<'_>, id: &ProjectId) -> Result<Option<Project>, Fault>;
-    /// The open projects, in the order they were made.
+    /// The open projects, by the time they were made, then id.
     fn open_projects(&self, view: &Self::View<'_>) -> Result<Vec<Project>, Fault>;
 
     fn insert_repository(&self, unit: &mut Self::Unit<'_>, repository: &Repository) -> Result<(), Fault>;
@@ -152,7 +152,7 @@ pub trait ProjectsStore: Backend {
     fn update_repository(&self, unit: &mut Self::Unit<'_>, repository: &Repository) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (the state check).
     fn repository(&self, view: &Self::View<'_>, id: &RepositoryId) -> Result<Option<Repository>, Fault>;
-    /// A project's repositories, removed ones included, in the order they were made.
+    /// A project's repositories, removed ones included, by the time they were made, then id.
     /// Needs: read in a unit, no other unit adds one before it commits (a name is free).
     fn repositories(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Repository>, Fault>;
 
@@ -160,7 +160,8 @@ pub trait ProjectsStore: Backend {
     fn update_machine(&self, unit: &mut Self::Unit<'_>, machine: &Machine) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (the state check).
     fn machine(&self, view: &Self::View<'_>, id: &MachineId) -> Result<Option<Machine>, Fault>;
-    /// Every machine, removed ones included, in the order they were registered.
+    /// Every machine, removed ones included, by name, then id: no order of registration is
+    /// promised (a machine's id is its own, not one the writer makes).
     fn machines(&self, view: &Self::View<'_>) -> Result<Vec<Machine>, Fault>;
 
     /// Sets the approval mode of `project` on `machine`; none clears it (the project's
@@ -173,8 +174,10 @@ pub trait ProjectsStore: Backend {
     fn update_todo(&self, unit: &mut Self::Unit<'_>, todo: &Todo) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (the state check).
     fn todo(&self, view: &Self::View<'_>, id: &TodoId) -> Result<Option<Todo>, Fault>;
-    /// A project's to-dos in the order they were written: at most `limit`, those after the
-    /// to-do `after` (a to-do of that project), or from the first.
+    /// A project's to-dos in the order they were written, which the writer gives each in its
+    /// unit, whatever the clock: at most `limit`, those after the to-do `after` (a to-do of
+    /// that project), or from the first.
+    /// Needs: to-dos of one project are written one unit after another.
     fn todos(&self, view: &Self::View<'_>, project: &ProjectId, after: Option<&TodoId>, limit: u32) -> Result<Vec<Todo>, Fault>;
     /// A project's open to-dos, in the order they were written.
     fn open_todos(&self, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault>;
