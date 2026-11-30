@@ -1,0 +1,84 @@
+//! A message's text: what is removed when it is posted, the beginning a list shows of a long
+//! one, and the one form in which a message is given to an agent (chat.md 3.2).
+
+use crate::model::{Author, Channel, Message, Role};
+
+/// A text longer than this, in bytes, comes in a list with its beginning only (perf.md 3
+/// item 4).
+pub(crate) const LONG: usize = 4096;
+/// The beginning of a long text: its first characters, then its first lines of those.
+pub(crate) const BEGINNING_CHARS: usize = 1200;
+pub(crate) const BEGINNING_LINES: usize = 12;
+
+/// Removes the characters that hide text or reverse its display order, so that the page and
+/// the agent see the same text. Nothing else changes: no quoting, no folding of lines.
+pub(crate) fn clean(text: &str) -> String {
+    text.chars().filter(|c| !hides(*c)).collect()
+}
+
+fn hides(c: char) -> bool {
+    matches!(c,
+        // Bidirectional embeddings, overrides, isolates and marks.
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
+        // Characters with no width that carry or hide text: zero width space, word joiner,
+        // the invisible operators, the byte order mark, the Mongolian vowel separator.
+        | '\u{200B}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{180E}'
+        // Tags, which render as nothing and spell out text.
+        | '\u{E0000}'..='\u{E007F}')
+}
+
+/// The beginning a list shows of a long text: at most its first 12 lines of what was read.
+pub(crate) fn beginning(text: &str) -> String {
+    match text.match_indices('\n').nth(BEGINNING_LINES - 1) {
+        Some((end, _)) => text[..end].to_string(),
+        None => text.to_string(),
+    }
+}
+
+impl Message {
+    /// The one form in which this message is given to an agent: a head written by workriver
+    /// (who said it, that sender's role, the place, the message's id), then the text as it
+    /// is, line breaks kept. `role` is the author's role as workriver's records say, for an
+    /// author that is an agent; never what the author claims.
+    pub fn form(&self, role: Option<Role>) -> String {
+        let who = match &self.author {
+            Author::Human => "the user".to_string(),
+            Author::System => "workriver".to_string(),
+            Author::Agent(id) => match role {
+                Some(r) => format!("agent {id}, the {}", r.as_str()),
+                None => format!("agent {id}"),
+            },
+        };
+        let channel = match &self.place.channel {
+            Channel::Project(p) => format!("the project channel {p}"),
+            Channel::Intent(i) => format!("the intent channel {i}"),
+        };
+        let place = match &self.place.root {
+            Some(root) => format!("{channel}, the thread of message {root}"),
+            None => channel,
+        };
+        let notice = match &self.record {
+            Some(r) => format!("; a notice of {} {}", r.kind, r.id),
+            None => String::new(),
+        };
+        format!("[workriver: message {} from {who} in {place}{notice}]\n{}", self.id, self.text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_hiding_characters_are_removed() {
+        let text = "a\u{202E}b\u{2066}c\u{200B}d\u{E0041}e\n  \"quoted\" 'x' `y`\r\n日本\u{200D}👍";
+        assert_eq!(clean(text), "abcde\n  \"quoted\" 'x' `y`\r\n日本\u{200D}👍");
+    }
+
+    #[test]
+    fn the_beginning_keeps_twelve_lines() {
+        let text: String = (1..=20).map(|i| format!("{i}\n")).collect();
+        assert_eq!(beginning(&text), (1..=12).map(|i| i.to_string()).collect::<Vec<_>>().join("\n"));
+        assert_eq!(beginning("one\ntwo"), "one\ntwo");
+    }
+}
