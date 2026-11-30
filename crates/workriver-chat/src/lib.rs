@@ -37,12 +37,12 @@ mod text;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use workriver_unit::Side;
+use workriver_unit::{Fault, FaultKind, Side};
 
 pub use model::*;
 pub use store::ChatChanged;
 
-use store::{Addressed, Bound, ChannelKey, Cut, NewMessage, Own, Port, TailFrom, Waiting};
+use store::{Addressed, Bound, ChannelKey, Cut, InTurn as InTurnPlace, NewMessage, Own, Port, TailFrom, Waiting};
 
 /// Chat's storage port, as a bound: every backend that implements the port, inside this crate,
 /// has it. Its methods are not reachable through it.
@@ -226,8 +226,7 @@ impl<B: ChatStore> Chat<B> {
         if let Some(t) = &turn.0
             && let Bound::One(b) = self.b.bound_to(OWN, B::view(tx), t)?
             && b.receipt.outcome == Some(Outcome::Ended)
-            && b.channel == info.key
-            && b.root == place.root
+            && b.place == Some((info.key.clone(), place.root.clone()))
         {
             self.b.put_receipt(OWN, tx, &b.key, &Receipt { outcome: Some(Outcome::Answered), ..b.receipt })?;
         }
@@ -345,8 +344,7 @@ impl<B: ChatStore> Chat<B> {
             }
         }
         if next.is_none() {
-            // Each channel's own head, then the earliest of the heads by time and id.
-            next = self.b.heads(OWN, read, &who)?.into_iter().min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
+            next = self.spoken_head(read, &who)?;
         }
         let Some(next) = next else { return Ok(None) };
         let message = match self.b.message(OWN, read, &next.id, None)? {
@@ -354,6 +352,35 @@ impl<B: ChatStore> Chat<B> {
             _ => None,
         };
         Ok(Some(Pending { key: DeliveryKey { message: next.id, recipient: next.recipient }, input: next.ord.is_some(), ord: next.ord, message }))
+    }
+
+    /// The hand-over order of the messages written in machine streams (chat.md 3): within a
+    /// channel the `pos` its orderer gave them and nothing else (an unplaced one after the
+    /// placed, by time and id); between channels each channel's head by time, then id. A role's
+    /// code is sought only in the channels its scope's rule covers.
+    fn spoken_head(&self, read: &B::View<'_>, who: &[Addressed]) -> Result<Option<Waiting>> {
+        let mut heads: Vec<Waiting> = Vec::new();
+        let mut seen: Vec<ChannelKey> = Vec::new();
+        for w in who {
+            for channel in self.b.spoken_channels(OWN, read, w)? {
+                if seen.contains(&channel) {
+                    continue;
+                }
+                seen.push(channel.clone());
+                let at = match &channel.intent {
+                    Some(i) => Channel::Intent(i.clone()),
+                    None => Channel::Project(channel.project.clone()),
+                };
+                let Some(info) = self.info(read, &at)?.filter(|i| i.key == channel) else { continue };
+                let codes: Vec<Recipient> = who.iter().filter(|a| a.covers(&channel)).map(|a| a.recipient.clone()).collect();
+                let head = match self.b.first_placed(OWN, read, &channel, &info.orderer, &codes)? {
+                    Some(h) => Some(h),
+                    None => self.b.first_unplaced(OWN, read, &channel, &info.orderer, &codes)?,
+                };
+                heads.extend(head);
+            }
+        }
+        Ok(heads.into_iter().min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id))))
     }
 
     /// The recipient's side takes the delivery up (chat.md 3.2 and 4, `accept`). Only
@@ -479,14 +506,14 @@ impl<B: ChatStore> Chat<B> {
     /// A delivery in progress ends without a confirmation, final, with its code (inputs.md
     /// 1.2). A final receipt stays as it is.
     pub fn end_unconfirmed(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, reason: Reason) -> Result<()> {
-        if !reason.is_unconfirmed() {
-            return refuse(Refusal::Delivery("not a reason for ending unconfirmed"));
-        }
         let r = match self.after(tx, &d)? {
             After::Held(r, _) => r,
             After::Lost => return Ok(()),
             After::None => return refuse(Refusal::Delivery("no receipt to end")),
         };
+        if !reason.is_unconfirmed() {
+            return refuse(Refusal::Delivery("not a reason for ending unconfirmed"));
+        }
         if !r.in_progress() {
             return Ok(());
         }
@@ -566,7 +593,7 @@ impl<B: ChatStore> Chat<B> {
             None => (Some(TailFrom::Newest), self.b.top(OWN, read, &info.key, &info.orderer)?),
             Some(Cursor(Mark::TailOrd { ord, created_at, id, top })) => (Some(TailFrom::Ord { ord: *ord, created_at, id }), *top),
             Some(Cursor(Mark::TailRest { created_at, id, top })) => (Some(TailFrom::Rest { created_at, id }), *top),
-            Some(Cursor(Mark::Placed(pos))) => (None, *pos - 1),
+            Some(Cursor(Mark::Placed(pos))) => (None, pos.checked_sub(1).ok_or_else(|| Fault::new(FaultKind::Broken, "a stored position at the lowest integer"))?),
         };
         let tail = match &from {
             Some(from) => self.b.tail(OWN, read, &info.key, root, &info.orderer, top, from, want, CUT)?,
@@ -575,7 +602,7 @@ impl<B: ChatStore> Chat<B> {
         let in_tail = tail.len();
         let mut got = tail;
         if got.len() < want as usize {
-            got.extend(self.b.placed(OWN, read, &info.key, root, &info.orderer, Some(top + 1), want - got.len() as u32, CUT)?);
+            got.extend(self.b.placed(OWN, read, &info.key, root, &info.orderer, top, want - got.len() as u32, CUT)?);
         }
         let more = got.len() > limit as usize;
         got.truncate(limit as usize);
@@ -644,14 +671,14 @@ impl<B: ChatStore> Chat<B> {
         if scope.agent().is_none_or(|(id, _)| *id != turn.agent) {
             return refuse(Refusal::TurnOfAnother);
         }
-        let Bound::One(b) = self.b.bound_to(OWN, read, turn)? else { return Ok(None) };
-        let channel = match &b.channel.intent {
+        let Bound::One(InTurnPlace { place: Some((key, root)), .. }) = self.b.bound_to(OWN, read, turn)? else { return Ok(None) };
+        let channel = match &key.intent {
             Some(i) => Channel::Intent(i.clone()),
-            None => Channel::Project(b.channel.project.clone()),
+            None => Channel::Project(key.project.clone()),
         };
-        let place = Place { channel, root: b.root };
+        let place = Place { channel, root };
         Ok(match self.info(read, &place.channel)? {
-            Some(info) if info.key == b.channel && Self::holds(&scope.read, &info, Holds::Place(&place)) => Some(place),
+            Some(info) if info.key == key && Self::holds(&scope.read, &info, Holds::Place(&place)) => Some(place),
             _ => None,
         })
     }

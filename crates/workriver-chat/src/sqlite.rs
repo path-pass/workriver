@@ -504,9 +504,9 @@ impl Port for Sqlite {
         Ok(messages(view.conn(), &sql, &args)?.pop())
     }
 
-    fn placed(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, before: Option<Pos>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
+    fn placed(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, upto: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
         let [prefix, whole] = cut_args(cut);
-        let mut args = vec![prefix, whole, text(channel.project.as_str()), text(intent_text(channel)), text(&owner(orderer)), int(before.unwrap_or(i64::MAX)), int(n as i64)];
+        let mut args = vec![prefix, whole, text(channel.project.as_str()), text(intent_text(channel)), text(&owner(orderer)), int(upto), int(n as i64)];
         if let Some(r) = root {
             args.push(text(r.as_str()));
         }
@@ -644,21 +644,24 @@ impl Port for Sqlite {
         raw.map(waiting_of).transpose()
     }
 
-    fn heads(&self, _: Own, view: &View<'_>, who: &[Addressed]) -> Result<Vec<Waiting>, Fault> {
-        let conn = view.conn();
-        let codes: Vec<String> = who.iter().map(|w| w.recipient.code()).collect();
-        let mut heads: Vec<Waiting> = Vec::new();
-        for w in who {
-            for channel in spoken_channels(conn, w)? {
-                if heads.iter().any(|h| h.channel == channel) {
-                    continue;
-                }
-                if let Some(head) = head_in(conn, &codes, &channel)? {
-                    heads.push(head);
-                }
-            }
-        }
-        Ok(heads)
+    fn spoken_channels(&self, _: Own, view: &View<'_>, who: &Addressed) -> Result<Vec<ChannelKey>, Fault> {
+        spoken_channels(view.conn(), who)
+    }
+
+    fn first_placed(&self, _: Own, view: &View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault> {
+        let mut args: Vec<Value> = codes.iter().map(|c| text(&c.code())).collect();
+        args.extend([text(channel.project.as_str()), text(intent_text(channel)), text(&owner(orderer))]);
+        let raw: Option<RawWaiting> =
+            view.conn().prepare_cached(&first_placed_sql(codes.len())).and_then(|mut st| st.query_row(params_from_iter(&args), waiting_row).optional()).map_err(fault)?;
+        raw.map(waiting_of).transpose()
+    }
+
+    fn first_unplaced(&self, _: Own, view: &View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault> {
+        let mut args: Vec<Value> = codes.iter().map(|c| text(&c.code())).collect();
+        args.extend([text(channel.project.as_str()), opt(channel.intent.as_ref().map(|i| i.as_str())), text(&owner(orderer))]);
+        let raw: Option<RawWaiting> =
+            view.conn().prepare_cached(&first_unplaced_sql(codes.len())).and_then(|mut st| st.query_row(params_from_iter(&args), waiting_row).optional()).map_err(fault)?;
+        raw.map(waiting_of).transpose()
     }
 
     fn inputs_for(&self, _: Own, view: &View<'_>, side: &Side, after: Option<Ord>, limit: u32) -> Result<Vec<Waiting>, Fault> {
@@ -692,14 +695,14 @@ impl Port for Sqlite {
     }
 
     fn bound_to(&self, _: Own, view: &View<'_>, turn: &Turn) -> Result<Bound, Fault> {
-        type Found = (String, String, RawReceipt, String, Option<String>, Option<String>);
+        type Found = (String, String, RawReceipt, Option<String>, Option<String>, Option<String>);
         let found: Vec<Found> = view
             .conn()
             .prepare_cached(
                 "SELECT d.message_id, d.recipient, d.agent_id, d.generation, d.turn, d.progress, d.reason, d.result,
                         m.project_id, m.intent_id, m.thread_root
-                   FROM chat_delivery d JOIN message m ON m.id = d.message_id
-                  WHERE d.agent_id = ?1 AND d.generation = ?2 AND d.turn = ?3 AND d.owner = m.recipient_side
+                   FROM chat_delivery d INDEXED BY chat_delivery_turn LEFT JOIN message m ON m.id = d.message_id
+                  WHERE d.agent_id = ?1 AND d.generation = ?2 AND d.turn = ?3 AND (m.id IS NULL OR d.owner = m.recipient_side)
                   ORDER BY d.message_id LIMIT 2",
             )
             .and_then(|mut st| {
@@ -709,16 +712,19 @@ impl Port for Sqlite {
                 .collect()
             })
             .map_err(fault)?;
-        let mut found = found.into_iter();
-        let (Some((message, recipient, raw, project, intent, root)), None) = (found.next(), found.next()) else {
-            return Ok(if found.len() == 0 { Bound::Nothing } else { Bound::Several });
+        let (message, recipient, raw, project, intent, root) = match found.len() {
+            0 => return Ok(Bound::Nothing),
+            1 => found.into_iter().next().expect("one row"),
+            _ => return Ok(Bound::Several),
         };
-        Ok(Bound::One(InTurn {
-            key: DeliveryKey { message: id(MessageId::parse, &message)?, recipient: recipient_of(&recipient)? },
-            receipt: receipt_of(raw)?,
-            channel: ChannelKey { project: id(ProjectId::parse, &project)?, intent: intent.as_deref().map(|i| id(IntentId::parse, i)).transpose()? },
-            root: root.as_deref().map(|r| id(MessageId::parse, r)).transpose()?,
-        }))
+        let place = match project {
+            Some(p) => Some((
+                ChannelKey { project: id(ProjectId::parse, &p)?, intent: intent.as_deref().map(|i| id(IntentId::parse, i)).transpose()? },
+                root.as_deref().map(|r| id(MessageId::parse, r)).transpose()?,
+            )),
+            None => None,
+        };
+        Ok(Bound::One(InTurn { key: DeliveryKey { message: id(MessageId::parse, &message)?, recipient: recipient_of(&recipient)? }, receipt: receipt_of(raw)?, place }))
     }
 
     fn posted_in(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, turn: &Turn) -> Result<bool, Fault> {
@@ -819,8 +825,8 @@ fn arrived_sql(channel: &ChannelKey) -> String {
     )
 }
 
-/// A page of placed messages on the place index (perf.md 3 item 1), newest first: the main
-/// line, or a thread (`?8` its root, when it is a main-line message, and its replies).
+/// A page of placed messages at or below `?6` on the place index (perf.md 3 item 1), newest
+/// first: the main line, or a thread (`?8` its root, when it is a main-line message, and its replies).
 /// Without statistics the planner may take another index of `chat_order`, so it is named.
 fn placed_sql(thread: bool) -> String {
     if thread {
@@ -828,17 +834,17 @@ fn placed_sql(thread: bool) -> String {
             "SELECT {}
                FROM (SELECT ?8 AS id WHERE EXISTS (SELECT 1 FROM message r WHERE r.id = ?8 AND r.thread_root IS NULL) UNION ALL
                      SELECT x.message_id FROM chat_order x INDEXED BY chat_order_place
-                      WHERE x.project_id = ?3 AND x.intent_id = ?4 AND x.thread_root = ?8 AND x.owner = ?5 AND x.pos < ?6) t
+                      WHERE x.project_id = ?3 AND x.intent_id = ?4 AND x.thread_root = ?8 AND x.owner = ?5 AND x.pos <= ?6) t
               CROSS JOIN chat_order o ON o.message_id = t.id AND o.owner = ?5
                JOIN message m ON m.id = o.message_id {RECEIPT_JOIN}
-              WHERE o.pos < ?6 AND o.project_id = ?3 AND o.intent_id = ?4
+              WHERE o.pos <= ?6 AND o.project_id = ?3 AND o.intent_id = ?4
               ORDER BY o.pos DESC LIMIT ?7",
             columns("o.pos")
         )
     } else {
         format!(
             "SELECT {} FROM chat_order o INDEXED BY chat_order_place JOIN message m ON m.id = o.message_id {RECEIPT_JOIN}
-              WHERE o.project_id = ?3 AND o.intent_id = ?4 AND o.thread_root = '' AND o.owner = ?5 AND o.pos < ?6
+              WHERE o.project_id = ?3 AND o.intent_id = ?4 AND o.thread_root = '' AND o.owner = ?5 AND o.pos <= ?6
               ORDER BY o.pos DESC LIMIT ?7",
             columns("o.pos")
         )
@@ -858,17 +864,14 @@ enum Phase {
 /// The tail of a place, newest first: messages another stream wrote that `?5` had not placed
 /// at or below `?8` (their `pos` if placed since). `?6` is the thread's root, or none for the
 /// main line. After a cursor (`?9`, `?10`, `?11` = ord, time, id; or `?9`, `?10` = time, id)
-/// the first column of the cursor bounds the index search, so a deep cursor seeks to its
-/// place instead of reading the newer tail again.
+/// the whole cursor bounds the index search, so a deep cursor seeks to its place instead of
+/// reading the newer tail again, also within one millisecond.
 fn tail_sql(channel: &ChannelKey, phase: Phase) -> String {
     let (part, order) = match phase {
         Phase::OrdNewest => ("m.ord IS NOT NULL", "m.ord DESC, m.created_at DESC, m.id DESC"),
-        Phase::OrdAfter => (
-            "m.ord IS NOT NULL AND m.ord <= ?9 AND (m.ord < ?9 OR m.created_at < ?10 OR (m.created_at = ?10 AND m.id < ?11))",
-            "m.ord DESC, m.created_at DESC, m.id DESC",
-        ),
+        Phase::OrdAfter => ("m.ord IS NOT NULL AND (m.ord, m.created_at, m.id) < (?9, ?10, ?11)", "m.ord DESC, m.created_at DESC, m.id DESC"),
         Phase::RestNewest => ("m.ord IS NULL", "m.created_at DESC, m.id DESC"),
-        Phase::RestAfter => ("m.ord IS NULL AND m.created_at <= ?9 AND (m.created_at < ?9 OR m.id < ?10)", "m.created_at DESC, m.id DESC"),
+        Phase::RestAfter => ("m.ord IS NULL AND (m.created_at, m.id) < (?9, ?10)", "m.created_at DESC, m.id DESC"),
     };
     format!(
         "SELECT {} FROM {} {RECEIPT_JOIN}
@@ -935,59 +938,36 @@ const SPOKEN_IN: &str = "SELECT EXISTS (SELECT 1 FROM message INDEXED BY message
 /// The next intent of project `?2` after `?3` where the recipient `?1` has machine-stream messages.
 const SPOKEN_INTENT_AFTER: &str = "SELECT intent_id FROM message INDEXED BY message_spoken WHERE recipient = ?1 AND ord IS NULL AND project_id = ?2 AND intent_id > ?3 ORDER BY intent_id LIMIT 1";
 
-/// A channel's head for the recipient codes: its first waiting machine-stream message by time
-/// and id (`?n` the codes, then project and intent), as the index gives them.
-fn first_in_sql(codes: usize) -> String {
-    let marks: Vec<String> = (1..=codes).map(|k| format!("?{k}")).collect();
-    format!(
-        "SELECT {WAITING_COLUMNS} FROM message m INDEXED BY message_spoken
-          WHERE m.recipient IN ({}) AND m.ord IS NULL AND m.project_id = ?{} AND m.intent_id IS ?{} AND {NO_RECEIPT}
-          ORDER BY m.created_at, m.id LIMIT 1",
-        marks.join(", "),
-        codes + 1,
-        codes + 2
-    )
+fn marks(codes: usize) -> String {
+    (1..=codes).map(|k| format!("?{k}")).collect::<Vec<_>>().join(", ")
 }
 
-/// Of the messages placed before `?pw` (the position of the channel's first waiting message by
-/// time), the waiting ones written in the same or a later millisecond: their writer gave them
-/// positions in the order it wrote them, so an earlier position with an earlier time cannot be
-/// waiting, and the search stops there. `?1` to `?n` are the codes, then project, intent,
-/// writer, `pw`, its time.
-fn head_before_sql(codes: usize) -> String {
-    let marks: Vec<String> = (1..=codes).map(|k| format!("?{k}")).collect();
-    let (p, i, w, pw, at) = (codes + 1, codes + 2, codes + 3, codes + 4, codes + 5);
+/// A channel's first waiting machine-stream message for the codes `?1..?n` by the `pos` its
+/// orderer `?n+3` gave it: the channel's placed messages are walked in that order, so the
+/// order within the channel is `pos` and nothing else, and the walk stops at the first one
+/// waiting (what it visits before is the channel's history before that message).
+fn first_placed_sql(codes: usize) -> String {
+    let (p, i, w) = (codes + 1, codes + 2, codes + 3);
     format!(
         "SELECT {WAITING_COLUMNS} FROM chat_order o INDEXED BY chat_order_last CROSS JOIN message m ON m.id = o.message_id
-          WHERE o.project_id = ?{p} AND o.intent_id = ?{i} AND o.owner = ?{w} AND o.pos < ?{pw}
-            AND o.pos > coalesce((SELECT x.pos FROM chat_order x INDEXED BY chat_order_last
-                                   WHERE x.project_id = ?{p} AND x.intent_id = ?{i} AND x.owner = ?{w} AND x.pos < ?{pw} AND x.created_at < ?{at}
-                                   ORDER BY x.pos DESC LIMIT 1), 0)
-            AND m.owner = o.owner AND m.ord IS NULL AND m.recipient IN ({}) AND {NO_RECEIPT}
+          WHERE o.project_id = ?{p} AND o.intent_id = ?{i} AND o.owner = ?{w}
+            AND m.ord IS NULL AND m.recipient IN ({}) AND {NO_RECEIPT}
           ORDER BY o.pos LIMIT 1",
-        marks.join(", ")
+        marks(codes)
     )
 }
 
-/// The head of `channel` for the recipient `codes`: its first waiting machine-stream message
-/// by time and id, or, when its writer placed an earlier waiting one, the earliest of those by
-/// `pos` (chat.md 3, "within one channel by pos").
-fn head_in(conn: &Connection, codes: &[String], channel: &ChannelKey) -> Result<Option<Waiting>, Fault> {
-    let mut args: Vec<Value> = codes.iter().map(|c| text(c)).collect();
-    args.extend([text(channel.project.as_str()), opt(channel.intent.as_ref().map(|i| i.as_str()))]);
-    let first: Option<RawWaiting> = conn.prepare_cached(&first_in_sql(codes.len())).and_then(|mut st| st.query_row(params_from_iter(&args), waiting_row).optional()).map_err(fault)?;
-    let Some(first) = first else { return Ok(None) };
-    // Its own order row: written in the same unit, by its writer.
-    let placed: Option<(Pos, String, String)> = conn
-        .prepare_cached("SELECT o.pos, o.owner, o.created_at FROM chat_order o JOIN message m ON m.id = o.message_id WHERE o.message_id = ?1 AND o.owner = m.owner")
-        .and_then(|mut st| st.query_row([&first.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional())
-        .map_err(fault)?;
-    let Some((pos, writer, at)) = placed else { return waiting_of(first).map(Some) };
-    let mut args: Vec<Value> = codes.iter().map(|c| text(c)).collect();
-    args.extend([text(channel.project.as_str()), text(intent_text(channel)), text(&writer), int(pos), text(&at)]);
-    let earlier: Option<RawWaiting> =
-        conn.prepare_cached(&head_before_sql(codes.len())).and_then(|mut st| st.query_row(params_from_iter(&args), waiting_row).optional()).map_err(fault)?;
-    waiting_of(earlier.unwrap_or(first)).map(Some)
+/// A channel's first waiting machine-stream message for the codes that its orderer has not
+/// placed, by time and id.
+fn first_unplaced_sql(codes: usize) -> String {
+    let (p, i, w) = (codes + 1, codes + 2, codes + 3);
+    format!(
+        "SELECT {WAITING_COLUMNS} FROM message m INDEXED BY message_spoken
+          WHERE m.recipient IN ({}) AND m.ord IS NULL AND m.project_id = ?{p} AND m.intent_id IS ?{i} AND {NO_RECEIPT}
+            AND NOT EXISTS (SELECT 1 FROM chat_order o WHERE o.message_id = m.id AND o.owner = ?{w})
+          ORDER BY m.created_at, m.id LIMIT 1",
+        marks(codes)
+    )
 }
 
 /// The waiting input of a recipient with the lowest `ord`.
@@ -1115,52 +1095,54 @@ mod tests {
     #[test]
     fn a_tail_page_and_a_placing_unit_of_a_long_backlog_read_their_own_rows() {
         let key = ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) };
-        let (mut newest, mut deep, mut arrived) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut newest, mut deep, mut deep_rest, mut arrived) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for n in [600, 60_000] {
             let c = db();
             channel(&c, n, false);
             let [prefix, whole] = cut_args(WHOLE);
             let base = vec![prefix, whole, text(P), text(I), text(X), Value::Null, int(51), int(0)];
             newest.push(steps(&c, &tail_sql(&key, Phase::OrdNewest), &base));
-            // 51 before ord 55: near the oldest end of the tail (the review's deep cursor).
-            let cursor = [int(55), text("2026-12-01T00:00:00.000Z"), text("0193a000-0000-7000-8000-000000000037")];
-            deep.push(steps(&c, &tail_sql(&key, Phase::OrdAfter), &[base, cursor.to_vec()].concat()));
+            // 51 before the 55th: near the oldest end of the tail, every message in one
+            // millisecond (the hardest place for a cursor).
+            let id55 = text("0193a000-0000-7000-8000-000000000037");
+            let at = text("2026-12-01T00:00:00.000Z");
+            deep.push(steps(&c, &tail_sql(&key, Phase::OrdAfter), &[base.clone(), vec![int(55), at.clone(), id55.clone()]].concat()));
             arrived.push(steps(&c, &arrived_sql(&key), &[Value::Null, Value::Null, text(P), text(I), text(X), int(500)]));
-            for sql in [tail_sql(&key, Phase::OrdNewest), tail_sql(&key, Phase::OrdAfter), arrived_sql(&key)] {
+            c.execute("UPDATE message SET ord = NULL, owner = ?1", ["0193a000-0000-7000-8000-0000000000cc"]).unwrap();
+            deep_rest.push(steps(&c, &tail_sql(&key, Phase::RestAfter), &[base, vec![at, id55]].concat()));
+            for sql in [tail_sql(&key, Phase::OrdNewest), tail_sql(&key, Phase::OrdAfter), tail_sql(&key, Phase::RestAfter), arrived_sql(&key)] {
                 assert!(!plan(&c, &sql).contains("TEMP B-TREE"), "{}", plan(&c, &sql));
             }
         }
-        assert!(newest[1] - newest[0] < 100, "steps for the newest 51 of a backlog of 600 and of 60,000: {newest:?}");
-        assert!(deep[1] - deep[0] < 100, "steps for 51 before ord 55 of a backlog of 600 and of 60,000: {deep:?}");
-        assert!(arrived[1] - arrived[0] < 100, "steps for 500 of a backlog of 600 and of 60,000: {arrived:?}");
+        for (what, seen) in [("newest", &newest), ("deep, with ord", &deep), ("deep, without ord", &deep_rest), ("placing 500", &arrived)] {
+            assert!(seen[1] - seen[0] < 100, "steps for {what} in a backlog of 600 and of 60,000: {seen:?}");
+        }
     }
 
     #[test]
-    fn a_channels_head_is_found_without_reading_the_local_queue() {
-        let key = ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) };
+    fn a_channels_head_is_found_by_pos_without_reading_the_local_queue() {
         let mut seen = Vec::new();
         for n in [60, 60_000] {
-            let c = db();
-            channel(&c, n, true);
-            // The team's messages, each for the worker, placed by the team in the order written.
-            c.execute("UPDATE message SET recipient = ?1, recipient_side = ?2", params![WORKER, X]).unwrap();
-            c.execute("UPDATE chat_order SET at_human = 0", []).unwrap();
-            let codes = [WORKER.to_string()];
-            let mut first = vec![text(WORKER), text(P), text(I)];
-            let found: String = c.query_row(&first_in_sql(1), params_from_iter(&first), |r| r.get(0)).unwrap();
-            assert_eq!(found, "0193a000-0000-7000-8000-000000000001");
-            let a = steps(&c, &first_in_sql(1), &first);
-            first.truncate(1);
-            first.extend([text(P), text(I), text(X), int(1), text("2026-12-01T00:00:00.000Z")]);
-            let b = steps(&c, &head_before_sql(1), &first);
-            let c2 = steps(&c, SPOKEN_IN, &[text(WORKER), text(P), text(I)]);
-            let d = steps(&c, SPOKEN_INTENT_AFTER, &[text(WORKER), text(P), text("")]);
-            assert_eq!(head_in(&c, &codes, &key).unwrap().map(|w| w.id.to_string()), Some(found));
-            seen.push([a, b, c2, d]);
+            for reversed in [false, true] {
+                let c = db();
+                channel(&c, n, true);
+                // The team's messages, each for the worker, all in one millisecond; reversed,
+                // the ids run against the positions (the hardest order for anything but pos).
+                c.execute("UPDATE message SET recipient = ?1, recipient_side = ?2", params![WORKER, X]).unwrap();
+                c.execute("UPDATE chat_order SET at_human = 0", []).unwrap();
+                if reversed {
+                    c.execute("UPDATE chat_order SET pos = ?1 + 1 - pos", [n]).unwrap();
+                }
+                let args = [text(WORKER), text(P), text(I), text(X)];
+                let head: String = c.query_row(&first_placed_sql(1), params_from_iter(&args), |r| r.get(0)).unwrap();
+                let first: String = c.query_row("SELECT message_id FROM chat_order WHERE pos = 1", [], |r| r.get(0)).unwrap();
+                assert_eq!(head, first, "the head is pos 1");
+                seen.push((n, reversed, steps(&c, &first_placed_sql(1), &args), steps(&c, SPOKEN_IN, &[text(WORKER), text(P), text(I)]), steps(&c, SPOKEN_INTENT_AFTER, &[text(WORKER), text(P), text("")])));
+            }
         }
-        for q in 0..4 {
-            assert!(seen[1][q] - seen[0][q] < 20, "steps with 60 and 60,000 waiting (first by time, earlier by pos, has, next channel): {seen:?}");
-        }
+        let (lo, hi) = (seen.iter().map(|s| s.2.min(s.3).min(s.4)).min().unwrap(), seen.iter().map(|s| s.2.max(s.3).max(s.4)).max().unwrap());
+        assert!(hi - lo < 50, "steps (queue, reversed, head, has, next channel): {seen:?}");
+        assert!(!plan(&db(), &first_placed_sql(2)).contains("TEMP B-TREE"));
     }
 
     #[test]

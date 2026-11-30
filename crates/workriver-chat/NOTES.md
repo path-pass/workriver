@@ -17,19 +17,22 @@ built as written.
    `Later` is considered: they are program errors whatever the agent's state.
 3. **`waiting` returns each message** (`Pending.message` is never none there): it takes no
    scope, and the runtime that calls it gives nothing of it to an agent.
-4. **Between channels in the hand-over order** each channel's own head is compared, by time
-   then id. A channel's head is found without reading its queue: its first waiting message by
-   time and id, then any waiting one its writer placed before it in the same or a later
-   millisecond (an earlier position with an earlier time cannot be waiting). This rests on the
-   writer's clock not going back between two of its writes; where it did, the head may be a
-   later position of that channel, and no message is lost.
+4. **The hand-over order of machine-stream messages, as built.** Within a channel: the `pos`
+   the channel's orderer gave them, and nothing else (no timestamp of the message or of its
+   order row); the channel's placed messages are walked in `pos` order up to the first one
+   waiting. A waiting message its orderer has not placed comes after the placed ones, by time
+   and id. Between channels: each channel's head, by the message's time, then id. A role's
+   code is sought only in the channels its scope's rule covers (a manager's project, a
+   teamlead's intent); an agent's own code in every channel.
 5. **Steps after the acceptance on a delivery whose input left P.** `reconciling`, `confirm`,
    `end_unconfirmed` and `turn_ended` all go through one function that ends such a receipt
    (in progress, its message gone) `input_lost`, whatever the step asked, and answers without
    an error, so the step's unit commits it. A confirmed one stays as it is (inputs.md 4.11).
 6. **One turn, one delivery.** A confirmation, or a turn's end, that would bind a turn already
-   bound to another delivery is refused, and settles nothing. Two bindings stored anyway (rows
-   written around chat's rules) count as not certain: no place is answered for that turn.
+   bound to another delivery is refused, and settles nothing. The binding is read from the
+   receipts alone (the side's its message names, or one whose message left P), so a confirmed
+   delivery whose message is gone keeps its turn; no place is answered for it. Two bindings
+   stored anyway (rows written around chat's rules) count as not certain.
 7. **A resend carries its `ord`**: it is an input of the user, written for the page machine's
    side; the adapter then refuses it in any other side's unit.
 8. **A cursor in the unplaced tail keeps `top`**, the highest position placed when the reading
@@ -90,4 +93,11 @@ built as written.
 - **A receipt of a wrong side whose message is gone** still holds the agent it names: with
   the message gone, nothing tells its side from the right one. Such a row is written only
   around chat's rules.
-- **A channel's head and a writer's clock that went back** (reading 4).
+- **The cost of the within-channel rule.** Finding a channel's head walks the channel's
+  placed messages in `pos` order from the first, all recipients', up to the first one waiting
+  for the agent: about 10 VM steps each (600,038 behind 59,999 earlier messages; 46 with
+  nothing before it, whatever the queue's length or its ids' order). The text gives
+  `chat_order` no recipient and `message` no `pos`, so no index orders an agent's messages by
+  `pos`; bounding this needs one of them (or a stated rule that an agent's messages of a
+  channel are delivered in `pos` order, so the walk could start after its last receipt). The
+  design's to decide.

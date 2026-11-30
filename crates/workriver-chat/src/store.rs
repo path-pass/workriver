@@ -64,6 +64,13 @@ pub struct Addressed {
     pub intent: Option<IntentId>,
 }
 
+impl Addressed {
+    /// Whether the channel is within this code's reach (a role's: its scope's rule).
+    pub fn covers(&self, c: &ChannelKey) -> bool {
+        self.project.as_ref().is_none_or(|p| *p == c.project) && self.intent.as_ref().is_none_or(|i| c.intent.as_ref() == Some(i))
+    }
+}
+
 /// A message waiting for an agent or a side, as the hand-over order needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
@@ -84,13 +91,12 @@ pub enum Bound {
     Several,
 }
 
-/// The delivery a turn is bound to, with the place of its message.
+/// The delivery a turn is bound to, with the place of its message when it is here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InTurn {
     pub key: DeliveryKey,
     pub receipt: Receipt,
-    pub channel: ChannelKey,
-    pub root: Option<MessageId>,
+    pub place: Option<(ChannelKey, Option<MessageId>)>,
 }
 
 /// A place that has placed messages for the user, and the side whose order holds them.
@@ -146,12 +152,12 @@ pub trait Port: Backend {
     /// One message, whole, with its place in the order `orderer` gave and its receipt.
     fn message(&self, own: Own, view: &Self::View<'_>, id: &MessageId, orderer: Option<&Side>) -> Result<Option<Message>, Fault>;
 
-    /// Up to `n` placed messages of a place before `before`, newest first: the main line
+    /// Up to `n` placed messages of a place at or below `upto`, newest first: the main line
     /// (`root` none), or a thread (its root, which must be a main-line message, and its
     /// replies). Only `orderer`'s order counts; a placement whose message is not here is left
     /// out.
     #[allow(clippy::too_many_arguments)]
-    fn placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, before: Option<Pos>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+    fn placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, upto: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
     /// The highest `pos` `orderer` has given in the channel, or 0.
     fn top(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side) -> Result<Pos, Fault>;
@@ -186,10 +192,17 @@ pub trait Port: Backend {
     /// The waiting message (no receipt) of `who` written in P with the lowest `ord`.
     fn first_input(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Option<Waiting>, Fault>;
 
-    /// For each channel with a waiting message of any of `who` written in a machine stream,
-    /// that channel's head: its earliest such message by the `pos` its writer gave it (by
-    /// time and id where it has no `pos` of its writer).
-    fn heads(&self, own: Own, view: &Self::View<'_>, who: &[Addressed]) -> Result<Vec<Waiting>, Fault>;
+    /// The channels where `who` has messages written in a machine stream (within its project
+    /// and its intent, when it has them).
+    fn spoken_channels(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Vec<ChannelKey>, Fault>;
+
+    /// The first waiting message written in a machine stream for one of `codes` in the
+    /// channel, by the `pos` `orderer` gave it; it visits the channel's placed messages in that
+    /// order up to it.
+    fn first_placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
+
+    /// The first such message that `orderer` has not placed, by time and id.
+    fn first_unplaced(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
 
     /// Up to `limit` messages written in P that name `side` and have no receipt, by `ord`,
     /// after `after`.
@@ -198,7 +211,8 @@ pub trait Port: Backend {
     /// The receipts in progress that `side` wrote, with whether their message is here.
     fn in_progress(&self, own: Own, view: &Self::View<'_>, side: &Side) -> Result<Vec<(DeliveryKey, Receipt, bool)>, Fault>;
 
-    /// What the turn is bound to.
+    /// What the turn is bound to, from the receipts of the side each one's message names (or
+    /// whose message left P) alone.
     /// Needs: serial with every other binding of the turn (a confirmation, a turn's end).
     fn bound_to(&self, own: Own, view: &Self::View<'_>, turn: &Turn) -> Result<Bound, Fault>;
 
