@@ -100,7 +100,11 @@ pub const EACH_IN_A_LIST: u32 = 50;
 ///    page holds at most `limit` rows, all visible to the reader, and a row the reader may
 ///    not see never makes `next` set (a blind worker's notes: none, and no `next`).
 /// 6. **Each page seeks.** A page starts at its position by an index: what it costs does
-///    not grow with the rows before it.
+///    not grow with the rows read before it or with how deep the page is in the reading.
+///    The queue's tail (R9) is the one that also walks: a page's cost grows with the
+///    requests of the intents it passes over (the queued ones, which the tail leaves out,
+///    included), never with the rows read before it or with how deep the page is in the
+///    reading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page<T, K> {
     pub items: Vec<T>,

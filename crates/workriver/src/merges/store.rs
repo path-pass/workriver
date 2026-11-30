@@ -114,8 +114,8 @@ pub trait Port: Backend {
     /// A page of an intent's requests with no `merge` row here, in the order they were made,
     /// by id: after the id `after`, at most `limit`.
     fn unqueued_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault>;
-    /// Which of `intents` have a request with no `merge` row here.
-    fn with_unqueued(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<IntentId>, Fault>;
+    /// The first request (by id) with no `merge` row here of each of `intents` that has one.
+    fn first_unqueued(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<(IntentId, MergeRequestId)>, Fault>;
     /// Whether an intent has a request `requested` with no result of its own machine here.
     /// Needs: read in a unit, no other unit adds one before it commits (`team finish`).
     fn unsettled(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<bool, Fault>;

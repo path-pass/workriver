@@ -540,9 +540,16 @@ pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'
         let Some(last) = intents.last() else { break };
         after = Some((last.rank, last.no, last.id.clone()));
         let ids: Vec<IntentId> = intents.iter().map(|i| i.id.clone()).collect();
-        let with: HashSet<IntentId> = b.with_unqueued(O, view, &ids)?.into_iter().collect();
-        for i in intents.iter().filter(|i| with.contains(&i.id)) {
-            for r in b.unqueued_page(O, view, &i.id, None, (want - rows.len()) as u32)? {
+        // Each intent's first unqueued request, found in one read for the batch; the page
+        // goes on from it, so no intent's queued requests are walked twice.
+        let first: HashMap<IntentId, MergeRequestId> = b.first_unqueued(O, view, &ids)?.into_iter().collect();
+        for i in &intents {
+            let Some(f) = first.get(&i.id) else { continue };
+            let mut these = vec![found("merge request", f, b.request(O, view, f)?)?];
+            if rows.len() + 1 < want {
+                these.extend(b.unqueued_page(O, view, &i.id, Some(f), (want - rows.len() - 1) as u32)?);
+            }
+            for r in these {
                 let place = QueueAt::Tail { rank: i.rank, intent_no: i.no, intent: i.id.clone(), request: r.id.clone(), epoch };
                 rows.push((r, None, place));
             }

@@ -668,6 +668,62 @@ fn a_deep_page_of_the_queues_tail_costs_what_a_shallow_one_does() {
     assert!(two_thousand <= twenty + twenty / 2, "20: {twenty} steps, 2,000: {two_thousand} steps");
 }
 
+/// The steps of the page of one that ends the queue's sparse tail: `n` requests on one
+/// closed line, all queued but the latest and, when `late`, the earliest too (the review's
+/// fixture). Late: the page after the earliest, deep in the reading, passes over the `n - 2`
+/// queued requests between them. Not late: the first page of the tail, after the queue,
+/// passes over the `n - 1` queued requests before the latest.
+fn sparse_tail_page(n: usize, late: bool) -> u64 {
+    let w = World::new();
+    let t = w.team("t");
+    let line = w.line(&t, Some(&w.remote));
+    w.work().close_line(&t.tl, &line, "h").unwrap();
+    bulk_requests(&w, &t, &line, n);
+    let ids: Vec<MergeRequestId> = keyed(&w, "SELECT id FROM merge_request", &[]).into_iter().map(|r| MergeRequestId::parse(&r.id).unwrap()).collect();
+    let mut ids = ids;
+    ids.sort();
+    let queued = if late { &ids[1..n - 1] } else { &ids[..n - 1] };
+    for id in queued {
+        w.merges().queue(&w.mc, id).unwrap();
+    }
+    // The position just after the row the measured page follows: the earliest request in
+    // the tail, or the last request of the queue.
+    let before = if late { ids[0].clone() } else { ids[n - 2].clone() };
+    let mut at: Option<QueueAt> = None;
+    loop {
+        let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 200)).unwrap();
+        if let Some(k) = page.items.iter().position(|v| v.request.id == before) {
+            at = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), k as u32 + 1)).unwrap().next;
+            break;
+        }
+        at = page.next;
+    }
+    let (page, steps) = steps(&w, |v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 1).unwrap());
+    assert_eq!((page.items.len(), page.next.is_none(), &page.items[0].request.id), (1, true, &ids[n - 1]));
+    steps
+}
+
+/// `work::Page` 6 for the queue's tail: a page's cost grows with the requests it passes
+/// over, linearly, and not with how deep it is in the reading.
+#[test]
+fn a_sparse_tail_page_costs_what_it_passes_over_and_not_its_depth() {
+    let late: Vec<(usize, u64)> = [20, 200, 2_000].into_iter().map(|n| (n, sparse_tail_page(n, true))).collect();
+    let first: Vec<(usize, u64)> = [20, 2_000].into_iter().map(|n| (n, sparse_tail_page(n, false))).collect();
+    eprintln!("late pages: {late:?}; first pages: {first:?}");
+    // Linear in the requests passed over: the same steps per request from 20 to 200 and from
+    // 200 to 2,000.
+    let per = |(a, sa): (usize, u64), (b, sb): (usize, u64)| (sb - sa) as f64 / (b - a) as f64;
+    let (low, high) = (per(late[0], late[1]), per(late[1], late[2]));
+    assert!((low - high).abs() <= 0.05 * high, "steps per request passed over: {low} from 20 to 200, {high} from 200 to 2,000");
+    // The first page of the tail and a late one, over the same intent's requests (one more
+    // for the first), cost the same within the first page's fixed part (the batch of
+    // intents it reads, the end of the queue) and a tenth: the late one pays nothing for
+    // the rows before it.
+    for ((n, f), (_, l)) in first.iter().zip([late[0], late[2]].iter()) {
+        assert!(f.abs_diff(*l) <= 200 + l / 10, "{n}: the first page of the tail {f} steps, a late page {l}");
+    }
+}
+
 /// Reads to the second to last of `total` rows in pages, then counts the steps of the page
 /// of one after it: the last row, and no continuation.
 fn last_of<T, K>(w: &World, total: usize, read: impl Fn(&workriver_store::View<'_>, Option<&K>, u32) -> Page<T, K>) -> u64 {
