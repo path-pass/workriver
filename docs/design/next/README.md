@@ -383,12 +383,15 @@ What the page shows for an intent is the first of these that holds:
 | Waiting to start | Delegated; no `team` row yet, or `starting` |
 | **Needs you** | A gate `waiting`, an approval `pending`, or an unread message that @s the user |
 | Teamlead closed | The teamlead is `closed` while the team is `working`: by whom, and "start again" (the user's alone when the user closed it). Its workers go on |
-| Stuck | The teamlead is `stopped` or `lost` while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" |
+| Stuck | The teamlead is `stopped` or `lost` while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" only for `stopped` |
 | Waiting for quota | The teamlead is `waiting_quota` |
 | Finished, with the manager | `team.finished`, the intent still `delegated` |
 | Under way | `team.working` |
 
 "Offline" comes before "needs you": while offline an answer cannot arrive.
+
+In N4 an abandoned intent's row also shows "closing N agents", counting the team's agents
+still to close. The count is shown while it is above zero.
 
 ### 5.3 Line
 
@@ -470,7 +473,8 @@ teamlead records what happened.
 | Its place in the order, "your turn", "sent back" | `merge` | P | The manager (or the user) |
 | The result: the resulting commit and how, or that it failed and why | `merge_result` | The team's machine | The teamlead |
 
-What the page shows as the state above is read from the three rows; none copies another.
+The page reads the state above from the three rows. None copies another's state.
+`with_turn` records what the team saw when it wrote the result.
 **A result may also come without a turn**, from `requested`, `queued` or `returned`: it is
 recorded all the same. **A result always shows over the `merge` row's state**: a turn or a
 sending back that crossed a result changes nothing.
@@ -485,8 +489,8 @@ sending back that crossed a result changes nothing.
 - **The order of the queue is the manager's, and it is stored**: `merge queue` gives the
   request the next number of the project stream (`merge.queue_no`, one above the highest
   there, taken in that transaction on the page machine). The project's queue is read in that
-  order, across intents and repositories; neither an intent's rank nor when a request was
-  made orders it. A request sent back keeps its number. Requests the manager has not queued
+  order across intents and repositories, with ties broken by request id. A request sent
+  back keeps its number. Requests the manager has not queued
   have no place: they are shown after the queue, as "not in the order yet", by their
   intent's rank and then as their team made them (a fixed tie-break, not an order that
   matters).
@@ -721,6 +725,15 @@ crate exports the SQLite backend; each port method that leans on the backend has
     `line add`, `line reopen`, `merge request` are each refused; a finish and a launch in
     both commit orders: exactly one wins; a late approval notice after finish settles and
     starts nothing; a finished team's dead teamlead is not recovered.
+    Kill the daemon after `team.stopped` commits and before the closes. On restart it finds
+    every agent still to close. After one closes, running X2 again names only the rest.
+    Take up a start request, then another while the first launch is `starting`. `team.tried`
+    reaches the second request and the stand-in counts one spawn for one generation.
+    Let a teamlead's launch succeed after the team has stopped. The team stays `stopped`.
+    Try to assign a blind review to the teamlead, then have the teamlead start the unassigned
+    review. Both are refused and the task stays `todo` and unassigned.
+    Find a gate ready to wait, then abandon its intent before X17 writes. The gate stays
+    `todo` and no message asks the user to answer it.
 11. `intent done`: refused before the team is finished; before the handoff's message and
     order row are here; while an agent is not closed; while an approval is pending.
 12. Merging. Who writes what: the request and the result are in the team's machine's
@@ -740,6 +753,10 @@ crate exports the SQLite backend; each port method that leans on the backend has
     request for a new commit. `merge done` run twice records once. An intent that
     needs a repository with a local path is delegated to that repository's machine while
     another machine is the page machine, and its team merges there.
+    Give a request the turn on the page machine and record `merge done` before that turn
+    reaches the team. After both streams arrive, `with_turn` is still false and the read
+    shows "merged without a turn". Make requests A then B in different intents of the same
+    project. Queue B before A and read the project's queue: B then A.
     Also recorded, not refused: a merge request with no review shows "no review of this commit";
     a review on the implementer's model is accepted and shown; a review of another line with
     the same commit is not counted; the task shows what was asked for and what was reported,
@@ -983,7 +1000,12 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
 
 ## 12. Open questions for the user
 
-None. Revision 3.2's question (a project with a local path when the page machine is
+- Moving a request within the queue (pending the user's answer).
+- How a review round is counted (pending the user's answer).
+
+Both readings of each question are in [changes.md](changes.md), revision 3.4.
+
+Revision 3.2's question (a project with a local path when the page machine is
 elsewhere) is gone with decision 56: the team merges on its own machine.
 
 Revision 3.1's questions are answered: the site check disappears with decision 54; "read,

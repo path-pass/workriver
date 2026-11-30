@@ -237,10 +237,11 @@ no automatic new worker, no "wake at reset".
   mentions `.local/` at the project's level (`<data>/repos/<project id>/.local/`, with
   `.local/<repository name>/` for one repository's own files), the convention for
   machine-local files that are not in git.
-- At its start the daemon compares the records with the processes: a `starting` team without
-  a live teamlead is started; an abandoned intent's live agents are closed; `accepted` and
-  `unconfirmed` receipts are reconciled; an agent recorded as running with no process is
-  `stopped`.
+- At its start the daemon checks claimed launches under X25, accounting for a spawn made
+  before the crash. Once project state is current, X2 marks a live team `stopped` if its
+  intent is abandoned or missing from P. For a `stopped` team, X2 closes each agent still
+  not `closed` without waiting for project state. The daemon reconciles `accepted` and
+  `unconfirmed` receipts and marks an agent recorded as running with no process `stopped`.
 - `workriver brief` reads the database only and prints, for the caller's role, all a new
   session needs (FIXED NOW: N1 builds it):
 
