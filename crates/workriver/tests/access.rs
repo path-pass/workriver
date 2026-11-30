@@ -22,20 +22,20 @@ fn not_authenticated<T: std::fmt::Debug>(r: Result<T, Error>, says: &str) {
 #[test]
 fn the_user_s_standing_token_is_made_once_and_gives_the_user() {
     let n = Node::new(A);
-    let first = access::standing(&n.b, &n.me, Standing::User).unwrap();
-    let again = access::standing(&n.b, &n.me, Standing::User).unwrap();
+    let first = access::standing(n.b, &n.me, Standing::User).unwrap();
+    let again = access::standing(n.b, &n.me, Standing::User).unwrap();
     assert_eq!(first, again);
     assert_eq!(first.expose().len(), 64);
     // Never printed: its Debug shows nothing of it.
     assert!(!format!("{first:?}").contains(first.expose()));
-    let peer = access::standing(&n.b, &n.me, Standing::Peer).unwrap();
+    let peer = access::standing(n.b, &n.me, Standing::Peer).unwrap();
     assert_ne!(peer, first);
-    let c = access::authenticate(&n.b, first.expose()).unwrap();
+    let c = access::authenticate(n.b, first.expose()).unwrap();
     assert_eq!(c.bound(), &Bound::User);
     assert_eq!(n.bind(&Caller::new(c, Connection::default(), n.facts)), Ok(Who::User));
     // A credential serves one purpose: the peer's token, on a connection that is not a
     // peer's, binds to nobody.
-    let c = access::authenticate(&n.b, peer.expose()).unwrap();
+    let c = access::authenticate(n.b, peer.expose()).unwrap();
     not_authenticated(n.bind(&Caller::new(c, Connection::default(), n.facts)), "peer");
 }
 
@@ -45,7 +45,7 @@ fn tokens_are_local_records_and_are_noticed() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = Arc::clone(&seen);
     n.b.watch(Box::new(move |c: AccessChanged| s.lock().unwrap().push(c)));
-    access::standing(&n.b, &n.me, Standing::User).unwrap();
+    access::standing(n.b, &n.me, Standing::User).unwrap();
     n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
     // Not synced: no packet in any stream.
     assert_eq!(n.packets(), (0, 0));
@@ -55,9 +55,9 @@ fn tokens_are_local_records_and_are_noticed() {
 #[test]
 fn an_unknown_or_malformed_token_is_refused() {
     let n = Node::new(A);
-    not_authenticated(access::authenticate(&n.b, &"0".repeat(64)), "unknown");
-    not_authenticated(access::authenticate(&n.b, "short"), "not a token");
-    not_authenticated(access::authenticate(&n.b, &"G".repeat(64)), "not a token");
+    not_authenticated(access::authenticate(n.b, &"0".repeat(64)), "unknown");
+    not_authenticated(access::authenticate(n.b, "short"), "not a token");
+    not_authenticated(access::authenticate(n.b, &"G".repeat(64)), "not a token");
 }
 
 #[test]
@@ -84,30 +84,30 @@ fn a_new_generation_or_a_close_ends_the_tokens_with_the_reason() {
     let n = Node::new(A);
     let row = agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me);
     let g1 = n.agent_token(&row);
-    let sidecar = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(&n.b, u, &Bound::Sidecar { agent: row.id.clone(), generation: 1 })).unwrap();
+    let sidecar = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(n.b, u, &Bound::Sidecar { agent: row.id.clone(), generation: 1 })).unwrap();
     let row2 = access::AgentRef { generation: 2, ..row.clone() };
     let g2 = n.agent_token(&row2);
     let other = n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
 
-    let ended = n.b.write(&Side::Machine(n.me.clone()), |u| access::end(&n.b, u, &row.id, End::NewGeneration(2))).unwrap();
+    let ended = n.b.write(&Side::Machine(n.me.clone()), |u| access::end(n.b, u, &row.id, End::NewGeneration(2))).unwrap();
     assert_eq!(ended, 2);
-    not_authenticated(access::authenticate(&n.b, &g1), "the agent started generation 2");
-    not_authenticated(access::authenticate(&n.b, sidecar.expose()), "the agent started generation 2");
-    assert!(access::authenticate(&n.b, &g2).is_ok());
+    not_authenticated(access::authenticate(n.b, &g1), "the agent started generation 2");
+    not_authenticated(access::authenticate(n.b, sidecar.expose()), "the agent started generation 2");
+    assert!(access::authenticate(n.b, &g2).is_ok());
 
-    n.b.write(&Side::Machine(n.me.clone()), |u| access::end(&n.b, u, &row.id, End::Closed)).unwrap();
-    not_authenticated(access::authenticate(&n.b, &g2), "the agent was closed");
+    n.b.write(&Side::Machine(n.me.clone()), |u| access::end(n.b, u, &row.id, End::Closed)).unwrap();
+    not_authenticated(access::authenticate(n.b, &g2), "the agent was closed");
     // An ended token keeps the reason it ended for first.
-    not_authenticated(access::authenticate(&n.b, &g1), "the agent started generation 2");
+    not_authenticated(access::authenticate(n.b, &g1), "the agent started generation 2");
     // Another agent's token is untouched.
-    assert!(access::authenticate(&n.b, &other).is_ok());
+    assert!(access::authenticate(n.b, &other).is_ok());
 }
 
 #[test]
 fn only_an_agent_s_or_a_sidecar_s_token_is_issued_per_generation() {
     let n = Node::new(A);
     for bound in [Bound::User, Bound::Peer] {
-        let r = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(&n.b, u, &bound));
+        let r = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(n.b, u, &bound));
         assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
     }
 }
@@ -118,8 +118,8 @@ fn a_sidecar_is_its_agent_s_on_the_connection_that_sent_hello() {
     let row = agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me);
     let caller = n.sidecar_caller(&row);
     assert_eq!(n.with(&caller, |p| (p.who(), p.sidecar().map(|(a, g)| (a.clone(), g)))), (Who::Sidecar, Some((row.id.clone(), 1))));
-    let secret = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(&n.b, u, &Bound::Sidecar { agent: row.id.clone(), generation: 1 })).unwrap();
-    let other_connection = Caller::new(access::authenticate(&n.b, secret.expose()).unwrap(), Connection::default(), n.facts);
+    let secret = n.b.write(&Side::Machine(n.me.clone()), |u| access::issue(n.b, u, &Bound::Sidecar { agent: row.id.clone(), generation: 1 })).unwrap();
+    let other_connection = Caller::new(access::authenticate(n.b, secret.expose()).unwrap(), Connection::default(), n.facts);
     not_authenticated(n.bind(&other_connection), "hello");
     n.facts.close(&row.id);
     not_authenticated(n.bind(&caller), "closed");
@@ -128,8 +128,8 @@ fn a_sidecar_is_its_agent_s_on_the_connection_that_sent_hello() {
 #[test]
 fn a_peer_is_a_registered_machine() {
     let n = Node::new(A);
-    let secret = access::standing(&n.b, &n.me, Standing::Peer).unwrap();
-    let c = access::authenticate(&n.b, secret.expose()).unwrap();
+    let secret = access::standing(n.b, &n.me, Standing::Peer).unwrap();
+    let c = access::authenticate(n.b, secret.expose()).unwrap();
     not_authenticated(n.bind(&Caller::new(c, Connection { on_hello: false, peer: Some(mid(C)) }, n.facts)), "not a registered machine");
     let caller = n.peer_caller(B);
     assert_eq!(n.with(&caller, |p| (p.who(), p.peer_machine().cloned())), (Who::Peer, Some(mid(B))));
@@ -330,7 +330,7 @@ fn a_malformed_stored_agent_id_is_broken_storage_not_an_absent_one() {
     n.raw()
         .execute("INSERT INTO token(secret, kind, agent_id, generation, created_at) VALUES (?1, 'user', 'not an id', NULL, '2026-12-01T00:00:00.000Z')", [&"a".repeat(64)])
         .unwrap();
-    let r = access::authenticate(&n.b, &"a".repeat(64));
+    let r = access::authenticate(n.b, &"a".repeat(64));
     assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{r:?}");
 }
 

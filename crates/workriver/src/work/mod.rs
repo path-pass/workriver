@@ -1,0 +1,1327 @@
+//! `work` (code.md 4.3): intents, teams, lines, tasks and what is recorded of them.
+//!
+//! It owns `intent` (the project stream's) and `team`, `line`, `task`, `task_dep`,
+//! `evidence`, `finding`, `commit_link` and `note` (the team's machine's; data.md 2 and 6).
+//! Its commands are permissions.md W8-W17 on the page machine and T1-T11 on the team's
+//! machine; its reactions X1 (start a team), X2 (stop a team) and X17 (make a gate wait),
+//! with the team's part of X11 and the gate's part of X5 for the modules that run those;
+//! its reads R4-R8. README section 5 holds its state machines.
+//!
+//! Every command resolves its target, authorizes it, then checks the state, in its one
+//! unit; a refusal says which it was. The product enforces mechanism, not workflow: a
+//! delivery has a note, a line's close and a team's finish have a handoff, and everything
+//! that adds work is fenced by `team.state = working`. How many reviews, who reviews, and
+//! whether a person confirms are recorded and shown only.
+//!
+//! What `work` needs of records it does not own (an agent's row, a pending approval, a
+//! message in a channel, whether project state is current) it asks of [`Others`], and the
+//! messages it posts it hands to [`Posts`], both in the operation's own unit or view.
+//! OPEN: `agents`, `inputs`, `sync` and the chat crate implement them where `node` puts the
+//! backend together; until then the tests stand in.
+
+pub mod sqlite;
+mod store;
+
+pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, StartBy, Task, TaskState, Team, TeamState, WorkChanged, WorkStore};
+
+use workriver_unit::{Backend, Fault, FaultKind, Side};
+
+use crate::access::chat::Author;
+use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Place, Principal, Row, Target, TaskRef, Thing, authorize, sight, Sight};
+use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
+use crate::merges::{self, MergesStore};
+use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Source, require_serving};
+
+/// Where an agent is in its life, as `agents` reads its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Life {
+    /// Its row is written and the launch is under way.
+    Starting,
+    /// Idle, working, blocked or waiting for quota.
+    Running,
+    Stopped,
+    Lost,
+    /// Closed: by the user or not, and the intent's `start_try` at that moment.
+    Closed { by_human: bool, at_try: Option<i64> },
+}
+
+/// An agent as `work` needs to know it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentFacts {
+    pub agent: AgentRef,
+    pub life: Life,
+    /// What it was started with.
+    pub asked: Model,
+    /// What the harness reports it really runs; none when not reported.
+    pub runs_model: Option<String>,
+}
+
+impl AgentFacts {
+    pub fn closed(&self) -> bool {
+        matches!(self.life, Life::Closed { .. })
+    }
+}
+
+/// What `work` asks of records other modules own, in the operation's unit or view.
+pub trait Others<B: Backend>: Send + Sync {
+    /// `agents`: the agent's row, if it is here.
+    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentFacts>, Fault>;
+    /// `agents`: every agent of an intent whose row is here, of any role.
+    fn agents_of(&self, view: &B::View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault>;
+    /// `inputs`: an approval of an agent of the intent is `pending`.
+    fn pending_approval(&self, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault>;
+    /// The chat crate: `message` is here, in `channel`, with its order row.
+    fn ordered_in(&self, view: &B::View<'_>, message: &MessageId, channel: &Place) -> Result<bool, Fault>;
+    /// `sync`: project state is current (inputs.md 1.6).
+    fn current(&self, view: &B::View<'_>) -> Result<bool, Fault>;
+    /// `sync`: this copy of `machine`'s records is not based on the present schema.
+    fn stale(&self, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault>;
+    /// `agents`, X1: claims the launch of an intent's teamlead, in the caller's unit: its
+    /// row `starting` with a new generation (of `agent` when it has one). Returns its id.
+    fn claim_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault>;
+}
+
+/// The messages `work` posts, each in the unit that writes its record (X9), one method per
+/// kind. OPEN: the chat crate's `post`, wired in `node`.
+pub trait Posts<B: Backend>: Send + Sync {
+    /// The system message announcing a task in its intent's channel; its thread is the
+    /// task's. To no one.
+    fn task_made(&self, unit: &mut B::Unit<'_>, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Fault>;
+    /// A delivery note, in the task's thread, to the teamlead.
+    fn delivered(&self, unit: &mut B::Unit<'_>, thread: &Place, by: &Author, note: &str) -> Result<MessageId, Fault>;
+    /// A line's handoff, in the intent's channel, to the manager.
+    fn line_closed(&self, unit: &mut B::Unit<'_>, channel: &Place, by: &Author, handoff: &str) -> Result<MessageId, Fault>;
+    /// A team's handoff, in the intent's channel, to the manager.
+    fn team_finished(&self, unit: &mut B::Unit<'_>, channel: &Place, by: &Author, handoff: &str) -> Result<MessageId, Fault>;
+    /// A gate that waits, in its thread, to the user.
+    fn gate_waits(&self, unit: &mut B::Unit<'_>, thread: &Place, task: &TaskId) -> Result<MessageId, Fault>;
+}
+
+/// `work` over one backend, with what `node` gives it: where it runs and the other modules'
+/// answers.
+pub struct Work<'a, B: Backend> {
+    pub b: &'a B,
+    pub here: &'a Here<B>,
+    pub others: &'a dyn Others<B>,
+    pub posts: &'a dyn Posts<B>,
+}
+
+fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, Error> {
+    t.ok_or_else(|| Error::Missing(format!("{what} {id}")))
+}
+
+fn nonempty(what: &str, s: &str) -> Result<(), Error> {
+    if s.trim().is_empty() { Err(Error::Invalid(format!("{what} is empty"))) } else { Ok(()) }
+}
+
+fn model(m: &Model) -> Result<(), Error> {
+    nonempty("the teamlead's harness", &m.harness)?;
+    if let Some(name) = &m.model {
+        nonempty("the teamlead's model", name)?;
+    }
+    Ok(())
+}
+
+fn broken(why: String) -> Error {
+    Error::Fault(Fault::new(FaultKind::Broken, why))
+}
+
+/// An intent's channel.
+pub fn channel(intent: &Intent) -> Place {
+    Place { project: intent.project.clone(), intent: Some(intent.id.clone()), root: None }
+}
+
+/// A task's thread: the replies under its announcing message.
+pub fn thread(intent: &Intent, task: &Task) -> Place {
+    Place { root: Some(task.thread_root.clone()), ..channel(intent) }
+}
+
+/// Who writes a post: the acting agent, or the user.
+fn author(by: &Option<AgentId>) -> Author {
+    match by {
+        Some(a) => Author::Agent(a.clone()),
+        None => Author::Human,
+    }
+}
+
+fn task_target(intent: &Intent, task: &Task) -> Target {
+    Target::task(&intent.project, &intent.id, TaskRef { id: task.id.clone(), agent: task.agent.clone() })
+}
+
+/// What `intent add`, `intent supersede` and `intent split` make.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewIntent {
+    pub title: String,
+    pub goal: String,
+    /// The teamlead's; the project's when none.
+    pub lead: Option<Model>,
+}
+
+/// What `intent edit` changes; a field left out stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IntentEdit {
+    pub title: Option<String>,
+    pub goal: Option<String>,
+    pub brief: Option<String>,
+}
+
+/// What `line add` makes. A line that produces no code names no repository, and then no
+/// branch, base or worktree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewLine {
+    pub title: String,
+    pub repository: Option<RepositoryId>,
+    pub branch: Option<String>,
+    pub base: Option<String>,
+    pub worktree: Option<String>,
+}
+
+/// What `line edit` changes; a field left out stays. The repository is not changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LineEdit {
+    pub title: Option<String>,
+    pub branch: Option<String>,
+    pub base: Option<String>,
+    pub worktree: Option<String>,
+}
+
+/// What `task add` makes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewTask {
+    pub kind: Kind,
+    pub title: String,
+    pub text: String,
+    pub line: Option<LineId>,
+    /// A blind review: until delivered, its agent reaches its own task and thread only.
+    pub blind: bool,
+    /// The tasks it comes after.
+    pub after: Vec<TaskId>,
+    /// A review: the task it reviews.
+    pub reviews: Option<TaskId>,
+    /// The accepted finding it fixes.
+    pub cause: Option<FindingId>,
+}
+
+/// What `task edit` changes; a field left out stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskEdit {
+    pub title: Option<String>,
+    pub text: Option<String>,
+}
+
+/// A finding as a review delivers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewFinding {
+    pub level: Level,
+    pub text: String,
+}
+
+/// What `task deliver` carries: its note; a review's findings (possibly none) and the commit
+/// it reviewed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Delivery {
+    pub note: String,
+    pub findings: Vec<NewFinding>,
+    pub reviewed_sha: Option<String>,
+}
+
+impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
+    /// The team's machine's rows (permissions.md section 5): the caller's agent row is on
+    /// this machine.
+    fn on_this_machine(&self, p: &Principal<'_>, row: &Row) -> Result<(), Error> {
+        match p.agent() {
+            Some(a) if a.machine == self.here.me => Ok(()),
+            _ => Err(Error::Invalid(format!("{row}: the caller's agent row is not on this machine"))),
+        }
+    }
+
+    /// The fence: this machine's team of `intent` is `working`.
+    fn working(&self, view: &B::View<'_>, row: &Row, intent: &IntentId) -> Result<Team, Error> {
+        match self.b.team(view, intent, &self.here.me)? {
+            Some(t) if t.state == TeamState::Working => Ok(t),
+            Some(t) => Err(Error::Invalid(format!("{row}: the team of intent {intent} is {:?}, not working", t.state))),
+            None => Err(Error::Invalid(format!("{row}: intent {intent} has no team on this machine"))),
+        }
+    }
+
+    fn intent(&self, view: &B::View<'_>, id: &IntentId) -> Result<Intent, Error> {
+        found("intent", id, self.b.intent(view, id)?)
+    }
+
+    /// A page-machine write of one intent: binds, resolves, authorizes, checks serving.
+    /// `f` gets the acting agent (none for the user): the principal stays in its view.
+    fn page<T>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Option<AgentId>, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
+        self.b.write(&Side::Project, |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let intent = self.intent(view, id)?;
+            let row = authorize(&p, action, &Target::intent(&intent.project, id))?;
+            require_serving(self.b, view, self.here, row)?;
+            let by = p.agent_id().cloned();
+            f(unit, by, row, intent)
+        })
+    }
+
+    fn make(&self, view: &B::View<'_>, project: &ProjectId, new: &NewIntent) -> Result<Intent, Error> {
+        let proj = found("project", project, projects::project(self.b, view, project)?)?;
+        nonempty("the title", &new.title)?;
+        let lead = new.lead.clone().unwrap_or(proj.lead);
+        model(&lead)?;
+        let no = self.b.last_intent_no(view, project)?.unwrap_or(0) + 1;
+        Ok(Intent {
+            id: IntentId::new(),
+            project: project.clone(),
+            no,
+            title: new.title.clone(),
+            goal: new.goal.clone(),
+            state: IntentState::Draft,
+            rank: no,
+            machine: None,
+            brief: None,
+            lead,
+            supersedes: None,
+            split_from: None,
+            start_try: 0,
+            start_by: None,
+            close_note: None,
+        })
+    }
+
+    // --- intents, on the page machine (W8-W17) ---
+
+    /// W8 `intent add`: the user or the project's manager; the project open. The teamlead's
+    /// harness and model are the project's unless given.
+    pub fn add_intent(&self, c: &Caller<'_, B>, project: &ProjectId, new: &NewIntent) -> Result<IntentId, Error> {
+        self.b.write(&Side::Project, |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let proj = found("project", project, projects::project(self.b, view, project)?)?;
+            let row = authorize(&p, Action::IntentMake, &Target::project(project))?;
+            require_serving(self.b, view, self.here, row)?;
+            if proj.state != ProjectState::Open {
+                return Err(Error::Invalid(format!("{row}: project {project} is not open")));
+            }
+            let intent = self.make(view, project, new)?;
+            self.b.insert_intent(unit, &intent)?;
+            Ok(intent.id)
+        })
+    }
+
+    /// W9 `intent edit` (title, goal, brief): draft or delegated.
+    pub fn edit_intent(&self, c: &Caller<'_, B>, id: &IntentId, edit: &IntentEdit) -> Result<(), Error> {
+        self.page(c, id, Action::IntentEdit, |unit, _, row, mut intent| {
+            open(row, &intent)?;
+            if let Some(title) = &edit.title {
+                nonempty("the title", title)?;
+                intent.title = title.clone();
+            }
+            if let Some(goal) = &edit.goal {
+                intent.goal = goal.clone();
+            }
+            if let Some(brief) = &edit.brief {
+                intent.brief = Some(brief.clone());
+            }
+            self.b.update_intent(unit, &intent)?;
+            Ok(())
+        })
+    }
+
+    /// W10 `intent edit --lead-harness/--lead-model`: draft.
+    pub fn set_lead(&self, c: &Caller<'_, B>, id: &IntentId, lead: &Model) -> Result<(), Error> {
+        self.page(c, id, Action::IntentLeadModel, |unit, _, row, mut intent| {
+            draft(row, &intent)?;
+            model(lead)?;
+            intent.lead = lead.clone();
+            self.b.update_intent(unit, &intent)?;
+            Ok(())
+        })
+    }
+
+    /// W11 `intent rank`: draft or delegated.
+    pub fn rank_intent(&self, c: &Caller<'_, B>, id: &IntentId, rank: i64) -> Result<(), Error> {
+        self.page(c, id, Action::IntentRank, |unit, _, row, mut intent| {
+            open(row, &intent)?;
+            intent.rank = rank;
+            self.b.update_intent(unit, &intent)?;
+            Ok(())
+        })
+    }
+
+    /// W12 `intent delegate --machine`: draft; the machine registered and active. Which
+    /// repositories the intent needs is not known yet and not checked (T2 is). The lead and
+    /// the delegation note may be set with it.
+    pub fn delegate(&self, c: &Caller<'_, B>, id: &IntentId, machine: &MachineId, lead: Option<&Model>, brief: Option<&str>) -> Result<(), Error> {
+        self.page(c, id, Action::IntentDelegate, |unit, _, row, mut intent| {
+            draft(row, &intent)?;
+            match projects::machine(self.b, B::view(unit), machine)? {
+                Some(m) if m.state == MachineState::Active => {}
+                _ => return Err(Error::Invalid(format!("{row}: machine {machine} is not registered and active"))),
+            }
+            if let Some(lead) = lead {
+                model(lead)?;
+                intent.lead = lead.clone();
+            }
+            if let Some(brief) = brief {
+                intent.brief = Some(brief.to_string());
+            }
+            intent.machine = Some(machine.clone());
+            intent.state = IntentState::Delegated;
+            self.b.update_intent(unit, &intent)?;
+            Ok(())
+        })
+    }
+
+    /// W13 `intent start-again`: the team written by the intent's machine is `failed`, or
+    /// its teamlead is closed or stopped; a manager not when the user closed the teamlead.
+    /// Raises `start_try`, which is what X1 acts on. Returns the new `start_try`.
+    pub fn start_team_again(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<i64, Error> {
+        self.page(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
+            let view = B::view(unit);
+            if intent.state != IntentState::Delegated {
+                return Err(Error::Invalid(format!("{row}: intent {id} is {:?}, not delegated", intent.state)));
+            }
+            let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
+            let team = self.b.team(view, id, &machine)?.ok_or_else(|| Error::Invalid(format!("{row}: intent {id} has no team yet")))?;
+            let lead = match &team.lead {
+                Some(a) => self.others.agent(view, a)?,
+                None => None,
+            };
+            let lead_ended = lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed { .. } | Life::Stopped));
+            if team.state != TeamState::Failed && !lead_ended {
+                return Err(Error::Invalid(format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)));
+            }
+            let closed_by_human = lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed { by_human: true, .. }));
+            if by.is_some() && closed_by_human && team.state != TeamState::Failed {
+                return Err(Error::Invalid(format!("{row}: the user closed the teamlead; only the user starts it again")));
+            }
+            intent.start_try += 1;
+            intent.start_by = Some(match by {
+                Some(a) => StartBy::Agent(a),
+                None => StartBy::Human,
+            });
+            self.b.update_intent(unit, &intent)?;
+            Ok(intent.start_try)
+        })
+    }
+
+    /// W14 `intent abandon`: draft or delegated. Its team is stopped by X2 on its machine.
+    pub fn abandon(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
+        self.page(c, id, Action::IntentAbandon, |unit, _, row, mut intent| {
+            open(row, &intent)?;
+            intent.state = IntentState::Abandoned;
+            intent.close_note = note.map(str::to_string);
+            self.b.update_intent(unit, &intent)?;
+            Ok(())
+        })
+    }
+
+    /// W15 `intent supersede`: in one unit, the old intent (draft or delegated) is abandoned
+    /// and the new one made in its project, with `supersedes`. Returns the new one.
+    pub fn supersede(&self, c: &Caller<'_, B>, old: &IntentId, new: &NewIntent, note: Option<&str>) -> Result<IntentId, Error> {
+        self.b.write(&Side::Project, |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let mut before = self.intent(view, old)?;
+            let target = Target::intent(&before.project, old).and(Target::project(&before.project));
+            let row = authorize(&p, Action::IntentSupersede, &target)?;
+            require_serving(self.b, view, self.here, row)?;
+            open(row, &before)?;
+            let mut after = self.make(view, &before.project, new)?;
+            after.supersedes = Some(old.clone());
+            before.state = IntentState::Abandoned;
+            before.close_note = note.map(str::to_string);
+            self.b.update_intent(unit, &before)?;
+            self.b.insert_intent(unit, &after)?;
+            Ok(after.id)
+        })
+    }
+
+    /// W16 `intent split`: a new intent made in the source's project with `split_from`; the
+    /// source delegated. Nothing more is recorded or checked (README 7.2).
+    pub fn split(&self, c: &Caller<'_, B>, source: &IntentId, new: &NewIntent) -> Result<IntentId, Error> {
+        self.b.write(&Side::Project, |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let from = self.intent(view, source)?;
+            let target = Target::project(&from.project).and(Target::intent(&from.project, source));
+            let row = authorize(&p, Action::IntentSplit, &target)?;
+            require_serving(self.b, view, self.here, row)?;
+            if from.state != IntentState::Delegated {
+                return Err(Error::Invalid(format!("{row}: intent {source} is {:?}, not delegated", from.state)));
+            }
+            let mut intent = self.make(view, &from.project, new)?;
+            intent.split_from = Some(source.clone());
+            self.b.insert_intent(unit, &intent)?;
+            Ok(intent.id)
+        })
+    }
+
+    /// W17 `intent done` (README 5.1): delegated, and as synced here: the team written by
+    /// the intent's machine is `finished`; its handoff is here, in this intent's channel,
+    /// with its order row; every agent of the intent is closed; no approval of them is
+    /// pending; and this copy of that machine's records is based on the present schema.
+    pub fn done(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
+        self.page(c, id, Action::IntentDone, |unit, _, row, mut intent| {
+            let view = B::view(unit);
+            if intent.state != IntentState::Delegated {
+                return Err(Error::Invalid(format!("{row}: intent {id} is {:?}, not delegated", intent.state)));
+            }
+            let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
+            if self.others.stale(view, &machine)? {
+                return Err(Error::Invalid(format!("{row}: this copy of machine {machine}'s records is not based on the present schema")));
+            }
+            let team = self.b.team(view, id, &machine)?;
+            let Some(team) = team.filter(|t| t.state == TeamState::Finished) else {
+                return Err(Error::Invalid(format!("{row}: the team of intent {id} has not finished")));
+            };
+            let handoff = team.handoff.clone().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
+            if !self.others.ordered_in(view, &handoff, &channel(&intent))? {
+                return Err(Error::Invalid(format!("{row}: the team's handoff {handoff} is not here in the intent's channel with its order row")));
+            }
+            if let Some(a) = self.others.agents_of(view, id)?.iter().find(|a| !a.closed()) {
+                return Err(Error::Invalid(format!("{row}: agent {} of the intent is not closed", a.agent.id)));
+            }
+            if self.others.pending_approval(view, id)? {
+                return Err(Error::Invalid(format!("{row}: an approval of the intent's agents is pending")));
+            }
+            intent.state = IntentState::Done;
+            intent.close_note = note.map(str::to_string);
+            self.b.update_intent(unit, &intent)?;
+            Ok(())
+        })
+    }
+
+    // --- the team (X1, X2, T1, and the team's part of X11) ---
+
+    /// The intents X1 may have to act on: delegated to this machine, with no team here or
+    /// a `start_try` above what the team tried. As workriver itself.
+    pub fn teams_to_start(&self) -> Result<Vec<IntentId>, Error> {
+        self.b.read(|view| {
+            let mut out = Vec::new();
+            for intent in self.b.delegated_to(view, &self.here.me)? {
+                match self.b.team(view, &intent.id, &self.here.me)? {
+                    None => out.push(intent.id),
+                    Some(t) if intent.start_try > t.tried && matches!(t.state, TeamState::Starting | TeamState::Working | TeamState::Failed) => out.push(intent.id),
+                    Some(_) => {}
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// X1, start a team: an intent delegated to this machine, with project state current.
+    /// No team yet, or `start_try` above `team.tried`; when the user closed the teamlead,
+    /// only a newer start by the user. Writes the team and claims its teamlead's launch
+    /// (the teamlead's row `starting`), in one unit of this machine. Returns the teamlead to
+    /// spawn, or none when there is nothing to do. Safe to run again.
+    pub fn start_team(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<Option<AgentId>, Error> {
+        let me = &self.here.me;
+        self.b.write(&Side::Machine(me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let Some(intent) = self.b.intent(view, id)? else { return Ok(None) };
+            authorize(&p, Action::StartTeam, &Target::intent(&intent.project, id))?;
+            if !self.others.current(view)? || intent.state != IntentState::Delegated || intent.machine.as_ref() != Some(me) {
+                return Ok(None);
+            }
+            let team = self.b.team(view, id, me)?;
+            let existed = team.is_some();
+            let mut team = match team {
+                None => Team { id: TeamId::new(), intent: id.clone(), machine: me.clone(), state: TeamState::Starting, lead: None, tried: intent.start_try, fail_reason: None, handoff: None },
+                Some(t) if intent.start_try <= t.tried || matches!(t.state, TeamState::Finished | TeamState::Stopped) => return Ok(None),
+                Some(t) => {
+                    if let Some(lead) = &t.lead
+                        && let Some(Life::Closed { by_human: true, at_try }) = self.others.agent(view, lead)?.map(|a| a.life)
+                        && (intent.start_by != Some(StartBy::Human) || at_try.is_some_and(|closed| intent.start_try <= closed))
+                    {
+                        return Ok(None);
+                    }
+                    let state = if t.state == TeamState::Working { TeamState::Working } else { TeamState::Starting };
+                    Team { state, tried: intent.start_try, fail_reason: None, ..t }
+                }
+            };
+            let lead = self.others.claim_teamlead(unit, &intent.project, id, &intent.lead, team.lead.as_ref())?;
+            team.lead = Some(lead.clone());
+            if existed {
+                self.b.update_team(unit, &team)?;
+            } else {
+                self.b.insert_team(unit, &team)?;
+            }
+            Ok(Some(lead))
+        })
+    }
+
+    /// The teams X2 may have to stop: live teams of this machine whose intent is abandoned
+    /// or not here. As workriver itself.
+    pub fn teams_to_stop(&self) -> Result<Vec<IntentId>, Error> {
+        self.b.read(|view| {
+            let mut out = Vec::new();
+            for t in self.b.live_teams(view, &self.here.me)? {
+                if self.b.intent(view, &t.intent)?.is_none_or(|i| i.state == IntentState::Abandoned) {
+                    out.push(t.intent);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// X2, stop a team: a live team of this machine whose intent is abandoned, or no longer
+    /// in the project stream, with project state current. Sets it `stopped` and returns the
+    /// agents of the intent that are not closed, for `agents` to close. Safe to run again.
+    pub fn stop_team(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<Vec<AgentId>, Error> {
+        let me = &self.here.me;
+        self.b.write(&Side::Machine(me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let intent = self.b.intent(view, id)?;
+            let target = match &intent {
+                Some(i) => Target::intent(&i.project, id),
+                None => Target { intent: Some(id.clone()), ..Target::none() },
+            };
+            authorize(&p, Action::StopTeam, &target)?;
+            if !self.others.current(view)? || intent.as_ref().is_some_and(|i| i.state != IntentState::Abandoned) {
+                return Ok(Vec::new());
+            }
+            let Some(mut team) = self.b.team(view, id, me)? else { return Ok(Vec::new()) };
+            if !matches!(team.state, TeamState::Starting | TeamState::Working | TeamState::Failed) {
+                return Ok(Vec::new());
+            }
+            let close = self.others.agents_of(view, id)?.into_iter().filter(|a| !a.closed()).map(|a| a.agent.id).collect();
+            team.state = TeamState::Stopped;
+            self.b.update_team(unit, &team)?;
+            Ok(close)
+        })
+    }
+
+    /// T1 `team finish --handoff-file` (README 5.2): the teamlead; the team working; every
+    /// task delivered, dropped or answered; every line closed or dropped; no approval of its
+    /// agents pending; every worker closed (a launch under way counts as a live worker);
+    /// every merge request with a result or withdrawn; a handoff. Writes the handoff in the
+    /// intent's channel to the manager and finishes the team, in one unit.
+    pub fn finish_team(&self, c: &Caller<'_, B>, id: &IntentId, handoff: &str) -> Result<MessageId, Error> {
+        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let intent = self.intent(view, id)?;
+            let row = authorize(&p, Action::TeamFinish, &Target::intent(&intent.project, id))?;
+            self.on_this_machine(&p, row)?;
+            let by = author(&p.agent_id().cloned());
+            let mut team = self.working(view, row, id)?;
+            nonempty("the handoff", handoff)?;
+            if let Some(t) = self.b.tasks_of(view, id)?.iter().find(|t| !matches!(t.state, TaskState::Delivered | TaskState::Dropped | TaskState::Answered)) {
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}", t.no, t.state)));
+            }
+            if let Some(l) = self.b.lines_of(view, id)?.iter().find(|l| l.state == LineState::Open) {
+                return Err(Error::Invalid(format!("{row}: line {} is open", l.no)));
+            }
+            if self.others.pending_approval(view, id)? {
+                return Err(Error::Invalid(format!("{row}: an approval of the team's agents is pending")));
+            }
+            if let Some(a) = self.others.agents_of(view, id)?.iter().find(|a| a.agent.role == crate::access::Role::Worker && !a.closed()) {
+                return Err(Error::Invalid(format!("{row}: worker {} is not closed ({:?})", a.agent.id, a.life)));
+            }
+            if merges::unsettled(self.b, view, id)? {
+                return Err(Error::Invalid(format!("{row}: a merge request of the intent has no result and is not withdrawn")));
+            }
+            let message = self.posts.team_finished(unit, &channel(&intent), &by, handoff)?;
+            team.handoff = Some(message.clone());
+            team.state = TeamState::Finished;
+            self.b.update_team(unit, &team)?;
+            Ok(message)
+        })
+    }
+
+    // --- lines (T2-T4) ---
+
+    /// T2 `line add`: the teamlead; the team working. A line names its repository, which
+    /// must be of the intent's project and active, and for a local path on this machine; a
+    /// line with no repository produces no code and names no branch, base or worktree.
+    pub fn add_line(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewLine) -> Result<LineId, Error> {
+        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let i = self.intent(view, intent)?;
+            let repository = new.repository.as_ref().map(|r| projects::repository(self.b, view, r)?.ok_or_else(|| Error::Missing(format!("repository {r}")))).transpose()?;
+            let target = Target::intent(&i.project, intent).and(Target::project(repository.as_ref().map_or(&i.project, |r| &r.project)));
+            let row = authorize(&p, Action::LineWrite, &target)?;
+            self.on_this_machine(&p, row)?;
+            self.working(view, row, intent)?;
+            nonempty("the title", &new.title)?;
+            match &repository {
+                Some(r) => self.usable(row, r)?,
+                None if new.branch.is_some() || new.base.is_some() || new.worktree.is_some() => {
+                    return Err(Error::Invalid(format!("{row}: a line with no repository produces no code and has no branch, base or worktree")));
+                }
+                None => {}
+            }
+            let line = Line {
+                id: LineId::new(),
+                intent: intent.clone(),
+                no: self.b.last_line_no(view, intent)?.unwrap_or(0) + 1,
+                title: new.title.clone(),
+                repository: new.repository.clone(),
+                branch: new.branch.clone(),
+                base: new.base.clone(),
+                worktree: new.worktree.clone(),
+                state: LineState::Open,
+                handoff: None,
+            };
+            self.b.insert_line(unit, &line)?;
+            Ok(line.id)
+        })
+    }
+
+    /// T2: a repository a line on this machine may be in: active, and for a local path,
+    /// this machine's.
+    fn usable(&self, row: &Row, r: &projects::Repository) -> Result<(), Error> {
+        if r.state != RepositoryState::Active {
+            return Err(Error::Invalid(format!("{row}: repository {} is removed", r.name)));
+        }
+        if let Source::Local { machine, .. } = &r.source
+            && machine != &self.here.me
+        {
+            return Err(Error::Invalid(format!(
+                "{row}: repository {} is a local path on machine {machine}; a line in it is made only by a team on that machine, and this is machine {}",
+                r.name, self.here.me
+            )));
+        }
+        Ok(())
+    }
+
+    /// A line of this machine's team, its intent, and the row that allows `action` on it.
+    fn line_unit<T>(&self, c: &Caller<'_, B>, id: &LineId, action: Action, f: impl Fn(&mut B::Unit<'_>, Option<AgentId>, &Row, Intent, Line) -> Result<T, Error>) -> Result<T, Error> {
+        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let line = found("line", id, self.b.line(view, id)?)?;
+            let intent = self.intent(view, &line.intent)?;
+            let mut target = Target::intent(&intent.project, &intent.id);
+            if action == Action::LineWrite {
+                target = target.and(Target::project(&intent.project));
+            }
+            let row = authorize(&p, action, &target)?;
+            self.on_this_machine(&p, row)?;
+            self.working(view, row, &intent.id)?;
+            let by = p.agent_id().cloned();
+            f(unit, by, row, intent, line)
+        })
+    }
+
+    /// T2 `line edit`: its title, branch, base or worktree; its repository stays, and must
+    /// still be usable here.
+    pub fn edit_line(&self, c: &Caller<'_, B>, id: &LineId, edit: &LineEdit) -> Result<(), Error> {
+        self.line_unit(c, id, Action::LineWrite, |unit, _, row, _, mut line| {
+            match &line.repository {
+                Some(r) => self.usable(row, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?,
+                None if edit.branch.is_some() || edit.base.is_some() || edit.worktree.is_some() => {
+                    return Err(Error::Invalid(format!("{row}: a line with no repository has no branch, base or worktree")));
+                }
+                None => {}
+            }
+            if let Some(title) = &edit.title {
+                nonempty("the title", title)?;
+                line.title = title.clone();
+            }
+            line.branch = edit.branch.clone().or(line.branch);
+            line.base = edit.base.clone().or(line.base);
+            line.worktree = edit.worktree.clone().or(line.worktree);
+            self.b.update_line(unit, &line)?;
+            Ok(())
+        })
+    }
+
+    /// T3 `line close --handoff-file`: the line open; writes the handoff in the intent's
+    /// channel to the manager and keeps its id.
+    pub fn close_line(&self, c: &Caller<'_, B>, id: &LineId, handoff: &str) -> Result<MessageId, Error> {
+        self.line_unit(c, id, Action::LineEnd, |unit, by, row, intent, mut line| {
+            if line.state != LineState::Open {
+                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state)));
+            }
+            nonempty("the handoff", handoff)?;
+            let message = self.posts.line_closed(unit, &channel(&intent), &author(&by), handoff)?;
+            line.handoff = Some(message.clone());
+            line.state = LineState::Closed;
+            self.b.update_line(unit, &line)?;
+            Ok(message)
+        })
+    }
+
+    /// T3 `line drop`: the line open.
+    pub fn drop_line(&self, c: &Caller<'_, B>, id: &LineId) -> Result<(), Error> {
+        self.line_unit(c, id, Action::LineEnd, |unit, _, row, _, mut line| {
+            if line.state != LineState::Open {
+                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state)));
+            }
+            line.state = LineState::Dropped;
+            self.b.update_line(unit, &line)?;
+            Ok(())
+        })
+    }
+
+    /// T4 `line reopen`: the line closed (a returned merge).
+    pub fn reopen_line(&self, c: &Caller<'_, B>, id: &LineId) -> Result<(), Error> {
+        self.line_unit(c, id, Action::LineReopen, |unit, _, row, _, mut line| {
+            if line.state != LineState::Closed {
+                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", line.no, line.state)));
+            }
+            line.state = LineState::Open;
+            self.b.update_line(unit, &line)?;
+            Ok(())
+        })
+    }
+
+    // --- tasks (T5-T11) ---
+
+    /// T5 `task add`: the teamlead; the team working. Posts the system message that is the
+    /// root of the task's thread. Its line, the tasks it comes after and the task it
+    /// reviews are of its intent; only a review is blind or reviews; a cause is an accepted
+    /// finding of its intent, which then names this task as its fix when it names none.
+    pub fn add_task(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewTask) -> Result<TaskId, Error> {
+        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let i = self.intent(view, intent)?;
+            let row = authorize(&p, Action::TaskWrite, &Target::intent(&i.project, intent))?;
+            self.on_this_machine(&p, row)?;
+            self.working(view, row, intent)?;
+            nonempty("the title", &new.title)?;
+            let of_intent = |what: &str, of: &IntentId| -> Result<(), Error> {
+                if of != intent { Err(Error::Invalid(format!("{row}: {what} is of another intent"))) } else { Ok(()) }
+            };
+            if let Some(l) = &new.line {
+                of_intent("the line", &found("line", l, self.b.line(view, l)?)?.intent)?;
+            }
+            if new.kind != Kind::Review && (new.blind || new.reviews.is_some()) {
+                return Err(Error::Invalid(format!("{row}: only a review is blind or reviews a task")));
+            }
+            if let Some(t) = &new.reviews {
+                of_intent("the reviewed task", &found("task", t, self.b.task(view, t)?)?.intent)?;
+            }
+            for t in &new.after {
+                of_intent("a task it comes after", &found("task", t, self.b.task(view, t)?)?.intent)?;
+            }
+            let mut cause = match &new.cause {
+                Some(f) => {
+                    let finding = found("finding", f, self.b.finding(view, f)?)?;
+                    of_intent("the finding", &found("task", &finding.task, self.b.task(view, &finding.task)?)?.intent)?;
+                    if finding.state != FindingState::Accepted {
+                        return Err(Error::Invalid(format!("{row}: finding {f} is {:?}, not accepted", finding.state)));
+                    }
+                    Some(finding)
+                }
+                None => None,
+            };
+            let id = TaskId::new();
+            let no = self.b.last_task_no(view, intent)?.unwrap_or(0) + 1;
+            let thread_root = self.posts.task_made(unit, &channel(&i), &id, &new.title)?;
+            let task = Task {
+                id: id.clone(),
+                intent: intent.clone(),
+                no,
+                line: new.line.clone(),
+                kind: new.kind,
+                title: new.title.clone(),
+                text: new.text.clone(),
+                state: TaskState::Todo,
+                agent: None,
+                blind: new.blind,
+                thread_root,
+                reviews: new.reviews.clone(),
+                reviewed_sha: None,
+                cause: new.cause.clone(),
+                asked: None,
+                ran_model: None,
+                delivery: None,
+                result: None,
+                answer: None,
+            };
+            self.b.insert_task(unit, &task)?;
+            let mut after = new.after.clone();
+            after.sort();
+            after.dedup();
+            for a in &after {
+                self.b.put_dep(unit, &id, a)?;
+            }
+            if let Some(f) = cause.as_mut().filter(|f| f.fix_task.is_none()) {
+                f.fix_task = Some(id.clone());
+                self.b.update_finding(unit, f)?;
+            }
+            Ok(id)
+        })
+    }
+
+    /// A task of this machine's team, its intent, and the row that allows `action` on
+    /// `target`, made from them.
+    fn task_unit<T>(
+        &self,
+        c: &Caller<'_, B>,
+        id: &TaskId,
+        action: Action,
+        target: impl Fn(&B::View<'_>, &Intent, &Task) -> Result<Target, Error>,
+        f: impl Fn(&mut B::Unit<'_>, Option<AgentId>, &Row, Intent, Task) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let task = found("task", id, self.b.task(view, id)?)?;
+            let intent = self.intent(view, &task.intent)?;
+            let row = authorize(&p, action, &target(view, &intent, &task)?)?;
+            self.on_this_machine(&p, row)?;
+            let by = p.agent_id().cloned();
+            f(unit, by, row, intent, task)
+        })
+    }
+
+    fn plain(_: &B::View<'_>, intent: &Intent, task: &Task) -> Result<Target, Error> {
+        Ok(task_target(intent, task))
+    }
+
+    /// T5 `task edit`: its title or text; the team working.
+    pub fn edit_task(&self, c: &Caller<'_, B>, id: &TaskId, edit: &TaskEdit) -> Result<(), Error> {
+        self.task_unit(c, id, Action::TaskWrite, Self::plain, |unit, _, row, _, mut task| {
+            self.working(B::view(unit), row, &task.intent)?;
+            if let Some(title) = &edit.title {
+                nonempty("the title", title)?;
+                task.title = title.clone();
+            }
+            if let Some(text) = &edit.text {
+                task.text = text.clone();
+            }
+            self.b.update_task(unit, &task)?;
+            Ok(())
+        })
+    }
+
+    /// The blind limit (T6, T8): an agent holds at most one undelivered blind review.
+    fn blind_limit(&self, view: &B::View<'_>, row: &Row, task: &Task, agent: &AgentId) -> Result<(), Error> {
+        if task.blind && self.b.blind_held(view, agent)?.iter().any(|t| t.id != task.id) {
+            return Err(Error::Invalid(format!("{row}: agent {agent} holds another undelivered blind review")));
+        }
+        Ok(())
+    }
+
+    /// T6 `task assign`: the teamlead; the task and the agent both of its intent; the team
+    /// working; the agent not closed and on this machine; the task not a gate and not ended;
+    /// the blind limit.
+    pub fn assign(&self, c: &Caller<'_, B>, id: &TaskId, agent: &AgentId) -> Result<(), Error> {
+        let target = |view: &B::View<'_>, intent: &Intent, task: &Task| -> Result<Target, Error> {
+            let a = found("agent", agent, self.others.agent(view, agent)?)?;
+            Ok(Target { agent: Some(a.agent), ..task_target(intent, task) })
+        };
+        self.task_unit(c, id, Action::TaskAssign, target, |unit, _, row, _, mut task| {
+            let view = B::view(unit);
+            self.working(view, row, &task.intent)?;
+            let a = found("agent", agent, self.others.agent(view, agent)?)?;
+            if task.kind == Kind::Gate {
+                return Err(Error::Invalid(format!("{row}: a gate is the user's and has no agent")));
+            }
+            if !matches!(task.state, TaskState::Todo | TaskState::Doing) {
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}", task.no, task.state)));
+            }
+            if a.closed() {
+                return Err(Error::Invalid(format!("{row}: agent {agent} is closed")));
+            }
+            if a.agent.machine != self.here.me {
+                return Err(Error::Invalid(format!("{row}: agent {agent} is not on this machine")));
+            }
+            self.blind_limit(view, row, &task, agent)?;
+            task.agent = Some(agent.clone());
+            self.b.update_task(unit, &task)?;
+            Ok(())
+        })
+    }
+
+    /// T7 `task drop`: the teamlead; the team working; not delivered (a gate: not answered).
+    /// The teamlead may drop a gate at any time.
+    pub fn drop_task(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<(), Error> {
+        self.task_unit(c, id, Action::TaskDrop, Self::plain, |unit, _, row, _, mut task| {
+            self.working(B::view(unit), row, &task.intent)?;
+            if matches!(task.state, TaskState::Delivered | TaskState::Answered | TaskState::Dropped) {
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}", task.no, task.state)));
+            }
+            task.state = TaskState::Dropped;
+            self.b.update_task(unit, &task)?;
+            Ok(())
+        })
+    }
+
+    /// T8 `task start`: its agent (a teamlead: also an unassigned task, which becomes its
+    /// own); the team working; the task `todo` and not a gate; the blind limit.
+    pub fn start_task(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<(), Error> {
+        self.task_unit(c, id, Action::TaskStart, Self::plain, |unit, by, row, _, mut task| {
+            let view = B::view(unit);
+            self.working(view, row, &task.intent)?;
+            if task.kind == Kind::Gate || task.state != TaskState::Todo {
+                return Err(Error::Invalid(format!("{row}: task {} is a {:?} that is {:?}, not a task to start", task.no, task.kind, task.state)));
+            }
+            let agent = task.agent.clone().or(by).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent")))?;
+            self.blind_limit(view, row, &task, &agent)?;
+            task.agent = Some(agent);
+            task.state = TaskState::Doing;
+            self.b.update_task(unit, &task)?;
+            Ok(())
+        })
+    }
+
+    /// T9 `task deliver --note`: its agent; the team working; `doing`; a note, written in the
+    /// task's thread to the teamlead. A review delivers its findings (possibly none) and the
+    /// commit it reviewed; another task delivers neither. What the agent was started with
+    /// and what its harness reported it ran are copied to the task.
+    pub fn deliver(&self, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<Vec<FindingId>, Error> {
+        self.task_unit(c, id, Action::TaskDeliver, Self::plain, |unit, by, row, intent, mut task| {
+            let view = B::view(unit);
+            self.working(view, row, &task.intent)?;
+            if task.state != TaskState::Doing {
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state)));
+            }
+            nonempty("the delivery note", &d.note)?;
+            match task.kind {
+                Kind::Review => nonempty("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?,
+                _ if !d.findings.is_empty() || d.reviewed_sha.is_some() => {
+                    return Err(Error::Invalid(format!("{row}: only a review delivers findings and a reviewed commit")));
+                }
+                _ => {}
+            }
+            for f in &d.findings {
+                nonempty("a finding's text", &f.text)?;
+            }
+            let agent = task.agent.clone().ok_or_else(|| broken(format!("task {id} is doing with no agent")))?;
+            let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
+            let message = self.posts.delivered(unit, &thread(&intent, &task), &author(&by), &d.note)?;
+            let mut ids = Vec::new();
+            for (n, f) in d.findings.iter().enumerate() {
+                let finding = Finding { id: FindingId::new(), task: id.clone(), no: n as i64 + 1, level: f.level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
+                self.b.insert_finding(unit, &finding)?;
+                ids.push(finding.id);
+            }
+            task.state = TaskState::Delivered;
+            task.delivery = Some(message);
+            task.reviewed_sha = d.reviewed_sha.clone();
+            task.asked = Some(a.asked);
+            task.ran_model = a.runs_model;
+            self.b.update_task(unit, &task)?;
+            Ok(ids)
+        })
+    }
+
+    /// T10 `evidence add`: its agent, or the teamlead for any task of its intent; the task
+    /// not dropped.
+    pub fn add_evidence(&self, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str) -> Result<EvidenceId, Error> {
+        self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, _, task| {
+            annotatable(row, &task)?;
+            nonempty("the command", command)?;
+            nonempty("the result", result)?;
+            let by = by.ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
+            let evidence = Evidence { id: EvidenceId::new(), task: id.clone(), by, command: command.to_string(), result: result.to_string() };
+            self.b.insert_evidence(unit, &evidence)?;
+            Ok(evidence.id)
+        })
+    }
+
+    /// T10 `note add`: as `evidence add`.
+    pub fn add_note(&self, c: &Caller<'_, B>, id: &TaskId, text: &str) -> Result<NoteId, Error> {
+        self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, _, task| {
+            annotatable(row, &task)?;
+            nonempty("the note", text)?;
+            let by = by.ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
+            let note = Note { id: NoteId::new(), intent: task.intent.clone(), task: Some(id.clone()), by, text: text.to_string() };
+            self.b.insert_note(unit, &note)?;
+            Ok(note.id)
+        })
+    }
+
+    /// T11 `finding decide`: the teamlead; the finding `open`; accepted, rejected or deferred.
+    /// A fix is a task added with the finding as its cause.
+    pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
+        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let mut finding = found("finding", id, self.b.finding(view, id)?)?;
+            let task = found("task", &finding.task, self.b.task(view, &finding.task)?)?;
+            let intent = self.intent(view, &task.intent)?;
+            let row = authorize(&p, Action::FindingDecide, &Target::intent(&intent.project, &intent.id))?;
+            self.on_this_machine(&p, row)?;
+            if finding.state != FindingState::Open {
+                return Err(Error::Invalid(format!("{row}: finding {id} is {:?}, not open", finding.state)));
+            }
+            if decision == FindingState::Open {
+                return Err(Error::Invalid(format!("{row}: a decision accepts, rejects or defers")));
+            }
+            finding.state = decision;
+            finding.decided_note = note.map(str::to_string);
+            self.b.update_finding(unit, &finding)?;
+            Ok(())
+        })
+    }
+
+    // --- gates (X17, the gate's part of X5) ---
+
+    /// The gates X17 may have to make wait: `todo` gates of the intents delegated to this
+    /// machine. As workriver itself.
+    pub fn gates_to_wait(&self) -> Result<Vec<TaskId>, Error> {
+        self.b.read(|view| {
+            let mut out = Vec::new();
+            for intent in self.b.delegated_to(view, &self.here.me)? {
+                out.extend(self.b.tasks_of(view, &intent.id)?.into_iter().filter(|t| t.kind == Kind::Gate && t.state == TaskState::Todo).map(|t| t.id));
+            }
+            Ok(out)
+        })
+    }
+
+    /// X17, make a gate wait: a `todo` gate of an intent delegated to this machine, every
+    /// task it comes after delivered. Sets it `waiting` and posts to the user in its thread.
+    /// A gate with a dropped predecessor is left as it is: the read shows that. Returns
+    /// whether it now waits. Safe to run again.
+    pub fn make_gate_wait(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<bool, Error> {
+        self.b.write(&Side::Machine(self.here.me.clone()), |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let Some(mut task) = self.b.task(view, id)? else { return Ok(false) };
+            let intent = self.intent(view, &task.intent)?;
+            authorize(&p, Action::MakeGateWait, &task_target(&intent, &task))?;
+            if task.kind != Kind::Gate || task.state != TaskState::Todo || intent.machine.as_ref() != Some(&self.here.me) {
+                return Ok(task.state == TaskState::Waiting);
+            }
+            for after in self.b.deps_of(view, id)? {
+                if self.b.task(view, &after)?.is_none_or(|t| t.state != TaskState::Delivered) {
+                    return Ok(false);
+                }
+            }
+            self.posts.gate_waits(unit, &thread(&intent, &task), id)?;
+            task.state = TaskState::Waiting;
+            self.b.update_task(unit, &task)?;
+            Ok(true)
+        })
+    }
+}
+
+/// The gate's part of X5, in the unit `inputs` opened for this machine to accept a gate's
+/// answer: the gate `waiting` becomes `answered`, with its result and the answer. `inputs`
+/// posts the answer's message. `p` is the reaction's principal.
+pub fn answer_gate<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, p: &Principal<'_>, id: &TaskId, result: GateResult, answer: &InputId) -> Result<(), Error> {
+    let view = B::view(unit);
+    let mut task = found("task", id, b.task(view, id)?)?;
+    let intent = found("intent", &task.intent, b.intent(view, &task.intent)?)?;
+    let row = authorize(p, Action::AcceptInput, &task_target(&intent, &task))?;
+    if task.kind != Kind::Gate || task.state != TaskState::Waiting {
+        return Err(Error::Invalid(format!("{row}: task {} is a {:?} that is {:?}, not a waiting gate", task.no, task.kind, task.state)));
+    }
+    task.state = TaskState::Answered;
+    task.result = Some(result);
+    task.answer = Some(answer.clone());
+    b.update_task(unit, &task)?;
+    Ok(())
+}
+
+/// The team's part of X11, in the unit `agents` opened for this machine to complete or fail
+/// the teamlead's launch: a `starting` team becomes `working`, or `failed` with the reason.
+/// `p` is the reaction's principal.
+pub fn launched<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, p: &Principal<'_>, me: &MachineId, intent: &IntentId, outcome: Result<(), &str>) -> Result<(), Error> {
+    let view = B::view(unit);
+    let i = found("intent", intent, b.intent(view, intent)?)?;
+    authorize(p, Action::CompleteLaunch, &Target::intent(&i.project, intent))?;
+    let mut team = found("team of intent", intent, b.team(view, intent, me)?)?;
+    if team.state != TeamState::Starting {
+        return Ok(());
+    }
+    match outcome {
+        Ok(()) => team.state = TeamState::Working,
+        Err(why) => {
+            team.state = TeamState::Failed;
+            team.fail_reason = Some(why.to_string());
+        }
+    }
+    b.update_team(unit, &team)?;
+    Ok(())
+}
+
+fn open(row: &Row, intent: &Intent) -> Result<(), Error> {
+    match intent.state {
+        IntentState::Draft | IntentState::Delegated => Ok(()),
+        s => Err(Error::Invalid(format!("{row}: intent {} is {s:?}", intent.id))),
+    }
+}
+
+fn draft(row: &Row, intent: &Intent) -> Result<(), Error> {
+    match intent.state {
+        IntentState::Draft => Ok(()),
+        s => Err(Error::Invalid(format!("{row}: intent {} is {s:?}, not a draft", intent.id))),
+    }
+}
+
+fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
+    if task.state == TaskState::Dropped {
+        return Err(Error::Invalid(format!("{row}: task {} is dropped", task.no)));
+    }
+    Ok(())
+}
+
+// --- reads (R4-R8) ---
+//
+// Each takes the caller's view, so that a read across owners is one snapshot, and binds the
+// caller in it.
+
+/// R4 an intent: the user; its project's manager; its teamlead and workers; and a teamlead,
+/// the intent its own supersedes or was split from.
+pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &IntentId) -> Result<Intent, Error> {
+    let p = c.principal(view)?;
+    let intent = found("intent", id, b.intent(view, id)?)?;
+    let target = Target { followed_by: b.followed_by(view, id)?, ..Target::intent(&intent.project, id) };
+    authorize(&p, Action::ReadIntent, &target)?;
+    Ok(intent)
+}
+
+/// R4, a project's intents, by rank: the user; its manager.
+pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<Intent>, Error> {
+    let p = c.principal(view)?;
+    authorize(&p, Action::ReadIntent, &Target::project(project))?;
+    Ok(b.intents_of(view, project)?)
+}
+
+/// R5 an intent's team: the one written by the machine it is delegated to; none before.
+pub fn show_team<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Option<Team>, Error> {
+    let p = c.principal(view)?;
+    let i = found("intent", intent, b.intent(view, intent)?)?;
+    authorize(&p, Action::ReadTeam, &Target::intent(&i.project, intent))?;
+    match &i.machine {
+        Some(m) => Ok(b.team(view, intent, m)?),
+        None => Ok(None),
+    }
+}
+
+/// R6 an intent's lines.
+pub fn lines<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Vec<Line>, Error> {
+    let p = c.principal(view)?;
+    let i = found("intent", intent, b.intent(view, intent)?)?;
+    authorize(&p, Action::ReadLines, &Target::intent(&i.project, intent))?;
+    Ok(b.lines_of(view, intent)?)
+}
+
+/// A task as R7 returns it, with what is recorded of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskDetail {
+    pub task: Task,
+    /// The tasks it comes after.
+    pub after: Vec<TaskId>,
+    pub evidence: Vec<Evidence>,
+    pub findings: Vec<Finding>,
+    pub notes: Vec<Note>,
+    /// A gate: a task it comes after was dropped (README 5.4); the teamlead deals with it.
+    pub predecessor_dropped: bool,
+}
+
+fn detail<B: WorkStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>, task: Task) -> Result<TaskDetail, Error> {
+    let after = b.deps_of(view, &task.id)?;
+    let mut predecessor_dropped = false;
+    if task.kind == Kind::Gate {
+        for a in &after {
+            predecessor_dropped |= b.task(view, a)?.is_some_and(|t| t.state == TaskState::Dropped);
+        }
+    }
+    let mut d = TaskDetail {
+        evidence: b.evidence_of(view, &task.id)?,
+        findings: b.findings_of(view, &task.id)?,
+        notes: b.notes_of(view, &task.id)?,
+        after,
+        predecessor_dropped,
+        task,
+    };
+    if p.blind().is_some() {
+        // R8: its text, state and thread root; what it wrote itself; anything else by id.
+        let (id, agent) = (d.task.id.clone(), d.task.agent.clone());
+        d.evidence.retain(|e| sight(p, Thing::Written { by: &e.by, task: &e.task }) == Sight::Whole);
+        // A finding is written by its review task's agent.
+        if !agent.as_ref().is_some_and(|by| sight(p, Thing::Written { by, task: &id }) == Sight::Whole) {
+            d.findings.clear();
+        }
+        d.notes.clear();
+        d.task.asked = None;
+        d.task.ran_model = None;
+        d.task.delivery = None;
+        d.task.cause = None;
+    }
+    Ok(d)
+}
+
+/// R7 an intent's tasks, by number; R8 for a blind worker: its blind task alone.
+pub fn tasks<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Vec<TaskDetail>, Error> {
+    let p = c.principal(view)?;
+    let i = found("intent", intent, b.intent(view, intent)?)?;
+    if let Some(blind) = p.blind() {
+        let task = found("task", &blind.task, b.task(view, &blind.task)?)?;
+        authorize(&p, Action::ReadTasks, &task_target(&i, &task))?;
+        return if &task.intent == intent { Ok(vec![detail(b, view, &p, task)?]) } else { Ok(Vec::new()) };
+    }
+    authorize(&p, Action::ReadTasks, &Target::intent(&i.project, intent))?;
+    b.tasks_of(view, intent)?.into_iter().map(|t| detail(b, view, &p, t)).collect()
+}
+
+/// R7 one task; R8 for a blind worker, its blind task.
+pub fn show_task<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId) -> Result<TaskDetail, Error> {
+    let p = c.principal(view)?;
+    let task = found("task", id, b.task(view, id)?)?;
+    let intent = found("intent", &task.intent, b.intent(view, &task.intent)?)?;
+    authorize(&p, Action::ReadTasks, &task_target(&intent, &task))?;
+    detail(b, view, &p, task)
+}
+
+// --- facts for other modules, in their own unit or view ---
+
+/// The undelivered blind review `agent` holds, if one (access's binding: permissions.md 2).
+pub fn blind_task<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
+    let held = b.blind_held(view, agent)?;
+    if held.len() > 1 {
+        return Err(Fault::new(FaultKind::Broken, format!("agent {agent} holds {} undelivered blind reviews", held.len())));
+    }
+    Ok(held.into_iter().next().map(|t| BlindTask { task: t.id, intent: t.intent, thread_root: t.thread_root }))
+}
+
+/// An intent's project, for `projects`' `todo add`.
+pub fn intent_project<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Option<ProjectId>, Fault> {
+    Ok(b.intent(view, intent)?.map(|i| i.project))
+}
+
+/// The machine an intent is delegated to: its team's machine, for chat's routing.
+pub fn intent_machine<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Option<MachineId>, Fault> {
+    Ok(b.intent(view, intent)?.and_then(|i| i.machine))
+}
+
+/// Whether a line in `repository` is open, as synced here, for `projects`' W3.
+pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &RepositoryId) -> Result<bool, Fault> {
+    b.open_line_in(view, repository)
+}
+
+/// An intent, for a module that authorizes its own row.
+pub fn intent<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault> {
+    b.intent(view, id)
+}
+
+/// A line, for a module that authorizes its own row.
+pub fn line<B: WorkStore>(b: &B, view: &B::View<'_>, id: &LineId) -> Result<Option<Line>, Fault> {
+    b.line(view, id)
+}
+
+/// The team of `intent` that `machine` wrote, for a module that authorizes its own row.
+pub fn team<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
+    b.team(view, intent, machine)
+}
+
+/// The tasks of a line, by number, for a merge request's showing.
+pub fn tasks_of_line<B: WorkStore>(b: &B, view: &B::View<'_>, line: &Line) -> Result<Vec<Task>, Fault> {
+    Ok(b.tasks_of(view, &line.intent)?.into_iter().filter(|t| t.line.as_ref() == Some(&line.id)).collect())
+}
+
+/// A review task's findings, for a merge request's showing.
+pub fn findings_of<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<Vec<Finding>, Fault> {
+    b.findings_of(view, task)
+}
+
+/// A task, for a module that reads its own record of it.
+pub fn task<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Result<Option<Task>, Fault> {
+    b.task(view, id)
+}
+
+/// A project's intents, by rank, for a module that authorizes its own row.
+pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault> {
+    b.intents_of(view, project)
+}

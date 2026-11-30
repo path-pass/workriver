@@ -18,6 +18,11 @@ pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
 pub const B: &str = "0193a000-0000-7000-8000-00000000000b";
 pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 
+pub mod stand;
+pub mod world;
+
+pub use stand::Stand;
+
 pub type Calling = Caller<'static, Sqlite>;
 
 pub fn mid(s: &str) -> MachineId {
@@ -27,11 +32,14 @@ pub fn mid(s: &str) -> MachineId {
 /// Version 1 of every module's tables, as `node` puts them together.
 fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     access::sqlite::v1(conn)?;
-    projects::sqlite::v1(conn)
+    projects::sqlite::v1(conn)?;
+    workriver::work::sqlite::v1(conn)?;
+    workriver::merges::sqlite::v1(conn)?;
+    stand::v1(conn)
 }
 
 pub fn schema() -> Schema {
-    Schema::new(vec![Version { tables: [access::sqlite::V1, projects::sqlite::V1].concat(), step: v1 }]).unwrap()
+    Schema::new(vec![Version { tables: [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat(), step: v1 }]).unwrap()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests
@@ -82,10 +90,13 @@ impl TestFacts {
 
 pub struct Node {
     pub dir: TempDir,
-    pub b: Sqlite,
+    /// Lives as long as the test, for the stand-ins that read through the modules.
+    pub b: &'static Sqlite,
     pub me: MachineId,
     /// Lives as long as the test: every caller of this node borrows it.
     pub facts: &'static TestFacts,
+    /// The stand-ins for the modules not built yet, over this node's database.
+    pub stand: &'static Stand,
     /// What `sync` remembers as the highest page machine seen; read in each unit.
     pub remembered: Arc<Mutex<Option<PageMachine>>>,
 }
@@ -94,8 +105,8 @@ impl Node {
     pub fn new(machine: &str) -> Node {
         let dir = TempDir::new().unwrap();
         let me = mid(machine);
-        let b = Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap();
-        Node { dir, b, me, facts: Box::leak(Box::default()), remembered: Arc::default() }
+        let b: &'static Sqlite = Box::leak(Box::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap()));
+        Node { dir, b, me, facts: Box::leak(Box::default()), stand: Box::leak(Box::new(Stand { b })), remembered: Arc::default() }
     }
 
     fn here(&self, service_runs: bool) -> Here<Sqlite> {
@@ -105,7 +116,7 @@ impl Node {
 
     /// This machine as the page machine, serving: it took the role first and remembers that.
     pub fn serving(&self) -> Here<Sqlite> {
-        let n = projects::take_page_machine(&self.b, &self.not_serving(), &self.user_caller(), How::First).unwrap();
+        let n = projects::take_page_machine(self.b, &self.not_serving(), &self.user_caller(), How::First).unwrap();
         self.remember(n, &self.me.clone());
         self.here(true)
     }
@@ -137,36 +148,36 @@ impl Node {
     }
 
     pub fn user_caller(&self) -> Calling {
-        let secret = access::standing(&self.b, &self.me, Standing::User).unwrap();
-        Caller::new(access::authenticate(&self.b, secret.expose()).unwrap(), Connection::default(), self.facts)
+        let secret = access::standing(self.b, &self.me, Standing::User).unwrap();
+        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.facts)
     }
 
     /// An agent's token for `row`'s generation, written on this machine's side.
     pub fn agent_token(&self, row: &AgentRef) -> String {
         let bound = Bound::Agent { agent: row.id.clone(), generation: row.generation };
-        self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(&self.b, u, &bound)).unwrap().expose().to_string()
+        self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(self.b, u, &bound)).unwrap().expose().to_string()
     }
 
     /// An agent's caller from a real token; its row and blind review are the facts now.
     pub fn agent_caller(&self, row: &AgentRef, blind: Option<BlindTask>) -> Calling {
         self.facts.agents.lock().unwrap().insert(row.id.clone(), AgentRow { agent: row.clone(), closed: false });
         self.facts.set_blind(&row.id, blind);
-        Caller::new(access::authenticate(&self.b, &self.agent_token(row)).unwrap(), Connection::default(), self.facts)
+        Caller::new(access::authenticate(self.b, &self.agent_token(row)).unwrap(), Connection::default(), self.facts)
     }
 
     /// A sidecar's caller for `row`'s agent and generation, on its hello connection.
     pub fn sidecar_caller(&self, row: &AgentRef) -> Calling {
         self.facts.agents.lock().unwrap().entry(row.id.clone()).or_insert(AgentRow { agent: row.clone(), closed: false });
         let bound = Bound::Sidecar { agent: row.id.clone(), generation: row.generation };
-        let secret = self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(&self.b, u, &bound)).unwrap();
-        Caller::new(access::authenticate(&self.b, secret.expose()).unwrap(), Connection { on_hello: true, peer: None }, self.facts)
+        let secret = self.b.write(&Side::Machine(self.me.clone()), |u| access::issue(self.b, u, &bound)).unwrap();
+        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: true, peer: None }, self.facts)
     }
 
     /// A peer's caller: registered machine `machine` came in with this machine's peer token.
     pub fn peer_caller(&self, machine: &str) -> Calling {
         self.facts.machines.lock().unwrap().insert(mid(machine));
-        let secret = access::standing(&self.b, &self.me, Standing::Peer).unwrap();
-        Caller::new(access::authenticate(&self.b, secret.expose()).unwrap(), Connection { on_hello: false, peer: Some(mid(machine)) }, self.facts)
+        let secret = access::standing(self.b, &self.me, Standing::Peer).unwrap();
+        Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection { on_hello: false, peer: Some(mid(machine)) }, self.facts)
     }
 
     /// A second connection that writes behind the store's back: damage, as a test makes it.
@@ -185,7 +196,7 @@ impl Node {
     pub fn project_notices(&self) -> Arc<Mutex<Vec<projects::ProjectsChanged>>> {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = Arc::clone(&seen);
-        projects::ProjectsStore::watch(&self.b, Box::new(move |n| s.lock().unwrap().push(n)));
+        projects::ProjectsStore::watch(self.b, Box::new(move |n| s.lock().unwrap().push(n)));
         seen
     }
 }
@@ -199,19 +210,19 @@ pub mod rd {
     use super::*;
 
     pub fn open_projects(n: &Node, c: &Calling) -> Result<Vec<ProjectView>, Error> {
-        n.b.read(|v| projects::open_projects(&n.b, v, c))
+        n.b.read(|v| projects::open_projects(n.b, v, c))
     }
 
     pub fn show_project(n: &Node, c: &Calling, id: &ProjectId) -> Result<ProjectView, Error> {
-        n.b.read(|v| projects::show_project(&n.b, v, c, id))
+        n.b.read(|v| projects::show_project(n.b, v, c, id))
     }
 
     pub fn repositories(n: &Node, c: &Calling, project: &ProjectId) -> Result<Vec<Repository>, Error> {
-        n.b.read(|v| projects::repositories(&n.b, v, c, project))
+        n.b.read(|v| projects::repositories(n.b, v, c, project))
     }
 
     pub fn machines(n: &Node, c: &Calling) -> Result<Vec<Machine>, Error> {
-        n.b.read(|v| projects::machines(&n.b, v, c))
+        n.b.read(|v| projects::machines(n.b, v, c))
     }
 
     /// Every to-do of the project, a page at a time.
@@ -219,7 +230,7 @@ pub mod rd {
         let mut all: Vec<Todo> = Vec::new();
         loop {
             let after: Option<TodoId> = all.last().map(|t| t.id.clone());
-            let page = n.b.read(|v| projects::todos(&n.b, v, c, project, after.as_ref(), 2))?;
+            let page = n.b.read(|v| projects::todos(n.b, v, c, project, after.as_ref(), 2))?;
             if page.is_empty() {
                 return Ok(all);
             }
@@ -229,6 +240,6 @@ pub mod rd {
 
     /// A project's manager state as the module reads it for others (X12).
     pub fn project(n: &Node, id: &ProjectId) -> projects::Project {
-        n.b.read(|v| projects::project(&n.b, v, id)).unwrap().unwrap()
+        n.b.read(|v| projects::project(n.b, v, id)).unwrap().unwrap()
     }
 }

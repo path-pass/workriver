@@ -67,6 +67,17 @@ id!(IntentId);
 id!(TaskId);
 id!(AgentId);
 id!(MessageId);
+id!(TeamId);
+id!(LineId);
+id!(FindingId);
+id!(EvidenceId);
+id!(NoteId);
+id!(MergeRequestId);
+id!(MergeId);
+id!(
+    /// An input's id (inputs.md 1.1): a gate's answer names it.
+    InputId
+);
 
 fn canonical(s: &str) -> bool {
     s.len() == 36
