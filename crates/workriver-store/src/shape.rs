@@ -1,49 +1,69 @@
 //! The real tables, as SQLite reports them, against the registry (data.md 4.8 and 5.2 item 1).
 //!
-//! The session extension skips a table it cannot match and reports success, so a registry
-//! alone would not notice a missing or changed table: what counts is what SQLite has.
+//! The session extension skips a table it cannot match, and the columns it does not carry,
+//! and reports success; so what counts is what SQLite has, and anything the extension would
+//! skip or tolerate is refused here.
 
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{Error, Result, SchemaFault};
-use crate::registry::{ID, Table};
+use crate::registry::{ID, OWNER, Table};
 
-/// The real table in database `db` ("main", or an attached name) has exactly the
-/// registered columns, in order, and the registered key, in order. Run at every write,
-/// apply and build, for the tables they touch.
+/// One column as `table_xinfo` reports it.
+struct Column {
+    name: String,
+    key_place: i64,
+    not_null: bool,
+    hidden: bool,
+}
+
+/// The real table in database `db` ("main", or an attached name) has the registered name
+/// exactly, exactly the registered columns, in order and none generated or hidden, and the
+/// registered key, in order. Run at every write, apply and build, for the tables they touch.
 pub(crate) fn check_table(conn: &Connection, db: &str, t: &Table) -> Result<()> {
+    columns(conn, db, t).map(|_| ())
+}
+
+fn columns(conn: &Connection, db: &str, t: &Table) -> Result<Vec<Column>> {
     let fault = |fault| Err(Error::Schema { table: t.name.to_string(), fault });
-    let mut st = conn.prepare_cached("SELECT name, pk FROM pragma_table_xinfo(?1, ?2) ORDER BY cid")?;
-    let real: Vec<(String, i64)> = st.query_map([t.name, db], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-    if real.is_empty() {
+    let exact: Option<i64> =
+        conn.prepare_cached(&format!("SELECT 1 FROM {db}.sqlite_master WHERE type = 'table' AND name = ?1"))?.query_row([t.name], |r| r.get(0)).optional()?;
+    if exact.is_none() {
         return fault(SchemaFault::Missing);
     }
-    let names: Vec<String> = real.iter().map(|(n, _)| n.clone()).collect();
-    if names != t.columns {
-        return fault(SchemaFault::Columns { registered: strings(t.columns), real: names });
+    let mut st = conn.prepare_cached("SELECT name, pk, \"notnull\", hidden FROM pragma_table_xinfo(?1, ?2) ORDER BY cid")?;
+    let real: Vec<Column> = st
+        .query_map([t.name, db], |r| Ok(Column { name: r.get(0)?, key_place: r.get(1)?, not_null: r.get(2)?, hidden: r.get::<_, i64>(3)? != 0 }))?
+        .collect::<rusqlite::Result<_>>()?;
+    if let Some(c) = real.iter().find(|c| c.hidden) {
+        return fault(SchemaFault::Hidden(c.name.clone()));
     }
-    let mut key: Vec<(i64, String)> = real.into_iter().filter(|(_, pk)| *pk > 0).map(|(n, pk)| (pk, n)).collect();
+    if !real.iter().map(|c| c.name.as_str()).eq(t.columns.iter().copied()) {
+        return fault(SchemaFault::Columns { registered: strings(t.columns), real: real.iter().map(|c| c.name.clone()).collect() });
+    }
+    let mut key: Vec<(i64, &str)> = real.iter().filter(|c| c.key_place > 0).map(|c| (c.key_place, c.name.as_str())).collect();
     key.sort();
-    let key: Vec<String> = key.into_iter().map(|(_, n)| n).collect();
-    if key != t.key {
-        return fault(SchemaFault::Key { registered: strings(t.key), real: key });
+    if !key.iter().map(|(_, n)| *n).eq(t.key.iter().copied()) {
+        return fault(SchemaFault::Key { registered: strings(t.key), real: key.iter().map(|(_, n)| n.to_string()).collect() });
     }
-    Ok(())
+    Ok(real)
 }
 
 /// Everything data.md 4.8 asks of the database before it is opened, and after a migration:
-/// the shape of every registered table; every key column NOT NULL; every unique index (the
-/// primary key's among them) over columns, and either the id alone or containing the owner,
-/// compared with BINARY; no foreign key from or to a synced table; no trigger on one.
+/// the shape of every registered table; every key column and the owner NOT NULL; no
+/// conflict clause but ABORT; every unique index (the primary key's among them) over
+/// columns, and either the id alone or containing the owner, compared with BINARY; no
+/// foreign key from or to a synced table; no trigger on one.
 pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> {
     for t in tables {
-        check_table(conn, "main", t)?;
+        let real = columns(conn, "main", t)?;
         let fault = |fault| Err(Error::Schema { table: t.name.to_string(), fault });
-        for k in t.key {
-            let notnull: i64 = conn.query_row("SELECT \"notnull\" FROM pragma_table_xinfo(?1, 'main') WHERE name = ?2", [t.name, k], |r| r.get(0))?;
-            if notnull == 0 {
-                return fault(SchemaFault::NullableKey(k.to_string()));
-            }
+        if let Some(c) = real.iter().find(|c| (t.key.contains(&c.name.as_str()) || c.name == OWNER) && !c.not_null) {
+            return fault(SchemaFault::Nullable(c.name.clone()));
+        }
+        let sql: String = conn.query_row("SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name = ?1", [t.name], |r| r.get(0))?;
+        if let Some(policy) = conflict_policy(&sql) {
+            return fault(SchemaFault::ConflictPolicy(policy));
         }
         let mut st = conn.prepare("SELECT name FROM pragma_index_list(?1, 'main') WHERE \"unique\" = 1")?;
         let unique: Vec<String> = st.query_map([t.name], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
@@ -54,14 +74,10 @@ pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> 
             if cols.iter().any(|(cid, _, _)| *cid < 0) {
                 return fault(SchemaFault::ExpressionKey(index));
             }
-            if cols.len() == 1 && cols[0].1.as_deref() == Some(ID) {
-                continue;
-            }
-            match cols.iter().find(|(_, name, _)| name.as_deref() == Some(t.owner)) {
+            let scope = if cols.len() == 1 && cols[0].1.as_deref() == Some(ID) { ID } else { OWNER };
+            match cols.iter().find(|(_, name, _)| name.as_deref() == Some(scope)) {
                 None => return fault(SchemaFault::UnscopedUnique(index)),
-                Some((_, _, coll)) if !coll.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("BINARY")) => {
-                    return fault(SchemaFault::OwnerCollation(index));
-                }
+                Some((_, _, coll)) if !coll.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("BINARY")) => return fault(SchemaFault::Collation(index)),
                 Some(_) => {}
             }
         }
@@ -83,6 +99,30 @@ pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// The first `ON CONFLICT <policy>` of a CREATE TABLE statement whose policy is not ABORT
+/// (SQLite's default), comments removed. With IGNORE or REPLACE (on a key, a unique or a
+/// NOT NULL constraint) SQLite would skip or replace a row without the conflict the apply
+/// must see. Text in quotes is not told apart: such a table is refused too.
+fn conflict_policy(sql: &str) -> Option<String> {
+    let mut plain = String::with_capacity(sql.len());
+    let mut rest = sql;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after.split_once('\n').map_or("", |(_, r)| r);
+            plain.push(' ');
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.split_once("*/").map_or("", |(_, r)| r);
+            plain.push(' ');
+        } else {
+            let c = rest.chars().next().expect("not empty");
+            plain.push(if c == '(' || c == ')' || c == ',' { ' ' } else { c });
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    let words: Vec<String> = plain.split_whitespace().map(str::to_ascii_uppercase).collect();
+    words.windows(3).find(|w| w[0] == "ON" && w[1] == "CONFLICT" && w[2] != "ABORT").map(|w| w[2].clone())
 }
 
 fn strings(v: &[&str]) -> Vec<String> {

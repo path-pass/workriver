@@ -1,10 +1,12 @@
 //! The store's own local, unsynced tables (data.md 5.1 and 6.3): `meta`, `packet`,
-//! `stream_progress`; and the one way the store runs a write transaction.
+//! `stream_progress`. Every statement on them is here.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::error::{Error, Result};
+use crate::error::{EnvelopeFault, Error, Result};
 use crate::stream::Stream;
+
+pub(crate) const OWN_TABLES: [&str; 3] = ["meta", "packet", "stream_progress"];
 
 pub(crate) const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL);
@@ -25,12 +27,25 @@ CREATE TABLE IF NOT EXISTS stream_progress(
     base_schema INTEGER NOT NULL);
 ";
 
+pub(crate) const MACHINE_KEY: &str = "machine_id";
+pub(crate) const VERSION_KEY: &str = "schema_version";
+
 /// A point in a stream: a packet's seq, id and time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
     pub seq: i64,
     pub id: String,
     pub at: String,
+}
+
+impl Mark {
+    /// A seq of at least 1, an id and a time.
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.seq < 1 || self.id.is_empty() || self.at.is_empty() {
+            return Err(Error::Envelope(EnvelopeFault::BadMark));
+        }
+        Ok(())
+    }
 }
 
 /// How far this copy of a stream is: the last packet applied (or written, for one's own),
@@ -55,15 +70,16 @@ pub struct Packet {
     pub changeset: Vec<u8>,
 }
 
-/// Runs `f` in a `BEGIN IMMEDIATE` transaction: committed when it succeeds, rolled back
-/// whole when it or the commit fails.
-pub(crate) fn immediate<T, E: From<Error>>(conn: &Connection, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-    conn.execute_batch("BEGIN IMMEDIATE").map_err(Error::from)?;
-    let out = f().and_then(|v| conn.execute_batch("COMMIT").map(|()| v).map_err(|e| Error::from(e).into()));
-    if out.is_err() && !conn.is_autocommit() {
-        let _ = conn.execute_batch("ROLLBACK");
+impl Packet {
+    pub(crate) fn mark(&self) -> Mark {
+        Mark { seq: self.seq, id: self.id.clone(), at: self.at.clone() }
     }
-    out
+}
+
+/// A write transaction, rolled back when it is dropped without a commit: also when the
+/// caller's code panics.
+pub(crate) fn begin(conn: &Connection) -> Result<Transaction<'_>> {
+    Ok(Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?)
 }
 
 pub(crate) fn meta(conn: &Connection, key: &str) -> Result<Option<String>> {
@@ -106,6 +122,12 @@ pub(crate) fn reset(conn: &Connection, stream: &Stream, mark: Option<&Mark>, sch
     Ok(())
 }
 
+/// Marks this copy of the stream as based on `schema`.
+pub(crate) fn rebase(conn: &Connection, stream: &Stream, schema: i64) -> Result<()> {
+    conn.execute("UPDATE stream_progress SET base_schema = ?1 WHERE stream = ?2", params![schema, stream.name()])?;
+    Ok(())
+}
+
 pub(crate) fn insert_packet(conn: &Connection, p: &Packet) -> Result<()> {
     conn.prepare_cached("INSERT INTO packet(stream, seq, id, prev, schema, at, changeset) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?
         .execute(params![p.stream.name(), p.seq, p.id, p.prev, p.schema, p.at, p.changeset])?;
@@ -130,6 +152,12 @@ pub(crate) fn delete_packets(conn: &Connection, stream: &Stream, upto: i64) -> R
     Ok(conn.execute("DELETE FROM packet WHERE stream = ?1 AND seq <= ?2", params![stream.name(), upto])?)
 }
 
+/// After a migration: no packet of any stream is kept.
+pub(crate) fn delete_all_packets(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM packet", [])?;
+    Ok(())
+}
+
 /// A new random (version 4) UUID, from SQLite's randomness.
 pub(crate) fn new_id(conn: &Connection) -> Result<String> {
     let mut b: Vec<u8> = conn.query_row("SELECT randomblob(16)", [], |r| r.get(0))?;
@@ -142,4 +170,14 @@ pub(crate) fn new_id(conn: &Connection) -> Result<String> {
 /// The present time in UTC, RFC 3339 with milliseconds.
 pub(crate) fn now(conn: &Connection) -> Result<String> {
     Ok(conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?)
+}
+
+/// What a committed transaction recorded in a stream: for the notices the layers above send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub stream: Stream,
+    /// The stream's progress after it; none for a whole content of a stream with no packet.
+    pub mark: Option<Mark>,
+    /// The synced tables whose rows changed, in the order first touched.
+    pub tables: Vec<&'static str>,
 }

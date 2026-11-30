@@ -6,14 +6,25 @@
 use rusqlite::Connection;
 
 use crate::error::{Error, Result};
+use crate::local::OWN_TABLES;
 
 /// The writer-made id: a key or unique index of this column alone needs no owner.
-pub const ID: &str = "id";
+pub(crate) const ID: &str = "id";
+/// The column every synced table has for its row's owner (data.md section 1).
+pub(crate) const OWNER: &str = "owner";
 
-/// Names the store keeps for its own local tables.
-const OWN_TABLES: [&str; 3] = ["meta", "packet", "stream_progress"];
+/// Which kind of stream a table's rows may be in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Streams {
+    /// The project stream only (`hub`, `project`, `intent`, the inputs ...).
+    Project,
+    /// Machine streams only (`team`, `task`, `agent` ...).
+    Machine,
+    /// Either, by record (data.md section 2: messages, attachments ...).
+    Either,
+}
 
-/// The registered shape of one synced table.
+/// The registered shape of one synced table. Its owner column is `owner`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Table {
     pub name: &'static str,
@@ -21,8 +32,7 @@ pub struct Table {
     pub columns: &'static [&'static str],
     /// The primary key, in its order.
     pub key: &'static [&'static str],
-    /// The column that holds the row's owner.
-    pub owner: &'static str,
+    pub streams: Streams,
 }
 
 impl Table {
@@ -36,27 +46,18 @@ impl Table {
         self.columns.iter().map(|c| self.key.iter().position(|k| k == c).map_or(0, |i| i as u8 + 1)).collect()
     }
 
+    /// What the real schema cannot show: the names, and that the key and owner are columns.
+    /// The rest (repeats, the key's scope) is checked against the database when it opens.
     fn validate(&self) -> Result<()> {
         let bad = |what: &str| Err(Error::Registry(format!("{}: {what}", self.name)));
         if !is_identifier(self.name) || OWN_TABLES.contains(&self.name) || self.name.starts_with("sqlite_") {
             return bad("not a name a synced table may have");
         }
-        for (i, c) in self.columns.iter().enumerate() {
-            if !is_identifier(c) || self.columns[..i].contains(c) {
-                return bad("a column name is not an identifier or repeats");
-            }
-        }
-        if !self.columns.contains(&self.owner) {
-            return bad("the owner is not a column");
+        if !self.columns.iter().all(|c| is_identifier(c)) || !self.columns.contains(&OWNER) {
+            return bad("a column is not an identifier, or there is no owner column");
         }
         if self.key.is_empty() || self.key.iter().any(|k| !self.columns.contains(k)) {
             return bad("the key is empty or not made of its columns");
-        }
-        if (1..self.key.len()).any(|i| self.key[..i].contains(&self.key[i])) {
-            return bad("a key column repeats");
-        }
-        if self.key != [ID] && !self.key.contains(&self.owner) {
-            return bad("the key is neither the id alone nor contains the owner");
         }
         Ok(())
     }
@@ -95,10 +96,11 @@ impl Schema {
     }
 
     /// The newest version this program knows.
-    pub fn latest(&self) -> i64 {
+    pub(crate) fn latest(&self) -> i64 {
         self.versions.len() as i64
     }
 
+    /// Version `n`, from 1 to [`Schema::latest`].
     pub(crate) fn version(&self, n: i64) -> &Version {
         &self.versions[n as usize - 1]
     }

@@ -1,58 +1,95 @@
-//! What the caller's code may not do on the write connection: end or split the store's
-//! transaction, change the schema, attach a database, or set a pragma. Any of these would
-//! let a change escape its packet or the check. SQLite's authorizer refuses such a
-//! statement when it is prepared, so it never runs.
+//! What the caller's code may do on the write connection. It is a guard against mistakes in
+//! the SQL of trusted code, which would otherwise turn into a silent loss of sync; it is not
+//! a boundary against hostile code in the same process.
+//!
+//! While the caller's code runs (a write's closure, an apply's verification):
+//! - SQLite's authorizer refuses, when a statement is prepared: ending the transaction
+//!   (`COMMIT`, `ROLLBACK`, `END`), any change of the schema, `ATTACH`/`DETACH`, setting a
+//!   pragma, and writing the store's own tables (`meta`, `packet`, `stream_progress`). In a
+//!   verification it also refuses `INSERT`, `UPDATE`, `DELETE` and savepoints.
+//! - The prepared-statement cache is emptied when the guard turns on, so a statement
+//!   prepared earlier (by a migration step) is prepared again and asked again.
+//! - A commit hook turns any commit into a rollback: also the commit of a statement run
+//!   after SQLite rolled the transaction back by itself (a full disk), which the caller's
+//!   code might not notice. The store then finds the transaction gone and refuses.
+//!
+//! `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` are allowed in a write: inside the store's
+//! transaction a release never commits (and the commit hook would refuse it), and the
+//! session builds its changeset from each row's first and present values (SQLite's
+//! `sessionGenerateChangeset`), so a rolled-back savepoint leaves nothing in the packet.
+//!
+//! Not covered: Rust calls on the `rusqlite::Connection` the caller is handed that need no
+//! SQL statement (registering functions, collations or hooks that take `&self`, changing a
+//! limit or a `db_config`), and statements of a function the caller registered itself.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
 use crate::error::Result;
+use crate::local::OWN_TABLES;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Mode {
+    /// The store's own code runs.
+    Off = 0,
+    /// A write's closure runs.
+    Write = 1,
+    /// An apply's verification runs: it reads only.
+    Read = 2,
+}
 
 /// Installed once on the write connection; on only while the caller's code runs.
 pub(crate) struct Guard {
-    on: Arc<AtomicBool>,
+    mode: Arc<AtomicU8>,
 }
 
 impl Guard {
     pub(crate) fn install(conn: &mut Connection) -> Result<Guard> {
-        let on = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&on);
+        let mode = Arc::new(AtomicU8::new(Mode::Off as u8));
+        let seen = Arc::clone(&mode);
         conn.authorizer(Some(move |ctx: AuthContext<'_>| {
-            if seen.load(Ordering::Relaxed) && refused(&ctx.action) { Authorization::Deny } else { Authorization::Allow }
+            let mode = seen.load(Ordering::Relaxed);
+            if mode != Mode::Off as u8 && refused(&ctx.action, mode == Mode::Read as u8) { Authorization::Deny } else { Authorization::Allow }
         }))?;
-        Ok(Guard { on })
+        let seen = Arc::clone(&mode);
+        conn.commit_hook(Some(move || seen.load(Ordering::Relaxed) != Mode::Off as u8))?;
+        Ok(Guard { mode })
     }
 
-    /// Runs the caller's `f` with the guard on.
-    pub(crate) fn around<T>(&self, f: impl FnOnce() -> T) -> T {
-        struct Off<'a>(&'a AtomicBool);
+    /// Runs the caller's `f` with the guard in `mode`; it is off again however `f` ends.
+    pub(crate) fn around<T>(&self, conn: &Connection, mode: Mode, f: impl FnOnce() -> T) -> T {
+        struct Off<'a>(&'a AtomicU8);
         impl Drop for Off<'_> {
             fn drop(&mut self) {
-                self.0.store(false, Ordering::Relaxed);
+                self.0.store(Mode::Off as u8, Ordering::Relaxed);
             }
         }
-        self.on.store(true, Ordering::Relaxed);
-        let _off = Off(&self.on);
+        conn.flush_prepared_statement_cache();
+        self.mode.store(mode as u8, Ordering::Relaxed);
+        let _off = Off(&self.mode);
         f()
     }
 }
 
+/// Pragmas that take an argument and only describe (the session extension asks `table_info`).
 const DESCRIBING: [&str; 6] = ["table_info", "table_xinfo", "index_list", "index_info", "index_xinfo", "foreign_key_list"];
 
-fn refused(action: &AuthAction) -> bool {
+fn refused(action: &AuthAction, read_only: bool) -> bool {
     use AuthAction::*;
+    let own = |t: &str| OWN_TABLES.iter().any(|o| o.eq_ignore_ascii_case(t));
     match action {
-        Transaction { .. } | Savepoint { .. } | Attach { .. } | Detach { .. } | AlterTable { .. } => true,
+        Transaction { .. } | Attach { .. } | Detach { .. } | AlterTable { .. } => true,
         CreateIndex { .. } | CreateTable { .. } | CreateTempIndex { .. } | CreateTempTable { .. } | CreateTempTrigger { .. } => true,
         CreateTempView { .. } | CreateTrigger { .. } | CreateView { .. } | CreateVtable { .. } => true,
         DropIndex { .. } | DropTable { .. } | DropTempIndex { .. } | DropTempTable { .. } | DropTempTrigger { .. } => true,
         DropTempView { .. } | DropTrigger { .. } | DropView { .. } | DropVtable { .. } => true,
-        // A pragma with an argument sets something, unless it only describes a table (the
-        // session extension itself asks `table_info`).
         Pragma { pragma_name, pragma_value } => pragma_value.is_some() && !DESCRIBING.contains(&pragma_name.to_ascii_lowercase().as_str()),
+        Insert { table_name } | Delete { table_name } | Update { table_name, .. } => read_only || own(table_name),
+        Savepoint { .. } => read_only,
         _ => false,
     }
 }

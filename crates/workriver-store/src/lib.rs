@@ -12,14 +12,18 @@
 //! registry and holds no business rule. Nor does it know peers, connections, the page
 //! machine or its number, permissions, or who may write what record: the callers decide
 //! those and tell the store the stream, the peers' progress, or that a replacement is
-//! authorized.
+//! authorized. It reports what each commit changed ([`Commit`]); sending that to anyone is
+//! not its business.
+//!
+//! The layers above use SQLite through [`rusqlite`], re-exported here, so that all use the
+//! same one.
 
 mod apply;
 mod check;
 mod error;
 mod guard;
 mod local;
-mod migrate;
+mod read;
 mod registry;
 mod shape;
 mod store;
@@ -27,11 +31,14 @@ mod stream;
 mod whole;
 mod write;
 
+pub use rusqlite;
+
 pub use apply::Applied;
-pub use error::{ChangeFault, Error, Result, SchemaFault};
-pub use local::{Mark, Packet, Progress};
-pub use registry::{ID, Schema, Table, Version};
+pub use error::{ChangeFault, ConflictKind, EnvelopeFault, Error, Result, SchemaFault};
+pub use local::{Commit, Mark, Packet, Progress};
+pub use read::ReadHandle;
+pub use registry::{Schema, Streams, Table, Version};
 pub use store::Store;
-pub use stream::{HUB, Stream};
+pub use stream::{MachineId, Stream};
 pub use whole::{Replace, Whole};
 pub use write::WriteTx;

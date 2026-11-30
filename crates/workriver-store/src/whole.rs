@@ -1,21 +1,22 @@
 //! The whole content of a stream (data.md 5.4): everything its owner currently owns, as one
 //! changeset of inserts tied to a watermark; same format and same check as an increment.
 
-use std::path::Path;
-
 use rusqlite::Connection;
 use rusqlite::session::Session;
 
-use crate::apply::{apply_changeset, read_only};
+use crate::apply::apply_changeset;
 use crate::check::{Mode, check_changeset};
-use crate::error::{Error, Result};
-use crate::local::{self, Mark};
-use crate::registry::Table;
+use crate::error::{EnvelopeFault, Error, Result};
+use crate::guard::Mode as Guarded;
+use crate::local::{self, Commit, Mark};
+use crate::read::ReadHandle;
+use crate::registry::OWNER;
 use crate::shape::check_table;
 use crate::store::Store;
 use crate::stream::Stream;
 
-/// Everything a stream's owner owns at a watermark. No watermark: the stream has no packet.
+/// Everything a stream's owner owns at a watermark. No watermark: the stream has no packet,
+/// and then no row either.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Whole {
     pub stream: Stream,
@@ -37,31 +38,36 @@ pub enum Replace {
 }
 
 impl Store {
-    /// Builds the whole content of `stream` from one read transaction on a connection of its
-    /// own, so its rows and its watermark agree while the write connection goes on writing.
-    /// A copy that is not based on the present schema is not forwarded.
-    pub fn build_whole(&self, stream: &Stream) -> Result<Whole> {
-        Snapshot::take(&self.path, &self.tables, self.version, stream)?.build()
+    /// Replaces this copy of another's stream by a whole content, in one transaction and
+    /// without capture: the watermark; the check over the whole changeset; the delete of that
+    /// owner's rows; the inserts, any conflict rolling back everything, each looked up after;
+    /// the stream's packets dropped; the progress set to the watermark and based on the
+    /// present schema. Like [`Store::apply`], it does not bound what it is given.
+    pub fn apply_whole(&self, w: &Whole, replace: Replace) -> Result<Commit> {
+        self.apply_whole_verified(w, replace, |_| Ok::<(), Error>(()))
     }
 
-    /// Replaces this copy of another's stream by a whole content, in one transaction and
-    /// without capture: the check over the whole changeset; the delete of that owner's rows;
-    /// the inserts, any conflict rolling back everything; the stream's packets dropped; the
-    /// progress set to the watermark and based on the present schema; then `verify`.
-    pub fn apply_whole<E: From<Error>>(&self, w: &Whole, replace: Replace, verify: impl FnOnce(&Connection) -> Result<(), E>) -> Result<(), E> {
+    /// [`Store::apply_whole`], then `verify` on the result inside the same transaction.
+    pub fn apply_whole_verified<E: From<Error>>(&self, w: &Whole, replace: Replace, verify: impl FnOnce(&Connection) -> Result<(), E>) -> Result<Commit, E> {
         if w.stream == self.me {
             return Err(Error::OwnStream(w.stream.clone()).into());
         }
-        local::immediate(&self.conn, || {
-            self.replace(w, replace)?;
-            read_only(&self.conn, &self.guard, verify)
-        })
+        let tx = local::begin(&self.conn)?;
+        let commit = self.replace(w, replace)?;
+        self.guard.around(&self.conn, Guarded::Read, || verify(&self.conn))?;
+        tx.commit().map_err(Error::from)?;
+        Ok(commit)
     }
 
-    fn replace(&self, w: &Whole, replace: Replace) -> Result<()> {
+    fn replace(&self, w: &Whole, replace: Replace) -> Result<Commit> {
         let conn = &self.conn;
         if w.schema != self.version {
             return Err(Error::SchemaMismatch { got: w.schema, here: self.version });
+        }
+        match &w.mark {
+            Some(m) => m.check()?,
+            None if !w.changeset.is_empty() => return Err(Error::Envelope(EnvelopeFault::RowsWithoutMark)),
+            None => {}
         }
         if replace == Replace::Ordinary
             && let Some(here) = local::progress(conn, "main", &w.stream)?
@@ -74,133 +80,105 @@ impl Store {
                 return Err(Error::Diverged { stream: w.stream.clone(), seq: got });
             }
         }
-        for t in &self.tables {
+        for t in self.tables.iter() {
             check_table(conn, "main", t)?;
         }
-        check_changeset(conn, &self.tables, &w.stream, &w.changeset, Mode::Whole)?;
-        for t in &self.tables {
-            conn.execute(&format!("DELETE FROM main.\"{}\" WHERE \"{}\" = ?1", t.name, t.owner), [w.stream.owner()])?;
+        let mut tables = check_changeset(conn, &self.tables, &w.stream, &w.changeset, Mode::Whole)?;
+        for t in self.tables.iter() {
+            let deleted = conn.execute(&format!("DELETE FROM main.\"{}\" WHERE \"{OWNER}\" = ?1", t.name), [w.stream.owner()])?;
+            if deleted > 0 && !tables.contains(&t.name) {
+                tables.push(t.name);
+            }
         }
-        if !w.changeset.is_empty() {
-            apply_changeset(conn, &w.stream, &w.changeset)?;
-        }
+        apply_changeset(conn, &self.tables, &w.stream, &w.changeset)?;
         local::delete_packets(conn, &w.stream, i64::MAX)?;
-        local::reset(conn, &w.stream, w.mark.as_ref(), self.version)
+        local::reset(conn, &w.stream, w.mark.as_ref(), self.version)?;
+        Ok(Commit { stream: w.stream.clone(), mark: w.mark.clone(), tables })
     }
 }
 
-/// A read transaction on the database file, attached read-only to an in-memory connection
-/// that holds two scratch copies of the synced tables: one receives the stream's rows, the
-/// other stays empty, and a session's diff between them is the whole content.
-pub(crate) struct Snapshot {
-    conn: Connection,
-    stream: Stream,
-    tables: Vec<Table>,
-    schema: i64,
-    mark: Option<Mark>,
-}
+impl ReadHandle {
+    /// Builds the whole content of `stream` from one read transaction on a connection of its
+    /// own, so its rows and its watermark agree while the store goes on writing. A copy that
+    /// is not based on the present schema is not forwarded.
+    pub fn build_whole(&self, stream: &Stream) -> Result<Whole> {
+        self.build_whole_with(stream, || {})
+    }
 
-impl Snapshot {
-    /// Begins the read transaction and reads the watermark: the rows read later are of the
-    /// same moment.
-    pub(crate) fn take(path: &Path, tables: &[Table], schema: i64, stream: &Stream) -> Result<Snapshot> {
+    /// The build, with `between` run after the watermark is read and before the rows are.
+    ///
+    /// The rows of one owner go into a scratch copy of the synced tables in memory, with a
+    /// session attached: what it captures is one insert per row (the session has no row
+    /// filter of its own).
+    pub(crate) fn build_whole_with(&self, stream: &Stream, between: impl FnOnce()) -> Result<Whole> {
         let conn = Connection::open_in_memory()?;
-        conn.execute("ATTACH ?1 AS live", [read_only_uri(path)])?;
-        conn.execute_batch("ATTACH ':memory:' AS empty")?;
-        for t in tables {
+        conn.busy_timeout(crate::read::BUSY)?;
+        conn.execute("ATTACH ?1 AS live", [self.uri()])?;
+        for t in self.tables.iter() {
             let columns: Vec<String> = t.columns.iter().map(|c| format!("\"{c}\"")).collect();
             let key: Vec<String> = t.key.iter().map(|c| format!("\"{c}\"")).collect();
-            for db in ["main", "empty"] {
-                conn.execute_batch(&format!("CREATE TABLE {db}.\"{}\"({}, PRIMARY KEY({}))", t.name, columns.join(", "), key.join(", ")))?;
-            }
+            conn.execute_batch(&format!("CREATE TABLE main.\"{}\"({}, PRIMARY KEY({}))", t.name, columns.join(", "), key.join(", ")))?;
         }
         conn.execute_batch("BEGIN")?;
         let here = local::progress(&conn, "live", stream)?;
-        if here.as_ref().is_some_and(|h| h.base_schema != schema) {
+        if here.as_ref().is_some_and(|h| h.base_schema != self.version) {
             return Err(Error::NotBased(stream.clone()));
         }
-        Ok(Snapshot { conn, stream: stream.clone(), tables: tables.to_vec(), schema, mark: here.map(|h| h.mark) })
-    }
-
-    pub(crate) fn build(self) -> Result<Whole> {
-        let conn = &self.conn;
-        let mut session = Session::new(conn)?;
-        for t in &self.tables {
-            check_table(conn, "live", t)?;
-            let columns: Vec<String> = t.columns.iter().map(|c| format!("\"{c}\"")).collect();
-            let columns = columns.join(", ");
-            conn.execute(
-                &format!("INSERT INTO main.\"{0}\"({1}) SELECT {1} FROM live.\"{0}\" WHERE \"{2}\" = ?1", t.name, columns, t.owner),
-                [self.stream.owner()],
-            )?;
+        between();
+        let mut session = Session::new(&conn)?;
+        for t in self.tables.iter() {
             session.attach(Some(t.name))?;
-            session.diff("empty", t.name)?;
+            let columns: Vec<String> = t.columns.iter().map(|c| format!("\"{c}\"")).collect();
+            conn.execute(
+                &format!("INSERT INTO main.\"{0}\"({1}) SELECT {1} FROM live.\"{0}\" WHERE \"{OWNER}\" = ?1", t.name, columns.join(", ")),
+                [stream.owner()],
+            )?;
         }
         let mut changeset = Vec::new();
         session.changeset_strm(&mut changeset)?;
         drop(session);
         conn.execute_batch("COMMIT")?;
-        Ok(Whole { stream: self.stream, mark: self.mark, schema: self.schema, changeset })
+        Ok(Whole { stream: stream.clone(), mark: here.map(|h| h.mark), schema: self.version, changeset })
     }
-}
-
-/// `file:<path>?mode=ro`, the path percent-encoded where a URI needs it.
-fn read_only_uri(path: &Path) -> String {
-    let mut uri = String::from("file:");
-    for b in path.as_os_str().as_encoded_bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => uri.push(*b as char),
-            _ => uri.push_str(&format!("%{b:02X}")),
-        }
-    }
-    uri.push_str("?mode=ro");
-    uri
 }
 
 #[cfg(test)]
 mod tests {
     use rusqlite::{Connection, params};
 
-    use super::*;
-    use crate::registry::{Schema, Version};
+    use crate::registry::{Schema, Streams, Table, Version};
+    use crate::{Error, MachineId, Replace, Store, Stream};
 
-    const NOTE: Table = Table { name: "note", columns: &["id", "owner", "text"], key: &["id"], owner: "owner" };
-    const A: &str = "0193a000-0000-7000-8000-00000000000a";
-    const B: &str = "0193a000-0000-7000-8000-00000000000b";
+    const NOTE: Table = Table { name: "note", columns: &["id", "owner", "text"], key: &["id"], streams: Streams::Either };
 
     fn create(c: &Connection) -> rusqlite::Result<()> {
         c.execute_batch("CREATE TABLE note(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, text TEXT)")
     }
 
-    fn note(s: &Store, id: &str) {
-        s.write(&Stream::Project, |tx| {
-            tx.conn().execute("INSERT INTO note VALUES (?1, ?2, 'x')", params![id, tx.owner()])?;
-            Ok::<_, Error>(())
-        })
-        .unwrap();
+    fn open(dir: &tempfile::TempDir, id: &str) -> Store {
+        let schema = Schema::new(vec![Version { tables: vec![NOTE], step: create }]).unwrap();
+        Store::open(&dir.path().join("main.sqlite"), &MachineId::parse(id).unwrap(), &schema).unwrap()
     }
 
-    fn count(s: &Store) -> i64 {
-        s.reader().unwrap().query_row("SELECT count(*) FROM note", [], |r| r.get(0)).unwrap()
+    fn note(s: &Store, id: &str) {
+        s.write(&Stream::PROJECT, |tx| Ok::<_, Error>(tx.conn().execute("INSERT INTO note VALUES (?1, ?2, 'x')", params![id, tx.owner()])?)).unwrap();
     }
 
     #[test]
     fn built_while_the_write_connection_writes_its_rows_and_its_watermark_agree() {
-        let schema = Schema::new(vec![Version { tables: vec![NOTE], step: create }]).unwrap();
         let (da, db) = (tempfile::TempDir::new().unwrap(), tempfile::TempDir::new().unwrap());
-        let a = Store::open(&da.path().join("main.sqlite"), A, &schema).unwrap();
-        let b = Store::open(&db.path().join("main.sqlite"), B, &schema).unwrap();
+        let a = open(&da, "0193a000-0000-7000-8000-00000000000a");
+        let b = open(&db, "0193a000-0000-7000-8000-00000000000b");
         note(&a, "n1");
-        let snapshot = Snapshot::take(&a.path, &a.tables, a.version, &Stream::Project).unwrap();
-        // The write connection commits a packet while the whole content is being built.
-        note(&a, "n2");
-        let w = snapshot.build().unwrap();
+        // The write connection commits a packet after the watermark is read.
+        let w = a.read_handle().build_whole_with(&Stream::PROJECT, || note(&a, "n2")).unwrap();
         assert_eq!(w.mark.as_ref().map(|m| m.seq), Some(1));
-        b.apply_whole(&w, Replace::Ordinary, |_| Ok::<_, Error>(())).unwrap();
+        b.apply_whole(&w, Replace::Ordinary).unwrap();
+        let count = |s: &Store| -> i64 { s.read_handle().reader().unwrap().query_row("SELECT count(*) FROM note", [], |r| r.get(0)).unwrap() };
         assert_eq!(count(&b), 1, "the rows are of the watermark's moment");
         // So the increments after the watermark continue it without a conflict.
-        for p in a.packets_after(&Stream::Project, 1).unwrap().unwrap() {
-            b.apply(&p, |_| Ok::<_, Error>(())).unwrap();
+        for p in a.read_handle().packets_after(&Stream::PROJECT, 1).unwrap().unwrap() {
+            b.apply(&p).unwrap();
         }
         assert_eq!(count(&b), 2);
     }

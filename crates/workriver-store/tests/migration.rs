@@ -4,11 +4,11 @@
 mod common;
 
 use common::*;
-use rusqlite::Connection;
-use workriver_store::{Error, Schema, Store, Table, Version, Whole};
+use workriver_store::rusqlite::{self, Connection};
+use workriver_store::{Error, Schema, Store, Streams, Table, Version, Whole};
 
 /// Version 2, permitted: each row converted from itself alone.
-const NOTE_SHOUT: Table = Table { name: "note", columns: &["id", "owner", "text", "shout"], key: &["id"], owner: "owner" };
+const NOTE_SHOUT: Table = Table { name: "note", columns: &["id", "owner", "text", "shout"], key: &["id"], streams: Streams::Either };
 fn shout(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("ALTER TABLE note ADD COLUMN shout TEXT; UPDATE note SET shout = upper(text);")
 }
@@ -18,7 +18,7 @@ fn row_local() -> Schema {
 
 /// Version 2, FORBIDDEN (the negative control): a machine stream's rows take a value from
 /// the project stream's rows.
-const NOTE_TOPIC: Table = Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], owner: "owner" };
+const NOTE_TOPIC: Table = Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: Streams::Either };
 fn backfill(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "ALTER TABLE note ADD COLUMN topic TEXT;
@@ -34,13 +34,13 @@ fn upgrade(x: Machine, schema: &Schema) -> Machine {
     let Machine { dir, store } = x;
     let id = store.machine().name().to_string();
     drop(store);
-    let store = Store::open(&db(dir.path()), &id, schema).unwrap();
+    let store = Store::open(&db(dir.path()), &mid(&id), schema).unwrap();
     Machine { dir, store }
 }
 
 /// Every row of `note` with every column, as text.
 fn rows(x: &Machine) -> Vec<Vec<Option<String>>> {
-    let r = x.store.reader().unwrap();
+    let r = x.store.read_handle().reader().unwrap();
     let mut st = r.prepare("SELECT * FROM note ORDER BY id").unwrap();
     let n = st.column_count();
     st.query_map([], |row| (0..n).map(|i| row.get(i)).collect()).unwrap().map(Result::unwrap).collect()
@@ -48,8 +48,8 @@ fn rows(x: &Machine) -> Vec<Vec<Option<String>>> {
 
 /// The writer's whole content, taken by the page machine and forwarded from its now based copy.
 fn whole_through(writer: &Machine, hub: &Machine, others: &[&Machine], stream: &workriver_store::Stream) {
-    hub.apply_whole(&writer.store.build_whole(stream).unwrap()).unwrap();
-    let forwarded = hub.store.build_whole(stream).unwrap();
+    hub.apply_whole(&writer.whole(stream)).unwrap();
+    let forwarded = hub.whole(stream);
     for o in others {
         o.apply_whole(&forwarded).unwrap();
     }
@@ -79,35 +79,35 @@ fn a_row_local_migration_with_stale_copies_ends_equal_after_every_stream_was_sen
     for x in [&h, &a, &b] {
         assert_eq!(x.store.schema_version(), 2);
         assert_eq!(x.packet_count(&P) + x.packet_count(&m(A)) + x.packet_count(&m(B)), 0, "every packet is deleted");
-        assert!(x.store.is_based(x.store.machine()).unwrap(), "its own stream stays based");
+        assert!(x.store.read_handle().is_based(x.store.machine()).unwrap(), "its own stream stays based");
     }
-    assert!(h.store.is_based(&P).unwrap(), "the page machine's own P");
-    assert!(!h.store.is_based(&m(A)).unwrap() && !a.store.is_based(&P).unwrap() && !b.store.is_based(&m(A)).unwrap());
+    assert!(h.store.read_handle().is_based(&P).unwrap(), "the page machine's own P");
+    assert!(!h.store.read_handle().is_based(&m(A)).unwrap() && !a.store.read_handle().is_based(&P).unwrap() && !b.store.read_handle().is_based(&m(A)).unwrap());
 
     // A team's own work on its own stream goes on.
     a.note(&m(A), "a3", "after the upgrade").unwrap();
     // An increment to a copy not yet based is refused; such a copy is not forwarded.
-    let a3 = a.store.packets_after(&m(A), a.seq(&m(A)) - 1).unwrap().unwrap().remove(0);
+    let a3 = a.packets(&m(A), a.seq(&m(A)) - 1).remove(0);
     assert!(matches!(h.apply(&a3), Err(Error::NotBased(_))));
-    assert!(matches!(h.store.packets_after(&m(A), 0), Err(Error::NotBased(_))));
-    assert!(matches!(h.store.build_whole(&m(A)), Err(Error::NotBased(_))));
+    assert!(matches!(h.store.read_handle().packets_after(&m(A), 0), Err(Error::NotBased(_))));
+    assert!(matches!(h.store.read_handle().build_whole(&m(A)), Err(Error::NotBased(_))));
     // Being re-based does not excuse a disagreement: a whole content at the receiver's seq
     // with another id is refused.
-    let mut disagreeing: Whole = a.store.build_whole(&m(A)).unwrap();
+    let mut disagreeing: Whole = a.whole(&m(A));
     let mark = disagreeing.mark.as_mut().unwrap();
     mark.seq = h.seq(&m(A));
     mark.id = "another".into();
     assert!(matches!(h.apply_whole(&disagreeing), Err(Error::Diverged { .. })));
 
     // Every stream is sent whole once, beginning at its writer, through the page machine.
-    let project = h.store.build_whole(&P).unwrap();
+    let project = h.whole(&P);
     a.apply_whole(&project).unwrap();
     b.apply_whole(&project).unwrap();
     whole_through(&a, &h, &[&b], &m(A));
     whole_through(&b, &h, &[&a], &m(B));
     for x in [&h, &a, &b] {
         for s in [P, m(A), m(B)] {
-            assert!(x.store.is_based(&s).unwrap());
+            assert!(x.store.read_handle().is_based(&s).unwrap());
         }
     }
     assert_eq!(rows(&h), rows(&a));
@@ -137,12 +137,12 @@ fn negative_control_a_cross_stream_backfill_leaves_copies_equal_and_stale() {
 
     let (h, a) = (upgrade(h, &cross_stream()), upgrade(a, &cross_stream()));
     h.store.rebase_own_project().unwrap();
-    let topic = |x: &Machine| -> Option<String> { x.store.reader().unwrap().query_row("SELECT topic FROM note WHERE id = 'a1'", [], |r| r.get(0)).unwrap() };
+    let topic = |x: &Machine| -> Option<String> { x.store.read_handle().reader().unwrap().query_row("SELECT topic FROM note WHERE id = 'a1'", [], |r| r.get(0)).unwrap() };
     assert_eq!(topic(&a).as_deref(), Some("old"));
     assert_eq!(topic(&h).as_deref(), Some("new"), "the two copies of A's stream differ");
 
-    a.apply_whole(&h.store.build_whole(&P).unwrap()).unwrap();
-    h.apply_whole(&a.store.build_whole(&m(A)).unwrap()).unwrap();
+    a.apply_whole(&h.whole(&P)).unwrap();
+    h.apply_whole(&a.whole(&m(A))).unwrap();
     assert_eq!(rows(&h), rows(&a), "equal");
     assert_eq!(topic(&h).as_deref(), Some("old"), "and stale: P says 'new'");
 }
