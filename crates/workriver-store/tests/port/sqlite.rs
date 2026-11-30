@@ -2,15 +2,11 @@
 //! SQL, a table or a column. Their tables are `note` and `counter` of the tests' schema.
 
 use workriver_store::rusqlite::{OptionalExtension, params};
-use workriver_store::{Error, Sqlite, Unit, View};
+use workriver_store::{Sqlite, Unit, View, fault};
 use workriver_unit::Fault;
 
 use super::notes::{Note, NotesStore};
 use super::tally::TallyStore;
-
-fn fault(e: impl Into<Error>) -> Fault {
-    Fault::from(e.into())
-}
 
 impl NotesStore for Sqlite {
     fn put_note(&self, unit: &mut Unit<'_>, note: &Note) -> Result<(), Fault> {

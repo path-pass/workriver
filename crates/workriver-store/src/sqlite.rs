@@ -6,11 +6,14 @@
 //! opened for; a view is a connection inside a transaction: a write's, a reader's or an
 //! apply's. Writes are serial, so a closure runs once.
 
+use std::cell::Cell;
+use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use workriver_unit::{Backend, Fault, MachineId, Side};
+use workriver_unit::{Backend, Fault, FaultKind, MachineId, Side};
 
 use crate::apply::Applied;
 use crate::error::{Error, Result};
@@ -23,6 +26,31 @@ use crate::whole::{Replace, Whole};
 use crate::write::WriteTx;
 
 type Listener = dyn Fn(&[&str]) + Send + Sync;
+
+thread_local! {
+    static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
+}
+
+struct Callback(bool);
+
+impl Callback {
+    fn enter() -> Self {
+        Self(IN_CALLBACK.replace(true))
+    }
+
+    fn check() -> Result<(), Fault> {
+        if IN_CALLBACK.get() {
+            return Err(Fault::new(FaultKind::Refused, "use the unit or view supplied to this callback"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Callback {
+    fn drop(&mut self) {
+        IN_CALLBACK.set(self.0);
+    }
+}
 
 /// One machine's main database as a backend.
 pub struct Sqlite {
@@ -92,13 +120,17 @@ impl Backend for Sqlite {
     /// `Side::Project` writes the project stream, `Side::Machine` that machine's stream,
     /// which must be this machine's. Runs `f` once.
     fn write<T, E: From<Fault>>(&self, side: &Side, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
+        Callback::check()?;
         let stream = match side {
             Side::Project => Stream::PROJECT,
             Side::Machine(id) => Stream::machine(id),
         };
         let (out, tables) = {
             let store = self.store();
-            match store.write(&stream, |tx| f(&mut Unit { tx, side, view: View { conn: tx.conn() } }).map_err(Carried::Caller)) {
+            match store.write(&stream, |tx| {
+                let _callback = Callback::enter();
+                f(&mut Unit { tx, side, view: View { conn: tx.conn() } }).map_err(Carried::Caller)
+            }) {
                 Ok((out, commit)) => (out, changed(&store, commit)),
                 Err(Carried::Store(e)) => return Err(Fault::from(e).into()),
                 Err(Carried::Caller(e)) => return Err(e),
@@ -110,10 +142,14 @@ impl Backend for Sqlite {
 
     /// A reader of its own, in one read transaction: it runs beside the writes.
     fn read<T, E: From<Fault>>(&self, f: impl Fn(&View<'_>) -> Result<T, E>) -> Result<T, E> {
+        Callback::check()?;
         let fault = |e: Error| E::from(Fault::from(e));
         let conn = self.read.reader().map_err(fault)?;
         let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Deferred).map_err(|e| fault(e.into()))?;
-        let out = f(&View { conn: &conn })?;
+        let out = {
+            let _callback = Callback::enter();
+            f(&View { conn: &conn })?
+        };
         tx.commit().map_err(|e| fault(e.into()))?;
         Ok(out)
     }
@@ -170,7 +206,10 @@ impl Sqlite {
 
     /// [`Store::apply_verified`], the verification given a view of the apply's transaction.
     pub fn apply_verified<E: From<Error>>(&self, p: &Packet, verify: impl FnOnce(&View<'_>) -> Result<(), E>) -> Result<Applied, E> {
-        let applied = self.store().apply_verified(p, |conn| verify(&View { conn }))?;
+        let applied = self.store().apply_verified(p, |conn| {
+            let _callback = Callback::enter();
+            verify(&View { conn })
+        })?;
         self.tell_applied(&applied);
         Ok(applied)
     }
@@ -184,7 +223,10 @@ impl Sqlite {
 
     /// [`Store::apply_whole_verified`], the verification given a view of its transaction.
     pub fn apply_whole_verified<E: From<Error>>(&self, w: &Whole, replace: Replace, verify: impl FnOnce(&View<'_>) -> Result<(), E>) -> Result<Commit, E> {
-        let commit = self.store().apply_whole_verified(w, replace, |conn| verify(&View { conn }))?;
+        let commit = self.store().apply_whole_verified(w, replace, |conn| {
+            let _callback = Callback::enter();
+            verify(&View { conn })
+        })?;
         self.tell(&names(Some(&commit)));
         Ok(commit)
     }
@@ -209,8 +251,14 @@ impl Sqlite {
         }
         let listeners: Vec<Arc<Listener>> = self.listeners.read().unwrap_or_else(PoisonError::into_inner).clone();
         let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
-        for l in listeners {
-            l(&tables);
+        for listener in listeners {
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| listener(&tables))) {
+                let _ = writeln!(std::io::stderr().lock(), "workriver-store: a post-commit listener panicked");
+                // A listener can panic with its own type. Its destructor is listener code too.
+                if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+                    std::mem::forget(second);
+                }
+            }
         }
     }
 }

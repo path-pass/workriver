@@ -17,6 +17,15 @@ fn a_machine_id_is_a_lower_case_uuid_in_one_spelling() {
 }
 
 #[test]
+fn a_rejected_machine_id_keeps_only_a_bounded_diagnostic() {
+    let bad = "界".repeat(4096);
+    let e = MachineId::parse(&bad).unwrap_err();
+    assert!(e.given().chars().count() <= 64);
+    assert!(e.given().ends_with('…'));
+    assert!(format!("{e:?}").len() < 256);
+}
+
+#[test]
 fn a_side_names_a_machine_by_its_id() {
     let a = MachineId::parse(A).unwrap();
     assert_eq!(Side::Machine(a.clone()), Side::Machine(a));

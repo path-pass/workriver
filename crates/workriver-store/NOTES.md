@@ -47,7 +47,10 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 10. **What a commit reports.** `write`, `apply` and `apply_whole` return a `Commit`: the
     stream, its new mark, the tables changed (not the keys: a whole content may hold every
     row of a stream). Sending notices is the business of the one holder of the `Store`:
-    `Sqlite`, which hands the changed tables to its `on_commit` listeners.
+    `Sqlite`, which hands the changed tables to its `on_commit` listeners. If a listener
+    panics, the panic hook receives the original panic and the dispatcher reports the
+    failed listener on stderr. It continues with the remaining listeners and returns the
+    committed operation's result.
 
 11. **No principal and no notices inside the store.** No rule of data.md reads a principal;
     the owning module authorizes with its own argument.
@@ -70,9 +73,11 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 14. **The fault kinds of the errors 4.5 item 4 does not name.** Besides busy and locked,
     SQLite's full disk, I/O, cannot-open, out-of-memory, lock-protocol, schema-changed and
     interrupted are `Unavailable` (nothing was written; the same call may succeed later), as
-    are `Io` and `WriterHeld`. Corrupt and not-a-database, a value of another type, and a
-    query that finds no row or more than one where one is expected are `Broken` (a row that
-    is not its record), as are `NotWal`, `WrongMachine`, `BadMeta`, `Registry` and
+    are `WriterHeld` and filesystem I/O errors other than an invalid filename or input
+    (a refused path). A missing table or column in an adapter or store query is `Broken`.
+    Corrupt and not-a-database, a value of another type, and a query that finds no row
+    or more than one where one is expected are also `Broken`, as are `NotWal`,
+    `WrongMachine`, `BadMeta`, `Registry` and
     `SchemaTooNew` (a database this code cannot use as it is). Everything else, the errors
     of an apply among them, and any other SQLite error (a constraint, a refused statement)
     is `Refused`. `sync` reads the store's `Error` itself, not a `Fault`.

@@ -208,10 +208,16 @@ impl From<Error> for Fault {
     }
 }
 
+/// Maps an adapter's SQLite error to the same port fault as a store operation.
+pub fn fault(error: rusqlite::Error) -> Fault {
+    Fault::from(Error::from(error))
+}
+
 fn kind(e: &Error) -> FaultKind {
     use FaultKind::*;
     match e {
         Error::Sql(e) => sql_kind(e),
+        Error::Io(e) if matches!(e.kind(), std::io::ErrorKind::InvalidFilename | std::io::ErrorKind::InvalidInput) => Refused,
         // It did not happen; the same call may succeed later (another writer gone, the copy
         // re-based by a whole content).
         Error::Io(_) | Error::WriterHeld | Error::NotBased(_) => Unavailable,
@@ -226,6 +232,10 @@ fn kind(e: &Error) -> FaultKind {
 fn sql_kind(e: &rusqlite::Error) -> FaultKind {
     use FaultKind::*;
     match e {
+        // SQLite uses SQLITE_ERROR for a missing table or column in an adapter's SQL.
+        // rusqlite includes the SQL and offset when SQLite identifies the token.
+        rusqlite::Error::SqliteFailure(code, Some(msg)) | rusqlite::Error::SqlInputError { error: code, msg, .. }
+            if code.code == ErrorCode::Unknown && missing_schema_object(msg) => Broken,
         rusqlite::Error::SqliteFailure(f, _) => match f.code {
             ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Unavailable,
             // Nothing was written and the same call may succeed later.
@@ -243,6 +253,11 @@ fn sql_kind(e: &rusqlite::Error) -> FaultKind {
         | rusqlite::Error::QueryReturnedMoreThanOneRow => Broken,
         _ => Refused,
     }
+}
+
+fn missing_schema_object(message: &str) -> bool {
+    message.starts_with("no such table: ") || message.starts_with("no such column: ")
+        || (message.starts_with("table ") && message.contains(" has no column named "))
 }
 
 /// Text received from elsewhere, as an error may show it: escaped and at most 64 characters.

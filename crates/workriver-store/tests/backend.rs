@@ -14,7 +14,7 @@ use port::notes::{self, NotesStore, note};
 use port::tally::{self, TallyStore};
 use tempfile::TempDir;
 use workriver_store::rusqlite::Connection;
-use workriver_store::{Error, Replace, Schema, Sqlite, Version};
+use workriver_store::{Error, Replace, Schema, Sqlite, Version, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 /// A machine's backend over its own data directory.
@@ -93,7 +93,7 @@ fn a_unit_reads_its_own_writes_and_nobody_else_does_before_it_commits() {
         notes::add(&a.b, u, &note("n1", "one"))?;
         let own = a.b.note(Sqlite::view(u), "n1")?;
         // A consistent read beside the unit does not see it yet.
-        let beside = notes::read(&a.b, "n1")?;
+        let beside = std::thread::scope(|s| s.spawn(|| notes::read(&a.b, "n1")).join().unwrap())?;
         // The rule of `notes` reads it too: a second add is refused in the same unit.
         let again = notes::add(&a.b, u, &note("n1", "other"))?;
         Ok::<_, Fault>((own, beside, again))
@@ -173,7 +173,7 @@ fn a_notice_reaches_on_commit_after_the_commit_and_not_after_a_rollback() {
     assert!(r.is_err());
     // So is a unit refused by the store's check (a row of another owner in P).
     let r = a.b.write(&Side::Project, |u| {
-        u.conn().execute("INSERT INTO note(id, owner, text) VALUES ('n3', 'someone', 'x')", []).map_err(|e| Fault::from(Error::from(e)))?;
+        u.conn().execute("INSERT INTO note(id, owner, text) VALUES ('n3', 'someone', 'x')", []).map_err(fault)?;
         Ok::<_, Fault>(())
     });
     assert_eq!(kind(r), FaultKind::Refused);
@@ -181,6 +181,36 @@ fn a_notice_reaches_on_commit_after_the_commit_and_not_after_a_rollback() {
     a.b.write(&Side::Project, |u| a.b.note(Sqlite::view(u), "n1")).unwrap();
     assert_eq!(calls(&hook).len(), 1);
     assert_eq!(committed.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_listener_panic_preserves_the_write_and_the_next_notice() {
+    let a = node(A);
+    let (tx, rx) = mpsc::channel();
+    drop(rx);
+    a.b.on_commit(move |_| tx.send(()).expect("forward the notice"));
+    let hook = listen(&a.b);
+
+    assert_eq!(notes::write(&a.b, &Side::Project, &note("n", "one")), Ok(true));
+    assert_eq!(notes::read(&a.b, "n"), Ok(Some(note("n", "one"))));
+    assert_eq!(calls(&hook), vec![vec!["note".to_string()]]);
+}
+
+#[test]
+fn a_panicking_listener_payload_does_not_interrupt_delivery() {
+    struct Payload;
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            panic!("could not clean up the payload");
+        }
+    }
+    let a = node(A);
+    a.b.on_commit(|_| std::panic::panic_any(Payload));
+    let hook = listen(&a.b);
+    let write = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notes::write(&a.b, &Side::Project, &note("n", "one"))));
+    // If the original payload escapes, the test runner must not run its destructor.
+    assert_eq!(write.map_err(std::mem::forget), Ok(Ok(true)));
+    assert_eq!(calls(&hook), vec![vec!["note".to_string()]]);
 }
 
 #[test]
@@ -200,7 +230,7 @@ fn the_hook_runs_outside_the_lock() {
         tx.send(wait.recv_timeout(Duration::from_secs(10))).unwrap();
     });
     notes::write(&a.b, &Side::Project, &note("n1", "one")).unwrap();
-    assert_eq!(rx.recv().unwrap(), Ok(Ok(true)));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Ok(Ok(true)));
 }
 
 /// A local table: unsynced, not registered (data.md 6.3: `token`, `route`).
@@ -216,15 +246,55 @@ fn with_token() -> Schema {
 }
 
 #[test]
+fn a_missing_internal_column_is_broken() {
+    let Node { dir, b } = node(A);
+    notes::write(&b, &Side::Project, &note("n", "one")).unwrap();
+    drop(b);
+    let path = db(dir.path());
+    Connection::open(&path).unwrap().execute_batch("ALTER TABLE stream_progress RENAME COLUMN base_schema TO old_base").unwrap();
+    let b = Sqlite::open(&path, &mid(A), &schema()).unwrap();
+    let f = b.write(&Side::Project, |_| -> Result<(), Fault> { panic!("incompatible progress should fail before the write") }).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+    assert!(f.detail.contains("base_schema"), "{f}");
+}
+
+#[test]
+fn an_incompatible_local_table_is_broken() {
+    for (damage, missing) in [("ALTER TABLE token RENAME COLUMN holder TO old_holder", "holder"), ("DROP TABLE token", "token")] {
+        let Node { dir, b } = node_with(A, &with_token());
+        let read = |b: &Sqlite| b.read(|v| v.conn().query_row("SELECT count(holder) FROM token", [], |r| r.get::<_, i64>(0)).map_err(fault));
+        let write = |b: &Sqlite| b.write(&mine(A), |u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'x')", []).map_err(fault));
+        assert_eq!(write(&b), Ok(1));
+        assert_eq!(read(&b), Ok(1));
+        drop(b);
+        let path = db(dir.path());
+        Connection::open(&path).unwrap().execute_batch(damage).unwrap();
+        let b = Sqlite::open(&path, &mid(A), &with_token()).unwrap();
+        for f in [read(&b).unwrap_err(), write(&b).unwrap_err()] {
+            assert_eq!(f.kind, FaultKind::Broken, "{f}");
+            assert!(f.detail.contains(missing), "{f}");
+        }
+    }
+}
+
+#[test]
+fn an_invalid_database_filename_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let e = Sqlite::open(&dir.path().join("x".repeat(512)), &mid(A), &schema()).err().expect("filename too long");
+    assert!(matches!(&e, Error::Io(io) if io.kind() == std::io::ErrorKind::InvalidFilename), "{e}");
+    assert_eq!(Fault::from(e).kind, FaultKind::Refused);
+}
+
+#[test]
 fn a_write_of_local_tables_only_reaches_the_hook_without_a_packet() {
     let a = node_with(A, &with_token());
     let hook = listen(&a.b);
-    a.b.write(&Side::Project, |u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'x')", []).map_err(|e| Fault::from(Error::from(e)))).unwrap();
+    a.b.write(&mine(A), |u| u.conn().execute("INSERT INTO token(id, holder) VALUES ('t1', 'x')", []).map_err(fault)).unwrap();
     assert_eq!(calls(&hook), vec![vec!["token".to_string()]]);
-    assert!(a.b.read_handle().packets_after(&P, 0).unwrap().unwrap().is_empty());
+    assert!(a.b.read_handle().packets_after(&m(A), 0).unwrap().unwrap().is_empty());
     // With a synced change in the same unit, both are told in one notice.
     a.b.write(&Side::Project, |u| {
-        u.conn().execute("UPDATE token SET holder = 'y'", []).map_err(|e| Fault::from(Error::from(e)))?;
+        u.conn().execute("UPDATE token SET holder = 'y'", []).map_err(fault)?;
         notes::add(&a.b, u, &note("n1", "one"))
     })
     .unwrap();
@@ -263,6 +333,7 @@ fn an_apply_gives_its_verification_a_view_and_reaches_the_hook() {
 
     // The verification reads through the owner's port, in the apply's transaction.
     let applied = b.b.apply_verified(&packets[0], |view| {
+        assert_eq!(kind(notes::read(&b.b, "n1")), FaultKind::Refused);
         assert_eq!(b.b.note(view, "n1")?, Some(note("n1", "one")));
         Ok::<_, Exchange>(())
     });
@@ -291,6 +362,7 @@ fn a_whole_content_gives_its_verification_a_view_and_reaches_the_hook() {
     let whole = a.b.read_handle().build_whole(&P).unwrap();
     let hook = listen(&b.b);
     let seen = b.b.apply_whole_verified(&whole, Replace::Ordinary, |view| {
+        assert_eq!(kind(notes::read(&b.b, "n1")), FaultKind::Refused);
         assert_eq!(b.b.note(view, "n1")?, Some(note("n1", "one")));
         Ok::<_, Exchange>(())
     });
@@ -303,6 +375,28 @@ fn a_whole_content_gives_its_verification_a_view_and_reaches_the_hook() {
     b.b.apply_whole(&empty, Replace::Regardless).unwrap();
     assert_eq!(notes::read(&b.b, "n1"), Ok(None));
     assert_eq!(calls(&hook)[1], vec!["note".to_string()]);
+}
+
+#[test]
+fn a_rejected_whole_keeps_the_previous_rows_and_watermark_without_a_notice() {
+    let (source, dest) = (node(A), node(B));
+    let prior = note("old", "previous");
+    let next = note("new", "proposed");
+    notes::write(&dest.b, &Side::Project, &prior).unwrap();
+    notes::write(&source.b, &Side::Project, &next).unwrap();
+    let before = dest.b.read_handle().progress(&P).unwrap().unwrap();
+    let whole = source.b.read_handle().build_whole(&P).unwrap();
+    let hook = listen(&dest.b);
+    let result = dest.b.apply_whole_verified(&whole, Replace::Regardless, |v| {
+        assert_eq!(dest.b.note(v, &next.id)?, Some(next.clone()));
+        assert_eq!(dest.b.note(v, &prior.id)?, None);
+        Err(Exchange::Refused)
+    });
+    assert!(matches!(result, Err(Exchange::Refused)), "{result:?}");
+    assert_eq!(notes::read(&dest.b, &prior.id), Ok(Some(prior)));
+    assert_eq!(notes::read(&dest.b, &next.id), Ok(None));
+    assert_eq!(dest.b.read_handle().progress(&P).unwrap(), Some(before));
+    assert!(calls(&hook).is_empty());
 }
 
 #[test]
@@ -321,8 +415,7 @@ fn a_read_is_one_snapshot_while_writes_commit_beside_it() {
     notes::write(&a.b, &Side::Project, &note("n1", "one")).unwrap();
     let r = a.b.read(|view| {
         let before = a.b.note(view, "n1")?;
-        // A unit commits beside the read (a test may; a port's closure opens nothing else).
-        notes::write(&a.b, &Side::Project, &note("n2", "two"))?;
+        std::thread::scope(|s| s.spawn(|| notes::write(&a.b, &Side::Project, &note("n2", "two"))).join().unwrap())?;
         Ok::<_, Fault>((before, a.b.note(view, "n2")?))
     });
     assert_eq!(r, Ok((Some(note("n1", "one")), None)));
@@ -343,4 +436,23 @@ fn a_panic_inside_a_unit_writes_nothing_and_the_backend_goes_on() {
     assert_eq!(notes::read(&a.b, "n1"), Ok(None));
     assert_eq!(notes::write(&a.b, &Side::Project, &note("n1", "one")), Ok(true));
     assert_eq!(calls(&hook).len(), 1);
+}
+
+#[test]
+fn nested_write_is_refused_before_waiting_for_the_writer() {
+    let (done, wait) = mpsc::channel();
+    std::thread::spawn(move || {
+        let a = node(A);
+        done.send(a.b.write(&Side::Project, |_| notes::write(&a.b, &Side::Project, &note("n", "nested")))).unwrap();
+    });
+    assert_eq!(kind(wait.recv_timeout(Duration::from_secs(5)).expect("nested write blocked")), FaultKind::Refused);
+}
+
+#[test]
+fn nested_reads_and_writes_are_refused_inside_a_view_or_unit() {
+    let a = node(A);
+    let nested_read = || notes::read(&a.b, "n");
+    assert_eq!(kind(a.b.read(|_| nested_read())), FaultKind::Refused);
+    assert_eq!(kind(a.b.read(|_| notes::write(&a.b, &Side::Project, &note("n", "nested")))), FaultKind::Refused);
+    assert_eq!(kind(a.b.write(&Side::Project, |_| nested_read())), FaultKind::Refused);
 }

@@ -338,8 +338,10 @@ impl InputsStore for Sqlite { … }
   functions.
 - **`Side`** is what a unit is opened for: whose records it writes (item 5). Under SQLite it
   is the stream, said in the model's words; a backend with one shared database accepts any
-  side. The trait has no accessor for it: the function that opened the unit knows it, and
-  an adapter reads it from its own unit.
+  side. A unit that writes only local records opens for `Machine(this machine)`. `node`
+  gives this machine's id to `access` and `projects` for those writes. The trait has no
+  accessor for the side: the function that opened the unit knows it, and an adapter reads
+  it from its own unit.
 - A unit carries no principal. Who acts reaches a port as an argument where a record stores
   it, as chat's `Scope` does. (The store built in N1 already takes none.)
 - Why generics and not a `dyn` handle that the adapter casts back: the store's transaction
@@ -386,7 +388,9 @@ impl InputsStore for Sqlite { … }
    three places: a write unit, a reader's read transaction and an apply's transaction.
 4. Map store `Error` to `Fault`: busy, locked and `NotBased` to `Unavailable`, schema
    and row faults to `Broken`, and `NotOwnStream`, `Change` and `TransactionLost` to
-   `Refused`.
+   `Refused`. A query that finds no row where one is expected is `Broken`. An adapter uses
+   `.optional()` when the record may be absent. Constraint failures are `Refused`. The
+   remaining mappings are in [the store's NOTES, item 14](../../../crates/workriver-store/NOTES.md).
 5. Expose the stream API through `Sqlite` so `sync` uses it for every apply and each
    applied commit reaches the hook: `open`, `apply`, `apply_verified`, `apply_whole`,
    `apply_whole_verified`, `trim`, `rebase_own_project`, the read handle, `machine`
@@ -433,7 +437,7 @@ how the SQLite adapter stores the answer.
 
 | In the SQLite adapter | In the port instead |
 |---|---|
-| The stream a transaction writes (P, M(machine)) | `Side`, what a unit is opened for: `Project` (the page machine's side) or `Machine(id)` (a team's machine). The SQLite backend maps it to the stream, and refuses a machine that is not this one |
+| The stream a transaction writes (P, M(machine)) | `Side` is `Project` (the page machine's side) or `Machine(id)` (a team's machine). A local-only unit opens for `Machine(this machine)`, using the id `node` gives to `access` and `projects`. The SQLite backend maps the side to the stream and refuses a machine other than this one |
 | A row's `owner`; that it never changes; its exact-text comparison; keys that contain it | Not a field of a port's record. Where the model needs the machine (an agent's, a team's, who receipted), the record has a field named for that fact; the adapter may back it by `owner` |
 | A receipt's key (the input's id and `owner`), read only from the side the input names ([data.md](data.md) section 1) | `receipt_of(input)` returns the receipt of the responsible side, or none. A row written by another side is never returned |
 | A stream's progress and watermark, `base_schema`, a copy "not based" ([data.md](data.md) section 5.5) | One predicate, "project state is current", which `sync` answers and `node` hands to `work` and `inputs` ([inputs.md](inputs.md) section 1.6), and "this record's side is stale" for the page. No number in either |

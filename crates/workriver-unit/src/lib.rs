@@ -62,7 +62,12 @@ impl MachineId {
                 _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
             });
         if !canonical {
-            return Err(BadMachineId(id.to_string()));
+            // Keep at most 64 characters, even when the input is much larger.
+            let given = match id.char_indices().nth(63) {
+                Some((end, last)) if end + last.len_utf8() < id.len() => format!("{}…", &id[..end]),
+                _ => id.to_owned(),
+            };
+            return Err(BadMachineId(given));
         }
         Ok(MachineId(id.to_string()))
     }
@@ -78,8 +83,8 @@ impl fmt::Display for MachineId {
     }
 }
 
-/// A text that is not a machine id. Its message does not repeat the text, which may come
-/// from anywhere; [`BadMachineId::given`] has it for a caller that shows it bounded.
+/// A text that is not a machine id. [`BadMachineId::given`] keeps at most 64 characters
+/// of diagnostic text, including a trailing ellipsis for a shortened input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BadMachineId(String);
 
