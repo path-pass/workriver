@@ -152,7 +152,9 @@ fn a_blind_review_is_a_worker_s_and_makes_it_a_blind_worker() {
     assert_eq!(n.agent(&worker, None).who(), Who::Worker);
     let lead = agent(Role::Teamlead, &project, Some(&intent), &n.me);
     let c = access::authenticate(&n.b, &n.agent_token(&lead)).unwrap();
-    not_authenticated(access::principal(&c, Binding::Agent { row: Some(&AgentRow { agent: lead, closed: false }), blind: blind() }), "not a worker");
+    // A binding that is not a record the owners write is damage (review round 1, cause d).
+    let r = access::principal(&c, Binding::Agent { row: Some(&AgentRow { agent: lead, closed: false }), blind: blind() });
+    assert!(matches!(&r, Err(Error::Fault(f)) if f.detail.contains("not a worker")), "{r:?}");
 }
 
 /// One project, an intent of it delegated to machine B, and its agents.
@@ -287,12 +289,52 @@ fn a_blind_worker_sees_its_task_its_writing_and_its_thread_whole_and_ids_of_the_
     let msg = MessageId::new();
     assert_eq!(access::sight(&blind, Thing::Task(&w.blind.task)), Sight::Whole);
     assert_eq!(access::sight(&blind, Thing::Task(&other)), Sight::IdOnly);
-    assert_eq!(access::sight(&blind, Thing::WrittenBy(&w.worker.id)), Sight::Whole);
-    assert_eq!(access::sight(&blind, Thing::WrittenBy(&w.teamlead.id)), Sight::IdOnly);
+    assert_eq!(access::sight(&blind, Thing::Written { by: &w.worker.id, task: &w.blind.task }), Sight::Whole);
+    assert_eq!(access::sight(&blind, Thing::Written { by: &w.teamlead.id, task: &w.blind.task }), Sight::IdOnly);
+    // What it wrote itself for an earlier task: the id only.
+    assert_eq!(access::sight(&blind, Thing::Written { by: &w.worker.id, task: &other }), Sight::IdOnly);
     assert_eq!(access::sight(&blind, Thing::Message(&thread, &msg)), Sight::Whole);
     assert_eq!(access::sight(&blind, Thing::Message(&w.intent_channel(), &w.blind.thread_root)), Sight::Whole);
     assert_eq!(access::sight(&blind, Thing::Message(&w.intent_channel(), &msg)), Sight::IdOnly);
     assert_eq!(access::sight(&blind, Thing::Other), Sight::IdOnly);
     // After it delivers it is an ordinary worker, and sees whole what it may read.
     assert_eq!(access::sight(&w.n.agent(&w.worker, None), Thing::Task(&other)), Sight::Whole);
+}
+
+// --- review round 1 ---
+
+#[test]
+fn an_incomplete_or_inconsistent_binding_is_refused_at_binding() {
+    let n = Node::new(A);
+    let project = ProjectId::new();
+    let bind = |row: &access::AgentRef, blind: Option<BlindTask>| {
+        let c = access::authenticate(&n.b, &n.agent_token(row)).unwrap();
+        access::principal(&c, Binding::Agent { row: Some(&AgentRow { agent: row.clone(), closed: false }), blind })
+    };
+    let broken = |r: Result<Principal, Error>| assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{r:?}");
+    // A teamlead or a worker without its intent; a manager with one.
+    broken(bind(&agent(Role::Teamlead, &project, None, &n.me), None));
+    broken(bind(&agent(Role::Worker, &project, None, &n.me), None));
+    broken(bind(&agent(Role::Manager, &project, Some(&IntentId::new()), &n.me), None));
+    // A blind review of another intent than the worker's.
+    let worker = agent(Role::Worker, &project, Some(&IntentId::new()), &n.me);
+    broken(bind(&worker, Some(BlindTask { task: TaskId::new(), intent: IntentId::new(), thread_root: MessageId::new() })));
+}
+
+#[test]
+fn a_malformed_stored_agent_id_is_broken_storage_not_an_absent_one() {
+    let n = Node::new(A);
+    n.raw()
+        .execute("INSERT INTO token(secret, kind, agent_id, generation, created_at) VALUES (?1, 'user', 'not an id', NULL, '2026-12-01T00:00:00.000Z')", [&"a".repeat(64)])
+        .unwrap();
+    let r = access::authenticate(&n.b, &"a".repeat(64));
+    assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{r:?}");
+}
+
+#[test]
+fn ids_made_one_after_another_sort_in_that_order() {
+    let ids: Vec<String> = (0..2000).map(|_| ProjectId::new().to_string()).collect();
+    let mut sorted = ids.clone();
+    sorted.sort();
+    assert_eq!(ids, sorted);
 }

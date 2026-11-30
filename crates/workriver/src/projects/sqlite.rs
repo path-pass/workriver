@@ -76,7 +76,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE todo(
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, intent_id TEXT, text TEXT NOT NULL, state TEXT NOT NULL);
-         CREATE INDEX todo_project ON todo(project_id);
+         CREATE INDEX todo_project ON todo(project_id, created_at, id);
          CREATE TABLE route(machine_id TEXT NOT NULL PRIMARY KEY, ssh TEXT NOT NULL, updated_at TEXT NOT NULL);",
     )
 }
@@ -177,6 +177,13 @@ fn repository(row: RepositoryRow) -> Result<Repository, Fault> {
         "removed" => RepositoryState::Removed,
         _ => return Err(broken("repository", "a state")),
     };
+    // A stored name or source that W3 would refuse is damage: it would become a path.
+    if super::bad_name(&name).is_some() {
+        return Err(broken("repository", "a name"));
+    }
+    if super::bad_source(&source).is_some() {
+        return Err(broken("repository", "a source"));
+    }
     Ok(Repository { id: id("repository", id_, RepositoryId::parse)?, project: id("repository", project, ProjectId::parse)?, name, source, state })
 }
 
@@ -351,15 +358,6 @@ impl ProjectsStore for Sqlite {
         row.map(repository).transpose()
     }
 
-    fn repository_named(&self, view: &View<'_>, project: &ProjectId, name: &str) -> Result<Option<Repository>, Fault> {
-        let row = view
-            .conn()
-            .query_row(&format!("SELECT {REPOSITORY_COLUMNS} FROM repository WHERE project_id = ?1 AND name = ?2"), params![project.as_str(), name], repository_row)
-            .optional()
-            .map_err(fault)?;
-        row.map(repository).transpose()
-    }
-
     fn repositories(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Repository>, Fault> {
         let mut st = view.conn().prepare_cached(&format!("SELECT {REPOSITORY_COLUMNS} FROM repository WHERE project_id = ?1 ORDER BY created_at, id")).map_err(fault)?;
         let rows = st.query_map([project.as_str()], repository_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
@@ -445,8 +443,26 @@ impl ProjectsStore for Sqlite {
         row.map(todo).transpose()
     }
 
-    fn todos(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
-        let mut st = view.conn().prepare_cached("SELECT id, project_id, intent_id, text, state FROM todo WHERE project_id = ?1 ORDER BY created_at, id").map_err(fault)?;
+    fn todos(&self, view: &View<'_>, project: &ProjectId, after: Option<&TodoId>, limit: u32) -> Result<Vec<Todo>, Fault> {
+        let mut st = view
+            .conn()
+            .prepare_cached(
+                "SELECT id, project_id, intent_id, text, state FROM todo
+                 WHERE project_id = ?1
+                   AND (?2 IS NULL OR (created_at, id) > (SELECT created_at, id FROM todo WHERE id = ?2))
+                 ORDER BY created_at, id LIMIT ?3",
+            )
+            .map_err(fault)?;
+        let rows = st
+            .query_map(params![project.as_str(), after.map(|a| a.as_str()), limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .map_err(fault)?
+            .collect::<SqlResult<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter().map(todo).collect()
+    }
+
+    fn open_todos(&self, view: &View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault> {
+        let mut st = view.conn().prepare_cached("SELECT id, project_id, intent_id, text, state FROM todo WHERE project_id = ?1 AND state = 'open' ORDER BY created_at, id").map_err(fault)?;
         let rows = st
             .query_map([project.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             .map_err(fault)?

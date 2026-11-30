@@ -10,8 +10,11 @@
 //! permissions.md, inside its own transaction; [`chat`] builds chat's scope and routing;
 //! [`sight`] says what a blind worker may see of what it reads.
 //!
-//! Facts of records `access` does not own (an agent's row, a blind task) are passed in by
-//! the caller, who reads them through their owners in the same transaction.
+//! A principal is bound inside the operation's own unit or view (permissions.md section 1
+//! rule 3): the entry hands an operation a [`Caller`], the credential and what it knows of
+//! the connection, and the operation calls [`Caller::principal`] with its view. The facts
+//! of records `access` does not own (an agent's row, the blind review it holds, whether a
+//! machine is registered) are read there through [`Facts`], which their owners implement.
 
 pub mod chat;
 mod inventory;
@@ -20,7 +23,7 @@ mod store;
 
 use std::fmt;
 
-use workriver_unit::{Fault, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 pub use inventory::{Action, AgentRef, PeerFacts, Place, Row, Scope, Section, TaskRef, Target, authorize, rows};
 pub use store::{AccessChanged, AccessStore, Bound, Standing, Token};
@@ -256,9 +259,7 @@ pub fn principal(c: &Credential, binding: Binding<'_>) -> Result<Principal, Erro
         (Bound::User, Binding::User) => Ok(Principal(Inner::User)),
         (Bound::Agent { agent, generation }, Binding::Agent { row, blind }) => {
             let a = live(agent, *generation, row)?;
-            if blind.is_some() && a.role != Role::Worker {
-                return refuse(format!("a blind review is a worker's, and agent {agent} is not a worker"));
-            }
+            consistent(a, blind.as_ref())?;
             Ok(Principal(Inner::Agent { agent: a.clone(), blind }))
         }
         (Bound::Sidecar { agent, generation }, Binding::Sidecar { row, on_hello_connection }) => {
@@ -278,6 +279,23 @@ pub fn principal(c: &Credential, binding: Binding<'_>) -> Result<Principal, Erro
     }
 }
 
+/// A binding that is not a record the owners write is damage, refused here and never a
+/// panic later: a manager has no intent, a teamlead and a worker have one, and a blind
+/// review is a worker's, in its intent.
+fn consistent(a: &AgentRef, blind: Option<&BlindTask>) -> Result<(), Error> {
+    let broken = |why: String| Err(Error::Fault(Fault::new(FaultKind::Broken, why)));
+    match (a.role, &a.intent) {
+        (Role::Manager, Some(_)) => return broken(format!("manager {} has an intent", a.id)),
+        (Role::Teamlead | Role::Worker, None) => return broken(format!("agent {} of role {:?} has no intent", a.id, a.role)),
+        _ => {}
+    }
+    match blind {
+        Some(_) if a.role != Role::Worker => broken(format!("a blind review is a worker's, and agent {} is not a worker", a.id)),
+        Some(b) if a.intent.as_ref() != Some(&b.intent) => broken(format!("agent {}'s blind review is of another intent", a.id)),
+        _ => Ok(()),
+    }
+}
+
 /// The agent's row, when the token's agent and generation still hold.
 fn live<'a>(agent: &AgentId, generation: u32, row: Option<&'a AgentRow>) -> Result<&'a AgentRef, Error> {
     let refuse = |why: String| Err(Error::NotAuthenticated(why));
@@ -289,6 +307,83 @@ fn live<'a>(agent: &AgentId, generation: u32, row: Option<&'a AgentRow>) -> Resu
         return refuse(format!("generation {generation} of agent {agent} has ended; it is at generation {}", row.agent.generation));
     }
     Ok(&row.agent)
+}
+
+/// The facts a binding needs of records `access` does not own, read in the operation's
+/// view. `agents` and `work` provide them where the backend is put together (`node`).
+pub trait Facts<B: Backend>: Send + Sync {
+    /// The agent's row, if it is here.
+    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault>;
+    /// The undelivered blind review the agent holds, if one.
+    fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault>;
+    /// The machine is registered.
+    fn registered(&self, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault>;
+}
+
+/// What the entry knows of the connection a call came on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Connection {
+    /// A sidecar's: this is the connection that sent `hello` for its agent and generation.
+    pub on_hello: bool,
+    /// A peer's: the machine its `hello` named.
+    pub peer: Option<MachineId>,
+}
+
+/// Who calls, not yet bound: the entry makes one from the token, an operation binds it in
+/// its own unit or view with [`Caller::principal`], so a close, a new generation or a blind
+/// assignment committed before that unit is seen.
+pub struct Caller<'a, B: Backend> {
+    who: Calling,
+    facts: Option<&'a dyn Facts<B>>,
+}
+
+#[derive(Clone)]
+enum Calling {
+    Credential(Credential, Connection),
+    Workriver,
+}
+
+impl<B: Backend> Clone for Caller<'_, B> {
+    fn clone(&self) -> Self {
+        Caller { who: self.who.clone(), facts: self.facts }
+    }
+}
+
+impl<'a, B: Backend> Caller<'a, B> {
+    pub fn new(credential: Credential, connection: Connection, facts: &'a dyn Facts<B>) -> Caller<'a, B> {
+        Caller { who: Calling::Credential(credential, connection), facts: Some(facts) }
+    }
+
+    /// The caller of reactions (code.md section 2 rule 5). Never through the entry.
+    pub fn workriver() -> Caller<'a, B> {
+        Caller { who: Calling::Workriver, facts: None }
+    }
+
+    /// The principal, bound to the records as `view` holds them.
+    pub fn principal(&self, view: &B::View<'_>) -> Result<Principal, Error> {
+        let (c, connection) = match &self.who {
+            Calling::Workriver => return Ok(Principal::workriver()),
+            Calling::Credential(c, connection) => (c, connection),
+        };
+        let facts = self.facts.ok_or_else(|| Error::NotAuthenticated("no facts to bind with".into()))?;
+        match &c.0 {
+            Bound::User => principal(c, Binding::User),
+            Bound::Agent { agent, .. } => {
+                let row = facts.agent(view, agent)?;
+                let blind = facts.blind(view, agent)?;
+                principal(c, Binding::Agent { row: row.as_ref(), blind })
+            }
+            Bound::Sidecar { agent, .. } => {
+                let row = facts.agent(view, agent)?;
+                principal(c, Binding::Sidecar { row: row.as_ref(), on_hello_connection: connection.on_hello })
+            }
+            Bound::Peer => {
+                let machine = connection.peer.clone().ok_or_else(|| Error::NotAuthenticated("a peer's connection names no machine".into()))?;
+                let confirmed = facts.registered(view, &machine)?;
+                principal(c, Binding::Peer { machine, confirmed })
+            }
+        }
+    }
 }
 
 fn kind(bound: &Bound) -> &'static str {
@@ -374,8 +469,8 @@ pub enum Sight {
 #[derive(Clone, Copy, Debug)]
 pub enum Thing<'a> {
     Task(&'a TaskId),
-    /// A finding or a piece of evidence, by who wrote it.
-    WrittenBy(&'a AgentId),
+    /// A finding or a piece of evidence: who wrote it, and for which task.
+    Written { by: &'a AgentId, task: &'a TaskId },
     /// A message, by its place (and its id, for a thread's root).
     Message(&'a Place, &'a MessageId),
     /// Anything else a card refers to.
@@ -383,14 +478,14 @@ pub enum Thing<'a> {
 }
 
 /// The one function that says what a blind worker may reach (permissions.md R8, chat.md
-/// section 5): its blind task, the findings and evidence it wrote itself, and its thread,
+/// section 5): its blind task, the findings and evidence it wrote itself for that task, and its thread,
 /// whole; anything else it meets, the id only. Every other principal sees whole what its
 /// row allowed it to read.
 pub fn sight(p: &Principal, thing: Thing<'_>) -> Sight {
     let Some(b) = p.blind() else { return Sight::Whole };
     let whole = match thing {
         Thing::Task(t) => t == &b.task,
-        Thing::WrittenBy(a) => Some(a) == p.agent_id(),
+        Thing::Written { by, task } => Some(by) == p.agent_id() && task == &b.task,
         Thing::Message(place, id) => chat::Places::Thread { intent: b.intent.clone(), root: b.thread_root.clone() }.holds(place, Some(id)),
         Thing::Other => false,
     };

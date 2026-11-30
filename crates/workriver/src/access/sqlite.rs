@@ -57,7 +57,8 @@ impl AccessStore for Sqlite {
             .map_err(fault)?;
         let Some((kind, agent, generation, reason, ended_at)) = row else { return Ok(None) };
         let broken = || Fault::new(FaultKind::Broken, format!("a token row of kind {kind:?} that access does not write"));
-        let agent = agent.and_then(|a| AgentId::parse(&a).ok());
+        // A stored id that does not parse is damage, never an absent id.
+        let agent = agent.map(|a| AgentId::parse(&a).map_err(|_| broken())).transpose()?;
         let bound = match (kind.as_str(), agent, generation) {
             ("user", None, None) => Bound::User,
             ("peer", None, None) => Bound::Peer,

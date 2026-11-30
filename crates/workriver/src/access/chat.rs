@@ -6,7 +6,7 @@
 //! `Scope` and `Routing` as chat.md's text gives them; converting them into the crate's own
 //! types is the chat crate's wiring.
 
-use workriver_unit::Side;
+use workriver_unit::{Fault, FaultKind, Side};
 
 use super::inventory::{AgentRef, Place};
 use super::{Error, Principal, Role, Who};
@@ -57,21 +57,21 @@ pub struct Scope {
 /// The scope of `p`. A sidecar and a peer have none: their credential is not for chat.
 pub fn scope(p: &Principal) -> Result<Scope, Error> {
     let both = |who: Author, places: Places| Ok(Scope { who, read: places.clone(), post: places });
+    // An agent principal is made only from a binding that holds these (`principal`); a
+    // missing one is a program error, refused, never a panic.
+    let missing = |what: &str| Error::Fault(Fault::new(FaultKind::Broken, format!("a {} principal without {what}", p.who())));
+    let agent = || p.agent_id().cloned().map(Author::Agent).ok_or_else(|| missing("its agent"));
     match p.who() {
         Who::User => both(Author::Human, Places::All),
         Who::Workriver => both(Author::System, Places::All),
-        Who::Manager => both(agent(p), Places::Project(p.project().cloned().expect("an agent principal has a project"))),
-        Who::Teamlead | Who::Worker => both(agent(p), Places::Intent(p.intent().cloned().expect("a teamlead or worker has an intent"))),
+        Who::Manager => both(agent()?, Places::Project(p.project().cloned().ok_or_else(|| missing("its project"))?)),
+        Who::Teamlead | Who::Worker => both(agent()?, Places::Intent(p.intent().cloned().ok_or_else(|| missing("its intent"))?)),
         Who::BlindWorker => {
-            let b = p.blind().expect("a blind worker has its task");
-            both(agent(p), Places::Thread { intent: b.intent.clone(), root: b.thread_root.clone() })
+            let b = p.blind().ok_or_else(|| missing("its blind task"))?;
+            both(agent()?, Places::Thread { intent: b.intent.clone(), root: b.thread_root.clone() })
         }
         Who::Sidecar | Who::Peer => Err(Error::NotAllowed(format!("a {} does not use chat", p.who()))),
     }
-}
-
-fn agent(p: &Principal) -> Author {
-    Author::Agent(p.agent_id().cloned().expect("an agent principal"))
 }
 
 /// The one recipient a post names (chat.md section 2).

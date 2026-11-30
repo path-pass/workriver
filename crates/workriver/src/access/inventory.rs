@@ -12,7 +12,7 @@
 
 use std::fmt;
 
-use super::{Error, Principal, Role, Who};
+use super::{Error, Principal, Role, Who, chat};
 use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 
 /// One action of the inventory, as `<object>.<verb>`.
@@ -88,7 +88,6 @@ pub enum Action {
     ReadTeam,
     ReadLines,
     ReadTasks,
-    ReadBlindTask,
     ReadMerges,
     ReadApproval,
     ReadApprovalRequest,
@@ -226,7 +225,6 @@ impl Action {
             ReadTeam => "read a team",
             ReadLines => "read lines",
             ReadTasks => "read tasks",
-            ReadBlindTask => "read its blind task",
             ReadMerges => "read merge requests",
             ReadApproval => "read an approval's summary",
             ReadApprovalRequest => "read an approval's full request",
@@ -327,8 +325,6 @@ pub enum Scope {
     OwnProject,
     /// "its intent".
     OwnIntent,
-    /// T2: its intent, and the repository is of that intent's project.
-    OwnIntentAndProject,
     /// "its task": a task of its intent whose agent it is.
     OwnTask,
     /// T8, a teamlead: any task of its intent that is its own or unassigned.
@@ -347,20 +343,24 @@ pub enum Scope {
     SourceOfOwnIntent,
     /// "its blind task".
     BlindTask,
-    /// chat.md section 5 for a manager, a teamlead or a worker.
-    Channels,
-    /// "its thread only": a blind worker's.
-    BlindThread,
-    /// "itself".
+    /// chat.md section 5, to read: the places the caller's chat scope reads (a blind
+    /// worker's: its thread, and its root read whole).
+    ChatRead,
+    /// chat.md section 5, to post: the places the caller's chat scope posts in (a blind
+    /// worker's: its thread only).
+    ChatPost,
+    /// "itself": the agent the target names is the caller.
     Itself,
     /// 7.1: "its agent", that generation.
     SidecarAgent,
-    /// 7.2: any paired machine.
+    /// 7.2: any paired machine (a peer principal is one).
     PeerPaired,
     /// 7.2: the page machine, as the answerer remembers it.
     PeerIsPageMachine,
     /// 7.2: any paired machine, to the page machine (the answerer is it).
     PeerToPageMachine,
+    /// 7.2 P6: a machine running `workriver serve`, to the page machine it has on record.
+    PeerServeToPageMachine,
     /// 7.2 P7: a team's machine, for one of its agents.
     PeerForItsAgent,
 }
@@ -374,6 +374,10 @@ pub struct Row {
     pub actions: &'static [Action],
     /// Who may, each with the scopes any one of which allows it.
     pub allowed: &'static [(Who, &'static [Scope])],
+    /// For a row that relates two objects (T2: a line and its repository; W15, W16: two
+    /// intents): the scope the second object, [`Target::second`], must be in too. It must
+    /// be named, also for a principal whose scope is "—".
+    pub second: Option<Scope>,
 }
 
 impl Row {
@@ -418,17 +422,19 @@ pub struct AgentRef {
     pub machine: MachineId,
 }
 
-/// What the answerer of a peer call knows of the caller and itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What the answerer of a peer call knows of the caller and itself. That the caller is a
+/// registered machine is its binding (a peer principal is one).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PeerFacts {
-    /// The caller is a registered machine.
-    pub paired: bool,
     /// The page machine the answerer remembers as the highest.
     pub page_machine: Option<MachineId>,
     /// The answerer is that page machine.
     pub answerer_is_page_machine: bool,
     /// For a fetch on behalf of an agent: the machine that agent runs on.
     pub agent_machine: Option<MachineId>,
+    /// The session was opened by `workriver serve` on the caller, as its `hello` said, and
+    /// the answerer is the page machine that caller has on record.
+    pub for_serve: bool,
 }
 
 /// The canonical target, resolved by the owning module inside the operation's transaction
@@ -443,6 +449,9 @@ pub struct Target {
     pub place: Option<Place>,
     /// One message, read whole.
     pub message: Option<MessageId>,
+    /// The second object of a row that relates two ([`Row::second`]): its own facts, so
+    /// that one object's project never stands for the other's.
+    pub second: Option<Box<Target>>,
     /// The intents that supersede this one or were split from it.
     pub followed_by: Vec<IntentId>,
     pub peer: Option<PeerFacts>,
@@ -477,6 +486,11 @@ impl Target {
     pub fn peer(facts: PeerFacts) -> Target {
         Target { peer: Some(facts), ..Target::default() }
     }
+
+    /// This target, with `second` as the second object of a row that relates two.
+    pub fn and(self, second: Target) -> Target {
+        Target { second: Some(Box::new(second)), ..self }
+    }
 }
 
 /// Default deny: finds the row of `action` that allows `p`, then checks its scope against
@@ -487,11 +501,18 @@ pub fn authorize(p: &Principal, action: Action, target: &Target) -> Result<&'sta
     else {
         return Err(Error::NotAllowed(format!("no row allows a {who} to {action}")));
     };
-    if scopes.iter().any(|s| within(p, *s, target)) {
-        Ok(row)
-    } else {
-        Err(Error::NotAllowed(format!("{row}: {action} is outside the {who}'s scope")))
+    if !scopes.iter().any(|s| within(p, *s, target)) {
+        return Err(Error::NotAllowed(format!("{row}: {action} is outside the {who}'s scope")));
     }
+    if let Some(scope) = row.second {
+        let Some(second) = &target.second else {
+            return Err(Error::NotAllowed(format!("{row}: {action} relates two objects and the second is not named")));
+        };
+        if *scopes != [Scope::Any] && !within(p, scope, second) {
+            return Err(Error::NotAllowed(format!("{row}: {action}'s second object is outside the {who}'s scope")));
+        }
+    }
+    Ok(row)
 }
 
 /// The whole inventory, in the order of permissions.md.
@@ -506,7 +527,6 @@ fn within(p: &Principal, scope: Scope, t: &Target) -> bool {
         Any => true,
         OwnProject => t.project.is_some() && t.project.as_ref() == p.project(),
         OwnIntent => same(t.intent.as_ref(), p.intent()),
-        OwnIntentAndProject => same(t.intent.as_ref(), p.intent()) && t.project.is_some() && t.project.as_ref() == p.project(),
         OwnTask => same(t.intent.as_ref(), p.intent()) && t.task.as_ref().is_some_and(|k| k.agent.as_ref() == p.agent_id()),
         OwnOrUnassignedTask => same(t.intent.as_ref(), p.intent()) && t.task.as_ref().is_some_and(|k| k.agent.is_none() || k.agent.as_ref() == p.agent_id()),
         TaskAndAgentInIntent => same(t.intent.as_ref(), p.intent()) && t.task.is_some() && t.agent.as_ref().is_some_and(|a| same(a.intent.as_ref(), p.intent())),
@@ -516,20 +536,16 @@ fn within(p: &Principal, scope: Scope, t: &Target) -> bool {
         RaisedIt => t.agent.as_ref().is_some_and(|a| Some(&a.id) == p.agent_id()),
         SourceOfOwnIntent => p.intent().is_some_and(|own| t.intent.is_some() && t.followed_by.contains(own)),
         BlindTask => p.blind().is_some_and(|b| t.task.as_ref().is_some_and(|k| k.id == b.task)),
-        Channels => t.place.as_ref().is_some_and(|place| match p.who() {
-            Who::Manager => Some(&place.project) == p.project(),
-            Who::Teamlead | Who::Worker => same(place.intent.as_ref(), p.intent()),
-            _ => false,
-        }),
-        BlindThread => p.blind().is_some_and(|b| {
-            t.place.as_ref().is_some_and(|place| place.intent.as_ref() == Some(&b.intent) && (place.root.as_ref() == Some(&b.thread_root) || t.message.as_ref() == Some(&b.thread_root)))
-        }),
-        Itself => p.agent_id().is_some(),
+        ChatRead => t.place.as_ref().is_some_and(|place| chat::scope(p).is_ok_and(|s| s.read.holds(place, t.message.as_ref()))),
+        // A post goes to a place; a message named beside it opens nothing.
+        ChatPost => t.place.as_ref().is_some_and(|place| chat::scope(p).is_ok_and(|s| s.post.holds(place, None))),
+        Itself => p.agent_id().is_some() && t.agent.as_ref().map(|a| &a.id) == p.agent_id(),
         SidecarAgent => p.sidecar().is_some_and(|(agent, generation)| t.agent.as_ref().is_some_and(|a| &a.id == agent && a.generation == generation)),
-        PeerPaired => t.peer.as_ref().is_some_and(|f| f.paired),
-        PeerIsPageMachine => t.peer.as_ref().is_some_and(|f| f.paired && f.page_machine.is_some() && f.page_machine.as_ref() == p.peer_machine()),
-        PeerToPageMachine => t.peer.as_ref().is_some_and(|f| f.paired && f.answerer_is_page_machine),
-        PeerForItsAgent => t.peer.as_ref().is_some_and(|f| f.paired && f.agent_machine.is_some() && f.agent_machine.as_ref() == p.peer_machine()),
+        PeerPaired => p.peer_machine().is_some() && t.peer.is_some(),
+        PeerIsPageMachine => t.peer.as_ref().is_some_and(|f| f.page_machine.is_some() && f.page_machine.as_ref() == p.peer_machine()),
+        PeerToPageMachine => t.peer.as_ref().is_some_and(|f| f.answerer_is_page_machine),
+        PeerServeToPageMachine => t.peer.as_ref().is_some_and(|f| f.answerer_is_page_machine && f.for_serve),
+        PeerForItsAgent => t.peer.as_ref().is_some_and(|f| f.agent_machine.is_some() && f.agent_machine.as_ref() == p.peer_machine()),
     }
 }
 
@@ -541,8 +557,8 @@ use Who::*;
 const ANY: &[Scope] = &[S::Any];
 const PROJECT: &[Scope] = &[S::OwnProject];
 const INTENT: &[Scope] = &[S::OwnIntent];
-const CHANNELS: &[Scope] = &[S::Channels];
-const THREAD: &[Scope] = &[S::BlindThread];
+const READS: &[Scope] = &[S::ChatRead];
+const POSTS: &[Scope] = &[S::ChatPost];
 const USER: &[(Who, &[Scope])] = &[(User, ANY)];
 const USER_MANAGER: &[(Who, &[Scope])] = &[(User, ANY), (Manager, PROJECT)];
 const SIDECAR: &[(Who, &[Scope])] = &[(Who::Sidecar, &[S::SidecarAgent])];
@@ -553,10 +569,15 @@ const TEAMLEAD_WORKERS: &[(Who, &[Scope])] = &[(Teamlead, &[S::WorkerOfIntent])]
 /// R4-R7, R9: the user; a manager in its project; a teamlead or a worker in its intent.
 const INTENT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, PROJECT), (Teamlead, INTENT), (Worker, INTENT)];
 /// R14, R16: chat.md section 5.
-const CHAT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, CHANNELS), (Teamlead, CHANNELS), (Worker, CHANNELS), (BlindWorker, THREAD)];
+const CHAT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, READS), (Teamlead, READS), (Worker, READS), (BlindWorker, READS)];
 
 const fn row(id: &'static str, section: Section, actions: &'static [Action], allowed: &'static [(Who, &'static [Scope])]) -> Row {
-    Row { id, section, actions, allowed }
+    Row { id, section, actions, allowed, second: None }
+}
+
+/// A row that relates two objects: the second's scope is `second`.
+const fn pair(id: &'static str, section: Section, actions: &'static [Action], allowed: &'static [(Who, &'static [Scope])], second: Scope) -> Row {
+    Row { id, section, actions, allowed, second: Some(second) }
 }
 
 static INVENTORY: &[Row] = &[
@@ -575,15 +596,15 @@ static INVENTORY: &[Row] = &[
     row("W12", PageMachine, &[A::IntentDelegate], USER_MANAGER),
     row("W13", PageMachine, &[A::IntentStartTeam], USER_MANAGER),
     row("W14", PageMachine, &[A::IntentAbandon], USER_MANAGER),
-    row("W15", PageMachine, &[A::IntentSupersede], USER_MANAGER),
-    row("W16", PageMachine, &[A::IntentSplit], USER_MANAGER),
+    pair("W15", PageMachine, &[A::IntentSupersede], USER_MANAGER, S::OwnProject),
+    pair("W16", PageMachine, &[A::IntentSplit], USER_MANAGER, S::OwnProject),
     row("W17", PageMachine, &[A::IntentDone], USER_MANAGER),
     row("W18", PageMachine, &[A::TodoWrite], USER_MANAGER),
     row("W19", PageMachine, &[A::MergeQueue], USER_MANAGER),
     row("W20", PageMachine, &[A::MergeTurn], USER_MANAGER),
     row("W21", PageMachine, &[A::MergeReturn], USER_MANAGER),
     row("W22", PageMachine, &[A::ChatPost], USER),
-    row("W23", PageMachine, &[A::ChatPost], &[(Manager, CHANNELS)]),
+    row("W23", PageMachine, &[A::ChatPost], &[(Manager, POSTS)]),
     row("W24", PageMachine, &[A::ChatMarkRead], USER),
     row("W25", PageMachine, &[A::InputVoid], USER),
     row("W26", PageMachine, &[A::GateAnswer], USER),
@@ -592,7 +613,7 @@ static INVENTORY: &[Row] = &[
     row("W29", PageMachine, &[A::AgentOrderClose], USER),
     row("W30", PageMachine, &[A::ProcessOrderSweep], USER),
     row("W31", PageMachine, &[A::ChatResend], USER),
-    row("W32", PageMachine, &[A::AttachmentAdd], &[(User, ANY), (Manager, CHANNELS)]),
+    row("W32", PageMachine, &[A::AttachmentAdd], &[(User, ANY), (Manager, POSTS)]),
     row("W33", PageMachine, &[A::HarnessDetect], USER),
     row("W34", PageMachine, &[A::HarnessCheck], USER),
     row("W35", PageMachine, &[A::SyncRepair], USER),
@@ -604,7 +625,7 @@ static INVENTORY: &[Row] = &[
     row("L5", Local, &[A::HarnessDetectHere, A::HarnessCheckHere], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
-    row("T2", TeamMachine, &[A::LineWrite], &[(Teamlead, &[S::OwnIntentAndProject])]),
+    pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),
     row("T3", TeamMachine, &[A::LineEnd], TEAMLEAD),
     row("T4", TeamMachine, &[A::LineReopen], TEAMLEAD),
     row("T5", TeamMachine, &[A::TaskWrite], TEAMLEAD),
@@ -621,9 +642,9 @@ static INVENTORY: &[Row] = &[
     row("T15", TeamMachine, &[A::AgentStop], TEAMLEAD_WORKERS),
     row("T16", TeamMachine, &[A::AgentClose], TEAMLEAD_WORKERS),
     row("T17", TeamMachine, &[A::AgentResume], TEAMLEAD_WORKERS),
-    row("T18", TeamMachine, &[A::ChatPost], &[(Teamlead, CHANNELS), (Worker, CHANNELS)]),
-    row("T19", TeamMachine, &[A::ChatPost], &[(BlindWorker, THREAD)]),
-    row("T20", TeamMachine, &[A::AttachmentAdd], &[(Teamlead, CHANNELS), (Worker, CHANNELS), (BlindWorker, THREAD)]),
+    row("T18", TeamMachine, &[A::ChatPost], &[(Teamlead, POSTS), (Worker, POSTS)]),
+    row("T19", TeamMachine, &[A::ChatPost], &[(BlindWorker, POSTS)]),
+    row("T20", TeamMachine, &[A::AttachmentAdd], &[(Teamlead, POSTS), (Worker, POSTS), (BlindWorker, POSTS)]),
     // Section 6: reads.
     row("R1", Read, &[A::ReadSidebar], USER),
     row("R2", Read, &[A::ReadProject], USER_MANAGER),
@@ -633,7 +654,8 @@ static INVENTORY: &[Row] = &[
     row("R5", Read, &[A::ReadTeam], INTENT_READ),
     row("R6", Read, &[A::ReadLines], INTENT_READ),
     row("R7", Read, &[A::ReadTasks], INTENT_READ),
-    row("R8", Read, &[A::ReadBlindTask], &[(BlindWorker, &[S::BlindTask])]),
+    // `task show` and `task list` are R7, R8 for a blind worker (rule 9): one action.
+    row("R8", Read, &[A::ReadTasks], &[(BlindWorker, &[S::BlindTask])]),
     row("R9", Read, &[A::ReadMerges], INTENT_READ),
     row(
         "R10",
@@ -671,7 +693,7 @@ static INVENTORY: &[Row] = &[
     row("P3", Section::Peer, &[A::PeerPushProject], PAGE_MACHINE),
     row("P4", Section::Peer, &[A::PeerPushOther], PAGE_MACHINE),
     row("P5", Section::Peer, &[A::PeerChanged], &[(Who::Peer, &[S::PeerToPageMachine])]),
-    row("P6", Section::Peer, &[A::PeerStoppedSource], &[(Who::Peer, &[S::PeerToPageMachine])]),
+    row("P6", Section::Peer, &[A::PeerStoppedSource], &[(Who::Peer, &[S::PeerServeToPageMachine])]),
     row("P7", Section::Peer, &[A::PeerFetchAttachment], &[(Who::Peer, &[S::PeerIsPageMachine, S::PeerForItsAgent])]),
     row("P8", Section::Peer, &[A::PeerFetchOutput], PAGE_MACHINE),
     row("P9", Section::Peer, &[A::PeerDetect], PAGE_MACHINE),
