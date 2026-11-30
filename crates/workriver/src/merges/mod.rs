@@ -29,7 +29,7 @@ use crate::access::chat::{self, Place, Scope};
 use crate::access::{Action, Caller, Error, Row, Target, authorize};
 use crate::ids::{IntentId, LineId, MergeId, MergeRequestId, MessageId, ProjectId, TaskId};
 use crate::projects::{Here, Model, ProjectsStore, require_serving};
-use crate::work::{self, FindingState, Intent, LineState, WorkStore};
+use crate::work::{self, FindingState, Intent, LineState, Page, TaskAt, WorkStore};
 
 /// `merges`' storage port, as a bound: every backend that implements the port, inside
 /// `merges`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
@@ -319,7 +319,7 @@ pub struct FindingCounts {
 
 /// What a request shows beside its state (README 5.6): nothing of it refuses a request.
 /// What the line's implementation tasks were started with and ran is read a page at a
-/// time with [`implementations`].
+/// time with [`implementations`], whose continuation the page itself gives.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shows {
     /// The delivered review tasks of this line whose reviewed commit is this request's;
@@ -453,23 +453,41 @@ pub fn show<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_
 }
 
 /// R9, what a request's line's implementation tasks were started with and what their
-/// harness reported they ran: a page by task number, above `after`.
-pub fn implementations<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &MergeRequestId, after: Option<i64>, limit: u32) -> Result<Vec<Ran>, Error> {
+/// harness reported they ran: a page by task number, then id, after `at`.
+pub fn implementations<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &MergeRequestId, at: Option<&TaskAt>, limit: u32) -> Result<Page<Ran, TaskAt>, Error> {
     let p = c.principal(view)?;
     let request = found("merge request", id, b.request(O, view, id)?)?;
     let intent = intent_of(b, view, &request.intent)?;
     authorize(&p, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
-    Ok(work::implementations(b, view, &request.line, after, clamp(limit))?.iter().map(ran).collect())
+    Ok(work::implementations(b, view, &request.line, at, limit)?.map(|t| ran(&t)))
 }
 
-/// R9 a page of an intent's merge requests, together, in the order they were made: those
-/// after `after`, at most `limit`.
-pub fn of_intent<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeView>, Error> {
+/// R9 a page of an intent's merge requests, together, in the order they were made (by id):
+/// those after `at`.
+pub fn of_intent<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId, at: Option<&MergeRequestId>, limit: u32) -> Result<Page<MergeView, MergeRequestId>, Error> {
     let p = c.principal(view)?;
     let i = intent_of(b, view, intent)?;
     authorize(&p, Action::ReadMerges, &Target::intent(&i.project, intent))?;
-    let page = with_merges(b, view, b.requests_page(O, view, intent, after, clamp(limit))?)?;
-    Ok(views(b, view, page)?)
+    let limit = clamp(limit);
+    let page = Page::cut(b.requests_page(O, view, intent, at, limit + 1)?, limit, |r| r.id.clone());
+    Ok(Page { items: views(b, view, with_merges(b, view, page.items)?)?, next: page.next })
+}
+
+/// Where a reading of a project's queue stands (R9): in the queue, after a place in it; or
+/// in the tail, after a request of an intent at its place in rank order. `epoch` is the
+/// rank epoch the reading began with (`work::Page` 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueueAt {
+    Queued { queue_no: i64, request: MergeRequestId, epoch: i64 },
+    Tail { rank: i64, intent_no: i64, intent: IntentId, request: MergeRequestId, epoch: i64 },
+}
+
+impl QueueAt {
+    fn epoch(&self) -> i64 {
+        match self {
+            QueueAt::Queued { epoch, .. } | QueueAt::Tail { epoch, .. } => *epoch,
+        }
+    }
 }
 
 /// How many intents the queue's tail looks at in one read.
@@ -477,67 +495,65 @@ const INTENTS_AT_ONCE: u32 = 200;
 
 /// R9 a page of the queue of a whole project, across its intents and repositories (each
 /// entry carries its repository): the user; the project's manager. The queued requests by
-/// `queue_no`, then request id; after them the requests not queued yet, by their intent's
-/// rank and then as their team made them. Those after the request `after`, at most
-/// `limit`: the continuation goes on from where `after` stands, in the queue or in the
-/// tail, and reads no earlier intent again.
-pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeView>, Error> {
+/// `queue_no`, then request id; after them the tail, the requests not queued yet, by their
+/// intent's rank (then its number and id) and then as their team made them (by id). Those
+/// after `at`. Being queued moves a request out of the tail to the end of the queue: one
+/// queued during a reading is seen there while the reading is still in the queue, and may
+/// be missed once it is in the tail; never twice (`work::Page` 4). An intent ranked or made
+/// after the reading began is left out of the rest of the tail.
+pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&QueueAt>, limit: u32) -> Result<Page<MergeView, QueueAt>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadMerges, &Target::project(project))?;
-    let limit = clamp(limit) as usize;
-    // Where `after` stands: in the queue (its number), or in the tail (its intent).
-    let mut from = Continue::Start;
-    if let Some(a) = after {
-        let r = found("merge request", a, b.request(O, view, a)?)?;
-        if &intent_of(b, view, &r.intent)?.project != project {
-            return Err(Error::Invalid(format!("merge request {a} is of another project")));
-        }
-        from = match b.merge_of(O, view, a)? {
-            Some(m) if &m.project == project => Continue::Queued(m.queue_no, a.clone()),
-            _ => Continue::Tail(r.intent, a.clone()),
-        };
-    }
-    let mut page: Vec<(MergeRequest, Option<Merge>)> = Vec::new();
-    let mut after_intent = None;
-    match &from {
-        Continue::Tail(intent, request) => {
-            let left = (limit - page.len()) as u32;
-            page.extend(b.unqueued_page(O, view, intent, Some(request), left)?.into_iter().map(|r| (r, None)));
-            after_intent = Some(intent.clone());
-        }
-        Continue::Start | Continue::Queued(..) => {
-            let seek = match &from {
-                Continue::Queued(n, id) => Some((*n, id)),
+    let limit = clamp(limit);
+    let want = limit as usize + 1;
+    let epoch = match at {
+        Some(a) => a.epoch(),
+        None => work::rank_epoch(b, view)?,
+    };
+    let mut rows: Vec<(MergeRequest, Option<Merge>, QueueAt)> = Vec::new();
+    // Where the tail goes on from: the start, or a request of an intent at its place.
+    let mut tail: Option<(i64, i64, IntentId, Option<MergeRequestId>)> = None;
+    match at {
+        None | Some(QueueAt::Queued { .. }) => {
+            let after = match at {
+                Some(QueueAt::Queued { queue_no, request, .. }) => Some((*queue_no, request)),
                 _ => None,
             };
-            page.extend(b.queued(O, view, project, seek, limit as u32)?.into_iter().map(|(r, m)| (r, Some(m))));
+            for (r, m) in b.queued(O, view, project, after, want as u32)? {
+                let place = QueueAt::Queued { queue_no: m.queue_no, request: r.id.clone(), epoch };
+                rows.push((r, Some(m), place));
+            }
+        }
+        Some(QueueAt::Tail { rank, intent_no, intent, request, .. }) => {
+            // The rest of that intent's tail, unless its place moved since the reading began.
+            let unmoved = work::intent(b, view, intent)?.is_some_and(|i| i.ranked <= epoch && &i.project == project);
+            tail = Some((*rank, *intent_no, intent.clone(), unmoved.then(|| request.clone())));
         }
     }
-    // The tail: intents in rank order, a batch at a time, from where it stands.
-    while page.len() < limit {
-        let intents = work::intents_after(b, view, project, after_intent.as_ref(), INTENTS_AT_ONCE)?;
+    if let Some((rank, no, intent, Some(request))) = &tail {
+        for r in b.unqueued_page(O, view, intent, Some(request), (want - rows.len()) as u32)? {
+            let place = QueueAt::Tail { rank: *rank, intent_no: *no, intent: intent.clone(), request: r.id.clone(), epoch };
+            rows.push((r, None, place));
+        }
+    }
+    // The tail's next intents in rank order, a batch at a time, from where it stands.
+    let mut after = tail.map(|(rank, no, intent, _)| (rank, no, intent));
+    while rows.len() < want {
+        let intents = work::ranked_intents(b, view, project, after.as_ref().map(|(r, n, i)| (*r, *n, i)), epoch, INTENTS_AT_ONCE)?;
         let Some(last) = intents.last() else { break };
-        after_intent = Some(last.id.clone());
-        let ids: Vec<IntentId> = intents.iter().map(|i| i.id.clone()).collect();
-        let with: HashSet<IntentId> = b.with_unqueued(O, view, &ids)?.into_iter().collect();
-        for i in ids.iter().filter(|i| with.contains(*i)) {
-            let left = (limit - page.len()) as u32;
-            page.extend(b.unqueued_page(O, view, i, None, left)?.into_iter().map(|r| (r, None)));
-            if page.len() == limit {
+        after = Some((last.rank, last.no, last.id.clone()));
+        for i in intents {
+            for r in b.unqueued_page(O, view, &i.id, None, (want - rows.len()) as u32)? {
+                let place = QueueAt::Tail { rank: i.rank, intent_no: i.no, intent: i.id.clone(), request: r.id.clone(), epoch };
+                rows.push((r, None, place));
+            }
+            if rows.len() == want {
                 break;
             }
         }
     }
-    Ok(views(b, view, page)?)
-}
-
-/// Where a page of the queue goes on from.
-enum Continue {
-    Start,
-    /// After this number and request, in the queue.
-    Queued(i64, MergeRequestId),
-    /// After this request, in the tail of this intent.
-    Tail(IntentId, MergeRequestId),
+    let page = Page::cut(rows, limit, |(_, _, place)| place.clone());
+    Ok(Page { items: views(b, view, page.items.into_iter().map(|(r, m, _)| (r, m)).collect())?, next: page.next })
 }
 
 /// Whether an intent has a merge request with no result and not withdrawn, as synced here

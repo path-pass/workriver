@@ -39,7 +39,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             line_id TEXT NOT NULL, intent_id TEXT NOT NULL, repository_id TEXT NOT NULL, branch TEXT NOT NULL,
             head_sha TEXT NOT NULL, state TEXT NOT NULL);
-         CREATE INDEX merge_request_intent ON merge_request(intent_id, created_at, id);
+         CREATE INDEX merge_request_intent ON merge_request(intent_id, id);
          CREATE TABLE merge(
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             request_id TEXT NOT NULL, request_sha TEXT NOT NULL, state TEXT NOT NULL, note TEXT,
@@ -192,21 +192,34 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
     serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
 }
 
-/// A page of an intent's requests with no `merge` row, after a request.
-const UNQUEUED_PAGE: &str = "SELECT r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state FROM merge_request r
-     WHERE r.intent_id = ?1 AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id)
-       AND (?2 IS NULL OR (r.created_at, r.id) > (SELECT created_at, id FROM merge_request WHERE id = ?2))
-     ORDER BY r.created_at, r.id LIMIT ?3";
+// A page starts at its place by an index: a range on the key, from values the caller gives
+// (`work::Page` 1, 6). The first page passes the lowest place there is: no number is below
+// `i64::MIN` and no id is below the empty text. Never a nullable cursor in an `OR`, which
+// the planner cannot seek with.
 
-/// Which intents have a request with no `merge` row.
-const WITH_UNQUEUED: &str = "SELECT j.value FROM json_each(?1) j
-     WHERE EXISTS (SELECT 1 FROM merge_request r WHERE r.intent_id = j.value AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id))";
+/// The lowest place: before every row.
+const LOW: (i64, &str) = (i64::MIN, "");
+
+/// A page of an intent's requests, after a request.
+const REQUESTS_PAGE: &str = "SELECT id, owner, line_id, intent_id, repository_id, branch, head_sha, state FROM merge_request
+     WHERE intent_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3";
+
+/// A page of an intent's requests with no `merge` row, after a request.
+// ponytail: walks past queued requests in this intent until the limit or the intent's end (about 27,000 VM steps at 2,000); upgrade path: an owner's derive step run by the store inside an apply, keeping a local index of unqueued requests to seek.
+const UNQUEUED_PAGE: &str = "SELECT r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state FROM merge_request r
+     WHERE r.intent_id = ?1 AND r.id > ?2 AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id)
+     ORDER BY r.id LIMIT ?3";
+
+/// A page of a project's queue, after a place in it.
+const QUEUED_PAGE: &str = "SELECT r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state,
+            m.id, m.request_id, m.request_sha, m.state, m.note, m.queue_no, m.project_id
+     FROM merge m JOIN merge_request r ON r.id = m.request_id
+     WHERE m.project_id = ?1 AND (m.queue_no, m.request_id) > (?2, ?3)
+     ORDER BY m.queue_no, m.request_id LIMIT ?4";
 
 /// The results of requests, each its own machine's.
 const RESULTS_OF: &str = "SELECT x.request_id, x.owner, x.repository_id, x.request_sha, x.outcome, x.merged_sha, x.how, x.note, x.with_turn
      FROM json_each(?1) j JOIN merge_request r ON r.id = j.value JOIN merge_result x ON x.request_id = r.id AND x.owner = r.owner";
-
-const R_COLUMNS: &str = "r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state";
 
 impl Port for Sqlite {
     fn insert_request(&self, _: Own, unit: &mut Unit<'_>, r: &MergeRequest) -> Result<(), Fault> {
@@ -234,15 +247,7 @@ impl Port for Sqlite {
     }
 
     fn requests_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault> {
-        requests(
-            view,
-            &format!(
-                "SELECT {REQUEST_COLUMNS} FROM merge_request
-                 WHERE intent_id = ?1 AND (?2 IS NULL OR (created_at, id) > (SELECT created_at, id FROM merge_request WHERE id = ?2))
-                 ORDER BY created_at, id LIMIT ?3"
-            ),
-            params![intent.as_str(), after.map(|a| a.as_str()), limit],
-        )
+        requests(view, REQUESTS_PAGE, params![intent.as_str(), after.map_or(LOW.1, |a| a.as_str()), limit])
     }
 
     fn unsettled(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
@@ -291,16 +296,10 @@ impl Port for Sqlite {
     }
 
     fn queued(&self, _: Own, view: &View<'_>, project: &ProjectId, after: Option<(i64, &MergeRequestId)>, limit: u32) -> Result<Vec<(MergeRequest, Merge)>, Fault> {
-        let mut st = view
-            .conn()
-            .prepare_cached(&format!(
-                "SELECT {R_COLUMNS}, {MERGE_COLUMNS} FROM merge m JOIN merge_request r ON r.id = m.request_id
-                 WHERE m.project_id = ?1 AND (?2 IS NULL OR (m.queue_no, m.request_id) > (?2, ?3))
-                 ORDER BY m.queue_no, m.request_id LIMIT ?4"
-            ))
-            .map_err(fault)?;
+        let (no, id) = after.map_or(LOW, |(n, i)| (n, i.as_str()));
+        let mut st = view.conn().prepare_cached(QUEUED_PAGE).map_err(fault)?;
         let rows = st
-            .query_map(params![project.as_str(), after.map(|a| a.0), after.map(|a| a.1.as_str()), limit], |r| Ok((request_row(r)?, merge_row(r, 8)?)))
+            .query_map(params![project.as_str(), no, id, limit], |r| Ok((request_row(r)?, merge_row(r, 8)?)))
             .map_err(fault)?
             .collect::<SqlResult<Vec<_>>>()
             .map_err(fault)?;
@@ -339,13 +338,7 @@ impl Port for Sqlite {
     }
 
     fn unqueued_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault> {
-        requests(view, UNQUEUED_PAGE, params![intent.as_str(), after.map(|a| a.as_str()), limit])
-    }
-
-    fn with_unqueued(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<IntentId>, Fault> {
-        let mut st = view.conn().prepare_cached(WITH_UNQUEUED).map_err(fault)?;
-        let rows = st.query_map([json(intents)], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
-        rows.into_iter().map(|i| id("merge_request", &i, IntentId::parse)).collect()
+        requests(view, UNQUEUED_PAGE, params![intent.as_str(), after.map_or(LOW.1, |a| a.as_str()), limit])
     }
 
     fn merges_of(&self, _: Own, view: &View<'_>, requests: &[MergeRequestId]) -> Result<Vec<Merge>, Fault> {
@@ -394,22 +387,26 @@ fn notice(tables: &[&str]) -> Option<MergesChanged> {
 mod tests {
     use super::*;
 
-    /// A page of the queue's tail and its batched reads seek by an index and scan no table
-    /// (README 9.1 item 34: query plans asserted).
+    /// The pages of the queue, of its tail and of an intent's requests, and their batched
+    /// reads, seek by an index and scan no table, and a page sorts nothing (README 9.1 item
+    /// 34: query plans asserted).
     #[test]
     fn the_reads_of_a_queue_page_seek_and_never_scan_a_table() {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
         let one = json(&["a"]);
-        for (name, sql, args) in [
-            ("unqueued_page", UNQUEUED_PAGE, vec![&"i" as &dyn workriver_store::rusqlite::ToSql, &"a", &10]),
-            ("with_unqueued", WITH_UNQUEUED, vec![&one as &dyn workriver_store::rusqlite::ToSql]),
-            ("results_of", RESULTS_OF, vec![&one as &dyn workriver_store::rusqlite::ToSql]),
-        ] {
+        type Args<'a> = Vec<&'a dyn workriver_store::rusqlite::ToSql>;
+        let cases: Vec<(&str, &str, Args<'_>)> = vec![
+            ("unqueued_page", UNQUEUED_PAGE, vec![&"i", &"a", &10]),
+            ("requests_page", REQUESTS_PAGE, vec![&"i", &"a", &10]),
+            ("queued_page", QUEUED_PAGE, vec![&"p", &3, &"a", &10]),
+            ("results_of", RESULTS_OF, vec![&one]),
+        ];
+        for (name, sql, args) in cases {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan = st.query_map(&args[..], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
-            let scans: Vec<&String> = plan.iter().filter(|l| l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")).collect();
-            assert!(scans.is_empty(), "{name} scans: {plan:?}");
+            let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (name.contains("_page") && l.contains("TEMP B-TREE"))).collect();
+            assert!(bad.is_empty(), "{name}: {plan:?}");
         }
     }
 }

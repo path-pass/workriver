@@ -184,7 +184,7 @@ fn two_intents_one_merges_first_the_other_is_sent_back_and_requests_again() {
     w.merges().queue(&w.mc, &r3).unwrap();
     w.merges().turn(&w.mc, &r3).unwrap();
     w.merges().done(&two.tl, &r3, "t3", Way::MergeCommit).unwrap();
-    let all = w.n.b.read(|v| merges::of_intent(w.n.b, v, &two.tl, &two.intent, None, 200)).unwrap();
+    let all = w.n.b.read(|v| merges::of_intent(w.n.b, v, &two.tl, &two.intent, None, 200)).unwrap().items;
     assert_eq!(all.iter().map(|v| v.shown).collect::<Vec<_>>(), vec![Shown::Withdrawn { turn_given: false }, Shown::Merged { with_turn: true }]);
 }
 
@@ -205,13 +205,13 @@ fn the_queue_is_the_projects_across_its_repositories() {
     }
     w.merges().done(&one.tl, &a, "a2", Way::FastForward).unwrap();
     w.merges().failed(&one.tl, &b, "the tests fail on the trunk").unwrap();
-    let queue = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 200)).unwrap();
+    let queue = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 200)).unwrap().items;
     assert_eq!(queue.iter().map(|v| (v.request.id.clone(), v.request.repository.clone())).collect::<Vec<_>>(), vec![
         (c.clone(), third),
         (a.clone(), w.remote.clone()),
         (b.clone(), w.local_here.clone())
     ]);
-    let together = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.user, &one.intent, None, 200)).unwrap();
+    let together = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.user, &one.intent, None, 200)).unwrap().items;
     assert_eq!(together.iter().map(|v| v.shown).collect::<Vec<_>>(), vec![Shown::Merged { with_turn: true }, Shown::Failed { with_turn: true }]);
     assert_eq!(together[1].result.as_ref().unwrap().outcome, Outcome::Failed { note: "the tests fail on the trunk".into() });
 }
@@ -230,7 +230,7 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     let id = w.merges().request(&t.tl, &line, "feat/x", "c1").unwrap();
     let v = shows(shown(&w, &w.mc, &id));
     assert!(v.reviews.is_empty());
-    let ran = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, &id, None, 200)).unwrap();
+    let ran = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, &id, None, 200)).unwrap().items;
     assert_eq!(ran.len(), 1);
     assert_eq!((ran[0].asked.clone(), ran[0].ran_model.clone()), (Some(model("codex", Some("gpt-5"))), None));
     // A review on the implementer's model, of this commit, with a finding; a review of
@@ -300,17 +300,22 @@ fn the_queue_is_in_the_order_the_manager_queued_b_before_a() {
     let c = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "c", "c1").unwrap();
     w.merges().queue(&w.mc, &b).unwrap();
     w.merges().queue(&w.mc, &a).unwrap();
-    let read = |after: Option<&MergeRequestId>, limit| w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, after, limit)).unwrap().into_iter().map(|v| v.request.id).collect::<Vec<_>>();
+    let read = |at: Option<&QueueAt>, limit| {
+        let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at, limit)).unwrap();
+        (page.items.into_iter().map(|v| v.request.id).collect::<Vec<_>>(), page.next)
+    };
     // B then A; C, not queued yet, after them.
-    assert_eq!(read(None, 200), vec![b.clone(), a.clone(), c.clone()]);
+    assert_eq!(read(None, 200).0, vec![b.clone(), a.clone(), c.clone()]);
     // A request sent back keeps its number.
     w.merges().send_back(&w.mc, &b, "later").unwrap();
-    assert_eq!(read(None, 200), vec![b.clone(), a.clone(), c.clone()]);
-    // In pages.
-    assert_eq!(read(None, 1), vec![b.clone()]);
-    assert_eq!(read(Some(&b), 1), vec![a.clone()]);
-    assert_eq!(read(Some(&a), 1), vec![c.clone()]);
-    assert!(read(Some(&c), 1).is_empty());
+    assert_eq!(read(None, 200), (vec![b.clone(), a.clone(), c.clone()], None));
+    // In pages, each going on from the one before.
+    let (first, at) = read(None, 1);
+    assert_eq!(first, vec![b.clone()]);
+    let (second, at) = read(at.as_ref(), 1);
+    assert_eq!(second, vec![a.clone()]);
+    let (third, at) = read(at.as_ref(), 1);
+    assert_eq!((third, at), (vec![c.clone()], None));
     let numbers: Vec<i64> = [&b, &a].iter().map(|id| shown(&w, &w.mc, id).merge.unwrap().queue_no).collect();
     assert_eq!(numbers, vec![1, 2]);
 }
@@ -386,22 +391,32 @@ fn the_queues_tail_is_paged_and_its_continuation_reads_no_earlier_intent_again()
     w.merges().queue(&w.mc, &q).unwrap();
     // The queue, then the tail by intent rank and as made, a page of one at a time.
     let mut seen = Vec::new();
-    let mut after: Option<MergeRequestId> = None;
+    let mut at: Option<QueueAt> = None;
     loop {
-        let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, after.as_ref(), 1)).unwrap();
-        let Some(last) = page.last() else { break };
-        after = Some(last.request.id.clone());
-        seen.push(last.request.id.clone());
+        let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 1)).unwrap();
+        seen.extend(page.items.into_iter().map(|v| v.request.id));
+        match page.next {
+            Some(next) => at = Some(next),
+            None => break,
+        }
     }
-    assert_eq!(seen, vec![q, a, b, c.clone()]);
+    assert_eq!(seen, vec![q, a, b.clone(), c.clone()]);
     // A tail of 2,000 in one intent: a page of one holds one, and the next page goes on.
     let line = closed_line(&w, &two, &w.remote);
     bulk_requests(&w, &two, &line, 2000);
-    let first = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 1)).unwrap();
-    assert_eq!(first.len(), 1);
-    let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, Some(&c), 3)).unwrap();
-    assert_eq!(page.len(), 3);
-    assert!(page.iter().all(|v| v.request.intent == two.intent && v.request.id != c));
+    // Up to C a page of one at a time, then a page of three after it: the new requests.
+    let mut at: Option<QueueAt> = None;
+    loop {
+        let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 1)).unwrap();
+        assert_eq!(page.items.len(), 1);
+        at = page.next;
+        if page.items[0].request.id == c {
+            break;
+        }
+    }
+    let page = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, at.as_ref(), 3)).unwrap();
+    assert_eq!(page.items.len(), 3);
+    assert!(page.items.iter().all(|v| v.request.intent == two.intent && v.request.id != c && v.request.id != b));
 }
 
 #[test]
@@ -418,7 +433,7 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
     w.delivered(&t, Kind::Review, Some(&line), &worker.id, &wc, Some("c3"));
     w.work().close_line(&t.tl, &line, "h").unwrap();
     bulk_requests(&w, &t, &line, 20);
-    let queue = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 200)).unwrap();
+    let queue = w.n.b.read(|v| merges::queue(w.n.b, v, &w.mc, &w.project, None, 200)).unwrap().items;
     assert_eq!(queue.len(), 20);
     for v in &queue {
         let s = shows(v.clone());
@@ -428,7 +443,7 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
     // What the line's implementations ran is read a page at a time.
     let id = &queue[0].request.id;
     let first = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id, None, 2)).unwrap();
-    assert_eq!(first.len(), 2);
-    let rest = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id, Some(2), 2)).unwrap();
-    assert_eq!(rest.len(), 1);
+    assert_eq!(first.items.len(), 2);
+    let rest = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id, first.next.as_ref(), 2)).unwrap();
+    assert_eq!((rest.items.len(), rest.next), (1, None));
 }

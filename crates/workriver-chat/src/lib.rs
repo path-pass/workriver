@@ -17,7 +17,7 @@
 //! }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0603
 //! // Nor can a crate outside implement the port: the trait with its methods has no name
 //! // there.
 //! struct Elsewhere;
@@ -25,8 +25,8 @@
 //! ```
 //!
 //! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
-//! names `workriver-store`. State it owns: its four tables (behind the port) and, in memory,
-//! the subscribers.
+//! names `workriver-store`. State it owns: its four tables and one local table derived from
+//! them, `chat_settled` (behind the port; NOTES, Deviations), and, in memory, the subscribers.
 
 pub mod sqlite;
 
@@ -42,7 +42,7 @@ use workriver_unit::{Fault, FaultKind, Side};
 pub use model::*;
 pub use store::ChatChanged;
 
-use store::{Addressed, Bound, ChannelKey, Cut, InTurn as InTurnPlace, NewMessage, Own, Port, TailFrom, Waiting};
+use store::{Addressed, Bound, ChannelKey, Code, Cut, InTurn as InTurnPlace, NewMessage, Own, Port, TailFrom, Waiting, answering};
 
 /// Chat's storage port, as a bound: every backend that implements the port, inside this crate,
 /// has it. Its methods are not reachable through it.
@@ -115,7 +115,7 @@ impl<B: ChatStore> Chat<B> {
     /// Chat over `b`, with `work`'s answer to "which project and team has this intent". It
     /// watches chat's records for its subscribers; the watcher lives as long as the backend
     /// (one `Chat` per process).
-    pub fn new(b: Arc<B>, team_of: impl Fn(&B, &B::View<'_>, &IntentId) -> Result<Option<(ProjectId, MachineId)>, workriver_unit::Fault> + Send + Sync + 'static) -> Chat<B> {
+    pub fn new(b: Arc<B>, team_of: TeamOf<B>) -> Chat<B> {
         let subscribers: Arc<Mutex<Vec<Weak<Slot>>>> = Arc::new(Mutex::new(Vec::new()));
         let heard = Arc::clone(&subscribers);
         b.watch(
@@ -132,7 +132,7 @@ impl<B: ChatStore> Chat<B> {
                 })
             }),
         );
-        Chat { b, team_of: Box::new(team_of), subscribers }
+        Chat { b, team_of, subscribers }
     }
 
     /// The channel of a place, when it is usable: a project's always, an intent's once
@@ -323,12 +323,15 @@ impl<B: ChatStore> Chat<B> {
         if self.b.busy(OWN, read, agent)? {
             return Ok(None);
         }
-        let mut who = vec![Addressed { recipient: Recipient::Agent(agent.clone()), project: None, intent: None }];
+        // A role's messages wait here only when they name the side that answers for it now: a
+        // message for the teamlead of a team that moved names the former machine, which alone
+        // writes its receipt (chat.md 3.2); it is not offered here and does not block.
+        let mut who = vec![Addressed { recipient: Recipient::Agent(agent.clone()), project: None, intent: None, side: None }];
         match (role, &scope.read) {
-            (Role::Manager, Places::Project(p)) => who.push(Addressed { recipient: Recipient::Manager, project: Some(p.clone()), intent: None }),
+            (Role::Manager, Places::Project(p)) => who.push(Addressed { recipient: Recipient::Manager, project: Some(p.clone()), intent: None, side: Some(Side::Project) }),
             (Role::Teamlead, Places::Intent(i)) => {
                 if let Some(info) = self.info(read, &Channel::Intent(i.clone()))? {
-                    who.push(Addressed { recipient: Recipient::Teamlead, project: Some(info.key.project), intent: Some(i.clone()) });
+                    who.push(Addressed { recipient: Recipient::Teamlead, project: Some(info.key.project), intent: Some(i.clone()), side: Some(info.orderer) });
                 }
             }
             _ => {}
@@ -356,8 +359,9 @@ impl<B: ChatStore> Chat<B> {
 
     /// The hand-over order of the messages written in machine streams (chat.md 3): within a
     /// channel the `pos` its orderer gave them and nothing else (an unplaced one after the
-    /// placed, by time and id); between channels each channel's head by time, then id. A role's
-    /// code is sought only in the channels its scope's rule covers.
+    /// placed); between channels each channel's head by time, then id. A role's
+    /// code is sought only in the channels its scope's rule covers. Messages its orderer has not
+    /// placed, and those of a channel whose orderer cannot be found now, come by time and id.
     fn spoken_head(&self, read: &B::View<'_>, who: &[Addressed]) -> Result<Option<Waiting>> {
         let mut heads: Vec<Waiting> = Vec::new();
         let mut seen: Vec<ChannelKey> = Vec::new();
@@ -371,12 +375,12 @@ impl<B: ChatStore> Chat<B> {
                     Some(i) => Channel::Intent(i.clone()),
                     None => Channel::Project(channel.project.clone()),
                 };
-                let Some(info) = self.info(read, &at)?.filter(|i| i.key == channel) else { continue };
-                let codes: Vec<Recipient> = who.iter().filter(|a| a.covers(&channel)).map(|a| a.recipient.clone()).collect();
-                let head = match self.b.first_placed(OWN, read, &channel, &info.orderer, &codes)? {
-                    Some(h) => Some(h),
-                    None => self.b.first_unplaced(OWN, read, &channel, &info.orderer, &codes)?,
-                };
+                let codes: Vec<Code> = who.iter().filter(|a| a.covers(&channel)).map(|a| (a.recipient.clone(), a.side.clone())).collect();
+                // A channel with no orderer now (its intent's delegation is gone) has no order
+                // to read: its messages wait by time and id, each offered without its body, so
+                // that accepting it records `not_visible` (chat.md 4).
+                let orderer = self.info(read, &at)?.filter(|i| i.key == channel).map(|i| i.orderer);
+                let head = self.b.head(OWN, read, &channel, orderer.as_ref(), &codes)?;
                 heads.extend(head);
             }
         }
@@ -441,12 +445,15 @@ impl<B: ChatStore> Chat<B> {
         } else {
             outcome
         };
+        let orderer = self.info_of(B::view(tx), &m)?.map(|i| i.orderer);
+        let (channel, codes) = settled_codes(&m, &d, target.as_ref().map(|t| t.scope), orderer.as_ref());
         let target = agent.zip(target.map(|t| t.generation));
         let (receipt, taken) = match decided {
             Accept::Accepted => (Receipt { target, turn: None, progress: Progress::Accepted, reason: None, outcome: None }, Taken::Accepted),
             Accept::NotAccepted(r) => (Receipt { target, turn: None, progress: Progress::NotAccepted, reason: Some(r), outcome: None }, Taken::NotAccepted(r)),
         };
         self.b.put_receipt(OWN, tx, &d, &receipt)?;
+        self.b.settle(OWN, tx, &channel, orderer.as_ref(), &codes)?;
         Ok(taken)
     }
 
@@ -716,6 +723,32 @@ impl<B: ChatStore> Chat<B> {
         }
         Ok(placed)
     }
+}
+
+/// The channel of `m` and the codes whose settled bounds a receipt of `d` moves: the
+/// message's own and, with a target, every code of that agent that covers the channel (its
+/// id, and its role's where its scope's rule covers the channel). They move on together, so
+/// that neither code's lookup walks again what was handed over under the other.
+fn settled_codes(m: &Message, d: &DeliveryKey, scope: Option<&Scope>, orderer: Option<&Side>) -> (ChannelKey, Vec<Code>) {
+    let intent = match &m.place.channel {
+        Channel::Intent(i) => Some(i.clone()),
+        Channel::Project(_) => None,
+    };
+    let channel = ChannelKey { project: m.project.clone(), intent };
+    let mut codes = vec![d.recipient.clone()];
+    if let Some((id, role)) = scope.and_then(Scope::agent) {
+        let role_code = match (role, &scope.map(|s| &s.read)) {
+            (Role::Manager, Some(Places::Project(p))) if *p == channel.project => Some(Recipient::Manager),
+            (Role::Teamlead, Some(Places::Intent(i))) if channel.intent.as_ref() == Some(i) => Some(Recipient::Teamlead),
+            _ => None,
+        };
+        for c in [Some(Recipient::Agent(id.clone())), role_code].into_iter().flatten() {
+            if !codes.contains(&c) {
+                codes.push(c);
+            }
+        }
+    }
+    (channel, codes.into_iter().map(|c| { let side = answering(&c, orderer); (c, side) }).collect())
 }
 
 /// Whether the recipient and its side fit each other and the channel (chat.md 2).

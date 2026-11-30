@@ -95,19 +95,20 @@ pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> 
         if foreign > 0 {
             return fault(SchemaFault::ForeignKey);
         }
-        if let Some(name) = trigger_on_main_table(conn, t)? {
+        if let Some(name) = trigger_on(conn, t.name)? {
             return fault(SchemaFault::Trigger(name));
         }
     }
     Ok(())
 }
 
-fn trigger_on_main_table(conn: &Connection, t: &Table) -> rusqlite::Result<Option<String>> {
+/// A trigger bound to the table `name` of `main`, in `main` or in `temp`.
+pub(crate) fn trigger_on(conn: &Connection, name: &str) -> rusqlite::Result<Option<String>> {
     let candidate: Option<(bool, String)> = conn
         .query_row(
             "SELECT 0, name FROM main.sqlite_master WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE
              UNION ALL SELECT 1, name FROM temp.sqlite_master WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE",
-            [t.name],
+            [name],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -119,7 +120,7 @@ fn trigger_on_main_table(conn: &Connection, t: &Table) -> rusqlite::Result<Optio
     // temp.sqlite_master omits the target database. When compiling a DROP, bundled SQLite
     // emits a DropTrigger instruction for each trigger bound to that exact table. EXPLAIN
     // lists those instructions without running them, even for triggers with invalid bodies.
-    let mut plan = conn.prepare(&format!("EXPLAIN DROP TABLE main.\"{}\"", t.name))?;
+    let mut plan = conn.prepare(&format!("EXPLAIN DROP TABLE main.\"{name}\""))?;
     let mut steps = plan.query([])?;
     while let Some(step) = steps.next()? {
         if step.get_ref("opcode")?.as_str()? == "DropTrigger" {

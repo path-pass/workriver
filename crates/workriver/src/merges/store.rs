@@ -108,14 +108,12 @@ pub trait Port: Backend {
     fn update_request(&self, own: Own, unit: &mut Self::Unit<'_>, request: &MergeRequest) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn request(&self, own: Own, view: &Self::View<'_>, id: &MergeRequestId) -> Result<Option<MergeRequest>, Fault>;
-    /// A page of an intent's requests in the order they were made: after `after`, at most
-    /// `limit`.
+    /// A page of an intent's requests in the order they were made, by id: after the id
+    /// `after`, at most `limit`.
     fn requests_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault>;
-    /// A page of an intent's requests with no `merge` row here, in the order they were made:
-    /// after the request `after`, at most `limit`.
+    /// A page of an intent's requests with no `merge` row here, in the order they were made,
+    /// by id: after the id `after`, at most `limit`.
     fn unqueued_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault>;
-    /// Which of `intents` have a request with no `merge` row here.
-    fn with_unqueued(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<IntentId>, Fault>;
     /// Whether an intent has a request `requested` with no result of its own machine here.
     /// Needs: read in a unit, no other unit adds one before it commits (`team finish`).
     fn unsettled(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<bool, Fault>;
@@ -132,7 +130,7 @@ pub trait Port: Backend {
     /// Needs: serial with every other taker of a number (the project's side writes alone).
     fn last_queue_no(&self, own: Own, view: &Self::View<'_>) -> Result<Option<i64>, Fault>;
     /// A page of a project's queue: its `merge` rows by `queue_no`, then request id, each with
-    /// its request (one not here is left out), those after `after`, at most `limit`.
+    /// its request (one not here is left out), after the place `after`, at most `limit`.
     fn queued(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, after: Option<(i64, &MergeRequestId)>, limit: u32) -> Result<Vec<(MergeRequest, Merge)>, Fault>;
 
     /// Writes a result as `result.machine`'s record: the unit must be opened for that side.
