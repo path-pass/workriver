@@ -56,7 +56,7 @@ All require the state "page machine, serving". Agents here are managers.
 |---|---|---|---|---|---|
 | W1 | `project add` | project.make · the new project | user | — | — |
 | W2 | `project edit` (title, models, approvals) | project.edit · the project | user | — | not archived |
-| W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project; a remote URL, or a local path with its machine. edit of the source, and remove: no line in that repository is open |
+| W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project, **is not `.local` and does not end in `.worktrees`**; a remote URL, or a local path with its machine. **The name is not changed afterwards** (the places follow from it). edit of the source, and remove: no line in that repository is open, **as synced here** (a line made on a team's machine while the change was on its way is shown as a crossing, not refused after the fact) |
 | W4 | `project machine --approvals` | project.machine_approvals · the project and the machine | user | — | the machine registered |
 | W5 | `project archive` | project.archive · the project | user | — | open |
 | W6 | `project start-again` | project.start_manager · the project | user | — | its manager is closed or stopped |
@@ -122,7 +122,7 @@ agents or turns is fenced by it.**
 | T9 | `task deliver` | task.deliver · the task | worker; blind worker: its task. **teamlead: a task of its intent whose `agent_id` it is** | as said | team working (a closed teamlead does not change that: its workers deliver what they hold); `doing`; a note; a review: its findings and the commit |
 | T10 | `evidence add`, `note add` | task.annotate · the task | worker; blind worker: its task. teamlead: any task of its intent | as said | not dropped |
 | T11 | `finding decide` | finding.decide · the finding | teamlead | the finding's task is in its intent | `open` |
-| T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed |
+| T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed; **the line names a repository** |
 | T13 | `merge withdraw` | merge.withdraw · the merge request | teamlead | its intent | `requested`; no result |
 | T13a | `merge done --sha --how`, `merge failed --note` | merge.result · the merge request | teamlead | its intent | team working; the request `requested`, with no result yet. Writes `merge_result` and a message in the intent's channel to the manager, in one transaction. **Whether it has the turn is not checked**: a result without a turn is recorded and shown as such, not refused. The teamlead may have a worker do the merge; the teamlead records it |
 | T14 | `agent start` | agent.start_worker · the new agent in its intent | teamlead | its intent | team working; **the harness is installed on this machine** (else refused with the list of what is); the name free. It assigns no task: that is T6 |

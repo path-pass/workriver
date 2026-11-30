@@ -82,7 +82,7 @@ One term per concept, used in every file.
 | machine stream (M) | The rows one machine writes, and their packets | `packet` |
 | packet | One transaction's changeset in a stream | `packet` |
 | whole content | Everything an owner currently owns, as one changeset at a watermark | — |
-| project | A repository and its goal | `project` |
+| project | One or more repositories and their goal | `project` |
 | repository | One of a project's repositories: a name and a code source. A project with one is a list of one | `repository` |
 | code source | Where a repository's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/<repository name>/` (remote) or at that path (local) | `repository.source` |
 | manager | A project's agent, facing the user. It coordinates across intents (priorities, the order of merges, conflicts between intents) and never touches code | `agent` |
@@ -429,9 +429,13 @@ teamlead records what happened.
 | The result: the resulting commit and how, or that it failed and why | `merge_result` | The team's machine | The teamlead |
 
 What the page shows as the state above is read from the three rows; none copies another.
+**A result may also come without a turn**, from `requested`, `queued` or `returned`: it is
+recorded all the same. **A result always shows over the `merge` row's state**: a turn or a
+sending back that crossed a result changes nothing.
 
-- **`merge request`** is refused unless the line is `closed` (so it has a handoff) and the
-  team is working. Nothing else is required.
+- **`merge request`** is refused unless the line is `closed` (so it has a handoff), **names a
+  repository** (a line that produces no code has nothing to merge), and the team is
+  working. Nothing else is required.
 - **A merge request names an exact candidate commit** (`head_sha`). `merge.request_sha` is
   the candidate the manager saw; `merge_result.request_sha` is the one the team merged or
   tried; `merged_sha` and `how` are what resulted. A line that moved (after taking the new
@@ -636,8 +640,9 @@ what the page's read call returns.
    reason, and accepted on it; an intent with lines in a remote repository and in a
    local-path one on its team's machine works; a repository whose source is being edited or
    removed while a line in it is open is refused. The teamlead's brief names each
-   repository's place (`<data>/repos/<project>/<repository>/`), which ones cannot be used
-   here, and `.local/` at the project's level. The approval mode an agent is started with is
+   repository's base (`<data>/repos/<project>/<repository>/`, or the local path), **its
+   worktrees place (`<data>/repos/<project>/<repository>.worktrees/`)**, which repositories
+   cannot be used here, and `.local/` at the project's level. The approval mode an agent is started with is
    the project's, or that machine's for the project when set.
 9. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
    a handoff; a merge request on an open line; `team finish` with a waiting gate, an open
@@ -664,9 +669,9 @@ what the page's read call returns.
     shows them together, and one merged while the other failed is shown as exactly that.
     Two intents: the manager gives intent 1 the
     turn, sends intent 2 back with "take the result in first", and intent 2 makes a new
-    request for a new commit. `merge done` run twice records once. A project with a local
-    path is delegated to its own machine while another machine is the page machine, and its
-    team merges there.
+    request for a new commit. `merge done` run twice records once. An intent that
+    needs a repository with a local path is delegated to that repository's machine while
+    another machine is the page machine, and its team merges there.
     Also recorded, not refused: a merge request with no review shows "no review of this commit";
     a review on the implementer's model is accepted and shown; a review of another line with
     the same commit is not counted; the task shows what was asked for and what was reported,

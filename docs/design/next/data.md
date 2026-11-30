@@ -269,7 +269,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 
 | Column | |
 |---|---|
-| `project_id`, `name` | The name is unique within the project (the unique index is `project_id`, `name`, `owner`) and is a plain directory name |
+| `project_id`, `name` | The name is unique within the project (the unique index is `project_id`, `name`, `owner`) and is a plain directory name. **It is not `.local`, does not end in `.worktrees`, and is not changed after the repository is made**: the places follow from it |
 | `source_kind`, `source`, `source_machine?` | **Its own code source**: `remote` with a URL; or `local` with a path and the machine it is on |
 | `state` | `active` / `removed` |
 
@@ -382,8 +382,8 @@ in; empty, with the next three, for a line that produces no code), `branch?`, `b
 that the project's queue reads it without the line), `branch`, `head_sha` (the exact
 candidate commit), `state`: `requested` / `withdrawn`.
 
-**`merge_result`** — `request_id`, **`repository_id`**, `request_sha` (the candidate that was
-merged or tried),
+**`merge_result`** — key: `request_id`, `owner`. **`repository_id`**, `request_sha` (the
+candidate that was merged or tried),
 `outcome`: `merged` / `failed`, `merged_sha?` (the resulting commit), `how?`
 (`fast-forward` / `merge-commit` / `other`), `note?` (why it failed). At most one per
 request on a machine; the page reads the one written by the request's own machine.
