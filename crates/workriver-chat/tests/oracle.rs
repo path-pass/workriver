@@ -12,8 +12,7 @@
 //! `waiting` and `in_progress` (each side) are compared with what a reference computes by
 //! scanning every row of chat's tables: no bound, no cache, nothing derived.
 //!
-//! `ORACLE_HISTORIES` sets how many histories run (default below); `ORACLE_SEED` runs one;
-//! `ORACLE_UNPLACED=time` reads unplaced messages by time and id, as ea8ea26 did.
+//! `ORACLE_HISTORIES` sets how many histories run (default below); `ORACLE_SEED` runs one.
 
 mod common;
 
@@ -80,7 +79,6 @@ fn code(r: &Recipient) -> String {
 #[derive(Clone, Debug)]
 struct Row {
     id: String,
-    rowid: i64,
     created_at: String,
     project: String,
     intent: Option<String>,
@@ -110,10 +108,10 @@ struct Records {
 }
 
 fn records(c: &Connection) -> Records {
-    let mut st = c.prepare("SELECT id, rowid, created_at, project_id, intent_id, recipient, recipient_side, ord FROM message").unwrap();
+    let mut st = c.prepare("SELECT id, created_at, project_id, intent_id, recipient, recipient_side, ord FROM message").unwrap();
     let messages = st
         .query_map([], |r| {
-            Ok(Row { id: r.get(0)?, rowid: r.get(1)?, created_at: r.get(2)?, project: r.get(3)?, intent: r.get(4)?, recipient: r.get(5)?, side: r.get(6)?, ord: r.get(7)? })
+            Ok(Row { id: r.get(0)?, created_at: r.get(1)?, project: r.get(2)?, intent: r.get(3)?, recipient: r.get(4)?, side: r.get(5)?, ord: r.get(6)? })
         })
         .unwrap()
         .map(|r| r.unwrap())
@@ -130,21 +128,6 @@ fn records(c: &Connection) -> Records {
     let mut st = c.prepare("SELECT id, project_id, team FROM delegation").unwrap();
     let delegation = st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))).unwrap().map(|r| r.unwrap()).collect();
     Records { messages, order, receipts, delegation }
-}
-
-/// How a channel without an order of its own (unplaced messages, an orderer lost) is read:
-/// by the time and id of each message (as built up to the fourth round) or by the order the
-/// messages came here.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Unplaced {
-    TimeAndId,
-    Arrival,
-}
-
-/// Arrival, as built from the fifth round; `ORACLE_UNPLACED=time` reads as ea8ea26 did.
-fn unplaced() -> Unplaced {
-    static READ: std::sync::OnceLock<Unplaced> = std::sync::OnceLock::new();
-    *READ.get_or_init(|| if std::env::var("ORACLE_UNPLACED").is_ok_and(|v| v == "time") { Unplaced::TimeAndId } else { Unplaced::Arrival })
 }
 
 impl Records {
@@ -235,10 +218,7 @@ impl Records {
             let open: Vec<&Row> =
                 spoken.iter().copied().filter(|m| m.project == project && m.intent == intent && codes.iter().any(|w| m.recipient.as_deref() == Some(w.0.as_str()))).filter(waiting).collect();
             fn by_unplaced<'r>(of: &[&'r Row]) -> Option<&'r Row> {
-                match unplaced() {
-                    Unplaced::TimeAndId => of.iter().copied().min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id))),
-                    Unplaced::Arrival => of.iter().copied().min_by_key(|m| m.rowid),
-                }
+                of.iter().copied().min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)))
             }
             let head = match self.orderer(&project, intent.as_deref()) {
                 Some(o) => {
@@ -294,7 +274,7 @@ struct World {
     /// The page machine that wrote P last: 0 (H) or 2 (G).
     writer: usize,
     /// This history's weights of the step kinds, in the order of `step`.
-    weights: [u64; 10],
+    weights: [u64; 11],
     /// A drain under way: the agent (as `agent` numbers them) and how many takes are left.
     streak: Option<(usize, usize)>,
     /// This history's weights of the recipients a post names, in the order of `post`.
@@ -319,14 +299,19 @@ fn streams() -> [Stream; 3] {
 impl World {
     fn new(seed: u64) -> World {
         let nodes = [node_delegating(H), node_delegating(X), node_delegating(G)];
+        let mut rng = Rng::new(seed);
         nodes[0].delegate(INTENT, X);
         nodes[0].delegate(OTHER_INTENT, X);
         nodes[0].delegate(HOME_INTENT, H);
-        for to in [1, 2] {
-            nodes[0].carry(&nodes[to], &Stream::PROJECT);
+        nodes[0].carry(&nodes[1], &Stream::PROJECT);
+        if rng.chance(50) {
+            nodes[0].carry(&nodes[2], &Stream::PROJECT);
+        } else {
+            // G's P is its own history, in which the team's intents are drafts: a channel
+            // whose orderer is lost wherever it replaces P.
+            nodes[2].delegate(HOME_INTENT, H);
         }
         let raw = [reader(&nodes[0]), reader(&nodes[1]), reader(&nodes[2])];
-        let mut rng = Rng::new(seed);
         // Each history has its own mix: posts, placing, carrying, taking the next, accepting
         // any, after the acceptance, replacing, delegating, doing one thing on both page
         // machines at once.
@@ -388,6 +373,7 @@ impl World {
             6 => self.replace(),
             7 => self.delegation(),
             8 => self.twin(),
+            9 => self.burst(),
             _ => {
                 // An agent's queue drained, one take and refusal per step.
                 let who = self.rng.below(5);
@@ -396,6 +382,28 @@ impl World {
             }
         };
         self.log.push(what);
+    }
+
+    /// Many messages at once from X to one recipient, in one channel: queues longer than a
+    /// lookup looks at one by one.
+    fn burst(&mut self) -> String {
+        let (scope, place) = *self.rng.pick(&[(0, 0), (1, 0), (2, 1)]);
+        let (scope, place) = ([lead(), worker(), manager()][scope].clone(), [intent_main(), project_main()][place].clone());
+        let routing = self.rng.pick(&[to(WORKER, on(X)), to_lead(), to_manager(), to(MANAGER, Side::Project)]).clone();
+        let k = 20 + self.rng.below(41);
+        let n = &self.nodes[1];
+        let posted = n
+            .write(&on(X), |u| {
+                let mut posted = 0;
+                for _ in 0..k {
+                    if n.chat.post(u, &scope, place.clone(), "m", routing.clone(), AuthorTurn(None), None).is_ok() {
+                        posted += 1;
+                    }
+                }
+                Ok(posted)
+            })
+            .unwrap_or(0);
+        format!("X posts {posted} at once as {:?} to {:?}", scope.who, routing.recipient)
     }
 
     /// The same work on both page machines, back to back (their clocks may agree to the
@@ -680,17 +688,13 @@ impl World {
         let w = self.writer;
         let n = &self.nodes[w];
         let intent = *self.rng.pick(&[INTENT, OTHER_INTENT]);
-        let team = *self.rng.pick(&[X, H, ""]);
+        let team = *self.rng.pick(&[X, H]);
         let got = n.write(&Side::Project, |u| {
             let c = u.conn();
-            let r = if team.is_empty() {
-                c.execute("DELETE FROM delegation WHERE id = ?1", [intent])
-            } else {
-                c.execute(
-                    "INSERT INTO delegation(id, owner, project_id, team) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET team = excluded.team",
-                    params![intent, u.owner(), PROJECT, team],
-                )
-            };
+            let r = c.execute(
+                "INSERT INTO delegation(id, owner, project_id, team) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET team = excluded.team",
+                params![intent, u.owner(), PROJECT, team],
+            );
             r.map_err(workriver_store::fault)?;
             Ok(())
         });

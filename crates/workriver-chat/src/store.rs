@@ -198,14 +198,15 @@ pub trait Port: Backend {
 
     /// The first waiting message written in a machine stream for one of `codes` in the
     /// channel: of those `orderer` placed, the first by the `pos` it gave them; when it placed
-    /// none that waits, or the channel has no orderer now (`orderer` none), the first in the
-    /// order they came here. Its cost does not grow with what was handed over before: the
+    /// none that waits, or the channel has no orderer now (`orderer` none), the first by time
+    /// and id. Its cost does not grow with what was handed over before: the
     /// backend may start where [`Port::settle`] found everything settled.
     fn head(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
 
     /// After this unit inserted a receipt of a message in `channel` (`orderer`: the side that
-    /// orders it now, if any): notes, for each of `codes`, how far this side's receipts settle
-    /// the code's machine-stream messages there, so that [`Port::head`] starts there. What it
+    /// orders it now, if any): notes, for each of `codes`, how far the code's machine-stream
+    /// messages there are settled (each with the receipt of the side it names, whichever unit
+    /// asks), so that [`Port::head`] starts there. What it
     /// notes is derived from chat's records and decides nothing: whether a message waits is
     /// its receipt's alone. A backend whose `head` keeps within its bound without it does
     /// nothing here; the rules never read its answer.

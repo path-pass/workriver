@@ -101,15 +101,17 @@ impl Schema {
     /// compute it again. The store empties every one of them inside the transaction of every
     /// whole-content apply, whichever stream it replaces ([`crate::Store::apply_whole`]); an
     /// increment and a local write leave them to their owner. Each must exist when the store
-    /// opens; none may be a synced table or one of the store's own.
+    /// opens, with no trigger on it (its delete must empty it); none may be a synced table or
+    /// one of the store's own. A later call adds to the tables an earlier one registered; a
+    /// table registered twice is refused.
     pub fn with_derived(mut self, tables: &[&'static str]) -> Result<Schema> {
-        for (i, d) in tables.iter().enumerate() {
+        for d in tables {
             let synced = self.versions.last().is_some_and(|v| v.tables.iter().any(|t| t.name.eq_ignore_ascii_case(d)));
-            if !is_identifier(d) || OWN_TABLES.contains(d) || d.starts_with("sqlite_") || synced || tables[..i].iter().any(|o| o.eq_ignore_ascii_case(d)) {
+            if !is_identifier(d) || OWN_TABLES.contains(d) || d.starts_with("sqlite_") || synced || self.derived.iter().any(|o| o.eq_ignore_ascii_case(d)) {
                 return Err(Error::Registry(format!("{d}: not a name a derived table may have")));
             }
+            self.derived.push(d);
         }
-        self.derived = tables.to_vec();
         Ok(self)
     }
 

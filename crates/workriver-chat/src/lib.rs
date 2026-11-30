@@ -25,9 +25,8 @@
 //! ```
 //!
 //! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
-//! names `workriver-store`. State it owns: its four tables and two local tables derived from
-//! them, `chat_settled` and `chat_hole` (behind the port; NOTES, Deviations), and, in memory,
-//! the subscribers.
+//! names `workriver-store`. State it owns: its four tables and one local table derived from
+//! them, `chat_settled` (behind the port; NOTES, Deviations), and, in memory, the subscribers.
 
 pub mod sqlite;
 
@@ -359,8 +358,7 @@ impl<B: ChatStore> Chat<B> {
     /// channel the `pos` its orderer gave them and nothing else (an unplaced one after the
     /// placed); between channels each channel's head by time, then id. A role's
     /// code is sought only in the channels its scope's rule covers. Messages its orderer has not
-    /// placed, and those of a channel whose orderer cannot be found now, come in the order they
-    /// came here.
+    /// placed, and those of a channel whose orderer cannot be found now, come by time and id.
     fn spoken_head(&self, read: &B::View<'_>, who: &[Addressed]) -> Result<Option<Waiting>> {
         let mut heads: Vec<Waiting> = Vec::new();
         let mut seen: Vec<ChannelKey> = Vec::new();
@@ -376,8 +374,8 @@ impl<B: ChatStore> Chat<B> {
                 };
                 let codes: Vec<Recipient> = who.iter().filter(|a| a.covers(&channel)).map(|a| a.recipient.clone()).collect();
                 // A channel with no orderer now (its intent's delegation is gone) has no order
-                // to read: its messages wait in the order they came, each offered without its
-                // body, so that accepting it records `not_visible` (chat.md 4).
+                // to read: its messages wait by time and id, each offered without its body, so
+                // that accepting it records `not_visible` (chat.md 4).
                 let orderer = self.info(read, &at)?.filter(|i| i.key == channel).map(|i| i.orderer);
                 let head = self.b.head(OWN, read, &channel, orderer.as_ref(), &codes)?;
                 heads.extend(head);

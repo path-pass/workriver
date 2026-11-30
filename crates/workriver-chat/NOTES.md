@@ -18,16 +18,14 @@ built as written.
 4. **The hand-over order of machine-stream messages, as built.** Within a channel: the `pos`
    the channel's orderer gave them, and nothing else (no timestamp of the message or of its
    order row); the channel's placed messages are walked in `pos` order up to the first one
-   waiting. A waiting message its orderer has not placed comes after the placed ones, **in
-   the order it came here** (until the fourth round: by time and id). Between channels: each
-   channel's head, by the message's time, then id. A role's code is sought only in the
-   channels its scope's rule covers (a manager's project, a teamlead's intent); an agent's own
-   code in every channel. A channel whose orderer cannot be found now (its intent's delegation
-   gone after P was replaced) has no order to read: its waiting messages are offered in the
-   order they came here, each without its body, so that accepting it records `not_visible`
-   (chat.md 4). Arrival order is the one order of unplaced messages a lookup can seek
-   without walking what was handed over: a time is the writer's clock, and a message written
-   long ago can come here last.
+   waiting. A waiting message its orderer has not placed comes after the placed ones, by time
+   and id; so do the waiting messages of a channel whose orderer cannot be found now (its
+   intent's delegation gone after P was replaced), each offered without its body, so that
+   accepting it records `not_visible` (chat.md 4). Between channels: each channel's head, by
+   the message's time, then id. A role's code is sought only in the channels its scope's rule
+   covers (a manager's project, a teamlead's intent); an agent's own code in every channel.
+   Every order is a function of the rows: applying the same whole content again changes none
+   (the fifth round read the unplaced by arrival here, which a whole content renumbers).
 5. **Steps after the acceptance on a delivery whose input left P.** `reconciling`, `confirm`,
    `end_unconfirmed` and `turn_ended` all go through one function that ends such a receipt
    (in progress, its message gone) `input_lost`, whatever the step asked, and answers without
@@ -77,7 +75,9 @@ built as written.
     created_at, id) WHERE intent_id IS NULL` for a channel's tail and placing;
     `message(recipient, ord, created_at, id)` for the inputs that wait for an agent;
     `message(recipient, ord, project_id, intent_id)` for its machine-stream messages, channel
-    by channel, in the order they came here (the index ends in the rowid);
+    by channel, in the order they came here (the index ends in the rowid: the bounds' walks
+    by arrival), and `message(recipient, ord, project_id, intent_id, created_at, id)` for the
+    same by time and id;
     `message(recipient_side, ord)` for `waiting`; `message(author, author_generation,
     author_turn)`; the partial `message(resend_of)`; `chat_delivery(agent_id, progress,
     reason)`, `(agent_id, generation, turn)` and `(owner, progress, reason)`.
@@ -86,97 +86,90 @@ built as written.
 
 ## Deviations
 
-- **Two local tables of the SQLite adapter, derived** (data.md 6.3 lists neither):
-  `chat_settled` — key `recipient` (a code), `project_id`, `intent_id` (empty for none),
-  `side` (the `owner` of the receipts it rests on); `arrived` (a rowid of `message`),
-  `orderer`, `placed` (a `pos` of that orderer) — and `chat_hole` — key `project_id`,
-  `intent_id`, `orderer`, `pos`; `message_id`. Both are registered with the store as derived
-  (`sqlite::derived()`, `Schema::with_derived`), so **every whole-content apply empties them
-  in its transaction**, whichever stream it replaces. They decide nothing: a message waits
-  exactly when it has no receipt of the side it names; they only say where a search may
-  start. Emptying them loses nothing but the time to derive them again.
+- **A local table of the SQLite adapter, derived** (data.md 6.3 does not list it):
+  `chat_settled`, key `recipient` (a code), `project_id`, `intent_id` (empty for none);
+  `arrived` (a rowid of `message`), `at`, `at_id` (a time and id), `orderer`, `placed` (a
+  `pos` of that orderer), `passed` (a rowid). Registered with the store as derived
+  (`sqlite::derived()`, `Schema::with_derived`): **every whole-content apply empties it in
+  its transaction**, whichever stream it replaces. It decides nothing: a message waits
+  exactly when it has no receipt of the side it names; the table only says where a search
+  may start. Emptying it loses nothing but the time to derive it again.
+
+  **Settled** is the message's own state: it has the receipt of the side it names. Which
+  side wrote that receipt, and which side's unit derives the bounds, does not enter: a team
+  that moved from G to X finds a message G settled settled, and one that names G and has no
+  receipt waiting, as the lookup does. So the bounds have no side; any unit that inserts a
+  receipt moves them.
+
+  **What they say**, for a row `(c, channel)`, of the code's machine-stream messages there:
+  - (A) every one with a rowid up to `arrived` is settled;
+  - (T) every one with a rowid up to `passed` and a time and id up to `(at, at_id)` is
+    settled;
+  - (P) every row of `orderer` with a `pos` up to `placed` whose message has a rowid up to
+    `passed` is not the code's waiting message (`placed` and `passed` are about the orderer
+    they were derived with; another, or none, starts them from nothing).
 
   **Written** only by `settle`, in the unit that inserts a receipt (`accept`), for every code
-  of the target agent that covers the channel (its id; its role's where its scope covers the
-  channel) and the message's own: so an agent's two codes move on together. Each bound goes on
-  from where it is, up to the first message not settled for the unit's side; what it passes,
-  it passes once.
-
-  **What they say**, for a row `(c, channel, S)`:
-  - (A) every machine-stream message of `c` in the channel with a rowid up to `arrived`
-    names `S` and has `S`'s receipt;
-  - (P) every row of `orderer` in the channel with a `pos` up to `placed` whose message is
-    here now and is a waiting machine-stream message of `c` is in `chat_hole`. (`settle`
-    passes a row whose message is here only when it is settled for `c` on `S`, and keeps a
-    row whose message is not here as a hole; a hole is dropped only when its message is here
-    and waits for nobody: an input, a message for the user or for nobody, or one with the
-    receipt of the side it names.)
+  of the target agent that covers the channel and the message's own. `arrived` and `at` go on
+  over settled messages (by arrival, by time and id); `placed` over rows whose message is not
+  here, or is not the code's waiting message; `passed` over messages that are settled, or
+  that wait and are later than `at` and not placed at or below `placed` (those the walks
+  from `at` and from `placed` find). What a bound passes, it passes once.
 
   **Why they stay true with no check at read time** (a proof sketch). Between two whole
-  contents, chat's rows change only by local units and increments (store NOTES 16). Neither
-  deletes a message, an order row or a receipt (chat deletes none; an owner's increments
-  carry what the owner did), and neither rewrites a message's recipient, side or `ord`. So:
-  - *A message* that comes (a local post, an increment) gets a rowid above the largest
-    here; the message at `arrived` is still here, so the new one sorts above (A)'s bound
-    and (A) speaks of it not at all. It sorts below nothing.
-  - *An order row* that comes is the orderer's next: an increment continues the orderer's
-    history (a copy of another history comes whole, and empties the tables), and the
-    orderer gives `pos` as one more than its highest; a local placement does the same. So it
-    sorts above `placed`. A message that comes for a row already passed (its row came first,
-    or it left with a P that was replaced and its row stayed) sorts below `placed` by its
-    `pos`: it is in `chat_hole`, where the lookup looks.
-  - *A receipt* that comes, or changes, only settles more; none is taken away.
-  - *The orderer changes* (a delegation moves or goes): `placed` is read only with the
-    orderer it was derived for; `arrived` does not depend on one.
-  - *A unit rolls back*: what it derived rolls back with it.
-  - *A whole content* replaces a stream: the rows may leave, come back with other rowids,
-    come in another order or from another history; the tables are emptied in that
-    transaction, and derived again from the synced rows by the next receipts.
+  contents, chat's rows change only by local units and increments (store NOTES 16); neither
+  deletes a message, an order row or a receipt, nor rewrites a message's recipient, side,
+  time or `ord`. So:
+  - *A message* that comes gets a rowid above the largest here; the message at each rowid
+    bound is still here, so the new one is above `arrived` and `passed`: (A), (T) and (P)
+    speak of it not at all. That is how a message older than `at`, or one whose order row
+    came first and was passed while it was not here, is still found: the lookup looks at what
+    came after `passed`.
+  - *An order row* that comes is its orderer's next (an increment continues that history; a
+    local placement is one more than the highest), so it is above `placed`.
+  - *A receipt* that comes, or changes, only settles more; none is taken away. A message
+    settled stays settled whichever side asks.
+  - *A walk* passes a waiting message only where the claim allows it: `at` and `arrived` never
+    pass one; `placed` never passes a waiting message of the code that is here; `passed` only
+    one later than `at` and not placed at or below `placed`, and neither bound can later move
+    past it while it waits (the walks stop at it); if its orderer places it later, the row is
+    above `placed`.
+  - *The orderer changes* (a delegation moves, or a P without it replaces this one):
+    `placed` and `passed` start again; `arrived` and `at` have no orderer.
+  - *A unit rolls back*: what it derived rolls back with it. *A whole content*: the table is
+    emptied in that transaction.
 
-  So the probes of the fourth round (the anchor receipt's time, the message at `arrived`,
-  the order row at `placed`) are gone: each tried to tell a replacement after the fact, and
-  a replacement no longer leaves anything to tell. None is kept: no increment can break (A)
-  or (P).
+  **The lookup** (`Port::head`, per code; then placed heads by `pos`, else unplaced by time
+  and id). Every waiting message of the code came after `arrived` (A): when at most 32 did,
+  they are looked at one by one. Otherwise: those that came after `passed` and wait (late
+  ones), the orderer's rows walked from `placed` to the first waiting one, and the unplaced
+  walked by time and id from `at`; with neither `placed` nor `at` derived, no message can be
+  late and the first is not done. A placed message that is not here costs one step of the
+  walk that passes it, once; nothing after.
 
-  **The lookup** (`Port::head`, per code, then the codes' heads compared: placed by `pos`,
-  else unplaced by arrival). Every waiting message of `c` came after `arrived` (A). When no
-  more than 32 did, they are looked at one by one. Otherwise: the orderer's rows are walked
-  from `placed` to the first waiting one; the holes at or below `placed` are looked at (P);
-  and, when no placed message waits, the messages after `arrived` are walked in the order
-  they came to the first waiting unplaced one. With no orderer, that last walk alone.
-
-  The sentence data.md 6.3 would need is under TEXT in the delivery note: chat's two derived
-  tables, of its SQLite adapter, registered with the store as derived.
-
-  A rule they rest on that the store cannot check: a schema step that rewrites `message`,
-  `chat_order` or `chat_delivery` (copies them in another order, renumbers rowids) empties
-  `chat_settled` and `chat_hole` in the same step. `VACUUM` may renumber rowids too; the
-  store runs none.
+  A rule the store cannot check: a schema step that rewrites `message`, `chat_order` or
+  `chat_delivery` (copies them in another order, renumbers rowids) empties `chat_settled` in
+  the same step. `VACUUM` may renumber rowids too; the store runs none.
 
 ## Open
 
 - **The inputs** still walk what was handed over: the first waiting input of an agent skips
   the inputs already receipted for it (1,200,015 VM steps behind 60,000, against 1,215
   behind 60), and `waiting` with no `after` skips the side's receipted inputs. A bound by
-  `ord` in `chat_settled` would do it (data.md 6.1: the counter moves in the input's own
-  transaction, and P's increments continue its history), with no check now that the store
-  empties the table. Not in this round.
-- **Where a lookup still walks**: a code's first lookup in a channel where more than 32 of
-  its messages came since its arrival bound walks the orderer's rows from its `placed`
-  (none yet: the channel's start) to its first waiting one, through others' messages; after
-  the first receipt of that agent in the channel, no more. The holes at or below the bound
-  are looked at on each lookup that walks: as many as placed messages that are not here (a
-  replaced P's inputs placed in an intent channel), not as many as were handed over.
+  `ord` in `chat_settled` would do it. Not in this round.
+- **Where a lookup still walks**: the first lookup after many of a code's messages came, and
+  before its agent's next receipt in the channel, looks at each of them for a late one (they
+  came after `passed`); a code's first lookup in a channel where more than 32 of its messages
+  came since its arrival bound walks the orderer's rows from its `placed` through others'
+  messages. Each once per arrival and receipt, not per message handed over.
 - **Derived only where a receipt is inserted.** A machine that got the receipts instead (a
-  new page machine that adopted P; a copy replaced whole) has no bounds until its side
-  inserts a receipt in that channel: until then each lookup there is the walk from the
-  channel's start, also on an empty queue (architecture check P3-5). Correct, only slow; the
-  side's own reaction could derive them in a unit if it shows.
+  new page machine that adopted P; any copy after a whole content) has no bounds until a
+  receipt is inserted there for the code and channel: until then its lookups walk from the
+  channel's start (architecture check P3-5).
 - **Finding the channels** still visits each channel the code ever had a message in; the
   tail and the placing of a channel skip the messages another stream wrote that are placed
   already (unchanged).
-- **`MachineId`** is still written by hand beside the `ids!` macro, with its own error type
-  (architecture check P3-6): the store names `BadMachineId`; not changed here.
+- **`MachineId`** is still written by hand beside the `ids!` macro (architecture check P3-6).
 - **The two resend questions** are built as reading (a) of each, in the one function
   `resendable`: only the user's own message, once per message.
 - **A receipt of a wrong side whose message is gone** still holds the agent it names: with

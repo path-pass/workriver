@@ -101,8 +101,12 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     replaces), after the copy's rows are in and before the verification; a refused or rolled
     back replacement leaves them as they were. Increments and local writes leave them to
     their owner, who keeps them true under those. Each must exist when the store opens; none
-    may be a synced table or one of the store's own. The commit's table list does not name
-    them: they are nobody's notice. What an owner may then rely on, between two whole
+    may be a synced table or one of the store's own, and none may have a trigger (the store
+    must be sure its delete empties it): both checked when the store opens, and, when it
+    migrates, inside the newest version's transaction, so a step that left one out commits
+    nothing (the version, the packets and the progress stay as they were). A second
+    `with_derived` adds to the first; a table registered twice is refused. The commit's
+    table list does not name them: they are nobody's notice. What an owner may then rely on, between two whole
     contents: rows arrive only by local writes and increments; an increment of a stream
     continues that stream's history (a copy of another history comes whole). A schema step
     that rewrites a table a derived table was computed from must empty that derived table
