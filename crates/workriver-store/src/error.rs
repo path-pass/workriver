@@ -232,8 +232,8 @@ fn kind(e: &Error) -> FaultKind {
 fn sql_kind(e: &rusqlite::Error) -> FaultKind {
     use FaultKind::*;
     match e {
-        // SQLite uses SQLITE_ERROR for a missing table or column in an adapter's SQL.
-        // rusqlite includes the SQL and offset when SQLite identifies the token.
+        // SQLite has no result code specific to a missing table or column. Its diagnostic
+        // carries the cause, whether or not rusqlite also has a token offset.
         rusqlite::Error::SqliteFailure(code, Some(msg)) | rusqlite::Error::SqlInputError { error: code, msg, .. }
             if code.code == ErrorCode::Unknown && missing_schema_object(msg) => Broken,
         rusqlite::Error::SqliteFailure(f, _) => match f.code {
@@ -244,10 +244,12 @@ fn sql_kind(e: &rusqlite::Error) -> FaultKind {
             ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => Broken,
             _ => Refused,
         },
-        // A row that is not its record: a value of another type, or none where one must be.
+        // The result lacks a column, value or row the adapter requires.
         rusqlite::Error::FromSqlConversionFailure(..)
         | rusqlite::Error::IntegralValueOutOfRange(..)
         | rusqlite::Error::Utf8Error(..)
+        | rusqlite::Error::InvalidColumnName(..)
+        | rusqlite::Error::InvalidColumnIndex(..)
         | rusqlite::Error::InvalidColumnType(..)
         | rusqlite::Error::QueryReturnedNoRows
         | rusqlite::Error::QueryReturnedMoreThanOneRow => Broken,
@@ -256,8 +258,10 @@ fn sql_kind(e: &rusqlite::Error) -> FaultKind {
 }
 
 fn missing_schema_object(message: &str) -> bool {
-    message.starts_with("no such table: ") || message.starts_with("no such column: ")
+    message.starts_with("no such table: ")
+        || message.starts_with("no such column: ")
         || (message.starts_with("table ") && message.contains(" has no column named "))
+        || (message.starts_with("cannot join using column ") && message.ends_with(" - column not present in both tables"))
 }
 
 /// Text received from elsewhere, as an error may show it: escaped and at most 64 characters.

@@ -74,13 +74,22 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     SQLite's full disk, I/O, cannot-open, out-of-memory, lock-protocol, schema-changed and
     interrupted are `Unavailable` (nothing was written; the same call may succeed later), as
     are `WriterHeld` and filesystem I/O errors other than an invalid filename or input
-    (a refused path). A missing table or column in an adapter or store query is `Broken`.
-    Corrupt and not-a-database, a value of another type, and a query that finds no row
-    or more than one where one is expected are also `Broken`, as are `NotWal`,
-    `WrongMachine`, `BadMeta`, `Registry` and
-    `SchemaTooNew` (a database this code cannot use as it is). Everything else, the errors
-    of an apply among them, and any other SQLite error (a constraint, a refused statement)
-    is `Refused`. `sync` reads the store's `Error` itself, not a `Fault`.
+    (a refused path).
+
+    A mismatch between the storage and the record the code expects is `Broken`. During
+    preparation, SQLite reports a missing table or column in its diagnostic, including a
+    column a join requires on both sides. During row decoding, rusqlite reports a missing
+    column by name or index, a wrong type or a value it cannot decode. Finding zero or
+    multiple rows where exactly one is required is also `Broken`, as are a corrupt file,
+    a file SQLite cannot recognize, `NotWal`, `WrongMachine`, `BadMeta`, `Registry`,
+    `SchemaTooNew` and a registered schema mismatch (`Schema`).
+
+    A request that violates a constraint or the store's write or apply rules is `Refused`.
+    This includes a duplicate key, a statement denied by the guard and invalid input to a
+    SQL function. SQLite uses the generic `SQLITE_ERROR` for both missing schema objects
+    and other failures, so the missing-object classification uses the diagnostic. Other
+    unlisted errors remain `Refused`. The fault retains the original error text. `sync`
+    reads the store's `Error` directly.
 
 15. **A panic inside a unit** rolls its transaction back and turns the guard off, so the
     lock it poisoned guards a consistent store; `Sqlite` takes the lock back and goes on.
