@@ -153,6 +153,7 @@ pub enum Action {
     RecordCheck,
     CarryOutTeamleadOrder,
     RememberManagerClosed,
+    SpawnLaunch,
 }
 
 impl Action {
@@ -287,6 +288,7 @@ impl Action {
             RecordCheck => "record a behaviour test",
             CarryOutTeamleadOrder => "carry out a teamlead's stop or close",
             RememberManagerClosed => "remember a manager closed by the user",
+            SpawnLaunch => "spawn a claimed launch",
         }
     }
 }
@@ -723,4 +725,5 @@ static INVENTORY: &[Row] = &[
     row("X22", Reaction, &[A::RecordCheck], WORKRIVER),
     row("X23", Reaction, &[A::CarryOutTeamleadOrder], WORKRIVER),
     row("X24", Reaction, &[A::RememberManagerClosed], WORKRIVER),
+    row("X25", Reaction, &[A::SpawnLaunch], WORKRIVER),
 ];

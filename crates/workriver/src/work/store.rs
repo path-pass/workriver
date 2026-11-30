@@ -302,6 +302,8 @@ pub trait Port: Backend {
     /// Needs: read in a unit, no other unit gives it one before that unit commits (at most
     /// one).
     fn blind_held(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
+    /// The tasks `agent` holds that are `doing`, by id.
+    fn doing_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
     /// Records that `task` comes after `after`.
     fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault>;
     /// What each of `tasks` comes after, with that task's state when it is here: (task,

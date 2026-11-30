@@ -1527,6 +1527,17 @@ pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &Reposi
     b.open_line_in(O, view, repository)
 }
 
+/// The team `machine` wrote for `intent`, for a module that authorizes its own row
+/// (`agents`: a launch's team, the fence of `agent start` and `agent resume`).
+pub fn team<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
+    b.team(O, view, intent, machine)
+}
+
+/// The tasks `agent` holds that are `doing` (`agents`' idle reminders).
+pub fn doing_of<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
+    b.doing_of(O, view, agent)
+}
+
 /// An intent, for a module that authorizes its own row.
 pub fn intent<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<Option<Intent>, Fault> {
     b.intent(O, view, id)

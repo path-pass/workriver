@@ -37,12 +37,13 @@ fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     projects::sqlite::v1(conn)?;
     workriver::work::sqlite::v1(conn)?;
     workriver::merges::sqlite::v1(conn)?;
+    workriver::agents::sqlite::v1(conn)?;
     workriver_chat::sqlite::create(conn)?;
     stand::v1(conn)
 }
 
 pub fn schema() -> Schema {
-    let mut tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat();
+    let mut tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1, workriver::agents::sqlite::V1].concat();
     tables.extend(workriver_chat::sqlite::tables());
     Schema::new(vec![Version { tables, step: v1 }]).unwrap()
 }
@@ -120,7 +121,8 @@ impl Node {
         let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i))));
-        Node { dir, b, me, facts: Box::leak(Box::default()), stand: Box::leak(Box::new(Stand { b })), remembered: Arc::default(), chat }
+        let data = dir.path().to_path_buf();
+        Node { dir, b, me, facts: Box::leak(Box::default()), stand: Box::leak(Box::new(Stand { b, data })), remembered: Arc::default(), chat }
     }
 
     fn here(&self, service_runs: bool) -> Here<Sqlite> {

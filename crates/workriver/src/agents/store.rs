@@ -1,0 +1,197 @@
+//! The port of `agents` (code.md 4.5): its records and their reads and writes, in its own
+//! terms, and its change notice. `agent`, `machine_harness` and `reminder` are each the
+//! record of the machine they are about (data.md 2): a unit that writes one is opened for
+//! that machine's side. The module is private: outside `agents` the port is the bound
+//! [`super::AgentsStore`] and nothing more, and every method takes [`Own`], which only
+//! `agents` can make (code.md 4.5 item 2).
+
+use std::time::SystemTime;
+
+use workriver_unit::{Backend, Fault};
+
+use crate::access::Role;
+use crate::ids::{AgentId, IntentId, MachineId, ProjectId};
+
+/// The witness of a call from inside `agents`.
+#[derive(Clone, Copy)]
+pub struct Own(pub(in crate::agents) ());
+
+/// Where an agent is (runtime.md 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AgentState {
+    /// Its row is the launch's claim; nothing has confirmed a process yet.
+    Starting,
+    Idle,
+    Working,
+    /// An approval waits.
+    Blocked,
+    WaitingQuota,
+    /// The connection to its sidecar is gone; not known dead.
+    Lost,
+    /// Known dead; can be recovered.
+    Stopped,
+    Closed,
+}
+
+impl AgentState {
+    /// Every state, for a read that wants them all.
+    pub const ALL: [AgentState; 8] =
+        [AgentState::Starting, AgentState::Idle, AgentState::Working, AgentState::Blocked, AgentState::WaitingQuota, AgentState::Lost, AgentState::Stopped, AgentState::Closed];
+
+    /// A process of it is believed to run.
+    pub fn running(self) -> bool {
+        matches!(self, AgentState::Idle | AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota)
+    }
+}
+
+/// Who started an agent, or who closed it (data.md 6.2: an agent id, `human`, `workriver`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum By {
+    Human,
+    Agent(AgentId),
+    Workriver,
+}
+
+/// An agent's row (data.md 6.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agent {
+    pub id: AgentId,
+    /// The machine it runs on: whose record this is.
+    pub machine: MachineId,
+    pub project: ProjectId,
+    /// A manager has none.
+    pub intent: Option<IntentId>,
+    pub role: Role,
+    pub name: String,
+    /// What it was started with.
+    pub harness: String,
+    pub model: Option<String>,
+    pub dir: String,
+    /// What the harness reports it really runs; none when not reported.
+    pub runs_model: Option<String>,
+    pub runs_version: Option<String>,
+    /// The harness's own session id.
+    pub session: Option<String>,
+    pub generation: u32,
+    pub turn: u32,
+    pub state: AgentState,
+    pub state_since: SystemTime,
+    pub quota_until: Option<String>,
+    pub started_by: By,
+    /// Who closed it, which generation, and the start counter of its intent (or of its
+    /// project, for a manager) at that moment: written when a close is accepted (the fence).
+    pub closed_by: Option<By>,
+    pub closed_generation: Option<u32>,
+    pub closed_try: Option<i64>,
+    /// JSON: what the close ended and what it left. None until the close is accounted for.
+    pub close_outcome: Option<String>,
+    /// Why the last start of this generation failed, as the harness said it. DEVIATION:
+    /// data.md 6.2 has no column for a worker's failed start (a teamlead's is
+    /// `team.fail_reason`), and README 9.1 item 13 wants the harness's error returned as it is.
+    pub start_error: Option<String>,
+}
+
+impl Agent {
+    /// A close of this generation was accepted: the fence (inputs.md 2.4).
+    pub fn fenced(&self) -> bool {
+        self.closed_generation == Some(self.generation)
+    }
+
+    /// The fence is down and the close is not accounted for yet: a close is owed.
+    pub fn close_owed(&self) -> bool {
+        self.fenced() && self.close_outcome.is_none()
+    }
+}
+
+/// A harness's quota as last seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quota {
+    Ok,
+    Exhausted,
+}
+
+/// A harness of a machine (data.md 6.2, `machine_harness`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Harness {
+    pub machine: MachineId,
+    pub harness: String,
+    /// The executable found and its version; none when not installed.
+    pub path: Option<String>,
+    pub version: Option<String>,
+    /// JSON: the models it offers, when it says. For reference only.
+    pub models: Option<String>,
+    pub seen_at: SystemTime,
+    pub passed_version: Option<String>,
+    pub check_result: Option<String>,
+    pub check_summary: Option<String>,
+    pub checked_at: Option<SystemTime>,
+    pub quota: Quota,
+    pub quota_until: Option<String>,
+    pub quota_seen_at: Option<SystemTime>,
+}
+
+impl Harness {
+    pub fn installed(&self) -> bool {
+        self.path.is_some()
+    }
+}
+
+/// One reminder sent (runtime.md 6): its key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reminder {
+    /// The idle agent it is about.
+    pub subject: AgentId,
+    pub kind: String,
+    pub stage: u32,
+    /// When that idle period began: one reminder of a kind and stage per idle period.
+    pub idle_since: SystemTime,
+    pub machine: MachineId,
+}
+
+/// What changed of `agents`' records. A notice may say more than changed, never less.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AgentsChanged {
+    pub agents: bool,
+    pub harnesses: bool,
+    pub reminders: bool,
+}
+
+/// `agents`' port: its reads and writes, in its own terms. Only `agents` names it.
+pub trait Port: Backend {
+    /// Writes a new agent as `agent.machine`'s record: the unit must be opened for that side.
+    fn insert_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;
+    /// Writes an agent's row as it now is; its id, machine, project, intent and role stay.
+    fn update_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;
+    /// Needs: read in a unit, it cannot change before that unit commits (every check of an
+    /// agent's state, then write).
+    fn agent(&self, own: Own, view: &Self::View<'_>, id: &AgentId) -> Result<Option<Agent>, Fault>;
+    /// Every agent of an intent whose row is here, in the order they were made.
+    /// Needs: read in a unit, no other unit adds one before it commits (`team finish`).
+    fn agents_of(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault>;
+    /// The agent named `name` in `intent` (or, with none, among the project's managers).
+    /// Needs: read in a unit, no other unit takes the name before it commits.
+    fn named(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, name: &str) -> Result<Option<Agent>, Fault>;
+    /// The agents of `machine` in one of `states`, in the order they were made.
+    fn in_states(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, states: &[AgentState]) -> Result<Vec<Agent>, Fault>;
+    /// The agents of `machine` whose close was accepted and is not accounted for.
+    fn closes_owed(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault>;
+    /// The manager of `project` that runs on `machine`, if one was ever made there.
+    /// Needs: read in a unit, no other unit makes one before it commits.
+    fn manager(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault>;
+    /// A page of the agents of a project (`intent` none) or of an intent, in the order they
+    /// were made: after `after`, at most `limit`.
+    fn page(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, after: Option<&AgentId>, limit: u32) -> Result<Vec<Agent>, Fault>;
+
+    /// Writes a harness row of `harness.machine` as it now is, made or replaced.
+    fn put_harness(&self, own: Own, unit: &mut Self::Unit<'_>, harness: &Harness) -> Result<(), Fault>;
+    /// The harness rows of `machine`, by name.
+    fn harnesses(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Harness>, Fault>;
+
+    /// Whether that reminder was sent.
+    /// Needs: read in a unit, no other unit sends it before it commits.
+    fn reminded(&self, own: Own, view: &Self::View<'_>, reminder: &Reminder) -> Result<bool, Fault>;
+    fn put_reminder(&self, own: Own, unit: &mut Self::Unit<'_>, reminder: &Reminder) -> Result<(), Fault>;
+
+    /// Calls `f` after every committed change to these records, outside the unit.
+    fn watch(&self, own: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>);
+}

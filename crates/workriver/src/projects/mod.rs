@@ -625,6 +625,11 @@ pub fn project<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &ProjectId) -> R
     b.project(view, id)
 }
 
+/// The open projects, for a module that has authorized its own row (`agents`' X12).
+pub fn open_projects_here<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Project>, Fault> {
+    b.open_projects(view)
+}
+
 /// A repository, for a module that has authorized its own row (`line add` checks it is
 /// active and, for a local path, on this machine).
 pub fn repository<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &RepositoryId) -> Result<Option<Repository>, Fault> {
