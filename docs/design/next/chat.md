@@ -83,7 +83,7 @@ Three orders, each its own. **[one-way]**
 | Order | What it decides | Given by |
 |---|---|---|
 | Acceptance | Which of the user's inputs is looked at first | `ord` ([inputs.md](inputs.md) section 1.6) |
-| Hand-over, per agent | Which waiting message an idle agent gets next | The messages written in P first, by `ord`. Then the others: within one channel by `pos`; **between channels by the message's `created_at`, then its `id`** (a fixed order, not a promise about time). Every such message has its order row from its own transaction, so none waits for publication |
+| Hand-over, per agent | Which waiting message an idle agent gets next | Messages written in P first, by `ord`. For the others, take the head of each channel. Within a channel, placed messages come first by the current orderer's `pos`, then unplaced ones by `created_at` and `id`. If the channel has no orderer now, use `created_at` and `id` for all of them. **Between channel heads, use the message's `created_at`, then its `id`** |
 | Publication | Where a message stands in its channel | `pos` |
 
 ### 3.1 Publication
@@ -176,6 +176,18 @@ read.
   accepted for it: the acceptance writes nothing and answers "later", and the message stays
   without a receipt. The check is made in the accepting transaction, which the backend
   keeps serial with every other acceptance for that agent.
+- **Finding the next delivery does not read again what was handed over.** A backend may
+  keep how far the search has reached for a recipient. SQLite derives `chat_settled` for
+  machine-stream messages and `chat_settled_input` for P inputs in the unit that inserts
+  a receipt. The receipt of the side the message names settles it. The tables only shorten
+  the search, which starts again after any whole-content replacement ([data.md](data.md)
+  section 6.3).
+- **A role's message waits only on the side that answers for the role now.** For a manager
+  this is the page machine's side. For a teamlead it is the intent's team machine. Only the side
+  named when the message was written can receipt it. A message naming the former team
+  machine is skipped elsewhere, so it cannot hold up the new team's messages. The search
+  starts again when the answering side changes. A message addressed to an agent by id has
+  no role-side filter.
 - **A refusal may have no agent.** When the side finds nobody to accept for (`no_target`:
   no such agent on this side; `intent_abandoned`: the owner of a stopped team; or a void
   seen first for a role nobody holds), the receipt is `not_accepted` with that code and
@@ -474,10 +486,14 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   It takes no scope. It places at most `limit` messages and returns how many; the reaction
   calls it again, in a new unit, while it returns `limit`.
 
-**State the module owns**: `message`, `chat_order`, `chat_delivery`, `chat_read`. Nothing in
-memory but subscribers. The crate exports no table name and no SQL, except what its adapter
-hands to `node` to register its tables and create them (`sqlite::tables`, `sqlite::create`).
-Inside it, the rules call chat's storage port; the module `sqlite` implements the port for
+**State the module owns**: `message`, `chat_order`, `chat_delivery`, `chat_read`, and the
+SQLite adapter's two derived tables, `chat_settled` and `chat_settled_input`
+([data.md](data.md) section 6.3). Nothing in memory but subscribers. The crate exports no
+table name and no SQL except through its adapter's functions for `node`: `sqlite::tables`
+to register the synced tables, `sqlite::create` to create the schema and `sqlite::derived()`
+for `Schema::with_derived`. The caller names the backend when it supplies `team_of`
+(`Chat::<Sqlite>::new(b, work::team_of::<Sqlite>)`).
+Inside the crate, the rules call chat's storage port; the module `sqlite` implements the port for
 the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 `workriver-store` ([code.md](code.md) section 4.5).
 
