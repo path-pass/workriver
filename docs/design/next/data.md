@@ -1,4 +1,4 @@
-# next, revision 3.2: ownership, streams, ids, tables, transactions, packets
+# next, revision 3.3: ownership, streams, ids, tables, transactions, packets
 
 **Status: FIXED NOW.** Segment N1 builds on this file. The main document is
 [README.md](README.md). Chat's tables are in [chat.md](chat.md); the inputs' tables are in
@@ -44,15 +44,17 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 
 | Record | Stream | Why |
 |---|---|---|
-| `hub`, `machine`, `project`, `project_machine`, `intent`, `todo`, `merge` | P | Project-level decisions |
+| `hub`, `machine`, `project`, `project_machine`, `intent`, `todo` | P | Project-level decisions |
+| **`merge`: the place of a merge request in the order, and "your turn"** | P | The manager's coordination across intents |
 | `counter` (the inputs' `ord`) | P | Moved in the input's own transaction; goes with the role |
 | Every input of the user: a channel message, `gate_answer`, `approval_answer`, `agent_order` | P | The user writes only on the page machine |
 | The user's read position (`chat_read`) | P | The user's |
-| A manager's business writes (an intent made, delegated, abandoned; a merge recorded) | P | The manager acts for the project |
+| A manager's business writes (an intent made, delegated, abandoned; a merge request queued, given its turn, sent back) | P | The manager acts for the project |
 | A manager's words in any channel, **also in the channel of an intent that runs on the page machine itself** | P | The manager's speech is the project's, wherever the intent runs |
 | **A delivery to a manager** (`chat_delivery` whose recipient is the manager) | **P** | The page machine's side handles and receipts it; the receipt moves with the role |
 | The order row (`chat_order`) of a message in the project channel | P | The page machine orders the project channel |
 | `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `commit_link`, `merge_request`, `note` | M(team's machine) | The team's work |
+| **`merge_result`: which commit went in, or that the merge failed and why** | M(team's machine) | **The team merges, so the team records the result.** The manager never touches code |
 | A teamlead's or worker's words, in its intent's channel or a thread of it | M(that agent's machine) | An agent's speech belongs to the machine it runs on |
 | **A delivery to a teamlead or a worker** | M(that agent's machine) | The team's machine handles and receipts it |
 | The order row of a message in an intent channel or its threads | M(team's machine) | The team's machine orders its channel |
@@ -268,10 +270,12 @@ checked. **[one-way]** for the rule; the path is **[two-way]**.
 
 | Code source | Which machine can host a team | The place on a machine |
 |---|---|---|
-| A remote URL | Any registered machine | `<data>/repos/<project id>/`, fixed. The teamlead itself clones and fetches there, makes worktrees, works, removes them. The manager, on the page machine, fetches and merges at the same place there |
-| A local path | That machine only | That repository. The teamlead makes worktrees on it directly. The manager works there too, so the project can be delegated and merged only while that machine is the page machine |
+| A remote URL | Any registered machine | `<data>/repos/<project id>/`, fixed. The teamlead itself clones and fetches there, makes worktrees, works, **merges its line into the trunk when it has the turn, pushes**, and removes the worktrees |
+| A local path | That machine only | That repository. The teamlead makes worktrees on it directly and merges there. Which machine is the page machine does not matter |
 
-- workriver runs no git. It tells the agent the place, in the brief.
+- workriver runs no git. It tells the teamlead the place, in the brief.
+- **The page machine needs no checkout of any project.** A manager works in an empty
+  directory of its own, `<data>/projects/<project id>/`.
 - **Files that are not in git** (installed dependencies, local configuration, secrets,
   caches) are not solved in this version. One convention only: `<data>/repos/<project
   id>/.local/` is where such machine-local files of a project live, kept across worktrees.
@@ -297,8 +301,9 @@ There is no range of worker models: a worker's harness and model are the teamlea
 **`todo`** `+u` — `project_id`, `intent_id?`, `text`, `state`: `open` / `done`. The
 manager's own notes of what is unfinished; the brief reads them.
 
-**`merge`** `+u` — `request_id`, `request_sha`, `state`: `queued` / `merged` / `returned`,
-`merged_sha?`, `how?`, `note?`.
+**`merge`** `+u` — the manager's coordination of one merge request: `request_id`,
+`request_sha` (the candidate commit the manager saw), `state`: `queued` / `turn` /
+`returned`, `note?` (why it was sent back, or what to take in first). It holds no result.
 
 ### 6.2 Machine streams
 
@@ -339,8 +344,13 @@ manager's own notes of what is unfinished; the brief reads them.
 **`finding`** `+u` — `task_id`, `no`, `level`, `text`,
 `state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`.
 
-**`merge_request`** `+u` — `line_id`, `intent_id`, `branch`, `head_sha`,
-`state`: `requested` / `withdrawn`.
+**`merge_request`** `+u` — `line_id`, `intent_id`, `branch`, `head_sha` (the exact candidate
+commit), `state`: `requested` / `withdrawn`.
+
+**`merge_result`** — `request_id`, `request_sha` (the candidate that was merged or tried),
+`outcome`: `merged` / `failed`, `merged_sha?` (the resulting commit), `how?`
+(`fast-forward` / `merge-commit` / `other`), `note?` (why it failed). At most one per
+request on a machine; the page reads the one written by the request's own machine.
 
 **`agent`** `+u`
 

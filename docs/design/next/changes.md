@@ -1,7 +1,35 @@
 # next: changes
 
-The main document is [README.md](README.md), "R" below. First revision 3.2, a small
-correction; then revision 3.1; then revision 3's ledger.
+The main document is [README.md](README.md), "R" below. First revision 3.3 (who merges);
+then revisions 3.2 and 3.1; then revision 3's ledger.
+
+# Revision 3.3
+
+One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The
+manager merges" was never the user's decision; it was the manager's own addition and is
+withdrawn, with the sentence of decision 54 that the manager fetches and merges at the fixed
+place.
+
+| What moved | From | To | Where |
+|---|---|---|---|
+| Doing the merge (fetch, merge, push) | The manager, on the page machine | The teamlead, or a worker it gives the job, on the team's own machine | R §1, §5.6, §7.1; runtime.md §7 (the briefs) |
+| The result of a merge: the resulting commit and how, or that it failed and why | Columns of `merge`, in P, written by the manager | A new row, `merge_result`, in the team's machine's stream, written by the teamlead | data.md §2, §6.2; permissions.md T13a |
+| `merge` in P | The manager's handling and its outcome: `queued` / `merged` / `returned` | The manager's coordination only: `queued` / `turn` / `returned`, the candidate it saw, a note | data.md §2, §6.1 |
+| The commands | `merge queue`, `merge done`, `merge return` for the manager | The manager: `merge queue`, `merge turn`, `merge return`. The teamlead: `merge request`, `merge withdraw`, `merge done`, `merge failed` | runtime.md §11; permissions.md W19–W21, T12–T13a |
+| The notices, each one message with one recipient | A result, to the teamlead | A request and a result, to the manager; a turn and a sending back, to the teamlead | chat.md §7 |
+| A manager's place and what it reads | The project's code place on the page machine; code diffs | An empty directory; no code diff (R17 refuses a manager) | data.md §6.1; runtime.md §7; permissions.md R17 |
+| A manager's brief | "Where the project's code is" and merge handling | The project's merge queue, who has the turn, each result; no code place | runtime.md §7 |
+| A teamlead's brief | — | Its merge requests: queued, its turn (then it merges), sent back and why | runtime.md §7 |
+| A project with a local path | Could be delegated and merged only while its machine was the page machine; an open question; a "pending" mark on W12; a condition in X12 | Delegated only to a team on that machine; the page machine does not matter. The question, the mark and the condition are gone | data.md §6.1; permissions.md W12, X12; R §10.6, §11, §12 |
+| `team finish` | Five conditions | A sixth: every merge request of the intent has a result or is withdrawn | R §5.2, §11 item 1a |
+| `intent done` | Did not depend on a merge | Still does not; said so | R §5.6 |
+| N1's acceptance | "`merge done` takes a made-up commit" by the manager | Item 12: who writes what, the path, the refusals, and what is recorded without being refused | R §9.1 |
+| The one-way doors | — | Door 35: who writes what of a merge | R §3.3 |
+
+Unchanged: the request stays tied to an exact candidate commit; a line's close and its
+handoff come before a request; the product enforces no workflow (how many have the turn,
+whether the user is asked, whether CI is awaited); two teams pushing at once is git's to
+refuse.
 
 # Revision 3.2
 

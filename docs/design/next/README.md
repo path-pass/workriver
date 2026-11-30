@@ -1,8 +1,9 @@
-# next: the design of the new model, revision 3.2
+# next: the design of the new model, revision 3.3
 
-Status: a design for confirmation. No implementation. **Revision 3.2 is a small correction
-of revision 3.1**: the eleven smallest fixes of its verification, and the user's decision 54
-(there are no sites). Revision 3.1 was itself a narrow correction of revision 3: it closed
+Status: a design for confirmation. No implementation. **Revision 3.3 changes one thing: who
+merges** (the user's decision 56: the manager only coordinates; the team merges). Revision
+3.2 was a small correction of revision 3.1: the eleven smallest fixes of its verification,
+and the user's decision 54 (there are no sites). Revision 3.1 was itself a narrow correction of revision 3: it closed
 round 3's eleven blocking findings with the rules a prototype tested (branch
 `spike/n1-proto`) and took in decisions 43 to 53.
 
@@ -20,12 +21,15 @@ round 3 > revision 3.
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
-| [changes.md](changes.md) | Revision 3.2, revision 3.1, and revision 3's ledger | |
+| [changes.md](changes.md) | Revisions 3.3, 3.2, 3.1, and revision 3's ledger | |
 
 ## 1. In one page
 
 - **Project → intent.** No workspace, no unit, no Herdr, no terminal.
 - **One manager per project**, always there on the page machine, for project-level things.
+  **It coordinates and never touches code**: it sets the order of merges across intents and
+  says whose turn it is. **The team merges**: the teamlead merges its line into the trunk on
+  its own machine, pushes, and records the result. The page machine needs no checkout.
   **One team per intent**, whole on one machine, organized by its teamlead.
   Workers come only from the teamlead's command.
 - **The user makes projects and intents and nothing else directly.** The user steers through
@@ -76,7 +80,7 @@ One term per concept, used in every file.
 | whole content | Everything an owner currently owns, as one changeset at a watermark | — |
 | project | A repository and its goal | `project` |
 | code source | Where a project's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/` (remote) or at that path (local) | `project.source` |
-| manager | A project's agent, facing the user | `agent` |
+| manager | A project's agent, facing the user. It coordinates across intents (priorities, the order of merges, conflicts between intents) and never touches code | `agent` |
 | intent | One piece of work done on its own | `intent` (the project's half), `team` (the execution half) |
 | team | All agents carrying out one intent, on one machine | `team` |
 | teamlead | The team's leading agent | `agent` |
@@ -85,7 +89,7 @@ One term per concept, used in every file.
 | task | One thing for one agent (implement, review, research), or a gate | `task` |
 | gate | A task only the user can do | `task` |
 | finding | A problem a review found; the teamlead accepts, rejects or defers it | `finding` |
-| merge request | A teamlead's request to merge one pushed commit of a line | `merge_request`, `merge` |
+| merge request | A teamlead's request to merge one exact pushed commit of a line. The manager gives it its place in the order and its **turn**; the team then merges and records the **result** | `merge_request`, `merge`, `merge_result` |
 | delivery note | The sentence a task is delivered with; a message in its thread | `message` |
 | handoff | What a line's close and a team's finish must write; a message | `message` |
 | channel | The project channel; an intent channel | `message`, `chat_order` |
@@ -159,6 +163,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 29 | One owner per state; the store owns the mechanism, the domains own the tables; reads go through the owner | [code.md](code.md) §4.1 | |
 | 30 | Code travels by git only | [sync.md](sync.md) §7 | |
 | 31 | Nothing for the old system's data | [data.md](data.md) §6.4 | |
+| 35 | **Who writes what of a merge: the request and the result are the team's machine's rows (the team merges); the order and the turn are the page machine's (the manager coordinates). The request names an exact candidate commit; the result records the resulting one. The page machine needs no checkout** | [data.md](data.md) §2, §6; this file §5.6 | 3.3 |
 | 32 | **No sites: a project has one code source; a delegation names a machine; no directory is registered or checked; the code's place on a machine follows from the project** | [data.md](data.md) §6.1 | 3.2 |
 | 33 | **Three facts are stored apart: definitely not issued; possibly issued and the request ended; possibly issued and nothing shows. A final uncertain receipt can only be promoted, on evidence matched to it. A lost input ends `input_lost` with no lookup** | [inputs.md](inputs.md) §1.2, §1.4 | 3.2 |
 | 34 | **`owner` is compared as exact text in every key; a divergence is never overwritten by an ordinary whole content** | [data.md](data.md) §1, §5.4 | 3.2 |
@@ -231,7 +236,7 @@ flowchart TB
   syncH <== "the same" ==> nodeC
   nodeH -- "other channels, on demand: attachments, output, diffs" --> nodeB
   tlB -- "git push" --> remote[(git remote)]
-  mgr -- "git fetch, merge, push" --> remote
+  tlB -- "git fetch, merge when it has the turn" --> remote
 ```
 
 | Line | Means |
@@ -290,7 +295,9 @@ machine's stream. Refused unless all hold:
 2. Every line is `closed` or `dropped`.
 3. No approval of the team's agents is `pending`.
 4. Every worker of the intent is `closed`.
-5. The handoff text is not empty.
+5. Every merge request of the intent has a result or is withdrawn. (The team merges, so a
+   team that ended with a request still open could never merge it.)
+6. The handoff text is not empty.
 
 Then it writes the handoff as a message **in the intent's channel, to the manager**, with its
 order row, stores its id in `team.handoff_message_id`, and sets `finished`: one transaction,
@@ -383,33 +390,69 @@ it must block, it makes a gate.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> requested: the teamlead, for one pushed commit of a closed line
+  [*] --> requested: the teamlead, for one exact pushed commit of a closed line
   requested --> withdrawn: the teamlead
-  requested --> queued: the manager
-  queued --> merged: the manager merged that commit
-  queued --> returned: the manager, with the reason
+  requested --> queued: the manager gives it a place in the order
+  queued --> turn: the manager says it is its turn
+  queued --> returned: the manager sends it back, with what to take in first
+  turn --> returned: the same
+  turn --> merged: the team merged that commit, pushed, and recorded the result
+  turn --> failed: the team could not, and recorded why
+  returned --> turn: the manager gives the turn again
   merged --> [*]
-  returned --> [*]
+  failed --> [*]
+  returned --> [*]: or the team withdraws and makes a new request
   withdrawn --> [*]
 ```
 
-- **`merge request`** is refused unless the line is `closed` (so it has a handoff). Nothing
-  else is required.
-- The requesting side's state is in `merge_request` (the team's machine); the handling
-  side's in `merge` (P). Neither copies the other.
-- **A merge request is bound to a commit.** `merge.request_sha` is the commit the manager
-  saw; `merged_sha` and `how` (fast-forward, merge commit, other) are what resulted. A branch
-  that moved is a new request.
-- Before merging the manager reads the request as synced; a withdrawal already here stops
-  it. A withdrawal that arrives after `merged` is shown "withdrawn too late".
-- `merge done` is keyed by the request: run again after a crash, it records once. The
-  manager verifies the result in git; what it cannot verify it does not record, and the
-  request stays `queued`.
+**The manager coordinates; the team merges.** The manager sees the merge requests of all its
+project's intents as one queue and decides the order: intents 1 and 2 are both ready and may
+conflict, so intent 1 goes first and intent 2 waits and takes the result into its line; or
+the project's CI runs one merge at a time, so each waits for the one before it. It never
+fetches, merges or pushes, and it reads no code. The teamlead (or a worker it gives the
+job) merges its line into the trunk on its own machine, pushes to the remote, and the
+teamlead records what happened.
+
+| What | Row | Stream | Written by |
+|---|---|---|---|
+| The request, for one candidate commit; its withdrawal | `merge_request` | The team's machine | The teamlead |
+| Its place in the order, "your turn", "sent back" | `merge` | P | The manager (or the user) |
+| The result: the resulting commit and how, or that it failed and why | `merge_result` | The team's machine | The teamlead |
+
+What the page shows as the state above is read from the three rows; none copies another.
+
+- **`merge request`** is refused unless the line is `closed` (so it has a handoff) and the
+  team is working. Nothing else is required.
+- **A merge request names an exact candidate commit** (`head_sha`). `merge.request_sha` is
+  the candidate the manager saw; `merge_result.request_sha` is the one the team merged or
+  tried; `merged_sha` and `how` are what resulted. A line that moved (after taking the new
+  trunk in) is a new request.
+- **Every step is one message with its one recipient**, written in the same transaction as
+  its row: a request, and a result, to the manager; a turn, and a sending back, to the
+  teamlead. All in the intent's channel.
+- **On a conflict between intents** the manager sends the later request back, saying what
+  to take in first; that team rebases or merges the new trunk into its line and makes a new
+  request.
+- **Two teams pushing to the trunk at once**: git refuses the later push. workriver has no
+  mechanism for it; that team records `failed`, or takes the trunk in and tries again while
+  it still has the turn.
+- A withdrawal and a result are both the team's, so they cannot cross: a request with a
+  result cannot be withdrawn. A turn given to a request that was withdrawn meanwhile is
+  shown as that and changes nothing.
+- `merge done` and `merge failed` are keyed by the request: run again after a crash, they
+  record once. workriver does not look into git; it records what the teamlead reports.
+- **Not enforced, as before; these are the project's rules**: whether only one request has
+  the turn at a time; whether the user is asked before a turn is given; whether the team
+  waits for CI before or after; whether a team merges without a turn (a result recorded
+  without one is shown as that). The product records and shows the queue, who has the turn,
+  and each result.
 - **The product refuses no merge request for lack of review.** The request shows, as they
   are: the review tasks **of this line** whose `reviewed_sha` is this commit; findings of
   this line by state (`open`, and `accepted` whose fix task is not delivered, count as
-  unhandled); what the implementation and each review were started with and what the harness reported it
-  ran ("not reported" where it said nothing).
+  unhandled); what the implementation and each review were started with and what the harness
+  reported it ran ("not reported" where it said nothing).
+- `intent done` does not look at merges: by then the team has finished, and a team cannot
+  finish with a request still open (5.2).
 
 ## 6. Permissions
 
@@ -450,9 +493,11 @@ sequenceDiagram
   T->>T: git push
   T->>B: line close --handoff-file, merge request (branch, commit)
   B-->>H: pulled
-  M->>M: git fetch, merges that commit, pushes
-  M->>H: merge done
-  H-->>B: pushed, @teamlead in the intent channel
+  M->>H: merge queue, then merge turn (@teamlead in the intent channel)
+  H-->>B: pushed
+  T->>T: git fetch, merges that commit into the trunk, pushes
+  T->>B: merge done (the resulting commit, @manager in the intent channel)
+  B-->>H: pulled
   T->>B: team finish --handoff-file (in the intent channel, to the manager)
   B-->>H: pulled
   M->>H: intent done, tells the user in the project channel
@@ -513,8 +558,9 @@ One machine. No agent runtime, no sync, no page. What stands in for them:
   and can be told, independently: to lose the confirmation while the effect happened; to die
   before the mark, after the mark, after the write, after the outcome; to be unreachable; to
   return a spawn late.
-- **Merges are recorded only**: `merge done` takes a commit id the script made up. Real git
-  is verified in N5.
+- **Merges are recorded only**: the script playing the teamlead calls `merge done` with a
+  commit id it made up. workriver runs no git in any segment; a real team merging for real
+  is N5's.
 - **A second and third machine are data directories**, joined by a test helper that calls
   the store's build and apply functions and the gate; the connection is N5's.
 
@@ -574,7 +620,8 @@ what the page's read call returns.
    or that machine's for the project when set.
 9. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
    a handoff; a merge request on an open line; `team finish` with a waiting gate, an open
-   task, a pending approval, a live worker, a launch under way; no command accepts an
+   task, a pending approval, a live worker, a launch under way, a merge request with no
+   result and not withdrawn; no command accepts an
    existing message's id as a handoff.
 10. The fence: after `team finish`, `agent start`, `task add`, `task assign`, `task start`,
     `line add`, `line reopen`, `merge request` are each refused; a finish and a launch in
@@ -582,7 +629,20 @@ what the page's read call returns.
     starts nothing; a finished team's dead teamlead is not recovered.
 11. `intent done`: refused before the team is finished; before the handoff's message and
     order row are here; while an agent is not closed; while an approval is pending.
-12. Recorded, not refused: a merge request with no review shows "no review of this commit";
+12. Merging. Who writes what: the request and the result are in the team's machine's
+    stream, the order and the turn in P (asserted on the packets). The path: request →
+    queue → turn (the teamlead is prompted) → `merge done` by the teamlead (the manager is
+    prompted) → the page shows merged with both commits. Refused: `merge done`, `merge
+    failed`, `merge request` by a manager; `merge queue`, `merge turn`, `merge return` by a
+    teamlead; a manager reading a code diff; a withdrawal after a result; a second result.
+    **Recorded, not refused**: two requests with the turn at once; a turn given without
+    asking the user; a result recorded without a turn, shown as that; a turn given to a
+    request withdrawn meanwhile, shown as that. Two intents: the manager gives intent 1 the
+    turn, sends intent 2 back with "take the result in first", and intent 2 makes a new
+    request for a new commit. `merge done` run twice records once. A project with a local
+    path is delegated to its own machine while another machine is the page machine, and its
+    team merges there.
+    Also recorded, not refused: a merge request with no review shows "no review of this commit";
     a review on the implementer's model is accepted and shown; a review of another line with
     the same commit is not counted; the task shows what was asked for and what was reported,
     "not reported" when nothing was.
@@ -727,9 +787,9 @@ These follow from the decisions and cannot be designed away.
    page machine's side.) Before delegation the channel cannot be used.
 4. A message prompts at most one agent. To tell two, the user writes two messages.
 5. Long-term rules live in the page machine's memriver and do not move with the page.
-6. A project with a remote URL can have teams on any machine. **A project with a local path
-   lives on one machine: its teams are there, and it can be delegated and merged only while
-   that machine is the page machine.**
+6. A project with a remote URL can have teams on any machine. A project with a local path
+   lives on one machine: its teams are there and merge there. Which machine is the page
+   machine does not matter: the page machine needs no checkout of anything.
 7. **Files that are not in git are not solved.** Dependencies, local configuration, secrets
    and caches of a project are the user's to put in place on each machine; `.local/` under
    the project's place is only where they are expected.
@@ -759,13 +819,18 @@ These follow from the decisions and cannot be designed away.
 What I find wrong, contradictory or unverified in this correction's inputs, and where two of
 the eleven fixes interact, how they were reconciled. Nothing is changed silently.
 
-1. **Decision 54 says "the manager fetches and merges at the same fixed place, so 'a project
-   with no registered directory on the page machine cannot be merged' disappears".** That is
-   true for a project with a remote URL. For a project with a local path it comes back in
-   another form: its code is on one machine, so when the page machine is another one, its
-   manager has no code to merge in. This design says so plainly: such a project can be
-   delegated and merged only while its machine is the page machine; elsewhere it is shown
-   and its manager is not started (open question 1).
+1. **Withdrawn by decision 56**: revision 3.2's objection that a project with a local path
+   could be merged only while its machine was the page machine. It came from "the manager
+   merges", which was never the user's decision. The team merges on its own machine, so the
+   objection and its open question are gone.
+1a. **Decision 56 moves a hazard that it does not name.** Since the team merges, a team that
+   ended with a merge request still waiting could never merge it. So `team finish` has one
+   more condition: every merge request of the intent has a result or is withdrawn (5.2).
+   This is mechanism, like the other conditions of a finish, not a rule about workflow.
+1b. **"Not enforced: whether only one request has the turn" goes as far as recording a merge
+   made without any turn.** I read the decision that way: `merge done` does not check for a
+   turn; a result without one is recorded and shown as that. If the user wants the turn to
+   be required before a result can be recorded, it is one condition on one row (T13a).
 2. **Fix 2 and decision 52 pull apart, and both are kept.** Decision 52 says an approval
    answer whose agent restarted reads "did not take effect". Fix 2 says a request that
    disappeared is not proof the answer had no effect. Reconciled: the *stored* row keeps
@@ -809,17 +874,16 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
 
 ## 12. Open questions for the user
 
-| # | Question | Recommendation |
-|---|---|---|
-| 1 | A project with a local path can be delegated and merged only while its own machine is the page machine; on another page machine it is shown and nothing more | Accept. The alternative is to give such a project a manager on its own machine, which is a second place for managers to run and undoes "the manager always runs on the page machine" |
+None. Revision 3.2's question (a project with a local path when the page machine is
+elsewhere) is gone with decision 56: the team merges on its own machine.
 
 Revision 3.1's questions are answered: the site check disappears with decision 54; "read,
 not answered" is accepted; there is no decision 47 for the design.
 
 ## 13. Changes
 
-[changes.md](changes.md): revision 3.2 first (the eleven fixes, decision 54), then
-revision 3.1, then revision 3's ledger.
+[changes.md](changes.md): revision 3.3 first (who merges), then revisions 3.2 and 3.1, then
+revision 3's ledger.
 
 ## 14. What was checked for this correction
 

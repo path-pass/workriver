@@ -1,4 +1,4 @@
-# next, revision 3.2: the user's inputs
+# next, revision 3.3: the user's inputs
 
 **Status: FIXED NOW.** The main document is [README.md](README.md).
 
@@ -327,7 +327,8 @@ before a stop.
 
 - Abandoning, superseding, splitting, delegating an intent, starting again: these change the
   `intent` or `project` row itself.
-- A merge: the manager writes `merge`.
+- A merge: the manager writes the order and the turn (`merge`); the team writes the result
+  (`merge_result`).
 - The user's view of a finding, a request to the teamlead: said in a channel.
 - "Detect again" and the behaviour test on the machine page: a call to that machine
   ([permissions.md](permissions.md) section 7).

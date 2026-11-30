@@ -1,4 +1,4 @@
-# next, revision 3.2: chat — channels and threads
+# next, revision 3.3: chat — channels and threads
 
 **Status: FIXED NOW**, except section 9 (the page's components), which is direction for N4.
 The main document is [README.md](README.md).
@@ -306,7 +306,8 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A line's handoff | The intent channel | The manager |
 | **An intent's handoff** | **The intent channel** | The manager |
 | A merge request | The intent channel | The manager |
-| A merge result | The intent channel | The teamlead |
+| A merge request given its turn; one sent back | The intent channel | The teamlead |
+| A merge's result (merged, or failed and why) | The intent channel | The manager |
 | A gate waiting | The task's thread | The user |
 | An approval waiting | The agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
 | An approval settled; a classifier's refusal | The same place | None |

@@ -1,4 +1,4 @@
-# next, revision 3.2: sync between machines, changing the page machine, upgrade
+# next, revision 3.3: sync between machines, changing the page machine, upgrade
 
 **Status: DIRECTION** for segments N5 and N6, **except section 5, which is FIXED NOW** (it
 decides what a machine accepts and when it may serve; N1's tables carry it). The main

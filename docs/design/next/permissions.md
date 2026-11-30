@@ -1,4 +1,4 @@
-# next, revision 3.2: the permission inventory
+# next, revision 3.3: the permission inventory
 
 **Status: FIXED NOW.** The main document is [README.md](README.md).
 
@@ -65,16 +65,16 @@ All require the state "page machine, serving". Agents here are managers.
 | W9 | `intent edit` (title, goal, brief) | intent.edit · the intent | user; manager | its project | draft or delegated |
 | W10 | `intent edit --lead-harness/--lead-model` | intent.lead_model · the intent | user; manager | its project | draft |
 | W11 | `intent rank` | intent.rank · the intent | user; manager | its project | draft or delegated |
-| W12 | `intent delegate --machine` | intent.delegate · the intent and the machine | user; manager | the intent is in its project | draft; the machine registered and active; **a project with a local path: that machine only** (whether that machine must also be the page machine: pending the user's answer to README open question 1) |
+| W12 | `intent delegate --machine` | intent.delegate · the intent and the machine | user; manager | the intent is in its project | draft; the machine registered and active; **a project with a local path: that machine only** |
 | W13 | `intent start-again` | intent.start_team · the intent | user; manager | its project | user: the team is `failed`, or its teamlead is closed or stopped. **manager: the same, except when the teamlead's `closed_by` is `human`** |
 | W14 | `intent abandon` | intent.abandon · the intent | user; manager | its project | draft or delegated |
 | W15 | `intent supersede` | intent.supersede · the old intent and the new one | user; manager | its project | the old one draft or delegated; one transaction |
 | W16 | `intent split` | intent.make with `split_from` · the new intent, the source | user; manager | its project | the source delegated |
 | W17 | `intent done` | intent.done · the intent and its team as synced | user; manager | its project | delegated; README section 5.1's conditions |
 | W18 | `todo add`, `todo done` | todo.write · the to-do | user; manager | its project | — |
-| W19 | `merge queue` | merge.queue · the merge request as synced | user; manager | the request's intent is in its project | the request `requested`, not withdrawn here, no `merge` row yet |
-| W20 | `merge done` | merge.record · that request's `merge` row | user; manager | the same | `queued`; the commit given is the request's, or the result of merging it |
-| W21 | `merge return` | merge.return · that request's `merge` row | user; manager | the same | `queued` |
+| W19 | `merge queue` | merge.queue · the merge request as synced | user; manager | the request's intent is in its project | the request `requested`, not withdrawn here, no result here, no `merge` row yet |
+| W20 | `merge turn` | merge.turn · that request's `merge` row | user; manager | the same | `queued` or `returned`; the request not withdrawn here and with no result here. Writes a message in the intent's channel to the teamlead, in the same transaction. **Whether another request has the turn already, whether the user was asked: not checked** |
+| W21 | `merge return` | merge.return · that request's `merge` row | user; manager | the same | `queued` or `turn`; no result here. With a note; a message to the teamlead |
 | W22 | `chat post` (the user, from the page) | chat.post · the place; the one recipient | user | — | the place exists; an intent channel only when delegated; the recipient is in that channel |
 | W23 | `chat post` (a manager) | chat.post · the place; the one recipient | manager | the project channel of its project, or an intent channel of its project | as W22. With no place given: only when the daemon knows the delivery that started this turn; else an explicit place is required |
 | W24 | mark read | chat.mark_read · the place (channel and root) | user | — | the page machine given, number and machine, is the present one |
@@ -123,7 +123,8 @@ agents or turns is fenced by it.**
 | T10 | `evidence add`, `note add` | task.annotate · the task | worker; blind worker: its task. teamlead: any task of its intent | as said | not dropped |
 | T11 | `finding decide` | finding.decide · the finding | teamlead | the finding's task is in its intent | `open` |
 | T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed |
-| T13 | `merge withdraw` | merge.withdraw · the merge request | teamlead | its intent | `requested` |
+| T13 | `merge withdraw` | merge.withdraw · the merge request | teamlead | its intent | `requested`; no result |
+| T13a | `merge done --sha --how`, `merge failed --note` | merge.result · the merge request | teamlead | its intent | team working; the request `requested`, with no result yet. Writes `merge_result` and a message in the intent's channel to the manager, in one transaction. **Whether it has the turn is not checked**: a result without a turn is recorded and shown as such. The teamlead may have a worker do the merge; the teamlead records it |
 | T14 | `agent start` | agent.start_worker · the new agent in its intent | teamlead | its intent | team working; **the harness is installed on this machine** (else refused with the list of what is); the name free. It assigns no task: that is T6 |
 | T15 | `agent stop --generation --turn` | agent.stop · the agent, generation, turn | teamlead | a worker of its intent | — |
 | T16 | `agent close --generation` | agent.close · the agent, generation | teamlead | a worker of its intent | that generation |
@@ -146,7 +147,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R6 | Lines of an intent; one line | The `line` rows; the handoff message's id | user; manager; teamlead; worker | its project / its intent |
 | R7 | Tasks of an intent; one task | Text, state, agent, models, delivery note, evidence, findings, dependencies, thread root | user; manager; teamlead; worker | its project / its intent |
 | R8 | Its blind task | That task's text, state and thread root; the findings and evidence it wrote itself. **Tasks it depends on, the task it reviews, and anything a card refers to: the id only.** A list returns that one task | blind worker | its blind task |
-| R9 | A merge request and its handling | `merge_request`, `merge`, and what the request shows | user; manager; teamlead; worker | its project / its intent |
+| R9 | A merge request, its place in the order, its result | `merge_request`, `merge`, `merge_result`, and what the request shows. A manager also: the queue of its whole project | user; manager; teamlead; worker | its project / its intent |
 | R10 | An approval's summary | The `approval` row and its answers' receipts | user; manager; teamlead; the agent that raised it | manager: an agent of its project; teamlead: an agent of its intent |
 | R11 | An approval's full request | The request's text, fetched by P8 | user | — |
 | R12 | An agent's state | The `agent` row | user; manager; teamlead; worker | its project / its intent |
@@ -154,7 +155,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R14 | A channel or thread, one page; one message whole | [chat.md](chat.md) section 4, within the scope of its section 5 | user; manager; teamlead; worker; blind worker | chat.md section 5 |
 | R15 | Unread counts | Per channel | user | — |
 | R16 | An attachment: its row, its bytes | The row; the bytes, fetched by P7 when held elsewhere | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
-| R17 | A code diff | For a line or a commit of it, computed by P11 on the machine where the code is | user; manager; teamlead; worker | its project / its intent (blind worker: refused) |
+| R17 | A code diff | For a line or a commit of it, computed by P11 on the machine where the code is | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
 | R18 | `workriver brief` | The caller's own brief ([runtime.md](runtime.md) section 7). **It includes, and this row grants, exactly:** for a teamlead, the handoff message of the intent it supersedes or was split from (that one message, not that channel); for a worker, the delivery notes of the tasks its task comes after (those messages). A blind worker's: its task and its thread only | manager; teamlead; worker; blind worker | itself |
 | R19 | Leftover processes | Per machine: process, start, the agent its marker names, kind | user; teamlead | teamlead: those whose marker names an agent of its intent |
 | R20 | Machine load | Samples and alerts, fetched by P12 | user; manager | — |
@@ -231,7 +232,7 @@ Each runs as `workriver`, reads the present state, and is safe to run again
 | X9 | Post a message for a record | The record just written | In that record's transaction and stream, by the reaction or command that writes the record. Its order row, when another machine orders the channel, is X4 there | `message` (and its order row when the streams agree) |
 | X10 | Recover an agent | A manager or teamlead whose process died | The team working (a manager: its project open, page machine serving); **not closed** | The agent's row, a new generation |
 | X11 | Complete or fail a launch | An agent row `starting` for a generation | Still `starting` for that generation (a close sets it `closed`, so this fails). Then: `idle`, and for a teamlead `team.working`; a failed spawn: the row `stopped`, and for a teamlead `team.failed` with the reason. **A spawn that returns to a row no longer `starting` is ended** | The agent's row; the team's row |
-| X12 | Start and stop managers | Each open project | Page machine, serving. A project's manager is started unless **`manager_closed_try` is not below `project.start_try`** (the user closed it and has not started it again), and, for a project with a local path, only when this machine is that project's machine. Stopped when the service stops (`closed_by = workriver`) or the project is archived | The manager's `agent` row |
+| X12 | Start and stop managers | Each open project | Page machine, serving. A project's manager is started unless **`manager_closed_try` is not below `project.start_try`** (the user closed it and has not started it again). Stopped when the service stops (`closed_by = workriver`) or the project is archived | The manager's `agent` row |
 | X13 | Detect harnesses | This machine | At the daemon's start; on P9 or L5; when a start failed for a missing harness | `machine_harness` |
 | X14 | Send an idle reminder | An idle agent, per [runtime.md](runtime.md) section 6 | Not already sent for this idle period | `reminder`; a message |
 | X15 | Apply a packet or a whole content | A stream | [data.md](data.md) section 5; the sender allowed by P2–P4, P6; for P, [sync.md](sync.md) 5.2 rule 1 | That stream's rows, its packets, its progress |

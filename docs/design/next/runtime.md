@@ -1,4 +1,4 @@
-# next, revision 3.2: the agent runtime
+# next, revision 3.3: the agent runtime
 
 The main document is [README.md](README.md). Each section says its status.
 
@@ -199,7 +199,7 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 - **The present "merge" reminder is dropped.** It tells the manager that a unit has been
   ready to merge for 24 hours with no merge seen, or looks squash-merged, and asks it to
   record that. That is the merge workflow and its bookkeeping, not a resource. In the new
-  model the manager records a merge as part of merging, and a request left `queued` is
+  model the team records a merge when it has merged, and a request left `queued` is
   plain on the page.
 
 **Quota exhausted**: the product records and shows, nothing else. The agent's state becomes
@@ -225,8 +225,10 @@ no automatic new worker, no "wake at reset".
   started again.
 - Where an agent works: a project with a remote URL has the fixed place
   `<data>/repos/<project id>/` on every machine; the teamlead clones, fetches and makes
-  worktrees there, and the manager fetches and merges at the same place on the page machine.
+  worktrees there, and merges its line into the trunk there when it has the turn.
   A project with a local path is worked on in that repository, on that machine only.
+  **A manager has no code**: it works in `<data>/projects/<project id>/`, an empty
+  directory, on whichever machine is the page machine.
   workriver runs no git; the brief says the place and mentions `.local/` under it, the
   convention for machine-local files that are not in git.
 - At its start the daemon compares the records with the processes: a `starting` team without
@@ -238,8 +240,8 @@ no automatic new worker, no "wake at reset".
 
   | Role | Holds |
   |---|---|
-  | Teamlead | Where the project's code is on this machine; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
-  | Manager | Where the project's code is on this machine; each intent's state, its machine and whether that is online; merge requests and their handling; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
+  | Teamlead | Where the project's code is on this machine; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests: which are queued, which has the turn (then it merges: fetch the trunk, merge the candidate commit, push, record the result), which were sent back and why**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
+  | Manager | Each intent's state, its machine and whether that is online; **the project's merge queue: every request, its candidate commit, which has the turn, each result** (it coordinates the order and never merges); open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
   | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after |
 - The managers stop with the page service and start with it. Before it stops, each manager
@@ -340,7 +342,8 @@ workriver line add | edit | close --handoff-file F | reopen | drop           # t
 workriver task add | edit | assign | start | deliver --note … | drop | show | list
 workriver finding decide ID accept|reject|defer --note …                     # the teamlead
 workriver merge request LINE --branch B --sha S | withdraw ID                # the teamlead
-workriver merge queue ID | done ID --sha S --how H | return ID --note …      # the manager
+workriver merge done ID --sha S --how H | failed ID --note …                 # the teamlead, after merging
+workriver merge queue ID | turn ID | return ID --note …                      # the manager: the order, never the merge
 workriver agent start NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
 workriver agent status | read | stop --generation G --turn N | close --generation G | resume | list
 workriver note …     workriver todo …
