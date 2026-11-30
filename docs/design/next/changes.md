@@ -106,7 +106,7 @@ are in the text.
 | What | Before | Now | Where |
 |---|---|---|---|
 | A storage port from outside its owner | Its methods were public methods of the backend: any crate could write a message or a receipt around chat's rules, or implement the port | Callable and implementable only inside the owner; the public name is a bound | code.md §4.5 item 2, checklist row 16; chat.md §4 |
-| Accepting a delivery that has its receipt | Unsaid; the crate answered "accepted" to anyone, a newer generation included | Nothing is written; the answer is the receipt as it is, and the runtime prompts only on a new acceptance. An accepted delivery never moves | chat.md §3.2, §4 (`Taken`) |
+| Accepting a delivery that has its receipt | Unsaid; the crate answered "accepted" to anyone, a newer generation included | Nothing is written; the answer is the receipt as it is, and the runtime never prompts on `Already`. Reconciling may issue for the same live generation. An accepted delivery never moves | chat.md §3.2, §4 (`Taken`) |
 | Two deliveries for one agent | "Never handed over while an earlier one is accepted and not yet issued", held by `next_for` alone | One delivery in progress per agent (`accepted`, or `unconfirmed` with no reason), checked in the accepting transaction, serial per agent; the other acceptance answers "later" and writes nothing | chat.md §3.2, §4; inputs.md §1.6 |
 | "Project state is current" and messages | The predicate was the caller's to apply to the one message `next_for` returned, so a held input hid a team's own message behind it | The caller passes the predicate; held, messages written in P are neither offered nor accepted, and the machine-stream messages go on | chat.md §3.2, §4 (`Inputs`, `Pending.input`); inputs.md §1.6 |
 | A delivery in progress after a restart | No function returned it | `in_progress(side)`: at most one per agent, each saying whether its message is still here | chat.md §3.2, §4 |
@@ -124,13 +124,13 @@ are in the text.
 | The user's post without an @; whom an author may reach | Written in `access` and again in chat | In `access` alone; chat checks that the routing fits and that a post of the user has a recipient | chat.md §2 |
 | The readings written in | `Scope` without the page machine; `Routing` without `ord`; `turn_ended` without the sidecar's statement; `subscribe` filtered and unfailing; the head's role "from the records"; a role's holder unsaid | `Scope.hub`; `Routing.ord`; `Posts`; `subscribe` for the user, its notice unfiltered, one pending; the caller passes the role; which messages wait for an agent, resting on section 5; the cleaning at the post, the empty text refused, the long text's cut, the page limit, a read position that never moves back; what the adapter hands to `node` | chat.md §2, §3.2, §3.3, §4, §5 |
 
-Left open, for the user (both readings fit the documents and differ in what the user sees):
+After review, each port method takes the owner's witness. Chat reads waiting messages by side and `ord`.
+The delivery and resend rules are in [chat.md](chat.md) sections 3.2 and 4.
 
-- **Resend more than once.** Whether the page offers Resend again on a message already
-  resent, or only on its resend. Until answered the text says neither.
-- **Resend of a message the user did not write** (an agent's @, a system notice, ending
-  `no_echo` or `agent_gone`). The text gives `resend` for the user's own message only and
-  leaves chat.md 3.2's "cannot be confirmed, with Resend" as it was.
+- **Resend more than once.** Each message can be resent once. The resend can itself be
+  resent if it qualifies (pending the user's answer).
+- **Resend of a message the user did not write.** Only the user's own messages qualify
+  (pending the user's answer).
 
 # Revision 3.3
 

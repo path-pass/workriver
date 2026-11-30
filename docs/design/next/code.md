@@ -253,9 +253,12 @@ tables (rule 2 of 4.1) and writes its migrations.
 one or implement the port. The methods sit in a trait only the owner can name (a `pub`
 trait in a private module, which its rules and its adapters reach), and the public name is
 a bound with no methods of its own, held by every backend that implements the port:
-`pub trait InputsStore: port::Port {}`. Other owners still write `B: InputsStore +
-ChatStore`. Why: a port method writes the owner's records without the owner's rules (no
-scope, no state check, no receipt rule), so a caller that could reach it would go around
+`pub trait InputsStore: port::Port {}`. Each port method also takes a witness that only the
+owner can make: `pub struct Own(pub(super) ());` in the private module (for an owner in the binary, the
+constructor is visible only within that owner, e.g. `pub(in crate::inputs)`). Other owners
+still write `B: InputsStore + ChatStore`. Even though generic code with that bound can
+see a supertrait's methods, it cannot supply their witness. Why: a port method writes the owner's records
+without the owner's rules (no scope, no state check, no receipt rule), so a caller that could reach it would go around
 them; and once other modules are written against a public port, narrowing it is an edit in
 every one of them. An owner's tests go through its functions, not its port.
 
@@ -494,4 +497,4 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 13 | A task's `agent_id` is a row of `agent` |
 | 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the action ids.** No test that greps the source for names |
 | 15 | UI text through the i18n dictionaries; three languages in step |
-| 16 | The storage boundary (section 4.5). An owner's logic names no backend and nothing a backend is made of; a second backend could be added beside SQLite without editing this code or a port's signature. A port's signature is in its owner's terms: nothing of items 4 and 5 in it (no stream, packet, watermark or `owner`; who is responsible is a `Side` or a named field), and no general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). A closure uses only the unit or view it was given and has no effect outside it. A watcher only hands on the notice, after commit and outside the lock. No port method is `async`. A method that leans on the backend says so in a `Needs:` line. A port's methods can be called and implemented only inside its owner (4.5 item 2). No backend written as a stand-in for tests |
+| 16 | The storage boundary (section 4.5). An owner's logic names no backend and nothing a backend is made of; a second backend could be added beside SQLite without editing this code or a port's signature. A port's signature is in its owner's terms: nothing of items 4 and 5 in it (no stream, packet, watermark or `owner`; who is responsible is a `Side` or a named field), and no general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). A closure uses only the unit or view it was given and has no effect outside it. A watcher only hands on the notice, after commit and outside the lock. No port method is `async`. A method that leans on the backend says so in a `Needs:` line. A port's methods can be called and implemented only inside its owner (4.5 item 2). Check that a generic caller outside the owner with the public bound cannot compile a call with a witness, including from a sibling module in the binary. No backend written as a stand-in for tests |
