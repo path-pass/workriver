@@ -132,6 +132,45 @@ The delivery and resend rules are in [chat.md](chat.md) sections 3.2 and 4.
 - **Resend of a message the user did not write.** Only the user's own messages qualify
   (pending the user's answer).
 
+**Added after, the three reviews of work and merges (architecture, robustness, code).** The
+text was silent, or said two things, where the slice was built. No decision of the user
+changes; the merge rules stay the user's (the team merges and records; the manager orders;
+the product records and shows and enforces nothing).
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| An effect outside the database (spawn the teamlead, close a stopped team's agents) | Followed from the write's return value; lost with a crash after the commit | Read from rows: a process to spawn is an agent row `starting` with no spawn made, found by `agents`; an agent to close is one not `closed` in a `stopped` team, found by `work` and closed through `agents`. A return value only says where to look | code.md §2 rule 6 and the rows of `work` and `agents`; R §5.2; permissions.md X1, X2, X25 |
+| Stopping a team | "Asks the runtime to close its agents; `team.stopped`" as one step | `stopped` first, alone (the fence closes at once); the closes are a second target of X2, with no gate, also at the daemon's start; run again it names only the agents still not closed | R §5.2; permissions.md X2 |
+| A start request while a launch is under way | Unsaid; a second claim was possible | While the teamlead's row is `starting`, X1 only takes `team.tried` up; one launch answers for both | R §5.2; permissions.md X1 |
+| A failed new start of a `working` team's teamlead | X11: `team.failed` for a teamlead, whatever the team's state; the diagram has no such arrow | Only a `starting` team becomes `failed`. A `working` team stays `working`; the reason is kept in `team.fail_reason` and shown with "Stuck" | R §5.2 (and its table); permissions.md X11; data.md §6.2 `team` |
+| `intent start-again` on a team that ended | Accepted for any closed teamlead, a finished team's included | Refused for a `finished` or `stopped` team as synced; a crossing starts nothing. A manager is refused for a teamlead the user closed whatever the team's state | R §5.2; permissions.md W13 |
+| A gate made to wait | No state required | The intent delegated to this machine and its team `working`, in the writing transaction | R §5.4; permissions.md X17; code.md §2 |
+| A blind review and the teamlead | T8 let the teamlead start any unassigned task | A blind review's agent is a worker, never the teamlead (T6 and T8 refuse) | R §5.4; permissions.md T6, T8 |
+| Changing a task's agent | No state said | Only while `todo` or `doing` | R §5.4; permissions.md T6 |
+| Whether a result had the turn | Worked out from the `merge` row when read, so a later turn rewrote it | `merge_result.with_turn`: the team's copy of the `merge` row in the result's transaction, written once | R §5.6; data.md §6.2; permissions.md T13a, R9 |
+| The queue's order | "The manager gives it a place in the order", with no column (`merge.rank` had been removed as unused) | `merge.queue_no`, taken by `merge queue` on the page machine; the queue is read by it across intents and repositories; requests not queued come after | R §5.6; data.md §6.1 `merge`; permissions.md W19, R9 |
+| An accepted finding's fix | "Whose fix task is not delivered", one task | Handled when any task whose `cause` it is is delivered; `fix_task_id` is for display | R §5.6; data.md §6.2 `finding` |
+| A request whose line is not in this copy | Unsaid; read as no reviews and zero findings | "Reviews not available" for that entry | R §5.6; permissions.md R9 |
+| `evidence`, `note` | "As revision 3" | Written out; `evidence.agent_id` (R8 rests on it); an attached file waits for attachments | data.md §6.2 |
+| `merges` called by `work` | "A line's closing, a team's finish" | A team's finish only | code.md §4.3 |
+| A record's post made by an agent's command | Turn unsaid | The author's turn by the rule of any post; workriver's own posts carry none | chat.md §4 |
+| Abandon and supersede | The notice to the teamlead was in chat.md §7 only | Named in the rows | permissions.md W14, W15 |
+| R7, R8 | "Delivery note"; a blind task's `cause` unsaid | The note's text; the causing finding's id is returned | permissions.md R7, R8 |
+
+**Open, for the user** (two readings fit the text and the page would differ):
+
+- **Moving a request within the queue.** `queue_no` is the order of the `merge queue` calls
+  and there is no command to change it; the manager departs from it by giving turns in
+  another order, which is recorded. The other reading: a command that moves a queued
+  request. Recommended: none now.
+- **How a review round is counted** (R §5.4 "counted and shown"): per reviewed task (the
+  reviews that name the same task, in order), or per line (each new candidate commit of the
+  line is a round, however many reviewers). Recommended: per line, by distinct
+  `reviewed_sha` in order, since several reviewers of one commit are one round.
+- **`commit_link`**: nothing writes it. Either a command names a commit for a task (at
+  `task deliver`), or the team's machine reads the `Task:` trailers when a diff is asked
+  for, or the table goes until the page's code view (N4). Recommended: take it out of N1.
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The

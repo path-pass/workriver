@@ -373,7 +373,10 @@ manager's own notes of what is unfinished; the brief reads them.
 
 **`merge`** `+u` — the manager's coordination of one merge request: `request_id`,
 `request_sha` (the candidate commit the manager saw), `state`: `queued` / `turn` /
-`returned`, `note?` (why it was sent back, or what to take in first). It holds no result.
+`returned`, `note?` (why it was sent back, or what to take in first), **`queue_no` INTEGER**
+(its place in the order: one above the highest in the project stream, taken when the row is
+made and not changed; the project's queue is read by it, section 3's rule for an order that
+matters). It holds no result.
 
 ### 6.2 Machine streams
 
@@ -385,7 +388,7 @@ manager's own notes of what is unfinished; the brief reads them.
 | `state` | `starting` / `working` / `finished` / `stopped` / `failed` |
 | `lead_agent_id?` | |
 | `tried` INTEGER | The `intent.start_try` it last acted on |
-| `fail_reason?` | |
+| `fail_reason?` | Why the last start of its teamlead failed; emptied when the next start is claimed. With `failed`: why the team did not start. With `working`: why its teamlead's new start failed (the team stays `working`) |
 | `handoff_message_id?` | Set by `team finish` only |
 
 **`line`** `+u` — `intent_id`, `no`, `title`, **`repository_id?`** (which repository it is
@@ -410,11 +413,23 @@ in; empty, with the next three, for a line that produces no code), `branch?`, `b
 | `delivery_message_id?` | Set by `task deliver` only |
 | `result?`, `answer_id?` | A gate: `pass` / `fail`, and the answer that completed it |
 
-**`task_dep`** (key: `task_id`, `after_id`, `owner`) · **`evidence`** · **`commit_link`** ·
-**`note`** — as revision 3.
+**`task_dep`** — key: `task_id`, `after_id`, `owner`.
+
+**`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
+`command`, `result`. A file attached to it comes with attachments, not in N1; no column is
+kept for it now.
+
+**`note`** — `intent_id`, `task_id?`, `agent_id`, `text`.
+
+**`commit_link`** — as revision 3. **Nothing writes it in N1**: no command and no scan
+names a commit for a task (workriver runs no git on its own). Open, for the user: what
+writes it, or whether the table goes ([changes.md](changes.md), revision 3.4, the
+reviews of work and merges).
 
 **`finding`** `+u` — `task_id`, `no`, `level`, `text`,
-`state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`.
+`state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`
+(the first task made with this finding as its `cause`, for display; whether the finding is
+handled is read from the tasks whose `cause` it is, README section 5.6).
 
 **`merge_request`** `+u` — `line_id`, `intent_id`, **`repository_id`** (its line's, copied so
 that the project's queue reads it without the line), `branch`, `head_sha` (the exact
@@ -423,7 +438,10 @@ candidate commit), `state`: `requested` / `withdrawn`.
 **`merge_result`** — key: `request_id`, `owner`. **`repository_id`**, `request_sha` (the
 candidate that was merged or tried),
 `outcome`: `merged` / `failed`, `merged_sha?` (the resulting commit), `how?`
-(`fast-forward` / `merge-commit` / `other`), `note?` (why it failed). At most one per
+(`fast-forward` / `merge-commit` / `other`), `note?` (why it failed), **`with_turn`
+INTEGER** (whether this machine's copy of the request's `merge` row said `turn` in the
+transaction that wrote this row; written with the row and never updated, so no later change
+of the `merge` row alters what the team saw). At most one per
 request on a machine; the page reads the one written by the request's own machine.
 
 **`agent`** `+u`
