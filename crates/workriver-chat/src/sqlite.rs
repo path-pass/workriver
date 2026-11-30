@@ -9,6 +9,11 @@
 //! (`recipient_side`) and read only from it; the read position is in the project stream.
 //! `chat_order` and `chat_read` store an absent intent or root as empty text, so that a place
 //! is one comparable key; `message` stores them as `NULL`.
+//!
+//! One local, unsynced table besides, `chat_settled` (NOTES, DEVIATIONS): how far a side's
+//! receipts settle a recipient code's machine-stream messages in a channel, derived from the
+//! synced rows in the unit that inserts a receipt, so that finding the next delivery starts
+//! after what was handed over instead of walking it again.
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
@@ -65,7 +70,7 @@ pub fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX message_intent ON message(intent_id, ord, created_at, id);
          CREATE INDEX message_project ON message(project_id, ord, created_at, id) WHERE intent_id IS NULL;
          CREATE INDEX message_recipient ON message(recipient, ord, created_at, id);
-         CREATE INDEX message_spoken ON message(recipient, ord, project_id, intent_id, created_at, id);
+         CREATE INDEX message_spoken ON message(recipient, ord, project_id, intent_id);
          CREATE INDEX message_side ON message(recipient_side, ord);
          CREATE INDEX message_turn ON message(author, author_generation, author_turn);
          CREATE INDEX message_resend ON message(resend_of) WHERE resend_of IS NOT NULL;
@@ -90,7 +95,13 @@ pub fn create(c: &Connection) -> rusqlite::Result<()> {
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
              upto INTEGER NOT NULL,
-             PRIMARY KEY (project_id, intent_id, thread_root, owner));",
+             PRIMARY KEY (project_id, intent_id, thread_root, owner));
+         CREATE TABLE chat_settled(
+             recipient TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT NOT NULL, side TEXT NOT NULL,
+             receipt_id TEXT NOT NULL, receipt_at TEXT NOT NULL,
+             arrived INTEGER NOT NULL, arrived_id TEXT NOT NULL,
+             orderer TEXT NOT NULL, placed INTEGER NOT NULL, placed_id TEXT NOT NULL, placed_at TEXT NOT NULL,
+             PRIMARY KEY (recipient, project_id, intent_id, side));",
     )
 }
 
@@ -649,19 +660,39 @@ impl Port for Sqlite {
     }
 
     fn first_placed(&self, _: Own, view: &View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault> {
-        let mut args: Vec<Value> = codes.iter().map(|c| text(&c.code())).collect();
-        args.extend([text(channel.project.as_str()), text(intent_text(channel)), text(&owner(orderer))]);
-        let raw: Option<RawWaiting> =
-            view.conn().prepare_cached(&first_placed_sql(codes.len())).and_then(|mut st| st.query_row(params_from_iter(&args), waiting_row).optional()).map_err(fault)?;
-        raw.map(waiting_of).transpose()
+        let mut first: Option<(Pos, RawWaiting)> = None;
+        for code in codes {
+            let args = params![code.code(), channel.project.as_str(), intent_text(channel), owner(orderer)];
+            let found: Option<(Pos, RawWaiting)> = view
+                .conn()
+                .prepare_cached(&first_placed_sql())
+                .and_then(|mut st| st.query_row(args, |r| Ok((r.get(6)?, waiting_row(r)?))).optional())
+                .map_err(fault)?;
+            if let Some(f) = found
+                && first.as_ref().is_none_or(|(pos, _)| f.0 < *pos)
+            {
+                first = Some(f);
+            }
+        }
+        first.map(|(_, raw)| waiting_of(raw)).transpose()
     }
 
-    fn first_unplaced(&self, _: Own, view: &View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault> {
-        let mut args: Vec<Value> = codes.iter().map(|c| text(&c.code())).collect();
-        args.extend([text(channel.project.as_str()), opt(channel.intent.as_ref().map(|i| i.as_str())), text(&owner(orderer))]);
-        let raw: Option<RawWaiting> =
-            view.conn().prepare_cached(&first_unplaced_sql(codes.len())).and_then(|mut st| st.query_row(params_from_iter(&args), waiting_row).optional()).map_err(fault)?;
-        raw.map(waiting_of).transpose()
+    fn first_unplaced(&self, _: Own, view: &View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Recipient]) -> Result<Option<Waiting>, Fault> {
+        let mut first: Option<RawWaiting> = None;
+        for code in codes {
+            let args = params![code.code(), channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), orderer.map(owner)];
+            let found: Option<RawWaiting> = view.conn().prepare_cached(&first_unplaced_sql()).and_then(|mut st| st.query_row(args, waiting_row).optional()).map_err(fault)?;
+            if let Some(f) = found
+                && first.as_ref().is_none_or(|w| (&f.5, &f.0) < (&w.5, &w.0))
+            {
+                first = Some(f);
+            }
+        }
+        first.map(waiting_of).transpose()
+    }
+
+    fn settle(&self, _: Own, unit: &mut Unit<'_>, key: &DeliveryKey, orderer: Option<&Side>) -> Result<(), Fault> {
+        settle(unit.conn(), unit.owner(), key.message.as_str(), &key.recipient.code(), orderer.map(owner).as_deref())
     }
 
     fn inputs_for(&self, _: Own, view: &View<'_>, side: &Side, after: Option<Ord>, limit: u32) -> Result<Vec<Waiting>, Fault> {
@@ -938,37 +969,156 @@ const SPOKEN_IN: &str = "SELECT EXISTS (SELECT 1 FROM message INDEXED BY message
 /// The next intent of project `?2` after `?3` where the recipient `?1` has machine-stream messages.
 const SPOKEN_INTENT_AFTER: &str = "SELECT intent_id FROM message INDEXED BY message_spoken WHERE recipient = ?1 AND ord IS NULL AND project_id = ?2 AND intent_id > ?3 ORDER BY intent_id LIMIT 1";
 
-fn marks(codes: usize) -> String {
-    (1..=codes).map(|k| format!("?{k}")).collect::<Vec<_>>().join(", ")
-}
+/// Whether the settled row `s` still stands: the receipt inserted by the unit that wrote it is
+/// here as it was inserted. Every receipt it relies on was there before that one, in the same
+/// stream, and a receipt is never deleted but with its whole stream; so a copy of that stream
+/// that has this receipt has them all (a replaced P that lacks it voids the row).
+const STANDS: &str = "EXISTS (SELECT 1 FROM chat_delivery d WHERE d.message_id = s.receipt_id AND d.recipient = s.recipient AND d.owner = s.side AND d.created_at = s.receipt_at)";
 
-/// A channel's first waiting machine-stream message for the codes `?1..?n` by the `pos` its
-/// orderer `?n+3` gave it: the channel's placed messages are walked in that order, so the
-/// order within the channel is `pos` and nothing else, and the walk stops at the first one
-/// waiting (what it visits before is the channel's history before that message).
-fn first_placed_sql(codes: usize) -> String {
-    let (p, i, w) = (codes + 1, codes + 2, codes + 3);
+/// Whether its arrival bound stands: the message it ends at is still at that rowid, so every
+/// message that came since has a higher one (SQLite gives a new row one more than the largest).
+const ARRIVED_STANDS: &str = "(s.arrived = 0 OR EXISTS (SELECT 1 FROM message a WHERE a.rowid = s.arrived AND a.id = s.arrived_id))";
+
+/// Whether its position stands: the orderer's row it ends at is still there as it was, so the
+/// rows below it are the ones it was derived from (an orderer gives positions in its own
+/// order of writing; a replaced copy that lacks this row voids the row).
+const PLACED_STANDS: &str =
+    "(s.placed = 0 OR EXISTS (SELECT 1 FROM chat_order p WHERE p.message_id = s.placed_id AND p.owner = s.orderer AND p.pos = s.placed AND p.created_at = s.placed_at))";
+
+/// A channel's first waiting machine-stream message for the code `?1` by the `pos` its orderer
+/// `?4` gave it, with that `pos`: the channel's placed messages are walked in that order, so
+/// the order within the channel is `pos` and nothing else, from the highest position that
+/// still stands as settled for the code (`chat_settled`) up to the first one waiting. What it
+/// visits is what lies between, not what was handed over before. It visits nothing when no
+/// message of the code came after its arrival bound: then none waits.
+fn first_placed_sql() -> String {
     format!(
-        "SELECT {WAITING_COLUMNS} FROM chat_order o INDEXED BY chat_order_last CROSS JOIN message m ON m.id = o.message_id
-          WHERE o.project_id = ?{p} AND o.intent_id = ?{i} AND o.owner = ?{w}
-            AND m.ord IS NULL AND m.recipient IN ({}) AND {NO_RECEIPT}
+        "SELECT {WAITING_COLUMNS}, o.pos FROM chat_order o INDEXED BY chat_order_last CROSS JOIN message m ON m.id = o.message_id
+          WHERE EXISTS (SELECT 1 FROM message n INDEXED BY message_spoken
+                         WHERE n.recipient = ?1 AND n.ord IS NULL AND n.project_id = ?2 AND n.intent_id IS nullif(?3, '') AND n.rowid > {})
+            AND o.project_id = ?2 AND o.intent_id = ?3 AND o.owner = ?4
+            AND o.pos > coalesce((SELECT max(s.placed) FROM chat_settled s
+                                   WHERE s.recipient = ?1 AND s.project_id = ?2 AND s.intent_id = ?3 AND s.orderer = ?4 AND {STANDS} AND {PLACED_STANDS}), 0)
+            AND m.ord IS NULL AND m.recipient = ?1 AND {NO_RECEIPT}
           ORDER BY o.pos LIMIT 1",
-        marks(codes)
+        arrived_bound("?3")
     )
 }
 
-/// A channel's first waiting machine-stream message for the codes that its orderer has not
-/// placed, by time and id.
-fn first_unplaced_sql(codes: usize) -> String {
-    let (p, i, w) = (codes + 1, codes + 2, codes + 3);
+/// The highest arrival bound that stands for the code `?1` in the channel `(?2, intent)`.
+fn arrived_bound(intent: &str) -> String {
+    format!(
+        "coalesce((SELECT max(s.arrived) FROM chat_settled s
+                    WHERE s.recipient = ?1 AND s.project_id = ?2 AND s.intent_id = {intent} AND {STANDS} AND {ARRIVED_STANDS}), 0)"
+    )
+}
+
+/// A channel's first waiting machine-stream message for the code `?1` that its orderer `?4`
+/// has not placed (none: the channel has no orderer now, so none is placed), by time and id.
+/// Only the messages that came after the arrival bound that stands for the code are looked at.
+fn first_unplaced_sql() -> String {
     format!(
         "SELECT {WAITING_COLUMNS} FROM message m INDEXED BY message_spoken
-          WHERE m.recipient IN ({}) AND m.ord IS NULL AND m.project_id = ?{p} AND m.intent_id IS ?{i} AND {NO_RECEIPT}
-            AND NOT EXISTS (SELECT 1 FROM chat_order o WHERE o.message_id = m.id AND o.owner = ?{w})
+          WHERE m.recipient = ?1 AND m.ord IS NULL AND m.project_id = ?2 AND m.intent_id IS ?3
+            AND m.rowid > {}
+            AND {NO_RECEIPT}
+            AND (?4 IS NULL OR NOT EXISTS (SELECT 1 FROM chat_order o WHERE o.message_id = m.id AND o.owner = ?4))
           ORDER BY m.created_at, m.id LIMIT 1",
-        marks(codes)
+        arrived_bound("coalesce(?3, '')")
     )
 }
+
+/// After the side `side` inserted the receipt of `(message, code)`: moves how far its receipts
+/// settle the code's machine-stream messages in the message's channel (`chat_settled`), in the
+/// same unit. Two bounds, each from where the row that stands left it (from nothing when none
+/// stands) and up to the first message that is not settled for this side:
+/// - by arrival here (rowid): a message of the code that names this side and has its receipt;
+/// - by the orderer's `pos`, when the channel has one: an order row whose message is here and
+///   is not the code's machine-stream message, or is one that names this side and has its
+///   receipt. A placed message not here yet stops it: it may be the code's.
+///
+/// What it passes, it passes once; a row that no longer stands is derived again from the
+/// synced rows. The row's own receipt is the one just inserted.
+fn settle(conn: &Connection, side: &str, message: &str, code: &str, orderer: Option<&str>) -> Result<(), Fault> {
+    let place: Option<(String, Option<String>)> =
+        conn.prepare_cached("SELECT project_id, intent_id FROM message WHERE id = ?1").and_then(|mut st| st.query_row([message], |r| Ok((r.get(0)?, r.get(1)?))).optional()).map_err(fault)?;
+    let Some((project, intent)) = place else { return Ok(()) };
+    let intent_key = intent.clone().unwrap_or_default();
+    let at: Option<String> = conn
+        .prepare_cached("SELECT created_at FROM chat_delivery WHERE message_id = ?1 AND recipient = ?2 AND owner = ?3")
+        .and_then(|mut st| st.query_row([message, code, side], |r| r.get(0)).optional())
+        .map_err(fault)?;
+    let Some(at) = at else { return Ok(()) };
+    type Was = ((i64, String), (String, i64, String, String), bool, bool);
+    let was: Option<Was> = conn
+        .prepare_cached(&format!(
+            "SELECT s.arrived, s.arrived_id, s.orderer, s.placed, s.placed_id, s.placed_at, {STANDS} AND {ARRIVED_STANDS}, {STANDS} AND {PLACED_STANDS}
+               FROM chat_settled s WHERE s.recipient = ?1 AND s.project_id = ?2 AND s.intent_id = ?3 AND s.side = ?4"
+        ))
+        .and_then(|mut st| st.query_row([code, &project, &intent_key, side], |r| Ok(((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?), r.get(6)?, r.get(7)?))).optional())
+        .map_err(fault)?;
+    let (mut arrived, mut by_pos) = ((0, String::new()), (String::new(), 0, String::new(), String::new()));
+    if let Some((a, p, arrived_stands, placed_stands)) = was {
+        if arrived_stands {
+            arrived = a;
+        }
+        if placed_stands {
+            by_pos = p;
+        }
+    }
+    {
+        let mut st = conn.prepare_cached(SETTLED_BY_ARRIVAL).map_err(fault)?;
+        let mut rows = st.query(params![code, project, intent, arrived.0, side]).map_err(fault)?;
+        while let Some(r) = rows.next().map_err(fault)? {
+            if !r.get::<_, bool>(2).map_err(fault)? {
+                break;
+            }
+            arrived = (r.get(0).map_err(fault)?, r.get(1).map_err(fault)?);
+        }
+    }
+    if let Some(o) = orderer {
+        if by_pos.0 != o {
+            by_pos = (o.to_string(), 0, String::new(), String::new());
+        }
+        let mut st = conn.prepare_cached(SETTLED_BY_POS).map_err(fault)?;
+        let mut rows = st.query(params![code, project, intent_key, o, side, by_pos.1]).map_err(fault)?;
+        while let Some(r) = rows.next().map_err(fault)? {
+            if !r.get::<_, bool>(3).map_err(fault)? {
+                break;
+            }
+            (by_pos.1, by_pos.2, by_pos.3) = (r.get(0).map_err(fault)?, r.get(1).map_err(fault)?, r.get(2).map_err(fault)?);
+        }
+    }
+    let (orderer, placed, placed_id, placed_at) = by_pos;
+    conn.prepare_cached(
+        "INSERT INTO chat_settled(recipient, project_id, intent_id, side, receipt_id, receipt_at, arrived, arrived_id, orderer, placed, placed_id, placed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(recipient, project_id, intent_id, side) DO UPDATE SET
+           receipt_id = excluded.receipt_id, receipt_at = excluded.receipt_at, arrived = excluded.arrived, arrived_id = excluded.arrived_id,
+           orderer = excluded.orderer, placed = excluded.placed, placed_id = excluded.placed_id, placed_at = excluded.placed_at",
+    )
+    .and_then(|mut st| st.execute(params![code, project, intent_key, side, message, at, arrived.0, arrived.1, orderer, placed, placed_id, placed_at]))
+    .map_err(fault)?;
+    Ok(())
+}
+
+/// The code `?1`'s machine-stream messages of the channel `(?2, ?3)` that came after the rowid
+/// `?4`, in the order they came, each with whether it names the side `?5` and has its receipt.
+const SETTLED_BY_ARRIVAL: &str = "SELECT m.rowid, m.id,
+           m.recipient_side IS ?5 AND EXISTS (SELECT 1 FROM chat_delivery d WHERE d.message_id = m.id AND d.recipient = m.recipient AND d.owner = ?5)
+      FROM message m INDEXED BY message_spoken
+     WHERE m.recipient = ?1 AND m.ord IS NULL AND m.project_id = ?2 AND m.intent_id IS ?3 AND m.rowid > ?4
+     ORDER BY m.rowid";
+
+/// The orderer `?4`'s rows of the channel `(?2, ?3)` after `?6`, by `pos`, each with whether
+/// it is settled for the code `?1` on the side `?5`: its message is here, and is not the
+/// code's machine-stream message or names that side and has its receipt.
+const SETTLED_BY_POS: &str = "SELECT o.pos, o.message_id, o.created_at,
+           m.id IS NOT NULL AND (m.ord IS NOT NULL OR m.recipient IS NOT ?1
+             OR (m.recipient_side IS ?5 AND EXISTS (SELECT 1 FROM chat_delivery d WHERE d.message_id = m.id AND d.recipient = m.recipient AND d.owner = ?5)))
+      FROM chat_order o INDEXED BY chat_order_last LEFT JOIN message m ON m.id = o.message_id
+     WHERE o.project_id = ?2 AND o.intent_id = ?3 AND o.owner = ?4 AND o.pos > ?6
+     ORDER BY o.pos";
 
 /// The waiting input of a recipient with the lowest `ord`.
 fn first_input_sql() -> String {
@@ -1125,24 +1275,130 @@ mod tests {
         for n in [60, 60_000] {
             for reversed in [false, true] {
                 let c = db();
-                channel(&c, n, true);
-                // The team's messages, each for the worker, all in one millisecond; reversed,
-                // the ids run against the positions (the hardest order for anything but pos).
-                c.execute("UPDATE message SET recipient = ?1, recipient_side = ?2", params![WORKER, X]).unwrap();
-                c.execute("UPDATE chat_order SET at_human = 0", []).unwrap();
+                for_the_worker(&c, n);
+                // All in one millisecond; reversed, the ids run against the positions (the
+                // hardest order for anything but pos).
                 if reversed {
                     c.execute("UPDATE chat_order SET pos = ?1 + 1 - pos", [n]).unwrap();
                 }
-                let args = [text(WORKER), text(P), text(I), text(X)];
-                let head: String = c.query_row(&first_placed_sql(1), params_from_iter(&args), |r| r.get(0)).unwrap();
                 let first: String = c.query_row("SELECT message_id FROM chat_order WHERE pos = 1", [], |r| r.get(0)).unwrap();
-                assert_eq!(head, first, "the head is pos 1");
-                seen.push((n, reversed, steps(&c, &first_placed_sql(1), &args), steps(&c, SPOKEN_IN, &[text(WORKER), text(P), text(I)]), steps(&c, SPOKEN_INTENT_AFTER, &[text(WORKER), text(P), text("")])));
+                assert_eq!(head(&c).0.as_deref(), Some(first.as_str()), "the head is pos 1");
+                seen.push((n, reversed, head(&c).1, steps(&c, SPOKEN_IN, &[text(WORKER), text(P), text(I)]), steps(&c, SPOKEN_INTENT_AFTER, &[text(WORKER), text(P), text("")])));
             }
         }
-        let (lo, hi) = (seen.iter().map(|s| s.2.min(s.3).min(s.4)).min().unwrap(), seen.iter().map(|s| s.2.max(s.3).max(s.4)).max().unwrap());
-        assert!(hi - lo < 50, "steps (queue, reversed, head, has, next channel): {seen:?}");
-        assert!(!plan(&db(), &first_placed_sql(2)).contains("TEMP B-TREE"));
+        for q in [|s: &(i64, bool, i32, i32, i32)| s.2, |s: &(i64, bool, i32, i32, i32)| s.3, |s: &(i64, bool, i32, i32, i32)| s.4] {
+            let (lo, hi) = (seen.iter().map(q).min().unwrap(), seen.iter().map(q).max().unwrap());
+            assert!(hi - lo < 50 && hi < 300, "steps (queue, reversed, head, has, next channel): {seen:?}");
+        }
+        let p = plan(&db(), &first_placed_sql());
+        assert!(p.contains("SEARCH o USING INDEX chat_order_last (project_id=? AND intent_id=? AND owner=? AND pos>?)"), "{p}");
+        assert!(!p.contains("TEMP B-TREE") && !p.contains("SCAN"), "{p}");
+        let p = plan(&db(), &first_unplaced_sql());
+        assert!(p.contains("SEARCH m USING INDEX message_spoken (recipient=? AND ord=? AND project_id=? AND intent_id=? AND rowid>?)"), "{p}");
+        assert!(!p.contains("SCAN"), "{p}");
+    }
+
+    /// `n` messages of the team for the worker in one intent channel, placed by X in order.
+    fn for_the_worker(c: &Connection, n: i64) {
+        channel(c, n, true);
+        c.execute("UPDATE message SET recipient = ?1, recipient_side = ?2", params![WORKER, X]).unwrap();
+        c.execute("UPDATE chat_order SET at_human = 0", []).unwrap();
+    }
+
+    /// What `next_for` asks of one channel for the worker, as it asks it: the head by `pos`, or
+    /// else the first unplaced one; with the VM steps both took.
+    fn head(c: &Connection) -> (Option<String>, i32) {
+        let args = [text(WORKER), text(P), text(I), text(X)];
+        let placed: Option<String> = c.query_row(&first_placed_sql(), params_from_iter(&args), |r| r.get(0)).optional().unwrap();
+        let mut cost = steps(c, &first_placed_sql(), &args);
+        if placed.is_some() {
+            return (placed, cost);
+        }
+        let unplaced: Option<String> = c.query_row(&first_unplaced_sql(), params_from_iter(&args), |r| r.get(0)).optional().unwrap();
+        cost += steps(c, &first_unplaced_sql(), &args);
+        (unplaced, cost)
+    }
+
+    /// The worker's side gives the message at `pos` a final receipt, as `accept` does: the
+    /// receipt, then what it settles, in the same unit.
+    fn receipt_at(c: &Connection, pos: i64) {
+        let id: String = c.query_row("SELECT message_id FROM chat_order WHERE project_id = ?1 AND intent_id = ?2 AND owner = ?3 AND pos = ?4", params![P, I, X, pos], |r| r.get(0)).unwrap();
+        c.execute(
+            "INSERT INTO chat_delivery VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'then', ?4, 1, NULL, 'not_accepted', 'agent_closed', NULL)",
+            params![id, WORKER, X, WORKER],
+        )
+        .unwrap();
+        settle(c, X, &id, WORKER, Some(X)).unwrap();
+    }
+
+    #[test]
+    fn the_next_delivery_seeks_past_what_was_handed_over() {
+        // Code review P2-2 of the third round: the head of a 60,000-message channel at depth.
+        let n = 60_000;
+        let c = db();
+        for_the_worker(&c, n);
+        let mut seen = Vec::new();
+        let mut done = 0;
+        for k in [1, 60, 30_000, 60_000, n + 1] {
+            if k > 1 {
+                // Receipts written around chat up to k - 2 (as a copy of the stream would bring
+                // them), the last one by the side: what it settles is derived from them all.
+                c.execute(
+                    "INSERT INTO chat_delivery SELECT o.message_id, ?1, ?2, 'then', 'then', ?3, 1, NULL, 'not_accepted', 'agent_closed', NULL
+                       FROM chat_order o WHERE o.pos > ?4 AND o.pos < ?5",
+                    params![WORKER, X, WORKER, done, k - 1],
+                )
+                .unwrap();
+                receipt_at(&c, k - 1);
+                done = k - 1;
+            }
+            let (got, cost) = head(&c);
+            let want: Option<String> = c.query_row("SELECT message_id FROM chat_order WHERE pos = ?1", [k], |r| r.get(0)).optional().unwrap();
+            assert_eq!(got, want, "the head at {k}");
+            seen.push((k, cost));
+        }
+        assert!(seen.iter().all(|(_, cost)| *cost < 300), "VM steps of the head with the first waiting at 1, 60, 30,000, 60,000 and none: {seen:?}");
+    }
+
+    #[test]
+    fn an_agent_with_nothing_waiting_does_not_walk_what_others_were_given_since() {
+        let n = 60_000;
+        let c = db();
+        for_the_worker(&c, n);
+        c.execute("UPDATE message SET recipient = 'agent:0193a000-0000-7000-8000-0000000000f9' WHERE id <> (SELECT message_id FROM chat_order WHERE pos = 1)", []).unwrap();
+        receipt_at(&c, 1);
+        let (got, cost) = head(&c);
+        assert_eq!(got, None);
+        assert!(cost < 300, "VM steps of the worker's head behind 59,999 messages for another: {cost}");
+    }
+
+    #[test]
+    fn draining_a_channel_costs_the_same_for_each_message() {
+        let mut total = Vec::new();
+        for n in [1_000, 2_000] {
+            let mut c = db();
+            for_the_worker(&c, n);
+            let count = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let counted = std::sync::Arc::clone(&count);
+            c.progress_handler(
+                1,
+                Some(move || {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    false
+                }),
+            )
+            .unwrap();
+            for k in 1..=n {
+                let args = [text(WORKER), text(P), text(I), text(X)];
+                let id: String = c.query_row(&first_placed_sql(), params_from_iter(&args), |r| r.get(0)).unwrap();
+                let pos: i64 = c.query_row("SELECT pos FROM chat_order WHERE message_id = ?1", [&id], |r| r.get(0)).unwrap();
+                assert_eq!(pos, k);
+                receipt_at(&c, k);
+            }
+            assert_eq!(head(&c).0, None);
+            total.push(count.load(std::sync::atomic::Ordering::Relaxed));
+        }
+        assert!(total[1] * 10 < total[0] * 22, "VM steps to drain 1,000 and 2,000 messages: {total:?}");
     }
 
     #[test]

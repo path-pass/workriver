@@ -25,8 +25,8 @@
 //! ```
 //!
 //! The module [`sqlite`] implements the port for the SQLite backend and is the only one that
-//! names `workriver-store`. State it owns: its four tables (behind the port) and, in memory,
-//! the subscribers.
+//! names `workriver-store`. State it owns: its four tables and one local table derived from
+//! them, `chat_settled` (behind the port; NOTES, Deviations), and, in memory, the subscribers.
 
 pub mod sqlite;
 
@@ -357,7 +357,8 @@ impl<B: ChatStore> Chat<B> {
     /// The hand-over order of the messages written in machine streams (chat.md 3): within a
     /// channel the `pos` its orderer gave them and nothing else (an unplaced one after the
     /// placed, by time and id); between channels each channel's head by time, then id. A role's
-    /// code is sought only in the channels its scope's rule covers.
+    /// code is sought only in the channels its scope's rule covers. A channel whose orderer
+    /// cannot be found now keeps its messages waiting, by time and id.
     fn spoken_head(&self, read: &B::View<'_>, who: &[Addressed]) -> Result<Option<Waiting>> {
         let mut heads: Vec<Waiting> = Vec::new();
         let mut seen: Vec<ChannelKey> = Vec::new();
@@ -371,11 +372,16 @@ impl<B: ChatStore> Chat<B> {
                     Some(i) => Channel::Intent(i.clone()),
                     None => Channel::Project(channel.project.clone()),
                 };
-                let Some(info) = self.info(read, &at)?.filter(|i| i.key == channel) else { continue };
                 let codes: Vec<Recipient> = who.iter().filter(|a| a.covers(&channel)).map(|a| a.recipient.clone()).collect();
-                let head = match self.b.first_placed(OWN, read, &channel, &info.orderer, &codes)? {
-                    Some(h) => Some(h),
-                    None => self.b.first_unplaced(OWN, read, &channel, &info.orderer, &codes)?,
+                // A channel with no orderer now (its intent's delegation is gone) has no order
+                // to read: its messages wait by time and id, each offered without its body,
+                // so that accepting it records `not_visible` (chat.md 4).
+                let head = match self.info(read, &at)?.filter(|i| i.key == channel) {
+                    Some(info) => match self.b.first_placed(OWN, read, &channel, &info.orderer, &codes)? {
+                        Some(h) => Some(h),
+                        None => self.b.first_unplaced(OWN, read, &channel, Some(&info.orderer), &codes)?,
+                    },
+                    None => self.b.first_unplaced(OWN, read, &channel, None, &codes)?,
                 };
                 heads.extend(head);
             }
@@ -447,6 +453,8 @@ impl<B: ChatStore> Chat<B> {
             Accept::NotAccepted(r) => (Receipt { target, turn: None, progress: Progress::NotAccepted, reason: Some(r), outcome: None }, Taken::NotAccepted(r)),
         };
         self.b.put_receipt(OWN, tx, &d, &receipt)?;
+        let orderer = self.info_of(B::view(tx), &m)?.map(|i| i.orderer);
+        self.b.settle(OWN, tx, &d, orderer.as_ref())?;
         Ok(taken)
     }
 

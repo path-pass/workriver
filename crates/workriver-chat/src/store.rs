@@ -197,12 +197,23 @@ pub trait Port: Backend {
     fn spoken_channels(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Vec<ChannelKey>, Fault>;
 
     /// The first waiting message written in a machine stream for one of `codes` in the
-    /// channel, by the `pos` `orderer` gave it; it visits the channel's placed messages in that
-    /// order up to it.
+    /// channel, by the `pos` `orderer` gave it. It visits the channel's placed messages in that
+    /// order from where [`Port::settle`] found everything before settled, up to it: not what
+    /// was handed over before.
     fn first_placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
 
-    /// The first such message that `orderer` has not placed, by time and id.
-    fn first_unplaced(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
+    /// The first such message that `orderer` has not placed (none: the channel has no orderer
+    /// now, and every such message counts), by time and id. It looks at what came after what
+    /// [`Port::settle`] found settled.
+    fn first_unplaced(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
+
+    /// After this unit inserted the receipt of `key`: notes how far this side's receipts now
+    /// settle the recipient code's machine-stream messages in the message's channel (`orderer`:
+    /// the side that orders it now, if any), so that the two reads above start there. What it
+    /// notes is derived from chat's records and stands only while they still hold what it was
+    /// derived from; it is not read otherwise.
+    /// Needs: the same unit as the receipt's insert.
+    fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, key: &DeliveryKey, orderer: Option<&Side>) -> Result<(), Fault>;
 
     /// Up to `limit` messages written in P that name `side` and have no receipt, by `ord`,
     /// after `after`.

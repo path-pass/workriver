@@ -23,7 +23,10 @@ built as written.
    waiting. A waiting message its orderer has not placed comes after the placed ones, by time
    and id. Between channels: each channel's head, by the message's time, then id. A role's
    code is sought only in the channels its scope's rule covers (a manager's project, a
-   teamlead's intent); an agent's own code in every channel.
+   teamlead's intent); an agent's own code in every channel. A channel whose orderer cannot
+   be found now (its intent's delegation gone after P was replaced) has no order to read: its
+   waiting messages are offered by time and id, each without its body, so that accepting it
+   records `not_visible` (chat.md 4).
 5. **Steps after the acceptance on a delivery whose input left P.** `reconciling`, `confirm`,
    `end_unconfirmed` and `turn_ended` all go through one function that ends such a receipt
    (in progress, its message gone) `input_lost`, whatever the step asked, and answers without
@@ -72,32 +75,75 @@ built as written.
     `message(intent_id, ord, created_at, id)` and the partial `message(project_id, ord,
     created_at, id) WHERE intent_id IS NULL` for a channel's tail and placing;
     `message(recipient, ord, created_at, id)` for the inputs that wait for an agent;
-    `message(recipient, ord, project_id, intent_id, created_at, id)` for its machine-stream
-    messages, channel by channel;
+    `message(recipient, ord, project_id, intent_id)` for its machine-stream messages, channel
+    by channel, in the order they came here (the index ends in the rowid);
     `message(recipient_side, ord)` for `waiting`; `message(author, author_generation,
     author_turn)`; the partial `message(resend_of)`; `chat_delivery(agent_id, progress,
     reason)`, `(agent_id, generation, turn)` and `(owner, progress, reason)`.
 16. Without statistics SQLite picks other indexes, so the queries name theirs
     (`INDEXED BY`); unit tests assert the plans and the VM steps.
 
+## Deviations
+
+- **`chat_settled`, a local, unsynced table of chat** (the SQLite adapter's; data.md 6.3 does
+  not list it). Key: `recipient` (a code), `project_id`, `intent_id` (empty for none), `side`
+  (the `owner` whose receipts it rests on). It says how far that side's receipts settle the
+  code's machine-stream messages in the channel, so that finding the next delivery starts
+  there instead of walking again what was handed over:
+  - `arrived`: every such message with a rowid up to it names this side and has its receipt
+    (the order they came here; `arrived_id` the message it ends at);
+  - `placed` of `orderer`: every order row of that orderer in the channel up to that `pos` has
+    its message here, and that message is not the code's machine-stream message or is one
+    that names this side and has its receipt (`placed_id`, `placed_at`: the row it ends at);
+  - `receipt_id`, `receipt_at`: the receipt inserted in the unit that wrote it.
+
+  **Derived, written in the unit that inserts a receipt** (`accept`, through `Port::settle`):
+  each bound goes on from where the row that stands left it (from nothing when none stands)
+  up to the first message that is not settled; what it passes, it passes once. **Read only
+  while it stands**, three key probes in the reading query: its receipt is there with the
+  `created_at` it was inserted with; the message at `arrived` still has that rowid; the order
+  row at `placed` is still there as it was. **How a P replacement voids it**: every receipt it
+  rests on was inserted before its own one, in the same stream, and a receipt is never
+  deleted but with its whole stream; so a copy of P that lacks its receipt (as inserted)
+  voids the row, and one that has it has them all. The same for the orderer's rows (an
+  orderer gives positions in its own order of writing) and for a machine stream replaced by
+  repair. A row that does not stand is not read: the lookup walks from the channel's start,
+  as before this table, and the next receipt derives the row again from the synced rows. A
+  new message gets a rowid above every row here, so one that comes after the bound (also
+  late, also after a replacement deleted and inserted it again) is looked at; a placed
+  message not here yet stops the `placed` bound, since it may be the code's. Dropping the
+  table loses nothing but the time to derive it again.
+
+  The sentence data.md 6.3 would need, as a row of its table: "| `chat_settled` | Per
+  recipient code, channel and answering side: how far that side's receipts settle the code's
+  messages written in machine streams, by their arrival here and by the orderer's `pos`, with
+  the receipt and the rows it was derived at. Derived by chat in the unit that inserts a
+  receipt; read only while those rows are still as they were; rebuilt from the synced rows
+  when not ([chat.md](chat.md) section 3.2) |"
+
+  The limits: two page machines that inserted the same receipt in the same millisecond, or
+  placed the same message at the same `pos` in the same millisecond, are not told apart;
+  `VACUUM` may renumber rowids, which voids a row whose message moved and keeps the order
+  of the rest.
+
 ## Open
 
 - **Walks over history that remain**, each one index probe per row: the first waiting
-  input of an agent, and its first waiting message of a channel, skip the messages already
-  receipted for it; finding its channels visits each channel it ever had a message in; the tail and the
-  placing of a channel skip the messages another stream wrote that are placed already;
-  `waiting` with no `after` skips the side's receipted inputs. Bounded by that agent's,
-  channel's or side's history, not by the database; to measure with the perf generator.
+  input of an agent skips the inputs already receipted for it (1,200,015 VM steps behind
+  60,000, against 1,215 behind 60: a backlog of inputs drains in quadratic work); finding its
+  channels visits each channel it ever had a message in; the tail and the placing of a
+  channel skip the messages another stream wrote that are placed already; `waiting` with no
+  `after` skips the side's receipted inputs. The inputs could take a bound like
+  `chat_settled`'s by `ord` (data.md 6.1: the counter moves in the input's own transaction,
+  so a copy of P has an input's lower `ord`s with it), with the input at the bound as its
+  check; not done in this round.
+- **Where a lookup of the next delivery still walks**: from the bound to the first message
+  waiting, the rows between (others' messages placed after the code's last receipt, while a
+  message of the code waits behind them; or a placed message not here yet, until a receipt
+  after it arrives); and, in the unit of the first receipt of a code in a channel (or the
+  first after its row was voided), the channel up to the first message waiting, once.
 - **The two resend questions** are built as reading (a) of each, in the one function
   `resendable`: only the user's own message, once per message.
 - **A receipt of a wrong side whose message is gone** still holds the agent it names: with
   the message gone, nothing tells its side from the right one. Such a row is written only
   around chat's rules.
-- **The cost of the within-channel rule.** Finding a channel's head walks the channel's
-  placed messages in `pos` order from the first, all recipients', up to the first one waiting
-  for the agent: about 10 VM steps each (600,038 behind 59,999 earlier messages; 46 with
-  nothing before it, whatever the queue's length or its ids' order). The text gives
-  `chat_order` no recipient and `message` no `pos`, so no index orders an agent's messages by
-  `pos`; bounding this needs one of them (or a stated rule that an agent's messages of a
-  channel are delivered in `pos` order, so the walk could start after its last receipt). The
-  design's to decide.
