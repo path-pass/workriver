@@ -1,4 +1,4 @@
-# next, revision 3.1: ownership, streams, ids, tables, transactions, packets
+# next, revision 3.2: ownership, streams, ids, tables, transactions, packets
 
 **Status: FIXED NOW.** Segment N1 builds on this file. The main document is
 [README.md](README.md). Chat's tables are in [chat.md](chat.md); the inputs' tables are in
@@ -31,6 +31,9 @@ Every machine has one SQLite file, the main database. Every row of every synced 
   primary key and every unique index of a synced table is either the writer-made `id` alone,
   or contains `owner`. **[one-way]** (A receipt's key is the input's id *and* `owner`; who
   may write it is checked when it is read, sections 2 and [inputs.md](inputs.md) 1.1.)
+- **`owner` is compared as exact text**: `hub`, or a machine's id in its one canonical
+  spelling (lower-case UUID), with SQLite's binary collation in every key and unique index.
+  Two different owners are never equal. **[one-way]**
 
 ## 2. Who writes what: by record, not by process
 
@@ -41,7 +44,7 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 
 | Record | Stream | Why |
 |---|---|---|
-| `hub`, `machine`, `project`, `site`, `intent`, `todo`, `merge` | P | Project-level decisions |
+| `hub`, `machine`, `project`, `project_machine`, `intent`, `todo`, `merge` | P | Project-level decisions |
 | `counter` (the inputs' `ord`) | P | Moved in the input's own transaction; goes with the role |
 | Every input of the user: a channel message, `gate_answer`, `approval_answer`, `agent_order` | P | The user writes only on the page machine |
 | The user's read position (`chat_read`) | P | The user's |
@@ -103,8 +106,8 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 8. **What the store checks when it opens, and after a migration** **[one-way]**: every
    registered synced table exists with exactly the registered columns, in order, and its
    key; every key column is `NOT NULL`; no key is an expression; no foreign key, no trigger;
-   every primary key and unique index is `id` alone or contains `owner`. A database that
-   fails is not opened.
+   every primary key and unique index is `id` alone or contains `owner`, with binary
+   collation. A database that fails is not opened.
 
 ## 5. Packets
 
@@ -139,13 +142,16 @@ by `prev`; progress kept apart from the packets (so packets can be deleted).
 
 ### 5.2 The check, at a local write and at an apply
 
-One function, both places, before any row is changed. **[one-way]**
+One function, both places. **At a local write it runs on the captured changeset, before the
+commit** (the rows are changed inside the transaction and roll back with it). **At an apply
+it runs on the incoming changeset before any row is changed.** **[one-way]**
 
 1. **The real table.** For every table the changeset touches: the table as SQLite reports it
    equals the registered shape for the local `schema_version` (names, order, key). (The
    session extension skips a table it cannot match and reports success. A registry alone
    would not notice a missing table.)
-2. **The change's shape.** Its column count and key columns equal that shape. The changeset
+2. **The change's shape.** Its column count and key columns equal that shape; an incoming
+   changeset whose header declares another key than the registered one is refused. The
    header marks a key column with its place in the key (1, 2, 3), not with 1; the check
    compares "non-zero".
 3. `INSERT`: the new row's `owner` equals the packet's stream (`hub` for P).
@@ -170,7 +176,7 @@ In one transaction:
      progress row, or a retained packet): skip. When that packet is no longer retained it
      cannot be compared; it is passed over, since it can change nothing.
    - A gap: refuse and ask again from progress.
-   - The same `seq` with another `id`, **from the same page machine number**
+   - The same `seq` with another `id`, **under the same page machine**
      ([sync.md](sync.md) section 5): the stream has diverged; stop and show.
 3. The check of 5.2.
 4. Apply the changeset. **Any conflict aborts**: nothing is overwritten.
@@ -189,9 +195,11 @@ increment.
   everything rolls back, the other owners' rows untouched); deletes its packets of that
   stream; sets `stream_progress` to the watermark and `base_schema` to the present schema.
 - An empty whole content is valid and empties the copy.
-- A whole content whose watermark is below the receiver's progress is refused. The one
-  exception is the project stream from a page machine with a higher number
-  ([sync.md](sync.md) section 5): that replaces P whatever the receiver's progress.
+- A whole content whose watermark is below the receiver's progress is refused. One at the
+  receiver's own `seq` with another `id` is a divergence and is refused too: an ordinary
+  whole content never overwrites a disagreement, also not after an upgrade. Two things
+  replace regardless: the user's explicit repair ([sync.md](sync.md) section 4), and the
+  project stream from a page machine with a higher number ([sync.md](sync.md) section 5).
 - A machine never receives the whole content of its own machine stream.
 - It serves: a new machine; a machine offline past the retention limit; every stream once
   after an upgrade (5.5); the project stream after the page machine changed and increments
@@ -230,10 +238,10 @@ the writer-made id; a table whose key is something else says so. `+u` marks a ta
 
 **`hub`** — who the page machine is. Insert only.
 `n` INTEGER (it goes up by one each time a machine takes the role), `machine_id`,
-`how`: `first` / `switch` / `emergency`. The row with the highest `n` holds
+`how`: `first` / `switch` / `emergency` / `keep`. The row with the highest `n` holds
 ([sync.md](sync.md) section 5). **[one-way]**: the number.
 
-**`counter`** — key `name`. One row, `name = 'ord'`, `next` INTEGER.
+**`counter`** — key: `name`, `owner`. One row, `name = 'ord'`, `next` INTEGER.
 
 **`machine`** `+u` — `name`; `state`: `active` / `removed`.
 
@@ -244,10 +252,27 @@ the writer-made id; a table whose key is something else says so. `+u` marks a ta
 | `title`; `state`: `open` / `archived` | |
 | `manager_harness`, `manager_model?` | What the project's manager runs |
 | `lead_harness`, `lead_model?` | Default for an intent's teamlead |
+| `source_kind`, `source`, `source_machine?` | **The one code source**: `remote` with a URL; or `local` with a path and the machine it is on |
+| `approvals` | `ask` / `auto`: the approval mode agents of this project are started with |
 | `start_try` INTEGER | Raised when the user starts the manager again |
+| `manager_closed_try?` | The `start_try` at which the user closed the manager ([inputs.md](inputs.md) section 2.4) |
 
-**`site`** `+u` — `project_id`, `machine_id`, `dir`; `approvals`: `ask` / `auto`;
-`state`: `registered` / `removed`.
+**`project_machine`** `+u` — key: `project_id`, `machine_id`, `owner`. `approvals?`: an
+approval mode for this project on that machine, when it differs from the project's.
+
+**Where a project's code is.** There is no site: no directory is registered and none is
+checked. **[one-way]** for the rule; the path is **[two-way]**.
+
+| Code source | Which machine can host a team | The place on a machine |
+|---|---|---|
+| A remote URL | Any registered machine | `<data>/repos/<project id>/`, fixed. The teamlead itself clones and fetches there, makes worktrees, works, removes them. The manager, on the page machine, fetches and merges at the same place there |
+| A local path | That machine only | That repository. The teamlead makes worktrees on it directly. The manager works there too, so the project can be delegated and merged only while that machine is the page machine |
+
+- workriver runs no git. It tells the agent the place, in the brief.
+- **Files that are not in git** (installed dependencies, local configuration, secrets,
+  caches) are not solved in this version. One convention only: `<data>/repos/<project
+  id>/.local/` is where such machine-local files of a project live, kept across worktrees.
+  The brief mentions it. There is no mechanism behind it.
 
 **`intent`** `+u` — the project's half of an intent.
 
@@ -257,7 +282,7 @@ the writer-made id; a table whose key is something else says so. `+u` marks a ta
 | `title`, `goal` | |
 | `state` | `draft` / `delegated` / `done` / `abandoned` |
 | `rank` INTEGER | Order within the project |
-| `site_id?` | Where it is delegated; not changed after |
+| `machine_id?` | The machine it is delegated to; not changed after |
 | `brief?` | The delegation note |
 | `lead_harness?`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
 | `supersedes?`, `split_from?` | |
@@ -278,7 +303,7 @@ manager's own notes of what is unfinished; the brief reads them.
 
 | Column | |
 |---|---|
-| `intent_id`, `site_id` | Key: `id`. One team per intent **per machine**; the page reads the one written by the intent's site's machine |
+| `intent_id` | Key: `id`. One team per intent **per machine**; the page reads the one written by the machine the intent is delegated to |
 | `state` | `starting` / `working` / `finished` / `stopped` / `failed` |
 | `lead_agent_id?` | |
 | `tried` INTEGER | The `intent.start_try` it last acted on |
@@ -327,11 +352,12 @@ manager's own notes of what is unfinished; the brief reads them.
 | `state` | `starting` / `idle` / `working` / `blocked` / `waiting_quota` / `lost` / `stopped` / `closed` |
 | `state_since`, `quota_until?` | |
 | `started_by` | An agent id, `human`, or `workriver` |
-| `closed_by?`, `closed_generation?` | Who closed it (`human`, an agent id, `workriver`) and which generation. **An agent the user closed is started again only by the user** |
+| `closed_by?`, `closed_generation?`, `closed_try?` | Who closed it (`human`, an agent id, `workriver`), which generation, and its intent's `start_try` at that moment. **An agent the user closed is started again only by a start request of the user that is newer** |
 | `close_outcome?` | JSON |
 
 A start writes the row as `starting` with its new generation **before** anything is spawned:
-that row is the launch's claim ([inputs.md](inputs.md) section 2.4).
+that row is the launch's claim. A close that is accepted while it is `starting` sets it
+`closed`, which ends the claim ([inputs.md](inputs.md) section 2.4).
 
 **`machine_harness`** `+u` — key: `machine_id`, `harness`, `owner`.
 
@@ -356,7 +382,7 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 
 | Table | Holds |
 |---|---|
-| `meta` | `machine_id`, `schema_version`, the app version, **`seen_hub_n`**: the highest page machine number this machine has seen, and whose it was |
+| `meta` | `machine_id`, `schema_version`, the app version, **`seen_hub_n`, `seen_hub_machine`**: the highest page machine this machine has seen, written before it acts on it ([sync.md](sync.md) section 5) |
 | `packet`, `stream_progress` | Section 5 |
 | `token` | [runtime.md](runtime.md) section 4 |
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |

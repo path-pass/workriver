@@ -1,4 +1,4 @@
-# next, revision 3.1: a request's path, reactions, the division of the code
+# next, revision 3.2: a request's path, reactions, the division of the code
 
 The main document is [README.md](README.md).
 
@@ -40,35 +40,39 @@ Reads use read-only connections and go through the owning module's read function
    received packet, after a whole content, at the daemon's start. Running it again changes
    nothing.
 3. **Rows that arrive as history trigger nothing by arriving.** While a backlog or a whole
-   content is being applied, reactions wait; when the machine is in step they run once
-   against what is there now.
+   content of the project stream is being applied, the reactions that depend on the project
+   stream wait (accepting an input, starting a team from a delegation); when the machine is
+   in step they run once against what is there now. Reactions on the machine's own work do
+   not wait.
 4. A reaction that writes uses its own module's write, in its own transaction, in its own
    stream; one that acts outside calls the agent runtime.
 5. **The principal of a reaction is "workriver itself"**, with its own rows in the
-   permission inventory ([permissions.md](permissions.md) section 7). It borrows nobody's
+   permission inventory ([permissions.md](permissions.md) section 7.3). It borrows nobody's
    rights.
 6. What waits is a row, not memory: a message to deliver is "a recipient without a
    delivery"; an input to take up is "mine, without a receipt".
 
 | Module | Looks at | Does |
 |---|---|---|
-| `work` | **With project state current**: an intent delegated to a site of this machine with no team, or with `start_try` above `team.tried` | Writes `team`; writes the teamlead's row `starting` (the launch's claim); asks the runtime to start it; a failure is `team.failed` |
+| `work` | **With project state current**, also at the daemon's start: an intent delegated to this machine with no team, or with `start_try` above `team.tried` (and above the teamlead's `closed_try` when the user closed it) | Writes `team`; writes the teamlead's row `starting` (the launch's claim); asks the runtime to start it; a failure is `team.failed` |
 | | **With project state current**: a live team whose intent is abandoned, or is no longer in P | Asks the runtime to close its agents; `team.stopped` |
-| | A finished team whose teamlead is idle | Closes the teamlead |
-| `inputs` | **With project state current and settled**: inputs that name this side and have no receipt | Accepts in `ord` ([inputs.md](inputs.md) 1.6) |
+| | A finished team whose teamlead is idle and has no request pending | Closes the teamlead |
+| | A gate whose predecessors are all delivered | Makes it wait and posts to the user |
+| `inputs` | **With project state current and settled**: inputs that name this side and have no receipt (a message written in P included) | Accepts in `ord` ([inputs.md](inputs.md) 1.6) |
 | | Receipts `accepted`, or `unconfirmed` without a reason | Dispatches if the exact target still matches; reconciles |
 | | The approvals of an agent that closed or changed generation | Marks them gone |
 | `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
 | `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued | Hands one message over |
-| | A spawn that returned | Completes the launch only if the row is still `starting` for that generation; else ends the process |
+| | A spawn that returned | Completes the launch only if the row is still `starting` for that generation (a close sets it `closed`); else ends the process and accounts for it |
 | | A manager or teamlead whose process died and that nobody closed | Recovers it (a new generation) |
 | | A sidecar's notices | Writes `agent`, `machine_harness`; gives approvals and evidence to `inputs`; ends turns in chat |
 | | This machine's harnesses, at the daemon's start | Writes `machine_harness` |
 | `sync` | New packets | Pushes, or sends "changed" |
+| | A higher page machine seen in a `hello` or an applied `hub` row | Remembers it first; stops this machine's page service if it was serving |
 | page service | Any change | Tells subscribed pages |
 
 Every reaction, its target, the state it needs and what it may write is a row of
-[permissions.md](permissions.md) section 7. "Project state is current" is one predicate
+[permissions.md](permissions.md) section 7.3. "Project state is current" is one predicate
 ([inputs.md](inputs.md) section 1.6); it holds back accepting an input and starting a team
 from a delegation, and nothing else.
 
@@ -142,7 +146,7 @@ the other layers; a module otherwise. Each says what state it owns and who may c
 | `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a table's shape; `write(stream, principal, f)` giving a `WriteTx`; read connections and `ReadTx`; change notices; build and apply an increment or a whole content; trim packets | Everything in the daemon; `workriver-chat` |
 | `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its four tables | [chat.md](chat.md) section 4 | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
 | `workriver-sidecar` | Another process with one protocol; it must not know the main database | The instance directory, the output file, the harness child | The protocol's types; the `host` entry; a read-only reader of an output file | The binary's `host` entry; `agents` |
-| `workriver-scan` | It exists and is independent | None | As today | The page's code view; the site check |
+| `workriver-scan` | It exists and is independent | None | As today | The page's code view |
 
 `workriver-chat` depends on `workriver-store`. The other three depend on none of ours. The
 binary depends on all four.
@@ -152,13 +156,13 @@ binary depends on all four.
 | Module | State it owns | Outward | Called by |
 |---|---|---|---|
 | `access` | `token` | Token → principal; `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and `Routing`; the one function that says what a blind worker may reach | The entry; every module's write and read |
-| `projects` | `hub`, `counter`, `machine`, `project`, `site`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is) |
+| `projects` | `hub`, `counter`, `machine`, `project`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is) |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `commit_link`, `note` | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
 | `merges` | `merge_request`, `merge` | Request, withdraw, queue, done, return; what a merge request shows | The entry; `work` (a line's closing) |
 | `inputs` | `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; dispatch and reconcile; settle an approval from the runtime's events; the close fence | The entry; its own reactions; `agents` |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
 | `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children | Start, resume, stop, close; hand a message over; read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
-| `sync` | `sync_state`; the sessions with peers; `meta.seen_hub_n` | The page machine's pull and push; a peer's answers; the page machine number and what `workriver serve` checks | The entry (`/api/peer`), `link`, the user's commands |
+| `sync` | `sync_state`; the sessions with peers; `meta.seen_hub_n`, `seen_hub_machine` | The page machine's pull and push; a peer's answers; the page machine number and what `workriver serve` checks | The entry (`/api/peer`), `link`, the user's commands |
 | `link` | The ssh children | Open the connection to a machine; open a fetch channel | `sync`; the entry's fetches |
 | `metrics` | Its own sample files | Sampling, alerts, history | The entry |
 | `http` | The listening port; sign-in sessions; the change stream's subscribers | The routes; the static page | — |

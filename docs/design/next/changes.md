@@ -1,7 +1,72 @@
 # next: changes
 
-The main document is [README.md](README.md), "R" below. First revision 3.1, a narrow
-correction; then revision 3's ledger, unchanged except where 3.1 superseded a row.
+The main document is [README.md](README.md), "R" below. First revision 3.2, a small
+correction; then revision 3.1; then revision 3's ledger.
+
+# Revision 3.2
+
+Two things: the eleven smallest fixes of the verification of revision 3.1 (all accepted),
+with its permission audit and its notes on the case cells; and the user's decision 54.
+
+## 1. The eleven fixes
+
+| # | The fix | What changed | Where |
+|---|---|---|---|
+| 1 | A stopped switch keeps existing receipts and identifies the old target | The stopped page machine gives one final watermark for its project stream (whole if its packets are gone) **and its own stream**. A clean stop drains the managers; a killed one may leave receipts `accepted`. Every existing receipt is kept; only outstanding rows go on, by the ordinary rules. A message to the old manager by name is never given to the new one; "closed" is said from the old machine's own stream | sync.md §5.1; inputs.md §4.10; permissions.md P6 |
+| 2 | An ended request is not proof the answer had no effect | Three facts stored apart: `not_issued` (definitely); `unconfirmed` + `request_ended` (possibly issued, the request ended; the row claims nothing); `no_echo` / `agent_gone`. A possibly issued answer is issued again only when the earlier write cannot have a second effect. Evidence is matched by action id, or by being the only action issued for that exact target; a stop is `stopped` only so. A final uncertain receipt may be promoted to `confirmed`, and X7 allows exactly that. A vanished input: `input_lost`, no dispatch, **no lookup** | inputs.md §1.2, §1.3, §1.4, §2.3; runtime.md §2; permissions.md §7.1, X6, X7 |
+| 3 | A close invalidates a launch under way; a restart is ordered after the close | An accepted close sets a row that is still `starting` to `closed`, so the launch's completion fails; the close's receipt is `confirmed` only after the spawned process is accounted for; the tuple is checked again at dispatch and record. `closed_try` records the start counter at the close; only a newer start request by the user clears a human fence. A manager's fence is also in P (`project.manager_closed_try`), so it survives a switch; X12 honours it. A stop of the page service closes managers as `workriver`, not as the user | inputs.md §2.4; data.md §6.1, §6.2; permissions.md X1, X11, X12, X24 |
+| 4 | The remembered higher page machine governs start-up and the release of effects | `workriver serve` first compares what is applied with what is remembered (number and machine); a mismatch means "does not serve", after a restart and after a failed replacement too. The gate is bound to the present authenticated session and its last reported head, cleared on an error or a change of identity; settlement is a transaction of its own, then acceptance. A message written in P passes the same gate whichever reaction hands it over; only what depends on P waits during a backlog | sync.md §5.1, §5.2; inputs.md §1.6; code.md §2; data.md §6.3; permissions.md X5, X8, X20 |
+| 5 | The whole content and equal numbers at the authority boundary | A disagreement is never a reason to send, or to accept, an ordinary whole content: the same `seq` with another `id` is refused, except the user's repair and P from a higher page machine. What a peer announces and what is applied must agree, or the apply rolls back. A third machine that sees two holders of one number refuses both. `--keep` is allowed only on a machine that saw the dispute; it takes the next number with `how = keep`. A machine's own stream is never rewritten. One operator is assumed for a switch | sync.md §1, §3, §4, §5; data.md §5.3, §5.4, §6.1; permissions.md L4, P3, P4, X15, X21 |
+| 6 | Complete the default-deny inventory | See section 2 below | permissions.md |
+| 7 | The third delivery result is evidence-based; implicit replies are routed safely | `not_answered` only when the sidecar states it saw that turn's posts completely; otherwise `ended`, which may later become `answered` and never `not_answered`. Evidence is matched to the receipt's action, agent and generation. A post with no place is accepted only when the daemon knows the delivery for certain; else the agent names the place | chat.md §3.2; runtime.md §2, §11; permissions.md W23, T18 |
+| 8 | Physical key isolation agrees with the schema | `counter` is keyed by (`name`, `owner`). `owner` is compared as exact text, binary collation, in every key and unique index; the store's check at open includes it. The check runs on the captured changeset before commit at a local write, and before any change at an apply; an incoming changeset that declares another key is refused | data.md §1, §4 item 8, §5.2, §6.1 |
+| 9 | Cursors are qualified; ties and absence are defined across the three orders | A read and a mark-read carry the page machine, number **and** machine, with the channel and root. A stored read position is valid in the copy of P it is in; nothing is remapped. Hand-over order: P's messages by `ord`; then within a channel by `pos`; between channels by `created_at`, then `id`. No candidate waits for publication | chat.md §3, §3.3, §4; R §9.1 items 18, 19 |
+| 10 | Terminal-team gaps closed without losing late approvals | `agent resume` requires a working team, like every spawn. What still goes through after `finished` or `stopped` is listed, and nothing else does. A request from a turn that was running when the team ended is opened and answered and blocks `intent done`; the teamlead closes only when idle with nothing pending. A notice of a new request for a closed generation is dropped. The handoff stays in the intent's channel | R §5.2; inputs.md §2.3, §2.4; permissions.md T17, S3, X3 |
+| 11 | Rebase is tested without a forbidden migration | N1's migration test: the positive case uses a row-local conversion, with stale copies, rows written while away, and a re-base through the page machine; it asserts the refusals by named decision points. The cross-stream backfill is a negative control, labelled | R §9.1 item 6; data.md §5.4 |
+
+Where two fixes interact, R §11 items 2 to 5 and 8 say how they were reconciled.
+
+## 2. The permission audit (fix 6)
+
+| The audit's surface | Rows added or narrowed |
+|---|---|
+| Local user entry | A new section 4: L1 `machine route`; L2–L4 `workriver serve`, `--emergency`, `--keep`, each with its allowed state; L5 local harness commands. W35 and X21: repair. Signing in is declared an authentication-layer exception (rule 10) |
+| Harnesses | W33 / P9 / X13 detection; W34 / P10 / X22 the behaviour test and its result. The site probe is gone with decision 54 |
+| Aliases and compound writes | Rule 9 maps `chat read`, `task show/list`, `agent status/read/list` to their R rows. `agent start --task` is dropped (T14). T8, T9: the teamlead's scope is written out. W19 is split into W19 queue, W20 record, W21 return, each with its state |
+| Read projections | R18 grants exactly the predecessor's handoff message and the dependency delivery notes. R8 says what a blind worker's task read returns and that foreign references are ids only. P7, P8, P11 name the object and the condition at the answering machine |
+| Sidecar notices | 7.1: a notice needs the bound connection, the present generation and an agent that is not closed; each notice names the reaction that writes for it (X18, X19, X7, X8, X16); the tokens' end is X18 |
+| Peer calls | P0 ping; P3 / P4 split (P; another machine's stream, never the answerer's own); P5 scoped; P6 the stopped-source exception, not a general right; P7–P12 with state |
+| Reactions | X17 a gate made to wait and the dropped-predecessor projection; X11 completes or fails a launch and sets `team.working` / `failed`; X12 the managers' start, stop and the close policy; X23 a teamlead's local stop or close with its own durable receipt (`order_receipt.origin = local`); X20 remembering a higher page machine; X21 repair; X5 and X8 tell P-origin from machine-origin; X9 names who writes a record's message and X4 how the other stream's order row is keyed |
+
+## 3. The case cells (the verification's section 4)
+
+Sections 4.6 and 4.11 of inputs.md are now two full tables each (one per branch), every cell
+with receipt, page, system and user. Tightened as asked: 4.1 (which operations leave a
+message; a failed close is an outcome, not a closure); 4.2 (the sweep's re-check; `stopped`
+on matched evidence); 4.4 and 4.5 (`already_answered` against `request_ended`; an empty
+result on refusal; the ordinary result of a close for a live matching generation); 4.6
+("taken up", not "handed"; no effect on the winning branch); 4.7 to 4.9 (the retry branch
+named by the harness's capability; `not_issued` against `request_ended`; a recorded outcome
+kept before anything is inferred; an accepted delivery never moves to another agent); 4.10
+(existing receipts stand); 4.11 (no lookup; the request is whatever the sidecar says);
+4.12 (one answer effect, not one issue; no new target, not one signal); 4.13 (the page
+machine, not a number; a stop and a close of one generation each with its own outcome).
+
+## 4. Decision 54: no sites
+
+| Removed | Replaced by |
+|---|---|
+| The `site` table, registering "machine:directory", `site add / edit / remove` | A project records one code source: `source_kind`, `source`, `source_machine?` (data.md §6.1) |
+| `intent.site_id`, `team.site_id` | `intent.machine_id`: a delegation names a machine |
+| The check that a directory exists and is a checkout; revision 3.1's open question 1 | Nothing. No directory is registered or checked |
+| The per-site approval mode | `project.approvals`, and `project_machine.approvals` per machine when set |
+| "A project with no directory on the page machine cannot be merged" | For a remote URL: the fixed place `<data>/repos/<project id>/` on every machine, where the teamlead and the manager run git themselves. For a local path: that repository, on that machine only (R §11.1, §12.1) |
+| The permission rows of a site (W6, W7, the probe in P8) and R3's sites | W1, W3, W4 (the code source and the approval modes); W12 names a machine |
+| N1's site cases | R §9.1 item 8: a delegation to a machine; a local path to its own machine only; the brief names the place and `.local/`; which approval mode an agent starts with |
+| — | The convention `<data>/repos/<project id>/.local/` for files that are not in git. No mechanism; those files are not solved in this version (R §10.7) |
+
+Touched for it: data.md §2, §6.1, §6.2; runtime.md §7, §9, §11; sync.md §7; code.md §2, §4;
+permissions.md §3, §6; README §1, §2, §3.3, §5.1, §7.1, §8, §9.1, §10.
 
 # Revision 3.1
 

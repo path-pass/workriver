@@ -1,4 +1,4 @@
-# next, revision 3.1: the agent runtime
+# next, revision 3.2: the agent runtime
 
 The main document is [README.md](README.md). Each section says its status.
 
@@ -54,8 +54,14 @@ Decided now, because the inputs' meaning rests on it **[one-way]**:
 - `asked {action}` answers which of the three states an id is in, with its outcome.
 - A turn's end names the turn, how it ended (finished, interrupted), and the action that
   started it; a turn the harness began by itself names none.
-- A notice for a generation that is not the agent's present one is dropped
-  ([permissions.md](permissions.md) section 6).
+- A notice is dropped unless it came on the connection bound to that agent and generation,
+  that generation is the present one, and the agent is not closed
+  ([permissions.md](permissions.md) section 7.1).
+- Evidence is matched to a receipt by the action id it names, or by being the only action
+  issued for that exact target ([inputs.md](inputs.md) section 1.4). A turn's end that says
+  "interrupted" and names no action does not say which stop caused it.
+- For a post to settle a delivery as `not_answered`, the sidecar must be able to state that
+  it saw that turn's posts completely ([chat.md](chat.md) section 3.2).
 
 What N2 and N3 must show for each real harness, since the rules have a branch for each
 answer: whether a prompt is echoed with its action id; whether a prompt is deduplicated by
@@ -217,8 +223,12 @@ no automatic new worker, no "wake at reset".
   is recovered as before. While a teamlead is closed its intent shows it, and its workers
   may finish and deliver what they hold. A finished or stopped team's agents are not
   started again.
-- A manager's directory: the project's site on the page machine if there is one; else
-  `<data>/projects/<project id>/`, where it cannot merge.
+- Where an agent works: a project with a remote URL has the fixed place
+  `<data>/repos/<project id>/` on every machine; the teamlead clones, fetches and makes
+  worktrees there, and the manager fetches and merges at the same place on the page machine.
+  A project with a local path is worked on in that repository, on that machine only.
+  workriver runs no git; the brief says the place and mentions `.local/` under it, the
+  convention for machine-local files that are not in git.
 - At its start the daemon compares the records with the processes: a `starting` team without
   a live teamlead is started; an abandoned intent's live agents are closed; `accepted` and
   `unconfirmed` receipts are reconciled; an agent recorded as running with no process is
@@ -228,8 +238,8 @@ no automatic new worker, no "wake at reset".
 
   | Role | Holds |
   |---|---|
-  | Teamlead | The intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
-  | Manager | Each intent's state, site and whether its machine is online; merge requests and their handling; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
+  | Teamlead | Where the project's code is on this machine; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
+  | Manager | Where the project's code is on this machine; each intent's state, its machine and whether that is online; merge requests and their handling; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
   | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after |
 - The managers stop with the page service and start with it. Before it stops, each manager
@@ -294,14 +304,12 @@ machine page has "detect again". A start that fails because the harness is missi
 the row. No polling. A list of models is recorded when the harness offers one, for reference
 only, never to refuse.
 
-- A site records only its approval mode.
-- Before a delegation the page machine asks the site's machine whether the directory exists
-  and is a git checkout. Missing, or not a checkout: the delegation is refused with the
-  reason. The machine cannot be asked: the delegation goes ahead, and a failed start is
-  recorded in `team.fail_reason`. Whether it is *this project's* checkout is not judged: the
-  user's registration of the site is the link (README open question 1).
-- Nothing else about capability blocks a delegation or a start. A failure is reported as it
-  is.
+- **The approval mode** is the project's (`project.approvals`), with an optional setting per
+  machine (`project_machine.approvals`). It is given to the harness when an agent starts.
+- **A delegation names a machine.** No directory is registered and none is checked. A
+  project with a local path can be delegated to its own machine only.
+- Nothing about capability blocks a delegation or a start. A failure is reported as it is
+  (`team.fail_reason`).
 - A quota time that has passed, or was never given, is shown as "last seen".
 
 ## 10. Install, upgrade, autostart (direction; the rule is the user's)
@@ -324,15 +332,16 @@ workriver brief
 workriver chat post [--project ID | --intent ID] [--thread MESSAGE] [--to RECIPIENT] --text …
 workriver chat read (--project ID | --intent ID) [--thread MESSAGE] [--before POS] [--limit N]
 workriver project add | edit | archive | start-again                         # the user
-workriver machine add | route | remove        workriver site add | edit | remove   # the user; site add: the manager too
-workriver intent add | edit | rank | delegate | start-again | abandon | supersede | split | done   # the manager, the user
+workriver project machine --approvals                                        # the user
+workriver machine add | route | remove                                       # the user
+workriver intent add | edit | rank | delegate --machine M | start-again | abandon | supersede | split | done   # the manager, the user
 workriver team finish --handoff-file F                                       # the teamlead
 workriver line add | edit | close --handoff-file F | reopen | drop           # the teamlead
 workriver task add | edit | assign | start | deliver --note … | drop | show | list
 workriver finding decide ID accept|reject|defer --note …                     # the teamlead
 workriver merge request LINE --branch B --sha S | withdraw ID                # the teamlead
 workriver merge queue ID | done ID --sha S --how H | return ID --note …      # the manager
-workriver agent start NAME --harness H [--model M] [--dir D] [--task ID]     # the teamlead
+workriver agent start NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
 workriver agent status | read | stop --generation G --turn N | close --generation G | resume | list
 workriver note …     workriver todo …
 workriver harness detect | check                                             # the user
@@ -340,7 +349,8 @@ workriver serve [--emergency | --keep]                                       # t
 ```
 
 - `chat post` takes **at most one** `--to`. With no place given, an agent's post goes to the
-  place of the message that started its turn. Every operation and who may run it is a row of
+  place of the message that started its turn when the daemon knows that for certain; else it
+  is refused and the agent names the place. Every operation and who may run it is a row of
   [permissions.md](permissions.md).
 - **A worker has one origin**: a teamlead's `workriver agent start`. A harness's own
   sub-agents and processes an agent starts are not workers: no task can be given to them and

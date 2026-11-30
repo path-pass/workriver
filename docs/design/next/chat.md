@@ -1,4 +1,4 @@
-# next, revision 3.1: chat — channels and threads
+# next, revision 3.2: chat — channels and threads
 
 **Status: FIXED NOW**, except section 9 (the page's components), which is direction for N4.
 The main document is [README.md](README.md).
@@ -76,7 +76,7 @@ Three orders, each its own. **[one-way]**
 | Order | What it decides | Given by |
 |---|---|---|
 | Acceptance | Which of the user's inputs is looked at first | `ord` ([inputs.md](inputs.md) section 1.6) |
-| Hand-over, per agent | Which waiting message an idle agent gets next | The user's and the manager's messages first, by `ord`; then the others, by `pos` |
+| Hand-over, per agent | Which waiting message an idle agent gets next | The messages written in P first, by `ord`. Then the others: within one channel by `pos`; **between channels by the message's `created_at`, then its `id`** (a fixed order, not a promise about time). Every such message has its order row from its own transaction, so none waits for publication |
 | Publication | Where a message stands in its channel | `pos` |
 
 ### 3.1 Publication
@@ -113,8 +113,10 @@ same between agents. To stop a turn there is "stop turn".
 
 The prompt begins with who said it, the place (the channel and, if any, the thread's root),
 and the message's id. **An agent that answers without naming a place answers in the place
-of the message that started its turn.** Text written by others goes through the one quoting
-function.
+of the message that started its turn, but only when the daemon knows that delivery for
+certain** (the post carries its turn, and that turn is the one the delivery was bound to).
+Where it does not, the post without a place is refused: the agent names the place, which
+the prompt gave it. Text written by others goes through the one quoting function.
 
 **`chat_delivery`** — the receipt. Key: `message_id`, `recipient`, `owner`.
 **In P when the recipient is the manager; in the team's machine's stream when it is a
@@ -130,14 +132,18 @@ read.
 - The action id of a delivery is `(message_id, recipient)`.
 - **Accepting asks the scope again**: a message written when the recipient could read its
   place and accepted when it cannot is `not_accepted`.
-- **A turn's end settles only the delivery it names.** The sidecar names the turn and the
-  action that started it. That delivery's result becomes:
+- **A turn's end settles only the delivery it names**, and only when it matches that
+  receipt's action id, agent and generation. That delivery's result becomes:
   - `answered`, when a message of that agent in the same place carries that
     `author_turn`;
-  - `not_answered`, when every message of that agent since the hand-over carries a certain
-    turn and none is that one;
-  - `ended`, when it cannot be told (a message of that agent with no certain turn is there).
+  - `not_answered`, **only when the sidecar states that it saw that turn's posts completely**
+    (every post of the turn carried its turn, and none can still arrive) and none is in that
+    place. No visible post is not evidence by itself;
+  - `ended` in every other case: the turn ended, and nothing is claimed about an answer.
   A turn the harness started by itself settles nothing.
+- `ended` may later become `answered`, when a post that certainly belongs to that turn
+  arrives. It never becomes `not_answered`. `ended` is a fact about the turn, not a fourth
+  degree of certainty of the receipt: the receipt is `confirmed`.
 - **A post's turn is recorded only when it is certain.** In N1 the stand-in says it. How a
   real harness makes it certain is N2's; where it cannot, the column is empty, and the page
   claims neither "answered" nor "not answered".
@@ -162,15 +168,20 @@ five states):
 ### 3.3 The user's read position
 
 **`chat_read`** (P) — key: `project_id`, `intent_id`, `thread_root`, `owner` (the two
-optional ones stored as empty text when absent). `upto` (a `pos`), `hub_n` (the page machine
-number it was written under).
+optional ones stored as empty text when absent). `upto` (a `pos`).
 
 - "Unread" means messages whose recipient is the user and that lie after `upto`: rows of
   `chat_order` with `at_human = 1` and `pos > upto`, joined to their message, counted on the
   partial index `chat_order(project_id, intent_id, pos) WHERE at_human = 1`.
-- **A read or a mark-read from the page carries the page machine number it was loaded
-  under.** One that carries another number is refused, and the page reloads. (After an
-  emergency the positions of a voided tail of the project channel are used again.)
+- **A read or a mark-read from the page carries the page machine it was loaded under:
+  number and machine, with the channel and the root.** One that carries another page
+  machine is refused, and the page reloads. A number alone is not enough: two machines can
+  hold the same number. (After an emergency the positions of a voided tail of the project
+  channel are used again.)
+- **A stored read position is valid in the copy of P it is in.** It is a row of P: a
+  machine that adopts another page machine's P adopts its read positions with it. Nothing is
+  remapped. Positions of an intent's channel are its team's machine's and are not affected
+  by a change of page machine.
 - Only the user has a read position.
 
 ## 4. The interface **[one-way]**
@@ -190,7 +201,7 @@ impl Chat {
     pub fn post(&self, tx: &mut WriteTx, scope: &Scope, place: Place, text: &str,
                 routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId>;
     pub fn request_void(&self, tx: &mut WriteTx, scope: &Scope, message: MessageId) -> Result<()>;
-    pub fn mark_read(&self, tx: &mut WriteTx, scope: &Scope, place: Place, upto: Pos, hub_n: u64) -> Result<()>;
+    pub fn mark_read(&self, tx: &mut WriteTx, scope: &Scope, place: Place, upto: Pos, hub: Hub) -> Result<()>;
 
     // The delivery side, called by the agent runtime on the recipient's side.
     pub fn next_for(&self, read: &ReadTx, scope: &Scope, agent: AgentId) -> Result<Option<Pending>>;
@@ -202,7 +213,7 @@ impl Chat {
 
     // Reads. A long message comes with its beginning only; `full` fetches it.
     pub fn read(&self, read: &ReadTx, scope: &Scope, place: Place, before: Option<Pos>,
-                limit: u32, hub_n: u64) -> Result<Page>;
+                limit: u32, hub: Hub) -> Result<Page>;
     pub fn full(&self, read: &ReadTx, scope: &Scope, message: MessageId) -> Result<Message>;
     pub fn unread(&self, read: &ReadTx, scope: &Scope) -> Result<Vec<Unread>>;
 
@@ -214,6 +225,7 @@ impl Chat {
 }
 ```
 
+- `Hub` is the page machine: its number and its machine.
 - `WriteTx` is the store's write transaction; it carries the stream and the principal. A
   delivery's functions are called in the stream the delivery belongs to (P for a manager's).
 - **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
@@ -267,7 +279,7 @@ memory but subscribers. The crate exports no table name and no SQL.
 | The teamlead to the worker | Teamlead | Text, @worker | The worker |
 | The worker's questions and reports | Worker | Text, @teamlead | The teamlead |
 | Delivery | `task deliver` | System message: the delivery note | The teamlead |
-| Findings | The review's delivery, one each | System messages, no recipient | Nobody (the delivery's message prompts the teamlead once) |
+| Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
 | A gate waiting / answered | The system | System message | Waiting: the user. Answered: the teamlead |
 | A reminder, a quota notice, a stop or a close | The system | System message | [runtime.md](runtime.md) section 6 |
 
@@ -280,6 +292,12 @@ reminder, a prompt to an agent are all that.
 The structured records stay what they are. A system message shows one in a channel:
 `kind = system`, `record_kind`, `record_id`, one sentence of `text`. It is written in the
 transaction that writes the record, in that record's stream. The page draws it as a card.
+
+**Two kinds of system message, told apart by the recipient column and nothing else.**
+A **record card** has no recipient: it is published in its place, makes no delivery row, and
+prompts nobody, now or later (a task's root, each finding, a settled approval). A **notice**
+has its one recipient and is delivered like any message (a delivery, a handoff, a merge
+request). A review's delivery is one notice and as many cards as it has findings.
 
 | Record | Where | Recipient |
 |---|---|---|

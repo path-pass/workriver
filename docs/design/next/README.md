@@ -1,9 +1,10 @@
-# next: the design of the new model, revision 3.1
+# next: the design of the new model, revision 3.2
 
-Status: a design for confirmation. No implementation. **Revision 3.1 is a narrow correction
-of revision 3**, not a new revision: it closes round 3's eleven blocking findings with the
-rules a prototype tested (branch `spike/n1-proto`, 118 tests), and takes in the user's
-decisions 43 to 53. Everything else stands as in revision 3.
+Status: a design for confirmation. No implementation. **Revision 3.2 is a small correction
+of revision 3.1**: the eleven smallest fixes of its verification, and the user's decision 54
+(there are no sites). Revision 3.1 was itself a narrow correction of revision 3: it closed
+round 3's eleven blocking findings with the rules a prototype tested (branch
+`spike/n1-proto`) and took in decisions 43 to 53.
 
 Precedence where inputs disagree: the user's decisions > the prototype and its review >
 round 3 > revision 3.
@@ -16,16 +17,16 @@ round 3 > revision 3.
 | [chat.md](chat.md) | Channels and threads, the one recipient, delivery, the interface, who reads and posts | **Fixed** (its section 9: direction) |
 | [permissions.md](permissions.md) | The permission inventory: every way in, one row each | **Fixed** (new in 3.1) |
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, the action record, models, commands **fixed** |
-| [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); the page machine number **fixed** |
+| [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
-| [changes.md](changes.md) | Revision 3.1: the eleven blockers and decisions 43–53; and revision 3's ledger | |
+| [changes.md](changes.md) | Revision 3.2, revision 3.1, and revision 3's ledger | |
 
 ## 1. In one page
 
 - **Project → intent.** No workspace, no unit, no Herdr, no terminal.
 - **One manager per project**, always there on the page machine, for project-level things.
-  **One team per intent**, whole on one machine at one site, organized by its teamlead.
+  **One team per intent**, whole on one machine, organized by its teamlead.
   Workers come only from the teamlead's command.
 - **The user makes projects and intents and nothing else directly.** The user steers through
   channels, gates and approvals, and may stop any turn and close any agent. The user writes
@@ -53,8 +54,10 @@ round 3 > revision 3.
   stopped (nothing is lost), or, when the previous one cannot be reached, after the user
   confirms an emergency (its unsynced tail is void). A number goes up each time; the highest
   number wins.
-- **Code travels by git only.** A project worked on from several machines has a remote they
-  all reach.
+- **Code travels by git only, and there are no sites.** A project records one code source:
+  a remote URL (then any machine can host a team, and on each machine the code has a fixed
+  place under workriver's data directory) or a local path (then it lives on that machine
+  only). A delegation names a machine. workriver runs no git; it tells the agent the place.
 - **The switch to the new system is complete and direct.** Nothing reads the old data.
 
 ## 2. Glossary
@@ -72,10 +75,10 @@ One term per concept, used in every file.
 | packet | One transaction's changeset in a stream | `packet` |
 | whole content | Everything an owner currently owns, as one changeset at a watermark | — |
 | project | A repository and its goal | `project` |
-| site | A project's checkout on a machine: machine and directory | `site` |
+| code source | Where a project's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/` (remote) or at that path (local) | `project.source` |
 | manager | A project's agent, facing the user | `agent` |
 | intent | One piece of work done on its own | `intent` (the project's half), `team` (the execution half) |
-| team | All agents carrying out one intent, at one site | `team` |
+| team | All agents carrying out one intent, on one machine | `team` |
 | teamlead | The team's leading agent | `agent` |
 | worker | An agent a teamlead started with `workriver agent start` | `agent` |
 | line | A branch within an intent and the tasks around it. Not a concept the user handles | `line` |
@@ -91,7 +94,7 @@ One term per concept, used in every file.
 | input | What the user does on the page that takes effect on another machine's row: a channel message, a gate answer, an approval answer, an operation on an agent | each its table |
 | receipt | The answering side's one row about an input: its progress and its result | each its table |
 | approval | A harness's request that the user allow an operation | `approval` |
-| delegate / supersede / split | Give an intent to a site / a new intent replaces an abandoned one / a new intent takes part of another | columns of `intent` |
+| delegate / supersede / split | Give an intent to a machine / a new intent replaces an abandoned one / a new intent takes part of another | columns of `intent` |
 | to-do | A manager's note of something unfinished in a project | `todo` |
 | sidecar | The small process that holds one agent's process | — |
 | daemon | The one process per machine that holds the main database | — |
@@ -108,7 +111,7 @@ Everything N1 builds, and every one-way door whichever segment builds on it:
 - This file's sections 5 (state machines, `team finish`, `intent done`) and 9.1 (N1's
   acceptance).
 - [runtime.md](runtime.md) sections 4.1, 9, 11, the action record of section 2, and the
-  brief's contents in section 7. [sync.md](sync.md) section 5.2 (the page machine number). [code.md](code.md) sections 1, 2, 4.1 and
+  brief's contents in section 7. [sync.md](sync.md) section 5 (changing the page machine). [code.md](code.md) sections 1, 2, 4.1 and
   N1's rows of 4.2 and 4.3. [perf.md](perf.md) section 3.
 
 ### 3.2 Direction
@@ -150,12 +153,15 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 23 | An intent is two rows: the project's half and the team's half | [data.md](data.md) §6 | |
 | 24 | Handoffs and delivery notes are messages written by their own command; rows hold only the id | [chat.md](chat.md) §7 | |
 | 25 | **Every operation that adds work or agents is fenced by `team.state = working` in its transaction; `intent done` needs the finished team, its handoff in the channel, every agent closed, no approval pending, on a copy based on the present schema** | this file §5.1, §5.2; [permissions.md](permissions.md) §4 | 3.1 |
-| 26 | **The page machine number: it goes up at each take; a machine accepts project data only from the highest it has seen; a lower one stops serving and takes P whole; equal ones stop and ask the user** | [sync.md](sync.md) §5.2 | 3.1 |
+| 26 | **The page machine number: it goes up at each take; a machine remembers the highest page machine it has seen (number and machine) before acting on it, serves only when what it has applied is that one, and accepts project data only from it; what a peer announces and what is applied must agree; equal numbers stop, a third machine refuses both, and `--keep` on a machine that saw the dispute settles it** | [sync.md](sync.md) §5 | 3.1, 3.2 |
 | 27 | The sidecar never touches the main database; an agent's output and its action record are a file of its own | [runtime.md](runtime.md) §1, §3 | |
 | 28 | A reaction reads present state and is safe to repeat | [code.md](code.md) §2 | |
 | 29 | One owner per state; the store owns the mechanism, the domains own the tables; reads go through the owner | [code.md](code.md) §4.1 | |
 | 30 | Code travels by git only | [sync.md](sync.md) §7 | |
 | 31 | Nothing for the old system's data | [data.md](data.md) §6.4 | |
+| 32 | **No sites: a project has one code source; a delegation names a machine; no directory is registered or checked; the code's place on a machine follows from the project** | [data.md](data.md) §6.1 | 3.2 |
+| 33 | **Three facts are stored apart: definitely not issued; possibly issued and the request ended; possibly issued and nothing shows. A final uncertain receipt can only be promoted, on evidence matched to it. A lost input ends `input_lost` with no lookup** | [inputs.md](inputs.md) §1.2, §1.4 | 3.2 |
+| 34 | **`owner` is compared as exact text in every key; a divergence is never overwritten by an ordinary whole content** | [data.md](data.md) §1, §5.4 | 3.2 |
 
 **Gone with decision 53** (they were asked for by round 3 and the prototype's review, and
 are not needed under the new way to change the page machine): a chain of handover records
@@ -164,6 +170,10 @@ survives pruning; rules for the moment of a handover (deliveries accepted but no
 the cut, making a running manager quiet); a durable "set aside" state; cursors qualified by
 a lineage (one integer, the page machine number, does it); a list or a reconciliation of
 receipts after an emergency. Door 26 replaces all of them.
+
+**Gone with decision 54**: the site table, registering a directory, checking that a
+directory is a checkout, the per-site approval mode, and "a project with no directory on
+the page machine cannot be merged".
 
 **Gone with decision 43**: the per-intent range of worker models and its refusal.
 **Gone with decision 48**: per-recipient state of one message, its summary, a partial void.
@@ -238,7 +248,7 @@ flowchart TB
 ```mermaid
 stateDiagram-v2
   [*] --> draft: the user or the manager makes it
-  draft --> delegated: delegated to a site
+  draft --> delegated: delegated to a machine
   draft --> abandoned
   delegated --> done: intent done
   delegated --> abandoned: abandoned, or superseded
@@ -249,7 +259,7 @@ stateDiagram-v2
 - Superseding is one transaction on the page machine: the old intent `abandoned`, the new
   one made with `supersedes`.
 - **`intent done`** — the manager or the user, on the page machine. Refused unless all hold,
-  as synced here: the team row written by the intent's site's machine is `finished`; its
+  as synced here: the team row written by the machine the intent is delegated to is `finished`; its
   `handoff_message_id` names a message that is here, in this intent's channel, with its
   order row; every agent of the intent is `closed`; no approval of them is `pending`; and
   this copy of that machine's stream is based on the present schema. A draft cannot be done,
@@ -290,10 +300,21 @@ team again.
 **`finished` is an end state because everything that adds work is fenced.** `agent start`,
 `task add`, `task assign`, `task start`, `line add`, `line reopen`, `merge request` each
 check `team.state = working` in their own transaction
-([permissions.md](permissions.md) section 4). A launch writes the agent's row before it
+([permissions.md](permissions.md) section 5). A launch writes the agent's row before it
 spawns, so a launch under way counts as a live worker and refuses the finish; a finish that
-committed first refuses the launch. What still goes through after `finished` or `stopped`:
-a sidecar's notices that settle what was open, a close, a sweep.
+committed first refuses the launch. `agent resume` is fenced the same way.
+
+**What still goes through after `finished` or `stopped`**, and nothing else:
+
+- a sidecar's notices that settle what was open (a turn's end, a request settled, an agent
+  closed);
+- **a request opened by a turn that was already running when the team ended**: it is shown
+  and answered as any other, and blocks `intent done` until it settles; the teamlead is
+  closed only when it is idle with no request pending;
+- a close, a sweep, and their receipts;
+- for a `stopped` team: closing its agents.
+
+A notice of a new request for a generation that is closed is dropped.
 
 `stopped` needs no condition and no handoff. Inputs that clean up (close, sweep) are still
 taken for a stopped or finished team.
@@ -411,7 +432,7 @@ sequenceDiagram
   participant W as Worker (machine B)
   U->>H: says what is wanted, in the project channel
   H->>M: handed to the manager
-  M->>H: makes the intent, delegates it to a site on B (the note carries the project's rules)
+  M->>H: makes the intent, delegates it to machine B (the note carries the project's rules)
   H-->>B: P is pushed
   B->>T: reaction: the team row, the teamlead starts, first prompt = guide + brief
   T->>B: lines, tasks, agent start, @worker in the task's thread
@@ -433,7 +454,8 @@ sequenceDiagram
   M->>H: intent done, tells the user in the project channel
 ```
 
-A push that is held back (the site asks, or a hook of the project) is an ordinary approval.
+A push that is held back (the project's approval mode asks, or a hook of the project) is an
+ordinary approval.
 
 ### 7.2 Other flows
 
@@ -466,7 +488,7 @@ A push that is held back (the site asks, or a hook of the project) is an ordinar
 - **An agent**: its live output, its state, what it really runs, "stop turn" (no question
   asked) and "close" (asked once).
 - **Machine page**: machines and their versions (one that differs from the page machine's is
-  marked and not synced); connection and sync state; sites and approval modes; per harness
+  marked and not synced); connection and sync state; each project's approval mode there; per harness
   the executable, its version, the last version that passed the behaviour test, "not tested"
   or the failure; quota as last seen; load; "detect again"; leftover processes in three kinds; output files' sizes with a warning
   above about 10 GB; the page machine number and which machine holds it.
@@ -503,8 +525,9 @@ what the page's read call returns.
    each; after a rollback the next packet is clean; the first local write after an apply
    holds only its own changes; a transaction with no net change makes no packet.
 2. Opening: a database with a registered table missing, narrower, reordered, with a nullable
-   key column, a foreign key, a trigger, or a unique index that is neither `id` nor contains
-   `owner`, is not opened.
+   key column, a foreign key, a trigger, a unique index that is neither `id` nor contains
+   `owner`, or a key whose `owner` is not compared as exact text, is not opened. The
+   `counter` row is keyed by its name and `owner`.
 3. The check: a missing or narrower real table is **refused, not skipped**; a changeset with
    a `DELETE`, a changed `owner` or key, a row of another owner is refused whole; a composite
    key passes (the key flag is a place, not 1); an update's owner is read from the table.
@@ -516,11 +539,15 @@ what the page's read call returns.
    one below the receiver's progress is refused; one's own stream is refused; increments
    continue from the watermark; built while another connection writes, its rows and its
    watermark agree.
-6. Migration [helper]: two copies migrated apart with different progress of another stream
-   are **different** until that stream is sent whole (the failure, shown); after every
-   stream was sent whole once they are equal; an increment to a copy not yet based is
-   refused; `intent done` on such a copy waits; rows written while away are converted and
-   arrive.
+6. Migration [helper]. **The positive case uses a permitted migration** (each row converted
+   from itself alone): with stale copies of another stream and rows the writer wrote while
+   away, every stream is sent whole once from its writer through the page machine, and the
+   copies are equal. Asserted on the way: an increment to a copy not yet based is refused;
+   such a copy is not forwarded; `intent done`, accepting an input and starting a team from
+   a delegation each wait on it; a team's own work on its own stream goes on; a whole content
+   at the receiver's `seq` with another `id` is still refused. **A negative control, labelled
+   as such**: a forbidden migration that derives a value from another stream leaves copies
+   that are equal and stale.
 
 **Writer matrix** [api]
 
@@ -533,10 +560,14 @@ what the page's read call returns.
 
 **Domains** [api]
 
-8. The whole path: a project, a site, an intent, a delegation, the team, lines, tasks, a
+8. The whole path: a project with its code source, an intent, a delegation to a machine,
+   the team, lines, tasks, a
    question and its answer in a task's thread, a delivery, a review, the three decisions of
    a finding, a fix, a gate, a line's close, a merge request, a merge, the team's finish in
    the intent channel, the intent done.
+   A project with a local path is delegated to its own machine only; the brief names the
+   code's place and `.local/`; the approval mode an agent is started with is the project's,
+   or that machine's for the project when set.
 9. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
    a handoff; a merge request on an open line; `team finish` with a waiting gate, an open
    task, a pending approval, a live worker, a launch under way; no command accepts an
@@ -570,17 +601,21 @@ what the page's read call returns.
     interrupting; accepted without a turn and bound to the turn the runtime returns (a
     different one than the daemon held); a turn's end settles only the delivery it names;
     the end and the confirmation in the other order; a post with a certain turn makes it
-    `answered`; a post with no certain turn makes it `ended`, never `answered` or
-    `not_answered`; a turn the harness started settles nothing; the scope asked again at
+    `answered`; with no post visible and no statement that the turn's posts were seen
+    completely it is `ended`, never `not_answered`; `ended` becomes `answered` when a post
+    of that turn arrives late; a post with no place is refused unless the daemon knows the
+    delivery for certain; a turn the harness started settles nothing; the scope asked again at
     acceptance (an agent that became blind in between: `not_visible`).
 18. The three orders: inputs of the four kinds written interleaved are accepted in `ord`; a
     busy agent's message is passed over and handed later; the user's and the manager's
-    messages before others for one agent; a recipient elsewhere is served before the orderer
-    placed the message; an order row whose message is gone is neither shown nor counted.
+    messages before others for one agent; a manager with messages from two intents that
+    carry the same `pos` gets them in the fixed order; a recipient elsewhere is served
+    before the orderer placed the message; an order row whose message is gone is neither shown nor counted.
 19. The interface: a message, its order row when the streams agree, and the pointer in the
     caller's row commit or roll back together; `next_for` returns one and never while an
     earlier delivery to that agent is accepted and unissued; a long message comes as a
-    summary; a read or mark-read with another page machine number is refused.
+    summary; a read or mark-read that names another page machine, by number or by machine,
+    is refused.
 20. Counts come from the indexes of [perf.md](perf.md) section 3 (query plans asserted),
     and are right at thread boundaries and for zero.
 
@@ -602,14 +637,23 @@ what the page's read call returns.
     from the target confirms what the reply lost; an unreachable sidecar keeps the receipt
     "in progress".
 24. Approvals: one answer in flight per request (the control: without it two are in flight);
-    an answer that ended unissued does not block the next; a request stays pending until an
-    answer is confirmed; the agent restarted after acceptance: "did not take effect: the
-    agent restarted and the request ended with it".
+    a request stays pending until an answer is confirmed. The three stored facts, each with
+    its own fixture: never marked and the request ended → `not_issued`; marked and the
+    request ended → `unconfirmed`, `request_ended`, shown "did not take effect: the agent
+    restarted and the request ended with it", and **promoted to `confirmed` when evidence
+    that names it arrives later**; marked and the request open → issued again only where
+    the stand-in takes one answer per request, else it stays in progress. A stop is
+    `stopped` only when the turn's end names it or it was the only stop issued for that
+    turn (two stops for one turn, an end that names neither: both `already_ended`).
 25. Exact targets: a stop without a turn, a close without a generation, an empty sweep are
     refused when written; a close for G does not close G+1 (the control: without the
     generation it does); an accepted close keeps recovery away, also after its input was
-    lost; **a spawn that returns after the close is ended, not left running**; what the user
-    closed the manager cannot start again; a sweep run again after a crash signals only what
+    lost; **a close accepted while the row is `starting` sets it `closed`, and the spawn
+    that returns is ended and accounted for before the close is `confirmed`**; a start
+    request saved before the close does not restart the agent, a newer one by the user does;
+    a manager the user closed is not started by a restart of the page service or by a
+    switch to another machine; `agent resume` on a finished or stopped team is refused; what
+    the user closed the manager cannot start again; a sweep run again after a crash signals only what
     was named and still matches.
 26. Void: offered only with no receipt on the page; "void requested" until the receipt;
     both sides of the race for each kind.
@@ -619,14 +663,20 @@ what the page's read call returns.
 **The page machine number** [helper]
 
 28. `workriver serve` on a machine whose newest `hub` row names another: refused while that
-    one serves; with that one stopped and reachable, it pulls the rest of P and takes the
-    role with the next number, and the two copies of P are equal; unreachable, it is refused
-    without `--emergency`.
-29. A machine refuses P from a lower number; a page machine that sees a higher number stops
-    serving, and serves again only after P was replaced whole (a failed replacement leaves
-    it not serving); two machines with the same number stop syncing with each other;
-    `--keep` on one ends it.
-30. After an emergency: the voided tail is not on the new page machine; a team machine that
+    one serves; with that one stopped and reachable, it takes that machine's final P (as
+    increments, and whole when the packets are gone) and its own stream at one watermark,
+    then takes the role with the next number; unreachable, it is refused without
+    `--emergency`. A switch after a killed service keeps every existing receipt and leaves
+    the outstanding ones to the ordinary rules; a message to the old manager by name is
+    never given to the new one.
+29. **What is remembered governs.** A machine that remembers a higher page machine than the
+    one in its applied P does not serve, **also after a restart, also when taking P whole
+    failed**, and writes nothing to P and starts no manager. A machine refuses P from a
+    lower number. An apply whose newest `hub` row is not what the peer announced rolls back.
+    Two machines with the same number stop syncing with each other; **a third that sees
+    both refuses P from both**; `--keep` is refused on a machine that saw no dispute and
+    settles it on one that did.
+30. After an emergency (no lookup, no list): the voided tail is not on the new page machine; a team machine that
     had it takes P whole; a message whose manager receipt was in the tail is handed to the
     new manager again (asserted as the accepted cost: two effects); what a team machine had
     executed stays; an action in flight there ends `input_lost`.
@@ -657,7 +707,7 @@ Each gets its own detailed design and review before it starts.
 | N3 | The Claude adapter, the behaviour test, PATH | The same per-harness answers for Claude; what N0 did not test; the classifier's two forms; no MCP configuration in the arguments |
 | N4 | The page | Every user action; the five states; threads; first, the 10,000-message channel with `react-virtuoso`; its performance items |
 | N5 | The connection, the exchange, fetching, registering machines | A new machine by whole content; three machines; version mismatch stops sync only; each kind of stop shows what it is; the abnormal disconnects; one connection for notices and data under load; pairing against a wrong target; real git for a merge; its performance items |
-| N6 | Offline, supersede, split, changing the page machine, upgrade | The case table's offline, switch and emergency cells for real; `workriver serve` in each of the five situations of [sync.md](sync.md) section 5.1; an old page machine returning; two with the same number; an upgrade with one machine offline across it; everything measured once more |
+| N6 | Offline, supersede, split, changing the page machine, upgrade | The case table's offline, switch and emergency cells for real; `workriver serve` in each situation of [sync.md](sync.md) section 5.1; an old page machine returning; two with the same number; an upgrade with one machine offline across it; everything measured once more |
 
 **The end**: N6 passes — from a request to a delegation, the work, a gate and a merge on two
 machines, with a machine going offline and returning.
@@ -673,112 +723,108 @@ These follow from the decisions and cannot be designed away.
    page machine's side.) Before delegation the channel cannot be used.
 4. A message prompts at most one agent. To tell two, the user writes two messages.
 5. Long-term rules live in the page machine's memriver and do not move with the page.
-6. A project without a common git remote works on one machine only.
-7. **An emergency voids, and nothing compensates.** A message the old page machine had
-   handed to its manager is handed to the new manager again, with nothing showing the
-   first. What a team machine did on a voided input stays done, with nothing to show why.
-   If the old machine was in fact in use, two machines wrote and merged.
-8. There is no handing over of the page while it runs: to move it, the user stops the
-   service on one machine and starts it on another. While no page service runs, nobody can
-   write an input, and no manager runs.
-9. Every machine holds everything. Packets are trimmed, rows are not.
-10. Commands and commit trailers use UUIDs.
-11. A machine on another version does not sync; after an upgrade every stream is sent whole
+6. A project with a remote URL can have teams on any machine. **A project with a local path
+   lives on one machine: its teams are there, and it can be delegated and merged only while
+   that machine is the page machine.**
+7. **Files that are not in git are not solved.** Dependencies, local configuration, secrets
+   and caches of a project are the user's to put in place on each machine; `.local/` under
+   the project's place is only where they are expected.
+8. **An emergency voids, and nothing compensates.** A message the old page machine had
+   handed to its manager is handed to the new manager again. What a team machine did on a
+   voided input stays done, with nothing to show why. If the old machine was in fact in use,
+   two machines wrote and merged.
+9. There is no handing over of the page while it runs: the user stops the service on one
+   machine and starts it on another. While no page service runs, nobody can write an input,
+   and no manager runs.
+10. Every machine holds everything. Packets are trimmed, rows are not.
+11. Commands and commit trailers use UUIDs.
+12. A machine on another version does not sync; after an upgrade every stream is sent whole
     once.
-12. After a remote machine reboots its team is gone until its daemon is started.
-13. A Claude handshake that passes does not show that approvals, stop or resume work.
-14. There is no history of a row.
-15. "Read, not answered" is claimed only when the harness lets a post carry its turn with
-    certainty. Until N2 shows that, the page may show nothing where revision 3 promised that
-    mark.
+13. After a remote machine reboots its team is gone until its daemon is started.
+14. A Claude handshake that passes does not show that approvals, stop or resume work.
+15. There is no history of a row.
+16. "Read, not answered" is claimed only when the sidecar can say it saw a turn's posts
+    completely. Until a harness allows that, the page shows nothing where that mark would
+    be. (Accepted by the user.)
+17. An approval answer that was possibly given to a harness whose agent then restarted is
+    shown as "did not take effect", because that is what became of the old request. Whether
+    the harness had taken it is not known and is not claimed.
 
 ## 11. Objections
 
-What I find wrong, contradictory, impossible or unverified in this correction's inputs, and
-what was done about it. Nothing is changed silently.
+What I find wrong, contradictory or unverified in this correction's inputs, and where two of
+the eleven fixes interact, how they were reconciled. Nothing is changed silently.
 
-1. **The decisions are numbered 43, 44, 45–46, 48 … 53: there is no 47 in the task.** I
-   worked from what is listed.
-2. **Decision 53 says of a switch with the previous service stopped: "nothing is in
-   flight".** That holds when the service stopped in an orderly way. If it was killed, a
-   delivery to its manager can be `accepted` in P and never confirmed. No rule of the
-   handover is needed for it: the new page machine reconciles it like any delivery whose
-   agent is not there, to "did not reach the agent" or "cannot be confirmed" with Resend
-   ([inputs.md](inputs.md) 4.10). I say it because the sentence is not literally true.
-3. **Decision 53 removes the durable "set aside" state. One small durable thing remains**:
-   each machine remembers the highest page machine number it has seen, written before it
-   acts on it. Without that, an old page machine that crashed while replacing P would serve
-   again on restart. It is one integer in `meta`, not a state machine.
-4. **Decision 53's case 1 needs the taking machine to pull P from a machine that is not the
-   page machine any more in spirit** (its service is stopped). It is the one call where P is
-   pulled, and it is a row of its own in the permission inventory (P5).
-5. **Decision 51 says "do not carry old receipts over" and "no reconciliation of receipts
-   after an emergency"; the prototype's review asks that an action in flight whose input was
-   voided be completed from the sidecar's record when that record shows the outcome.** I
-   kept only this: such a receipt is completed from the record if the record has the
-   outcome, else it ends `input_lost`; nothing is dispatched; nothing is shown, since there
-   is no input to show it on. It costs one lookup. If the user wants even that gone, the
-   receipt simply ends `input_lost` always.
-6. **Decisions 45–46 (every notice is one message with an @) and 48 (at most one @) meet at
-   a review's delivery**, which has several findings. I made each finding a system message
-   with no recipient and let the delivery's own message carry the one @ to the teamlead: one
-   prompt. The same for a task made and assigned: the announcing message has no recipient; a
-   reply "assigned to you" prompts the agent.
-7. **Decision 49 and the blind reviewer**: its task's thread hangs under a message in the
-   intent's main line. The blind reviewer reads that one message and the replies under it,
-   nothing else of the main line.
-8. **Decision 45–46 moves the intent's handoff out of the project channel**: it is now a
-   message in the intent's own channel to the manager. So a teamlead never writes in the
-   project channel, and `intent done` checks the handoff in the intent's channel.
-9. **Round 3's P1-7 and the prototype's review: whether an agent answered cannot be told
-   from the daemon's idea of the current turn** (the prototype recorded a post of turn 3 as
-   turn 2 and marked a delivery answered). So `answered` and `not_answered` are claimed only
-   from a turn that is certain, and there is a third result, `ended`, that claims neither.
-   The mark "read, not answered" depends on N2 finding a way for a post to carry its turn
-   (section 10, item 15).
-10. **Round 3's P2-6 (two-way)**: decision 20 asks to check that a site's directory is that
-    project's checkout; this design checks only that it exists and is a git checkout, and
-    takes the user's registration as the link. That is a departure and needs the user's word
-    (open question 1).
-11. **The prototype is evidence, not a base.** Its review shows two of its checks did not
-    bite until a probe was added, and twelve contract probes fail against it. This
-    correction takes its rules where the review confirms them and writes the rest (the
-    launch claim, the gate on the page machine, the fence after a lost input) as rules N1
-    must test; N1's acceptance names those tests.
-12. **Rule 3 of decision 53 says two machines with the same number "ask the user which
-    stays".** How the user answers is my addition: `workriver serve --keep` on the one that
-    stays, which takes the next number.
-13. **Unverified, as before**: that a real harness gives any of the three conditions under
-    which a possibly issued action may be issued again; that it can echo a prompt with its
-    action id; one connection for notices and data under load. The rules have a branch for
-    each answer; which branch is taken is N2's, N3's and N5's to show.
+1. **Decision 54 says "the manager fetches and merges at the same fixed place, so 'a project
+   with no registered directory on the page machine cannot be merged' disappears".** That is
+   true for a project with a remote URL. For a project with a local path it comes back in
+   another form: its code is on one machine, so when the page machine is another one, its
+   manager has no code to merge in. This design says so plainly: such a project can be
+   delegated and merged only while its machine is the page machine; elsewhere it is shown
+   and its manager is not started (open question 1).
+2. **Fix 2 and decision 52 pull apart, and both are kept.** Decision 52 says an approval
+   answer whose agent restarted reads "did not take effect". Fix 2 says a request that
+   disappeared is not proof the answer had no effect. Reconciled: the *stored* row keeps
+   three facts apart (`not_issued`; `unconfirmed` with `request_ended`, which claims nothing
+   about the old write; the uncertain ones), and the *page* shows the second as "did not
+   take effect" because that is the disposition of that old request. Late evidence that
+   names the answer may still promote it to "took effect".
+3. **Fix 3 and fix 1 meet at a manager the user closed.** Fix 3 says a known close by the
+   user must survive a switch; fix 1 says the new page machine must not guess the old
+   manager's state. Reconciled by both of fix 3's options at once, each where it is cheap:
+   the fence of a manager is also written into the project stream
+   (`project.manager_closed_try`), so it survives a switch and an emergency; and at a switch
+   the new page machine takes the old one's own stream too, so every other fact about the
+   old machine's agents is read, not guessed.
+4. **Fix 4 and fix 5 are one rule, written once.** Both come down to: a machine compares
+   what it has applied with what it remembers, number and machine, before it serves, before
+   it writes P, before it starts a manager, and before it accepts P. So there is no separate
+   "not serving" state and no separate rule for a whole content of P: the first row of the
+   table in [sync.md](sync.md) section 5.1 and rule 1 of 5.2 say it.
+5. **Fix 5's "refuse an equal-height whole content" and decision 40's "every stream is sent
+   whole once after an upgrade".** Reconciled: being re-based does not excuse a disagreement;
+   a whole content at the receiver's own `seq` with another `id` is refused in every case but
+   the user's explicit repair and P from a higher page machine.
+6. **Fix 6 offers a choice for `agent start --task`: invoke the assignment's rules in the
+   same transaction, or drop the option.** Dropped. A task is given with `task assign`, one
+   row, one set of rules.
+7. **Fix 10 offers a choice for a request raised by a teamlead's last turn after the team
+   finished.** Chosen: the request is opened and answered like any other and blocks
+   `intent done`; the teamlead is closed only when idle with nothing pending. The other
+   choice, closing at once, would leave a harness blocked on a card nobody can see.
+8. **Fix 6 with decision 54**: the audit asks to split the site probe from harness
+   detection. With no sites there is no probe to split; the row is gone, and detection and
+   the behaviour test each have their own rows (W33, W34, P9, P10, X13, X22).
+9. **My objection 5 of revision 3.1 is withdrawn as the verifier asked**: after an
+   emergency a receipt whose input is gone ends `input_lost`, with no lookup.
+10. **Unverified, as before**: that a real harness gives any of the conditions under which a
+    possibly issued action may be issued again; that it can name an action in its echo or in
+    a turn's end; that a sidecar can state it saw a turn's posts completely; one connection
+    for notices and data under load. Where a harness gives none, the safe branch holds:
+    nothing is issued twice, and nothing is claimed.
 
 ## 12. Open questions for the user
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | A site's directory is checked only for "exists and is a git checkout"; that it is *this project's* is taken from the user's registration. Decision 20 asked for more | Accept. Telling one repository from another needs an identity for a repository; remote URLs differ for the same one, and a single-machine project may have none |
-| 2 | Until a harness lets a post carry its turn with certainty, the page shows nothing where "read, not answered" would be | Accept; N2 reports per harness whether the mark can be claimed |
-| 3 | Is there a decision 47? | If so, send it; it is not in this correction |
+| 1 | A project with a local path can be delegated and merged only while its own machine is the page machine; on another page machine it is shown and nothing more | Accept. The alternative is to give such a project a manager on its own machine, which is a second place for managers to run and undoes "the manager always runs on the page machine" |
 
-Revision 3's open questions are answered: 1 by decision 43 (no range), 2 by decision 50,
-3 by decision 52, 4 by round 3 (decision 42 is the scope).
+Revision 3.1's questions are answered: the site check disappears with decision 54; "read,
+not answered" is accepted; there is no decision 47 for the design.
 
 ## 13. Changes
 
-[changes.md](changes.md): revision 3.1 first (the eleven blockers, decisions 43–53), then
-revision 3's ledger.
+[changes.md](changes.md): revision 3.2 first (the eleven fixes, decision 54), then
+revision 3.1, then revision 3's ledger.
 
 ## 14. What was checked for this correction
 
-- Read in full: round 3's review; the prototype's report (`spike/n1-proto`, 7d7217c); the
-  review of the prototype. The prototype's tests were not re-run by me; the review ran them
-  (118 pass) and its mutations.
-- Test names cited in [changes.md](changes.md) are the prototype's, as its report and its
-  review give them.
+- Read in full: the verification of revision 3.1 (sections 1 to 5) and the task's decision
+  54. Each of its eleven fixes, its permission audit and its notes on the 52 cells was
+  applied; [changes.md](changes.md) says where.
 - **Not verified**: any behaviour of a real harness or sidecar; anything over a network;
-  the rules this correction adds beyond the prototype (listed in objection 11); the build of
-  the session feature on a machine without Xcode's or the Command Line Tools' libclang, and
-  on Linux.
+  that SQLite's binary collation is what every key of the planned schema gets by default
+  (the store's check at open is what guarantees it); the build of the session feature on a
+  machine without Xcode's or the Command Line Tools' libclang, and on Linux.
 - No model was run. The running service was not touched. The Mermaid blocks were parsed with
   the mermaid already in the repository.

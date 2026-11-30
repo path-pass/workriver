@@ -1,8 +1,8 @@
-# next, revision 3.1: sync between machines, changing the page machine, upgrade
+# next, revision 3.2: sync between machines, changing the page machine, upgrade
 
-**Status: DIRECTION** for segments N5 and N6, **except section 5's three rules of the page
-machine number, which are FIXED NOW** (they decide what a machine accepts and N1's tables
-carry them). The main document is [README.md](README.md).
+**Status: DIRECTION** for segments N5 and N6, **except section 5, which is FIXED NOW** (it
+decides what a machine accepts and when it may serve; N1's tables carry it). The main
+document is [README.md](README.md).
 
 What this rests on is fixed in [data.md](data.md) (streams, packets, the whole content,
 schema changes) and [inputs.md](inputs.md) (the gate that releases effects, receipts).
@@ -11,33 +11,33 @@ schema changes) and [inputs.md](inputs.md) (the gate that releases effects, rece
 
 - The page machine is the hub. Only it opens connections, pulls and pushes.
 - It forwards every machine's stream to the others. Every machine holds everything.
-- It forwards and does not change another's stream.
+- It forwards and does not change another's stream. A machine's own stream is never
+  rewritten from outside, whoever the page machine is.
 - Other machines answer, and are not connected to each other.
 
 | Receiver | Accepts |
 |---|---|
 | The page machine, from machine B | M(B) only |
-| Machine B, from the page machine with the highest number B has seen | P, and M of every machine but B |
-| A machine about to take the role, from the previous page machine, stopped | The rest of P (section 5.1) |
+| Machine B, from the page machine it remembers as the highest (section 5.2) | P, and M of every machine but B |
+| A machine starting `workriver serve`, from the previous page machine, stopped | That machine's final P and its own stream (section 5.1) |
 | Anyone, from anyone else | Nothing |
 
 ## 2. The connection
 
 As revision 3: one connection per machine, always open (an `ssh <target> workriver link`
-child joined to the remote daemon's `/api/peer`), carrying the remote's "changed" notices and
-the page machine's pulls and pushes. Measured on a kept-open connection: one hop p95 13.7 ms,
-a round trip p95 24.0 ms. Notices and data on one connection is an assumption to verify in
-N5 under a backlog. Offline is: the child is gone, or the remote does not answer an
-application-level ping. Reconnect with back-off. N5's acceptance covers a connection killed
-mid-transfer, a remote reboot, a killed remote daemon, a black hole, an ssh that stays up
-with a dead daemon.
+child joined to the remote daemon's `/api/peer`), carrying the remote's "changed" notices,
+the page machine's pulls and pushes, and an application-level ping. Measured on a kept-open
+connection: one hop p95 13.7 ms, a round trip p95 24.0 ms. Notices and data on one
+connection is an assumption to verify in N5 under a backlog. Offline is: the child is gone,
+or the ping is not answered. Reconnect with back-off.
 
 ## 3. The exchange
 
 ```
 hello      both ways: machine id, app version, schema version,
-           the page machine number it holds and whose it is,
+           the page machine it remembers as the highest: (number, machine),
            progress of every stream (seq, id) and whether its copy is based on the present schema
+ping       either way
 changed    remote → page machine: my stream has a new packet
 pull       page machine → remote: your stream after my progress
 push       page machine → remote: P and the other machines' streams after your progress;
@@ -46,67 +46,92 @@ push       page machine → remote: P and the other machines' streams after your
 
 - **Versions first.** If the app or schema version differs, neither side syncs. Only sync
   stops: the team there works on.
-- **The page machine number next** (section 5).
+- **The page machine next** (section 5.2).
 - **Two ways to send, one format, one apply path** ([data.md](data.md) 5.3, 5.4):
-  increments when the sender still holds every packet after the receiver's progress and the
-  chain agrees and the receiver's copy is based on the present schema; else the whole
-  content at the sender's watermark, then increments.
-- A machine's own stream is never replaced from outside.
-- **The receiver's readiness** ([inputs.md](inputs.md) section 1.6) compares its P with the
-  head the page machine reported **last**, not with the one in `hello`.
+  increments when the sender still holds every packet after the receiver's progress, the
+  chain agrees and the receiver's copy is based on the present schema; the whole content
+  when the receiver is new, is behind the retained packets, or is not based.
+- **A disagreement is not a reason to send the whole content.** The same `seq` with another
+  `id` under the same page machine is a divergence: stop and show. It is replaced only by
+  the user's explicit repair (section 4), or, for P, by a page machine with a higher number.
+- **The receiver's readiness** ([inputs.md](inputs.md) section 1.6) belongs to the session:
+  it compares its P with the head that session reported last, and is cleared when the
+  session fails or the peer's identity changes.
 - Pull and push are independent.
 
 ## 4. Retention, stops, repair
 
 As revision 3: a packet may be deleted once every registered machine has applied it; what is
-kept for an offline machine is limited; when a stream stops the page says whether it is a gap
-(asked again), packets no longer held (the whole content is sent), a conflict or a failed
-check (stopped; the user may order that copy replaced by a whole content), a divergence, or
-a lost only copy. A retry of a packet below the retained floor cannot be compared and is
-passed over; it changes nothing. While a stream is stopped the others go on.
+kept for an offline machine is limited. When a stream stops the page says which it is: a gap
+(asked again); packets no longer held (the whole content is sent); a conflict, a failed
+check or a divergence (stopped). A retry of a packet below the retained floor cannot be
+compared and is passed over; it changes nothing.
 
-## 5. Changing the page machine
+**Repair** is the user's explicit act on the page: "replace machine M's copy of stream S".
+The page machine sends that one stream whole and the receiver replaces that one copy. It
+never replaces a machine's own stream.
+
+## 5. Changing the page machine — FIXED NOW
 
 Any machine can be the page machine, **but only because the user runs `workriver serve` on
 it by hand**, and that start checks. There is no transfer while the previous page machine
 keeps running.
 
-### 5.1 The two cases **[one-way]**
+One operator is assumed: the user does not start the page service on two machines at once,
+and does not start the old one again while a switch is under way.
 
-When `workriver serve` starts on machine X:
+### 5.1 What `workriver serve` does **[one-way]**
+
+Two things are compared: **A**, the newest `hub` row in the project stream this machine has
+applied; and **R**, the highest page machine this machine remembers having seen
+(`meta.seen_hub_n`, `seen_hub_machine`), written before it ever acted on it. Both are
+(number, machine).
+
+When `workriver serve` starts on machine X, the first row that applies:
 
 | What X finds | What happens |
 |---|---|
-| The newest `hub` row X has names X | X serves. (An ordinary restart.) |
-| No `hub` row anywhere | X is the first page machine: `n = 1`, `how = first` |
-| It names another machine Y. **Y is reachable and its page service is stopped** | X pulls from Y what Y has of P beyond X's progress. Then X writes a `hub` row with `n + 1`, `how = switch`, as the next packet of P, and serves. **Nothing is lost and nothing is in flight** |
-| It names Y. **Y is reachable and still serving** | X refuses to start and says so: "Y is serving the page. Stop it there first" |
-| It names Y. **Y cannot be reached** | X refuses, unless the user confirms an emergency (`workriver serve --emergency`). The confirmation shows up to which watermark X has P (that packet's time) and says that what Y wrote after it is lost. Then X writes a `hub` row with `n + 1`, `how = emergency`, and serves |
+| **R is higher than A, or the same number with another machine** | **X does not serve.** Its project stream is not the one of the page machine it has seen. It must first take P whole from that machine (rule 2 below); or, for the same number, the user must resolve the dispute (rule 3) |
+| No `hub` row and nothing remembered | X is the first page machine: number 1, `how = first` |
+| A names X (and R equals A) | X serves. An ordinary restart |
+| A names another machine Y. **Y is reachable and its page service is stopped** | X takes from Y its **final project stream** (as increments, or whole if Y no longer holds the packets) and **Y's own stream**, up to one watermark Y reports while stopped. Then X writes a `hub` row with the next number, `how = switch`, as the next packet of P, and serves |
+| A names Y. **Y is reachable and still serving** | X refuses to start and says so: "Y is serving the page. Stop it there first" |
+| A names Y. **Y cannot be reached** | X refuses, unless the user confirms an emergency (`workriver serve --emergency`). The confirmation shows up to which watermark X has P (that packet's time) and says that what Y wrote after it is lost, with the two costs of 5.3. Then X writes a `hub` row with the next number, `how = emergency`, and serves |
 
-- The managers stop with the page service and start with it. So when a page service is
-  stopped, no manager is running and no turn of one is in progress.
-- "Reachable" means X's ssh route to Y works and Y's daemon answers.
+- **A clean stop of the page service** lets each manager finish its turn, closes the
+  managers, and reconciles their receipts; then nothing is in flight. **A killed service**
+  can leave receipts `accepted`. The switch is the same in both cases: every receipt that
+  exists is kept; outstanding ones go on by the ordinary rules
+  ([inputs.md](inputs.md) 4.10).
+- X takes Y's own stream too, so that what X says about Y's agents (a manager closed, a
+  request gone) comes from Y's facts and is never guessed.
+- "Reachable" means X's ssh route to Y works and Y's daemon answers that it is not serving.
 - **Emergency activation is for the page machine only.** A team machine that does not come
   back is handled by superseding its intents.
 
-### 5.2 The three rules of the number — FIXED NOW **[one-way]**
+### 5.2 The three rules of the number **[one-way]**
 
-1. **Every time a machine takes the role the number goes up by one**, in the `hub` row,
-   which is synced. Every machine remembers the highest number it has seen
-   (`meta.seen_hub_n`, written before it acts on it) and **accepts project data only from
-   the machine that holds that number**. P from a lower number is refused.
-2. **A page machine that sees a higher number stops its page service**, drops what it has of
-   P that the other does not, and takes P whole from the other
-   ([data.md](data.md) section 5.4). Until that whole content is applied it does not serve
-   and takes up no input. Its own machine stream is untouched.
+1. **Every time a machine takes the role the number goes up by one**, in the `hub` row.
+   Every machine remembers the highest page machine it has seen, number and machine, written
+   before it acts on it, and **accepts project data only from that machine**. P from a lower
+   number is refused. **What is announced and what is applied must agree**: after P is
+   applied from a peer, the newest `hub` row in it must be the (number, machine) that peer
+   announced; if not, the apply rolls back.
+2. **A page machine that sees a higher number stops its page service**, and does not serve
+   again until it has taken P whole from that machine. This follows from 5.1's first row
+   and needs no state of its own: what it remembers is above what it has applied. Its own
+   machine stream is untouched.
 3. **Two machines with the same number** (each activated in an emergency while apart) stop
-   syncing with each other and ask the user which stays. The user answers by running
-   `workriver serve --keep` on that one: it takes the next number, and rule 2 does the rest.
+   syncing with each other. **A third machine that sees both refuses project data from
+   both** until one of them holds a higher number. The user says which stays by running
+   `workriver serve --keep` on it: allowed only on a machine that has itself seen such a
+   dispute at its own number; it writes a `hub` row with the next number, `how = keep`. Rule
+   2 does the rest.
 
-What follows from them, without more rules:
+What follows, without more rules:
 
-- A machine that receives P from a higher number takes increments if they line up with its
-  progress; if not, it takes P whole. Either way it ends with that page machine's P.
+- A machine that receives P from a higher number takes increments if they continue its own
+  progress exactly; if not, it takes P whole. Either way it ends with that page machine's P.
 - After P was replaced, a team whose intent is no longer in P is stopped like an abandoned
   one ([inputs.md](inputs.md) section 1.6).
 - **What a team machine already executed is not undone because its input was voided.**
@@ -115,47 +140,47 @@ What follows from them, without more rules:
 
 The rule is "void". The worst outcome is that something is said or handled twice. The first
 version accepts that. There is no compensation: old receipts are not carried over, nothing
-lists what was lost, no claim is transferred.
+is looked up, nothing lists what was lost, no claim is transferred.
 
 Two costs are known and are not fixed:
 
 1. **A message the old page machine had already handed to its manager is handed to the new
-   manager again.** The receipt of the first hand-over was in the voided tail of P. Nothing
-   shows the first.
+   manager again.** The receipt of the first hand-over was in the voided tail of P.
 2. **What a team machine did on an input that was in the voided tail stays done, with
    nothing to show why.** A gate stays answered though its answer is gone; an agent stays
-   closed though the order is gone. An action that was still in flight there ends "cannot be
-   confirmed: the input is gone" on that machine, and the page has no input to show it on.
+   closed though the order is gone. An action that was still in flight there ends
+   `input_lost`.
 
 The confirmation before an emergency says both.
 
-### 5.4 What revision 3 had and this model removes
+### 5.4 What is not here
 
-The chain of handover records and its validation at every exchange; the rules for the moment
-of a handover (deliveries accepted but not issued at the cut, a running manager made quiet);
-a durable "set aside" state; a list of inputs lost in an emergency that had taken effect; any
-reconciling of receipts after an emergency; taking a longer tail of P from other machines
-before an emergency activation.
+No chain of handover records and no validation of one; no rules for the moment of a
+handover; no "set aside" state (what a machine remembers against what it has applied is
+enough); no list of inputs lost in an emergency; no reconciling of receipts after one; no
+taking a longer tail of P from other machines before an emergency.
 
 ## 6. Upgrade
 
 Manual, machine by machine:
 
 1. **Sync clean** (best effort).
-2. **Each machine upgrades** and runs the same migration locally. It converts its tables,
-   the rows it wrote while offline included, and deletes its packets.
+2. **Each machine upgrades** and runs the same migration locally.
 3. **Reconnect. Every stream is sent whole once**, each beginning at its writer: the page
    machine sends P; it pulls each machine's own stream whole and forwards that. Then
-   increments resume.
+   increments resume. **Being re-based does not excuse a disagreement**: a whole content
+   whose watermark is the receiver's `seq` with another `id` is still a divergence.
 
 A machine on another version than the page machine's is marked on the machine page and does
-not sync. Its team keeps working.
+not sync. Its team keeps working on its own stream.
 
 ## 7. What is not synced
 
-As revision 3: code goes through the git remote only; a code diff is computed on the site's
-machine; an attachment's bytes, an agent's output, an approval request's full text and
-machine load are fetched on demand over separate exec channels, each authorized as the
-object it reads ([permissions.md](permissions.md)).
+Code goes through git only. A code diff is computed on the machine where the code is, at the
+project's place there ([data.md](data.md) section 6.1). An attachment's bytes, an agent's
+output, an approval request's full text and machine load are fetched on demand over separate
+exec channels, each authorized as the object it reads ([permissions.md](permissions.md)
+section 7.2).
 
-**Premise**: a project worked on from several machines has a git remote they all reach.
+**Premise**: a project worked on from several machines records a remote URL they all reach.
+A project that records a local path lives on that machine only.
