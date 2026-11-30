@@ -67,7 +67,7 @@ fn w8_the_user_or_the_manager_makes_an_intent_in_the_project_stream() {
     assert_eq!((one.no, two.no, one.state), (1, 2, IntentState::Draft));
     // The teamlead's harness and model are copied from the project.
     assert_eq!(one.lead, model("codex", Some("gpt-lead")));
-    assert_eq!(w.n.b.read(|v| work::intents(w.n.b, v, &w.mc, &w.project)).unwrap().len(), 2);
+    assert_eq!(w.n.b.read(|v| work::intents(w.n.b, v, &w.mc, &w.project, None, 200)).unwrap().len(), 2);
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn t2_a_line_names_its_repository_and_a_local_path_only_on_its_machine() {
     assert_eq!(w.n.packets(), (before.0, before.1 + 1));
     let local = w.line(&t, Some(&w.local_here));
     let plain = w.line(&t, None);
-    let lines = w.n.b.read(|v| work::lines(w.n.b, v, &t.tl, &t.intent)).unwrap();
+    let lines = w.n.b.read(|v| work::lines(w.n.b, v, &t.tl, &t.intent, None, 200)).unwrap();
     assert_eq!(lines.iter().map(|l| (l.line.id.clone(), l.line.no, l.line.repository.clone())).collect::<Vec<_>>(), vec![
         (remote, 1, Some(w.remote.clone())),
         (local, 2, Some(w.local_here.clone())),
@@ -322,7 +322,7 @@ fn t3_a_line_closes_with_a_handoff_to_the_manager_and_t4_reopens_it() {
     let posted = w.n.posted("line_closed");
     assert_eq!(posted.len(), 1);
     assert_eq!((&posted[0].id, posted[0].recipient.as_deref(), posted[0].intent.as_ref(), posted[0].root.as_ref()), (&msg, Some("manager"), Some(&t.intent), None));
-    let l = w.n.b.read(|v| work::lines(w.n.b, v, &w.user, &t.intent)).unwrap().remove(0).line;
+    let l = w.n.b.read(|v| work::lines(w.n.b, v, &w.user, &t.intent, None, 200)).unwrap().remove(0).line;
     assert_eq!((l.title.as_str(), l.base.as_deref(), l.state, l.handoff.as_ref()), ("renamed", Some("main"), LineState::Closed, Some(&msg)));
     invalid(w.work().close_line(&t.tl, &line, "again"), "not open");
     invalid(w.work().drop_line(&t.tl, &line), "not open");
@@ -709,7 +709,7 @@ fn reads_r4_to_r7_in_their_scopes() {
     for c in [&w.user, &w.mc, &t.tl, &wc] {
         assert_eq!(w.n.b.read(|v| work::show_intent(w.n.b, v, c, &t.intent)).unwrap().id, t.intent);
         assert!(w.n.b.read(|v| work::show_team(w.n.b, v, c, &t.intent)).unwrap().is_some());
-        assert!(w.n.b.read(|v| work::lines(w.n.b, v, c, &t.intent)).is_ok());
+        assert!(w.n.b.read(|v| work::lines(w.n.b, v, c, &t.intent, None, 200)).is_ok());
         assert_eq!(w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, c, &t.intent, None, 200)).unwrap().len(), 1);
         assert!(task_of(&w, c, &task).is_ok());
     }
@@ -717,12 +717,12 @@ fn reads_r4_to_r7_in_their_scopes() {
     for c in [&u.tl, &uc] {
         not_allowed(w.n.b.read(|v| work::show_intent(w.n.b, v, c, &t.intent)));
         not_allowed(w.n.b.read(|v| work::show_team(w.n.b, v, c, &t.intent)));
-        not_allowed(w.n.b.read(|v| work::lines(w.n.b, v, c, &t.intent)));
+        not_allowed(w.n.b.read(|v| work::lines(w.n.b, v, c, &t.intent, None, 200)));
         not_allowed(w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, c, &t.intent, None, 200)));
         not_allowed(task_of(&w, c, &task));
     }
     // The list of a project's intents: the user and its manager only.
-    not_allowed(w.n.b.read(|v| work::intents(w.n.b, v, &t.tl, &w.project)));
+    not_allowed(w.n.b.read(|v| work::intents(w.n.b, v, &t.tl, &w.project, None, 200)));
     let peer = w.n.peer_caller(B);
     not_allowed(w.n.b.read(|v| work::show_intent(w.n.b, v, &peer, &t.intent)));
     not_allowed(w.n.b.read(|v| work::show_intent(w.n.b, v, &wr(), &t.intent)));
@@ -965,7 +965,7 @@ fn r6_and_r7_read_a_line_its_review_rounds_and_a_delivery_notes_text() {
     let one = w.n.b.read(|v| work::show_line(w.n.b, v, &t.tl, &line)).unwrap();
     assert_eq!((one.line.id.clone(), one.review_rounds), (line.clone(), 1));
     let last = w.delivered(&t, Kind::Review, Some(&line), &a.id, &ac, Some("c2"));
-    assert_eq!(w.n.b.read(|v| work::lines(w.n.b, v, &w.mc, &t.intent)).unwrap()[0].review_rounds, 2);
+    assert_eq!(w.n.b.read(|v| work::lines(w.n.b, v, &w.mc, &t.intent, None, 200)).unwrap()[0].review_rounds, 2);
     assert_eq!(task_of(&w, &w.user, &last).unwrap().delivery_note.as_deref(), Some("done"));
     let u = w.team("two");
     not_allowed(w.n.b.read(|v| work::show_line(w.n.b, v, &u.tl, &line)));
@@ -996,4 +996,130 @@ fn r7_lists_are_pages_and_a_tasks_children_come_in_pages() {
     assert_eq!((d.evidence.len(), d.more_evidence), (EACH_IN_A_LIST as usize, true));
     let rest = w.n.b.read(|v| work::evidence(w.n.b, v, &w.user, &made[0], d.evidence.last().map(|e| &e.id), 200)).unwrap();
     assert_eq!(rest.iter().map(|e| e.command.clone()).collect::<Vec<_>>(), vec![format!("check {EACH_IN_A_LIST}")]);
+}
+
+// --- fix round 2 ---
+
+/// A team on machine B for an intent the page machine delegated, its first launch failed:
+/// the setting of a retry crossing a launch.
+fn failed_on_b(w: &World) -> (Node, IntentId, workriver::ids::AgentId) {
+    let b = Node::new(B);
+    let id = w.intent("remote");
+    w.work().delegate(&w.mc, &id, &b.me, None, None).unwrap();
+    copy(&w.n, &b, &workriver_store::Stream::PROJECT);
+    let here = b.not_serving();
+    let lead = b.work(&here).start_team(&wr(), &id).unwrap().unwrap();
+    b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &Principal::workriver(), &b.me, &id, Err("no harness"))).unwrap();
+    b.set_life(&lead, "stopped", false, None);
+    copy(&b, &w.n, b.b.machine());
+    (b, id, lead)
+}
+
+#[test]
+fn x1_a_retry_arriving_after_the_launch_completed_only_takes_tried_up() {
+    // Review 2, P2-1: the page takes a second retry after the first was claimed and its
+    // launch completed on B. (The other arrival order, the second retry while the launch is
+    // still starting, is x1_two_start_requests_in_a_row_make_one_launch.)
+    let w = World::new();
+    let (b, id, lead) = failed_on_b(&w);
+    let here = b.not_serving();
+    w.work().start_team_again(&w.user, &id).unwrap();
+    copy(&w.n, &b, &workriver_store::Stream::PROJECT);
+    assert_eq!(b.work(&here).start_team(&wr(), &id).unwrap(), Some(lead.clone()));
+    b.b.write(&Side::Machine(b.me.clone()), |u| work::launched(b.b, u, &Principal::workriver(), &b.me, &id, Ok(()))).unwrap();
+    b.set_life(&lead, "running", false, None);
+    // The page has not seen B since and still shows the failed team: a second retry.
+    w.work().start_team_again(&w.user, &id).unwrap();
+    copy(&w.n, &b, &workriver_store::Stream::PROJECT);
+    assert_eq!(b.work(&here).start_team(&wr(), &id).unwrap(), None);
+    assert_eq!(b.teamleads(&id), vec![(lead, 2, Life::Running)]);
+    let bu = b.user_of();
+    let team = b.b.read(|v| work::show_team(b.b, v, &bu, &id)).unwrap().unwrap();
+    assert_eq!((team.state, team.tried), (TeamState::Working, 2));
+}
+
+#[test]
+fn a_blind_reviewer_always_reaches_its_own_evidence() {
+    // Review 2, P2-2: what the reader may not see is left out before the page is cut.
+    let w = World::new();
+    let t = w.team("one");
+    let (reviewer, rc) = w.worker(&t, &model("codex", None));
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    w.work().assign(&t.tl, &blind, &reviewer.id).unwrap();
+    for n in 0..EACH_IN_A_LIST {
+        w.work().add_evidence(&t.tl, &blind, &format!("lead {n}"), "x").unwrap();
+    }
+    w.work().add_evidence(&rc, &blind, "mine", "ok").unwrap();
+    let d = task_of(&w, &rc, &blind).unwrap();
+    assert_eq!((d.evidence.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), d.more_evidence), (vec!["mine"], false));
+    for limit in [1, EACH_IN_A_LIST] {
+        let page = w.n.b.read(|v| work::evidence(w.n.b, v, &rc, &blind, None, limit)).unwrap();
+        assert_eq!(page.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), vec!["mine"]);
+    }
+    // Findings and notes are whole or nothing for it: its own task's findings, no notes.
+    w.work().add_note(&t.tl, &blind, "the lead's").unwrap();
+    assert!(w.n.b.read(|v| work::notes(w.n.b, v, &rc, &blind, None, 1)).unwrap().is_empty());
+    // The teamlead sees all of it, in pages.
+    let first = w.n.b.read(|v| work::evidence(w.n.b, v, &t.tl, &blind, None, EACH_IN_A_LIST)).unwrap();
+    let rest = w.n.b.read(|v| work::evidence(w.n.b, v, &t.tl, &blind, first.last().map(|e| &e.id), EACH_IN_A_LIST)).unwrap();
+    assert_eq!((first.len(), rest.iter().map(|e| e.command.as_str()).collect::<Vec<_>>()), (EACH_IN_A_LIST as usize, vec!["mine"]));
+}
+
+#[test]
+fn r7_reads_a_pages_dependencies_with_their_state_at_once() {
+    // Review 2, P3-1: gates sharing one dropped predecessor, read in one page.
+    let w = World::new();
+    let t = w.team("one");
+    let first = w.task(&t, Kind::Implement, None);
+    let gates: Vec<TaskId> = (0..3).map(|_| w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![first.clone()], ..new_task(Kind::Gate, "g") }).unwrap()).collect();
+    w.work().drop_task(&t.tl, &first).unwrap();
+    let page = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &w.user, &t.intent, None, 200)).unwrap();
+    let dropped: Vec<TaskId> = page.iter().filter(|d| d.predecessor_dropped).map(|d| d.task.id.clone()).collect();
+    assert_eq!(dropped, gates);
+    assert!(page.iter().filter(|d| gates.contains(&d.task.id)).all(|d| d.after == vec![first.clone()]));
+}
+
+#[test]
+fn r4_and_r6_are_pages_with_a_continuation() {
+    // Review 2, P3-2.
+    let w = World::new();
+    let made: Vec<IntentId> = (0..5).map(|n| w.intent(&format!("i{n}"))).collect();
+    let mut seen = Vec::new();
+    let mut after: Option<IntentId> = None;
+    loop {
+        let page = w.n.b.read(|v| work::intents(w.n.b, v, &w.mc, &w.project, after.as_ref(), 2)).unwrap();
+        let Some(last) = page.last() else { break };
+        assert!(page.len() <= 2);
+        after = Some(last.id.clone());
+        seen.extend(page.into_iter().map(|i| i.id));
+    }
+    assert_eq!(seen, made);
+    let t = w.team("lines");
+    let lines: Vec<workriver::ids::LineId> = (0..5).map(|_| w.line(&t, None)).collect();
+    let mut seen = Vec::new();
+    let mut after = None;
+    loop {
+        let page = w.n.b.read(|v| work::lines(w.n.b, v, &t.tl, &t.intent, after.as_ref(), 2)).unwrap();
+        let Some(last) = page.last() else { break };
+        after = Some(last.line.id.clone());
+        seen.extend(page.into_iter().map(|l| l.line.id));
+    }
+    assert_eq!(seen, lines);
+}
+
+#[test]
+fn t8_taking_an_unassigned_task_makes_the_assignment_reply() {
+    // Review 2, P3-3 (chat.md 6: when the task gets an agent).
+    let w = World::new();
+    let t = w.team("one");
+    let task = w.task(&t, Kind::Research, None);
+    w.work().start_task(&t.tl, &task).unwrap();
+    let replies = w.n.posted("assigned");
+    assert_eq!((replies.len(), replies[0].recipient.as_deref(), replies[0].record.as_deref()), (1, Some(t.lead.id.as_str()), Some(task.as_str())));
+    // A task that already had its agent gets no second reply when started.
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let other = w.task(&t, Kind::Research, None);
+    w.work().assign(&t.tl, &other, &worker.id).unwrap();
+    w.work().start_task(&wc, &other).unwrap();
+    assert_eq!(w.n.posted("assigned").len(), 2);
 }

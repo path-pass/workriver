@@ -21,13 +21,15 @@ pub use posts::ChatPosts;
 pub use store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, Outcome, RequestState, Way};
 
 use store::{Own, Port};
+use std::collections::{HashMap, HashSet};
+
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 use crate::access::chat::{self, Place, Scope};
 use crate::access::{Action, Caller, Error, Row, Target, authorize};
 use crate::ids::{IntentId, LineId, MergeId, MergeRequestId, MessageId, ProjectId, TaskId};
 use crate::projects::{Here, Model, ProjectsStore, require_serving};
-use crate::work::{self, FindingState, Intent, Kind, LineState, TaskState, WorkStore};
+use crate::work::{self, FindingState, Intent, LineState, WorkStore};
 
 /// `merges`' storage port, as a bound: every backend that implements the port, inside
 /// `merges`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
@@ -275,6 +277,10 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
 }
 
 // --- reads (R9) ---
+//
+// A page reads only what it shows: each kind of record once for the whole page (results,
+// `merge` rows, which lines are here, the reviews of the page's commits, the line's
+// finding counts), never per request, and never a line's whole history.
 
 /// The state a request shows, read from its three rows. A result shows over the `merge`
 /// row's state, with what the team saw of the turn.
@@ -312,13 +318,13 @@ pub struct FindingCounts {
 }
 
 /// What a request shows beside its state (README 5.6): nothing of it refuses a request.
+/// What the line's implementation tasks were started with and ran is read a page at a
+/// time with [`implementations`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shows {
     /// The delivered review tasks of this line whose reviewed commit is this request's;
     /// empty: "no review of this commit".
     pub reviews: Vec<Ran>,
-    /// The implementation tasks of this line.
-    pub implementations: Vec<Ran>,
     pub findings: FindingCounts,
 }
 
@@ -359,40 +365,76 @@ fn shown(request: &MergeRequest, merge: Option<&Merge>, result: Option<&MergeRes
     }
 }
 
-fn shows<B: WorkStore>(b: &B, view: &B::View<'_>, request: &MergeRequest) -> Result<Showing, Fault> {
-    if work::line(b, view, &request.line)?.is_none() {
-        return Ok(Showing::NotAvailable);
-    }
-    let tasks = work::tasks_of_line(b, view, &request.line)?;
-    let ran = |t: &work::Task| Ran { task: t.id.clone(), asked: t.asked.clone(), ran_model: t.ran_model.clone() };
-    let mut out = Shows {
-        reviews: tasks.iter().filter(|t| t.kind == Kind::Review && t.state == TaskState::Delivered && t.reviewed_sha.as_deref() == Some(&request.head_sha)).map(ran).collect(),
-        implementations: tasks.iter().filter(|t| t.kind == Kind::Implement).map(ran).collect(),
-        findings: FindingCounts::default(),
-    };
-    let c = &mut out.findings;
-    for (state, handled) in work::line_findings(b, view, &request.line)? {
-        match state {
-            FindingState::Open => {
-                c.open += 1;
-                c.unhandled += 1;
-            }
-            FindingState::Accepted => {
-                c.accepted += 1;
-                if !handled {
-                    c.unhandled += 1;
-                }
-            }
-            FindingState::Rejected => c.rejected += 1,
-            FindingState::Deferred => c.deferred += 1,
-        }
-    }
-    Ok(Showing::Available(out))
+fn ran(t: &work::Task) -> Ran {
+    Ran { task: t.id.clone(), asked: t.asked.clone(), ran_model: t.ran_model.clone() }
 }
 
-fn view_of<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, request: MergeRequest, merge: Option<Merge>) -> Result<MergeView, Fault> {
-    let result = b.result(O, view, &request.id, &request.machine)?;
-    Ok(MergeView { shown: shown(&request, merge.as_ref(), result.as_ref()), shows: shows(b, view, &request)?, request, merge, result })
+/// The views of a page of requests, each with its `merge` row if one is here: every other
+/// record read once for the page.
+fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, page: Vec<(MergeRequest, Option<Merge>)>) -> Result<Vec<MergeView>, Fault> {
+    if page.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<MergeRequestId> = page.iter().map(|(r, _)| r.id.clone()).collect();
+    let results: HashMap<MergeRequestId, MergeResult> = b.results_of(O, view, &ids)?.into_iter().map(|r| (r.request.clone(), r)).collect();
+    let mut lines: Vec<LineId> = page.iter().map(|(r, _)| r.line.clone()).collect();
+    lines.sort();
+    lines.dedup();
+    let here: HashSet<LineId> = work::lines_here(b, view, &lines)?.into_iter().collect();
+    let mut commits: Vec<(LineId, String)> = page.iter().filter(|(r, _)| here.contains(&r.line)).map(|(r, _)| (r.line.clone(), r.head_sha.clone())).collect();
+    commits.sort();
+    commits.dedup();
+    let reviews = if commits.is_empty() { Vec::new() } else { work::reviews_of(b, view, &commits)? };
+    let present: Vec<LineId> = lines.into_iter().filter(|l| here.contains(l)).collect();
+    let mut counts: HashMap<LineId, FindingCounts> = HashMap::new();
+    if !present.is_empty() {
+        for (line, state, handled, n) in work::finding_counts(b, view, &present)? {
+            let c = counts.entry(line).or_default();
+            let n = usize::try_from(n).unwrap_or(usize::MAX);
+            match state {
+                FindingState::Open => {
+                    c.open += n;
+                    c.unhandled += n;
+                }
+                FindingState::Accepted => {
+                    c.accepted += n;
+                    if !handled {
+                        c.unhandled += n;
+                    }
+                }
+                FindingState::Rejected => c.rejected += n,
+                FindingState::Deferred => c.deferred += n,
+            }
+        }
+    }
+    Ok(page
+        .into_iter()
+        .map(|(request, merge)| {
+            let result = results.get(&request.id).cloned();
+            let shows = if here.contains(&request.line) {
+                Showing::Available(Shows {
+                    reviews: reviews.iter().filter(|t| t.line.as_ref() == Some(&request.line) && t.reviewed_sha.as_deref() == Some(&request.head_sha)).map(ran).collect(),
+                    findings: counts.get(&request.line).copied().unwrap_or_default(),
+                })
+            } else {
+                Showing::NotAvailable
+            };
+            MergeView { shown: shown(&request, merge.as_ref(), result.as_ref()), shows, request, merge, result }
+        })
+        .collect())
+}
+
+/// The `merge` rows of a page of requests, paired with them.
+fn with_merges<B: MergesStore>(b: &B, view: &B::View<'_>, requests: Vec<MergeRequest>) -> Result<Vec<(MergeRequest, Option<Merge>)>, Fault> {
+    let ids: Vec<MergeRequestId> = requests.iter().map(|r| r.id.clone()).collect();
+    let mut merges: HashMap<MergeRequestId, Merge> = HashMap::new();
+    for m in b.merges_of(O, view, &ids)? {
+        merges.entry(m.request.clone()).or_insert(m);
+    }
+    Ok(requests.into_iter().map(|r| {
+        let m = merges.remove(&r.id);
+        (r, m)
+    }).collect())
 }
 
 fn clamp(limit: u32) -> u32 {
@@ -407,7 +449,17 @@ pub fn show<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_
     let intent = intent_of(b, view, &request.intent)?;
     authorize(&p, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
     let merge = b.merge_of(O, view, id)?;
-    Ok(view_of(b, view, request, merge)?)
+    Ok(views(b, view, vec![(request, merge)])?.remove(0))
+}
+
+/// R9, what a request's line's implementation tasks were started with and what their
+/// harness reported they ran: a page by task number, above `after`.
+pub fn implementations<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &MergeRequestId, after: Option<i64>, limit: u32) -> Result<Vec<Ran>, Error> {
+    let p = c.principal(view)?;
+    let request = found("merge request", id, b.request(O, view, id)?)?;
+    let intent = intent_of(b, view, &request.intent)?;
+    authorize(&p, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
+    Ok(work::implementations(b, view, &request.line, after, clamp(limit))?.iter().map(ran).collect())
 }
 
 /// R9 a page of an intent's merge requests, together, in the order they were made: those
@@ -416,57 +468,76 @@ pub fn of_intent<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Call
     let p = c.principal(view)?;
     let i = intent_of(b, view, intent)?;
     authorize(&p, Action::ReadMerges, &Target::intent(&i.project, intent))?;
-    let mut out = Vec::new();
-    for r in b.requests_page(O, view, intent, after, clamp(limit))? {
-        let merge = b.merge_of(O, view, &r.id)?;
-        out.push(view_of(b, view, r, merge)?);
-    }
-    Ok(out)
+    let page = with_merges(b, view, b.requests_page(O, view, intent, after, clamp(limit))?)?;
+    Ok(views(b, view, page)?)
 }
+
+/// How many intents the queue's tail looks at in one read.
+const INTENTS_AT_ONCE: u32 = 200;
 
 /// R9 a page of the queue of a whole project, across its intents and repositories (each
 /// entry carries its repository): the user; the project's manager. The queued requests by
 /// `queue_no`, then request id; after them the requests not queued yet, by their intent's
-/// rank and then as their team made them. Those after the request `after`, at most `limit`.
+/// rank and then as their team made them. Those after the request `after`, at most
+/// `limit`: the continuation goes on from where `after` stands, in the queue or in the
+/// tail, and reads no earlier intent again.
 pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeView>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadMerges, &Target::project(project))?;
     let limit = clamp(limit) as usize;
-    // Where `after` stands: in the queue (its number), or in the tail.
-    let (mut queued_after, mut tail_after) = (None, None::<MergeRequestId>);
+    // Where `after` stands: in the queue (its number), or in the tail (its intent).
+    let mut from = Continue::Start;
     if let Some(a) = after {
         let r = found("merge request", a, b.request(O, view, a)?)?;
         if &intent_of(b, view, &r.intent)?.project != project {
             return Err(Error::Invalid(format!("merge request {a} is of another project")));
         }
-        match b.merge_of(O, view, a)? {
-            Some(m) if &m.project == project => queued_after = Some(m.queue_no),
-            _ => tail_after = Some(a.clone()),
+        from = match b.merge_of(O, view, a)? {
+            Some(m) if &m.project == project => Continue::Queued(m.queue_no, a.clone()),
+            _ => Continue::Tail(r.intent, a.clone()),
+        };
+    }
+    let mut page: Vec<(MergeRequest, Option<Merge>)> = Vec::new();
+    let mut after_intent = None;
+    match &from {
+        Continue::Tail(intent, request) => {
+            let left = (limit - page.len()) as u32;
+            page.extend(b.unqueued_page(O, view, intent, Some(request), left)?.into_iter().map(|r| (r, None)));
+            after_intent = Some(intent.clone());
+        }
+        Continue::Start | Continue::Queued(..) => {
+            let seek = match &from {
+                Continue::Queued(n, id) => Some((*n, id)),
+                _ => None,
+            };
+            page.extend(b.queued(O, view, project, seek, limit as u32)?.into_iter().map(|(r, m)| (r, Some(m))));
         }
     }
-    let mut out = Vec::new();
-    if tail_after.is_none() {
-        let from = queued_after.zip(after);
-        for (r, m) in b.queued(O, view, project, from, limit as u32)? {
-            out.push(view_of(b, view, r, Some(m))?);
-        }
-    }
-    if out.len() < limit {
-        let mut skipping = tail_after.is_some();
-        'intents: for intent in work::intents_of(b, view, project)? {
-            for r in b.unqueued_of(O, view, &intent.id)? {
-                if skipping {
-                    skipping = Some(&r.id) != tail_after.as_ref();
-                    continue;
-                }
-                out.push(view_of(b, view, r, None)?);
-                if out.len() == limit {
-                    break 'intents;
-                }
+    // The tail: intents in rank order, a batch at a time, from where it stands.
+    while page.len() < limit {
+        let intents = work::intents_after(b, view, project, after_intent.as_ref(), INTENTS_AT_ONCE)?;
+        let Some(last) = intents.last() else { break };
+        after_intent = Some(last.id.clone());
+        let ids: Vec<IntentId> = intents.iter().map(|i| i.id.clone()).collect();
+        let with: HashSet<IntentId> = b.with_unqueued(O, view, &ids)?.into_iter().collect();
+        for i in ids.iter().filter(|i| with.contains(*i)) {
+            let left = (limit - page.len()) as u32;
+            page.extend(b.unqueued_page(O, view, i, None, left)?.into_iter().map(|r| (r, None)));
+            if page.len() == limit {
+                break;
             }
         }
     }
-    Ok(out)
+    Ok(views(b, view, page)?)
+}
+
+/// Where a page of the queue goes on from.
+enum Continue {
+    Start,
+    /// After this number and request, in the queue.
+    Queued(i64, MergeRequestId),
+    /// After this request, in the tail of this intent.
+    Tail(IntentId, MergeRequestId),
 }
 
 /// Whether an intent has a merge request with no result and not withdrawn, as synced here

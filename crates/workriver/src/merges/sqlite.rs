@@ -39,7 +39,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             line_id TEXT NOT NULL, intent_id TEXT NOT NULL, repository_id TEXT NOT NULL, branch TEXT NOT NULL,
             head_sha TEXT NOT NULL, state TEXT NOT NULL);
-         CREATE INDEX merge_request_intent ON merge_request(intent_id, created_at);
+         CREATE INDEX merge_request_intent ON merge_request(intent_id, created_at, id);
          CREATE TABLE merge(
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             request_id TEXT NOT NULL, request_sha TEXT NOT NULL, state TEXT NOT NULL, note TEXT,
@@ -187,6 +187,25 @@ fn requests(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite::Pa
     rows.into_iter().map(request).collect()
 }
 
+/// A list of ids as a JSON array, for `json_each`.
+fn json<T: std::fmt::Display>(items: &[T]) -> String {
+    serde_json::Value::from(items.iter().map(|i| i.to_string()).collect::<Vec<_>>()).to_string()
+}
+
+/// A page of an intent's requests with no `merge` row, after a request.
+const UNQUEUED_PAGE: &str = "SELECT r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state FROM merge_request r
+     WHERE r.intent_id = ?1 AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id)
+       AND (?2 IS NULL OR (r.created_at, r.id) > (SELECT created_at, id FROM merge_request WHERE id = ?2))
+     ORDER BY r.created_at, r.id LIMIT ?3";
+
+/// Which intents have a request with no `merge` row.
+const WITH_UNQUEUED: &str = "SELECT j.value FROM json_each(?1) j
+     WHERE EXISTS (SELECT 1 FROM merge_request r WHERE r.intent_id = j.value AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id))";
+
+/// The results of requests, each its own machine's.
+const RESULTS_OF: &str = "SELECT x.request_id, x.owner, x.repository_id, x.request_sha, x.outcome, x.merged_sha, x.how, x.note, x.with_turn
+     FROM json_each(?1) j JOIN merge_request r ON r.id = j.value JOIN merge_result x ON x.request_id = r.id AND x.owner = r.owner";
+
 const R_COLUMNS: &str = "r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state";
 
 impl Port for Sqlite {
@@ -223,14 +242,6 @@ impl Port for Sqlite {
                  ORDER BY created_at, id LIMIT ?3"
             ),
             params![intent.as_str(), after.map(|a| a.as_str()), limit],
-        )
-    }
-
-    fn unqueued_of(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<MergeRequest>, Fault> {
-        requests(
-            view,
-            &format!("SELECT {R_COLUMNS} FROM merge_request r WHERE r.intent_id = ?1 AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id) ORDER BY r.created_at, r.id"),
-            [intent.as_str()],
         )
     }
 
@@ -327,6 +338,35 @@ impl Port for Sqlite {
             .transpose()
     }
 
+    fn unqueued_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault> {
+        requests(view, UNQUEUED_PAGE, params![intent.as_str(), after.map(|a| a.as_str()), limit])
+    }
+
+    fn with_unqueued(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<IntentId>, Fault> {
+        let mut st = view.conn().prepare_cached(WITH_UNQUEUED).map_err(fault)?;
+        let rows = st.query_map([json(intents)], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(|i| id("merge_request", &i, IntentId::parse)).collect()
+    }
+
+    fn merges_of(&self, _: Own, view: &View<'_>, requests: &[MergeRequestId]) -> Result<Vec<Merge>, Fault> {
+        let mut st = view
+            .conn()
+            .prepare_cached(&format!("SELECT {MERGE_COLUMNS} FROM json_each(?1) j JOIN merge m ON m.request_id = j.value ORDER BY m.queue_no, m.id"))
+            .map_err(fault)?;
+        let rows = st.query_map([json(requests)], |r| merge_row(r, 0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(merge).collect()
+    }
+
+    fn results_of(&self, _: Own, view: &View<'_>, requests: &[MergeRequestId]) -> Result<Vec<MergeResult>, Fault> {
+        let mut st = view.conn().prepare_cached(RESULTS_OF).map_err(fault)?;
+        let rows = st
+            .query_map([json(requests)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)))
+            .map_err(fault)?
+            .collect::<SqlResult<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter().map(result).collect()
+    }
+
     fn watch(&self, _: Own, f: Box<dyn Fn(MergesChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
             if let Some(notice) = notice(tables) {
@@ -348,4 +388,28 @@ fn notice(tables: &[&str]) -> Option<MergesChanged> {
         }
     }
     (n != MergesChanged::default()).then_some(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page of the queue's tail and its batched reads seek by an index and scan no table
+    /// (README 9.1 item 34: query plans asserted).
+    #[test]
+    fn the_reads_of_a_queue_page_seek_and_never_scan_a_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        v1(&conn).unwrap();
+        let one = json(&["a"]);
+        for (name, sql, args) in [
+            ("unqueued_page", UNQUEUED_PAGE, vec![&"i" as &dyn workriver_store::rusqlite::ToSql, &"a", &10]),
+            ("with_unqueued", WITH_UNQUEUED, vec![&one as &dyn workriver_store::rusqlite::ToSql]),
+            ("results_of", RESULTS_OF, vec![&one as &dyn workriver_store::rusqlite::ToSql]),
+        ] {
+            let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let plan = st.query_map(&args[..], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
+            let scans: Vec<&String> = plan.iter().filter(|l| l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")).collect();
+            assert!(scans.is_empty(), "{name} scans: {plan:?}");
+        }
+    }
 }

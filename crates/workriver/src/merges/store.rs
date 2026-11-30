@@ -111,8 +111,11 @@ pub trait Port: Backend {
     /// A page of an intent's requests in the order they were made: after `after`, at most
     /// `limit`.
     fn requests_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault>;
-    /// An intent's requests with no `merge` row here, in the order they were made.
-    fn unqueued_of(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<MergeRequest>, Fault>;
+    /// A page of an intent's requests with no `merge` row here, in the order they were made:
+    /// after the request `after`, at most `limit`.
+    fn unqueued_page(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, after: Option<&MergeRequestId>, limit: u32) -> Result<Vec<MergeRequest>, Fault>;
+    /// Which of `intents` have a request with no `merge` row here.
+    fn with_unqueued(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<IntentId>, Fault>;
     /// Whether an intent has a request `requested` with no result of its own machine here.
     /// Needs: read in a unit, no other unit adds one before it commits (`team finish`).
     fn unsettled(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<bool, Fault>;
@@ -123,6 +126,8 @@ pub trait Port: Backend {
     /// The `merge` row of a request, if one is here.
     /// Needs: read in a unit, no other unit writes one for that request before it commits.
     fn merge_of(&self, own: Own, view: &Self::View<'_>, request: &MergeRequestId) -> Result<Option<Merge>, Fault>;
+    /// The `merge` rows here of `requests`.
+    fn merges_of(&self, own: Own, view: &Self::View<'_>, requests: &[MergeRequestId]) -> Result<Vec<Merge>, Fault>;
     /// The highest `queue_no` of every `merge` row here.
     /// Needs: serial with every other taker of a number (the project's side writes alone).
     fn last_queue_no(&self, own: Own, view: &Self::View<'_>) -> Result<Option<i64>, Fault>;
@@ -135,6 +140,9 @@ pub trait Port: Backend {
     /// The result `machine` recorded for `request`, never another machine's.
     /// Needs: read in a unit, no other unit records one before it commits (one result).
     fn result(&self, own: Own, view: &Self::View<'_>, request: &MergeRequestId, machine: &MachineId) -> Result<Option<MergeResult>, Fault>;
+
+    /// The results of `requests`, each the one its request's own machine recorded.
+    fn results_of(&self, own: Own, view: &Self::View<'_>, requests: &[MergeRequestId]) -> Result<Vec<MergeResult>, Fault>;
 
     /// Calls `f` after every committed change to these records, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn(MergesChanged) + Send + Sync>);
