@@ -45,6 +45,9 @@ its scope and outside the state.
 | `peer` | The machine on the other end of the session, as `hello` said and the records confirm | "the page machine" / "machine B" |
 | `workriver` | Reactions, on this machine | — |
 
+`access::scope_of` builds a chat scope from the agent's row and any undelivered blind task in
+the same view, for a caller or a recipient ([chat.md](chat.md) section 5).
+
 "Page machine, serving" as a state: this machine's page service runs, and the newest `hub`
 row it has applied is the highest it remembers and names itself.
 
@@ -84,7 +87,7 @@ All require the state "page machine, serving". Agents here are managers.
 | W28 | stop a turn | agent.order_stop · the agent, generation, turn | user | — | the agent row is here |
 | W29 | close an agent | agent.order_close · the agent, generation | user | — | the agent row is here |
 | W30 | end leftover processes | process.order_sweep · the machine and the named processes | user | — | the list is not empty |
-| W31 | resend | chat.resend · the delivery | user | — | final, and `no_echo`, `agent_gone` or `not_issued` |
+| W31 | resend | chat.resend · the delivery | user | — | the user's own message, with no resend yet (pending the user's answer); final `no_echo`, `agent_gone` or `not_issued` |
 | W32 | attach a file to a post | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
 | W33 | `harness detect` ("detect again") | harness.detect · a machine | user | — | the machine registered; carried out there by P9 |
 | W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; carried out there by P10 |

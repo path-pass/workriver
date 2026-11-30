@@ -73,7 +73,7 @@ Stored:
 | **in progress** | `accepted`; or `unconfirmed` with no reason |
 | **took effect**, with the result | `confirmed` |
 | **did not take effect**, with the reason | `not_accepted`; or `unconfirmed` with `not_issued` or `request_ended` |
-| **cannot be confirmed** (rare), with **Resend** for a message | `unconfirmed` with `no_echo` or `agent_gone` |
+| **cannot be confirmed** (rare), with **Resend** for a message eligible under 1.4 | `unconfirmed` with `no_echo` or `agent_gone` |
 
 **The reason codes.** A fixed set. Three different facts are stored apart: *definitely not
 issued*; *possibly issued, and the request it answered has ended*; *possibly issued, nothing
@@ -145,6 +145,9 @@ it becomes final when the sidecar answers or is known dead.
 | Close | The sidecar's record; whether that generation's process is there | A recorded outcome is kept. Gone → `confirmed`, `closed`. There → sent again. What could not be ended → `confirmed`, `failed`, with it |
 | Sweep | The record; each named process, checked again (pid, start time, marker, account) at the signal | A recorded outcome is kept. Run again: only a named process that still matches is signalled; per process `ended` / `alive` / `unverifiable` |
 
+For a message, if the sidecar never received the action id after the receipt was committed,
+use the "only `accepted`" case for the agent and generation named by the receipt.
+
 **Evidence, and what it may confirm.** Evidence is matched to a receipt by the action id it
 names, or, where the harness names none, by being the only action issued for that exact
 target (agent and generation, and the request or the turn). So matched, it confirms a
@@ -154,11 +157,17 @@ two stops issued for it confirms neither as `stopped`.
 
 **An input that is gone.** When P was replaced and an accepted action's input is no longer
 there, its receipt ends `input_lost`. Nothing is dispatched for it, nothing is looked up,
-nothing is carried over, listed or compensated.
+nothing is carried over, listed or compensated. The receipt is found without its input: the
+side reads its own receipts in progress, and each says whether its input is still here (for
+a message: [chat.md](chat.md) section 4, `in_progress`).
 
-**Resend** is offered only for a message whose delivery is final and is `no_echo`,
-`agent_gone` or `not_issued`. The server checks that again in the transaction. A resend is a
-new message (`resend_of`), a new possible effect, and says so.
+**Resend** is offered only for a final `no_echo`, `agent_gone` or `not_issued` delivery.
+Only the user's own messages qualify (pending the user's answer). Each may be resent once
+(pending the user's answer), and the new message may in turn qualify. The server checks
+the author, the receipt and the absence of a resend in the transaction that writes it.
+A resend is a new message (`resend_of`), a new possible effect, and says so. It has the original's place,
+text and recipient: an agent named stays that agent, a role is resolved anew when the new
+delivery is accepted. Only chat's `resend` writes one ([chat.md](chat.md) section 4).
 
 ### 1.5 Void
 
@@ -206,9 +215,14 @@ When it holds, in this order:
 What does not block the queue:
 
 - A message for a busy agent is not accepted yet; the queue passes over it. For one agent
-  the hand-over order is in [chat.md](chat.md) section 3; a message is never handed over
-  while an earlier one for that agent is accepted and not yet issued.
-- An accepted input waiting for its confirmation does not hold back the next.
+  the hand-over order is in [chat.md](chat.md) section 3; a message is neither handed over
+  nor accepted while another delivery to that agent is in progress (`accepted`, or
+  `unconfirmed` with no reason). The accepting transaction checks that
+  ([chat.md](chat.md) section 3.2).
+- A held message written in P does not stand in front of a message written in a machine
+  stream for the same agent: where project state is not current, the hand-over order is
+  taken over the machine-stream messages alone.
+- An accepted input waiting for its confirmation does not hold back the next input for another target.
 - Stop, close and an approval answer never wait behind a held message.
 
 Rows that arrive as history trigger nothing by arriving ([code.md](code.md) section 2).
