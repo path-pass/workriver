@@ -12,3 +12,7 @@ dist/
 # Tool leftovers
 .playwright-mcp/
 .DS_Store
+
+# Local secrets
+.env
+.env.*
