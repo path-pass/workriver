@@ -1736,17 +1736,22 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     }
 
     /// A delivery `possibly_issued`, in its agent's step: `agent_gone` when that generation is
-    /// gone or known dead; in progress while a close is owed, it is lost or not known; else
-    /// sent again with the same id, and the sidecar applies inputs.md 1.3 (written again only
-    /// where its harness deduplicates; else it answers that it may have been, and the receipt
-    /// ends `no_echo`).
+    /// gone or known dead; in progress while a close is owed, its team is stopped, it is lost
+    /// or not known; `no_echo` when the recipient may no longer read it; else sent again with
+    /// the same id, and the sidecar applies inputs.md 1.3 (written again only where its
+    /// harness deduplicates; else it answers that it may have been, and the receipt ends
+    /// `no_echo`).
     fn again(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<Handed, Error> {
         let action = ActionId::delivery(key);
         let row = self.b.read(|view| Ok::<_, Error>(self.b.agent(O, view, agent)?))?;
         if row.as_ref().is_none_or(|a| a.generation != generation || a.state == AgentState::Stopped || a.accounted()) {
             return self.end(side, key, Reason::AgentGone, Handed::AgentGone);
         }
-        if row.as_ref().is_some_and(|a| a.fenced() || a.state == AgentState::Lost) {
+        let stopped = match &row {
+            Some(a) => self.b.read(|view| self.team_stopped(view, a))?,
+            None => false,
+        };
+        if stopped || row.as_ref().is_some_and(|a| a.fenced() || a.state == AgentState::Lost) {
             return Ok(self.in_doubt(Handed::InProgress));
         }
         match self.runtime.live(agent, generation) {
@@ -1766,7 +1771,12 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                 Err(_) => None,
             })
         })?;
-        match self.runtime.prompt(&action, agent, generation, text.as_deref().unwrap_or_default()) {
+        // What the recipient may no longer read is not sent again, in any form.
+        let Some(text) = text else {
+            self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
+            return self.end(side, key, Reason::NoEcho, Handed::NoEcho);
+        };
+        match self.runtime.prompt(&action, agent, generation, &text) {
             Ok(Prompted::Turn(turn)) => {
                 self.confirm(side, key, agent, generation, turn)?;
                 Ok(Handed::Confirmed(turn))
