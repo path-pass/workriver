@@ -389,8 +389,9 @@ impl InputsStore for Sqlite { … }
 4. Map store `Error` to `Fault`: busy, locked and `NotBased` to `Unavailable`, schema
    and row faults to `Broken`, and `NotOwnStream`, `Change` and `TransactionLost` to
    `Refused`. A query that finds no row where one is expected is `Broken`. An adapter uses
-   `.optional()` when the record may be absent. Constraint failures are `Refused`. The
-   remaining mappings are in [the store's NOTES, item 14](../../../crates/workriver-store/NOTES.md).
+   `.optional()` when the record may be absent. Constraint failures are `Refused`.
+   SQLite's generic `SQLITE_ERROR` is always `Broken` because the adapter owns its SQL.
+   The remaining mappings are in [the store's NOTES, item 14](../../../crates/workriver-store/NOTES.md).
 5. Expose the stream API through `Sqlite` so `sync` uses it for every apply and each
    applied commit reaches the hook: `open`, `apply`, `apply_verified`, `apply_whole`,
    `apply_whole_verified`, `trim`, `rebase_own_project`, the read handle, `machine`

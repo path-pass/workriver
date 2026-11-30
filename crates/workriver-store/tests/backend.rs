@@ -332,21 +332,62 @@ fn a_missing_indexed_result_column_is_broken() {
 }
 
 #[test]
-fn a_value_sqlite_cannot_take_is_refused() {
+fn a_positional_insert_after_a_column_is_lost_is_broken() {
+    let Node { dir, b } = node_with(A, &with_token());
+    let insert = |b: &Sqlite, id: &str| b.write(&mine(A), |u| u.conn().execute("INSERT INTO token VALUES (?1, 'writer')", [id]).map_err(fault));
+    assert_eq!(insert(&b, "a"), Ok(1));
+    drop(b);
+
+    let path = db(dir.path());
+    Connection::open(&path).unwrap().execute_batch("ALTER TABLE token DROP COLUMN holder").unwrap();
+    let b = Sqlite::open(&path, &mid(A), &with_token()).unwrap();
+    let f = insert(&b, "b").unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+}
+
+#[test]
+fn a_cte_read_after_a_column_is_lost_is_broken() {
+    check_token_read(
+        "WITH t(id,holder) AS (SELECT * FROM token) SELECT holder FROM t",
+        |r| r.get(0),
+        "owner".to_owned(),
+        "ALTER TABLE token DROP COLUMN holder",
+        "table t",
+    );
+}
+
+#[test]
+fn malformed_adapter_sql_on_a_healthy_table_is_broken() {
+    let a = node_with(A, &with_token());
+    let count = |sql| a.b.read(|v| v.conn().query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(fault));
+    assert_eq!(count("SELECT count(*) FROM token"), Ok(0));
+    let f = count("SELECT count(*) FORM token").unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+}
+
+#[test]
+fn an_adapter_with_a_missing_bind_parameter_is_broken() {
+    let a = node_with(A, &with_token());
+    let f = a.b.write(&mine(A), |u| u.conn().execute("INSERT INTO token VALUES (?1, ?2)", ["id"]).map_err(fault)).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
+}
+
+#[test]
+fn a_sql_function_reporting_a_generic_error_is_broken() {
     let a = node(A);
     let abs = |value| a.b.read(|v| v.conn().query_row("SELECT abs(?1)", [value], |r| r.get::<_, i64>(0)).map_err(fault));
     assert_eq!(abs(-1), Ok(1));
     let f = abs(i64::MIN).unwrap_err();
-    assert_eq!(f.kind, FaultKind::Refused, "{f}");
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
     assert!(f.detail.contains("integer overflow"), "{f}");
 }
 
 #[test]
-fn a_function_name_in_a_diagnostic_cannot_make_it_a_missing_column() {
+fn an_unknown_function_is_broken() {
     let a = node(A);
     let sql = r#"SELECT "bad - column not present in both tables"(1)"#;
     let f = a.b.read(|v| v.conn().query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(fault)).unwrap_err();
-    assert_eq!(f.kind, FaultKind::Refused, "{f}");
+    assert_eq!(f.kind, FaultKind::Broken, "{f}");
     assert!(f.detail.contains("no such function:"), "{f}");
 }
 
@@ -358,6 +399,37 @@ fn a_duplicate_local_primary_key_is_refused() {
     let f = insert().unwrap_err();
     assert_eq!(f.kind, FaultKind::Refused, "{f}");
     assert!(f.detail.contains("UNIQUE constraint failed: token.id"), "{f}");
+}
+
+#[test]
+fn a_null_required_value_is_refused() {
+    let a = node_with(A, &with_token());
+    let f = a.b.write(&mine(A), |u| u.conn().execute("INSERT INTO token VALUES ('a', NULL)", []).map_err(fault)).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Refused, "{f}");
+    assert!(f.detail.contains("NOT NULL constraint failed: token.holder"), "{f}");
+}
+
+#[test]
+fn a_statement_denied_by_the_write_guard_is_refused() {
+    let a = node(A);
+    let f = a.b.write(&mine(A), |u| {
+        let e = u.conn().execute_batch("COMMIT").unwrap_err();
+        assert_eq!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::AuthorizationForStatementDenied));
+        Err::<(), _>(fault(e))
+    }).unwrap_err();
+    assert_eq!(f.kind, FaultKind::Refused, "{f}");
+}
+
+#[test]
+fn a_busy_writer_is_unavailable_until_the_lock_is_released() {
+    let a = node_with(A, &with_token());
+    a.b.write(&mine(A), |u| u.conn().busy_timeout(Duration::ZERO).map_err(fault)).unwrap();
+    let lock = Connection::open(db(a.dir.path())).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let insert = || a.b.write(&mine(A), |u| u.conn().execute("INSERT INTO token VALUES ('a', 'writer')", []).map_err(fault));
+    assert_eq!(kind(insert()), FaultKind::Unavailable);
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(insert(), Ok(1));
 }
 
 #[test]

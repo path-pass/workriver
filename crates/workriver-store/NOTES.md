@@ -70,26 +70,25 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     local table no row of which changed, never miss one. Synced tables come from the
     `Commit` alone.
 
-14. **The fault kinds of the errors 4.5 item 4 does not name.** Besides busy and locked,
-    SQLite's full disk, I/O, cannot-open, out-of-memory, lock-protocol, schema-changed and
-    interrupted are `Unavailable` (nothing was written; the same call may succeed later), as
-    are `WriterHeld` and filesystem I/O errors other than an invalid filename or input
-    (a refused path).
+14. **Fault kinds at a port** (code.md 4.5 item 4). Both `SqliteFailure` and
+    `SqlInputError` use the primary SQLite result code. The fault retains the original
+    text for diagnosis. `sync` reads the store's `Error` directly.
 
-    A mismatch between the storage and the record the code expects is `Broken`. During
-    preparation, SQLite reports a missing table or column in its diagnostic, including a
-    column a join requires on both sides. During row decoding, rusqlite reports a missing
-    column by name or index, a wrong type or a value it cannot decode. Finding zero or
-    multiple rows where exactly one is required is also `Broken`, as are a corrupt file,
-    a file SQLite cannot recognize, `NotWal`, `WrongMachine`, `BadMeta`, `Registry`,
-    `SchemaTooNew` and a registered schema mismatch (`Schema`).
+    | Kind | SQLite primary codes | Reason |
+    | --- | --- | --- |
+    | `Refused` | `CONSTRAINT`, `AUTH` | A constraint or the guard's authorizer refused the operation. |
+    | `Unavailable` | `BUSY`, `LOCKED`, `FULL`, `IOERR`, `CANTOPEN`, `NOMEM`, `PROTOCOL`, `SCHEMA`, `INTERRUPT`, `ABORT`, `PERM`, `READONLY` | The operation can succeed once the interruption, resource shortage or access problem clears. |
+    | `Broken` | `ERROR` (`ErrorCode::Unknown`) | The adapter owns its SQL. A generic error can indicate incompatible storage or an adapter defect, including a malformed statement on a healthy database. |
+    | `Broken` | `CORRUPT`, `NOTADB`, `NOLFS` | The database is damaged or incompatible with the host. |
+    | `Broken` | `INTERNAL`, `NOTFOUND`, `MISUSE`, `RANGE`, `MISMATCH`, `TOOBIG` | The engine failed internally, the adapter used an unsupported operation or binding, or its SQL encountered a type or size SQLite cannot handle. Unexpected result codes also need investigation. |
 
-    A request that violates a constraint or the store's write or apply rules is `Refused`.
-    This includes a duplicate key, a statement denied by the guard and invalid input to a
-    SQL function. SQLite uses the generic `SQLITE_ERROR` for both missing schema objects
-    and other failures, so the missing-object classification uses the diagnostic. Other
-    unlisted errors remain `Refused`. The fault retains the original error text. `sync`
-    reads the store's `Error` directly.
+    A rusqlite input conversion failure (invalid path, embedded NUL or conversion to a
+    SQL value) is `Refused`. Other rusqlite errors are `Broken`, including a wrong
+    parameter count, a missing result column, an undecodable value or an unexpected row
+    count. `WriterHeld`, `NotBased` and filesystem I/O errors are `Unavailable` except
+    for an invalid filename or input, which is `Refused`. `NotWal`, `WrongMachine`,
+    `BadMeta`, `Registry`, `SchemaTooNew` and a registered schema mismatch (`Schema`)
+    are `Broken`. The store's own refusals of a write or apply are `Refused`.
 
 15. **A panic inside a unit** rolls its transaction back and turns the guard off, so the
     lock it poisoned guards a consistent store; `Sqlite` takes the lock back and goes on.
