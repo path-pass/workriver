@@ -50,6 +50,24 @@ The user's reason: a model that cannot tell "this message claims to be the user"
 sender workriver named should be replaced, not fenced; and defences against a
 prompt-injected, malicious agent are not built.
 
+**Added after, the user's decision 67: storage behind ports.** The user's words:
+«按adapter模式做。 我想的是以后更容易拓展到cloud，那时候用一个共同的aurora，然后把同步机制扔掉就行了», and on
+what would be thrown away: «页面机器拉取并同步各个机器的sqllite-》相当于手写分布式的这部分».
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| How a domain reaches storage | It wrote SQL inside the store's write transaction; the store re-exported `rusqlite` to the layers above | Each owner defines its own storage port in its own terms; its logic depends on the port only. No generic database layer | code.md §4.1 rule 6, §4.5 |
+| Who sees SQLite | Every domain module | The owner's `sqlite` submodule (chat's module `sqlite`), `sync`, and `node`. `workriver-store` is unchanged, under the adapters | code.md §4.2, §4.5 |
+| One write over two owners (an input and its message) | The caller passed the store's `WriteTx` | The caller passes an opaque unit of work, `B::Unit`; a read, `B::View`. Domain logic is generic over the backend, so it cannot use the handle for SQL | code.md §4.5 item 3; chat.md §4; data.md §4 |
+| Crates | Four; chat on the store | Five: `workriver-unit` (the two handles, nothing that reads or writes); chat on it, and on the store in its adapter alone | code.md §4.2 |
+| What a unit carries | "The stream and the principal" | The side it was opened for (`Project`, or a machine); no principal (the store built in N1 takes none) | code.md §4.5; chat.md §4 |
+| Streams, packets and watermarks, the one-writing-machine rule (`owner`) | Named by the domains | The SQLite adapter's alone (confirmed by the user). A port says who is responsible for a record: a side, or a field named for the fact; a receipt read returns only the responsible side's | code.md §4.5 items 4, 5; data.md §4 |
+| The old `ports/` under "Goes" | Read as "no ports" | The present one port for everything goes; one port per owner comes | code.md §3 |
+| The exchange between machines | A module among the others | `sync` and `link` belong to the SQLite backend, have no port, and are in no port's signature | code.md §4.5 item 4 |
+| Change notices | By table name | In the owner's terms; the adapter maps its tables | code.md §4.5 item 3 |
+| The review checklist | Rows 1, 6, 9 | Reworded; row 16 added | code.md §5 |
+| The one-way doors | — | Door 37; door 9 reworded | R §3.3 |
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The

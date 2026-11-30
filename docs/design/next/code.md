@@ -3,11 +3,12 @@
 The main document is [README.md](README.md).
 
 - **FIXED NOW**: sections 1, 2 and 4 for what N1 builds (`workriver-store`,
-  `workriver-chat`, and the modules `access`, `projects`, `work`, `merges`, `inputs`, the
-  local API, the command line).
+  `workriver-unit`, `workriver-chat`, and the modules `access`, `projects`, `work`,
+  `merges`, `inputs`, the local API, the command line).
 - **DIRECTION**: section 4 for the other modules; section 3 (what of the present code is
   material). The division itself is **[two-way]**: moving code between modules is cheap. The
-  one-way doors are the rules of section 4.1.
+  one-way doors are the rules of section 4.1 and the ports of section 4.5 (the user's
+  decision 67: storage behind ports, SQLite one adapter).
 
 ## 1. A request's path
 
@@ -18,7 +19,11 @@ command line / page / sidecar / peer
 entry: token → principal
    ▼
 the owning module: authorize(principal, action, object) and the state check,
-                   in the transaction that writes
+                   in the unit of work that writes
+   ▼
+the module's storage port (section 4.5)
+   ▼
+its SQLite adapter, the only code with SQL
    ▼
 store: the one write connection — a session for this transaction, the changes,
        the check, the packet — commit
@@ -28,7 +33,8 @@ change notices → each module's reactions (section 2)
                → page service: tell the page what changed
 ```
 
-Reads use read-only connections and go through the owning module's read functions.
+Reads go through the owning module's read functions, which call its port with a view; the
+SQLite adapter uses read-only connections.
 
 ## 2. Reactions **[one-way]** as a principle
 
@@ -44,7 +50,7 @@ Reads use read-only connections and go through the owning module's read function
    stream wait (accepting an input, starting a team from a delegation); when the machine is
    in step they run once against what is there now. Reactions on the machine's own work do
    not wait.
-4. A reaction that writes uses its own module's write, in its own transaction, in its own
+4. A reaction that writes uses its own module's write, in its own unit of work, in its own
    stream; one that acts outside calls the agent runtime.
 5. **The principal of a reaction is "workriver itself"**, with its own rows in the
    permission inventory ([permissions.md](permissions.md) section 7.3). It borrows nobody's
@@ -108,7 +114,7 @@ new structure; where it does not fit, it is rewritten.
 
 | Present path | Why |
 |---|---|
-| `workriver-core/src/records/`, `workriver-data/`, `ports/` | Tables and packets replace the event log |
+| `workriver-core/src/records/`, `workriver-data/`, `ports/` | Tables and packets replace the event log. The present port (`WorkStore`: one for everything, in terms of events and the whole state) goes with it; the idea of a port does not: section 4.5 has one per owner |
 | `runtime/herdr/`, `runtime/composite.rs`, `workriver-core/src/screens/`, `server/terminals/`, the page's terminal views | No Herdr, no terminal |
 | `server/access/{caller,pins}.rs`, the process-chain rules, `runtime/acp/host/peer.rs`, `host.key` | Identity is the token |
 | `runtime/follow.rs`, the tunnels and `publish` of `ssh.rs`, `machine_router`, `x-workriver-pid` | One connection; agents' commands stay on their machine |
@@ -130,26 +136,33 @@ the other layers; a module otherwise. Each says what state it owns and who may c
 
 1. **Every piece of mutable state has one owner.** Other code uses the owner's functions; it
    does not read or write the owner's tables, files or memory.
-2. **The store owns the mechanism, the domains own the tables.** A domain module registers
-   its tables with the store: columns, key, the stream rule, per `schema_version`. The store
-   checks and syncs from that registry and holds no business rule.
+2. **The store owns the mechanism, the domains own the tables.** A domain's SQLite adapter
+   (section 4.5) registers its tables with the store: columns, key, the stream rule, per
+   `schema_version`. The store checks and syncs from that registry and holds no business
+   rule.
 3. **Reads go through the owner too.** A module gets another's data from that module's read
    functions, not from a read connection of its own on the other's tables.
 4. **Chat's tables are reachable only through the chat crate**: it exports no table name.
+   Its port and the port's adapters are the crate's own; nobody outside implements it.
 5. **One module settles approvals**: `inputs` owns `approval` and its receipts. The agent
    runtime hands it the harness's events and does not write those rows.
+6. **Storage is behind ports** (section 4.5; the user's decision 67). An owner's logic
+   depends on its own port only. `rusqlite`, SQL, table names and the store's API are seen
+   only by the owners' `sqlite` submodules, by `sync`, and by `node` where the backend is
+   put together. A unit of work crosses owners as an opaque handle.
 
 ### 4.2 Crates
 
 | Crate | Why a crate | State it owns | Outward | Called by |
 |---|---|---|---|---|
-| `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a table's shape; `write(stream, principal, f)` giving a `WriteTx`; read connections and `ReadTx`; change notices; build and apply an increment or a whole content; trim packets | Everything in the daemon; `workriver-chat` |
-| `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its four tables | [chat.md](chat.md) section 4 | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
+| `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a table's shape; `write(stream, f)` giving a `WriteTx`; a read handle; what each commit changed; build and apply an increment or a whole content; trim packets | **Only** the `sqlite` submodules of the owners and of `workriver-chat`, `sync`, and `node` (section 4.5) |
+| `workriver-unit` | The chat crate and the binary must name the same unit of work, and neither may see the other's storage | None | `Backend` with its `Unit` and `View`, `Side`, `Fault` (section 4.5). No row, no query | Every owner's port and logic; every adapter |
+| `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its four tables | [chat.md](chat.md) section 4, generic over the backend; its module `sqlite` is the adapter | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
 | `workriver-sidecar` | Another process with one protocol; it must not know the main database | The instance directory, the output file, the harness child | The protocol's types; the `host` entry; a read-only reader of an output file | The binary's `host` entry; `agents` |
 | `workriver-scan` | It exists and is independent | None | As today | The page's code view |
 
-`workriver-chat` depends on `workriver-store`. The other three depend on none of ours. The
-binary depends on all four.
+`workriver-chat` depends on `workriver-unit`, and on `workriver-store` in its module
+`sqlite` alone. The other four depend on none of ours. The binary depends on all five.
 
 ### 4.3 Modules of the binary `workriver`
 
@@ -175,6 +188,10 @@ binary depends on all four.
 - A route handler does three things: takes the parameters, calls one module function, turns
   the result into an answer.
 - `brief` is a module of its own so that no domain module grows into "everything else".
+- Each module that owns tables has the shape `mod.rs` (the outward functions and rules,
+  generic over the backend), `store.rs` (its port) and `sqlite.rs` (the adapter); section
+  4.5. `sync` and `link` have no port: they are the SQLite backend's own. `node` names the
+  backend once and hands it to the modules.
 
 ### 4.4 The page (direction, N4)
 
@@ -184,24 +201,158 @@ binary depends on all four.
 `api/` talks. Each view reads its own calls, in pages; the change stream says what changed
 and the page re-reads only that.
 
+### 4.5 Storage behind ports **[one-way]** (the user's decision 67)
+
+The user's words: «按adapter模式做。 我想的是以后更容易拓展到cloud，那时候用一个共同的aurora，然后把同步机制扔掉就行了»
+(Do it in the adapter pattern. Later it extends to the cloud more easily: then one shared
+Aurora is used and the sync mechanism is simply thrown away.) And on what is thrown away:
+«页面机器拉取并同步各个机器的sqllite-》相当于手写分布式的这部分» (the page machine pulling and
+syncing each machine's SQLite: the hand-written distributed part).
+
+So no domain is bound to SQLite. This replaces "a domain writes SQL inside the store's write
+transaction".
+
+**1. One port per owner.** Each owner of tables (`access`, `projects`, `work`, `merges`,
+`inputs`, `agents`, and the chat crate) defines its own storage port: a trait whose methods
+are that owner's reads and writes, in that owner's terms (`task(id)`, `put_finding(…)`,
+`next_ord()`, `receipt_of(input)`). The owner's rules, state checks and reactions call the
+port and nothing else of storage. There is no shared port, no generic layer of rows, queries
+or key-value, and no port that serves two owners: rule 1 of 4.1 holds for ports as for
+tables.
+
+**2. One adapter per port, in a submodule of its own.** `<owner>/sqlite.rs` (a folder when
+it grows; in the chat crate, its module `sqlite`) implements the port over the store. It is
+the only code of the owner that names `rusqlite`, SQL, a table or a column, the store's
+`Schema`/`Table`/`Version`, `WriteTx`, `ReadHandle`, or anything of the store's stream API.
+It creates and registers the owner's tables (rule 2 of 4.1) and writes its migrations.
+`workriver-store` itself does not change: it is the mechanism under the SQLite adapters.
+
+**3. A unit of work, without `rusqlite`.** Two owners must still write in one transaction
+(an input handler writes its row and posts chat's message: [data.md](data.md) section 4
+item 7). The port expresses that with two opaque handles and nothing more:
+
+```rust
+// crate workriver-unit: no dependency. Nothing here reads or writes a row.
+pub trait Backend: Send + Sync + 'static {
+    type Unit<'a>;   // one atomic write: all of it commits, or none
+    type View<'a>;   // one consistent read
+    fn write<T, E: From<Fault>>(&self, side: &Side,
+        f: impl FnOnce(&mut Self::Unit<'_>) -> Result<T, E>) -> Result<T, E>;
+    fn read<T, E: From<Fault>>(&self,
+        f: impl FnOnce(&Self::View<'_>) -> Result<T, E>) -> Result<T, E>;
+    /// A unit reads its own writes: the state check runs in the unit that writes.
+    fn view<'u>(unit: &'u Self::Unit<'_>) -> &'u Self::View<'u>;
+    fn side<'u>(unit: &'u Self::Unit<'_>) -> &'u Side;
+}
+
+// An owner's port, in the owner's module:
+pub trait InputsStore<B: Backend> {
+    fn next_ord(&self, unit: &mut B::Unit<'_>) -> Result<Ord>;
+    fn put_gate_answer(&self, unit: &mut B::Unit<'_>, answer: &GateAnswer) -> Result<()>;
+    fn receipt_of(&self, view: &B::View<'_>, input: InputId) -> Result<Option<Receipt>>;
+}
+```
+
+- Domain logic is generic over `B: Backend`. It can do nothing with a `B::Unit` or a
+  `B::View` but hand it to a port's method, so the compiler, not a convention, keeps SQL out
+  of it. For the SQLite backend `Unit` is the store's `WriteTx` and `View` a read
+  transaction; only the adapters know that.
+- One write across two owners: the first owner opens the unit (`backend.write`), calls its
+  own port, and passes the same `&mut B::Unit` to the other owner's function (chat's `post`),
+  which calls its own port with it. Neither sees the other's port or tables.
+- A read across owners (`brief`) opens one view and passes it to each owner's read
+  functions.
+- **`Side`** is what a unit is opened for: whose records it writes (item 5). It is not a
+  stream; the SQLite adapter maps it to one.
+- A unit carries no principal. Who acts reaches a port as an argument where a record stores
+  it, as chat's `Scope` does. (The store built in N1 already takes none.)
+- Why generics and not a `dyn` handle that the adapter casts back: the store's transaction
+  borrows its connection and is not `'static`, so it cannot be cast back from `Any`; and a
+  wrong backend would fail at run time instead of failing to compile.
+- Why a crate: the chat crate and the binary must name the same two types, and neither may
+  depend on the other's storage. It holds `Backend`, `Side`, `Fault` (a failed read or write,
+  with no SQLite type in it) and nothing else.
+- A change notice names what changed in the owner's terms. An adapter maps its tables to
+  its owner's notices when it registers them; `node` turns the store's `Commit` into those.
+  No reaction and no page subscription names a table.
+
+**4. What is SQLite-and-sync only, and appears in no port's signature and no domain
+logic** (with item 5):
+
+| Never in a port | Whose it is |
+|---|---|
+| `rusqlite` types, SQL, table and column names, `schema_version`, a table's registered shape, a migration | The owner's adapter |
+| The write connection, the session, the read-only connections | `workriver-store` |
+| Streams, packets and watermarks, the one-writing-machine rule (`owner`) | The adapters and `workriver-store` (item 5) |
+| The exchange between machines: the page machine's pull and push, a peer's answers, forwarding a stream, building and applying an increment or a whole content, trimming packets, the peers' progress, `sync_state` | `sync` over the store's stream API |
+| The connection to a machine | `link` |
+
+`sync` and `link` are the hand-written distribution. They are not a domain and have no
+port: they belong to the SQLite backend, call `workriver-store` directly, and are removed
+whole with it. Where the exchange must check domain state (the verified apply of a push of
+P, [data.md](data.md) section 5.2), it calls the owners' read functions with a view of that
+transaction; it reads no domain table itself.
+
+What stays in ports because it is a fact of the model, not of the storage: ids (UUIDv7,
+made by the writer), a machine's id where the record is about a machine (an agent's, a
+team's), `ord` and `pos`, states, `(agent, generation, turn)`, and that a referred record
+may be absent (`Option`).
+
+**5. Streams, packets and watermarks, and the one-writing-machine rule are the adapter's.**
+(The user confirmed this reading.) In the cloud one shared database replaces the
+per-machine SQLite files and the exchange between them; these three exist only for that
+exchange, so they are in the SQLite adapters and in no port's signature.
+
+What a port keeps is the fact of the model under them: **who is responsible for a record**,
+said in the model's terms. The team that took an intent writes its results; the side an
+input names writes its receipt; the page machine's side (the user and the managers) writes
+the project's decisions. [data.md](data.md) section 2 is that table; its "Stream" column is
+how the SQLite adapter stores the answer.
+
+| In the SQLite adapter | In the port instead |
+|---|---|
+| The stream a transaction writes (P, M(machine)) | `Side`, what a unit is opened for: `Project` (the page machine's side) or `Machine(id)` (a team's machine). The adapter maps it to the stream, and refuses a machine that is not this one |
+| A row's `owner`; that it never changes; its exact-text comparison; keys that contain it | Not a field of a port's record. Where the model needs the machine (an agent's, a team's, who receipted), the record has a field named for that fact; the adapter may back it by `owner` |
+| A receipt's key (the input's id and `owner`), read only from the side the input names ([data.md](data.md) section 1) | `receipt_of(input)` returns the receipt of the responsible side, or none. A row written by another side is never returned |
+| A stream's progress and watermark, `base_schema`, a copy "not based" ([data.md](data.md) section 5.5) | One predicate, "project state is current", which `sync` answers and `node` hands to `work` and `inputs` ([inputs.md](inputs.md) section 1.6), and "this record's side is stale" for the page. No number in either |
+| A packet, a changeset, `seq`, `Commit` | Nothing. A change notice in the owner's terms (item 3) |
+| The streams a table allows (`Project`, `Machine`, `Either`) | Nothing: the port's method says which records a side writes; the adapter registers the rule |
+
+Three things of the exchange reach domain logic today and no port hides them. They stay as
+they are and are listed, not solved:
+
+- **A unit writes for one side; a write that needs both is two units, the second a
+  reaction** ([data.md](data.md) section 4 items 3 and 5). The domain draws its transaction
+  borders by this.
+- **The page machine: its number and its machine.** Chat's `read` and `mark_read` take it
+  ([chat.md](chat.md) sections 3.3 and 4); `sync` decides by it whether to serve; a manager
+  runs on it.
+- **History triggers nothing** (section 2 rule 3): reactions wait while a backlog is
+  applied.
+
+**6. Tests.** Behaviour is tested through the real entry over the SQLite adapters
+(checklist row 14). There is no second, in-memory implementation of a port: it would be a
+second mechanism (row 12).
+
 ## 5. Review checklist
 
 Every implementation task's review goes through this. It looks at ownership and behaviour.
 
 | # | Check |
 |---|---|
-| 1 | Each mutable state has exactly one owner (section 4); other code goes through its functions |
+| 1 | Each mutable state has exactly one owner (section 4); other code goes through its functions. One port per owner; no port serves two |
 | 2 | State that can be read from the database is not kept a second time in memory |
 | 3 | No structure that holds everything: a structure's fields belong to one state. The present `App` with 51 fields is the counter-example |
 | 4 | To wait for something, subscribe to it. A timer is a deadline that something owns, never a way to look again |
 | 5 | A lock where single ownership with a channel will not do, with the state it guards named; never held across an await |
-| 6 | Writes only on the store's write connection; a session per transaction; one stream per transaction |
+| 6 | Every write is in a unit of work and goes through its owner's port. In the SQLite adapters: only on the store's write connection; a session per transaction; one stream per transaction |
 | 7 | No write transaction across an external wait: accept, act, record |
 | 8 | Who the caller is, is decided once at the entry; every route and command goes through `authorize`; reactions run as "workriver itself" |
-| 9 | Code that knows a harness only in the sidecar's `adapter/`; code that knows ssh only in `link` and scan's runner |
+| 9 | Code that knows a harness only in the sidecar's `adapter/`; code that knows ssh only in `link` and scan's runner. **Code that knows SQLite (`rusqlite`, SQL, a table or column name, the store's API) only in an owner's `sqlite` submodule, `sync` and `node`** |
 | 10 | A reaction reads present state and is safe to run again; nothing is triggered by a row arriving as history |
 | 11 | No limit, cut or budget against a runaway agent. No workflow rule made a product rule (recorded and shown only). Idle reminders are not workflow |
 | 12 | No two mechanisms side by side; nothing for the old system's data; no switch kept for later |
 | 13 | A task's `agent_id` is a row of `agent` |
 | 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the action ids.** No test that greps the source for names |
 | 15 | UI text through the i18n dictionaries; three languages in step |
+| 16 | An owner's logic is generic over the backend and holds a unit or a view only to pass it on. A port's signature is in its owner's terms: nothing of section 4.5 items 4 and 5 in it (no stream, packet, watermark or `owner`; who is responsible is a `Side` or a named field). No port method is a general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). No in-memory stand-in for a port |

@@ -213,38 +213,42 @@ pub struct Scope { who: Author, read: Places, post: Places }
 pub struct Routing { recipient: Option<Recipient>, side: Option<Side> }
 pub struct AuthorTurn(pub Option<Turn>);     // None when it is not certain
 
-impl Chat {
-    // Writes take the caller's open transaction.
-    pub fn post(&self, tx: &mut WriteTx, scope: &Scope, place: Place, text: &str,
+impl<B: Backend> Chat<B> {
+    // Writes take the caller's open unit of work.
+    pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
                 routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId>;
-    pub fn request_void(&self, tx: &mut WriteTx, scope: &Scope, message: MessageId) -> Result<()>;
-    pub fn mark_read(&self, tx: &mut WriteTx, scope: &Scope, place: Place, upto: Pos, hub: Hub) -> Result<()>;
+    pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
+    pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos, hub: Hub) -> Result<()>;
 
     // The delivery side, called by the agent runtime on the recipient's side.
-    pub fn next_for(&self, read: &ReadTx, scope: &Scope, agent: AgentId) -> Result<Option<Pending>>;
-    pub fn accept(&self, tx: &mut WriteTx, scope: &Scope, d: DeliveryKey,
+    pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, agent: AgentId) -> Result<Option<Pending>>;
+    pub fn accept(&self, tx: &mut B::Unit<'_>, scope: &Scope, d: DeliveryKey,
                   agent: AgentId, generation: u32, outcome: Accept) -> Result<()>;
-    pub fn confirm(&self, tx: &mut WriteTx, d: DeliveryKey, turn: Turn, outcome: Confirm) -> Result<()>;
-    pub fn end_unconfirmed(&self, tx: &mut WriteTx, d: DeliveryKey, reason: Reason) -> Result<()>;
-    pub fn turn_ended(&self, tx: &mut WriteTx, turn: Turn, by: Option<DeliveryKey>) -> Result<()>;
+    pub fn confirm(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, turn: Turn, outcome: Confirm) -> Result<()>;
+    pub fn end_unconfirmed(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, reason: Reason) -> Result<()>;
+    pub fn turn_ended(&self, tx: &mut B::Unit<'_>, turn: Turn, by: Option<DeliveryKey>) -> Result<()>;
 
     // Reads. A long message comes with its beginning only; `full` fetches it.
-    pub fn read(&self, read: &ReadTx, scope: &Scope, place: Place, before: Option<Pos>,
+    pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Pos>,
                 limit: u32, hub: Hub) -> Result<Page>;
-    pub fn full(&self, read: &ReadTx, scope: &Scope, message: MessageId) -> Result<Message>;
-    pub fn unread(&self, read: &ReadTx, scope: &Scope) -> Result<Vec<Unread>>;
+    pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message>;
+    pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
 
     // The user's page only.
     pub fn subscribe(&self, scope: &Scope) -> Subscription;
 
     // The module's own reaction: order messages that arrived from another stream.
-    pub fn order_arrived(&self, tx: &mut WriteTx) -> Result<u32>;
+    pub fn order_arrived(&self, tx: &mut B::Unit<'_>) -> Result<u32>;
 }
 ```
 
 - `Hub` is the page machine: its number and its machine.
-- `WriteTx` is the store's write transaction; it carries the stream and the principal. A
-  delivery's functions are called in the stream the delivery belongs to (P for a manager's).
+- `B::Unit` is the caller's unit of work and `B::View` a consistent read: opaque handles of
+  the backend ([code.md](code.md) section 4.5). Chat passes them to its own storage port and
+  can do nothing else with them. A unit carries the side it was opened for, not the
+  principal: who acts is in `Scope`. A delivery's functions are called in a unit of the side
+  the delivery belongs to (the page machine's side for a manager's); the adapter maps the
+  side to the stream.
 - **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
   returned.
 - `post` does not look anything up: the caller passes the one recipient, its side, and the
@@ -254,7 +258,9 @@ impl Chat {
 - `subscribe` exists for the user's page alone.
 
 **State the module owns**: `message`, `chat_order`, `chat_delivery`, `chat_read`. Nothing in
-memory but subscribers. The crate exports no table name and no SQL.
+memory but subscribers. The crate exports no table name and no SQL. Inside it, the rules call
+chat's storage port; the module `sqlite` is the port's adapter and the only one that names
+`workriver-store` ([code.md](code.md) section 4.5).
 
 | Caller | Uses | For |
 |---|---|---|

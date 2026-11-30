@@ -1,7 +1,8 @@
 # next: the design of the new model, revision 3.4
 
 Status: a design for confirmation. No implementation. **Revision 3.4 changes one thing: a
-project may have several repositories** (the user's decision 57). Revision 3.3 changed who
+project may have several repositories** (the user's decision 57). Added after: decision 67,
+storage behind ports with SQLite as one adapter ([code.md](code.md) section 4.5). Revision 3.3 changed who
 merges (decision 56: the manager only coordinates; the team merges). Revision
 3.2 was a small correction of revision 3.1: the eleven smallest fixes of its verification,
 and the user's decision 54 (there are no sites). Revision 3.1 was itself a narrow correction of revision 3: it closed
@@ -145,7 +146,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 6 | An agent's id is stable; an input names its exact target: `(agent, generation, turn)`, `(agent, generation, request)`, `(machine, pid, start, marker)`. **A close names a generation; a sweep carries its list; there is no "all"** | [data.md](data.md) §3; [inputs.md](inputs.md) §2.4 | 3.1 |
 | 7 | Order across machines is a stored integer from one machine (`ord`, `pos`), never ids or clocks (the one fixed tie-break between channels, evaluated on one machine, is not such an order). **Three orders: acceptance, hand-over per agent, publication** | [data.md](data.md) §3; [chat.md](chat.md) §3 | 3.1 |
 | 8 | One write connection; a session per transaction; one transaction, one stream, one packet | [data.md](data.md) §4 | |
-| 9 | Chat joins the caller's transaction | [data.md](data.md) §4; [chat.md](chat.md) §4 | |
+| 9 | Chat joins the caller's transaction, passed as an opaque unit of work | [data.md](data.md) §4; [chat.md](chat.md) §4 | |
 | 10 | The packet and progress tables; consecutive `seq` and the `prev` chain; packets kept only to be sent | [data.md](data.md) §5.1 | |
 | 11 | The check: **the real table against the registry before any change**, then the change's shape, ownership, no delete; **a whole content is inserts only and is checked before the delete**; any conflict aborts. **The store refuses to open a database that breaks the rules** | [data.md](data.md) §4 item 8, §5.2, §5.3 | 3.1 |
 | 12 | The whole content of a stream: same format and apply, replaces everything of that owner at a watermark | [data.md](data.md) §5.4 | |
@@ -173,6 +174,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 34 | **`owner` is compared as exact text in every key; a divergence is never overwritten by an ordinary whole content** | [data.md](data.md) §1, §5.4 | 3.2 |
 | 35 | **Who writes what of a merge: the request and the result are the team's machine's rows (the team merges); the order and the turn are the page machine's (the manager coordinates). The request names an exact candidate commit; the result records the resulting one. The page machine needs no checkout** | [data.md](data.md) §2, §6; this file §5.6 | 3.3 |
 | 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case); the rows are the project stream's. A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine. The merge queue is the project's, across repositories** | [data.md](data.md) §2, §6.1, §6.2; this file §5.6 | 3.4 |
+| 37 | **Storage is behind ports (decision 67): each owner defines its own port in its own terms and its logic depends on that alone; SQLite is one adapter, in a submodule that alone sees `rusqlite`, SQL and the store; a unit of work crosses owners as an opaque handle; no generic database layer. Streams, packets and watermarks, the one-writing-machine rule (`owner`) and the exchange between machines (`sync`, `link`) belong to the SQLite backend and are in no port; a port says who is responsible for a record, as a side or a named field** | [code.md](code.md) §4.1, §4.5 | 3.4 |
 
 **Gone with decision 53** (they were asked for by round 3 and the prototype's review, and
 are not needed under the new way to change the page machine): a chain of handover records

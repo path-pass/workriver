@@ -91,6 +91,11 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 
 ## 4. Transactions
 
+These are the rules of the SQLite backend. A domain reaches them through its storage port and
+a unit of work ([code.md](code.md) section 4.5), never through the connection. Streams,
+packets, watermarks and `owner` (sections 1, 2 and 5) are the adapter's too: a port says who
+is responsible for a record as a side, and the adapter stores that as the stream.
+
 1. **One write connection.** Every other connection is opened read-only; a write on one
    fails in SQLite. **[one-way]**
 2. **One session per transaction.** Each local write transaction creates a session object
@@ -109,7 +114,8 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
    first: idempotent, keyed by the first record's id, safe to run again after a crash.
 6. **No write transaction is held across an external wait.** Accept in one transaction, act
    outside, record in another ([inputs.md](inputs.md) section 1).
-7. **Chat joins the caller's transaction** ([chat.md](chat.md) section 4). **[one-way]**
+7. **Chat joins the caller's transaction** ([chat.md](chat.md) section 4): the caller passes
+   its unit of work, an opaque handle ([code.md](code.md) section 4.5). **[one-way]**
 8. **What the store checks when it opens, and after a migration** **[one-way]**: every
    registered synced table exists with exactly the registered columns, in order, and its
    key. Every key column is `NOT NULL`. There are no expression keys, generated or hidden
@@ -255,8 +261,8 @@ increment.
 - **What may use a copy that is not based**: the page shows it, marked stale. No action that
   must be sure of another stream's state uses it: `intent done`, taking up an input, starting
   a team from a delegation all wait.
-- Each domain module registers its tables' shape per `schema_version` with the store
-  ([code.md](code.md) section 4). The store checks from that registry and holds no business
+- Each domain module's SQLite adapter registers its tables' shape per `schema_version` with
+  the store ([code.md](code.md) sections 4.1 and 4.5). The store checks from that registry and holds no business
   rule.
 
 ## 6. Tables
