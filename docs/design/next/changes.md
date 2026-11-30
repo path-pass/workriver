@@ -157,19 +157,20 @@ the product records and shows and enforces nothing).
 | Abandon and supersede | The notice to the teamlead was in chat.md §7 only | Named in the rows | permissions.md W14, W15 |
 | R7, R8 | "Delivery note"; a blind task's `cause` unsaid | The note's text; the causing finding's id is returned | permissions.md R7, R8 |
 
+The follow-up review clarified launch and close recovery, the intent row, blind reviews and
+queue ties, and added seven N1 acceptance cases. The `commit_link` table is not in N1.
+
 **Open, for the user** (two readings fit the text and the page would differ):
 
 - **Moving a request within the queue.** `queue_no` is the order of the `merge queue` calls
   and there is no command to change it; the manager departs from it by giving turns in
   another order, which is recorded. The other reading: a command that moves a queued
-  request. Recommended: none now.
+  request. Recommended: none now (pending the user's answer).
 - **How a review round is counted** (R §5.4 "counted and shown"): per reviewed task (the
   reviews that name the same task, in order), or per line (each new candidate commit of the
   line is a round, however many reviewers). Recommended: per line, by distinct
-  `reviewed_sha` in order, since several reviewers of one commit are one round.
-- **`commit_link`**: nothing writes it. Either a command names a commit for a task (at
-  `task deliver`), or the team's machine reads the `Task:` trailers when a diff is asked
-  for, or the table goes until the page's code view (N4). Recommended: take it out of N1.
+  `reviewed_sha` in order, since several reviewers of one commit are one round
+  (pending the user's answer).
 
 # Revision 3.3
 
