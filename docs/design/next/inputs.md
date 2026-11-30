@@ -154,11 +154,15 @@ two stops issued for it confirms neither as `stopped`.
 
 **An input that is gone.** When P was replaced and an accepted action's input is no longer
 there, its receipt ends `input_lost`. Nothing is dispatched for it, nothing is looked up,
-nothing is carried over, listed or compensated.
+nothing is carried over, listed or compensated. The receipt is found without its input: the
+side reads its own receipts in progress, and each says whether its input is still here (for
+a message: [chat.md](chat.md) section 4, `in_progress`).
 
 **Resend** is offered only for a message whose delivery is final and is `no_echo`,
 `agent_gone` or `not_issued`. The server checks that again in the transaction. A resend is a
-new message (`resend_of`), a new possible effect, and says so.
+new message (`resend_of`), a new possible effect, and says so. It has the original's place,
+text and recipient: an agent named stays that agent, a role is resolved anew when the new
+delivery is accepted. Only chat's `resend` writes one ([chat.md](chat.md) section 4).
 
 ### 1.5 Void
 
@@ -206,8 +210,13 @@ When it holds, in this order:
 What does not block the queue:
 
 - A message for a busy agent is not accepted yet; the queue passes over it. For one agent
-  the hand-over order is in [chat.md](chat.md) section 3; a message is never handed over
-  while an earlier one for that agent is accepted and not yet issued.
+  the hand-over order is in [chat.md](chat.md) section 3; a message is neither handed over
+  nor accepted while another delivery to that agent is in progress (`accepted`, or
+  `unconfirmed` with no reason). The accepting transaction checks that
+  ([chat.md](chat.md) section 3.2).
+- A held message written in P does not stand in front of a message written in a machine
+  stream for the same agent: where project state is not current, the hand-over order is
+  taken over the machine-stream messages alone.
 - An accepted input waiting for its confirmation does not hold back the next.
 - Stop, close and an approval answer never wait behind a held message.
 
