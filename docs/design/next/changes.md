@@ -36,6 +36,20 @@ teamlead makes. For a local path the base is that path and the worktrees go in t
 place. Written in data.md §6.1 and in runtime.md §7 (where an agent works; the teamlead's
 brief). Nothing else changed.
 
+**Added after, the user's decision 61: one form for a delivered message.**
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| How a message is given to an agent | A first line, then others' text passed through "the one quoting function" (quote marks, folded into one line, quote characters replaced) | A head written by workriver (who said it, the sender's role from workriver's records, the place, the message's id), then the text as it is, line breaks kept | chat.md §3.2 |
+| "Instruction" against "content" | Told apart by the product | No such distinction and no table of whose word counts as what. Whose word an agent follows is in the agents' guides | chat.md §3.2; runtime.md §11 |
+| What is still removed from a text | — | Only characters that hide text or reverse its display order, so that the page and the agent see the same | chat.md §3.2 |
+| A system notice that carries someone's words | — | Names their author in the same way | chat.md §3.2 |
+| `server/delivery/quote.rs` as material | Carried over as the one quoting function | Not carried over as it is; only that removal is material | code.md §3 |
+
+The user's reason: a model that cannot tell "this message claims to be the user" from the
+sender workriver named should be replaced, not fenced; and defences against a
+prompt-injected, malicious agent are not built.
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The

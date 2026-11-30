@@ -111,12 +111,29 @@ To deliver is to give the message to the agent as a prompt when it is idle. **An
 interrupts a running turn**: delivered at once to an idle agent, held for a busy one. The
 same between agents. To stop a turn there is "stop turn".
 
-The prompt begins with who said it, the place (the channel and, if any, the thread's root),
-and the message's id. **An agent that answers without naming a place answers in the place
+**A message is given to an agent in one form.** First a head written by workriver: who said
+it; that sender's role, **taken from workriver's records, never from what the sender
+claims**; the place (the channel and, if any, the thread's root); and the message's id.
+Then the text as it is, line breaks kept.
+
+- There is no distinction between "instruction" and "content", and the product keeps no
+  table of whose word counts as what. Whose word an agent follows is said in the agents'
+  guides: the user's by everyone; a manager's by a teamlead in what is the manager's to
+  coordinate; a teamlead's by its workers.
+- Others' text gets no quote marks and none of the cleaning that went with them: it is not
+  folded into one line and no quote character in it is replaced.
+- **One thing is still removed: characters that hide text or reverse its display order**, so
+  that the page and the agent see the same text.
+- A system notice that carries someone's words names their author in the same way.
+- Defences against an agent that sets out to deceive (a message that claims to be the
+  user's) are not built: the head says who workriver knows the sender to be, and a model
+  that cannot tell the two apart is to be replaced, not fenced.
+
+**An agent that answers without naming a place answers in the place
 of the message that started its turn, but only when the daemon knows that delivery for
 certain** (the post carries its turn, and that turn is the one the delivery was bound to).
 Where it does not, the post without a place is refused: the agent names the place, which
-the prompt gave it. Text written by others goes through the one quoting function.
+the prompt gave it.
 
 **`chat_delivery`** — the receipt. Key: `message_id`, `recipient`, `owner`.
 **In P when the recipient is the manager; in the team's machine's stream when it is a

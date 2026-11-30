@@ -92,7 +92,7 @@ new structure; where it does not fit, it is rewritten.
 | `server/hosted/leftovers.rs`, the marker scan and signals of `common/process.rs` | Leftover processes |
 | `crates/workriver/tests/hosted.rs`, `tests/__fixtures__/hosted_app_server.rs` | The sidecar protocol's tests |
 | `runtime/ssh.rs`'s back-off and wake detection | The connection |
-| `server/delivery/quote.rs` | The one quoting function |
+| `server/delivery/quote.rs` | **Not carried over as it is.** Only its removal of characters that hide text or reverse its display order is material, for the one form a message is given in ([chat.md](chat.md) section 3.2). Its quote marks, its folding into one line and its replacing of quote characters go |
 | **`server/delivery/reminders.rs`** | **The idle reminders** ([runtime.md](runtime.md) section 6): its reasoning and thresholds. Revision 2 was wrong to retire it |
 | `workriver-core/src/work/{tasks,findings,gates}.rs`, `access/blind.rs` | The rules themselves, rewritten over tables |
 | `server/files/{store,target}.rs` | Attachments on disk |

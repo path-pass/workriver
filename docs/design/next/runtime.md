@@ -371,6 +371,11 @@ workriver serve [--emergency | --keep]                                       # t
   the page machine's daemon with the page service and stopped with it: one per open project,
   always there; a project made while the page runs gets its manager then, an archived
   project's manager is closed.
+- **Whose word an agent follows is said in the guides, not classified by the product**: the
+  user's by everyone; a manager's by a teamlead in what is the manager's to coordinate; a
+  teamlead's by its workers. A message reaches an agent with a head that names its sender
+  and the sender's role from workriver's records, then its text as it is
+  ([chat.md](chat.md) section 3.2).
 - workriver's built-in guides teach the mechanism only: these commands and what follows
   from them. How the work is run comes from the project's own rules, which the manager
   writes into the delegation note.
