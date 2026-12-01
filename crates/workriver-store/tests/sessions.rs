@@ -17,6 +17,8 @@ fn two_transactions_in_a_row_give_two_packets_each_with_its_own_changes() {
     a.note(&P, "n2", "two").unwrap();
     let packets = a.packets(&P, 0);
     assert_eq!(packets.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(&packets[0].id[14..15], "7");
+    assert!(packets[0].id < packets[1].id);
     assert_eq!(packets[0].prev, None);
     assert_eq!(packets[1].prev.as_ref(), Some(&packets[0].id));
     let b = Machine::new(B);

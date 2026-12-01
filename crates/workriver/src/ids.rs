@@ -13,8 +13,8 @@
 
 use std::fmt;
 use std::io::Read;
-use std::sync::{Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use workriver_unit::new_id;
 
 pub use workriver_unit::{AgentId, BadId, IntentId, MachineId, MessageId, ProjectId, canonical_id};
 
@@ -27,7 +27,7 @@ macro_rules! id {
         impl $name {
             /// A new id, made by this machine.
             pub fn new() -> $name {
-                $name(uuid_v7())
+                $name(new_id())
             }
 
             /// The id in its one canonical spelling; anything else is refused.
@@ -81,36 +81,13 @@ macro_rules! fresh {
         impl Fresh for $name {
             fn new() -> $name {
                 // A UUIDv7 as made here is always in the canonical spelling.
-                $name::parse(&uuid_v7()).expect("a new UUIDv7 is canonical")
+                $name::parse(&new_id()).expect("a new UUIDv7 is canonical")
             }
         }
     )*};
 }
 
 fresh!(AgentId, IntentId, ProjectId);
-
-/// A UUIDv7 (RFC 9562): 48 bits of Unix milliseconds, then random bits. Ids this process
-/// makes one after another sort in that order (RFC 9562 section 6.2, method 3: within one
-/// millisecond, or when the clock steps back, the last id plus a random step), so that a
-/// list ordered by time, then id, is in the order its rows were written.
-fn uuid_v7() -> String {
-    static LAST: Mutex<u128> = Mutex::new(0);
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let mut r = [0u8; 10];
-    random(&mut r);
-    let rand = u128::from_be_bytes([0, 0, 0, 0, 0, 0, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]]);
-    // The 74 bits after the time that are not version or variant.
-    let fresh = (u128::from(ms & 0xffff_ffff_ffff) << 74) | (rand & ((1 << 74) - 1));
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    let step = 1 + (rand >> 74 & 0xffff);
-    let value = if fresh > *last { fresh } else { *last + step };
-    *last = value;
-    let (time, rest) = (value >> 74, value & ((1 << 74) - 1));
-    let (a, b) = (rest >> 62, rest & ((1 << 62) - 1));
-    let bits: u128 = (time << 80) | (0x7 << 76) | (a << 64) | (0b10 << 62) | b;
-    let hex = hex(&bits.to_be_bytes());
-    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
-}
 
 /// Fills `buf` from the system's random source. Without it nothing safe can be made, so a
 /// failure to read it is a panic, not a value.

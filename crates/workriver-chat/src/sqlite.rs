@@ -170,23 +170,6 @@ fn now(conn: &Connection) -> Result<String, Fault> {
     conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0)).map_err(fault)
 }
 
-/// A new UUIDv7 and the time it carries, from SQLite's clock and randomness. The `uuid` crate
-/// was not taken: it would be the crate's one outside dependency for these ten lines, and its
-/// `v7` feature brings `getrandom` with it.
-fn new_id(conn: &Connection) -> Result<(MessageId, String), Fault> {
-    let (ms, at, mut b): (i64, String, Vec<u8>) = conn
-        .query_row("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), randomblob(16)", [], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
-        .map_err(fault)?;
-    b[..6].copy_from_slice(&ms.to_be_bytes()[2..]);
-    b[6] = (b[6] & 0x0f) | 0x70;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    let text = format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]);
-    Ok((id(MessageId::parse, &text)?, at))
-}
-
 fn author_code(a: &Author) -> String {
     match a {
         Author::Human => "human".into(),
@@ -486,7 +469,8 @@ impl Port for Sqlite {
                 return Err(refused("a thread's root is a main-line message of the same channel"));
             }
         }
-        let (id, at) = new_id(conn)?;
+        let id = id(MessageId::parse, &workriver_unit::new_id())?;
+        let at = now(conn)?;
         conn.prepare_cached(
             "INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, author_generation, author_turn,
                                  kind, text, record_kind, record_id, recipient, recipient_side, ord, void_at, resend_of)

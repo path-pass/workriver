@@ -389,6 +389,8 @@ fn the_queues_tail_is_paged_and_its_continuation_reads_no_earlier_intent_again()
     let c = w.merges().request(&two.tl, &closed_line(&w, &two, &w.remote), "c", "c1").unwrap();
     let q = w.merges().request(&two.tl, &closed_line(&w, &two, &w.remote), "q", "q1").unwrap();
     w.merges().queue(&w.mc, &q).unwrap();
+    // The first intent's requests still belong to the queue after a successor takes its number.
+    w.work().supersede(&w.mc, &one.intent, &new_intent("retry"), None).unwrap();
     // The queue, then the tail by intent rank and as made, a page of one at a time.
     let mut seen = Vec::new();
     let mut at: Option<QueueAt> = None;

@@ -11,8 +11,8 @@
 //! Every command resolves its target, authorizes it, then checks the state, in its one
 //! unit; a refusal says which it was. The product enforces mechanism, not workflow: a
 //! delivery has a note, a line's close and a team's finish have a handoff, and everything
-//! that adds work is fenced by `team.state = working`. How many reviews, who reviews, and
-//! whether a person confirms are recorded and shown only.
+//! that adds work is fenced by `team.state = working`. Reviews, who did them, and human
+//! confirmations are recorded and shown.
 //!
 //! **An effect outside the database is a row** (code.md 2 rule 6): a teamlead to spawn is
 //! its row `starting`, written here through `agents` with the team's row; an agent to close
@@ -32,7 +32,7 @@ mod store;
 pub use posts::ChatPosts;
 pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 
-use store::{Own, Port};
+use store::{IntentList, Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
@@ -434,12 +434,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    fn make(&self, view: &B::View<'_>, project: &ProjectId, new: &NewIntent) -> Result<Intent, Error> {
+    fn make(&self, view: &B::View<'_>, project: &ProjectId, new: &NewIntent, supersedes: Option<&Intent>) -> Result<Intent, Error> {
         let proj = found("project", project, projects::project(self.b, view, project)?)?;
         nonempty("the title", &new.title)?;
         let lead = new.lead.clone().unwrap_or(proj.lead);
         model(&lead)?;
-        let no = next(self.b.last_intent_no(O, view, project)?, "the project's intent number")?;
+        let no = match supersedes {
+            Some(old) => old.no,
+            None => next(self.b.last_intent_no(O, view, project)?, "the project's intent number")?,
+        };
         let ranked = next(self.b.last_ranked(O, view)?, "the intents' rank number")?;
         Ok(Intent {
             id: IntentId::new(),
@@ -452,7 +455,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             machine: None,
             brief: None,
             lead,
-            supersedes: None,
+            supersedes: supersedes.map(|old| old.id.clone()),
             split_from: None,
             start_try: 0,
             start_by: None,
@@ -489,7 +492,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if proj.state != ProjectState::Open {
                 return Err(Error::Invalid(format!("{row}: project {project} is not open")));
             }
-            let intent = self.make(view, project, new)?;
+            let intent = self.make(view, project, new, None)?;
             self.b.insert_intent(O, unit, &intent)?;
             Ok(intent.id)
         })
@@ -627,8 +630,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             require_serving(self.b, view, self.here, row)?;
             open(row, &before)?;
             let by = acting(self.b, view, c, &p, &side)?;
-            let mut after = self.make(view, &before.project, new)?;
-            after.supersedes = Some(old.clone());
+            let after = self.make(view, &before.project, new, Some(&before))?;
             self.b.insert_intent(O, unit, &after)?;
             self.end(unit, &by, before, note, Some(&after.id))?;
             Ok(after.id)
@@ -648,7 +650,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if from.state != IntentState::Delegated {
                 return Err(Error::Invalid(format!("{row}: intent {source} is {:?}, not delegated", from.state)));
             }
-            let mut intent = self.make(view, &from.project, new)?;
+            let mut intent = self.make(view, &from.project, new, None)?;
             intent.split_from = Some(source.clone());
             self.b.insert_intent(O, unit, &intent)?;
             Ok(intent.id)
@@ -1434,8 +1436,8 @@ pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
     Ok(intent)
 }
 
-/// R4, a page of a project's intents in rank order: by rank, then number, then id, after
-/// `at`; the user; its manager. An intent ranked or made after the reading began is left
+/// R4, a page of a project's intents without a successor, by rank, then number, then id,
+/// after `at`; the user; its manager. An intent ranked or made after the reading began is left
 /// out of the rest of it ([`Page`] 4).
 pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&IntentAt>, limit: u32) -> Result<Page<Intent, IntentAt>, Error> {
     let p = c.principal(view)?;
@@ -1445,7 +1447,7 @@ pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, proje
         None => rank_epoch(b, view)?,
     };
     let limit = clamp(limit);
-    let rows = b.intents_page(O, view, project, at.map(|a| (a.rank, a.no, &a.id)), epoch, limit + 1)?;
+    let rows = b.intents_page(O, view, IntentList::Current(project), at.map(|a| (a.rank, a.no, &a.id)), epoch, limit + 1)?;
     Ok(Page::cut(rows, limit, |i| IntentAt { rank: i.rank, no: i.no, id: i.id.clone(), epoch }))
 }
 
@@ -1460,38 +1462,22 @@ pub fn show_team<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, int
     }
 }
 
-/// A line as R6 returns it: the row, and how many review rounds it had (its delivered
-/// reviews' distinct reviewed commits; README 5.4).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LineView {
-    pub line: Line,
-    pub review_rounds: i64,
-}
-
-/// The review rounds of a page of lines, read once for the page.
-fn with_rounds<B: WorkStore>(b: &B, view: &B::View<'_>, lines: Vec<Line>) -> Result<Vec<LineView>, Error> {
-    let ids: Vec<LineId> = lines.iter().map(|l| l.id.clone()).collect();
-    let rounds: std::collections::HashMap<LineId, i64> = b.review_rounds(O, view, &ids)?.into_iter().collect();
-    Ok(lines.into_iter().map(|line| LineView { review_rounds: rounds.get(&line.id).copied().unwrap_or(0), line }).collect())
-}
-
 /// R6 a page of an intent's lines by number, then id, after `at`.
-pub fn lines<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId, at: Option<&LineAt>, limit: u32) -> Result<Page<LineView, LineAt>, Error> {
+pub fn lines<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId, at: Option<&LineAt>, limit: u32) -> Result<Page<Line, LineAt>, Error> {
     let p = c.principal(view)?;
     let i = found("intent", intent, b.intent(O, view, intent)?)?;
     authorize(&p, Action::ReadLines, &Target::intent(&i.project, intent))?;
     let limit = clamp(limit);
-    let page = Page::cut(b.lines_page(O, view, intent, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |l| (l.no, l.id.clone()));
-    Ok(Page { items: with_rounds(b, view, page.items)?, next: page.next })
+    Ok(Page::cut(b.lines_page(O, view, intent, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |l| (l.no, l.id.clone())))
 }
 
 /// R6 one line.
-pub fn show_line<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &LineId) -> Result<LineView, Error> {
+pub fn show_line<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &LineId) -> Result<Line, Error> {
     let p = c.principal(view)?;
     let line = found("line", id, b.line(O, view, id)?)?;
     let i = found("intent", &line.intent, b.intent(O, view, &line.intent)?)?;
     authorize(&p, Action::ReadLines, &Target::intent(&i.project, &i.id))?;
-    Ok(with_rounds(b, view, vec![line])?.remove(0))
+    Ok(line)
 }
 
 /// A task as R7 returns it, with what is recorded of it: the first page of its findings,
@@ -1668,7 +1654,7 @@ pub fn rank_epoch<B: WorkStore>(b: &B, view: &B::View<'_>) -> Result<i64, Fault>
 /// Up to `limit` of a project's intents in rank order after the place `after` (rank,
 /// number, id), of those ranked by `epoch`, for a module that authorizes its own row.
 pub fn ranked_intents<B: WorkStore>(b: &B, view: &B::View<'_>, project: &ProjectId, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault> {
-    b.intents_page(O, view, project, after, epoch, limit)
+    b.intents_page(O, view, IntentList::All(project), after, epoch, limit)
 }
 
 /// A line, for a module that authorizes its own row.

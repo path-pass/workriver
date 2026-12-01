@@ -7,10 +7,19 @@
 //! read): opaque handles, so an owner's logic can do nothing with them but hand them to a
 //! port. Two owners write in one unit by passing the same `&mut Unit` along.
 //!
-//! This crate depends on nothing, so a backend needs no other backend's crate. Nothing here
-//! reads or writes a row.
+//! This crate generates UUIDv7 ids with the `uuid` crate. It has no storage dependency.
 
 use std::fmt;
+
+/// A new canonical UUIDv7. The shared process context keeps sequential calls in order
+/// across a clock step-back. A restart starts a new context.
+pub fn new_id() -> String {
+    id_text(uuid::Uuid::now_v7())
+}
+
+fn id_text(id: uuid::Uuid) -> String {
+    id.hyphenated().to_string()
+}
 
 /// A storage backend: a database and the way to open units and views on it.
 pub trait Backend: Send + Sync + 'static {
@@ -217,5 +226,28 @@ impl fmt::Display for FaultKind {
             FaultKind::Broken => "broken",
             FaultKind::Refused => "refused",
         })
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    #[test]
+    fn fixed_bytes_have_the_exact_spelling_already_stored() {
+        let bytes = [0x01, 0x93, 0xa0, 0x00, 0x12, 0x34, 0x7a, 0xbc, 0x8d, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab];
+        let text = id_text(uuid::Uuid::from_bytes(bytes));
+        assert_eq!(text, "0193a000-1234-7abc-8def-0123456789ab");
+        assert_eq!(MessageId::parse(&text).unwrap().as_str(), text);
+    }
+
+    #[test]
+    fn successive_ids_sort_in_creation_order_as_text() {
+        let mut previous = new_id();
+        for _ in 0..1024 {
+            let id = new_id();
+            assert!(previous < id);
+            previous = id;
+        }
     }
 }
