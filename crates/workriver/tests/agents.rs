@@ -1,13 +1,13 @@
 //! `agents` against permissions.md T14-T17, X2's part, X8, X10-X14, X18, X24, X25 and
 //! runtime.md section 12, with the stand-in playing each sidecar. The tests drive both sides
-//! one step at a time (runtime.md 12.8): the daemon's side is the agents' tasks and their
-//! queues of events; the stand-in's side is each sidecar's steps and its harness. Each case of
+//! one step at a time (runtime.md 12.8): the daemon's side is its one queue, which the test
+//! holds, and the real consumer; the stand-in's side is each sidecar's steps and its harness. Each case of
 //! 12.7 and of the reviews has its own test.
 
 mod node;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::{Duration, SystemTime};
 
 use node::world::*;
@@ -53,20 +53,22 @@ fn det(name: &str) -> Detected {
     Detected { harness: name.into(), path: format!("/usr/local/bin/{name}"), version: Some("1.0".into()), models: None }
 }
 
-/// The daemon's memory: the agents' tasks and their queues of events.
+/// The daemon's one queue, as the test holds it, in front of the real consumer.
 #[derive(Default)]
 struct Daemon {
-    tasks: HashMap<AgentId, Task>,
-    queues: HashMap<AgentId, VecDeque<Event>>,
-    /// What the last handling of each agent's event left for its loop.
-    handled: HashMap<AgentId, Handled>,
+    consumer: Consumer,
+    queue: VecDeque<Event>,
+    /// A "rows changed" waits in the queue.
+    changed: bool,
+    /// The agents whose deadline the consumer set and that has not fired.
+    deadlines: Vec<AgentId>,
 }
 
 /// A page machine that is its own team's machine, with the stand-in runtime and `work`
 /// posting through the real chat, as `node` will put them together.
 struct Rig {
     w: World,
-    /// Leaked, as `node` keeps it for the daemon's tasks.
+    /// Leaked, as `node` keeps it for the daemon's consumer.
     rt: &'static StandIn,
     d: RefCell<Daemon>,
     posts: work::ChatPosts<'static, Sqlite>,
@@ -122,61 +124,80 @@ impl Rig {
 
     // --- the daemon's side ---
 
-    fn tell(&self, a: &AgentId, e: Event) {
+    /// An event goes into the one queue; "rows changed" only when none waits.
+    fn tell(&self, e: Event) {
         let mut d = self.d.borrow_mut();
-        d.tasks.entry(a.clone()).or_insert_with(|| Task::new(a.clone()));
-        d.queues.entry(a.clone()).or_default().push_back(e);
-    }
-
-    /// A commit that may concern every agent: each gets "changed", as the store's notice does.
-    fn changed_all(&self) {
-        for a in self.agents() {
-            self.tell(&a, Event::Changed);
+        if e == Event::Changed {
+            if d.changed {
+                return;
+            }
+            d.changed = true;
         }
+        d.queue.push_back(e);
     }
 
-    /// Handles the next event of `a`, if one waits: what it returned.
-    fn handle(&self, a: &AgentId) -> Option<Result<Handled, Error>> {
+    /// The store's change notice after a commit: "rows changed", naming no agent.
+    fn changed(&self) {
+        self.tell(Event::Changed);
+    }
+
+    /// The consumer handles the next event of the queue, if one waits: what it left.
+    fn handle(&self) -> Option<Handled> {
         let mut d = self.d.borrow_mut();
-        let e = d.queues.get_mut(a)?.pop_front()?;
-        let mut task = d.tasks.remove(a).expect("its task");
+        let e = d.queue.pop_front()?;
+        if e == Event::Changed {
+            d.changed = false;
+        }
+        let mut consumer = std::mem::take(&mut d.consumer);
         drop(d);
-        let r = task.handle(&self.ag(), e);
-        let mut d = self.d.borrow_mut();
-        d.tasks.insert(a.clone(), task);
-        if let Ok(h) = &r {
-            d.handled.insert(a.clone(), *h);
-        }
-        Some(r)
+        let h = consumer.handle(&self.ag(), e);
+        self.d.borrow_mut().consumer = consumer;
+        self.after(&h);
+        Some(h)
     }
 
-    /// Every event waiting, handled; a failure fails the test.
+    /// What a handling asked of the shell: deadlines, a walk that goes on; the sweeps it
+    /// started complete as events.
+    fn after(&self, h: &Handled) {
+        self.d.borrow_mut().deadlines.extend(h.deadlines.iter().cloned());
+        if h.walk_on || h.pass_again {
+            self.changed();
+        }
+        for s in self.rt.take_swept() {
+            self.tell(Event::Swept(s));
+        }
+    }
+
+    /// Every event waiting, handled.
     fn daemon(&self) -> bool {
         let mut any = false;
-        loop {
-            let next = self.d.borrow().queues.iter().find(|(_, q)| !q.is_empty()).map(|(a, _)| a.clone());
-            let Some(a) = next else { return any };
+        while self.handle().is_some() {
             any = true;
-            self.handle(&a).unwrap().unwrap_or_else(|e| panic!("an event of {a} failed: {e}"));
         }
+        any
     }
 
-    /// The connection `a`'s task holds bound now.
+    /// The deadline of `a` fires, if the consumer set one: its event goes into the queue.
+    fn deadline(&self, a: &AgentId) -> bool {
+        let mut d = self.d.borrow_mut();
+        let Some(at) = d.deadlines.iter().position(|x| x == a) else { return false };
+        d.deadlines.remove(at);
+        d.queue.push_back(Event::Deadline { agent: a.clone() });
+        true
+    }
+
+    /// The connection bound now for `a`.
     fn bound(&self, a: &AgentId) -> Option<(Conn, u32)> {
-        self.d.borrow().tasks.get(a).and_then(Task::bound)
+        self.d.borrow().consumer.bound(a)
     }
 
-    /// The daemon dies and starts again: every task and queue is gone, every connection with
-    /// them; the new tasks are the start's.
+    /// The daemon dies and starts again: the queue and the consumer's memory are gone, every
+    /// connection with them; a new consumer begins as at the daemon's start.
     fn restart(&self) {
         self.rt.daemon_gone();
-        let tasks = self.ag().tasks_at_start().unwrap();
-        let mut d = self.d.borrow_mut();
-        *d = Daemon::default();
-        for t in tasks {
-            d.queues.insert(t.agent().clone(), VecDeque::from([Event::Changed]));
-            d.tasks.insert(t.agent().clone(), t);
-        }
+        let (consumer, h) = Consumer::begin(&self.ag()).unwrap();
+        *self.d.borrow_mut() = Daemon { consumer, ..Daemon::default() };
+        self.after(&h);
     }
 
     // --- the sidecars' side ---
@@ -189,10 +210,10 @@ impl Rig {
             Out::Hello { conn, token, hello } => self.frame(&token, conn, Frame::Hello(hello)),
             Out::Notice { conn, token, notice } => self.frame(&token, conn, Frame::Notice(notice)),
             Out::Hangup { conn } => Some(Event::Disconnected { conn }),
-            Out::Exit { child, error } => Some(Event::ChildExited { child, error }),
+            Out::Exit { agent: who, generation, child, error } => Some(Event::ChildExited { agent: who, child, generation, error }),
         };
         if let Some(e) = event {
-            self.tell(a, e);
+            self.tell(e);
         }
         true
     }
@@ -209,10 +230,10 @@ impl Rig {
         self.rt.connect(a, g) || self.deliver(a, g) || self.rt.read(a, g) || self.rt.work(a, g)
     }
 
-    /// Both sides run until nothing more happens: every commit tells every agent, the
-    /// harnesses confirm what they were given; no turn ends by itself.
+    /// Both sides run until nothing more happens: a commit's "rows changed", the harnesses
+    /// confirm what they were given; no turn ends by itself.
     fn run(&self) {
-        self.changed_all();
+        self.changed();
         self.settle(true);
     }
 
@@ -233,6 +254,29 @@ impl Rig {
             }
         }
         panic!("the two sides never settled");
+    }
+
+    /// A team's claim, X1's, with nothing run: its teamlead's id.
+    fn crew_claim(&self) -> AgentId {
+        let intent = self.w.intent("held");
+        self.work().delegate(&self.w.mc, &intent, &self.w.n.me, None, None).unwrap();
+        self.work().start_team(&Caller::workriver(), &intent).unwrap().expect("X1 claims the teamlead")
+    }
+
+    /// A team started through the real daemon.
+    fn crew_live(&self, l: &Real, title: &str) -> Crew {
+        let intent = self.w.intent(title);
+        self.work().delegate(&self.w.mc, &intent, &self.w.n.me, None, None).unwrap();
+        let lead = self.work().start_team(&Caller::workriver(), &intent).unwrap().expect("X1 claims the teamlead");
+        l.d.changed();
+        l.until("the teamlead is up", || self.row(&lead).state == AgentState::Idle);
+        let tl = self.caller(&lead);
+        Crew { intent, lead, tl }
+    }
+
+    /// Whether `a`'s sidecar holds a connection now (to whichever daemon).
+    fn bound_live(&self, a: &AgentId) -> bool {
+        self.rt.conn(a, self.row(a).generation).is_some()
     }
 
     fn crew(&self, title: &str) -> Crew {
@@ -390,7 +434,7 @@ fn the_first_hello_leaves_the_row_starting_and_the_launch_completes_on_the_harne
     let r = Rig::new();
     let c = r.crew("one");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-    r.tell(&w, Event::Changed);
+    r.changed();
     r.daemon();
     assert_eq!(r.spawns_of(&w), 1);
     // Its hello: bound, still starting, and `owed` is published to it.
@@ -417,7 +461,7 @@ fn a_close_committed_between_the_spawn_and_the_first_owed_starts_no_harness() {
     let intent = r.w.intent("late");
     r.work().delegate(&r.w.mc, &intent, &r.w.n.me, None, None).unwrap();
     let lead = r.work().start_team(&Caller::workriver(), &intent).unwrap().unwrap();
-    r.tell(&lead, Event::Changed);
+    r.changed();
     r.daemon();
     assert_eq!(r.spawns_of(&lead), 1);
     r.work().abandon(&r.w.mc, &intent, None).unwrap();
@@ -452,7 +496,7 @@ fn a_child_that_exits_before_its_harness_is_up_fails_the_launch() {
     let r = Rig::new();
     let c = r.crew("one");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-    r.tell(&w, Event::Changed);
+    r.changed();
     r.daemon();
     assert!(r.rt.exit_early(&w, 1));
     r.settle(true);
@@ -467,7 +511,7 @@ fn a_sidecar_that_dies_after_starting_its_harness_does_not_fail_a_launch_whose_h
     let r = Rig::new();
     let c = r.crew("one");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-    r.tell(&w, Event::Changed);
+    r.changed();
     r.daemon();
     assert!(r.rt.connect(&w, 1) && r.deliver(&w, 1));
     r.daemon();
@@ -476,7 +520,7 @@ fn a_sidecar_that_dies_after_starting_its_harness_does_not_fail_a_launch_whose_h
     assert!(r.rt.die_alone(&w, 1));
     r.settle(true);
     assert_eq!(r.row(&w).state, AgentState::Starting, "not known dead: the launch stands");
-    assert_eq!(r.d.borrow().handled.get(&w), Some(&Handled { observe_again: true }));
+    assert!(r.d.borrow().deadlines.contains(&w));
     r.rt.revive(&w, 1);
     r.run();
     let row = r.row(&w);
@@ -489,14 +533,14 @@ fn a_silent_child_leaves_the_row_starting_and_claims_nothing_more() {
     let r = Rig::new();
     let c = r.crew("one");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-    r.tell(&w, Event::Changed);
+    r.changed();
     r.daemon();
     r.rt.silent(&w, 1, true);
     r.run();
     r.restart();
     r.run();
-    assert_eq!(r.d.borrow().handled.get(&w), Some(&Handled { observe_again: true }), "not known: observed again at its deadline");
-    r.tell(&w, Event::Deadline);
+    assert!(r.d.borrow().deadlines.contains(&w), "not known: observed again at its deadline");
+    assert!(r.deadline(&w), "its deadline was set");
     r.run();
     let row = r.row(&w);
     assert_eq!((row.state, row.generation, r.spawns_of(&w)), (AgentState::Starting, 1, 1));
@@ -524,7 +568,7 @@ fn a_restart_after_the_spawn_finds_the_sidecar_by_its_hello_and_spawns_nothing()
     let r = Rig::new();
     let c = r.crew("one");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-    r.tell(&w, Event::Changed);
+    r.changed();
     r.daemon();
     r.restart();
     r.run();
@@ -603,16 +647,11 @@ fn a_stopped_team_s_agents_are_found_again_after_a_kill_and_closed_once_each() {
     r.work().abandon(&r.w.mc, &c.intent, None).unwrap();
     let named = r.work().stop_team(&Caller::workriver(), &c.intent).unwrap();
     assert_eq!(named.len(), 3);
-    // The daemon died after `stopped` committed and before the closes.
+    // The daemon died after `stopped` committed and before the closes: the consumer's first
+    // pass finds them (X2's part is in every pass), and passes again fence none twice.
     r.restart();
-    assert_eq!(r.work().teams_to_stop().unwrap(), vec![c.intent.clone()]);
-    let named = r.work().stop_team(&Caller::workriver(), &c.intent).unwrap();
-    r.ag().close_for_stopped(&named[..1]).map(done).unwrap();
     r.run();
-    let rest = r.work().stop_team(&Caller::workriver(), &c.intent).unwrap();
-    assert_eq!(rest.len(), 2);
-    r.ag().close_for_stopped(&rest).map(done).unwrap();
-    r.ag().close_for_stopped(&rest).map(done).unwrap();
+    r.ag().close_for_stopped(&named).map(done).unwrap();
     r.run();
     assert_eq!(r.work().stop_team(&Caller::workriver(), &c.intent).unwrap(), vec![]);
     for a in [&c.lead, &w1, &w2] {
@@ -872,11 +911,11 @@ fn a_sidecar_waiting_for_its_own_confirmation_writes_nothing_more_across_a_recon
     let r = Rig::new();
     let (c, w, t) = assigned(&r);
     accept(&r, &w);
-    r.changed_all();
+    r.changed();
     r.settle(false);
     assert_eq!(r.rt.prompts_of(&w).len(), 1);
     r.rt.drop_conn(&w, 1);
-    r.changed_all();
+    r.changed();
     r.settle(false);
     // And the daemon restarts.
     r.restart();
@@ -911,6 +950,9 @@ fn a_prompt_possibly_given_to_an_agent_now_gone_ends_agent_gone_and_one_never_gi
         r.rt.fail_next(fault);
         r.run();
         r.rt.die(&w, 1);
+        // Not known when its sidecar died, its harness living: lost, observed again at its
+        // deadline, which finds it dead (a pass observes nothing, runtime.md 12.1 item 4).
+        assert!(r.deadline(&w), "{fault:?}");
         r.run();
         assert_eq!(r.row(&w).state, AgentState::Stopped, "{fault:?}");
         assert_eq!(receipt_of_assigned(&r, &c, &t).reason, Some(reason), "{fault:?}");
@@ -984,7 +1026,7 @@ fn a_prompt_read_before_the_close_may_be_written_and_the_close_ends_its_turn() {
     let r = Rig::new();
     let (c, w, _) = assigned(&r);
     accept(&r, &w);
-    r.changed_all();
+    r.changed();
     r.daemon();
     // The sidecar reads the prompt and writes it; then the close is accepted.
     while r.rt.read(&w, 1) {}
@@ -1042,13 +1084,13 @@ fn an_earlier_turn_s_end_or_idle_does_not_move_the_row() {
     r.run();
     assert_eq!((r.row(&w).state, r.row(&w).turn), (AgentState::Working, 2));
     // Turn 1's end and idle once more, late, on the bound connection: the row stays on 2.
-    let (conn, g) = r.bound(&w).unwrap();
+    let (conn, _) = r.bound(&w).unwrap();
     let late = [
         Notice::TurnEnded { turn: 1, how: Ended::Finished, by_action: None, stopped_by: None, posts: Posts::Unknown },
         Notice::State { state: Live::Idle, turn: 1, session: None, runs_model: None, runs_version: None },
     ];
     for n in late {
-        r.tell(&w, Event::Notice { conn, generation: g, notice: n });
+        r.tell(Event::Notice { conn, notice: n });
     }
     r.daemon();
     let row = r.row(&w);
@@ -1062,7 +1104,7 @@ fn a_notice_is_applied_only_from_the_connection_bound_now_and_of_the_present_gen
     let r = Rig::new();
     let c = r.crew("one");
     let w = r.worker(&c, "w");
-    let (old, g) = r.bound(&w).unwrap();
+    let (old, _) = r.bound(&w).unwrap();
     let state = Notice::State { state: Live::Working, turn: 7, session: None, runs_model: None, runs_version: None };
     // A frame with the agent's own token, or no token of a sidecar, is refused at the entry.
     let wc = r.caller(&w);
@@ -1075,10 +1117,10 @@ fn a_notice_is_applied_only_from_the_connection_bound_now_and_of_the_present_gen
     r.run();
     let (new, _) = r.bound(&w).unwrap();
     assert_ne!(old, new);
-    r.tell(&w, Event::Notice { conn: old, generation: g, notice: state.clone() });
+    r.tell(Event::Notice { conn: old, notice: state.clone() });
     r.daemon();
     assert_eq!(r.row(&w).state, AgentState::Idle);
-    r.tell(&w, Event::Notice { conn: new, generation: g, notice: state });
+    r.tell(Event::Notice { conn: new, notice: state });
     r.daemon();
     assert_eq!((r.row(&w).state, r.row(&w).turn), (AgentState::Working, 7));
     // Generation 1's sidecar token after generation 2 began is refused at the entry.
@@ -1106,15 +1148,15 @@ fn a_write_that_fails_while_a_notice_is_applied_ends_the_binding_and_hello_recov
         t2
     };
     accept(&r, &w);
-    r.changed_all();
+    r.changed();
     r.daemon();
     while r.rt.read(&w, 1) {}
     assert!(r.rt.confirm(&w, 1));
     r.w.n.raw().execute_batch("CREATE TRIGGER fail_receipt BEFORE UPDATE ON chat_delivery BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
     let mut failed = false;
     while r.deliver(&w, 1) {
-        while let Some(h) = r.handle(&w) {
-            failed |= h.is_err();
+        while let Some(h) = r.handle() {
+            failed |= h.deadlines.contains(&w);
         }
     }
     assert!(failed, "the unit failed");
@@ -1133,7 +1175,9 @@ fn quota_exhausted_is_recorded_and_shown_and_nothing_else() {
     let (c, w, t) = assigned(&r);
     r.work().start_task(&r.caller(&w), &t).unwrap();
     r.rt.quota(&w, 1, Some("2026-12-02T09:00:00Z"));
-    r.run();
+    // The notice is applied before any pass hands the agent a message.
+    while r.deliver(&w, 1) {}
+    r.daemon();
     let row = r.row(&w);
     assert_eq!((row.state, row.quota_until.as_deref()), (AgentState::WaitingQuota, Some("2026-12-02T09:00:00Z")));
     let h = r.w.n.b.read(|v| agents::harnesses(r.w.n.b, v, &r.w.user, &r.w.n.me)).unwrap();
@@ -1178,7 +1222,7 @@ fn a_harness_that_dies_while_its_sidecar_lives_settles_every_request_before_stop
     let r = Rig::new();
     let (c, w, t) = assigned(&r);
     accept(&r, &w);
-    r.changed_all();
+    r.changed();
     r.settle(false);
     assert!(r.rt.harness_dies(&w, 1));
     r.settle(false);
@@ -1240,9 +1284,9 @@ fn at_the_daemon_s_start_an_agent_with_no_sidecar_is_stopped_and_one_not_heard_f
     r.run();
     assert_eq!(r.row(&w).state, AgentState::Stopped);
     assert_eq!(r.row(&c.lead).state, AgentState::Lost);
-    assert_eq!(r.d.borrow().handled.get(&c.lead), Some(&Handled { observe_again: true }));
+    assert!(r.d.borrow().deadlines.contains(&c.lead));
     // Not known leaves it as it is; its hello says what is so.
-    r.tell(&c.lead, Event::Deadline);
+    assert!(r.deadline(&c.lead), "its deadline was set");
     r.run();
     assert_eq!(r.row(&c.lead).state, AgentState::Lost);
     r.rt.silent(&c.lead, 1, false);
@@ -1418,48 +1462,6 @@ fn the_model_is_passed_to_the_harness_as_it_is() {
     assert_eq!(r.row(&w).start_error.as_deref(), Some("a blank model is no model"));
 }
 
-// --- the tokio loop ---
-
-#[test]
-fn the_daemon_runs_one_task_per_agent_and_hands_it_the_events() {
-    let r: &'static Rig = Box::leak(Box::new(Rig::new()));
-    let c = r.crew("one");
-    let ag: Agents<'static, Sqlite> = Agents { b: r.w.n.b, here: &r.w.here, data: r.w.n.dir.path(), runtime: r.rt, chat: r.w.n.chat, others: r.w.n.stand };
-    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-    rt.block_on(async {
-        let d = agents::Daemon::start(ag).unwrap();
-        // A claim made while the daemon runs; the store's notice tells its task.
-        let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-        d.changed(&w);
-        for _ in 0..200 {
-            tokio::task::yield_now().await;
-            if r.spawns_of(&w) == 1 {
-                break;
-            }
-        }
-        assert_eq!(r.spawns_of(&w), 1, "the task spawned the claim");
-        // The sidecar's frames go to the task through the entry.
-        for _ in 0..20 {
-            while r.rt.connect(&w, 1) || r.rt.read(&w, 1) || r.rt.work(&w, 1) {}
-            while let Some(out) = r.rt.send(&w, 1) {
-                let e = match out {
-                    Out::Hello { conn, token, hello } => r.frame(&token, conn, Frame::Hello(hello)),
-                    Out::Notice { conn, token, notice } => r.frame(&token, conn, Frame::Notice(notice)),
-                    Out::Hangup { conn } => Some(Event::Disconnected { conn }),
-                    Out::Exit { child, error } => Some(Event::ChildExited { child, error }),
-                };
-                if let Some(e) = e {
-                    d.tell(&w, e).await;
-                }
-            }
-            for _ in 0..20 {
-                tokio::task::yield_now().await;
-            }
-        }
-        assert_eq!(r.row(&w).state, AgentState::Idle);
-    });
-}
-
 // --- the fix round after the rebuild's reviews: the stand-in as the sidecar, and the
 // rules of the text ---
 
@@ -1497,7 +1499,7 @@ fn a_new_connection_acts_on_nothing_published_on_the_old_one() {
     let r = Rig::new();
     let (c, w, t) = assigned(&r);
     accept(&r, &w);
-    r.changed_all();
+    r.changed();
     r.daemon();
     assert!(r.rt.pending(&w, 1).1 > 0, "published, not read yet");
     assert!(r.rt.drop_conn(&w, 1) && r.deliver(&w, 1));
@@ -1560,7 +1562,7 @@ fn an_answer_settles_only_the_request_it_names_and_meets_each_fault() {
     let r = Rig::new();
     let w = blocked(&r);
     let open = r.rt.open_request_id(&w, 1).unwrap();
-    assert!(r.rt.publish(r.bound(&w).unwrap().0, &[answer("an-ended-request")]));
+    assert!(r.rt.publish(r.bound(&w).unwrap().0, Publish::Owed(vec![answer("an-ended-request")])));
     assert!(r.rt.read(&w, 1));
     assert_eq!(answers(&r, &w), 0);
     assert_eq!(r.rt.open_request_id(&w, 1), Some(open));
@@ -1571,7 +1573,7 @@ fn an_answer_settles_only_the_request_it_names_and_meets_each_fault() {
         let w = blocked(&r);
         let open = r.rt.open_request_id(&w, 1).unwrap();
         r.rt.fail_next(fault);
-        assert!(r.rt.publish(r.bound(&w).unwrap().0, &[answer(&open)]));
+        assert!(r.rt.publish(r.bound(&w).unwrap().0, Publish::Owed(vec![answer(&open)])));
         assert!(r.rt.read(&w, 1));
         assert_eq!(answers(&r, &w), 1);
         assert!(!r.rt.alive(&w, 1), "{fault:?}: it died there");
@@ -1606,7 +1608,7 @@ fn a_child_s_exit_before_its_harness_was_up_fails_the_launch_once_the_generation
     let r = Rig::new();
     let c = r.crew("c");
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-    r.tell(&w, Event::Changed);
+    r.changed();
     r.daemon();
     assert!(r.rt.connect(&w, 1) && r.deliver(&w, 1));
     r.daemon();
@@ -1615,7 +1617,7 @@ fn a_child_s_exit_before_its_harness_was_up_fails_the_launch_once_the_generation
     r.settle(false);
     assert_eq!(r.row(&w).state, AgentState::Starting, "not known: its harness lives");
     assert!(r.rt.die(&w, 1));
-    r.tell(&w, Event::Deadline);
+    assert!(r.deadline(&w), "its deadline was set");
     r.settle(true);
     let row = r.row(&w);
     assert_eq!((row.state, row.generation, r.spawns_of(&w)), (AgentState::Stopped, 1, 1));
@@ -1631,7 +1633,7 @@ fn a_prompt_written_before_its_recipient_s_scope_narrowed_is_settled_by_its_side
         let (c, w, t) = assigned(&r);
         if issued {
             accept(&r, &w);
-            r.changed_all();
+            r.changed();
             r.settle(false);
             assert_eq!(r.rt.prompts_of(&w).len(), 1, "written, its confirmation still to come");
         }
@@ -1650,30 +1652,60 @@ fn a_prompt_written_before_its_recipient_s_scope_narrowed_is_settled_by_its_side
 }
 
 #[test]
-fn a_close_of_an_agent_starting_or_with_a_start_pending_is_refused_and_the_start_stands() {
-    // The user's decision 80 (inputs.md 2.4, W29, T16): for the user and the teamlead alike.
+fn a_close_while_starting_is_accepted_and_carried_out_first_with_nothing_written() {
+    // The user's decision 86: a close of a row `starting` is accepted, the teamlead's and the
+    // user's alike, and waits for the sidecar: first in its `owed`, it starts no harness.
     let r = Rig::new();
     let c = r.crew("c");
+    let starts = |w: &AgentId| r.rt.count(|e| matches!(e, Effect::Start { agent: x, .. } if x == w));
+    // Spawned, its sidecar not heard from yet: the teamlead's close.
     let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
-    invalid(r.ag().close(&c.tl, &w, 1), "agent_starting");
-    assert_eq!(r.user_close(&w, 1), CloseAccepted::Starting);
-    assert!(!r.row(&w).fenced());
-    r.run();
-    assert_eq!((r.row(&w).state, r.spawns_of(&w)), (AgentState::Idle, 1), "the start stood");
+    r.changed();
+    r.daemon();
+    assert_eq!((r.spawns_of(&w), r.row(&w).state), (1, AgentState::Starting));
     assert_eq!(r.ag().close(&c.tl, &w, 1).unwrap(), CloseAccepted::Fenced);
-    // A teamlead whose start the user asked for and X1 has not taken up yet.
-    r.rt.die(&c.lead, 1);
     r.run();
-    assert_eq!(r.row(&c.lead).state, AgentState::Stopped);
-    r.work().start_team_again(&r.w.user, &c.intent).unwrap();
-    assert_eq!(r.user_close(&c.lead, 1), CloseAccepted::Starting);
-    r.work().start_team(&Caller::workriver(), &c.intent).unwrap();
-    assert_eq!(r.row(&c.lead).generation, 2);
-    assert_eq!(r.user_close(&c.lead, 2), CloseAccepted::Starting);
+    let row = r.row(&w);
+    assert_eq!((row.state, row.accounted(), starts(&w), r.rt.prompts_of(&w).len()), (AgentState::Closed, true, 0, 0));
+    // Claimed and not spawned yet: the user's close; it is never spawned.
+    let w2 = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w2", "claude", None)).unwrap();
+    assert_eq!(r.user_close(&w2, 1), CloseAccepted::Fenced);
     r.run();
-    assert_eq!(r.user_close(&c.lead, 2), CloseAccepted::Fenced);
-    // workriver's own fence on a starting row (X2) is not refused: see
-    // a_close_committed_between_the_spawn_and_the_first_owed_starts_no_harness.
+    assert_eq!((r.row(&w2).state, r.row(&w2).accounted(), r.spawns_of(&w2)), (AgentState::Closed, true, 0));
+    // A sidecar that never says `hello`: the close stays owed, and is accounted for when its
+    // launch fails and the generation is known dead.
+    let w3 = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w3", "claude", None)).unwrap();
+    r.changed();
+    r.daemon();
+    r.rt.silent(&w3, 1, true);
+    assert_eq!(r.user_close(&w3, 1), CloseAccepted::Fenced);
+    r.run();
+    assert!(r.row(&w3).close_owed(), "owed while it is not known dead");
+    assert!(r.rt.die(&w3, 1));
+    r.run();
+    let row = r.row(&w3);
+    assert_eq!((row.state, row.accounted(), starts(&w3)), (AgentState::Closed, true, 0));
+}
+
+#[test]
+fn a_receipt_in_progress_of_an_agent_whose_close_is_accounted_for_is_settled_after_a_restart() {
+    // runtime.md 12.1 item 4: the pass also takes agents with a receipt in progress, even
+    // after their close was accounted for. The daemon stops between accounting for a dead
+    // worker's close and settling its accepted delivery.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    accept(&r, &w);
+    assert_eq!(r.user_close(&w, 1), CloseAccepted::Fenced);
+    r.rt.die(&w, 1);
+    let raw = r.w.n.raw();
+    raw.execute_batch("CREATE TRIGGER stop_here BEFORE UPDATE ON chat_delivery BEGIN SELECT RAISE(ABORT, 'the daemon stops here'); END;").unwrap();
+    r.run();
+    assert!(r.row(&w).accounted(), "the close is accounted for");
+    assert_eq!(receipt_of_assigned(&r, &c, &t).progress, Progress::Accepted, "its receipt is not settled");
+    raw.execute_batch("DROP TRIGGER stop_here;").unwrap();
+    r.restart();
+    r.run();
+    assert_eq!(receipt_of_assigned(&r, &c, &t).reason, Some(Reason::NotIssued));
 }
 
 #[test]
@@ -1716,7 +1748,7 @@ fn a_failed_unit_ends_the_binding_and_the_task_observes_again() {
     assert!(r.rt.connect(&w, 1) && r.deliver(&w, 1));
     let raw = r.w.n.raw();
     raw.execute_batch("ALTER TABLE chat_delivery RENAME TO hidden_delivery;").unwrap();
-    assert!(r.handle(&w).unwrap().is_err(), "the first `owed` cannot be read");
+    assert!(r.handle().unwrap().deadlines.contains(&w), "the first `owed` cannot be read: its deadline is set");
     raw.execute_batch("ALTER TABLE hidden_delivery RENAME TO chat_delivery;").unwrap();
     assert_eq!(r.bound(&w), None, "the binding is ended");
     assert_eq!(r.rt.conn(&w, 1), None, "and its connection hung up");
@@ -1729,13 +1761,13 @@ fn a_failed_unit_ends_the_binding_and_the_task_observes_again() {
     let r = Rig::new();
     let (_c, w, _) = assigned(&r);
     accept(&r, &w);
-    r.changed_all();
+    r.changed();
     r.settle(false);
     assert!(r.rt.confirm(&w, 1));
     let raw = r.w.n.raw();
     raw.execute_batch("CREATE TRIGGER miss BEFORE UPDATE ON chat_delivery BEGIN SELECT RAISE(ABORT, 'fault'); END;").unwrap();
     while r.deliver(&w, 1) {
-        if r.handle(&w).is_some_and(|h| h.is_err()) {
+        if r.handle().is_some_and(|h| h.deadlines.contains(&w)) {
             break;
         }
     }
@@ -1745,9 +1777,216 @@ fn a_failed_unit_ends_the_binding_and_the_task_observes_again() {
     assert!(r.rt.die(&w, 1));
     while r.deliver(&w, 1) {}
     r.daemon();
-    r.tell(&w, Event::Deadline);
+    assert!(r.deadline(&w), "its deadline was set");
     r.daemon();
     assert_eq!(r.row(&w).state, AgentState::Stopped);
+}
+
+// --- the real thread and queue (runtime.md 12.8, README 9.1) ---
+
+/// The real daemon: its thread, its one queue and its consumer, over a rig whose sidecars
+/// this thread steps; what they send is told to the daemon as the entry would.
+struct Real {
+    r: &'static Rig,
+    d: std::sync::Arc<agents::Daemon>,
+}
+
+impl Real {
+    /// A rig's machine handed to a real daemon: the rig's own queue and consumer are gone, as
+    /// at a restart, and the sidecars connect to the daemon. The store's watch of `agents`'
+    /// records puts "rows changed" in its queue.
+    fn new(timings: Timings) -> Real {
+        let r: &'static Rig = Box::leak(Box::new(Rig::new()));
+        r.rt.daemon_gone();
+        let ag: Agents<'static, Sqlite> = Agents { b: r.w.n.b, here: &r.w.here, data: r.w.n.dir.path(), runtime: r.rt, chat: r.w.n.chat, others: r.w.n.stand };
+        let l = Real { r, d: std::sync::Arc::new(agents::Daemon::start_with(ag, timings)) };
+        // The store's notice after a commit to `agents`' records, as `node` connects it.
+        let d = l.d.clone();
+        agents::watch(r.w.n.b, Box::new(move |_| d.changed()));
+        l.until("the daemon begins", || l.d.begun() == 1);
+        l
+    }
+
+    /// One step of every sidecar that can take one; what it sent goes to the daemon.
+    fn pump(&self) -> bool {
+        let r = self.r;
+        let mut any = false;
+        for (a, g) in r.rt.sidecars() {
+            any |= r.rt.connect(&a, g) || r.rt.read(&a, g) || r.rt.work(&a, g) || r.rt.confirm(&a, g);
+            while let Some(out) = r.rt.send(&a, g) {
+                any = true;
+                let e = match out {
+                    Out::Hello { conn, token, hello } => r.frame(&token, conn, Frame::Hello(hello)),
+                    Out::Notice { conn, token, notice } => r.frame(&token, conn, Frame::Notice(notice)),
+                    Out::Hangup { conn } => Some(Event::Disconnected { conn }),
+                    Out::Exit { agent: who, generation, child, error } => Some(Event::ChildExited { agent: who, child, generation, error }),
+                };
+                let Some(mut e) = e else { continue };
+                // The reader waits while its connection's share is full.
+                while let Err(back) = self.d.try_tell(e) {
+                    e = back;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        for s in r.rt.take_swept() {
+            any = true;
+            self.d.put(Event::Swept(s));
+        }
+        any
+    }
+
+    /// Both sides run until `done` holds; it fails the test after a while.
+    fn until(&self, what: &str, done: impl Fn() -> bool) {
+        for _ in 0..3000 {
+            self.pump();
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("never: {what}");
+    }
+
+    /// Both sides run until nothing moves for a while.
+    fn quiet(&self) {
+        let seen = || (self.r.rt.effects().len(), self.r.rt.published(), self.r.agents().into_iter().map(|a| self.r.row(&a)).collect::<Vec<_>>(), self.d.passes());
+        let mut last = seen();
+        let mut same = 0;
+        for _ in 0..3000 {
+            let moved = self.pump();
+            std::thread::sleep(Duration::from_millis(3));
+            let now = seen();
+            if !moved && now == last {
+                same += 1;
+                if same >= 10 {
+                    return;
+                }
+            } else {
+                same = 0;
+                last = now;
+            }
+        }
+        panic!("the two sides never became quiet");
+    }
+}
+
+#[test]
+fn the_real_daemon_spawns_a_generation_once_whatever_its_first_events_and_names_none() {
+    let l = Real::new(Timings::default());
+    l.quiet();
+    let c = l.r.crew_live(&l, "one");
+    for round in 0..5 {
+        let w = l.r.ag().start_worker(&c.tl, &c.intent, &new_worker(&format!("w{round}"), "claude", None)).unwrap();
+        // Three first events for the new agent, told at once from three threads, none naming
+        // the claim but the deadline (a commit's notice names no agent).
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let threads: Vec<_> = (0..3)
+            .map(|k| {
+                let (d, b, w) = (l.d.clone(), barrier.clone(), w.clone());
+                std::thread::spawn(move || {
+                    b.wait();
+                    if k == 2 { d.put(Event::Deadline { agent: w }) } else { d.changed() }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        l.until("the worker is up", || l.r.row(&w).state == AgentState::Idle);
+        l.quiet();
+        assert_eq!(l.r.spawns_of(&w), 1, "round {round}");
+    }
+}
+
+#[test]
+fn the_store_s_notices_coalesce_while_one_waits_and_a_commit_during_a_pass_gives_another() {
+    let l = Real::new(Timings::default());
+    l.quiet();
+    let before = l.d.passes();
+    // A claim; its commit's notice starts a pass, which the stand-in holds in the spawn.
+    l.r.rt.hold_spawns(true);
+    let c = l.r.crew_claim();
+    l.until("the pass waits in the spawn", || l.r.rt.spawns_waiting() == 1);
+    // Five commits while it waits: one "rows changed" waits for them all.
+    for _ in 0..5 {
+        agents::record_harnesses(l.r.w.n.b, &l.r.w.n.me, &[det("claude"), det("codex")]).unwrap();
+    }
+    assert_eq!(l.d.passes(), before, "the pass is still under way");
+    l.r.rt.hold_spawns(false);
+    l.until("the teamlead is up", || l.r.row(&c).state == AgentState::Idle);
+    l.quiet();
+    let passes = l.d.passes() - before;
+    // The held pass, and one for the five commits during it; then the sidecar's own notices
+    // (its launch completing) commit, and each pass that commits may give one more.
+    assert!(passes >= 2, "{passes} passes");
+    assert!(passes <= 6, "the five commits during the pass gave one pass, not five: {passes}");
+}
+
+#[test]
+fn a_full_share_of_one_connection_leaves_room_for_another_s_frames() {
+    let l = Real::new(Timings::default());
+    l.quiet();
+    // The consumer is held in a pass, so nothing is taken from the queue.
+    l.r.rt.hold_spawns(true);
+    let _c = l.r.crew_claim();
+    l.d.changed();
+    l.until("the pass waits in the spawn", || l.r.rt.spawns_waiting() == 1);
+    let notice = |conn: u64| Event::Notice { conn: Conn(conn), notice: Notice::Busy { action: ActionId::order("x") } };
+    for _ in 0..SHARE {
+        assert!(l.d.try_tell(notice(900_001)).is_ok());
+    }
+    assert!(l.d.try_tell(notice(900_001)).is_err(), "its share is full: its reader waits");
+    assert!(l.d.try_tell(notice(900_002)).is_ok(), "another connection still enqueues");
+    l.r.rt.hold_spawns(false);
+    l.quiet();
+}
+
+#[test]
+fn a_timer_puts_its_deadline_in_the_queue_and_the_consumer_observes_again() {
+    let l = Real::new(Timings { observe_again: Duration::from_millis(50), ..Timings::default() });
+    l.quiet();
+    let m = l.r.w.manager.id.clone();
+    assert_eq!(l.r.row(&m).state, AgentState::Idle);
+    // Its connection drops while its sidecar lives, silent: not known, so lost, and a deadline.
+    l.r.rt.silent(&m, 1, true);
+    l.r.rt.drop_conn(&m, 1);
+    l.until("the manager is lost", || l.r.row(&m).state == AgentState::Lost);
+    // It dies meanwhile, quietly: only the deadline can find it dead.
+    assert!(l.r.rt.die(&m, 1));
+    while l.r.rt.send(&m, 1).is_some() {}
+    l.until("the deadline found it dead", || l.r.row(&m).state != AgentState::Lost);
+    assert!(matches!(l.r.row(&m).state, AgentState::Stopped | AgentState::Starting), "{:?}", l.r.row(&m).state);
+}
+
+#[test]
+fn a_panic_in_a_unit_or_in_publish_begins_the_consumer_again_and_the_store_still_writes() {
+    let l = Real::new(Timings { begin_again: Duration::from_millis(10), ..Timings::default() });
+    l.quiet();
+    let c = l.r.crew_live(&l, "one");
+    let w = l.r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
+    l.d.changed();
+    l.until("the worker is up", || l.r.row(&w).state == AgentState::Idle);
+    l.quiet();
+    // In a unit: X8's accepting unit asks `Others::current`, which panics once.
+    l.r.w.n.stand.panic_once.store(true, std::sync::atomic::Ordering::SeqCst);
+    user_post(l.r, &c.intent, workriver_chat::Recipient::Agent(w.clone()));
+    l.d.changed();
+    l.until("the consumer begins again", || l.d.begun() == 2);
+    l.until("the message is written", || l.r.rt.prompts_of(&w).len() == 1);
+    l.quiet();
+    assert_eq!(l.r.row(&w).state, AgentState::Working);
+    // In publish: the next `owed`, at the worker's next hello.
+    l.r.rt.panic_next_publish();
+    l.r.rt.drop_conn(&w, 1);
+    l.until("the consumer begins again", || l.d.begun() == 3);
+    l.quiet();
+    assert!(l.r.bound_live(&w), "its sidecar says hello again and is bound");
+    // The store still writes, and the consumer still spawns.
+    let w2 = l.r.ag().start_worker(&c.tl, &c.intent, &new_worker("w2", "claude", None)).unwrap();
+    l.d.changed();
+    l.until("the second worker is up", || l.r.row(&w2).state == AgentState::Idle);
+    assert_eq!(l.r.spawns_of(&w2), 1);
 }
 
 // --- helpers ---

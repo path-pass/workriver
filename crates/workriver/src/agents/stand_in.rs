@@ -46,19 +46,22 @@
 //! 5. A close ends the harness, then the generation's marker sweep (runtime.md 5): each process
 //!    left with that marker is signalled and named `ended`, one whose environment cannot be
 //!    read is named `unverifiable` and not signalled. Its outcome is recorded whole and kept
-//!    when the sidecar dies after it ([`Recorded::Closed`]); the daemon reads it for a
-//!    generation known dead and adds its own sweep of the marker ([`Runtime::reap`]). A
-//!    harness that dies with a close owed reports that sweep as the close's outcome.
+//!    when the sidecar dies after it ([`Recorded::Closed`]). For a generation known dead the
+//!    daemon starts the marker sweep under the close's action id and, on its [`Swept`], records
+//!    the close with what the sweep found and what that record kept (OPEN in runtime.md 12.2,
+//!    which names only the sweep's outcome; inputs.md 1.4 says "a recorded outcome is kept").
+//!    The machine's record gives a repeated sweep action its first outcome. A harness that
+//!    dies with a close owed reports that sweep as the close's outcome.
 //! 6. The marker is `<agent>/<generation>`; a request's id is `request-<turn>-<n>`.
 //! 7. A harness is its own process: it may start a turn while its sidecar is down, and what it
 //!    says then is lost; the next `hello` says where it is.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use workriver_chat::Posts;
 
-use super::runtime::{ActionId, Asked, ChildId, CloseOutcome, Conn, Done, Ended, Fail, Hello, How, Launch, Live, Notice, Observed, Process, ProcessOutcome, RecordRead, Recorded, Request, Runtime, Swept, Unwritten};
+use super::runtime::{ActionId, Asked, ChildId, CloseOutcome, Conn, Done, Ended, Fail, Hello, How, Launch, Live, Notice, Observed, Process, ProcessOutcome, Publish, RecordRead, Recorded, Request, Runtime, SweepTarget, Swept, Unwritten};
 use crate::ids::AgentId;
 
 /// Where the next write to a harness dies, or what it loses (one at a time).
@@ -104,7 +107,7 @@ pub enum Out {
     /// The connection ended.
     Hangup { conn: Conn },
     /// The child the daemon spawned exited.
-    Exit { child: ChildId, error: Option<String> },
+    Exit { agent: AgentId, generation: u32, child: ChildId, error: Option<String> },
 }
 
 /// An action as the stand-in's file keeps it: a close's outcome is the `closed` notice.
@@ -184,16 +187,35 @@ struct Inner {
     leftovers: Vec<Process>,
     unreadable_env: HashSet<u32>,
     swept: Vec<Swept>,
+    /// The machine's record of each sweep's action: one effect per action id.
+    sweeps: HashMap<ActionId, Vec<(Process, ProcessOutcome)>>,
+    /// Every publication, with the agent and generation whose sidecar held the connection.
+    publications: Vec<Publication>,
+    panic_publish: bool,
     published: u64,
     conns: u64,
     children: u64,
     pids: u32,
 }
 
+/// One publication, as the stand-in saw it: the connection, whose sidecar held it then
+/// (none: no sidecar held it), and what was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Publication {
+    pub conn: Conn,
+    pub to: Option<(AgentId, u32)>,
+    pub what: Publish,
+}
+
 /// The stand-in runtime.
 #[derive(Default)]
 pub struct StandIn {
     inner: Mutex<Inner>,
+    /// While set, `spawn` waits: a test holds the consumer in a pass.
+    held: Mutex<bool>,
+    release: Condvar,
+    /// How many spawns wait now.
+    waiting: std::sync::atomic::AtomicUsize,
 }
 
 impl Inner {
@@ -256,7 +278,7 @@ impl Sidecar {
             self.outbox.push_back(Out::Hangup { conn });
         }
         if let Some(child) = self.child.take() {
-            self.outbox.push_back(Out::Exit { child, error });
+            self.outbox.push_back(Out::Exit { agent: self.agent.clone(), generation: self.generation, child, error });
         }
         self.alive = false;
         self.inbox.clear();
@@ -269,7 +291,7 @@ impl Sidecar {
     fn die(&mut self) {
         self.hang_up();
         if let Some(child) = self.child.take() {
-            self.outbox.push_back(Out::Exit { child, error: Some("the sidecar died".into()) });
+            self.outbox.push_back(Out::Exit { agent: self.agent.clone(), generation: self.generation, child, error: Some("the sidecar died".into()) });
         }
         self.alive = false;
         self.inbox.clear();
@@ -784,9 +806,30 @@ impl StandIn {
         self.lock().sidecars.get(&(agent.clone(), generation)).map(|s| s.launch.clone())
     }
 
-    /// The sweeps' outcomes, for the machine's handler.
+    /// The sweeps completed since the last call: each is an event of the daemon's queue.
     pub fn take_swept(&self) -> Vec<Swept> {
         std::mem::take(&mut self.lock().swept)
+    }
+
+    /// Every publication so far.
+    pub fn publications(&self) -> Vec<Publication> {
+        self.lock().publications.clone()
+    }
+
+    /// The next `publish` panics.
+    pub fn panic_next_publish(&self) {
+        self.lock().panic_publish = true;
+    }
+
+    /// How many spawns wait while held.
+    pub fn spawns_waiting(&self) -> usize {
+        self.waiting.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// While on, `spawn` waits: the consumer is held in its pass until it is turned off.
+    pub fn hold_spawns(&self, on: bool) {
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = on;
+        self.release.notify_all();
     }
 }
 
@@ -1104,6 +1147,13 @@ fn write_answer(i: &mut Inner, key: &(AgentId, u32), action: &ActionId) {
 
 impl Runtime for StandIn {
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        self.waiting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        while *held {
+            held = self.release.wait(held).unwrap_or_else(PoisonError::into_inner);
+        }
+        self.waiting.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        drop(held);
         let mut i = self.lock();
         if i.missing.contains(&launch.harness) {
             return Err(Fail::HarnessMissing);
@@ -1114,7 +1164,7 @@ impl Runtime for StandIn {
         i.effects.push(Effect::Spawn { agent: key.0.clone(), generation: key.1 });
         if let Some(s) = i.sidecars.get_mut(&key).filter(|s| s.alive) {
             // At most one sidecar of a generation: a second cannot take the lock and exits.
-            s.outbox.push_back(Out::Exit { child, error: Some("the instance lock is held".into()) });
+            s.outbox.push_back(Out::Exit { agent: key.0.clone(), generation: key.1, child, error: Some("the instance lock is held".into()) });
             return Ok(child);
         }
         let s = Sidecar {
@@ -1143,25 +1193,42 @@ impl Runtime for StandIn {
         Ok(child)
     }
 
-    fn publish(&self, to: Conn, owed: &[Request]) -> bool {
+    fn publish(&self, to: Conn, what: Publish) -> bool {
         let mut i = self.lock();
+        if std::mem::take(&mut i.panic_publish) {
+            drop(i);
+            panic!("the stand-in was told to panic in publish");
+        }
         i.published += 1;
         let n = i.published;
+        let owner = i.sidecars.values().find(|s| s.conn == Some(to) && s.alive).map(|s| (s.agent.clone(), s.generation));
+        i.publications.push(Publication { conn: to, to: owner, what: what.clone() });
         let Some(s) = i.sidecars.values_mut().find(|s| s.conn == Some(to) && s.alive) else { return false };
-        // The whole set replaces what it had to read; a prompt it keeps that is not in it
-        // was ended by the daemon and is dropped.
-        s.inbox = owed.iter().map(|r| (n, r.clone())).collect();
-        if s.held.as_ref().is_some_and(|(_, h)| !owed.iter().any(|r| r.action == h.action)) {
-            s.held = None;
-        }
-        if owed.is_empty() {
-            s.read_owed = true;
+        match what {
+            Publish::Owed(owed) => {
+                // The whole set replaces what it had to read; a prompt it keeps that is not
+                // in it was ended by the daemon and is dropped.
+                if s.held.as_ref().is_some_and(|(_, h)| !owed.iter().any(|r| r.action == h.action)) {
+                    s.held = None;
+                }
+                if owed.is_empty() {
+                    s.read_owed = true;
+                }
+                s.inbox = owed.into_iter().map(|r| (n, r)).collect();
+            }
+            Publish::Ask(r) => s.inbox.push((n, r)),
         }
         true
     }
 
     fn hang_up(&self, conn: Conn) {
         if let Some(s) = self.lock().sidecars.values_mut().find(|s| s.conn == Some(conn)) {
+            s.hang_up();
+        }
+    }
+
+    fn hang_up_all(&self) {
+        for s in self.lock().sidecars.values_mut() {
             s.hang_up();
         }
     }
@@ -1186,29 +1253,44 @@ impl Runtime for StandIn {
         }
     }
 
-    fn reap(&self, agent: &AgentId, generation: u32) -> CloseOutcome {
-        reap(&mut self.lock(), &(agent.clone(), generation))
-    }
-
-    fn sweep(&self, action: &ActionId, processes: &[Process]) {
+    fn sweep(&self, action: &ActionId, target: &SweepTarget) {
         let mut i = self.lock();
-        let mut out = Vec::new();
-        for p in processes {
-            let outcome = if i.unreadable_env.contains(&p.pid) {
-                ProcessOutcome::Unverifiable
-            } else if let Some(at) = i.leftovers.iter().position(|l| l == p) {
-                // Checked again at the signal: pid, start and marker still match.
-                let gone = i.leftovers.remove(at);
-                i.effects.push(Effect::Signal { process: gone });
-                ProcessOutcome::Ended
-            } else if i.leftovers.iter().any(|l| l.pid == p.pid) {
-                // Another process holds that pid now: not signalled.
-                ProcessOutcome::Alive
-            } else {
-                ProcessOutcome::Ended
-            };
-            out.push((p.clone(), outcome));
+        let close = match target {
+            SweepTarget::Marker { agent, generation } => Some((agent.clone(), *generation)),
+            SweepTarget::Processes(_) => None,
+        };
+        // The machine's record: the same action has one effect.
+        if let Some(outcome) = i.sweeps.get(action).cloned() {
+            i.swept.push(Swept { close, action: action.clone(), outcome });
+            return;
         }
-        i.swept.push(Swept { action: action.clone(), outcome: out });
+        let outcome: Vec<(Process, ProcessOutcome)> = match target {
+            SweepTarget::Marker { agent, generation } => {
+                let o = reap(&mut i, &(agent.clone(), *generation));
+                o.ended.into_iter().map(|p| (p, ProcessOutcome::Ended)).chain(o.alive.into_iter().map(|p| (p, ProcessOutcome::Alive))).chain(o.unverifiable.into_iter().map(|p| (p, ProcessOutcome::Unverifiable))).collect()
+            }
+            SweepTarget::Processes(processes) => {
+                let mut out = Vec::new();
+                for p in processes {
+                    let outcome = if i.unreadable_env.contains(&p.pid) {
+                        ProcessOutcome::Unverifiable
+                    } else if let Some(at) = i.leftovers.iter().position(|l| l == p) {
+                        // Checked again at the signal: pid, start and marker still match.
+                        let gone = i.leftovers.remove(at);
+                        i.effects.push(Effect::Signal { process: gone });
+                        ProcessOutcome::Ended
+                    } else if i.leftovers.iter().any(|l| l.pid == p.pid) {
+                        // Another process holds that pid now: not signalled.
+                        ProcessOutcome::Alive
+                    } else {
+                        ProcessOutcome::Ended
+                    };
+                    out.push((p.clone(), outcome));
+                }
+                out
+            }
+        };
+        i.sweeps.insert(action.clone(), outcome.clone());
+        i.swept.push(Swept { close, action: action.clone(), outcome });
     }
 }

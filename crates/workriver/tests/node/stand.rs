@@ -38,6 +38,9 @@ pub struct Stand {
     pub chat: &'static Chat<Sqlite>,
     /// The data directory the node's agents work under.
     pub data: std::path::PathBuf,
+    /// While set, the next `agents::Others::current` panics (in the unit that asks it): a
+    /// panic inside a unit of the agents' consumer.
+    pub panic_once: std::sync::atomic::AtomicBool,
 }
 
 /// One message as chat stored it, for the tests' checks.
@@ -117,6 +120,9 @@ impl Facts<Sqlite> for Stand {
 
 impl agents::Others<Sqlite> for Stand {
     fn current(&self, view: &View<'_>) -> Result<bool, Fault> {
+        if self.panic_once.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            panic!("the stand was told to panic in a unit");
+        }
         Ok(!self.flag(view, "gate_closed")?)
     }
 

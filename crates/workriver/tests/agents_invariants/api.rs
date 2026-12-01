@@ -8,25 +8,12 @@ pub(super) fn ag<'a>(f: &'a Fix, rt: &'a StandIn) -> Agents<'a, Sqlite> {
     Agents { b: f.n.b, here: &f.here, data: f.n.dir.path(), runtime: rt, chat: f.n.chat, others: f.n.stand }
 }
 
-/// A pass's targets each came to something; a failed one is a violation.
-fn all<K: std::fmt::Display, T>(r: Result<Each<K, T>, Error>) -> Result<(), Error> {
-    for (k, r) in r? {
-        if let Err(e) = r {
-            return Err(Error::Invalid(format!("{k}: {e}")));
-        }
-    }
-    Ok(())
+/// A consumer begun as at the daemon's start.
+pub(super) fn begin(ag: &Agents<'_, Sqlite>) -> Result<(Consumer, Handled), Error> {
+    Consumer::begin(ag)
 }
 
-/// One handling of an event by the agent's task.
-pub(super) fn handle(task: &mut Task, ag: &Agents<'_, Sqlite>, e: Event) -> Result<Handled, Error> {
-    task.handle(ag, e)
-}
 
-/// The tasks a daemon starts with.
-pub(super) fn tasks_at_start(ag: &Agents<'_, Sqlite>) -> Result<Vec<Task>, Error> {
-    ag.tasks_at_start()
-}
 
 /// The entry: a sidecar's frame, authenticated with its token on its connection.
 pub(super) fn frame(ag: &Agents<'_, Sqlite>, f: &Fix, token: &str, conn: Conn, frame: Frame) -> Option<Event> {
@@ -35,35 +22,10 @@ pub(super) fn frame(ag: &Agents<'_, Sqlite>, f: &Fix, token: &str, conn: Conn, f
     ag.frame(&c, conn, frame).ok().map(|(_, e)| e)
 }
 
-/// X8: the acceptances, in the order the pass made them.
-pub(super) fn hand_over(ag: &Agents<'_, Sqlite>) -> Result<Vec<(AgentId, DeliveryKey)>, Error> {
-    let mut out = Vec::new();
-    for (a, h) in ag.hand_over()? {
-        match h? {
-            Handed::Accepted(key) => out.push((a, key)),
-            Handed::Nothing | Handed::Refused => {}
-        }
-    }
-    Ok(out)
-}
 
-pub(super) fn recover(ag: &Agents<'_, Sqlite>) -> Result<(), Error> {
-    all(ag.recover())
-}
 
-/// X12's start and X24, as `node` runs them on the page machine.
-pub(super) fn managers(ag: &Agents<'_, Sqlite>) -> Result<(), Error> {
-    all(ag.remember_manager_closes())?;
-    all(ag.start_managers())
-}
 
-pub(super) fn close_for_stopped(ag: &Agents<'_, Sqlite>, ids: &[AgentId]) -> Result<(), Error> {
-    all(ag.close_for_stopped(ids))
-}
 
-pub(super) fn remind(ag: &Agents<'_, Sqlite>, now: SystemTime) -> Result<(), Error> {
-    ag.remind(now).map(drop)
-}
 
 /// T15: its action id when it was accepted, none when it answered `already_ended`.
 pub(super) fn stop_turn(ag: &Agents<'_, Sqlite>, tl: &Calling, id: &AgentId, generation: u32, turn: u32) -> Result<Option<ActionId>, Error> {

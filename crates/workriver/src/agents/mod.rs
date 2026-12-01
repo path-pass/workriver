@@ -10,25 +10,28 @@
 //! team's agents) and of the close's fence (inputs.md 2.4); its read R12, and R3's harness
 //! rows.
 //!
-//! It is built to runtime.md section 12, the user's decision 83: **the queue of an agent is
-//! its sidecar's**.
+//! It is built to runtime.md section 12: the user's decision 83, **the queue of an agent is
+//! its sidecar's**, and decision 85, **in the daemon one dispatch out, and one queue with one
+//! consumer in**.
 //!
 //! - **A request is a row** (12.1 item 1): a prompt is chat's delivery receipt, accepted in
 //!   one unit that checks everything the daemon checks ([`Agents::hand_over`]); a stop is
 //!   `inputs`' receipt ([`Others::accept_stop`]); a close is the fence ([`accept_close`]); a
 //!   launch is the row `starting` (the claim). Nothing in the daemon checks it again or
 //!   carries it out later: the sidecar does.
-//! - **One task per agent writes what is so** (12.1 item 4, [`Task`]): it is given the
-//!   sidecar's `hello`, its notices in the order they arrived, the connection's end, the
-//!   child's exit, "a row changed" and its own deadline, and handles each in one unit that
-//!   reads the row and writes by runtime.md 12.3's table. On "changed" it publishes what is
-//!   owed, the whole set, close first, after its unit. The spawn is its own (12.1 item 5).
-//!   [`Daemon`] is the tokio loop around it; the tests call [`Task::handle`] one event at a
-//!   time.
+//! - **One queue, one consumer** (12.1 item 4, [`Consumer`]): every sidecar's `hello` and
+//!   notices, a connection's end, a child's exit, "rows changed", a deadline and a sweep's
+//!   completion go into the daemon's one queue; the one consumer handles each in units that
+//!   read the agent's row and write by runtime.md 12.3's table. "Rows changed" names no
+//!   agent: it starts a pass over the rows, which runs `agents`' reactions and, for each
+//!   agent, the spawn of a claim (12.1 item 5) and the dispatch: what is owed, read from the
+//!   rows, written to that agent's connection alone, a close first. There is no task per
+//!   agent. [`Daemon`] is the thread and queue around it; the tests are the queue and call
+//!   [`Consumer::handle`] one event at a time.
 //! - **No command and no reaction writes what is so**: state, turn, session, model,
-//!   version, the launch's error, the quota and a close's outcome are the task's alone.
-//! - **Liveness has three answers** (12.2): `alive` is the binding the task holds; `dead` and
-//!   `not known` are what the task observes when it has none. "Not known" leads to nothing
+//!   version, the launch's error, the quota and a close's outcome are the consumer's alone.
+//! - **Liveness has three answers** (12.2): `alive` is the binding the consumer holds; `dead`
+//!   and `not known` are what it observes when there is none. "Not known" leads to nothing
 //!   that cannot be taken back.
 //! - **One generation at a time** (12.4): a new one is claimed only when the present one is
 //!   known dead with no close owed, or closed with its close accounted for
@@ -54,16 +57,16 @@ pub mod sqlite;
 #[cfg(feature = "stand-in")]
 pub mod stand_in;
 mod store;
-mod task;
+mod consumer;
 mod daemon;
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-pub use daemon::Daemon;
-pub use runtime::{ActionId, Asked, ChildId, CloseOutcome, Conn, Done, Ended, Event, Fail, Hello, How, Launch, Live, Notice, Observed, Process, ProcessOutcome, RecordRead, Recorded, Request, Runtime, Swept, Unwritten};
+pub use consumer::{Consumer, Handled, PASS_AGAIN};
+pub use daemon::{Daemon, SHARE, Timings};
+pub use runtime::{ActionId, Asked, ChildId, CloseOutcome, Conn, Done, Ended, Event, Fail, Hello, How, Launch, Live, Notice, Observed, Process, ProcessOutcome, Publish, RecordRead, Recorded, Request, Runtime, SweepTarget, Swept, Unwritten};
 pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Quota, Reminder};
-pub use task::{Handled, Task};
 
 use store::{Own, Port};
 use workriver_chat::{Accept, Chat, ChatStore, DeliveryKey, Inputs, Taken, Target as To};
@@ -104,8 +107,8 @@ pub const MOST_PER_PAGE: u32 = 200;
 pub const FIRST_REMINDER: Duration = Duration::from_secs(10 * 60);
 pub const SECOND_REMINDER: Duration = Duration::from_secs(30 * 60);
 
-/// How long the agent's task waits before it observes again a generation it found "not
-/// known" (runtime.md 12.2; two-way: N2 sets it).
+/// How long the consumer waits before it observes again a generation it found "not known"
+/// (runtime.md 12.2; two-way: N2 sets it).
 pub const OBSERVE_AGAIN: Duration = Duration::from_secs(30);
 
 /// What `agents` needs of modules not built yet, in the operation's view or unit.
@@ -256,7 +259,7 @@ fn start_try<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, a: &Agent)
 
 /// The fence (inputs.md 2.4), in the caller's unit: who closed it, which generation, the
 /// start counter then, the outcome emptied. It writes what is asked and nothing of what is
-/// so (runtime.md 12.1 item 4): the row's state is the task's, and the tokens end when the
+/// so (runtime.md 12.1 item 4): the row's state is the consumer's, and the tokens end when the
 /// close is accounted for.
 fn fence<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, mut a: Agent, by: By) -> Result<Agent, Error> {
     a.closed_try = start_try(b, B::view(unit), &a)?;
@@ -334,19 +337,14 @@ pub enum CloseAccepted {
     NoTarget,
     /// It has moved to a newer generation: `agent_restarted`. Nothing changed.
     Restarted,
-    /// It is starting, or a start of it (a manager's or a teamlead's) is pending:
-    /// `agent_starting` (the user's decision 80). Nothing changed: the start stands.
-    Starting,
 }
 
-/// The words of `agent_starting` (inputs.md 1.2).
-pub const STARTING: &str = "It is starting. Close it once it has started.";
-
 /// The agent's part of a close's acceptance, in the accepting unit (opened for this machine
-/// `me`): the agent exists here and is that generation, or is already closed; it is not
-/// `starting` and no start of it is pending (`agent_starting`, the user's decision 80: the
-/// start stands; workriver's own fences, X2's and X12's, do not come through here); then the
-/// fence.
+/// `me`): the agent exists here and is that generation, or is already closed; then the
+/// fence. A close of a row `starting` is accepted as any other (the user's decision 86): it is
+/// first in the `owed` its sidecar's `hello` gets, which then starts no harness; a claim not
+/// yet spawned is not spawned and is accounted for with nothing run; one whose sidecar never
+/// says `hello` is closed when its generation is known dead.
 /// The user's close takes over a fence that is not yet accounted for, and records the counter
 /// as it stands now, so a later close of the user's is never lost behind an earlier one
 /// (runtime.md 12.4); another's close on a fence changes nothing. `inputs` calls it for the
@@ -362,9 +360,6 @@ pub fn accept_close<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mu
     if a.state == AgentState::Closed && a.close_outcome.is_some() {
         return Ok(CloseAccepted::AlreadyClosed);
     }
-    if a.state == AgentState::Starting || start_pending(b, B::view(unit), me, &a)? {
-        return Ok(CloseAccepted::Starting);
-    }
     if a.fenced() {
         if by == By::Human {
             a.closed_by = Some(By::Human);
@@ -375,21 +370,6 @@ pub fn accept_close<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mu
     }
     fence(b, unit, a, by)?;
     Ok(CloseAccepted::Fenced)
-}
-
-/// Whether a start of the user's or the manager's is recorded for this manager or teamlead
-/// and not yet taken up (inputs.md 2.4, W29): a teamlead's intent asks a `start_try` above
-/// its team's `tried`, for a team that may still start; a manager's project asks a
-/// `start_try` above the one its present generation was claimed at, while it wants a manager.
-fn start_pending<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, me: &MachineId, a: &Agent) -> Result<bool, Error> {
-    Ok(match (a.role, &a.intent) {
-        (Role::Teamlead, Some(i)) => match (work::intent(b, view, i)?, work::team(b, view, i, me)?) {
-            (Some(intent), Some(team)) => team.lead.as_ref() == Some(&a.id) && intent.start_try > team.tried && !matches!(team.state, TeamState::Finished | TeamState::Stopped),
-            _ => false,
-        },
-        (Role::Manager, None) => projects::project(b, view, &a.project)?.is_some_and(|pr| projects::manager_wanted(&pr) && a.launch_try.is_some_and(|t| t < pr.start_try)),
-        _ => false,
-    })
 }
 
 /// `access`' facts of an agent's binding, from `agents`' rows (and `work`'s blind review and
@@ -560,6 +540,14 @@ pub struct Waiting {
     pub key: DeliveryKey,
 }
 
+/// What one step of X8's walk did: the acceptances in the order they committed, and where the
+/// walk goes on when inputs remain.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Walked {
+    pub accepted: Vec<(AgentId, DeliveryKey)>,
+    pub next: Option<workriver_chat::Ord>,
+}
+
 /// One reminder sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
@@ -695,7 +683,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
 
     /// T16 `agent close --generation G`: the teamlead, a worker of its intent; that
     /// generation, or already closed (an older one is refused: the teamlead never saw the
-    /// newer); refused while it is `starting` (`agent_starting`, the user's decision 80). Writes the fence: the close is owed to the agent's sidecar from then on.
+    /// newer); also while it is `starting` (the user's decision 86). Writes the fence: the close is owed to the agent's sidecar from then on.
     /// OPEN: the teamlead's own receipt (X23, written in this unit: runtime.md 12.6) is
     /// `inputs`' table.
     pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
@@ -710,7 +698,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             match accept_close(self.b, unit, me, id, generation, By::Agent(by))? {
                 CloseAccepted::Restarted => Err(Error::Invalid(format!("{row}: agent {id} has moved to generation {}; look at it as it is now", a.generation))),
                 CloseAccepted::NoTarget => Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine"))),
-                CloseAccepted::Starting => Err(Error::Invalid(format!("{row}: agent_starting: agent {id}: {STARTING}"))),
                 done => Ok(done),
             }
         })
@@ -723,7 +710,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         if processes.is_empty() {
             return Err(Error::Invalid("a sweep names its processes; there is no \"all\"".into()));
         }
-        self.runtime.sweep(action, processes);
+        self.runtime.sweep(action, &SweepTarget::Processes(processes.to_vec()));
         Ok(())
     }
 
@@ -888,8 +875,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     /// What the entry does with a sidecar's frame on `conn` (runtime.md 12.1 item 4): it
     /// authenticates it, the sidecar's token bound to its agent and generation on the
     /// connection that sent `hello` (permissions.md 7.1, the entry's half), and returns the
-    /// event for that agent's task. It applies nothing: the task does, in the order the
-    /// frames arrived. A frame that does not authenticate is refused, with why.
+    /// event for the daemon's queue: a `Connected` names the token's agent and generation. It
+    /// applies nothing: the consumer does, in the order the frames arrived. A frame that does
+    /// not authenticate is refused, with why.
     pub fn frame(&self, c: &Caller<'_, B>, conn: Conn, frame: Frame) -> Result<(AgentId, Event), Error> {
         let action = match &frame {
             Frame::Hello(_) => Action::SidecarHello,
@@ -906,8 +894,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             Ok::<_, Error>((agent, generation))
         })?;
         let event = match frame {
-            Frame::Hello(hello) => Event::Connected { conn, generation, hello },
-            Frame::Notice(notice) => Event::Notice { conn, generation, notice },
+            Frame::Hello(hello) => Event::Connected { conn, agent: agent.clone(), generation, hello },
+            // Whose a notice is, is the binding's: the consumer's map of connections.
+            Frame::Notice(notice) => Event::Notice { conn, notice },
         };
         Ok((agent, event))
     }
@@ -991,36 +980,88 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     /// given in P by serial units in increasing order, so a snapshot that holds a key holds
     /// every earlier key not yet receipted. So whichever pass reaches a slot first, a key is
     /// never accepted in an earlier key's place, and each pass commits in `ord`. An acceptance is the request:
-    /// the agent's task publishes it to the sidecar, which writes it when the agent is free.
+    /// the consumer's dispatch publishes it to the sidecar, which writes it when the agent is
+    /// free.
     pub fn hand_over(&self) -> Result<Each<AgentId, Handed>, Error> {
-        let (inputs, idle) = self.b.read(|view| Ok::<_, Error>((self.waiting_inputs(view)?, self.b.in_states(O, view, self.me(), &[AgentState::Idle])?.into_iter().map(|a| a.id).collect::<Vec<_>>())))?;
-        let mut out = self.hand_inputs(&inputs);
-        for id in idle {
-            out.push(each("hand over", id.clone(), self.hand_one(&id)));
+        let mut out = Vec::new();
+        let mut after = None;
+        loop {
+            let (inputs, next) = self.b.read(|view| self.waiting_page(view, after))?;
+            out.extend(self.hand_inputs(&inputs));
+            match next {
+                Some(n) => after = Some(n),
+                None => break,
+            }
+        }
+        let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
+        for a in idle {
+            out.push(each("hand over", a.id.clone(), self.hand_one(&a.id)));
         }
         Ok(out)
     }
 
-    /// The first half of X8's ordered pass: the inputs waiting on every side this machine
-    /// answers for, merged by `ord`, each with the agent of this machine it is for.
-    pub fn waiting_inputs(&self, view: &B::View<'_>) -> Result<Vec<Waiting>, Error> {
-        let mut inputs: Vec<Waiting> = Vec::new();
-        let open = self.inputs(view)?;
-        for side in self.sides(view)? {
-            let mut after = None;
-            loop {
-                let page = self.chat.waiting(view, &side, open, after, MOST_PER_PAGE)?;
-                let Some(last) = page.last() else { break };
-                after = last.ord;
-                for p in &page {
-                    if let (Some(ord), Some(agent)) = (p.ord, self.recipient(view, p)?) {
-                        inputs.push(Waiting { ord, agent, key: p.key.clone() });
-                    }
+    /// X8 as the consumer's pass runs it (runtime.md 12.1 item 4): one page of the waiting
+    /// inputs after `after`, in `ord`, one accepting unit each; when no more remain, each idle
+    /// agent's own next messages. Returns the acceptances in the order they committed and
+    /// where the walk goes on, if inputs remain (the pass gives the queue a turn first).
+    pub fn walk(&self, after: Option<workriver_chat::Ord>) -> Result<Walked, Error> {
+        let (inputs, next) = self.b.read(|view| self.waiting_page(view, after))?;
+        let mut accepted = Vec::new();
+        for (agent, r) in self.hand_inputs(&inputs) {
+            if let Ok(Handed::Accepted(key)) = r {
+                accepted.push((agent, key));
+            }
+        }
+        if next.is_none() {
+            let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
+            for a in idle {
+                if let (_, Ok(Handed::Accepted(key))) = each("hand over", a.id.clone(), self.hand_one(&a.id)) {
+                    accepted.push((a.id, key));
                 }
             }
         }
-        inputs.sort_by_key(|w| w.ord);
-        Ok(inputs)
+        Ok(Walked { accepted, next })
+    }
+
+    /// The inputs waiting on every side this machine answers for, after `after`, merged by
+    /// `ord`: at most one page, each with the agent of this machine it is for (one for no
+    /// agent here is passed over); and, when more remain, the `ord` the walk goes on after.
+    fn waiting_page(&self, view: &B::View<'_>, after: Option<workriver_chat::Ord>) -> Result<(Vec<Waiting>, Option<workriver_chat::Ord>), Error> {
+        let open = self.inputs(view)?;
+        let mut page: Vec<workriver_chat::Pending> = Vec::new();
+        let mut full = false;
+        for side in self.sides(view)? {
+            let one = self.chat.waiting(view, &side, open, after, MOST_PER_PAGE)?;
+            full |= one.len() >= MOST_PER_PAGE as usize;
+            page.extend(one.into_iter().filter(|p| p.ord.is_some()));
+        }
+        page.sort_by_key(|p| p.ord);
+        if page.len() > MOST_PER_PAGE as usize {
+            page.truncate(MOST_PER_PAGE as usize);
+            full = true;
+        }
+        let next = if full { page.last().and_then(|p| p.ord) } else { None };
+        let mut inputs = Vec::new();
+        for p in &page {
+            if let (Some(ord), Some(agent)) = (p.ord, self.recipient(view, p)?) {
+                inputs.push(Waiting { ord, agent, key: p.key.clone() });
+            }
+        }
+        Ok((inputs, next))
+    }
+
+    /// The first half of X8's ordered pass, whole: every input waiting, merged by `ord`.
+    pub fn waiting_inputs(&self, view: &B::View<'_>) -> Result<Vec<Waiting>, Error> {
+        let mut all = Vec::new();
+        let mut after = None;
+        loop {
+            let (page, next) = self.waiting_page(view, after)?;
+            all.extend(page);
+            match next {
+                Some(n) => after = Some(n),
+                None => return Ok(all),
+            }
+        }
     }
 
     /// The second half: each input taken up as itself, in the order given, one accepting unit

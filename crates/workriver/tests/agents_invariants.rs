@@ -1,14 +1,16 @@
 //! `agents` under random interleavings, checked against invariants stated once (runtime.md
 //! section 12). A small deterministic generator (fixed seeds, no dependency) drives both sides
-//! one step at a time (runtime.md 12.8) over the real SQLite backend: the daemon's side is each
-//! agent's task and its queue of events, which the test holds and picks from (a commit puts a
-//! `Changed` in every agent's queue, as the store's notice does); the other side is the
-//! stand-in's sidecars and their harnesses. A step is one of: a command or a reaction's pass;
+//! one step at a time (runtime.md 12.8) over the real SQLite backend. The test is the daemon's
+//! one queue: it holds what each source has pending (each connection's frames in their order,
+//! the one "rows changed" a commit leaves, each child's exit, the sweeps completed, the
+//! deadlines the consumer set), chooses which goes in next, and has the real consumer handle
+//! it; the other side is the stand-in's sidecars and their harnesses. A step is one of: a
+//! command or a reaction of `work`;
 //! one event handled; one step of one sidecar (it connects, sends one thing, reads one
 //! request, or does its own work); something its harness does; a fault (a sidecar that dies
 //! at a point of its next write, or alone, or with its harness; a connection dropped; a
 //! harness that dies under a living sidecar; a child that exits early; silence); a daemon
-//! restart. After every step the invariants are checked; at the end both sides settle (every
+//! restart, or a consumer's panic. After every step the invariants are checked; at the end both sides settle (every
 //! sidecar speaks, every event is handled, every turn ends, every reaction runs until nothing
 //! changes) and the end invariants are checked.
 //!
@@ -22,8 +24,7 @@
 
 mod node;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::time::{Duration, SystemTime};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use node::world::model;
 use node::{A, Calling, Node};
@@ -53,14 +54,17 @@ const NOT_KNOWN: &str = "I9 nothing irreversible on 'not known': no row stopped 
 const SETTLES: &str = "I10 once both sides are quiet nothing is owed, nothing is in doubt, and every delivery owed ran to a fitting end";
 const REACTION_FAILS: &str = "I11 no reaction, command or handling fails";
 const TURNS: &str = "I12 a generation's turn never goes down";
-const DEADLINES: &str = "I13 a lost agent's task keeps a deadline to observe it again";
+const DEADLINES: &str = "I13 the consumer keeps a deadline to observe a lost agent again";
 const ORDER: &str = "I14 inputs written in P are accepted in ord across agents: a later one never before an earlier one to another recipient that can take it";
 const STOP_REACHES: &str = "I15 a stop of a turn that runs, with no close accepted, reaches the harness once its sidecar is connected";
 const NO_CLAIM: &str = "I16 no generation is claimed while a close is owed or the row is lost";
 const ONE_OUTCOME: &str = "I17 every request has exactly one outcome: a final receipt only ever becomes confirmed";
-const CLOSE_WHILE_STARTING: &str = "I21 no close of the user's or a teamlead's is accepted while its agent is starting (the user's decision 80)";
+const CLOSE_WHILE_STARTING: &str = "I21 a close accepted while its agent is starting is carried out: nothing is ever written to that generation's harness, and the row ends closed (the user's decision 86)";
 const RELAUNCH: &str = "I22 the daemon claims a launch again by itself only when an earlier daemon may have spawned it; one whose child it saw exit before its harness was up fails instead";
 const STOP_TRUE: &str = "I23 a stop is answered `already_ended` only when it interrupted nothing";
+const ONE_SPAWN: &str = "I19 a generation is spawned at most once, whatever the order of the first events for its agent";
+const CLAIMS_SPAWNED: &str = "I20 an agent claimed while the daemon runs is spawned by the next pass, named by nobody";
+const OWN_CONN: &str = "I24 a request is published to its own agent's connection and to no other";
 const INBOX: &str = "I18 a sidecar writes to its harness only what was published to it on the connection it holds: its inbox is that binding's";
 
 // --- a small generator ---
@@ -245,13 +249,28 @@ mod api;
 
 // --- the run ---
 
-/// The daemon's memory, gone when it dies.
+/// The daemon's one queue as the test holds it, and its one consumer (runtime.md 12.8): what
+/// each source has pending (each connection's frames and its end in the order they arrived
+/// there, each child's exit, the sweeps completed, the one "rows changed", the deadlines the
+/// consumer set); the test chooses which goes in next. Gone when the daemon dies.
 #[derive(Default)]
 struct Daemon {
-    tasks: HashMap<AgentId, Task>,
-    queues: BTreeMap<AgentId, VecDeque<Event>>,
-    /// The agents whose task keeps a deadline.
-    deadlines: HashSet<AgentId>,
+    consumer: Consumer,
+    conns: BTreeMap<Conn, VecDeque<Event>>,
+    exits: BTreeMap<AgentId, VecDeque<Event>>,
+    swept: VecDeque<Event>,
+    changed: bool,
+    deadlines: BTreeSet<AgentId>,
+}
+
+/// Where the next event comes from.
+#[derive(Clone, Debug)]
+enum Source {
+    Conn(Conn),
+    Exit(AgentId),
+    Swept,
+    Changed,
+    Deadline(AgentId),
 }
 
 #[derive(Default)]
@@ -305,8 +324,12 @@ struct Run<'a> {
     stats: BTreeMap<&'static str, usize>,
     /// Sidecars told to be silent.
     silenced: Vec<(AgentId, u32)>,
-    /// What each connection was given: every action of every `owed` published on it.
+    /// What each connection was given: every action published on it.
     published_on: HashMap<Conn, HashSet<String>>,
+    /// The publications the checks have seen.
+    publications: usize,
+    /// Whose each connection is, from the `hello` the entry authenticated on it.
+    conn_agent: HashMap<Conn, AgentId>,
     /// How often each kind of step is chosen ([`KINDS`]): a third of the seeds lean hard on a
     /// few kinds, so that long chains of one kind (faults, harness turns) come up.
     weights: Vec<u32>,
@@ -315,6 +338,9 @@ struct Run<'a> {
     /// The generations that were `starting` when the daemon last started: an earlier daemon
     /// may have spawned them.
     starting_at_restart: HashSet<(AgentId, u32)>,
+    /// The generations closed while `starting`, with the number of effects when the close was
+    /// accepted.
+    closed_starting: HashMap<(AgentId, u32), usize>,
     /// The tasks the teamleads made, by intent: what a review can review.
     made: Vec<(IntentId, workriver::ids::TaskId)>,
 }
@@ -385,104 +411,219 @@ impl<'a> Run<'a> {
 
     // --- the daemon's side ---
 
-    /// Gives `a`'s task an event. "Changed" is one however often it is told, as the daemon's
-    /// notice keeps one (its place among the other events is the test's to choose).
-    fn tell(&mut self, a: &AgentId, e: Event) {
-        self.d.tasks.entry(a.clone()).or_insert_with(|| Task::new(a.clone()));
-        let q = self.d.queues.entry(a.clone()).or_default();
-        if e == Event::Changed && q.contains(&Event::Changed) {
-            return;
-        }
-        q.push_back(e);
-    }
-
-    /// A commit: every agent's task is told its rows may have changed.
-    fn committed(&mut self) {
-        for a in self.f.all() {
-            if a.machine == self.f.n.me {
-                self.tell(&a.id, Event::Changed);
+    /// An event goes to its source. "Rows changed" is one however often it is told.
+    fn tell(&mut self, e: Event) {
+        match &e {
+            Event::Connected { conn, .. } | Event::Notice { conn, .. } | Event::Disconnected { conn } => self.d.conns.entry(*conn).or_default().push_back(e),
+            Event::ChildExited { agent, .. } => self.d.exits.entry(agent.clone()).or_default().push_back(e),
+            Event::Swept(_) => self.d.swept.push_back(e),
+            Event::Changed => self.d.changed = true,
+            Event::Deadline { agent } => {
+                self.d.deadlines.insert(agent.clone());
             }
         }
     }
 
-    /// Handles the next event of `a`.
-    fn handle(&mut self, a: &AgentId) {
-        let Some(e) = self.d.queues.get_mut(a).and_then(VecDeque::pop_front) else { return };
-        let frame = matches!(e, Event::Connected { .. } | Event::Notice { .. });
+    /// A commit: the store's notice, "rows changed", which names no agent.
+    fn committed(&mut self) {
+        self.d.changed = true;
+    }
+
+    /// The sources with something pending; deadlines only with `timers`.
+    fn sources(&self, timers: bool) -> Vec<Source> {
+        let mut out: Vec<Source> = self.d.conns.iter().filter(|(_, q)| !q.is_empty()).map(|(c, _)| Source::Conn(*c)).collect();
+        out.extend(self.d.exits.iter().filter(|(_, q)| !q.is_empty()).map(|(a, _)| Source::Exit(a.clone())));
+        if !self.d.swept.is_empty() {
+            out.push(Source::Swept);
+        }
+        if self.d.changed {
+            out.push(Source::Changed);
+        }
+        if timers {
+            out.extend(self.d.deadlines.iter().map(|a| Source::Deadline(a.clone())));
+        }
+        out
+    }
+
+    /// The consumer handles the next event of `src`: what it left.
+    fn handle(&mut self, src: Source) -> Option<Handled> {
+        let e = match &src {
+            Source::Conn(c) => self.d.conns.get_mut(c)?.pop_front()?,
+            Source::Exit(a) => self.d.exits.get_mut(a)?.pop_front()?,
+            Source::Swept => self.d.swept.pop_front()?,
+            Source::Changed => {
+                if !std::mem::take(&mut self.d.changed) {
+                    return None;
+                }
+                Event::Changed
+            }
+            Source::Deadline(a) => {
+                if !self.d.deadlines.remove(a) {
+                    return None;
+                }
+                Event::Deadline { agent: a.clone() }
+            }
+        };
         let label = format!("{e:?}");
-        let mut task = self.d.tasks.remove(a).expect("its task");
-        let before = self.f.row(a);
-        let stopped = before.as_ref().is_some_and(|r| self.f.stopped(r));
+        let pass = e == Event::Changed;
+        let frame = match &e {
+            Event::Connected { agent, .. } => Some(agent.clone()),
+            Event::Notice { conn, .. } => self.conn_agent.get(conn).cloned(),
+            _ => None,
+        };
+        let before: HashMap<AgentId, Agent> = self.f.all().into_iter().map(|a| (a.id.clone(), a)).collect();
         let effects = self.rt.effects().len();
-        let (published, bound_before) = (self.rt.published(), task.bound());
-        let hello_on = if let Event::Connected { conn, generation, .. } = &e { Some((*conn, *generation)) } else { None };
-        let r = api::handle(&mut task, &self.ag(), e);
-        // What it published, it published on the connection it held: what is owed to that
-        // generation now (the deliveries in progress for it and the stops accepted for it).
-        if self.rt.published() > published
-            && let Some((conn, g)) = task.bound().or(bound_before).or(hello_on)
-        {
-            let owed = self.owed_now(a, g);
-            self.published_on.entry(conn).or_default().extend(owed);
+        let mut consumer = std::mem::take(&mut self.d.consumer);
+        let h = consumer.handle(&self.ag(), e);
+        self.d.consumer = consumer;
+        self.after(&h);
+        self.note(format!("handle {}: {h:?}", label.chars().take(120).collect::<String>()));
+        for f in &h.failures {
+            self.book.violate(REACTION_FAILS, format!("{label}: {f}"));
         }
-        if r.is_err() {
-            // The task's loop observes again after a failure.
-            self.d.deadlines.insert(a.clone());
-        }
-        // A spawn is the task's, from the row it handled: `starting` for that generation and
-        // fenced by nobody, or the next one it claimed in place of a spawn known dead.
+        // A spawn is the consumer's, from the row it read: `starting` for that generation and
+        // fenced by nobody, or the next one, claimed in this handling (by its pass's reactions,
+        // or in place of a spawn known dead; I16 judges the claim).
         for e in self.rt.effects()[effects..].to_vec() {
             if let Effect::Spawn { agent, generation } = e {
-                let fits = before.as_ref().is_some_and(|r| r.state == AgentState::Starting && !r.fenced() && (r.generation == generation || r.generation + 1 == generation));
-                if agent != *a || !fits {
-                    self.book.violate(NOBODY_ASKED, format!("spawn of {agent}/{generation} with the row at {:?}", before.as_ref().map(|r| (r.generation, r.state, r.fenced()))));
+                let was = before.get(&agent);
+                let claimed_now = was.is_some_and(|r| r.generation + 1 == generation) && self.f.row(&agent).is_some_and(|now| now.generation >= generation);
+                let fits = was.is_some_and(|r| r.state == AgentState::Starting && !r.fenced() && r.generation == generation) || claimed_now;
+                if !fits {
+                    self.book.violate(NOBODY_ASKED, format!("spawn of {agent}/{generation} with the row at {:?}", was.map(|r| (r.generation, r.state, r.fenced()))));
                 }
-                if stopped {
+                if was.is_some_and(|r| self.f.stopped(r)) {
                     self.book.violate(STOPPED_TEAM, format!("spawn of {agent}/{generation} after its team stopped"));
                 }
                 if self.user_closed.contains(&agent) {
                     self.book.violate(USER_CLOSE, format!("spawn of {agent}/{generation}, which the user closed"));
                 }
-                // A claim the task made by itself, in place of a launch known dead.
-                if let Some(r) = before.as_ref().filter(|r| r.generation + 1 == generation)
+                // A claim the consumer made by itself, in place of a launch known dead.
+                if let Some(r) = was.filter(|r| r.state == AgentState::Starting && r.generation + 1 == generation)
                     && !self.starting_at_restart.contains(&(agent.clone(), r.generation))
                 {
                     self.book.violate(RELAUNCH, format!("{agent}/{} was launched again as {generation} by the daemon, which spawned it in its present life", r.generation));
                 }
             }
         }
-        if frame {
-            self.heard.insert(a.clone());
+        if let Some(a) = frame {
+            self.heard.insert(a);
         }
-        // The task's loop keeps a deadline from a handling that asked for one until it fires.
-        if let Ok(h) = &r {
-            if h.observe_again {
-                self.d.deadlines.insert(a.clone());
-            } else if label == "Deadline" {
-                self.d.deadlines.remove(a);
+        // What the pass accepted: never for an agent whose close was accepted or whose team
+        // was stopped when it began (runtime.md 12.5).
+        for (a, key) in &h.accepted {
+            if let Some(r) = before.get(a) {
+                if r.fenced() && self.f.row(a).is_some_and(|now| now.generation == r.generation) {
+                    self.book.violate(NOTHING_AFTER_CLOSE, format!("{key:?} accepted for {a}/{}, whose close was accepted", r.generation));
+                }
+                if self.f.stopped(r) {
+                    self.book.violate(STOPPED_TEAM, format!("{key:?} accepted for {a} of a stopped team"));
+                }
             }
         }
-        let row = self.f.row(a);
-        if let Some(row) = &row
-            && row.state == AgentState::Lost
-            && task.bound().is_none()
-            && !self.d.deadlines.contains(a)
-        {
-            self.book.violate(DEADLINES, format!("{a}/{} is lost and its task keeps no deadline after {label}", row.generation));
+        let rows = self.f.all();
+        for row in &rows {
+            if row.state == AgentState::Lost && self.d.consumer.bound(&row.id).is_none() && !self.d.deadlines.contains(&row.id) {
+                self.book.violate(DEADLINES, format!("{}/{} is lost and the consumer keeps no deadline for it after {label}", row.id, row.generation));
+            }
         }
-        self.d.tasks.insert(a.clone(), task);
-        self.note(format!("handle {a}: {}: {r:?}", label.chars().take(120).collect::<String>()));
-        if let Err(e) = r {
-            self.book.violate(REACTION_FAILS, format!("{a}: {label}: {e}"));
+        // I20: after a pass, every claim it could take up was taken up, named by nobody.
+        if pass {
+            for r in &rows {
+                let spawned = self.rt.count(|e| matches!(e, Effect::Spawn { agent, generation } if agent == &r.id && *generation == r.generation)) > 0;
+                if r.state == AgentState::Starting && !r.fenced() && !self.f.stopped(r) && !self.starting_at_restart.contains(&(r.id.clone(), r.generation)) && !spawned {
+                    self.book.violate(CLAIMS_SPAWNED, format!("{}/{} is starting after a pass and was never spawned", r.id, r.generation));
+                }
+            }
+        }
+        Some(h)
+    }
+
+    /// What a handling asked of the shell: deadlines, a pass again; the sweeps it started
+    /// complete as events; and what it published, checked (I24) and kept for I18.
+    fn after(&mut self, h: &Handled) {
+        self.d.deadlines.extend(h.deadlines.iter().cloned());
+        if h.walk_on || h.pass_again {
+            self.d.changed = true;
+        }
+        for s in self.rt.take_swept() {
+            self.tell(Event::Swept(s));
+        }
+        let all = self.rt.publications();
+        for p in &all[self.publications..] {
+            let requests = match &p.what {
+                Publish::Owed(rs) => rs.clone(),
+                Publish::Ask(r) => vec![r.clone()],
+            };
+            let given = self.published_on.entry(p.conn).or_default();
+            given.extend(requests.iter().map(|r| r.action.to_string()));
+            let Some((owner, g)) = p.to.clone() else { continue };
+            for r in &requests {
+                let whose = self.whose(&r.action);
+                if whose.as_ref().is_some_and(|w| w != &owner) || r.generation != g {
+                    self.book.violate(OWN_CONN, format!("{} of {whose:?} generation {} was published on {:?}, {owner}/{g}'s", r.action, r.generation, p.conn));
+                }
+            }
+        }
+        self.publications = all.len();
+    }
+
+    /// The agent a request is for, from its own row.
+    fn whose(&self, action: &ActionId) -> Option<AgentId> {
+        if let Some(key) = action.delivery_key() {
+            return self.f.message(&key.message).and_then(|m| m.receipt).and_then(|r| r.target).map(|(a, _)| a);
+        }
+        if let Some(rest) = action.as_str().strip_prefix("close:") {
+            return rest.split_once('/').and_then(|(a, _)| AgentId::parse(a).ok());
+        }
+        self.f.n.orders().into_iter().find(|(a, ..)| a == action).map(|(_, _, _, who, _)| who)
+    }
+
+    fn handle_any(&mut self) {
+        let timers = self.rng.chance(10);
+        let sources = self.sources(timers);
+        if let Some(src) = self.rng.pick(&sources) {
+            self.handle(src);
         }
     }
 
-    /// What is owed to `a`'s generation `g` now: its deliveries in progress and its stops.
-    fn owed_now(&self, a: &AgentId, g: u32) -> HashSet<String> {
-        let target = Some((a.clone(), g));
-        let mut out: HashSet<String> = self.f.in_progress().into_iter().filter(|d| d.receipt.target == target).map(|d| agents::ActionId::delivery(&d.key).to_string()).collect();
-        out.extend(self.f.n.orders().into_iter().filter(|(_, state, _, who, at)| state == "accepted" && who == a && *at == g).map(|(action, ..)| action.to_string()));
-        out
+    /// Every event pending, handled, the timers' aside.
+    fn drain_daemon(&mut self) -> bool {
+        let mut any = false;
+        for _ in 0..100_000 {
+            let Some(src) = self.sources(false).into_iter().next() else { break };
+            any = true;
+            self.handle(src);
+        }
+        any
+    }
+
+    /// The daemon dies (`panic`: its consumer panics, the process lives): the queue and the
+    /// consumer's memory are dropped, every connection with them, and a new consumer begins
+    /// as at the daemon's start.
+    fn restart(&mut self, panic: bool) {
+        self.note(format!("restart: the {} dies", if panic { "consumer" } else { "daemon" }));
+        self.starting_at_restart = self.f.all().into_iter().filter(|a| a.state == AgentState::Starting).map(|a| (a.id.clone(), a.generation)).collect();
+        if panic {
+            self.rt.hang_up_all();
+            // What the hang-ups say goes to a queue that is gone.
+            for (a, g) in self.rt.sidecars() {
+                while self.rt.send(&a, g).is_some_and(|o| matches!(o, Out::Hangup { .. })) {}
+            }
+        } else {
+            self.rt.daemon_gone();
+        }
+        self.d = Daemon::default();
+        match api::begin(&self.ag()) {
+            Ok((consumer, h)) => {
+                self.d.consumer = consumer;
+                self.after(&h);
+                for f in &h.failures {
+                    self.book.violate(REACTION_FAILS, format!("the consumer's beginning: {f}"));
+                }
+            }
+            Err(e) => self.book.violate(REACTION_FAILS, format!("the consumer's beginning: {e}")),
+        }
     }
 
     /// One step of `a`'s sidecar of generation `g` that may write to its harness; what it
@@ -504,40 +645,6 @@ impl<'a> Run<'a> {
         did
     }
 
-    fn handle_any(&mut self) {
-        let waiting: Vec<AgentId> = self.d.queues.iter().filter(|(_, q)| !q.is_empty()).map(|(a, _)| a.clone()).collect();
-        if let Some(a) = self.rng.pick(&waiting) {
-            self.handle(&a);
-        }
-    }
-
-    fn drain_daemon(&mut self) -> bool {
-        let mut any = false;
-        for _ in 0..100_000 {
-            let Some(a) = self.d.queues.iter().find(|(_, q)| !q.is_empty()).map(|(a, _)| a.clone()) else { break };
-            any = true;
-            self.handle(&a);
-        }
-        any
-    }
-
-    fn restart(&mut self) {
-        self.note("restart: the daemon dies".into());
-        self.starting_at_restart = self.f.all().into_iter().filter(|a| a.state == AgentState::Starting).map(|a| (a.id.clone(), a.generation)).collect();
-        self.rt.daemon_gone();
-        self.d = Daemon::default();
-        match api::tasks_at_start(&self.ag()) {
-            Ok(tasks) => {
-                for t in tasks {
-                    let a = t.agent().clone();
-                    self.d.tasks.insert(a.clone(), t);
-                    self.d.queues.entry(a).or_default().push_back(Event::Changed);
-                }
-            }
-            Err(e) => self.book.violate(REACTION_FAILS, format!("the daemon's start: {e}")),
-        }
-    }
-
     // --- the sidecars' side ---
 
     /// What a sidecar sent arrives at the daemon, through the entry.
@@ -545,13 +652,16 @@ impl<'a> Run<'a> {
         let Some(out) = self.rt.send(a, g) else { return false };
         let ag = self.ag();
         let e = match out {
-            Out::Hello { conn, token, hello } => api::frame(&ag, self.f, &token, conn, Frame::Hello(hello)),
+            Out::Hello { conn, token, hello } => {
+                self.conn_agent.insert(conn, a.clone());
+                api::frame(&ag, self.f, &token, conn, Frame::Hello(hello))
+            }
             Out::Notice { conn, token, notice } => api::frame(&ag, self.f, &token, conn, Frame::Notice(notice)),
             Out::Hangup { conn } => Some(Event::Disconnected { conn }),
-            Out::Exit { child, error } => Some(Event::ChildExited { child, error }),
+            Out::Exit { agent, generation, child, error } => Some(Event::ChildExited { agent, child, generation, error }),
         };
         if let Some(e) = e {
-            self.tell(a, e);
+            self.tell(e);
         }
         true
     }
@@ -683,46 +793,25 @@ impl<'a> Run<'a> {
 
     // --- commands and reactions ---
 
+    /// `work`'s reactions that `agents` follows (X1 claims a teamlead, X2 stops a team), each
+    /// a commit; `agents`' own reactions are the consumer's pass, which their commits queue.
     fn pass(&mut self) {
         let f = self.f;
-        let ag = self.ag();
-        let which = self.rng.below(11);
-        let r = match which {
-            0..=1 => {
-                let w = f.work();
-                (|| {
-                    for i in w.teams_to_start()? {
-                        w.start_team(&Caller::workriver(), &i)?;
-                    }
-                    Ok::<_, Error>(())
-                })()
+        let w = f.work();
+        let which = self.rng.below(3);
+        let r = (|| {
+            if which < 2 {
+                for i in w.teams_to_start()? {
+                    w.start_team(&Caller::workriver(), &i)?;
+                }
+            } else {
+                for i in w.teams_to_stop()? {
+                    w.stop_team(&Caller::workriver(), &i)?;
+                }
             }
-            // X2's two writes, each a step of its own.
-            2 => {
-                let w = f.work();
-                (|| {
-                    for i in w.teams_to_stop()? {
-                        w.stop_team(&Caller::workriver(), &i)?;
-                    }
-                    Ok::<_, Error>(())
-                })()
-            }
-            3 => {
-                let w = f.work();
-                (|| {
-                    for i in f.intents.iter().filter(|i| f.team(i).is_some_and(|t| t.state == TeamState::Stopped)) {
-                        let named = w.stop_team(&Caller::workriver(), i)?;
-                        api::close_for_stopped(&ag, &named)?;
-                    }
-                    Ok::<_, Error>(())
-                })()
-            }
-            4 => api::recover(&ag),
-            5 => api::managers(&ag),
-            6..=9 => self.hand_over().map(drop),
-            _ => api::remind(&ag, SystemTime::now() + Duration::from_secs(3600)),
-        };
-        let name = ["x1", "x1", "x2 stop", "x2 close", "recover", "managers", "hand_over", "hand_over", "hand_over", "hand_over", "remind"][which];
+            Ok::<_, Error>(())
+        })();
+        let name = ["x1", "x1", "x2 stop"][which];
         self.count(name);
         self.note(format!("pass {name}: {r:?}"));
         if let Err(e) = r {
@@ -731,36 +820,20 @@ impl<'a> Run<'a> {
         self.committed();
     }
 
-    /// X8, judged against I7: no acceptance for an agent whose team was stopped when the pass
-    /// began.
-    /// I21: a close accepted for a generation its row was `starting` at, just before.
-    fn refused_while_starting(&mut self, was: Option<&Agent>, g: u32, accepted: bool) {
+    /// I21: a close accepted for a generation its row was `starting` at, just before, is
+    /// followed from here on.
+    fn close_while_starting(&mut self, was: Option<&Agent>, g: u32, accepted: bool) {
         if accepted && let Some(r) = was.filter(|r| r.state == AgentState::Starting && r.generation == g) {
-            self.book.violate(CLOSE_WHILE_STARTING, format!("the close of {}/{g} was accepted while it was starting", r.id));
+            let at = self.rt.effects().len();
+            self.closed_starting.entry((r.id.clone(), g)).or_insert(at);
         }
     }
 
-    fn hand_over(&mut self) -> Result<Vec<(AgentId, DeliveryKey)>, Error> {
-        let before: HashMap<AgentId, Agent> = self.f.all().into_iter().map(|a| (a.id.clone(), a)).collect();
-        let accepted = api::hand_over(&self.ag())?;
-        for (a, key) in &accepted {
-            // No delivery is accepted after the fence (runtime.md 12.5).
-            if let Some(r) = before.get(a)
-                && r.fenced()
-                && self.f.row(a).is_some_and(|now| now.generation == r.generation)
-            {
-                self.book.violate(NOTHING_AFTER_CLOSE, format!("{key:?} accepted for {a}/{}, whose close was accepted", r.generation));
-            }
-        }
-        for (a, key) in &accepted {
-            let row = self.rows_at_start.get(a);
-            if let Some(i) = row.and_then(|r| r.intent.as_ref())
-                && self.stopped_at_start.contains(i)
-            {
-                self.book.violate(STOPPED_TEAM, format!("{key:?} accepted for {a} of a stopped team"));
-            }
-        }
-        Ok(accepted)
+    /// A commit, and its "rows changed" handled now: the pass's acceptances, in the order
+    /// they committed.
+    fn pass_now(&mut self) -> Vec<(AgentId, DeliveryKey)> {
+        self.committed();
+        self.handle(Source::Changed).map(|h| h.accepted).unwrap_or_default()
     }
 
     /// The workers among `rows`: mostly those a delivery is in progress for, when there are.
@@ -778,7 +851,8 @@ impl<'a> Run<'a> {
         match self.rng.below(24) {
             // The user closes an agent, mostly one not closed yet.
             0..=1 => {
-                if !self.rng.chance(50) {
+                // Not too often: a closed agent stays closed until the user starts it again.
+                if !self.rng.chance(20) {
                     return;
                 }
                 let open: Vec<Agent> = rows.iter().filter(|a| a.state != AgentState::Closed).cloned().collect();
@@ -787,7 +861,7 @@ impl<'a> Run<'a> {
                 let was = f.row(&a.id);
                 let r = api::user_close(f, &a.id, g);
                 self.note(format!("the user closes {}/{g}: {r:?}", a.id));
-                self.refused_while_starting(was.as_ref(), g, matches!(r, Ok(true)));
+                self.close_while_starting(was.as_ref(), g, matches!(r, Ok(true)));
                 match r {
                     Ok(true) if f.row(&a.id).is_some_and(|r| r.closed_by == Some(By::Human) && r.closed_generation == Some(g)) => {
                         self.user_closed.insert(a.id.clone());
@@ -804,7 +878,7 @@ impl<'a> Run<'a> {
                 let Some(tl) = f.caller(self.rt, &lead) else { return };
                 let was = f.row(&w.id);
                 let r = api::close(&ag, &tl, &w.id, w.generation);
-                self.refused_while_starting(was.as_ref(), w.generation, r.is_ok());
+                self.close_while_starting(was.as_ref(), w.generation, r.is_ok());
                 self.note(format!("the teamlead closes {}/{}: {r:?}", w.id, w.generation));
             }
             // The teamlead starts a worker.
@@ -852,7 +926,7 @@ impl<'a> Run<'a> {
             // The user abandons an intent; one is always left.
             8 | 15 => {
                 let live: Vec<IntentId> = f.intents.iter().filter(|i| f.team(i).is_none_or(|t| t.state != TeamState::Stopped)).cloned().collect();
-                if live.len() < 2 || !self.rng.chance(40) {
+                if live.len() < 2 || !self.rng.chance(15) {
                     return;
                 }
                 let i = self.rng.pick(&live).unwrap();
@@ -930,13 +1004,11 @@ impl<'a> Run<'a> {
         self.committed();
     }
 
-    /// Often, X8 at once, as the change notice of a new message wakes it.
+    /// Often, the pass at once, as the change notice of a new message wakes it.
     fn kick(&mut self) {
         if self.rng.chance(60) {
-            if let Err(e) = self.hand_over() {
-                self.book.violate(REACTION_FAILS, format!("hand_over: {e}"));
-            }
-            self.count("hand_over");
+            self.pass_now();
+            self.count("pass at once");
         }
     }
 
@@ -978,13 +1050,7 @@ impl<'a> Run<'a> {
         }
         let mut seen: HashSet<AgentId> = HashSet::new();
         let expected: Vec<MessageId> = posts.iter().filter(|(_, to, v)| !v && seen.insert(to.clone())).map(|(m, _, _)| m.clone()).collect();
-        let got: Vec<MessageId> = match self.hand_over() {
-            Ok(a) => a.into_iter().map(|(_, k)| k.message).filter(|m| posts.iter().any(|p| &p.0 == m)).collect(),
-            Err(e) => {
-                self.book.violate(REACTION_FAILS, format!("hand_over: {e}"));
-                return;
-            }
-        };
+        let got: Vec<MessageId> = self.pass_now().into_iter().map(|(_, k)| k.message).filter(|m| posts.iter().any(|p| &p.0 == m)).collect();
         self.note(format!("probe: order expected {expected:?}, got {got:?}"));
         if got != expected {
             self.book.violate(ORDER, format!("the pass accepted {got:?}; the text orders {expected:?}"));
@@ -1041,32 +1107,26 @@ impl<'a> Run<'a> {
         let to = if a.role == Role::Teamlead { Recipient::Teamlead } else { Recipient::Agent(a.id.clone()) };
         let Ok(m) = f.user_post(a.intent.as_ref().unwrap(), to, &format!("race [{}]", self.probes)) else { return };
         self.posted.push(m);
-        let _ = self.hand_over();
+        self.pass_now();
         self.committed();
         let g = a.generation;
         for _ in 0..12 {
             match self.rng.below(10) {
-                0..=2 => {
-                    if let Some(q) = self.d.queues.get(&a.id)
-                        && !q.is_empty()
-                    {
-                        self.handle(&a.id);
-                    }
-                }
+                0..=2 => self.handle_any(),
                 3..=4 => {
                     let _ = self.act(&a.id, g, |rt| rt.read(&a.id, g) || rt.work(&a.id, g)) || self.deliver(&a.id, g);
                 }
-                5 => {
+                5 if self.rng.chance(30) => {
                     let was = f.row(&a.id);
                     let r = api::user_close(f, &a.id, g);
-                    self.refused_while_starting(was.as_ref(), g, matches!(r, Ok(true)));
+                    self.close_while_starting(was.as_ref(), g, matches!(r, Ok(true)));
                     self.note(format!("race: the user closes {}/{g}: {r:?}", a.id));
                     if matches!(r, Ok(true)) {
                         self.user_closed.insert(a.id.clone());
                     }
                     self.committed();
                 }
-                6 => {
+                6 if self.rng.chance(20) => {
                     let i = a.intent.clone().unwrap();
                     if f.intents.iter().filter(|i| f.team(i).is_none_or(|t| t.state != TeamState::Stopped)).count() >= 2 {
                         let r = f.work().abandon(&f.user, &i, None);
@@ -1082,7 +1142,8 @@ impl<'a> Run<'a> {
                 }
                 _ => {
                     if self.rng.chance(30) {
-                        self.restart();
+                        let panic = self.rng.chance(40);
+                        self.restart(panic);
                     }
                 }
             }
@@ -1101,13 +1162,13 @@ impl<'a> Run<'a> {
         let f = self.f;
         for d in f.in_progress() {
             let Some((a, g)) = d.receipt.target.clone() else { continue };
-            let bound = self.d.tasks.get(&a).and_then(Task::bound).is_some_and(|(c, bg)| bg == g && self.rt.conn(&a, g) == Some(c));
+            let bound = self.d.consumer.bound(&a).is_some_and(|(c, bg)| bg == g && self.rt.conn(&a, g) == Some(c));
             if bound && self.rt.alive(&a, g) && !silent.contains(&(a.clone(), g)) && self.rt.record(&a, g, &agents::ActionId::delivery(&d.key)).is_none() {
                 self.book.violate(SETTLES, format!("{:?} is owed to {a}/{g}, whose sidecar is bound and quiet, and it never got it", d.key));
             }
         }
         for a in f.all() {
-            let bound = self.d.tasks.get(&a.id).and_then(Task::bound).is_some_and(|(c, g)| g == a.generation && self.rt.conn(&a.id, g) == Some(c));
+            let bound = self.d.consumer.bound(&a.id).is_some_and(|(c, g)| g == a.generation && self.rt.conn(&a.id, g) == Some(c));
             if bound && a.state == AgentState::Starting && !a.fenced() && self.rt.alive(&a.id, a.generation) && !silent.contains(&(a.id.clone(), a.generation)) && !self.rt.harness_up(&a.id, a.generation) {
                 self.book.violate(SETTLES, format!("{}/{} said hello and its harness is not up once both sides are quiet", a.id, a.generation));
             }
@@ -1144,13 +1205,15 @@ impl<'a> Run<'a> {
                 self.fault();
             }
             "restart" if self.rng.chance(50) => {
-                self.count("restart");
-                self.restart();
+                let panic = self.rng.chance(40);
+                self.count(if panic { "the consumer panics" } else { "restart" });
+                self.restart(panic);
             }
+            // A timer the consumer set fires.
             "deadline" => {
-                let all = self.f.all();
-                if let Some(a) = self.rng.pick(&all) {
-                    self.tell(&a.id, Event::Deadline);
+                let set: Vec<AgentId> = self.d.deadlines.iter().cloned().collect();
+                if let Some(a) = self.rng.pick(&set) {
+                    self.handle(Source::Deadline(a));
                 }
             }
             "quiet" => self.probe_quiet(),
@@ -1208,27 +1271,27 @@ impl<'a> Run<'a> {
             self.rt.silent(&a, g, false);
             self.rt.revive(&a, g);
         }
-        let ag = self.ag();
         for round in 0..20 {
             let before = (self.rt.effects().len(), self.f.all(), self.f.in_progress().len());
             self.begin();
             let w = self.f.work();
-            let mut r = (|| {
+            let r = (|| {
                 for i in w.teams_to_stop()? {
-                    let named = w.stop_team(&Caller::workriver(), &i)?;
-                    api::close_for_stopped(&ag, &named)?;
+                    w.stop_team(&Caller::workriver(), &i)?;
                 }
                 for i in w.teams_to_start()? {
                     w.start_team(&Caller::workriver(), &i)?;
                 }
-                api::recover(&ag)?;
-                api::managers(&ag)
+                Ok::<_, Error>(())
             })();
-            if r.is_ok() {
-                r = self.hand_over().map(drop);
-            }
             if let Err(e) = r {
                 self.book.violate(REACTION_FAILS, format!("settle: {e}"));
+            }
+            self.committed();
+            self.quiet(round > 2);
+            // Every timer fires.
+            for a in self.d.deadlines.clone() {
+                self.handle(Source::Deadline(a));
             }
             self.committed();
             self.quiet(round > 2);
@@ -1282,6 +1345,17 @@ impl<'a> Run<'a> {
                 _ => {}
             }
         }
+        for ((a, g), at) in self.closed_starting.clone() {
+            for e in &effects[at..] {
+                let wrote = match e {
+                    Effect::Prompt { agent, generation, .. } | Effect::Interrupt { agent, generation, .. } | Effect::Answer { agent, generation, .. } => agent == &a && *generation == g,
+                    _ => false,
+                };
+                if wrote {
+                    self.book.violate(CLOSE_WHILE_STARTING, format!("{e:?} after {a}/{g}'s close was accepted while it was starting"));
+                }
+            }
+        }
         self.seen = effects.len();
         let interrupted: HashSet<String> = effects.iter().filter_map(|e| if let Effect::Interrupt { action, .. } = e { Some(action.to_string()) } else { None }).collect();
         for (action, _, result, agent, generation) in f.n.orders() {
@@ -1304,7 +1378,7 @@ impl<'a> Run<'a> {
         }
         for (k, n) in per {
             if n > 1 {
-                self.book.violate(ONCE, format!("{k} had {n} effects"));
+                self.book.violate(if k.starts_with("spawn ") { ONE_SPAWN } else { ONCE }, format!("{k} had {n} effects"));
             }
         }
         for a in &rows {
@@ -1338,13 +1412,18 @@ impl<'a> Run<'a> {
                 }
                 // I16: a claim only of a generation known dead with no close owed, or closed and
                 // accounted for.
-                if a.generation > p.generation && (p.close_owed() || p.state == AgentState::Lost) {
-                    self.book.violate(NO_CLAIM, format!("{} claimed generation {} while {:?} with close owed {}", a.id, a.generation, p.state, p.close_owed()));
+                // A handling may observe a lost row dead and claim in its pass, or account for a
+                // close and claim: what must hold is that the old generation no longer runs and
+                // its close, if one was owed, was accounted for.
+                let close_left = p.close_owed() && !(a.closed_generation == Some(p.generation) && a.close_outcome.is_some());
+                let lost_alive = p.state == AgentState::Lost && up.contains(&p.generation);
+                if a.generation > p.generation && (close_left || lost_alive) {
+                    self.book.violate(NO_CLAIM, format!("{} claimed generation {} while {:?} with close owed {}, generation {} up {}", a.id, a.generation, p.state, p.close_owed(), p.generation, lost_alive));
                 }
             }
             // I6, quiet: everything the sidecar said is applied.
-            let bound = self.d.tasks.get(&a.id).and_then(Task::bound);
-            let queue_empty = self.d.queues.get(&a.id).is_none_or(VecDeque::is_empty);
+            let bound = self.d.consumer.bound(&a.id);
+            let queue_empty = bound.is_none_or(|(c, _)| self.d.conns.get(&c).is_none_or(VecDeque::is_empty));
             let conn = self.rt.conn(&a.id, a.generation);
             if bound.is_some_and(|(c, g)| Some(c) == conn && g == a.generation) && queue_empty && self.rt.pending(&a.id, a.generation).0 == 0 && self.rt.harness_up(&a.id, a.generation) && a.state != AgentState::WaitingQuota {
                 let running = self.rt.running(&a.id, a.generation).is_some();
@@ -1384,6 +1463,13 @@ impl<'a> Run<'a> {
         }
         if !end {
             return;
+        }
+        for (a, g) in self.closed_starting.keys() {
+            if let Some(r) = rows.iter().find(|r| &r.id == a && r.generation == *g)
+                && !(r.state == AgentState::Closed && r.accounted())
+            {
+                self.book.violate(CLOSE_WHILE_STARTING, format!("{a}/{g} was closed while starting and is {:?} at the end", r.state));
+            }
         }
         for a in &rows {
             let stopped = f.stopped(a);
@@ -1496,9 +1582,12 @@ fn one(seed: u64) -> Vec<String> {
         stats: BTreeMap::new(),
         silenced: Vec::new(),
         published_on: HashMap::new(),
+        publications: 0,
+        conn_agent: HashMap::new(),
         weights: weights(seed),
         harness_w: focus(seed, 0x4a55, &HARNESS),
         starting_at_restart: HashSet::new(),
+        closed_starting: HashMap::new(),
         fault_w: focus(seed, 0xfa17, &FAULTS),
         made: Vec::new(),
     };
@@ -1506,16 +1595,17 @@ fn one(seed: u64) -> Vec<String> {
     if seed.is_multiple_of(2) {
         rt.dedupes_prompts(true);
     }
-    // The manager and the teams come up the ordinary way.
+    // The daemon starts; the manager (X12, in its first pass) and the teams come up the
+    // ordinary way.
     run.begin();
-    let ag = run.ag();
-    let started = api::managers(&ag).and_then(|()| {
+    run.restart(false);
+    let started = (|| {
         let w = f.work();
         for i in w.teams_to_start()? {
             w.start_team(&Caller::workriver(), &i)?;
         }
-        Ok(())
-    });
+        Ok::<_, Error>(())
+    })();
     if let Err(e) = started {
         run.book.violate(REACTION_FAILS, format!("the start: {e}"));
     }
@@ -1529,7 +1619,7 @@ fn one(seed: u64) -> Vec<String> {
         }
     }
     if std::env::var("AGENTS_STATS").is_ok() {
-        let rows: Vec<String> = f.all().iter().map(|a| format!("{:?}/{}:{:?}{}{}", a.role, a.generation, a.state, if run.d.tasks.get(&a.id).and_then(Task::bound).is_some() { " bound" } else { "" }, if rt.alive(&a.id, a.generation) { " alive" } else { "" })).collect();
+        let rows: Vec<String> = f.all().iter().map(|a| format!("{:?}/{}:{:?}{}{}", a.role, a.generation, a.state, if run.d.consumer.bound(&a.id).is_some() { " bound" } else { "" }, if rt.alive(&a.id, a.generation) { " alive" } else { "" })).collect();
         eprintln!("seed {seed} before settling: {rows:?}");
     }
     if run.book.violations.is_empty() {

@@ -1,45 +1,62 @@
-//! The agent's task (runtime.md 12.1 item 4): the one writer of what its sidecar says is so.
+//! The daemon's one consumer (runtime.md 12.1 item 4): it takes the events of the daemon's
+//! one queue one at a time and handles each in units that read the agent's row and write by
+//! runtime.md 12.3's table. It is the only writer of what a sidecar says is so, the only one
+//! that binds a connection, publishes (the dispatch, its own step) and spawns.
 //!
-//! [`Task::handle`] takes one event and handles it in one unit that reads the agent's row and
-//! writes by runtime.md 12.3's table (and, for a notice that settles a delivery receipted on
-//! another side, a unit of that side after it). It calls the runtime only after its unit
-//! returned. It waits for nothing. The task's memory (the binding, the child it spawned) is
-//! no record: a daemon that restarts makes new tasks, which observe first.
+//! [`Consumer::handle`] is a plain function of one event; the daemon's thread
+//! ([`super::Daemon`]) is a loop around it, and the tests are the queue: they choose the next
+//! event and call it. Its memory (per agent: the binding and what was published on it, the
+//! child held, a spawn made, an exit kept, a sweep under way; the connections' map; the
+//! generations found `starting` when it began) is no record: a consumer begun again, at the
+//! daemon's start or after a panic, reads the rows and observes first.
 
-use std::time::SystemTime;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, SystemTime};
 
 use workriver_chat::{Reason, Turn};
 
 use super::*;
 
-/// The daemon's memory of one agent: which connection is bound, which child it spawned.
-#[derive(Debug)]
-pub struct Task {
-    agent: AgentId,
+/// One agent's entry in the consumer's memory (runtime.md 12.1 item 4).
+#[derive(Debug, Default)]
+struct Entry {
     /// The connection bound by the last `hello` it took, and that sidecar's generation.
     bound: Option<(Conn, u32)>,
-    /// The sidecar child this daemon spawned and holds, and its generation.
+    /// The requests published on that binding, each with whether its outcome was applied.
+    published: HashMap<ActionId, bool>,
+    /// The sidecar child it holds, and its generation.
     child: Option<(ChildId, u32)>,
-    /// The generation this task spawned, whether or not its child still runs.
+    /// The generation it spawned in its life, whether or not its child still runs.
     spawned: Option<u32>,
-    /// The generation that was `starting` when this daemon started: an earlier daemon may
-    /// have spawned it, so it is observed before anything is spawned (runtime.md 12.2).
-    unsure: Option<u32>,
     /// The child it spawned for this generation exited before its harness was reported up,
-    /// with why, while the machine did not show that generation dead yet: kept until it does,
-    /// and then the launch fails with it (runtime.md 12.1 item 5, X11).
+    /// with why, while the generation was not known dead: kept until it is, and then the
+    /// launch fails with it (runtime.md 12.1 item 5).
     exited: Option<(u32, String)>,
+    /// The sweep of a dead generation's marker under way for its close: the generation and
+    /// the close's action id (runtime.md 12.2).
+    sweeping: Option<(u32, ActionId)>,
+    /// The generation whose owed close it has observed once with no sidecar bound.
+    looked_at_close: Option<u32>,
 }
 
-/// What a handling leaves for the task's loop.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What a handling leaves for the daemon's loop.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Handled {
-    /// It observed "not known": observe again at [`OBSERVE_AGAIN`] (runtime.md 12.2).
-    pub observe_again: bool,
+    /// The agents whose deadline is (re)set: observe each again at [`OBSERVE_AGAIN`].
+    pub deadlines: Vec<AgentId>,
+    /// The pass could not read its rows: one more "rows changed" after a pause.
+    pub pass_again: bool,
+    /// The walk of waiting inputs stopped at a page and goes on: one more "rows changed"
+    /// behind the events now in the queue.
+    pub walk_on: bool,
+    /// The acceptances of X8 this handling's pass made, in the order they committed.
+    pub accepted: Vec<(AgentId, DeliveryKey)>,
+    /// When the next idle reminder is due (X14), if one is.
+    pub remind_at: Option<SystemTime>,
+    /// What failed in this handling (logged, and left for the next event): for the machine
+    /// page and the tests.
+    pub failures: Vec<String>,
 }
-
-const QUIET: Handled = Handled { observe_again: false };
-const AGAIN: Handled = Handled { observe_again: true };
 
 /// What an in-progress delivery owed to the sidecar turned out to be when it was read.
 enum Owed {
@@ -48,83 +65,142 @@ enum Owed {
     Lost(Side, DeliveryKey),
 }
 
-impl Task {
-    /// The task of an agent first met while this daemon runs: every `starting` generation it
-    /// sees was claimed after this daemon started, so none was spawned yet.
-    pub fn new(agent: AgentId) -> Task {
-        Task { agent, bound: None, child: None, spawned: None, unsure: None, exited: None }
-    }
+/// The daemon's one consumer.
+#[derive(Debug, Default)]
+pub struct Consumer {
+    agents: HashMap<AgentId, Entry>,
+    /// Which agent and generation each bound connection is: only the consumer writes it.
+    conns: HashMap<Conn, (AgentId, u32)>,
+    /// The generations found `starting` when it began: an earlier consumer may have spawned
+    /// them, so each is observed before any spawn (runtime.md 12.2).
+    unsure: HashSet<(AgentId, u32)>,
+    /// Where X8's walk of waiting inputs goes on in the next pass (runtime.md 12.1 item 4).
+    walk: Option<workriver_chat::Ord>,
+}
 
-    /// The task of an agent found at the daemon's start; `starting` is the generation its row
-    /// was `starting` at then, if it was.
-    pub fn at_start(agent: AgentId, starting: Option<u32>) -> Task {
-        Task { unsure: starting, ..Task::new(agent) }
-    }
-
-    pub fn agent(&self) -> &AgentId {
-        &self.agent
-    }
-
-    /// The connection bound now, and its generation.
-    pub fn bound(&self) -> Option<(Conn, u32)> {
-        self.bound
-    }
-
-    /// Handles one event (runtime.md 12.1 item 4). A failure of any unit ends the binding
-    /// the task holds (runtime.md 12.3: the sidecar says `hello` again and `owed` recovers
-    /// what was owed) and is returned; the task's loop then observes again at
-    /// [`OBSERVE_AGAIN`], so no failure is left with no event to wake it.
-    pub fn handle<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Result<Handled, Error>
+impl Consumer {
+    /// A consumer begun as at the daemon's start (runtime.md 12.7): it reads the rows, takes
+    /// every `starting` generation as one to observe before any spawn, observes each agent
+    /// whose close is not accounted for, and runs a pass. A failure to read the rows fails
+    /// the beginning (the loop tries again after a pause); one agent's failure is that
+    /// agent's (its deadline is set).
+    pub fn begin<B>(ag: &Agents<'_, B>) -> Result<(Consumer, Handled), Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
-        let r = self.handle_one(ag, event);
-        if r.is_err()
-            && let Some((conn, _)) = self.bound.take()
-        {
-            ag.runtime.hang_up(conn);
+        let rows = ag.b.read(|view| Ok::<_, Error>(ag.b.in_states(O, view, ag.me(), &AgentState::ALL)?))?;
+        let mut c = Consumer { unsure: rows.iter().filter(|a| a.state == AgentState::Starting).map(|a| (a.id.clone(), a.generation)).collect(), ..Consumer::default() };
+        let mut out = Handled::default();
+        for a in rows.iter().filter(|a| !a.accounted()) {
+            let r = c.observe(ag, &a.id, &mut out);
+            c.failed(ag, &a.id, r, &mut out);
         }
-        r
+        c.pass(ag, &mut out);
+        Ok((c, out))
     }
 
-    fn handle_one<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Result<Handled, Error>
+    /// The connection bound now for `agent`, and its generation.
+    pub fn bound(&self, agent: &AgentId) -> Option<(Conn, u32)> {
+        self.agents.get(agent).and_then(|e| e.bound)
+    }
+
+    /// Whether it holds a sweep under way for that agent's close.
+    pub fn sweeping(&self, agent: &AgentId) -> bool {
+        self.agents.get(agent).is_some_and(|e| e.sweeping.is_some())
+    }
+
+    fn entry(&mut self, agent: &AgentId) -> &mut Entry {
+        self.agents.entry(agent.clone()).or_default()
+    }
+
+    /// Handles one event of the daemon's one queue. A failure of a unit is that agent's: it
+    /// is logged, the agent's binding is ended (runtime.md 12.3) and its deadline set; the
+    /// consumer goes on with the next event (runtime.md 12.1 item 4).
+    pub fn handle<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Handled
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
+        let mut out = Handled::default();
         match event {
-            Event::Connected { conn, generation, hello } => self.connected(ag, conn, generation, &hello),
-            Event::Notice { conn, generation, notice } => {
-                if self.bound != Some((conn, generation)) {
-                    tracing::info!(agent = %self.agent, generation, ?conn, "a notice of a connection that is not bound now is dropped");
-                    return Ok(QUIET);
-                }
-                // 12.3: a unit that fails ends the binding before another notice of it is
-                // applied (`handle`); `hello` and `owed` recover what it carried.
-                ag.apply(&self.agent, generation, &notice).map(|()| QUIET)
+            Event::Connected { conn, agent, generation, hello } => {
+                let r = self.connected(ag, conn, &agent, generation, &hello);
+                self.failed(ag, &agent, r, &mut out);
+            }
+            Event::Notice { conn, notice } => {
+                let Some((agent, generation)) = self.conns.get(&conn).cloned().filter(|(a, g)| self.bound(a) == Some((conn, *g))) else {
+                    // Not the connection bound now: dropped, and that connection is hung up
+                    // (its sidecar says `hello` again).
+                    tracing::info!(?conn, "a notice of a connection that is not bound now is dropped");
+                    self.conns.remove(&conn);
+                    ag.runtime.hang_up(conn);
+                    return out;
+                };
+                let r = self.notice(ag, &agent, generation, &notice);
+                self.failed(ag, &agent, r, &mut out);
             }
             Event::Disconnected { conn } => {
-                if self.bound.map(|(c, _)| c) != Some(conn) {
-                    return Ok(QUIET);
+                let Some((agent, _)) = self.conns.remove(&conn) else { return out };
+                let e = self.entry(&agent);
+                if e.bound.map(|(c, _)| c) != Some(conn) {
+                    return out;
                 }
-                self.bound = None;
-                self.look(ag)
+                e.bound = None;
+                e.published.clear();
+                let r = self.observe(ag, &agent, &mut out);
+                self.failed(ag, &agent, r, &mut out);
             }
-            Event::ChildExited { child, error } => {
-                // The exit of a child other than the one it holds changes nothing (12.1 item 4).
-                let Some((_, generation)) = self.child.filter(|(c, _)| *c == child) else { return Ok(QUIET) };
-                self.child = None;
-                self.exited(ag, generation, error)
+            Event::ChildExited { agent, child, generation, error } => {
+                // The exit of a child other than the one held changes nothing.
+                let e = self.entry(&agent);
+                if e.child != Some((child, generation)) {
+                    return out;
+                }
+                e.child = None;
+                let r = self.exited(ag, &agent, generation, error, &mut out);
+                self.failed(ag, &agent, r, &mut out);
             }
-            Event::Changed | Event::Deadline => self.changed(ag),
+            Event::Changed => self.pass(ag, &mut out),
+            Event::Deadline { agent } => {
+                let r = if self.bound(&agent).is_some() { self.dispatch(ag, &agent, false) } else { self.observe(ag, &agent, &mut out) };
+                self.failed(ag, &agent, r, &mut out);
+            }
+            Event::Swept(s) => {
+                let Some((agent, generation)) = s.close.clone() else {
+                    // A user's sweep: `inputs`' to settle by its action id (its slice).
+                    tracing::info!(action = %s.action, "a user's sweep completed");
+                    return out;
+                };
+                let r = self.swept(ag, &agent, generation, &s);
+                self.failed(ag, &agent, r, &mut out);
+            }
         }
+        out
+    }
+
+    /// A unit of `agent` failed: logged; its binding ended; its deadline set.
+    fn failed<B>(&mut self, ag: &Agents<'_, B>, agent: &AgentId, r: Result<(), Error>, out: &mut Handled)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+    {
+        let Err(e) = r else { return };
+        tracing::warn!(agent = %agent, error = %e, "an event of the agent failed; its binding is ended and it is observed again");
+        out.failures.push(format!("{agent}: {e}"));
+        let entry = self.entry(agent);
+        entry.published.clear();
+        if let Some((conn, _)) = entry.bound.take() {
+            self.conns.remove(&conn);
+            ag.runtime.hang_up(conn);
+        }
+        out.deadlines.push(agent.clone());
     }
 
     /// S1: a `hello` binds its connection, in one unit with what it carries; then `owed`.
-    fn connected<B>(&mut self, ag: &Agents<'_, B>, conn: Conn, generation: u32, hello: &Hello) -> Result<Handled, Error>
+    /// A later `hello` of the agent takes the binding from an earlier connection, which is
+    /// ended.
+    fn connected<B>(&mut self, ag: &Agents<'_, B>, conn: Conn, id: &AgentId, generation: u32, hello: &Hello) -> Result<(), Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
-        let id = &self.agent;
         let taken = ag.b.write(&ag.mine(), |unit| {
             let Some(mut a) = ag.b.agent(O, B::view(unit), id)? else { return Ok(Err(format!("no agent {id} here"))) };
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
@@ -161,14 +237,19 @@ impl Task {
         });
         match taken {
             Ok(Ok(())) => {
-                self.bound = Some((conn, generation));
-                self.publish(ag)?;
-                Ok(QUIET)
+                let e = self.entry(id);
+                if let Some((old, _)) = e.bound.replace((conn, generation)) {
+                    self.conns.remove(&old);
+                    ag.runtime.hang_up(old);
+                }
+                self.entry(id).published.clear();
+                self.conns.insert(conn, (id.clone(), generation));
+                self.dispatch(ag, id, true)
             }
             Ok(Err(why)) => {
                 tracing::info!(agent = %id, generation, why, "a hello is refused");
                 ag.runtime.hang_up(conn);
-                Ok(QUIET)
+                Ok(())
             }
             Err(e) => {
                 ag.runtime.hang_up(conn);
@@ -177,116 +258,272 @@ impl Task {
         }
     }
 
-    /// "A row that concerns this agent changed", or the task's deadline: with a sidecar bound,
-    /// what is owed is published; without one, what the machine shows is observed. Either way
-    /// what is left of a dead generation is settled from its file.
-    fn changed<B>(&mut self, ag: &Agents<'_, B>) -> Result<Handled, Error>
+    /// A notice of the bound connection, applied by runtime.md 12.3; a close owed of a
+    /// generation the notice says is dead starts its marker sweep.
+    fn notice<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, notice: &Notice) -> Result<(), Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
-        if self.bound.is_some() {
-            self.publish(ag)?;
-            self.settle_gone(ag)?;
-            return Ok(QUIET);
-        }
-        self.look(ag)
-    }
-
-    /// Publishes the whole set of what is owed to the bound sidecar, close first (12.1 item
-    /// 2), read from the rows now. A delivery whose message left P is ended `input_lost`
-    /// first, so the set the sidecar gets drops it.
-    fn publish<B>(&mut self, ag: &Agents<'_, B>) -> Result<(), Error>
-    where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
-    {
-        let Some((conn, generation)) = self.bound else { return Ok(()) };
-        let owed = ag.owed(&self.agent, generation)?;
-        let mut requests = Vec::new();
-        for o in owed {
-            match o {
-                Owed::Request(r) => requests.push(r),
-                Owed::Lost(side, key) => ag.b.write(&side, |unit| Ok::<_, Error>(ag.chat.reconciling(unit, key.clone())?))?,
+        let dead_close = ag.apply(id, generation, notice)?;
+        let e = self.entry(id);
+        match notice {
+            Notice::Outcome { action, .. } => {
+                if let Some(seen) = e.published.get_mut(action) {
+                    *seen = true;
+                }
             }
+            Notice::Closed { .. } => e.published.clear(),
+            _ => {}
         }
-        if !ag.runtime.publish(conn, &requests) {
-            // The connection is gone: its end comes as an event and is observed then.
-            tracing::info!(agent = %self.agent, ?conn, "what is owed could not be published");
+        if dead_close {
+            self.sweep(ag, id, generation);
         }
         Ok(())
     }
 
-    /// With no sidecar bound (12.2): what the row says is owed of the daemon itself (a
-    /// spawn), or what the machine shows of a generation that may have run.
-    fn look<B>(&mut self, ag: &Agents<'_, B>) -> Result<Handled, Error>
+    /// The dispatch (runtime.md 12.1 item 4): what is owed to `id`'s present generation, read
+    /// in a unit, written after it to that agent's bound connection and no other. On a new
+    /// binding the whole set (`owed`); after that each request not yet published on this
+    /// binding (`ask`), and a fresh `owed` when one it published is owed no more with no
+    /// outcome applied (it was withdrawn). A close first whenever it is owed.
+    fn dispatch<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, first: bool) -> Result<(), Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
-        let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, &self.agent)?))? else { return Ok(QUIET) };
+        let Some((conn, generation)) = self.bound(id) else { return Ok(()) };
+        let mut owed = Vec::new();
+        for o in ag.owed(id, generation)? {
+            match o {
+                Owed::Request(r) => owed.push(r),
+                Owed::Lost(side, key) => ag.b.write(&side, |unit| Ok::<_, Error>(ag.chat.reconciling(unit, key.clone())?))?,
+            }
+        }
+        let e = self.entry(id);
+        let now: HashSet<&ActionId> = owed.iter().map(|r| &r.action).collect();
+        let withdrawn = e.published.iter().any(|(a, seen)| !seen && !now.contains(a));
+        e.published.retain(|a, _| now.contains(a));
+        let sent = if first || withdrawn {
+            e.published = owed.iter().map(|r| (r.action.clone(), false)).collect();
+            ag.runtime.publish(conn, Publish::Owed(owed))
+        } else {
+            let mut ok = true;
+            for r in owed {
+                if e.published.contains_key(&r.action) {
+                    continue;
+                }
+                e.published.insert(r.action.clone(), false);
+                ok = ag.runtime.publish(conn, Publish::Ask(r));
+                if !ok {
+                    break;
+                }
+            }
+            ok
+        };
+        if !sent {
+            // The connection is gone: its end comes as an event and is observed then.
+            tracing::info!(agent = %id, ?conn, "what is owed could not be published");
+        }
+        Ok(())
+    }
+
+    /// "Rows changed" (runtime.md 12.1 item 4): `agents`' reactions, then, for each agent of
+    /// this machine whose close is not accounted for or that has a receipt in progress, in
+    /// that agent's own unit, whatever is owed: the spawn of a claim, the dispatch, the close
+    /// owed with no sidecar, what a dead generation leaves. One target's fault is that
+    /// target's (code.md 2 rule 7).
+    fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+    {
+        let ids = match ag.pass_agents() {
+            Ok(ids) => ids,
+            Err(e) => {
+                tracing::warn!(error = %e, "the pass could not read its rows; it runs again after a pause");
+                out.failures.push(format!("the pass's rows: {e}"));
+                out.pass_again = true;
+                return;
+            }
+        };
+        // `agents`' reactions over many agents, each target in its own unit (X2's part,
+        // X10, X12, X24, X8, X14).
+        let mut reactions: Vec<(&str, Result<(), Error>)> = vec![
+            ("close a stopped team's agents", targets(ag.close_for_stopped(&ids), out)),
+            ("recover", targets(ag.recover(), out)),
+            ("remember a manager's close", targets(ag.remember_manager_closes(), out)),
+            ("start the managers", targets(ag.start_managers(), out)),
+            ("stop the managers", targets(ag.stop_managers(false), out)),
+        ];
+        match ag.walk(self.walk) {
+            Ok(w) => {
+                self.walk = w.next;
+                out.walk_on |= w.next.is_some();
+                out.accepted.extend(w.accepted);
+            }
+            Err(e) => reactions.push(("hand over", Err(e))),
+        }
+        match ag.remind(SystemTime::now()) {
+            Ok(r) => out.remind_at = r.next,
+            Err(e) => reactions.push(("remind", Err(e))),
+        }
+        for (what, r) in reactions {
+            if let Err(e) = r {
+                tracing::warn!(pass = what, error = %e, "left for the next pass");
+                out.failures.push(format!("{what}: {e}"));
+            }
+        }
+        // The rows again: a reaction may have claimed or fenced.
+        let ids = ag.pass_agents().unwrap_or(ids);
+        for id in &ids {
+            let r = self.step(ag, id, out);
+            self.failed(ag, id, r, out);
+        }
+    }
+
+    /// What the pass owes one agent, in its own units.
+    fn step<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Error>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+    {
+        let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(()) };
         if &a.machine != ag.me() {
-            return Ok(QUIET);
+            return Ok(());
         }
         let g = a.generation;
-        let handled = match a.state {
-            _ if a.accounted() => QUIET,
+        if self.bound(id).is_some_and(|(_, bg)| bg == g) {
+            return self.dispatch(ag, id, false);
+        }
+        if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
+            if a.fenced() {
+                // Claimed during this consumer's life and never spawned: nothing of it ran.
+                ag.account(id, g, &CloseOutcome::default())?;
+            } else {
+                self.spawn(ag, &a)?;
+            }
+            return Ok(());
+        }
+        // A close owed with no sidecar: observed once when first seen, then by 12.2.
+        if a.close_owed() && self.entry(id).looked_at_close != Some(g) {
+            self.entry(id).looked_at_close = Some(g);
+            return self.observe(ag, id, out);
+        }
+        self.settle_gone(ag, id)
+    }
+
+    /// Whether the consumer may spawn that generation: it spawned none for it in its life
+    /// (no child held, no exit kept, no spawn made) and did not find it `starting` when it
+    /// began.
+    fn may_spawn(&mut self, id: &AgentId, g: u32) -> bool {
+        let unsure = self.unsure.contains(&(id.clone(), g));
+        let e = self.entry(id);
+        !unsure && e.spawned != Some(g) && e.child.is_none_or(|(_, c)| c != g) && e.exited.as_ref().is_none_or(|(x, _)| *x != g)
+    }
+
+    /// With no sidecar bound (12.2): what the machine shows of the agent's generation, and
+    /// what follows; then what a dead generation leaves is settled from its file.
+    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Error>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+    {
+        if self.bound(id).is_some() {
+            return Ok(());
+        }
+        let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(()) };
+        if &a.machine != ag.me() || a.accounted() {
+            return self.settle_gone(ag, id);
+        }
+        let g = a.generation;
+        match a.state {
             AgentState::Starting => {
-                if self.child.is_some_and(|(_, c)| c == g) {
+                if self.entry(id).child.is_some_and(|(_, c)| c == g) {
                     // Its child runs: its `hello`, or its exit, comes as an event.
-                    return Ok(QUIET);
+                    return Ok(());
                 }
-                if self.unsure != Some(g) && self.spawned != Some(g) {
-                    // Claimed while this daemon ran and never spawned: nothing of it ran.
-                    if a.fenced() {
-                        ag.account(&self.agent, g, &CloseOutcome::default())?;
-                    } else {
-                        self.spawn(ag, &a)?;
-                    }
-                    return Ok(QUIET);
+                if self.may_spawn(id, g) {
+                    // Claimed during this consumer's life: the pass spawns it.
+                    return self.step(ag, id, out);
                 }
-                match ag.runtime.observe(&self.agent, g) {
-                    Observed::NotKnown => AGAIN,
-                    Observed::Dead if a.close_owed() => {
-                        ag.account(&self.agent, g, &ag.dead_close(&self.agent, g))?;
-                        QUIET
-                    }
-                    // The child this task spawned exited before its harness came up, and the
+                match ag.runtime.observe(id, g) {
+                    Observed::NotKnown => out.deadlines.push(id.clone()),
+                    Observed::Dead if a.close_owed() => self.sweep(ag, id, g),
+                    // The child it spawned exited before its harness came up, and the
                     // generation is now known dead: the launch fails with that exit (X11).
-                    Observed::Dead if self.exited.as_ref().is_some_and(|(e, _)| *e == g) => {
-                        let why = self.exited.take().map(|(_, why)| why).unwrap_or_default();
-                        ag.fail_launch(&self.agent, g, &why, false)?;
-                        QUIET
+                    Observed::Dead if self.entry(id).exited.as_ref().is_some_and(|(e, _)| *e == g) => {
+                        let why = self.entry(id).exited.take().map(|(_, why)| why).unwrap_or_default();
+                        ag.fail_launch(id, g, &why, false)?;
                     }
-                    Observed::Dead => {
-                        // A launch that replaces a spawn known dead (12.4): a new generation,
-                        // then its spawn, as for any claim.
-                        if ag.reclaim(&self.agent, g)? {
-                            return self.look(ag);
+                    // Found `starting` when it began, and known dead: a new generation, then its
+                    // spawn, as for any claim (12.4).
+                    Observed::Dead if self.unsure.contains(&(id.clone(), g)) => {
+                        if ag.reclaim(id, g)? {
+                            return self.step(ag, id, out);
                         }
-                        QUIET
                     }
+                    // A spawn of its own known dead with no exit kept: the exit is on its way.
+                    Observed::Dead => out.deadlines.push(id.clone()),
                 }
             }
-            AgentState::Idle | AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota | AgentState::Lost => match ag.runtime.observe(&self.agent, g) {
+            AgentState::Idle | AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota | AgentState::Lost => match ag.runtime.observe(id, g) {
                 Observed::Dead => {
-                    // With a close owed, the close finds it dead: its outcome is read before
-                    // the unit, which records it only if the close is still owed there.
-                    let outcome = a.close_owed().then(|| ag.dead_close(&self.agent, g));
-                    ag.dead(&self.agent, g, outcome.as_ref())?;
-                    QUIET
+                    if ag.dead(id, g)? {
+                        self.sweep(ag, id, g);
+                    }
                 }
                 Observed::NotKnown => {
-                    ag.lost(&self.agent, g)?;
-                    AGAIN
+                    ag.lost(id, g)?;
+                    out.deadlines.push(id.clone());
                 }
             },
-            // Known dead: a close owed finds it dead.
-            AgentState::Stopped if a.close_owed() => {
-                ag.account(&self.agent, g, &ag.dead_close(&self.agent, g))?;
-                QUIET
-            }
-            AgentState::Stopped | AgentState::Closed => QUIET,
+            // Known dead: a close owed finds it dead and sweeps its marker.
+            AgentState::Stopped if a.close_owed() => self.sweep(ag, id, g),
+            AgentState::Stopped | AgentState::Closed => {}
+        }
+        self.settle_gone(ag, id)
+    }
+
+    /// Starts the sweep of a dead generation's marker for its close, once (12.2): the close
+    /// stays owed until its `Swept`.
+    fn sweep<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+    {
+        let action = ActionId::close(id, g);
+        let e = self.entry(id);
+        if e.sweeping.as_ref().is_some_and(|(sg, _)| *sg == g) {
+            return;
+        }
+        e.sweeping = Some((g, action.clone()));
+        ag.runtime.sweep(&action, &SweepTarget::Marker { agent: id.clone(), generation: g });
+    }
+
+    /// A dead generation's marker was swept for its close: `closed`, with what the sweep
+    /// found and what the sidecar recorded of its close before it died, only if that
+    /// generation still owes that close (read again in the writing unit).
+    fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Error>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+    {
+        let e = self.entry(id);
+        if e.sweeping.as_ref() != Some(&(g, s.action.clone())) {
+            return Ok(());
+        }
+        e.sweeping = None;
+        let mut outcome = match ag.runtime.recorded(id, g, &s.action) {
+            RecordRead::Found(Recorded::Closed(o)) => o,
+            _ => CloseOutcome::default(),
         };
-        self.settle_gone(ag)?;
-        Ok(handled)
+        let found = s.as_close();
+        outcome.ended.extend(found.ended);
+        outcome.alive.extend(found.alive);
+        outcome.unverifiable.extend(found.unverifiable);
+        ag.b.write(&ag.mine(), |unit| {
+            let a = ag.row(B::view(unit), id)?;
+            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
+            if !(a.close_owed() && a.generation == g) {
+                return Ok(());
+            }
+            ag.closed_in(unit, a, g, &outcome).map(drop)
+        })?;
+        self.settle_gone(ag, id)
     }
 
     /// X25: the spawn of a claimed launch, from the unit that issues the generation's tokens,
@@ -295,7 +532,7 @@ impl Task {
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
-        let (id, g) = (&self.agent, a.generation);
+        let (id, g) = (&a.id, a.generation);
         let launch = ag.b.write(&ag.mine(), |unit| {
             let view = B::view(unit);
             let now = ag.row(view, id)?;
@@ -325,57 +562,50 @@ impl Task {
             }))
         })?;
         let Some(launch) = launch else { return Ok(()) };
-        self.spawned = Some(g);
+        self.entry(id).spawned = Some(g);
         match ag.runtime.spawn(&launch) {
             Ok(child) => {
-                self.child = Some((child, g));
+                self.entry(id).child = Some((child, g));
                 Ok(())
             }
             Err(f) => ag.fail_launch(id, g, &f.to_string(), f == Fail::HarnessMissing),
         }
     }
 
-    /// The child this task spawned exited: before its harness was reported up the launch
-    /// fails (X11), once the machine shows that generation dead; else what the machine shows is
-    /// observed, unless a sidecar is still bound. OPEN: runtime.md 12.1 item 5 fails the launch
-    /// on the child's exit alone; a harness the sidecar started may outlive it, and 12.2 lets
-    /// nothing irreversible follow from "not known", so the generation is observed first and
-    /// stays `starting` while it is not known dead. The exit and its error are kept until the
-    /// generation is seen dead (`look`): the launch then fails with them, and never starts a
-    /// new generation in its place.
-    fn exited<B>(&mut self, ag: &Agents<'_, B>, generation: u32, error: Option<String>) -> Result<Handled, Error>
+    /// The child it spawned exited: before its harness was reported up the launch fails
+    /// (X11), once the machine shows that generation dead; the exit and its error are kept
+    /// until it does, and the launch then fails with them, never claiming a new generation in
+    /// its place (runtime.md 12.1 item 5). Else what the machine shows is observed, unless a
+    /// sidecar is still bound.
+    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
-        let a = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, &self.agent)?))?;
+        let a = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))?;
         if let Some(a) = a
             && a.generation == generation
             && a.state == AgentState::Starting
             && !a.fenced()
         {
             let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
-            if ag.runtime.observe(&self.agent, generation) == Observed::NotKnown {
-                self.exited = Some((generation, why));
-                return Ok(AGAIN);
+            if ag.runtime.observe(id, generation) == Observed::NotKnown {
+                self.entry(id).exited = Some((generation, why));
+                out.deadlines.push(id.clone());
+                return Ok(());
             }
-            ag.fail_launch(&self.agent, generation, &why, false)?;
-            return Ok(QUIET);
+            return ag.fail_launch(id, generation, &why, false);
         }
-        if self.bound.is_some() {
-            return Ok(QUIET);
-        }
-        self.look(ag)
+        self.observe(ag, id, out)
     }
 
     /// Deliveries of a generation known dead, still in progress, are settled from its file by
     /// the "gone" branch of inputs.md 1.4 (12.2): never while its sidecar is bound, and an
     /// unreadable file decides nothing.
-    fn settle_gone<B>(&mut self, ag: &Agents<'_, B>) -> Result<(), Error>
+    fn settle_gone<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
-        let id = &self.agent;
-        let bound = self.bound.map(|(_, g)| g);
+        let bound = self.bound(id).map(|(_, g)| g);
         let gone = ag.b.read(|view| {
             let Some(a) = ag.b.agent(O, view, id)? else { return Ok(Vec::new()) };
             let dead = |g: u32| g < a.generation || (g == a.generation && (a.state == AgentState::Stopped || a.accounted()));
@@ -408,6 +638,19 @@ impl Task {
         Ok(())
     }
 }
+
+/// A reaction's targets: each one's failure is reported (each was logged where it failed).
+fn targets<K: std::fmt::Display, T>(r: Result<Each<K, T>, Error>, out: &mut Handled) -> Result<(), Error> {
+    for (k, r) in r? {
+        if let Err(e) = r {
+            out.failures.push(format!("{k}: {e}"));
+        }
+    }
+    Ok(())
+}
+
+/// How long the loop waits before it runs a pass again whose rows it could not read.
+pub const PASS_AGAIN: Duration = Duration::from_secs(1);
 
 /// A process of it is believed to run, or its connection is gone and it is not known dead.
 fn running(a: &Agent) -> bool {
@@ -454,30 +697,33 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
 
     /// Applies one notice of `generation`'s bound sidecar: runtime.md 12.3's table in one
     /// unit of the agent's machine, then the delivery it settles in that delivery's side.
-    fn apply(&self, agent: &AgentId, generation: u32, notice: &Notice) -> Result<(), Error> {
+    /// Whether it said a generation that owes a close is dead: that close's marker sweep is
+    /// then the consumer's to start (12.2).
+    fn apply(&self, agent: &AgentId, generation: u32, notice: &Notice) -> Result<bool, Error> {
         let applied = self.b.write(&self.mine(), |unit| {
             let a = self.row(B::view(unit), agent)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             // permissions.md 7.1, in the writing unit: its generation the present one, its
             // close not accounted for.
             if a.generation != generation || a.accounted() {
-                return Ok(false);
+                return Ok(None);
             }
+            let dead_close = matches!(notice, Notice::Stopped { .. }) && a.close_owed();
             self.rule(unit, a, notice)?;
-            Ok::<_, Error>(true)
+            Ok::<_, Error>(Some(dead_close))
         })?;
-        if !applied {
+        let Some(dead_close) = applied else {
             tracing::info!(agent = %agent, generation, "a notice of a generation left, or closed, is dropped");
-            return Ok(());
-        }
+            return Ok(false);
+        };
         match notice {
             Notice::Outcome { action, how } => {
-                let Some(key) = action.delivery_key() else { return Ok(()) };
+                let Some(key) = action.delivery_key() else { return Ok(dead_close) };
                 let side = self.delivery_side(agent, &key)?;
                 // The receipt must name this agent and generation.
                 if !self.receipt_targets(&side, &key, agent, generation)? {
                     tracing::info!(agent = %agent, %action, "an outcome settles no receipt of this agent's");
-                    return Ok(());
+                    return Ok(dead_close);
                 }
                 match how {
                     How::Done(Done::Prompted { turn }) => {
@@ -498,7 +744,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             }
             _ => {}
         }
-        Ok(())
+        Ok(dead_close)
     }
 
     /// runtime.md 12.3's table, in the notice's writing unit, for a row of the notice's
@@ -523,12 +769,16 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                     self.b.update_agent(O, unit, &a)?;
                 }
             }
-            // S2 `stopped`: with a close owed the close finds it dead; a row `starting`: X11
-            // fails the launch; a running row becomes `stopped`.
+            // S2 `stopped`: with a close owed the row is known dead and the close follows
+            // 12.2's sweep (`Swept` records it); a row `starting`: X11 fails the launch; a
+            // running row becomes `stopped`.
             Notice::Stopped { reason } => {
-                let g = a.generation;
                 if a.close_owed() {
-                    self.closed_in(unit, a, g, &CloseOutcome::default())?;
+                    if a.state != S::Stopped {
+                        a.state = S::Stopped;
+                        a.state_since = SystemTime::now();
+                        self.b.update_agent(O, unit, &a)?;
+                    }
                 } else if a.state == S::Starting {
                     let why = reason.clone().unwrap_or_else(|| "the harness did not come up".to_string());
                     self.settle_launch(unit, a, Err(why))?;
@@ -700,26 +950,24 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         })
     }
 
-    /// Observed dead (12.2): a running or lost row of that generation becomes `stopped`, or,
-    /// with a close owed and its outcome read (`dead_close`), the close finds it dead and
-    /// records `closed`. A close owed with no outcome read leaves it `stopped`: the fence's
-    /// own change makes the task account for it from there.
-    fn dead(&self, id: &AgentId, generation: u32, close: Option<&CloseOutcome>) -> Result<(), Error> {
+    /// Observed dead (12.2): a running or lost row of that generation becomes `stopped`.
+    /// Whether a close of it is owed: the consumer then starts its marker sweep, and `Swept`
+    /// records the close (nobody is told it stopped: the close says what it found).
+    fn dead(&self, id: &AgentId, generation: u32) -> Result<bool, Error> {
         self.b.write(&self.mine(), |unit| {
             let mut a = self.row(B::view(unit), id)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             if a.generation != generation || !running(&a) || a.accounted() {
-                return Ok(());
-            }
-            if a.close_owed()
-                && let Some(outcome) = close
-            {
-                return self.closed_in(unit, a, generation, outcome).map(drop);
+                return Ok(false);
             }
             a.state = AgentState::Stopped;
             a.state_since = SystemTime::now();
             self.b.update_agent(O, unit, &a)?;
-            self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))
+            if a.close_owed() {
+                return Ok(true);
+            }
+            self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))?;
+            Ok::<_, Error>(false)
         })
     }
 
@@ -737,21 +985,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             self.b.update_agent(O, unit, &a)?;
             Ok::<_, Error>(())
         })
-    }
-
-    /// What the close of a generation known dead found (12.2): the outcome its sidecar
-    /// recorded, if it recorded one before it died, and what the sweep of the generation's
-    /// marker finds now. Read and swept before the unit that records it.
-    fn dead_close(&self, id: &AgentId, generation: u32) -> CloseOutcome {
-        let mut outcome = match self.runtime.recorded(id, generation, &ActionId::close(id, generation)) {
-            RecordRead::Found(Recorded::Closed(o)) => o,
-            _ => CloseOutcome::default(),
-        };
-        let left = self.runtime.reap(id, generation);
-        outcome.ended.extend(left.ended);
-        outcome.alive.extend(left.alive);
-        outcome.unverifiable.extend(left.unverifiable);
-        outcome
     }
 
     /// A close of `generation` known done (the generation never ran, or it is known dead):
@@ -790,10 +1023,24 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         Ok(true)
     }
 
-    /// The tasks a daemon starts with (runtime.md 12.7): one for each agent of this machine
-    /// whose close is not accounted for, each knowing whether its row was `starting` then.
-    pub fn tasks_at_start(&self) -> Result<Vec<Task>, Error> {
-        let rows = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?))?;
-        Ok(rows.into_iter().filter(|a| !a.accounted()).map(|a| Task::at_start(a.id.clone(), (a.state == AgentState::Starting).then_some(a.generation))).collect())
+    /// The agents a pass goes over (runtime.md 12.1 item 4): this machine's agents whose
+    /// close is not accounted for, and every agent of this machine with a delivery in
+    /// progress, even after its close was accounted for, in one view.
+    fn pass_agents(&self) -> Result<Vec<AgentId>, Error> {
+        self.b.read(|view| {
+            let rows = self.b.in_states(O, view, self.me(), &AgentState::ALL)?;
+            let mut ids: Vec<AgentId> = rows.iter().filter(|a| !a.accounted()).map(|a| a.id.clone()).collect();
+            for side in self.sides(view)? {
+                for d in self.chat.in_progress(view, &side)? {
+                    if let Some((who, _)) = d.receipt.target
+                        && !ids.contains(&who)
+                        && rows.iter().any(|a| a.id == who)
+                    {
+                        ids.push(who);
+                    }
+                }
+            }
+            Ok::<_, Error>(ids)
+        })
     }
 }

@@ -16,9 +16,11 @@ use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MessageId, ProjectId};
 use crate::projects::Approvals;
 
-/// An action id (runtime.md 2): what a sidecar keeps its three states by. A delivery's is
-/// its key (chat.md 3.2); a close's names its agent and generation; an order's (a stop, an
-/// answer, a sweep) is the order's id.
+/// An action id (runtime.md 2): what a sidecar keeps its three states by. Its text is
+/// `close:<agent>/<generation>` for a close (whoever asked, it is one close);
+/// `prompt:<message>/<recipient>` for a delivery, its key (chat.md 3.2), the recipient as
+/// `human`, `manager`, `teamlead` or `agent:<agent>`; and `order:<id>` for a stop, an answer
+/// or a sweep, the order's id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ActionId(String);
 
@@ -180,12 +182,37 @@ pub enum ProcessOutcome {
     Unverifiable,
 }
 
-/// A sweep's outcome: the machine's, not an agent's (runtime.md 12.8). It goes to the
-/// machine's handler, `inputs`' receipt of the user's sweep.
+/// What a sweep is to signal (runtime.md 12.8): the processes the user named, or what is left
+/// with a dead generation's marker, for its close.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SweepTarget {
+    Processes(Vec<Process>),
+    Marker { agent: AgentId, generation: u32 },
+}
+
+/// A sweep's completion (runtime.md 12.8), an event of the daemon's one queue. For a close it
+/// names the agent and generation whose marker was swept; a user's sweep names none and
+/// settles that order by its action id (`inputs`').
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Swept {
+    pub close: Option<(AgentId, u32)>,
     pub action: ActionId,
     pub outcome: Vec<(Process, ProcessOutcome)>,
+}
+
+impl Swept {
+    /// The outcome in a close's three kinds.
+    pub fn as_close(&self) -> CloseOutcome {
+        let mut out = CloseOutcome::default();
+        for (p, how) in &self.outcome {
+            match how {
+                ProcessOutcome::Ended => out.ended.push(p.clone()),
+                ProcessOutcome::Alive => out.alive.push(p.clone()),
+                ProcessOutcome::Unverifiable => out.unverifiable.push(p.clone()),
+            }
+        }
+        out
+    }
 }
 
 /// What is asked of an agent (runtime.md 12.1 item 1), as its sidecar reads it.
@@ -197,6 +224,14 @@ pub enum Asked {
     /// An answer to an open request of the harness: `inputs`' (its slice comes next).
     Answer { request: String, answer: String },
     Close,
+}
+
+/// What the dispatch writes to a bound connection (runtime.md 12.1 items 2 and 4): the whole
+/// set owed, which replaces what the sidecar holds unwritten; or one more request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Publish {
+    Owed(Vec<Request>),
+    Ask(Request),
 }
 
 /// One request owed to an agent's sidecar: read from the rows, never from memory.
@@ -272,7 +307,7 @@ pub enum How {
 }
 
 /// What a sidecar tells the daemon of its agent (runtime.md 2, sidecar → daemon), as far as
-/// N1 has it. What each may change is runtime.md 12.3's table, in the agent's task. The
+/// N1 has it. What each may change is runtime.md 12.3's table, in the daemon's consumer. The
 /// approvals' `pending` notices are `inputs`' (X19) and not here yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -317,52 +352,53 @@ pub enum RecordRead {
 }
 
 /// What this machine shows of a generation with no connection (runtime.md 12.2). `alive` is
-/// not asked: it is the binding the agent's task holds.
+/// not asked: it is the binding the consumer holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Observed {
     Dead,
     NotKnown,
 }
 
-/// What an agent's task is given (runtime.md 12.1 item 4). The entry makes `Connected` and
-/// `Notice` from an authenticated frame ([`super::Agents::frame`]), and `Disconnected`; the
-/// runtime reports a child's exit; `Changed` and `Deadline` are the daemon's own.
+/// What goes into the daemon's one queue (runtime.md 12.1 item 4, 12.8). The entry makes
+/// `Connected` and `Notice` from an authenticated frame ([`super::Agents::frame`]) and
+/// `Disconnected`; the runtime reports a child's exit and a sweep's completion; `Changed` and
+/// `Deadline` are the daemon's own. `Changed` names no agent: the consumer's pass reads the
+/// rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// A sidecar of `generation` said `hello` on `conn`.
-    Connected { conn: Conn, generation: u32, hello: Hello },
-    /// A notice that came on `conn`, from the sidecar of `generation`.
-    Notice { conn: Conn, generation: u32, notice: Notice },
+    /// A sidecar said `hello` on `conn`; its agent and generation are its token's, as the
+    /// reader authenticated it, never the frame's word.
+    Connected { conn: Conn, agent: AgentId, generation: u32, hello: Hello },
+    /// A notice that came on `conn`. Whose it is, is the binding's.
+    Notice { conn: Conn, notice: Notice },
     Disconnected { conn: Conn },
-    ChildExited { child: ChildId, error: Option<String> },
-    /// A row that concerns this agent changed.
+    /// A sidecar child this daemon spawned exited.
+    ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },
+    /// Rows that a reaction of `agents` reads were committed.
     Changed,
-    /// The task's own deadline: observe again.
-    Deadline,
+    /// The consumer's deadline for that agent: observe again.
+    Deadline { agent: AgentId },
+    Swept(Swept),
 }
 
-/// The agent runtime (runtime.md 12.8). The agent's task calls it after its unit returned,
-/// never inside it; nothing waits for a sidecar.
+/// The agent runtime (runtime.md 12.8). The daemon's consumer calls it after its unit
+/// returned, never inside it; no method waits for another process.
 pub trait Runtime: Send + Sync {
     /// Starts the sidecar child of a claimed launch. Returns when the child is started or
-    /// could not be; what the sidecar does comes as events.
+    /// could not be; what the sidecar does, and the child's exit, come as events.
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail>;
-    /// Writes `owed`, the whole set of what is owed, close first, to a bound connection and
-    /// returns. `false`: that connection is gone.
-    fn publish(&self, to: Conn, owed: &[Request]) -> bool;
-    /// Ends a binding: a write failed while the task applied a notice of `conn` (runtime.md
-    /// 12.3); the sidecar says `hello` again and `owed` recovers the rest.
+    /// Writes to a bound connection and returns. `false`: that connection is gone.
+    fn publish(&self, to: Conn, what: Publish) -> bool;
+    /// Ends a connection (runtime.md 12.1 item 4, 12.3); its sidecar says `hello` again.
     fn hang_up(&self, conn: Conn);
+    /// Ends every sidecar connection, those yet to bind included: a consumer that panicked
+    /// is begun again as at the daemon's start (runtime.md 12.7).
+    fn hang_up_all(&self);
     /// What this machine shows of a generation with no connection: a local observation.
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// One action of a generation known dead, read from its file.
     fn recorded(&self, agent: &AgentId, generation: u32, action: &ActionId) -> RecordRead;
-    /// The marker sweep of a generation known dead (runtime.md 5, 12.2): every process left
-    /// on this machine with that generation's marker is ended where it still matches, and
-    /// what it found is said in a close's three kinds. A local action, as `observe` is: the
-    /// close of a dead generation is accounted for with it, in the same handling.
-    fn reap(&self, agent: &AgentId, generation: u32) -> CloseOutcome;
-    /// The machine's own: the marker sweep of the named processes. Its outcome goes to the
-    /// machine's handler as a [`Swept`].
-    fn sweep(&self, action: &ActionId, processes: &[Process]);
+    /// Starts a sweep on this machine, under `action` (the machine's record keeps it one
+    /// effect). Its completion comes back as [`Event::Swept`].
+    fn sweep(&self, action: &ActionId, target: &SweepTarget);
 }
