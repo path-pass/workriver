@@ -76,7 +76,8 @@ SQLite adapter uses read-only connections.
    reads what it needs, and the effect is ordered by that agent's sidecar, once per action
    id ([runtime.md](runtime.md) section 12.1). **`agents`' own reactions never run twice
    at once**: they are the pass of the daemon's one consumer, which takes "rows changed"
-   from the daemon's one queue (12.1 item 4).
+   from the daemon's one queue (12.1 item 4). The pass also takes agents of this machine
+   with receipts in progress after their close was accounted for, to settle those receipts.
 
 | Module | Looks at | Does |
 |---|---|---|
@@ -90,9 +91,9 @@ SQLite adapter uses read-only connections.
 | `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
 | `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it in progress. No close accepted for it; its team not `stopped` | Accepts one delivery: the request's row, in one unit, under [runtime.md](runtime.md) section 12.5. **The consumer's pass walks the waiting inputs in `ord`, not the agents, and accepts each in its own unit; only the consumer walks, so two walks never overlap and acceptances commit in `ord` across agents.** When each sidecar writes is its own: two agents' prompts are not ordered with each other |
 | | What is owed of an agent whose sidecar is connected: a delivery, a stop or an answer in progress, a close with no outcome (the dispatch: the consumer's step, on "rows changed" and at each `hello`) | Publishes after the unit, to that agent's connection alone, close first; refreshes the whole set when a held request is withdrawn (12.1 items 2 and 4). `busy` changes nothing: the sidecar keeps the prompt |
-| | An agent row `starting` for a generation with no child of this daemon for it. Its team, if any, is not `stopped`; no fence (the consumer's pass) | Issues the tokens and, after the unit commits, starts the sidecar child (12.1 item 5). After a daemon restart it observes first (12.2) |
+| | An agent row `starting` for a generation for which the consumer has spawned none in its life (no child held, exit kept or spawn under way). Its team, if any, is not `stopped`; no fence (the consumer's pass) | Issues the tokens and, after the unit commits, starts the sidecar child (12.1 item 5). After a daemon restart it observes first (12.2) |
 | | For a row `starting`, the first report after `owed` that the harness is up; a spawn error, `state stopped` or the present child's exit before that report | Completes or fails the launch (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
-| | A close owed for a generation with no sidecar connected | Observes: known dead → `closed`, with what the sweep of its marker finds; not known → it stays owed |
+| | A close owed for a generation with no sidecar connected | Observes when the close is first seen, then by runtime.md §12.2. If known dead, starts the marker sweep once under the close's action id. On `Swept`, reads the row again and writes `closed` with its outcome if the same close is still owed. While death is unknown or the sweep is under way the close stays owed |
 | | A manager or teamlead whose row is `stopped` (known dead; never `lost`) and for which no close is accepted | Recovers it unless its last launch failed; X10 leaves that to start-again |
 | | An agent recorded as running, at the daemon's start and when its connection ends (the consumer) | Observes: `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2) |
 | | A manager's row closed by the user whose `closed_try` is above `project.manager_closed_try` | Writes `project.manager_closed_try` (X24) |

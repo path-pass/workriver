@@ -310,7 +310,7 @@ later had no task unless someone named it; a task that panicked stranded its age
 | Who writes what is so, binds, publishes, spawns | The agent's task | The consumer alone, for every agent of the machine | runtime.md §12.1 items 4, 5, §12.2, §12.3; permissions.md X6, X18, X25; code.md §2, §4.3, §5 row 5 |
 | The way out | "The agent's task publishes" | The dispatch: the consumer's step, no queue and no state; reads what is owed to one agent from rows and writes to that agent's connection only; never sent to all to discard. No list of recipients: the agent is on the request's row, the connection is the consumer's map | runtime.md §12.1 items 2, 4 |
 | "Rows changed" | Given to each task; a new agent's task had to be made by someone | Names no agent, at most one in the queue; the consumer's pass reads the machine's agents from the rows, one unit each, so an agent made later is found | runtime.md §12.1 item 4 |
-| A spawn made twice | Possible when two events installed two tasks | One consumer and its own memory: once per generation. A `starting` generation found at the consumer's start is observed first; one met later was never spawned | runtime.md §12.1 items 4, 5 |
+| A spawn made twice | Possible when two events installed two tasks | One consumer and its own memory: once per generation. A `starting` generation found at the consumer's start is observed first; one met later may spawn only if the consumer has spawned none for that generation in its life | runtime.md §12.1 items 4, 5 |
 | A child that exits while its generation is not yet known dead | Unsaid; the build claimed a new generation at the deadline | The consumer keeps the exit and fails the launch when the generation is seen dead | runtime.md §12.1 item 5 |
 | Order across agents | Unsaid between tasks; two hand-over passes could overlap and accept out of `ord` | The queue's order. Only the consumer walks the waiting inputs, so acceptances commit in the one walk's order | runtime.md §12.1 item 4; code.md §2; permissions.md X8 |
 | What bounds one sidecar's flood | Its task's channel | A connection's share of the one queue | runtime.md §12.1 item 4 |
@@ -318,6 +318,8 @@ later had no task unless someone named it; a task that panicked stranded its age
 | A panic | The task was gone, its agent stranded | The consumer begins again as at the daemon's start: the queue and memory dropped, every connection hung up, rows read again | runtime.md §12.7 |
 | Several daemons later | The task lives on the agent's machine's daemon | One queue and one consumer per daemon, for the agents of its machine | runtime.md §12.1 |
 | N1's tests | Held each agent's pending events and chose the next agent | The test is the one queue: it chooses the next event and the consumer handles it; no variant drives tasks | runtime.md §12.8; R §9.1 |
+
+After review: the pass settles receipts after close, bounds the input walk and retries missed work; a dead generation's close waits for its marker sweep's event. Runtime §12 specifies the spawn, observation, binding and panic rules; R §9.1 tests the real queue, and perf.md item 22 measures a close's publication under load.
 
 Gone from the text: the task per agent, its `tokio::sync::mpsc` channel and "a task that
 falls behind slows its own sidecar"; `agents::tell(agent, …)` naming the agent beside the

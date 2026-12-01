@@ -737,7 +737,12 @@ One machine. No agent runtime, no sync, no page. What stands in for them:
   event to go in (a connection's next notice, a commit's `Changed`, a deadline, a child's
   exit) and has the one consumer handle it. They check acceptances in `ord` across eligible agents, no new claim
   or consumed start while a close is owed or the row is `lost`, and the manager's start try
-  across a user's close, a failed launch and a daemon restart (runtime 12.8). N1 covers
+  across a user's close, a failed launch and a daemon restart (runtime 12.8).
+  Directed tests use the real thread and queue: send two first events for one agent at
+  once and count one spawn; check the store's watch coalesces commits while queued and
+  a commit during a pass wakes a second pass; fill one connection's share while another
+  enqueues; let a timer deliver its deadline. Inject a panic in a unit and in `publish`
+  separately: each time the loop starts again and the store can still write. N1 covers
   one daemon and crash followed by restart, of the daemon and of a stand-in. N2 takes the data directory's file
   lock to exclude a second daemon on that directory.
 - **Merges are recorded only**: the script playing the teamlead calls `merge done` with a

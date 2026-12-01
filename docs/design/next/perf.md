@@ -105,6 +105,7 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 | 19 | A machine a day behind catches up | Reconnect → in step | Measured and reported |
 | 20 | Write throughput | 200 messages a second on one machine for 60 s | Meanwhile items 6, 7 and 9 hold their blocking tier (the page half is measured in N4) |
 | 21 | One connection for notices and data | A backlog and a whole content being sent while short messages are written | Items 8 and 10 hold their blocking tier |
+| 22 | Publishing a close while sidecar notices arrive, including during whole-content replacement | The close's commit → the dispatch writes that close to the bound connection | Measured and reported |
 
 ## 5. How it is measured (direction; scripted and repeatable)
 
@@ -150,7 +151,7 @@ logging and summary stay; the interaction marks are added. No outside monitoring
 |---|---|
 | N1 | The generator; the write half of item 20; section 3's indexes and curves on the read calls |
 | N4 (page, one machine) | 1–7, 9, 11–13, 15, 16; item 14 on one machine; the page half of item 20; "many things changing at once" |
-| N5 (two machines) | 8, 10, 17–19, 21; item 14 across machines; item 15 across machines |
+| N5 (two machines) | 8, 10, 17–19, 21, 22; item 14 across machines; item 15 across machines |
 | N6 | Everything once more, as the whole system's acceptance |
 
 A segment re-runs the items of the paths it changed. A blocking tier missed fails the
