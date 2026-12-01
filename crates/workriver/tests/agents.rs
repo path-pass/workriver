@@ -461,6 +461,29 @@ fn a_child_that_exits_before_its_harness_is_up_fails_the_launch() {
 }
 
 #[test]
+fn a_sidecar_that_dies_after_starting_its_harness_does_not_fail_a_launch_whose_harness_lives() {
+    // Found by the invariants test at seed 42 of 1..101: the child's exit before the
+    // harness-up report arrives is not "known dead" while the harness lives (runtime.md 12.2).
+    let r = Rig::new();
+    let c = r.crew("one");
+    let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
+    r.tell(&w, Event::Changed);
+    r.daemon();
+    assert!(r.rt.connect(&w, 1) && r.deliver(&w, 1));
+    r.daemon();
+    assert!(r.rt.work(&w, 1), "the harness starts");
+    assert!(r.rt.work(&w, 1), "its report is written, not yet sent");
+    assert!(r.rt.die_alone(&w, 1));
+    r.settle(true);
+    assert_eq!(r.row(&w).state, AgentState::Starting, "not known dead: the launch stands");
+    assert_eq!(r.d.borrow().handled.get(&w), Some(&Handled { observe_again: true }));
+    r.rt.revive(&w, 1);
+    r.run();
+    let row = r.row(&w);
+    assert_eq!((row.state, row.generation, r.spawns_of(&w)), (AgentState::Idle, 1, 1));
+}
+
+#[test]
 fn a_silent_child_leaves_the_row_starting_and_claims_nothing_more() {
     // runtime.md 12.2: silence alone neither fails the launch nor permits a second claim.
     let r = Rig::new();

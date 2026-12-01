@@ -317,7 +317,11 @@ impl Task {
     }
 
     /// The child this task spawned exited: before its harness was reported up the launch
-    /// fails (X11); else what the machine shows is observed, unless a sidecar is still bound.
+    /// fails (X11), once the machine shows that generation dead; else what the machine shows is
+    /// observed, unless a sidecar is still bound. OPEN: runtime.md 12.1 item 5 fails the launch
+    /// on the child's exit alone; a harness the sidecar started may outlive it, and 12.2 lets
+    /// nothing irreversible follow from "not known", so the generation is observed first and
+    /// stays `starting` while it is not known dead.
     fn exited<B>(&mut self, ag: &Agents<'_, B>, generation: u32, error: Option<String>) -> Result<Handled, Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
@@ -328,6 +332,9 @@ impl Task {
             && a.state == AgentState::Starting
             && !a.fenced()
         {
+            if ag.runtime.observe(&self.agent, generation) == Observed::NotKnown {
+                return Ok(AGAIN);
+            }
             let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
             ag.fail_launch(&self.agent, generation, &why, false)?;
             return Ok(QUIET);
