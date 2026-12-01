@@ -1,10 +1,11 @@
 //! `agents` under random interleavings, checked against invariants stated once (runtime.md
 //! section 12). A small deterministic generator (fixed seeds, no dependency) drives both sides
-//! one step at a time (runtime.md 12.8) over the real SQLite backend. The test is the daemon's
-//! one queue: it holds what each source has pending (each connection's frames in their order,
-//! the one "rows changed" a commit leaves, each child's exit, the sweeps completed, the
-//! deadlines the consumer set), chooses which goes in next, and has the real consumer handle
-//! it; the other side is the stand-in's sidecars and their harnesses. A step is one of: a
+//! one step at a time (runtime.md 12.8) over the real SQLite backend. The daemon's side is
+//! its real one queue (`agents::Queue`) and its real consumer: the test holds what is on its
+//! way to the queue (each connection's frames in the order they were sent, each child's exit,
+//! the sweeps completed) and chooses which arrives next; commits put the store's "rows changed"
+//! in it; the consumer takes from it in its order; its timers run on a clock the test moves.
+//! The other side is the stand-in's sidecars and their harnesses. A step is one of: a
 //! command or a reaction of `work`;
 //! one event handled; one step of one sidecar (it connects, sends one thing, reads one
 //! request, or does its own work); something its harness does; a fault (a sidecar that dies
@@ -26,7 +27,8 @@
 
 mod node;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::time::Instant;
 
 use node::world::model;
 use node::{A, Calling, Node};
@@ -257,28 +259,35 @@ mod api;
 
 // --- the run ---
 
-/// The daemon's one queue as the test holds it, and its one consumer (runtime.md 12.8): what
-/// each source has pending (each connection's frames and its end in the order they arrived
-/// there, each child's exit, the sweeps completed, the one "rows changed", the deadlines the
-/// consumer set); the test chooses which goes in next. Gone when the daemon dies.
-#[derive(Default)]
+/// The daemon's one queue and its one consumer (runtime.md 12.8), and what is on its way to
+/// the queue: each connection's frames and its end in the order they were sent, each child's
+/// exit, the sweeps completed. The test chooses which arrives next. The queue's timers run on
+/// `now`, which the test moves. Gone when the daemon dies.
 struct Daemon {
     consumer: Consumer,
     conns: BTreeMap<Conn, VecDeque<Event>>,
     exits: BTreeMap<AgentId, VecDeque<Event>>,
     swept: VecDeque<Event>,
-    changed: bool,
-    deadlines: BTreeSet<AgentId>,
+    queue: Queue,
+    now: Instant,
 }
 
-/// Where the next event comes from.
+impl Default for Daemon {
+    fn default() -> Daemon {
+        Daemon { consumer: Consumer::default(), conns: BTreeMap::new(), exits: BTreeMap::new(), swept: VecDeque::new(), queue: Queue::default(), now: Instant::now() }
+    }
+}
+
+/// What the next step of the daemon's side is: one event arrives at the queue from where it
+/// was on its way, the consumer takes the queue's next, or the clock moves to the queue's
+/// first timer and the consumer takes the next.
 #[derive(Clone, Debug)]
 enum Source {
     Conn(Conn),
     Exit(AgentId),
     Swept,
-    Changed,
-    Deadline(AgentId),
+    Queue,
+    Timer,
 }
 
 #[derive(Default)]
@@ -353,6 +362,8 @@ struct Run<'a> {
     made: Vec<(IntentId, workriver::ids::TaskId)>,
     /// How many waiting inputs one pass examines at most, for this seed.
     page: u32,
+    /// Whether the last event handled was a pass.
+    passed: bool,
 }
 
 /// The kinds of step and their weights in an ordinary seed.
@@ -421,59 +432,59 @@ impl<'a> Run<'a> {
 
     // --- the daemon's side ---
 
-    /// An event goes to its source. "Rows changed" is one however often it is told.
+    /// An event on its way to the queue, from its source; "rows changed" is the store's notice,
+    /// in the queue at once.
     fn tell(&mut self, e: Event) {
         match &e {
             Event::Connected { conn, .. } | Event::Notice { conn, .. } | Event::Disconnected { conn } => self.d.conns.entry(*conn).or_default().push_back(e),
             Event::ChildExited { agent, .. } => self.d.exits.entry(agent.clone()).or_default().push_back(e),
             Event::Swept(_) => self.d.swept.push_back(e),
-            Event::Changed => self.d.changed = true,
-            Event::Deadline { agent } => {
-                self.d.deadlines.insert(agent.clone());
-            }
+            Event::Changed | Event::Deadline { .. } => self.d.queue.put(e),
         }
     }
 
     /// A commit: the store's notice, "rows changed", which names no agent.
     fn committed(&mut self) {
-        self.d.changed = true;
+        self.d.queue.changed();
     }
 
-    /// The sources with something pending; deadlines only with `timers`.
+    /// What can happen next on the daemon's side; the clock moves only with `timers`.
     fn sources(&self, timers: bool) -> Vec<Source> {
         let mut out: Vec<Source> = self.d.conns.iter().filter(|(_, q)| !q.is_empty()).map(|(c, _)| Source::Conn(*c)).collect();
         out.extend(self.d.exits.iter().filter(|(_, q)| !q.is_empty()).map(|(a, _)| Source::Exit(a.clone())));
         if !self.d.swept.is_empty() {
             out.push(Source::Swept);
         }
-        if self.d.changed {
-            out.push(Source::Changed);
+        if !self.d.queue.is_empty() {
+            out.push(Source::Queue);
         }
-        if timers {
-            out.extend(self.d.deadlines.iter().map(|a| Source::Deadline(a.clone())));
+        if timers && self.d.queue.due().is_some() {
+            out.push(Source::Timer);
         }
         out
     }
 
-    /// The consumer handles the next event of `src`: what it left.
+    /// One event arrives from `src`, or the consumer handles the queue's next (after the clock
+    /// moved to the first timer, for [`Source::Timer`]): what the handling left.
     fn handle(&mut self, src: Source) -> Option<Handled> {
-        let e = match &src {
-            Source::Conn(c) => self.d.conns.get_mut(c)?.pop_front()?,
-            Source::Exit(a) => self.d.exits.get_mut(a)?.pop_front()?,
-            Source::Swept => self.d.swept.pop_front()?,
-            Source::Changed => {
-                if !std::mem::take(&mut self.d.changed) {
-                    return None;
+        self.passed = false;
+        let arrived = match &src {
+            Source::Conn(c) => self.d.conns.get_mut(c).and_then(VecDeque::pop_front),
+            Source::Exit(a) => self.d.exits.get_mut(a).and_then(VecDeque::pop_front),
+            Source::Swept => self.d.swept.pop_front(),
+            Source::Queue => None,
+            Source::Timer => {
+                if let Some(at) = self.d.queue.due() {
+                    self.d.now = self.d.now.max(at);
                 }
-                Event::Changed
-            }
-            Source::Deadline(a) => {
-                if !self.d.deadlines.remove(a) {
-                    return None;
-                }
-                Event::Deadline { agent: a.clone() }
+                None
             }
         };
+        if let Some(e) = arrived {
+            self.d.queue.put(e);
+            return None;
+        }
+        let e = self.d.queue.take(self.d.now)?;
         let label = format!("{e:?}");
         let pass = e == Event::Changed;
         let frame = match &e {
@@ -487,7 +498,8 @@ impl<'a> Run<'a> {
         let mut consumer = std::mem::take(&mut self.d.consumer);
         let h = consumer.handle(&self.ag(), e);
         self.d.consumer = consumer;
-        self.after(&h);
+        self.after(&h, pass);
+        self.passed = pass;
         self.note(format!("handle {}: {h:?}", label.chars().take(120).collect::<String>()));
         for f in &h.failures {
             self.book.violate(REACTION_FAILS, format!("{label}: {f}"));
@@ -535,7 +547,7 @@ impl<'a> Run<'a> {
         }
         let rows = self.f.all();
         for row in &rows {
-            if row.state == AgentState::Lost && self.d.consumer.bound(&row.id).is_none() && !self.d.deadlines.contains(&row.id) {
+            if row.state == AgentState::Lost && self.d.consumer.bound(&row.id).is_none() && !self.d.queue.has_deadline(&row.id) {
                 self.book.violate(DEADLINES, format!("{}/{} is lost and the consumer keeps no deadline for it after {label}", row.id, row.generation));
             }
         }
@@ -553,11 +565,8 @@ impl<'a> Run<'a> {
 
     /// What a handling asked of the shell: deadlines, a pass again; the sweeps it started
     /// complete as events; and what it published, checked (I24) and kept for I18.
-    fn after(&mut self, h: &Handled) {
-        self.d.deadlines.extend(h.deadlines.iter().cloned());
-        if h.walk_on || h.pass_again {
-            self.d.changed = true;
-        }
+    fn after(&mut self, h: &Handled, pass: bool) {
+        self.d.queue.after(h, &Timings::default(), pass, self.d.now);
         for s in self.rt.take_swept() {
             self.tell(Event::Swept(s));
         }
@@ -629,15 +638,37 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Every event pending, handled, the timers' aside.
+    /// Everything on its way arrives and every event is handled, the timers' aside.
     fn drain_daemon(&mut self) -> bool {
         let mut any = false;
         for _ in 0..100_000 {
-            let Some(src) = self.sources(false).into_iter().next() else { break };
+            let src = if self.d.queue.is_empty() { self.sources(false).into_iter().next() } else { Some(Source::Queue) };
+            let Some(src) = src else { break };
             any = true;
             self.handle(src);
         }
         any
+    }
+
+    /// The clock moves to the queue's first timer, and the queue is handled until empty: what
+    /// was in it before the timer's event, first.
+    fn fire_timer(&mut self) -> bool {
+        let Some(at) = self.d.queue.due() else { return false };
+        self.d.now = self.d.now.max(at);
+        for _ in 0..100_000 {
+            if self.d.queue.is_empty() {
+                break;
+            }
+            self.handle(Source::Queue);
+        }
+        // What was due went into the queue as it was taken; one more take finds a timer due
+        // after the queue was empty.
+        if self.handle(Source::Queue).is_some() {
+            while !self.d.queue.is_empty() {
+                self.handle(Source::Queue);
+            }
+        }
+        true
     }
 
     /// The daemon dies (`panic`: its consumer panics, the process lives): the queue and the
@@ -659,7 +690,7 @@ impl<'a> Run<'a> {
         match api::begin(&self.ag(), self.page) {
             Ok((consumer, h)) => {
                 self.d.consumer = consumer;
-                self.after(&h);
+                self.after(&h, true);
                 for f in &h.failures {
                     self.book.violate(REACTION_FAILS, format!("the consumer's beginning: {f}"));
                 }
@@ -876,10 +907,14 @@ impl<'a> Run<'a> {
     fn pass_now(&mut self) -> Vec<(AgentId, DeliveryKey)> {
         self.committed();
         let mut out = Vec::new();
-        while let Some(h) = self.handle(Source::Changed) {
-            out.extend(h.accepted);
-            if !h.walk_on {
-                break;
+        // What is in the queue before the pass is handled first, as the queue orders it.
+        for _ in 0..100_000 {
+            let Some(h) = self.handle(Source::Queue) else { break };
+            if self.passed {
+                out.extend(h.accepted);
+                if !h.walk_on {
+                    break;
+                }
             }
         }
         out
@@ -1273,12 +1308,9 @@ impl<'a> Run<'a> {
                 self.count(if panic { "the consumer panics" } else { "restart" });
                 self.restart(panic);
             }
-            // A timer the consumer set fires.
+            // The clock moves to a timer the consumer set.
             "deadline" => {
-                let set: Vec<AgentId> = self.d.deadlines.iter().cloned().collect();
-                if let Some(a) = self.rng.pick(&set) {
-                    self.handle(Source::Deadline(a));
-                }
+                self.fire_timer();
             }
             "quiet" => self.probe_quiet(),
             "order" => self.probe_order(),
@@ -1353,9 +1385,13 @@ impl<'a> Run<'a> {
             }
             self.committed();
             self.quiet(round > 2);
-            // Every timer fires.
-            for a in self.d.deadlines.clone() {
-                self.handle(Source::Deadline(a));
+            // Every timer set by now fires, once: the clock moves past them all (one the
+            // consumer sets again while they fire waits for the next round).
+            let until = self.d.queue.due().map(|at| at + Timings::default().observe_again.max(Timings::default().pass_again));
+            while let (Some(until), Some(at)) = (until, self.d.queue.due()) {
+                if at > until || !self.fire_timer() {
+                    break;
+                }
             }
             self.committed();
             self.quiet(round > 2);
@@ -1487,7 +1523,7 @@ impl<'a> Run<'a> {
             }
             // I6, quiet: everything the sidecar said is applied.
             let bound = self.d.consumer.bound(&a.id);
-            let queue_empty = bound.is_none_or(|(c, _)| self.d.conns.get(&c).is_none_or(VecDeque::is_empty));
+            let queue_empty = bound.is_none_or(|(c, _)| self.d.conns.get(&c).is_none_or(VecDeque::is_empty) && !self.d.queue.holds(c));
             let conn = self.rt.conn(&a.id, a.generation);
             if bound.is_some_and(|(c, g)| Some(c) == conn && g == a.generation) && queue_empty && self.rt.pending(&a.id, a.generation).0 == 0 && self.rt.harness_up(&a.id, a.generation) && a.state != AgentState::WaitingQuota {
                 let running = self.rt.running(&a.id, a.generation).is_some();
@@ -1661,6 +1697,7 @@ fn one(seed: u64) -> Vec<String> {
         fault_w: focus(seed, 0xfa17, &FAULTS),
         made: Vec::new(),
         page: page(seed),
+        passed: false,
     };
     // Half the seeds play a harness that deduplicates prompts by their id.
     if seed.is_multiple_of(2) {

@@ -64,7 +64,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
-pub use daemon::{Daemon, SHARE, Timings};
+pub use daemon::{Daemon, Queue, SHARE, Timings};
 pub use runtime::{ActionId, Asked, ChildId, CloseOutcome, Conn, Done, Ended, Event, Fail, Hello, How, Launch, Live, Notice, Observed, Process, ProcessOutcome, Publish, RecordRead, Recorded, Request, Runtime, SweepTarget, Swept, Unwritten};
 pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Quota, Reminder};
 

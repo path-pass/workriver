@@ -13,6 +13,9 @@
 //!   asks to run again after a pause joins a wake already pending instead of adding one.
 //! - **Timers put events in the queue**: an agent's deadline, a pass again after a pause, the
 //!   next idle reminder.
+//! - **The queue is [`Queue`]**, a plain value that is given the time: the thread waits on it
+//!   until its first timer, and the randomized test drives the same queue with a clock of its
+//!   own.
 //! - **A consumer that panics**, as it begins or while it handles an event, is a daemon
 //!   restart without the process ending (runtime.md 12.7): the queue and the consumer's memory
 //!   are dropped whole, every sidecar connection is hung up, and a new consumer begins as at
@@ -71,8 +74,13 @@ enum Wake {
     Delayed(Instant),
 }
 
+/// The daemon's one queue, without the thread that waits on it: the events in their order,
+/// the one "rows changed" mark (queued or delayed), the timers the consumer asked for, and
+/// each connection's share. Time is given to it ([`Queue::take`], [`Queue::after`]): the
+/// daemon's thread gives the clock's, and the tests drive the same queue with a clock of
+/// their own.
 #[derive(Default)]
-struct State {
+pub struct Queue {
     events: VecDeque<Queued>,
     /// The one "rows changed" pending, if any.
     wake: Wake,
@@ -86,7 +94,7 @@ struct State {
     stop: bool,
 }
 
-impl State {
+impl Queue {
     /// "Rows changed" in the queue, unless one is pending already (queued or delayed).
     fn wake(&mut self) {
         if self.wake == Wake::None {
@@ -94,26 +102,126 @@ impl State {
             self.events.push_back(Queued { event: Event::Changed, _share: None });
         }
     }
+
+    fn push(&mut self, event: Event, share: Option<OwnedSemaphorePermit>) {
+        if let Event::Disconnected { conn } = &event {
+            self.shares.remove(conn);
+        }
+        self.events.push_back(Queued { event, _share: share });
+    }
+
+    /// An event as it arrives: "rows changed" is the store's notice ([`Queue::changed`]);
+    /// the others go in in the order they come.
+    pub fn put(&mut self, event: Event) {
+        match event {
+            Event::Changed => self.changed(),
+            e => self.push(e, None),
+        }
+    }
+
+    /// The store's change notice: "rows changed", which names no agent; at most one waits.
+    pub fn changed(&mut self) {
+        self.wake();
+    }
+
+    /// The next event at `now`, in the queue's order, the timers due by then going in first.
+    pub fn take(&mut self, now: Instant) -> Option<Event> {
+        let mut due: Vec<(Instant, AgentId)> = self.deadlines.iter().filter(|(_, at)| **at <= now).map(|(a, at)| (*at, a.clone())).collect();
+        due.sort();
+        for (_, agent) in due {
+            self.deadlines.remove(&agent);
+            self.events.push_back(Queued { event: Event::Deadline { agent }, _share: None });
+        }
+        if let Wake::Delayed(at) = self.wake
+            && at <= now
+        {
+            self.wake = Wake::Queued;
+            self.events.push_back(Queued { event: Event::Changed, _share: None });
+        }
+        if self.remind_at.is_some_and(|at| at <= now) {
+            self.remind_at = None;
+            self.wake();
+        }
+        let q = self.events.pop_front()?;
+        if q.event == Event::Changed {
+            // Cleared before the pass reads: a commit during it queues the next one.
+            self.wake = Wake::None;
+        }
+        Some(q.event)
+    }
+
+    /// When the first timer is due, if one is set.
+    pub fn due(&self) -> Option<Instant> {
+        let delayed = match self.wake {
+            Wake::Delayed(at) => Some(at),
+            _ => None,
+        };
+        self.deadlines.values().chain(delayed.iter()).chain(self.remind_at.iter()).min().copied()
+    }
+
+    /// Whether an event waits in the queue (timers not due aside).
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// Whether an event of connection `conn` waits in the queue.
+    pub fn holds(&self, conn: Conn) -> bool {
+        self.events.iter().any(|q| conn_of(&q.event) == Some(conn) || q.event == Event::Disconnected { conn })
+    }
+
+    /// Whether the consumer's deadline for `agent` is set, or due and in the queue.
+    pub fn has_deadline(&self, agent: &AgentId) -> bool {
+        self.deadlines.contains_key(agent) || self.events.iter().any(|q| matches!(&q.event, Event::Deadline { agent: a } if a == agent))
+    }
+
+    /// What a handling asked of the shell at `now`; `pass` says the handling was a pass.
+    pub fn after(&mut self, h: &Handled, t: &Timings, pass: bool, now: Instant) {
+        for agent in &h.deadlines {
+            self.deadlines.insert(agent.clone(), now + t.observe_again);
+        }
+        if h.walk_on {
+            self.wake();
+        }
+        if h.pass_again {
+            if self.wake == Wake::None {
+                // Under the same mark: no commit queues another meanwhile. A wake already
+                // pending runs the pass again itself.
+                let pause = self.again.unwrap_or(t.pass_again);
+                self.wake = Wake::Delayed(now + pause);
+                self.again = Some((pause * 2).min(MOST_PAUSE));
+            }
+        } else if pass {
+            self.again = None;
+        }
+        if let Some(at) = h.remind_at {
+            self.remind_at = Some(now + at.duration_since(SystemTime::now()).unwrap_or_default());
+        }
+    }
+
+    /// A consumer that panicked, or a daemon that ended: the queue and its timers go whole.
+    pub fn drop_all(&mut self) {
+        self.events.clear();
+        self.wake = Wake::None;
+        self.deadlines.clear();
+        self.remind_at = None;
+        self.again = None;
+    }
 }
 
 struct Shared {
-    state: Mutex<State>,
+    state: Mutex<Queue>,
     ready: Condvar,
     passes: AtomicU64,
     begun: AtomicU64,
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn push(&self, event: Event, share: Option<OwnedSemaphorePermit>) {
-        let mut s = self.lock();
-        if let Event::Disconnected { conn } = &event {
-            s.shares.remove(conn);
-        }
-        s.events.push_back(Queued { event, _share: share });
+        self.lock().push(event, share);
         self.ready.notify_one();
     }
 
@@ -129,34 +237,10 @@ impl Shared {
                 return None;
             }
             let now = Instant::now();
-            let due: Vec<AgentId> = s.deadlines.iter().filter(|(_, at)| **at <= now).map(|(a, _)| a.clone()).collect();
-            for agent in due {
-                s.deadlines.remove(&agent);
-                s.events.push_back(Queued { event: Event::Deadline { agent }, _share: None });
+            if let Some(e) = s.take(now) {
+                return Some(e);
             }
-            if let Wake::Delayed(at) = s.wake
-                && at <= now
-            {
-                s.wake = Wake::Queued;
-                s.events.push_back(Queued { event: Event::Changed, _share: None });
-            }
-            if s.remind_at.is_some_and(|at| at <= now) {
-                s.remind_at = None;
-                s.wake();
-            }
-            if let Some(q) = s.events.pop_front() {
-                if q.event == Event::Changed {
-                    // Cleared before the pass reads: a commit during it queues the next one.
-                    s.wake = Wake::None;
-                }
-                return Some(q.event);
-            }
-            let delayed = match s.wake {
-                Wake::Delayed(at) => Some(at),
-                _ => None,
-            };
-            let first = s.deadlines.values().chain(delayed.iter()).chain(s.remind_at.iter()).min().copied();
-            s = match first {
+            s = match s.due() {
                 Some(at) => self.ready.wait_timeout(s, at.saturating_duration_since(now)).unwrap_or_else(PoisonError::into_inner).0,
                 None => self.ready.wait(s).unwrap_or_else(PoisonError::into_inner),
             };
@@ -165,39 +249,13 @@ impl Shared {
 
     /// What a handling asked of the shell; `pass` says the handling was a pass.
     fn after(&self, h: Handled, t: &Timings, pass: bool) {
-        let mut s = self.lock();
-        let now = Instant::now();
-        for agent in h.deadlines {
-            s.deadlines.insert(agent, now + t.observe_again);
-        }
-        if h.walk_on {
-            s.wake();
-        }
-        if h.pass_again {
-            if s.wake == Wake::None {
-                // Under the same mark: no commit queues another meanwhile. A wake already
-                // pending runs the pass again itself.
-                let pause = s.again.unwrap_or(t.pass_again);
-                s.wake = Wake::Delayed(now + pause);
-                s.again = Some((pause * 2).min(MOST_PAUSE));
-            }
-        } else if pass {
-            s.again = None;
-        }
-        if let Some(at) = h.remind_at {
-            s.remind_at = Some(now + at.duration_since(SystemTime::now()).unwrap_or_default());
-        }
+        self.lock().after(&h, t, pass, Instant::now());
         self.ready.notify_one();
     }
 
     /// A consumer that panicked: its queue goes whole.
     fn drop_all(&self) {
-        let mut s = self.lock();
-        s.events.clear();
-        s.wake = Wake::None;
-        s.deadlines.clear();
-        s.remind_at = None;
-        s.again = None;
+        self.lock().drop_all();
     }
 }
 
@@ -223,7 +281,7 @@ impl Daemon {
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + 'static,
         Agents<'static, B>: Send,
     {
-        let shared = Arc::new(Shared { state: Mutex::new(State::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) });
+        let shared = Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) });
         let inner = Arc::clone(&shared);
         let thread = std::thread::Builder::new().name("agents-consumer".into()).spawn(move || run(&inner, agents, timings)).expect("the consumer's thread starts");
         Daemon { shared, thread: Some(thread) }
@@ -269,11 +327,8 @@ impl Daemon {
 
     /// The store's change notice: "rows changed", which names no agent; at most one waits.
     pub fn changed(&self) {
-        let mut s = self.shared.lock();
-        if s.wake == Wake::None {
-            s.wake();
-            self.shared.ready.notify_one();
-        }
+        self.shared.lock().changed();
+        self.shared.ready.notify_one();
     }
 
     /// How many passes the consumers ran: for tests and the machine page.
