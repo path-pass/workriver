@@ -200,8 +200,9 @@ Measured:
 - **What ties a process to an agent decides whether it may be ended without a readable
   marker** (the user's decision 93, «不正常退出按进程树我能理解» / «进程树可以»; it replaces "a
   process whose marker cannot be read is listed and not ended" for the first case):
-  - **At a close**, the harness is first let exit in its normal way (its input is closed;
-    the forced end of decision 87 bounds it). What is still there after that and is tied
+  - **At a close**, the harness is first let exit in its normal way (how it is asked is
+    each adapter's; for Codex its input is closed; the forced end of decision 87 bounds
+    it). What is still there after that and is tied
     to the agent **by the process tree read while the harness lived, or by its session**,
     is ended with the rest, each after its pid and start time are checked again, marker
     readable or not.
@@ -211,7 +212,7 @@ Measured:
 - **A second marker where the harness gives one** (the user's decision 96): a variable of
   the harness's own that names the session (Codex: `CODEX_THREAD_ID`). A process counts
   as the agent's when it carries workriver's marker for this start or that variable
-  equal to `agent.session`. An extra clue only, with its limits in
+  equal to `agent.session` with no readable marker of ours for another start. An extra clue only, with its limits in
   [sidecar.md](sidecar.md) section 6.2.
 - **At a crash, also the session of each command process the dead generation recorded**
   (the user's decision 97): the output keeps a command's process id, start time and
@@ -254,7 +255,8 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   intent's channel what the task records. Delivered: keep the worker for questions and
   close it when none remain. Dropped: its review was dropped; close the worker.
 - Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
-  is pending) or `waiting_quota`; **nor when a close is accepted for it, or its team is
+  is pending; the card of a denial by Codex's automatic review counts for at most its 1
+  minute, [sidecar.md](sidecar.md) section 5.5) or `waiting_quota`; **nor when a close is accepted for it, or its team is
   `stopped`**.
 - One row in `reminder` per reminder sent (`subject_id`, `kind`, `stage`, `idle_since`), so
   none is sent twice for one idle period. The subject is the task for the first row of the
@@ -287,10 +289,11 @@ ordinary rule. The message whose turn hit the limit is not sent again
 2. If that fails, a new session whose first prompt is the mechanism guide and the output of
    `workriver brief`.
 
-Before the new generation starts, what the dead one left running is ended, by its marker
-(the user's decision 94). When it is up, the agent is told by one system message in its
-place that it was restarted and that what it had left running was ended (decisions 90,
-94). [sidecar.md](sidecar.md) section 9 has both.
+Before the new generation starts, what the dead one left running is ended: by its
+marker, by the second marker where the harness gives one, and by the sessions of its
+recorded command processes (the user's decisions 94, 96, 97). When it is up, the agent
+is told by one system message in its place that it was restarted and that what it had
+left running was ended where workriver could find it (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has both.
 
 - A manager and a teamlead are recovered by workriver. A worker is not: its teamlead sees it
   `stopped` and decides whether to resume it or replace it. For a different blind reviewer, the teamlead
