@@ -28,7 +28,7 @@ use crate::adapter::Adapter;
 use crate::core::{Core, Effect, Input, Retry, Timer};
 use crate::file::{Step, Tx, Writer};
 use crate::launch::{AGENT_TOKEN, Launch, SIDECAR_TOKEN};
-use crate::protocol::{CloseOutcome, Decoded, FromDaemon, Process};
+use crate::protocol::{CloseOutcome, Decoded, FromDaemon};
 
 /// Exit status: the instance lock was not taken (2.3).
 pub const EXIT_LOCKED: i32 = 75;
@@ -409,22 +409,10 @@ impl Host {
                     let _ = crate::process::signal_group(pid, sig);
                 }
                 Act::Finish(f) => {
-                    let marker = self.launch.marker.clone();
-                    let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.clone() };
-                    // A group that could not be listed at the end: what was seen and not known
-                    // gone cannot be told, so it is unverifiable, never "ended".
-                    let (alive, unverifiable) = if f.unlisted { (Vec::new(), f.alive.clone()) } else { (f.alive.clone(), Vec::new()) };
-                    let mut group = CloseOutcome {
-                        alive: alive.iter().map(|m| proc_of(*m, crate::process::start(*m))).collect(),
-                        ended: f.ended.iter().map(|m| proc_of(*m, None)).collect(),
-                        unverifiable: unverifiable.iter().map(|m| proc_of(*m, crate::process::start(*m))).collect(),
-                    };
+                    let group = ending::outcome(&f, pid, h.start, &self.launch.marker, &crate::process::start);
                     if f.leader.is_some() {
                         let _ = h.child.wait();
-                        group.ended.insert(0, proc_of(pid, Some(h.start)));
                         self.harness = None;
-                    } else {
-                        group.alive.insert(0, proc_of(pid, Some(h.start)));
                     }
                     self.ending = None;
                     self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group });

@@ -256,20 +256,34 @@ impl Rig {
     }
 
     fn one(&mut self, input: Input) -> Vec<Effect> {
+        let effects = self.feed(input);
+        for e in &effects {
+            self.perform(e);
+        }
+        effects
+    }
+
+    /// Gives the core one input and keeps what it returns, performing none of it: a test that
+    /// is the loop performs each effect with [`Rig::perform`], in order, and does its own part
+    /// between two of them.
+    pub fn feed(&mut self, input: Input) -> Vec<Effect> {
         self.clock += 1;
         let at = format!("2026-12-01T00:00:{:02}.{:03}Z", (self.clock / 1000) % 60, self.clock % 1000);
         let effects = self.core.step(&at, input);
-        for e in &effects {
-            match e {
-                Effect::Commit(tx) => self.writer.commit(tx).expect("every transaction the core makes commits"),
-                Effect::Send(f) => self.sent.push(f.clone()),
-                Effect::Write { bytes, action } => self.written.push((serde_json::from_slice(bytes).unwrap(), action.clone())),
-                Effect::Exit(s) => self.exited = Some(*s),
-                _ => {}
-            }
-        }
         self.effects.extend(effects.iter().cloned());
         effects
+    }
+
+    /// Performs the rig's part of one effect: a commit on the file (durable when this
+    /// returns), a frame sent, a write kept, the exit.
+    pub fn perform(&mut self, e: &Effect) {
+        match e {
+            Effect::Commit(tx) => self.writer.commit(tx).expect("every transaction the core makes commits"),
+            Effect::Send(f) => self.sent.push(f.clone()),
+            Effect::Write { bytes, action } => self.written.push((serde_json::from_slice(bytes).unwrap(), action.clone())),
+            Effect::Exit(s) => self.exited = Some(*s),
+            _ => {}
+        }
     }
 
     pub fn frame(&mut self, f: FromDaemon) -> Vec<Effect> {
