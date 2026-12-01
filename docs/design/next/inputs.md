@@ -291,6 +291,16 @@ fits; `void_at` is empty; **and no other answer to that request is in flight**.
   request**: it is opened, shown and answered as any other, and blocks `intent done` until
   it settles. A notice of a new request for a generation that is closed is dropped.
 - No timeout. workriver never answers for the user. An agent never answers for another.
+- **Two kinds that are not an approval of an operation use this same request, answer and
+  receipt, with no rule of their own** ([sidecar.md](sidecar.md) section 5.5; the user's
+  decisions 91 and 92). A **`question`**: the model asks the user; `shape` is `form` and
+  the answer is `answer`. A **`denied`**: an automatic review denied an action and the
+  user may approve one retry; `shape` is `options` with the one option `approve_retry`.
+  A `denied` request waits for nobody: its agent is not `blocked` by it and goes on. Here
+  it is `pending` like any other until it is answered or its generation ends; its
+  `confirmed`, `accepted_by_harness` means "the approval was submitted", and the retry
+  itself, if the agent makes one, is a new command in its output. Every cell of section 4
+  holds for both as written.
 
 ### 2.4 Operation on an agent
 

@@ -1179,11 +1179,14 @@ a blind task (drop it and make a new review). The question of a
 delivery accepted but still unwritten when its recipient was given a blind review cannot
 arise any more.
 
-N2's choices for the user (what an upgrade that changes the sidecar protocol does to
-running agents; who ends a process that stands in the way; what `ask` and `auto` mean for
-Codex; leaving `waiting_quota`; the message to a restarted agent; three about processes at
-a close, at a recovery and after the user's sweep) are in
-[sidecar.md](sidecar.md) section 14.4, in the order to ask them.
+N2's choices for the user are answered by decisions 87 to 98 (the time limits; who ends a
+process that stands in the way; leaving `waiting_quota`; the message to a restarted agent;
+a model's question and an MCP server's form; what `ask` and `auto` mean for Codex and the
+one retry after a denial; processes at a close, at a recovery and after the user's sweep;
+Codex's own variable as a second marker; a command's recorded process at a crash sweep). [sidecar.md](sidecar.md) section 14.4 lists each
+with where it is written. Two are left there: what an upgrade that changes the sidecar
+protocol does to running agents (not to be decided now), and whether streamed deltas are
+exempt from decision 98 (the sidecar's file keeps every frame of the harness whole).
 
 Revision 3.2's question (a project with a local path when the page machine is
 elsewhere) is gone with decision 56: the team merges on its own machine.

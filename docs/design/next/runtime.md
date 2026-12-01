@@ -194,16 +194,40 @@ Measured:
   group, inside one deadline.
 - **Before each signal the sweep checks again**: the process's start time, account and
   marker. The N0 probes did not; the product must.
-- **An environment that cannot be read is "unverifiable", never "no marker".** macOS does
-  not show the environment of its own binaries (`/bin/sleep`, `/bin/sh`). A close's outcome
-  lists three kinds: ended, alive, unverifiable. Unverifiable processes are not signalled.
+- **An environment that cannot be read is never "no marker".** macOS does not show the
+  environment of its own binaries (`/bin/sleep`, `/bin/sh`). A close's outcome lists three
+  kinds: ended, alive, unverifiable.
+- **What ties a process to an agent decides whether it may be ended without a readable
+  marker** (the user's decision 93, «不正常退出按进程树我能理解» / «进程树可以»; it replaces "a
+  process whose marker cannot be read is listed and not ended" for the first case):
+  - **At a close**, the harness is first let exit in its normal way (its input is closed;
+    the forced end of decision 87 bounds it). What is still there after that and is tied
+    to the agent **by the process tree read while the harness lived, or by its session**,
+    is ended with the rest, each after its pid and start time are checked again, marker
+    readable or not.
+  - **At a crash** the tree is gone. Only a marker ties a process then, and one whose
+    marker cannot be read is not signalled.
+  "Unverifiable" is what could not be checked again before a signal, and is not signalled.
+- **A second marker where the harness gives one** (the user's decision 96): a variable of
+  the harness's own that names the session (Codex: `CODEX_THREAD_ID`). A process counts
+  as the agent's when it carries workriver's marker for this start or that variable
+  equal to `agent.session`. An extra clue only, with its limits in
+  [sidecar.md](sidecar.md) section 6.2.
+- **At a crash, also the session of each command process the dead generation recorded**
+  (the user's decision 97): the output keeps a command's process id, start time and
+  session, and the sweep takes what is in those sessions, checked again before a signal
+  ([sidecar.md](sidecar.md) sections 4.3, 6.4). Nothing is listed by working directory;
+  for what is still out of reach the page says it can be ended by hand or by restarting
+  the machine.
 - A process that cleared its environment is not found. That is the stated limit.
-- Ending leftover processes is the user's alone.
+- Ending leftover processes is the user's alone, with two exceptions the user decided: a
+  recorded harness whose sidecar is certainly gone (decision 88), and what a dead
+  generation left, ended before its agent is recovered (decision 94; section 7).
 
-To settle in N2/N3 (round 2's P2-7): only a process that an independent observation ties to
-this launch, with an unreadable marker, is listed as that agent's "unverifiable"; for the
-rest the page reports what the scan cannot see. The platform calls really used
-(`KERN_PROCARGS2`, `/proc/<pid>/environ`) are verified one by one.
+Settled in N2 ([sidecar.md](sidecar.md) sections 6.1 to 6.4; round 2's P2-7 asked for an
+independent observation that ties a process to its launch: it is the tree and the
+session). For the rest the page reports what the scan cannot see. The platform calls
+really used (`KERN_PROCARGS2`, `/proc/<pid>/environ`) are verified one by one.
 
 ## 6. Idle reminders and quota (direction, N2; the table is fixed)
 
@@ -251,7 +275,11 @@ a message goes into the task's thread to the teamlead (an agent with no task: th
 channel; a blind worker: always its review's thread; the teamlead itself: to the manager, in the same place; a manager: the project
 channel, to the user). A later notice that gives the time fills `quota_until` and posts
 nothing more (section 12.3). No automatic switch of model,
-no automatic new worker, no "wake at reset".
+no automatic new worker, no "wake at reset": **workriver sends no prompt of its own** (the
+user's decision 89). The agent leaves `waiting_quota` by itself when its harness says the
+account may be used again: it is `idle` again and waiting messages are delivered by the
+ordinary rule. The message whose turn hit the limit is not sent again
+([sidecar.md](sidecar.md) section 8.2).
 
 ## 7. Recovery (direction, N2)
 
@@ -259,12 +287,18 @@ no automatic new worker, no "wake at reset".
 2. If that fails, a new session whose first prompt is the mechanism guide and the output of
    `workriver brief`.
 
+Before the new generation starts, what the dead one left running is ended, by its marker
+(the user's decision 94). When it is up, the agent is told by one system message in its
+place that it was restarted and that what it had left running was ended (decisions 90,
+94). [sidecar.md](sidecar.md) section 9 has both.
+
 - A manager and a teamlead are recovered by workriver. A worker is not: its teamlead sees it
   `stopped` and decides whether to resume it or replace it. For a different blind reviewer, the teamlead
   drops the task and makes a new blind review (§11).
 - **Closed is not recovered.** An accepted close is a fence for that agent
   ([inputs.md](inputs.md) section 2.4): recovery leaves it alone. A close asked while the agent is starting is accepted and waits as a row (the user's decision 86): the sidecar finds it first in what is owed and closes at once; a start is not called back. **A manager or teamlead the user closed stays closed until the user starts it
-  again**; the manager may not restart a teamlead the user closed. One that died by itself
+  again**, and so does one whose processes the user ended because it did not answer (the
+  user's decision 95: its line shows a start button); the manager may not restart a teamlead the user closed. One that died by itself
   is recovered as before. While a teamlead is closed its intent shows it, and its workers
   may finish and deliver what they hold. A finished or stopped team's agents are not
   started again.
