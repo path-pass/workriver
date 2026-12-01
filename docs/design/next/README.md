@@ -7,7 +7,9 @@ Added after that: the user's decisions of 2026-12-02 (section 3.4), of which one
 model: **a blind review is assigned by making a new worker for it**, so blind is something
 an agent is made with and never a state a worker passes through. And decision 83: **the
 queue of an agent is its sidecar's**, which subscribes to what the daemon recorded as asked
-and carries it out ([runtime.md](runtime.md) section 12.1). Revision 3.3 changed who
+and carries it out ([runtime.md](runtime.md) section 12.1). And decision 85: **in the
+daemon one dispatch sends what is owed to each agent's sidecar, and one queue with one
+consumer takes everything that comes back**; there is no task per agent. Revision 3.3 changed who
 merges (decision 56: the manager only coordinates; the team merges). Revision
 3.2 was a small correction of revision 3.1: the eleven smallest fixes of its verification,
 and the user's decision 54 (there are no sites). Revision 3.1 was itself a narrow correction of revision 3: it closed
@@ -226,7 +228,8 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 79 | «b 我觉得b逻辑上更简单» | An idle worker with a task assigned and not started is reminded in that task's thread, as for a task it is doing. Two cases only: a worker that has a task; a worker that has none | [runtime.md](runtime.md) §6 |
 | 80 | «启动中系统知道？ui上启动中不让按关闭不就行了» | While a manager or teamlead has a start request pending, or an agent is starting, Close is disabled. A close request is refused with the reason: “It is starting. Close it once it has started.” The pending start stands | [inputs.md](inputs.md) §2.4; [permissions.md](permissions.md) W29, T16, X11 |
 | 81 | «系统机制不变 底层是新的id 但是人类识别用的ixx的id保持一致 怎么样»; «任务编号本身系统id也是独立的吧，那新的intent里从头开始更好理解吧» | Superseding makes a new intent with the same display number. Task numbers start again at 1. The page groups earlier attempts under the present one. A split gets a new number | sections 5.1, 7.2; [data.md](data.md) §6; [permissions.md](permissions.md) W15–W16 |
-| 83 | «直接改成加队列吧 队列的实现用什么»; «等等 我的理解是这个队列是sidecar用的 sidecar读取然后安排agent 所以读取到关闭 能瞬间关闭 理解一致吗»; «准确说是个订阅模型？sidecar订阅主进程 ，然后自己内部queue？» | Work on one agent is ordered by a queue, and the queue is the sidecar's. What is asked of an agent is a row; the sidecar subscribes to what is owed and orders and carries it out, so a close it reads takes effect at once; the outcome comes back as a notice. The daemon never calls a sidecar and waits, and one task per agent applies that sidecar's notices in order | [runtime.md](runtime.md) §2, §12; [code.md](code.md) §2, §5 rows 4, 5; [permissions.md](permissions.md) X6–X8, X18, X23, X25; [inputs.md](inputs.md) §1.3, §2.4 |
+| 83 | «直接改成加队列吧 队列的实现用什么»; «等等 我的理解是这个队列是sidecar用的 sidecar读取然后安排agent 所以读取到关闭 能瞬间关闭 理解一致吗»; «准确说是个订阅模型？sidecar订阅主进程 ，然后自己内部queue？» | Work on one agent is ordered by a queue, and the queue is the sidecar's. What is asked of an agent is a row; the sidecar subscribes to what is owed and orders and carries it out, so a close it reads takes effect at once; the outcome comes back as a notice. The daemon never calls a sidecar and waits, and applies each sidecar's notices in order (by its one consumer, decision 85) | [runtime.md](runtime.md) §2, §12; [code.md](code.md) §2, §5 rows 4, 5; [permissions.md](permissions.md) X6–X8, X18, X23, X25; [inputs.md](inputs.md) §1.3, §2.4 |
+| 85 | «我原来的image是主进程只有一个pub 所有的事件都进去（或者分topi），sidecar订阅 是自己的事件就进自己的queue处理 ，不是的就丢弃？»; «回来就是一反向的，sidecar—》主进程的queue的意思？»; «两个方向在主进程里是2个queue还是1个». The sketch: in the main process a box "event 分发" fed from outside, with a line to each sidecar; each sidecar has its own queue before its agent; arrows from the sidecars back to a box "接收用 queue" in the main process, which feeds "单一消费者" | In the daemon, out: one dispatch, no queue; it reads what is owed from rows and sends it to that agent's sidecar only (not to all for each to discard: a blind worker's sidecar must not receive another agent's content). In: one queue for the whole daemon and one consumer, which alone writes what is so, binds, publishes and spawns. No task per agent. The dispatch needs no list of recipients: the agent is on the request's row, and the connection is the consumer's map | [runtime.md](runtime.md) §12.1 item 4, §12.7, §12.8; [code.md](code.md) §2, §4.3, §5 row 5; [permissions.md](permissions.md) X6, X8, X18, X25 |
 | 82 | «这种情况task drop掉 然后新建task的流程是不是更简单？» | A blind review is assigned once. To change reviewers, drop the task and make a new blind review with its own thread and a new worker | section 5.4; [permissions.md](permissions.md) T6a |
 
 ## 4. Architecture
@@ -242,12 +245,12 @@ flowchart TB
       direction TB
       entryH[Entry: token → principal → permission] --> modsH[projects / work / merges / inputs / chat / agents]
       modsH --> storeH[(Store: one write connection,<br/>a session per transaction;<br/>tables + packets of P and M_H)]
-      storeH -. "change notices → reactions" .-> modsH
+      storeH -. "change notices → reactions;<br/>for agents: one queue, one consumer" .-> modsH
       syncH[sync: pull, push, forward]
       storeH -.-> syncH
     end
     modsH -- "starts" --> scM[Sidecar] -- "pipe" --> mgr[Manager, one per project]
-    scM == "WebSocket" ==> entryH
+    scM == "WebSocket: notices in, what is owed out" ==> entryH
     mgr -. "workriver commands" .-> entryH
   end
 
@@ -730,8 +733,9 @@ One machine. No agent runtime, no sync, no page. What stands in for them:
   after the outcome; reconnect while awaiting confirmation; lose its harness; stay silent
   before `hello` (the row stays `starting` in N1); or exit before reporting the harness up. Liveness has three answers and a prompt to a busy harness is reported
   `busy` and kept. It is compiled for tests only: `node` has no default runtime
-  ([code.md](code.md) section 4.3). The tests choose each agent's next step, including a
-  commit's `Changed`. They check acceptances in `ord` across eligible agents, no new claim
+  ([code.md](code.md) section 4.3). The test is the daemon's one queue: it chooses the next
+  event to go in (a connection's next notice, a commit's `Changed`, a deadline, a child's
+  exit) and has the one consumer handle it. They check acceptances in `ord` across eligible agents, no new claim
   or consumed start while a close is owed or the row is `lost`, and the manager's start try
   across a user's close, a failed launch and a daemon restart (runtime 12.8). N1 covers
   one daemon and crash followed by restart, of the daemon and of a stand-in. N2 takes the data directory's file

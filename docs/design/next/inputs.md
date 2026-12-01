@@ -164,7 +164,7 @@ receipt that is in progress, **and may promote a final `no_echo`, `agent_gone` o
 two stops issued for it confirms neither as `stopped`.
 
 **An input that is gone.** When P was replaced and an accepted action's input is no longer
-there, its receipt ends `input_lost`. The agent's task sends a fresh whole `owed` on the
+there, its receipt ends `input_lost`. The dispatch sends a fresh whole `owed` on the
 current binding so the sidecar drops the unwritten request it held. An effect that already happened stands. The receipt is found without its input: the
 side reads its own receipts in progress, and each says whether its input is still here (for
 a message: [chat.md](chat.md) section 4, `in_progress`).
