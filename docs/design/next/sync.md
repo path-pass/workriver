@@ -66,6 +66,8 @@ N5 sends and applies a whole content in chunks. The link refuses an absurd frame
 before allocating for it. Measure peak memory on both sides as the stream grows: neither
 side may need memory proportional to the whole content. During a large replacement, check
 that a concurrent local write can use the single write connection without a long wait.
+With sidecar notices arriving, also measure from a close's commit until the consumer
+publishes it to the bound connection ([perf.md](perf.md) item 22).
 The replacement still follows the rollback rules of [data.md](data.md) section 5.4.
 
 ## 4. Retention, stops, repair

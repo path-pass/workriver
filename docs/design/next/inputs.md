@@ -141,14 +141,14 @@ An `accepted` receipt stays in progress while the sidecar awaits confirmation. A
 reconnect, `owed` carries it again. The sidecar answers from its action record under 1.3.
 If a notice could not be applied, the daemon drops the binding to trigger that exchange.
 With no binding the daemon can settle from a readable action file of a generation known
-dead. Section 12.2 of [runtime.md](runtime.md) defines the three liveness answers.
+dead, even when that agent's close was already accounted for. Section 12.2 of [runtime.md](runtime.md) defines the three liveness answers.
 
 | Kind | The facts | Outcome |
 |---|---|---|
 | Message | The sidecar's state for the action id; the echo; a turn's end that names the action | `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written now, **if the sidecar has read no close and sees no running turn or open request; after `busy` it stays `accepted`, and the sidecar keeps it and writes it when the agent is free** ([runtime.md](runtime.md) section 12.5). Only `accepted` and the agent gone → `not_issued`. `possibly_issued` with confirmation pending on the same sidecar → stays `accepted`. With an older mark or confirmation lost and the harness alive → `no_echo` unless the harness deduplicates, in which case it is issued again. When the harness dies or a close ends it without confirmation → `agent_gone` |
 | Approval answer | The sidecar's state; whether that request is still open | `done` → `confirmed`. Only `accepted`: written now if the request is open; `not_issued` if it has ended. `possibly_issued` and the request open → wait for a pending confirmation; on recovery issue again **only under the last condition of 1.3**; else it stays in progress until the request settles. `possibly_issued` and the request ended → `request_ended` |
 | Stop turn | Whether that turn is still running; how it ended; which action the end names | Still running: a `done` interrupt waits for its turn's end; a pending confirmation follows 1.3; an interrupt needing recovery may be issued again for that exact turn. Not written because a close was read → `confirmed`, `already_ended`. Ended, and **the turn's end names this order, or this order was the only stop issued for that exact turn** → `confirmed`, `stopped`. Ended otherwise → `confirmed`, `already_ended` |
-| Close | The sidecar's record; whether that generation's process is there | A recorded outcome is kept. Gone → `confirmed`, `closed`. There → sent again. What could not be ended → `confirmed`, `failed`, with it |
+| Close | The sidecar's record; whether that generation's process is there | A recorded outcome is kept. Gone → the daemon sweeps that generation's marker under the close's action id. Its `Swept` event settles the matching close by runtime.md §12.2. There → sent again. What could not be ended → `confirmed`, `failed`, with it |
 | Sweep | The record; each named process, checked again (pid, start time, marker, account) at the signal | A recorded outcome is kept. Run again: only a named process that still matches is signalled; per process `ended` / `alive` / `unverifiable` |
 
 For a message, if the sidecar never received the action id after the receipt was committed,
@@ -164,7 +164,7 @@ receipt that is in progress, **and may promote a final `no_echo`, `agent_gone` o
 two stops issued for it confirms neither as `stopped`.
 
 **An input that is gone.** When P was replaced and an accepted action's input is no longer
-there, its receipt ends `input_lost`. The agent's task sends a fresh whole `owed` on the
+there, its receipt ends `input_lost`. The dispatch sends a fresh whole `owed` on the
 current binding so the sidecar drops the unwritten request it held. An effect that already happened stands. The receipt is found without its input: the
 side reads its own receipts in progress, and each says whether its input is still here (for
 a message: [chat.md](chat.md) section 4, `in_progress`).
