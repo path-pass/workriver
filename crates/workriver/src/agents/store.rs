@@ -188,8 +188,6 @@ pub trait Port: Backend {
     /// The agents of `machine` in one of `states`, in the order they were made. A list says
     /// where to look; each is decided from its row read again in the unit that acts.
     fn in_states(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, states: &[AgentState]) -> Result<Vec<Agent>, Fault>;
-    /// The agents of `machine` whose close was accepted and is not accounted for.
-    fn closes_owed(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault>;
     /// The manager of `project` that runs on `machine`, if one was ever made there.
     /// Needs: read in a unit, no other unit makes one before it commits.
     fn manager(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault>;

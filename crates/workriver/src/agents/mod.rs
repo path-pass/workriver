@@ -800,7 +800,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
 
     /// X12, the stop: the managers of this machine are closed by workriver: all of them when
     /// the page service stops (`all`), else those of a project that is no longer open. Writes
-    /// the fence; [`Agents::carry_out_closes`] carries the closes out.
+    /// the fence: each close is owed to its sidecar from then on.
     pub fn stop_managers(&self, all: bool) -> Result<Each<AgentId, bool>, Error> {
         let p = Principal::workriver();
         let live = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?.into_iter().filter(|a| a.role == Role::Manager && a.state != AgentState::Closed && !a.fenced()).collect::<Vec<_>>()))?;

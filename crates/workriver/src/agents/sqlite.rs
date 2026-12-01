@@ -48,7 +48,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(owner, state);
-         CREATE INDEX agent_owed ON agent(owner, closed_generation) WHERE close_outcome IS NULL;
          CREATE TABLE machine_harness(
             machine_id TEXT NOT NULL, harness TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             path TEXT, version TEXT, models TEXT, seen_at TEXT NOT NULL, passed_version TEXT, check_result TEXT, check_summary TEXT,
@@ -376,14 +375,6 @@ impl Port for Sqlite {
         agents(view, &sql, params_from_iter(args))
     }
 
-    fn closes_owed(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault> {
-        agents(
-            view,
-            &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE owner = ?1 AND closed_generation IS NOT NULL AND close_outcome IS NULL AND closed_generation = generation ORDER BY created_at, id"),
-            [machine.as_str()],
-        )
-    }
-
     fn manager(&self, _: Own, view: &View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault> {
         first_agent(
             view,
@@ -528,7 +519,6 @@ mod tests {
         for sql in [
             format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 ORDER BY created_at, id"),
             format!("SELECT {AGENT_COLUMNS} FROM agent WHERE owner = ?1 AND state IN (?2, ?3) ORDER BY created_at, id"),
-            format!("SELECT {AGENT_COLUMNS} FROM agent WHERE owner = ?1 AND closed_generation IS NOT NULL AND close_outcome IS NULL AND closed_generation = generation ORDER BY created_at, id"),
         ] {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let unbound = std::iter::repeat_n(Value::Null, st.parameter_count());

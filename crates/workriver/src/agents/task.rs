@@ -100,8 +100,8 @@ impl Task {
                 self.look(ag)
             }
             Event::ChildExited { child, error } => {
-                let Some((held, generation)) = self.child.filter(|(c, _)| *c == child) else { return Ok(QUIET) };
-                debug_assert_eq!(held, child);
+                // The exit of a child other than the one it holds changes nothing (12.1 item 4).
+                let Some((_, generation)) = self.child.filter(|(c, _)| *c == child) else { return Ok(QUIET) };
                 self.child = None;
                 self.exited(ag, generation, error)
             }
@@ -370,7 +370,7 @@ impl Task {
                 RecordRead::Unreadable => {}
                 RecordRead::Found(Recorded::Done(How::Done(Done::Prompted { turn }))) => {
                     let t = Turn { n: turn, ..t };
-                    ag.b.write(&side, |unit| Ok::<_, Error>(ag.confirmed(ag.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed))?))?;
+                    ag.b.write(&side, |unit| ag.confirmed(ag.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed)))?;
                 }
                 RecordRead::Found(Recorded::PossiblyIssued | Recorded::Done(How::InDoubt { .. })) => ag.end_delivery(&side, &key, Reason::AgentGone)?,
                 RecordRead::Found(Recorded::Accepted | Recorded::Done(_)) | RecordRead::Absent => ag.end_delivery(&side, &key, Reason::NotIssued)?,
@@ -458,7 +458,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                 match how {
                     How::Done(Done::Prompted { turn }) => {
                         let t = Turn { agent: agent.clone(), generation, n: *turn };
-                        self.b.write(&side, |unit| Ok::<_, Error>(self.confirmed(self.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed))?))?;
+                        self.b.write(&side, |unit| self.confirmed(self.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed)))?;
                     }
                     How::Done(other) => tracing::warn!(agent = %agent, %action, ?other, "a delivery's outcome that is not a prompt's"),
                     How::NotWritten(_) => self.end_delivery(&side, &key, Reason::NotIssued)?,
