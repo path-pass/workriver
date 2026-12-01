@@ -29,7 +29,7 @@ use workriver::access::chat::{self as access_chat, Channel, Place, PlaceFacts, R
 use workriver::access::{self, Caller, Connection, Error};
 use workriver::agents::stand_in::{Effect, Fault, StandIn};
 use workriver::agents::{self, *};
-use workriver::ids::{AgentId, IntentId, ProjectId};
+use workriver::ids::{AgentId, IntentId, MessageId, ProjectId};
 use workriver::inputs::Counter;
 use workriver::projects::{self, Approvals, Here, NewProject};
 use workriver::work::{self, Kind, NewIntent, NewTask, TeamState, Work};
@@ -50,7 +50,9 @@ const ROW_TRUE: &str = "I6 the row never says idle while the runtime runs a turn
 const STOPPED_TEAM: &str = "I7 a stopped team gets no spawn and no turn";
 const USER_CLOSE: &str = "I8 what the user closed stays closed until the user starts it; the user's start or close is never lost";
 const NOT_KNOWN: &str = "I9 nothing irreversible on 'not known': no row stopped and no generation left while its process runs";
-const SETTLES: &str = "I10 once things settle nothing stays in doubt";
+const SETTLES: &str = "I10 once things settle nothing stays in doubt, and every delivery owed ran";
+const TURNS: &str = "I12 a generation's turn never goes down";
+const DEADLINES: &str = "I13 what a step leaves in doubt keeps a deadline for its agent";
 const REACTION_FAILS: &str = "I11 a reaction does not fail";
 
 // --- a small generator ---
@@ -221,7 +223,7 @@ impl Fix {
 
     fn all(&self) -> Vec<Agent> {
         let b = self.n.b;
-        b.read(|v| {
+        let all = b.read(|v| {
             let mut out = Vec::new();
             for i in &self.intents {
                 for f in agents::facts_of(b, v, i)? {
@@ -233,7 +235,14 @@ impl Fix {
         .unwrap()
         .into_iter()
         .chain(self.manager())
-        .collect()
+        .collect::<Vec<_>>();
+        // A stable order for the generator to pick from: rows made in the same millisecond are
+        // ordered by their ids' random part in the store.
+        let at = |a: &Agent| a.intent.as_ref().and_then(|i| self.intents.iter().position(|x| x == i)).map_or(0, |p| p + 1);
+        let role = |a: &Agent| a.role as u8;
+        let mut all = all;
+        all.sort_by(|x, y| (at(x), role(x), &x.name).cmp(&(at(y), role(y), &y.name)));
+        all
     }
 
     fn manager(&self) -> Option<Agent> {
@@ -263,7 +272,7 @@ impl Fix {
     }
 
     /// The user posts in the intent's channel to `to`.
-    fn user_post(&self, intent: &IntentId, to: Recipient, text: &str) -> Result<(), Error> {
+    fn user_post(&self, intent: &IntentId, to: Recipient, text: &str) -> Result<MessageId, Error> {
         let n = &self.n;
         let place = Place::main(Channel::Intent(intent.clone()));
         n.b.write(&Side::Project, |u| {
@@ -277,9 +286,25 @@ impl Fix {
             };
             let mut routing: Routing = access_chat::routing(&by, &place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
             routing.ord = Some(n.stand.next_ord(u)?);
-            n.chat.post(u, &by, place.clone(), text, routing, AuthorTurn(None), None)?;
-            Ok::<_, Error>(())
+            Ok::<_, Error>(n.chat.post(u, &by, place.clone(), text, routing, AuthorTurn(None), None)?)
         })
+    }
+
+    /// A message as the user reads it, with its receipt.
+    fn message(&self, id: &MessageId) -> Option<workriver_chat::Message> {
+        let n = &self.n;
+        let scope = n.b.read(|v| access_chat::scope(n.b, v, &self.user.principal(v)?)).ok()?;
+        n.b.read(|v| Ok::<_, Error>(n.chat.full(v, &scope, id.clone()).ok())).ok().flatten()
+    }
+
+    /// The "assigned to you" notice of a task, in its thread.
+    fn assigned_notice(&self, task: &workriver::ids::TaskId) -> Option<MessageId> {
+        let n = &self.n;
+        let t = n.b.read(|v| work::show_task(n.b, v, n.stand, &self.user, task)).ok()?.task;
+        let scope = n.b.read(|v| access_chat::scope(n.b, v, &self.user.principal(v)?)).ok()?;
+        let place = Place::thread(Channel::Intent(t.intent.clone()), t.thread_root.clone());
+        let page = n.b.read(|v| Ok::<_, Error>(n.chat.read(v, &scope, place.clone(), None, 200, scope.hub.clone())?)).ok()?;
+        page.messages.into_iter().rev().find(|m| m.text == "Assigned to you.").map(|m| m.id)
     }
 
     /// Every delivery in progress, on both sides.
@@ -304,6 +329,16 @@ struct Book {
     user_closed: HashSet<AgentId>,
     /// Generations observed known dead.
     known_dead: HashSet<(AgentId, u32)>,
+    /// The highest turn seen of each generation.
+    turns: HashMap<(AgentId, u32), u32>,
+    /// Every message to an agent the test wrote: each is owed a delivery, kept here and not
+    /// read back from the module's own list of what is in progress.
+    posted: Vec<MessageId>,
+    /// Messages whose end was judged.
+    ended: HashSet<MessageId>,
+    /// What a thread's runtime call left in doubt, to be judged when that thread next
+    /// reaches the runtime or ends: (thread, agent, what).
+    doubts: Vec<(usize, AgentId, Doubt)>,
     /// Effects per action, counted when the stand-in counted one.
     effects: HashMap<String, usize>,
     log: Vec<String>,
@@ -317,6 +352,15 @@ impl Book {
     }
 }
 
+/// What a runtime call left in doubt.
+#[derive(Clone, Debug)]
+enum Doubt {
+    Spawn(u32),
+    Close(u32),
+    Delivery(workriver_chat::DeliveryKey),
+    Other,
+}
+
 /// The runtime as `agents` sees it: the stand-in, with every call a place to park, and every
 /// effect checked against what held when the call arrived (after the last unit before it).
 struct Sched<'a> {
@@ -324,6 +368,7 @@ struct Sched<'a> {
     gate: &'a Gate,
     f: &'a Fix,
     book: &'a Mutex<Book>,
+    daemons: &'a [Daemon],
 }
 
 /// What held when a command with an effect arrived.
@@ -334,6 +379,44 @@ struct Arrival {
 }
 
 impl Sched<'_> {
+    /// A runtime call of this thread left `what` of `agent` in doubt.
+    fn doubted(&self, agent: &AgentId, what: Doubt) {
+        let (id, _) = ME.get();
+        if id != 0 {
+            self.book.lock().unwrap().doubts.push((id, agent.clone(), what));
+        }
+    }
+
+    /// This thread's earlier doubts, judged now that the module went on: each keeps a
+    /// deadline for its agent, unless it was settled meanwhile.
+    fn judge_doubts(&self) {
+        let (id, epoch) = ME.get();
+        if id == 0 {
+            return;
+        }
+        let mine: Vec<(usize, AgentId, Doubt)> = {
+            let mut b = self.book.lock().unwrap();
+            let (mine, rest) = std::mem::take(&mut b.doubts).into_iter().partition(|(t, _, _)| *t == id);
+            b.doubts = rest;
+            mine
+        };
+        for (_, agent, what) in mine {
+            if due_for(&self.daemons[epoch], &agent).is_some() {
+                continue;
+            }
+            let row = self.f.row(&agent);
+            let settled = match &what {
+                Doubt::Spawn(g) => row.as_ref().is_none_or(|r| !(r.state == AgentState::Starting && r.generation == *g)),
+                Doubt::Close(g) => row.as_ref().is_none_or(|r| r.generation != *g || !r.close_owed()),
+                Doubt::Delivery(key) => !self.f.in_progress().iter().any(|d| &d.key == key),
+                Doubt::Other => false,
+            };
+            if !settled {
+                self.book.lock().unwrap().violate(DEADLINES, format!("{agent}: {what:?} was left in doubt with no deadline"));
+            }
+        }
+    }
+
     fn arrive(&self, a: &AgentId) -> Arrival {
         let row = self.f.row(a);
         let team_stopped = row.as_ref().and_then(|r| self.f.team_of(r)).is_some_and(|t| t.state == TeamState::Stopped);
@@ -387,7 +470,11 @@ impl Sched<'_> {
         }
     }
 
-    fn on_prompt(&self, agent: &AgentId, generation: u32, at: &Arrival, running: Option<u32>, before: usize) {
+    /// `at` is what held when the call arrived, after the module's last unit before it; `now`
+    /// what holds at the write itself. A close accepted or a team stopped in between is one of
+    /// a turn that runs only if that last unit recorded the agent as working (runtime.md
+    /// 12.1 item 2): a prompt still unwritten by the records is never written after them.
+    fn on_prompt(&self, agent: &AgentId, generation: u32, at: &Arrival, now: &Arrival, running: Option<u32>, before: usize) {
         let made = self.new_effects(before).iter().any(|e| matches!(e, Effect::Prompt { .. }));
         if !made {
             return;
@@ -396,11 +483,13 @@ impl Sched<'_> {
         if let Some(t) = running {
             b.violate(NO_SECOND_TURN, format!("prompt to {agent}/{generation} while its turn {t} runs"));
         }
-        if at.team_stopped {
-            b.violate(STOPPED_TEAM, format!("prompt to {agent}/{generation} after its team stopped"));
+        let decided = at.row.as_ref().is_some_and(|r| r.generation == generation && r.state == AgentState::Working);
+        let fenced = |a: &Arrival| a.row.as_ref().is_some_and(|r| r.closed_generation == Some(generation));
+        if at.team_stopped || (now.team_stopped && !decided) {
+            b.violate(STOPPED_TEAM, format!("prompt to {agent}/{generation} after its team stopped (recorded working first: {decided})"));
         }
-        if at.row.as_ref().is_some_and(|r| r.closed_generation == Some(generation)) {
-            b.violate(NO_PROMPT_AFTER_FENCE, format!("prompt to {agent}/{generation} after its close was accepted"));
+        if fenced(at) || (fenced(now) && !decided) {
+            b.violate(NO_PROMPT_AFTER_FENCE, format!("prompt to {agent}/{generation} after its close was accepted (recorded working first: {decided})"));
         }
     }
 
@@ -438,6 +527,10 @@ struct Run<'s, 'e> {
     /// Notices taken from the stand-in and not given yet, and some given once kept to give again.
     held: Vec<(AgentId, u32, Notice)>,
     tasks: usize,
+    /// Set by `agents`' change notice.
+    changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the runtime answers now.
+    reachable: bool,
 }
 
 impl<'s, 'e> Run<'s, 'e>
@@ -468,7 +561,11 @@ where
         self.note(format!("start #{id} {pass} (daemon {epoch})"));
         self.s.spawn(move || {
             ME.set((id, epoch));
-            let out = catch_unwind(AssertUnwindSafe(|| run_pass(pass, f, rt, sched, daemon, seed)));
+            let out = catch_unwind(AssertUnwindSafe(|| {
+                let r = run_pass(pass, f, rt, sched, daemon, seed);
+                sched.judge_doubts();
+                r
+            }));
             match out {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => book.lock().unwrap().violate(REACTION_FAILS, format!("{pass}: {e}")),
@@ -511,7 +608,21 @@ where
     fn race(&mut self, what: &str) {
         let f = self.f;
         let Some(a) = f.all().into_iter().find(|a| what.contains(a.id.as_str())) else { return };
-        match self.rng.below(6) {
+        match self.rng.below(8) {
+            // Its sidecar reconnects and what it says is recorded before the step goes on.
+            6 | 7 => {
+                self.note(format!("race: {} reconnects", a.id));
+                set_unreachable(self.rt, false);
+                self.reachable = true;
+                for g in self.rt.up(&a.id) {
+                    self.rt.reconnect(&a.id, g);
+                }
+                let (mine, rest): (Vec<_>, Vec<_>) = self.rt.take_notices().into_iter().chain(std::mem::take(&mut self.held)).partition(|(x, _, _)| x == &a.id);
+                self.held = rest;
+                for (x, g, n) in mine {
+                    self.give(&x, g, &n);
+                }
+            }
             0 | 1 => {
                 let r = user_close(f, &a.id, a.generation);
                 self.note(format!("race: the user closes {}/{} ({:?}): {r:?}", a.id, a.generation, a.role));
@@ -569,6 +680,16 @@ where
             assert!(start.elapsed() < Duration::from_secs(60), "the dead daemon's threads never ended");
         }
         self.epoch += 1;
+        // The new daemon: every sidecar connects to it again and says hello, and what runs at
+        // a daemon's start runs (runtime.md 7, 12.1).
+        for a in self.agents() {
+            for g in self.rt.up(&a.id) {
+                self.rt.reconnect(&a.id, g);
+            }
+        }
+        for pass in ["check", "launch", "closes", "reconcile"] {
+            self.start(pass);
+        }
     }
 
     fn agents(&self) -> Vec<Agent> {
@@ -761,6 +882,9 @@ where
                     _ => Recipient::Teamlead,
                 };
                 let r = f.user_post(&i, to.clone(), "a word from the user");
+                if let Ok(m) = &r {
+                    self.book.lock().unwrap().posted.push(m.clone());
+                }
                 self.note(format!("the user writes to {to:?} in {i}: {r:?}"));
                 self.kick("hand_over");
             }
@@ -773,7 +897,10 @@ where
                 let Some(tl) = f.caller(self.rt, &lead) else { return };
                 self.tasks += 1;
                 let new = NewTask { kind: Kind::Implement, title: format!("task {}", self.tasks), text: "do it".into(), line: None, blind: false, after: Vec::new(), reviews: None, cause: None };
-                let r = f.work().add_task(&tl, &i, &new).and_then(|t| f.work().assign(&tl, &t, &w.id));
+                let r = f.work().add_task(&tl, &i, &new).and_then(|t| f.work().assign(&tl, &t, &w.id).map(|()| t));
+                if let Some(m) = r.as_ref().ok().and_then(|t| f.assigned_notice(t)) {
+                    self.book.lock().unwrap().posted.push(m);
+                }
                 self.note(format!("the teamlead assigns a task to {}: {r:?}", w.id));
                 self.kick("hand_over");
             }
@@ -782,6 +909,11 @@ where
                 let on = self.rng.chance(40);
                 self.note(format!("the runtime is {}", if on { "unreachable" } else { "reachable" }));
                 set_unreachable(self.rt, on);
+                self.reachable = !on;
+                // A lost connection wakes the liveness check (runtime.md 12.2).
+                if on {
+                    self.kick("check");
+                }
             }
         }
     }
@@ -827,32 +959,68 @@ where
     fn settle(&mut self) {
         self.note("settle".into());
         set_unreachable(self.rt, false);
+        self.reachable = true;
         self.drain();
-        for round in 0..12 {
-            let before = (self.rt.effects().len(), self.f.all(), self.f.in_progress().len());
-            for a in self.agents() {
-                for g in self.rt.up(&a.id) {
-                    self.rt.end_turn(&a.id, g, How::Finished, None, Posts::Unknown);
+        // First with no turn ending: what was left in doubt is asked again only from its own
+        // deadline, and the reactions a change wakes run on a change, as `node` will run them.
+        self.calm(false);
+        self.check_doubt();
+        // Then the harnesses finish their turns, and busy deliveries go.
+        self.calm(true);
+        self.check(true);
+    }
+
+    fn calm(&mut self, end_turns: bool) {
+        for round in 0..14 {
+            let before = (self.rt.effects().len(), self.f.all(), self.f.in_progress().len(), due(&self.daemons[self.epoch]));
+            if end_turns {
+                for a in self.agents() {
+                    for g in self.rt.up(&a.id) {
+                        self.rt.end_turn(&a.id, g, How::Finished, None, Posts::Unknown);
+                    }
                 }
             }
             self.give_all();
-            for pass in ["x2", "x1", "check", "recover", "managers", "launch", "closes", "reconcile", "hand_over"] {
+            let changed = self.changed.swap(false, std::sync::atomic::Ordering::SeqCst);
+            let mut passes = vec!["x2", "x1", "check", "recover", "managers", "hand_over"];
+            if changed {
+                passes.extend(["launch", "closes"]);
+            }
+            if due(&self.daemons[self.epoch]).is_some() {
+                passes.push("ask_again");
+            }
+            for pass in passes {
                 self.start(pass);
                 self.drain();
                 self.give_all();
             }
-            let after = (self.rt.effects().len(), self.f.all(), self.f.in_progress().len());
-            if before == after && round > 1 {
+            let after = (self.rt.effects().len(), self.f.all(), self.f.in_progress().len(), due(&self.daemons[self.epoch]));
+            if before == after && round > 1 && !self.changed.load(std::sync::atomic::Ordering::SeqCst) {
                 break;
             }
         }
-        self.check(true);
+    }
+
+    /// After the first calm: no claim and no close is left in doubt.
+    fn check_doubt(&mut self) {
+        let mut b = self.book.lock().unwrap();
+        for a in self.f.all() {
+            let stopped = self.f.team_of(&a).is_some_and(|t| t.state == TeamState::Stopped);
+            if a.state == AgentState::Starting && !stopped {
+                b.violate(SETTLES, format!("{} is still starting when nothing is in doubt any more", a.id));
+            }
+            if a.close_owed() {
+                b.violate(SETTLES, format!("{}: its close is still owed when nothing is in doubt any more", a.id));
+            }
+        }
     }
 
     fn check(&mut self, end: bool) {
         let rows = self.agents();
         let mut b = self.book.lock().unwrap();
-        let calm = self.gate.parked().is_empty() && self.held.is_empty();
+        // Every notice given: the row has heard all there is (a thread parked before its call
+        // has written nothing yet).
+        let calm = self.held.is_empty() && self.rt.queued() == 0;
         for a in &rows {
             let up = self.rt.up(&a.id);
             if up.iter().any(|g| *g != a.generation) {
@@ -864,11 +1032,40 @@ where
                     b.violate(NOT_KNOWN, format!("{} generation {} is stopped while its process runs", a.id, a.generation));
                 }
             }
+            let was = *b.turns.entry((a.id.clone(), a.generation)).or_insert(a.turn);
+            if a.turn < was {
+                b.violate(TURNS, format!("{}/{} went from turn {was} to {}", a.id, a.generation, a.turn));
+            }
+            b.turns.insert((a.id.clone(), a.generation), was.max(a.turn));
             if a.state.running() && b.known_dead.contains(&(a.id.clone(), a.generation)) {
                 b.violate(ROW_TRUE, format!("{}/{} is {:?} after it was known dead", a.id, a.generation, a.state));
             }
-            if calm && a.state == AgentState::Idle && self.rt.running(&a.id, a.generation).is_some() && self.rt.queued() == 0 {
+            // Lost is left only by its hello: once every notice is given and the runtime
+            // answers, a generation that is up and said hello is not lost.
+            if calm && self.reachable && a.state == AgentState::Lost && up.contains(&a.generation) {
+                b.violate(NOT_KNOWN, format!("{}/{} is lost though the runtime answers, it is up and its hello was given", a.id, a.generation));
+            }
+            if calm && a.state == AgentState::Idle && self.rt.running(&a.id, a.generation).is_some() {
                 b.violate(ROW_TRUE, format!("{}/{} is idle while the runtime runs turn {:?}", a.id, a.generation, self.rt.running(&a.id, a.generation)));
+            }
+        }
+        // Each delivery the test wrote, judged when it ends: `not_issued` or `agent_gone` only
+        // for a generation that is not up, or no longer fit to take it.
+        for id in b.posted.clone() {
+            if b.ended.contains(&id) {
+                continue;
+            }
+            let Some(m) = self.f.message(&id) else { continue };
+            let Some(rc) = m.receipt.filter(|rc| !rc.in_progress()) else { continue };
+            b.ended.insert(id.clone());
+            if !matches!(rc.reason, Some(workriver_chat::Reason::NotIssued | workriver_chat::Reason::AgentGone)) {
+                continue;
+            }
+            let Some((agent, g)) = rc.target.clone() else { continue };
+            let Some(r) = rows.iter().find(|r| r.id == agent) else { continue };
+            let fit = r.generation == g && r.state.running() && !r.fenced() && self.f.team_of(r).is_none_or(|t| t.state != TeamState::Stopped);
+            if fit && self.rt.up(&agent).contains(&g) {
+                b.violate(SETTLES, format!("message {id} ended {:?} while {agent}/{g} is up and {:?}", rc.reason, r.state));
             }
         }
         // Spawns: one per generation.
@@ -924,6 +1121,34 @@ where
         for d in self.f.in_progress() {
             b.violate(SETTLES, format!("delivery {:?} still in progress at the end: {:?}", d.key, d.receipt));
         }
+        for a in &rows {
+            if a.state == AgentState::Lost && self.rt.up(&a.id).contains(&a.generation) {
+                b.violate(SETTLES, format!("{}/{} is lost at the end while it is up and the runtime answers", a.id, a.generation));
+            }
+        }
+        // The ledger: every message the test wrote to an agent ran to a fitting end.
+        for id in b.posted.clone() {
+            let Some(m) = self.f.message(&id) else { continue };
+            let lead = |i: &IntentId| self.f.team(i).and_then(|t| t.lead);
+            let to = match (&m.recipient, &m.place.channel) {
+                (Some(Recipient::Agent(a)), _) => Some(a.clone()),
+                (Some(Recipient::Teamlead), Channel::Intent(i)) => lead(i),
+                _ => None,
+            };
+            let row = to.as_ref().and_then(|a| rows.iter().find(|r| &r.id == a));
+            let fit = |r: &Agent| r.state.running() && !r.fenced() && self.f.team_of(r).is_some_and(|t| t.state != TeamState::Stopped);
+            match (&m.receipt, row) {
+                (None, Some(r)) if fit(r) => b.violate(SETTLES, format!("message {id} to {} was never taken up though it is {:?}", r.id, r.state)),
+                (Some(rc), _) if rc.in_progress() => {}
+                (Some(rc), Some(r)) if matches!(rc.reason, Some(workriver_chat::Reason::NotIssued | workriver_chat::Reason::AgentGone)) => {
+                    let gone = rc.target.as_ref().is_none_or(|(_, g)| *g != r.generation) || !fit(r);
+                    if !gone {
+                        b.violate(SETTLES, format!("message {id} ended {:?} though {}/{} is {:?} and may read it", rc.reason, r.id, r.generation, r.state));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -955,6 +1180,8 @@ fn run_pass(pass: &str, f: &Fix, rt: &StandIn, sched: &Sched<'_>, d: &Daemon, se
             Ok(())
         }
         "remind" => remind_pass(&ag, SystemTime::now() + Duration::from_secs(3600)),
+        // The deadlines are reached: `node`'s timer fires.
+        "ask_again" => ask_again_pass(&ag, SystemTime::now() + Duration::from_secs(3600)),
         "stop_turn" => {
             let rows = f.all();
             let mut rng = Rng(seed);
@@ -995,9 +1222,12 @@ fn one(seed: u64) -> Vec<String> {
     let gate = Gate::default();
     let book = Mutex::new(Book::default());
     let daemons: Vec<Daemon> = (0..6).map(|_| Daemon::default()).collect();
-    let sched = Sched { rt: &rt, gate: &gate, f: &f, book: &book };
+    let sched = Sched { rt: &rt, gate: &gate, f: &f, book: &book, daemons: &daemons };
     std::thread::scope(|s| {
-        let mut run = Run { s, f: &f, rt: &rt, gate: &gate, book: &book, sched: &sched, daemons: &daemons, epoch: 0, rng: Rng(seed), held: Vec::new(), tasks: 0 };
+        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = std::sync::Arc::clone(&changed);
+        agents::watch(f.n.b, Box::new(move |_| seen.store(true, std::sync::atomic::Ordering::SeqCst)));
+        let mut run = Run { s, f: &f, rt: &rt, gate: &gate, book: &book, sched: &sched, daemons: &daemons, epoch: 0, rng: Rng(seed), held: Vec::new(), tasks: 0, changed, reachable: true };
         // The manager and the teams come up the ordinary way.
         for pass in ["managers", "x1", "launch"] {
             run.start(pass);

@@ -57,7 +57,7 @@ pub mod sqlite;
 pub mod stand_in;
 mod store;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -124,7 +124,11 @@ pub trait Others<B: Backend>: Send + Sync {
 struct StepsInner {
     held: HashSet<AgentId>,
     waiting: usize,
-    due: Option<SystemTime>,
+    /// The deadline kept for each agent something of is in doubt (runtime.md 12.1).
+    due: HashMap<AgentId, SystemTime>,
+    /// How many notices of each agent were recorded: an answer the runtime gave before one
+    /// was recorded is not applied after it (12.3's rule, match before you change).
+    heard: HashMap<AgentId, u64>,
 }
 
 /// The daemon's own memory for its steps, not a record: which agents a step holds now, and
@@ -171,23 +175,49 @@ impl Steps {
         self.lock().waiting
     }
 
-    /// When to ask again by itself: the earliest deadline of what was left in doubt, or a
-    /// delivery answered `busy`. `node` keeps a timer on it and calls [`Agents::ask_again`].
+    /// When to ask again by itself: the earliest deadline kept for an agent something of is
+    /// in doubt, or a delivery to it answered `busy`. `node` keeps a timer on it and calls
+    /// [`Agents::ask_again`].
     pub fn due(&self) -> Option<SystemTime> {
-        self.lock().due
+        self.lock().due.values().min().copied()
     }
 
-    /// Something is in doubt: ask again by [`ASK_AGAIN`] at the latest.
-    fn doubt(&self) {
+    /// The deadline kept for `agent`, if one is.
+    pub fn due_for(&self, agent: &AgentId) -> Option<SystemTime> {
+        self.lock().due.get(agent).copied()
+    }
+
+    /// Something of `agent` is in doubt: ask again by [`ASK_AGAIN`] at the latest.
+    fn doubt(&self, agent: &AgentId) {
         let at = SystemTime::now() + ASK_AGAIN;
         let mut s = self.lock();
-        s.due = Some(s.due.map_or(at, |d| d.min(at)));
+        let d = s.due.entry(agent.clone()).or_insert(at);
+        *d = (*d).min(at);
     }
 
-    /// Something may have changed what is in doubt (a turn ended, a sidecar said hello): ask
-    /// again now.
-    fn soon(&self) {
-        self.lock().due = Some(SystemTime::now());
+    /// Something may have changed what is in doubt for `agent`: its sidecar connected, its
+    /// turn ended, it went idle (runtime.md 12.1, 12.5): ask again now.
+    fn soon(&self, agent: &AgentId) {
+        self.lock().due.insert(agent.clone(), SystemTime::now());
+    }
+
+    /// The agents whose deadline has come by `now`; their deadlines are taken.
+    fn take_due(&self, now: SystemTime) -> Vec<AgentId> {
+        let mut s = self.lock();
+        let mut due: Vec<AgentId> = s.due.iter().filter(|(_, at)| **at <= now).map(|(a, _)| a.clone()).collect();
+        due.sort();
+        for a in &due {
+            s.due.remove(a);
+        }
+        due
+    }
+
+    fn heard(&self, agent: &AgentId) -> u64 {
+        self.lock().heard.get(agent).copied().unwrap_or(0)
+    }
+
+    fn hear(&self, agent: &AgentId) {
+        *self.lock().heard.entry(agent.clone()).or_insert(0) += 1;
     }
 }
 
@@ -376,9 +406,11 @@ fn fault_of(e: Error) -> Fault {
 }
 
 /// What a close is confirmed with (inputs.md 2.4): the outcome of the close of `generation`,
-/// once it is accounted for; none while it is not, or when that generation was not closed.
+/// once it is accounted for, also after a later generation was claimed (the row keeps the last
+/// close's record until the next close); none while it is not, or when that generation was not
+/// the last closed.
 pub fn close_outcome<B: AgentsStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<String>, Fault> {
-    Ok(b.agent(O, view, agent)?.filter(|a| a.closed_generation == Some(generation) && a.generation == generation).and_then(|a| a.close_outcome))
+    Ok(b.agent(O, view, agent)?.filter(|a| a.closed_generation == Some(generation)).and_then(|a| a.close_outcome))
 }
 
 /// What an accepted close found (inputs.md 2.4's table, for `close`).
@@ -679,8 +711,15 @@ enum Write {
     Hidden,
     /// Not now: the agent is not idle, a close is owed, or its team stopped.
     Wait,
-    /// Write it, in this form.
-    Text(String),
+    /// Decided: write it, in this form; the row is marked.
+    Text(String, Mark),
+}
+
+/// The mark [`Agents::decide`] left on the row: the turn it was at, and how much had been
+/// heard of the agent then.
+struct Mark {
+    turn: u32,
+    heard: u64,
 }
 
 impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agents<'_, B> {
@@ -790,15 +829,17 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     pub fn dispatch_stop(&self, action: &ActionId, id: &AgentId, generation: u32, turn: u32) -> Result<Stopping, Error> {
         let _step = self.steps.take(id);
         let a = self.b.read(|view| self.row(view, id))?;
-        let running = matches!(a.state, AgentState::Working | AgentState::Blocked) && a.turn == turn;
-        if a.generation != generation || !running {
+        // That turn may run: the row's own turn, not known ended (a row lost may still run it),
+        // and no close accepted (that close stops it: inputs.md 4.13, `already_ended`).
+        let may_run = matches!(a.state, AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota | AgentState::Lost) && a.turn == turn && !a.fenced();
+        if a.generation != generation || !may_run {
             return Ok(Stopping::AlreadyEnded);
         }
         match self.runtime.interrupt(action, id, generation, turn) {
             Ok(()) => Ok(Stopping::Issued(action.clone())),
             Err(f) => {
                 if !matches!(f, Fail::Harness(_) | Fail::HarnessMissing) {
-                    self.steps.doubt();
+                    self.steps.doubt(id);
                 }
                 Ok(Stopping::Failed(action.clone(), f))
             }
@@ -837,15 +878,29 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         Ok(self.runtime.sweep(action, processes))
     }
 
-    /// What was left in doubt is asked again (runtime.md 12.1): the claims to spawn, the
-    /// closes owed, the deliveries in progress. `node` calls it at [`Steps::due`], at the
-    /// daemon's start and when a sidecar connects.
-    pub fn ask_again(&self) -> Result<(), Error> {
-        self.steps.lock().due = None;
-        self.spawn_claimed()?;
-        self.carry_out_closes()?;
-        self.reconcile_deliveries()?;
-        Ok(())
+    /// What was left in doubt is asked again (runtime.md 12.1), for each agent whose deadline
+    /// has come by `now`: its claim to spawn, its close owed, its deliveries in progress.
+    /// `node` calls it at [`Steps::due`]; at the daemon's start the passes run whole.
+    pub fn ask_again(&self, now: SystemTime) -> Result<Each<AgentId, ()>, Error> {
+        let due = self.steps.take_due(now);
+        let open = self.b.read(|view| {
+            let mut open = Vec::new();
+            for side in self.sides(view)? {
+                for d in self.chat.in_progress(view, &side)? {
+                    open.push((side.clone(), d));
+                }
+            }
+            Ok::<_, Error>(open)
+        })?;
+        let one = |id: &AgentId| -> Result<(), Error> {
+            self.launch(id)?;
+            self.close_one(id)?;
+            for (side, d) in open.iter().filter(|(_, d)| d.receipt.target.as_ref().is_some_and(|(a, _)| a == id)) {
+                self.reconcile_one(side, d)?;
+            }
+            Ok(())
+        };
+        Ok(due.into_iter().map(|id| each("ask again", id.clone(), one(&id))).collect())
     }
 
     // --- X25 and X11: launches ---
@@ -868,17 +923,17 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         let action = ActionId::spawn(id, generation);
         let asked = match self.runtime.asked(id, generation, &action) {
             Ok(s) => s,
-            Err(_) => return Ok(self.in_doubt(Launched::InDoubt)),
+            Err(_) => return Ok(self.in_doubt(id, Launched::InDoubt)),
         };
         match asked {
-            ActionState::Done(Done::Spawned(s)) => return self.complete(id, generation, Ok(s)),
-            ActionState::Done(Done::Failed(e)) => return self.complete(id, generation, Err(Fail::Harness(e))),
+            ActionState::Done(Done::Spawned(s)) => return self.complete(id, generation, Ok(s), None),
+            ActionState::Done(Done::Failed(e)) => return self.complete(id, generation, Err(Fail::Harness(e)), None),
             ActionState::Done(other) => return Err(broken(format!("the launch {action} is recorded as {other:?}"))),
             ActionState::PossiblyIssued => {
                 return match self.runtime.live(id, generation) {
-                    Liveness::Alive(h) => self.complete(id, generation, Ok(Spawned { runs_model: h.runs_model, runs_version: h.runs_version, session: h.session })),
+                    Liveness::Alive(h) => self.complete(id, generation, Ok(Spawned { runs_model: h.runs_model, runs_version: h.runs_version, session: h.session }), Some((h.state, h.turn))),
                     Liveness::Dead => self.reclaim(id, generation),
-                    Liveness::NotKnown => Ok(self.in_doubt(Launched::InDoubt)),
+                    Liveness::NotKnown => Ok(self.in_doubt(id, Launched::InDoubt)),
                 };
             }
             ActionState::Unknown | ActionState::Accepted => {}
@@ -914,14 +969,14 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         })?;
         let Some(launch) = launch else { return Ok(Launched::Nothing) };
         match self.runtime.spawn(&action, &launch) {
-            Ok(s) => self.complete(id, generation, Ok(s)),
-            Err(f @ (Fail::Harness(_) | Fail::HarnessMissing)) => self.complete(id, generation, Err(f)),
-            Err(Fail::Unreachable | Fail::Lost | Fail::NoConfirmation) => Ok(self.in_doubt(Launched::InDoubt)),
+            Ok(s) => self.complete(id, generation, Ok(s), None),
+            Err(f @ (Fail::Harness(_) | Fail::HarnessMissing)) => self.complete(id, generation, Err(f), None),
+            Err(Fail::Unreachable | Fail::Lost | Fail::NoConfirmation) => Ok(self.in_doubt(id, Launched::InDoubt)),
         }
     }
 
-    fn in_doubt<T>(&self, t: T) -> T {
-        self.steps.doubt();
+    fn in_doubt<T>(&self, agent: &AgentId, t: T) -> T {
+        self.steps.doubt(agent);
         t
     }
 
@@ -947,7 +1002,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     /// close accepted for that generation, or a later generation) is ended, and accounted for
     /// when the close is the row's. A row already up for that generation was completed by
     /// another run: nothing is done.
-    fn complete(&self, id: &AgentId, generation: u32, outcome: Result<Spawned, Fail>) -> Result<Launched, Error> {
+    /// `seen` is the state and turn a live generation's hello carried, when that is how the
+    /// launch is completed: the row takes them as S2 allows.
+    fn complete(&self, id: &AgentId, generation: u32, outcome: Result<Spawned, Fail>, seen: Option<(Live, u32)>) -> Result<Launched, Error> {
         enum Next {
             Done(Launched),
             End,
@@ -956,7 +1013,14 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             let now = self.row(B::view(unit), id)?;
             authorize(&Principal::workriver(), Action::CompleteLaunch, &Target::agent(reference(&now)))?;
             if now.state == AgentState::Starting && now.generation == generation {
-                return Ok(Next::Done(self.settle_launch(unit, now, outcome.clone())?));
+                let launched = self.settle_launch(unit, now, outcome.clone())?;
+                if let Some((state, turn)) = seen {
+                    let mut up = self.row(B::view(unit), id)?;
+                    if up.generation == generation && up.state.running() && s2(&mut up, state, turn) {
+                        self.b.update_agent(O, unit, &up)?;
+                    }
+                }
+                return Ok(Next::Done(launched));
             }
             let gone = now.generation > generation || (now.generation == generation && now.fenced());
             Ok::<_, Error>(if outcome.is_ok() && gone { Next::End } else { Next::Done(Launched::Nothing) })
@@ -968,7 +1032,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                     self.record_closed(id, generation, &o)?;
                     Ok(Launched::Ended)
                 }
-                Err(_) => Ok(self.in_doubt(Launched::InDoubt)),
+                Err(_) => Ok(self.in_doubt(id, Launched::InDoubt)),
             },
         }
     }
@@ -1053,7 +1117,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                 self.record_closed(id, a.generation, &o)?;
                 Ok(Closing::Closed(o))
             }
-            Err(_) => Ok(self.in_doubt(Closing::InDoubt)),
+            Err(_) => Ok(self.in_doubt(id, Closing::InDoubt)),
         }
     }
 
@@ -1243,6 +1307,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         if !checked || a.close_owed() {
             return Ok(None);
         }
+        let heard = self.steps.heard(id);
         let to = match self.runtime.live(id, a.generation) {
             Liveness::Alive(_) => return Ok(None),
             Liveness::Dead => AgentState::Stopped,
@@ -1252,7 +1317,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         self.b.write(&self.mine(), |unit| {
             let mut now = self.row(B::view(unit), id)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&now)))?;
-            let still = now.generation == a.generation && (now.state.running() || (now.state == AgentState::Lost && to == AgentState::Stopped)) && !now.close_owed();
+            // The answer is applied only to the row it was asked about: the same generation,
+            // state and turn, and no notice of it recorded since (a hello that said the same
+            // still makes the answer old).
+            let still = (now.generation, now.state, now.turn) == (a.generation, a.state, a.turn) && self.steps.heard(id) == heard && !now.close_owed();
             if !still {
                 return Ok(None);
             }
@@ -1308,6 +1376,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             if a.accounted() {
                 return Ok(Err(format!("the close of generation {generation} of agent {agent} is accounted for")));
             }
+            self.steps.hear(agent);
             self.rule(unit, a, notice)
         })?;
         if let Err(why) = applied {
@@ -1323,7 +1392,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                     // The receipt must name this agent and generation: chat refuses otherwise.
                     match self.b.write(&side, |unit| Ok::<_, Error>(self.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed))) {
                         Ok(Ok(())) => {}
-                        Ok(Err(e)) => tracing::info!(agent = %agent, error = %e, "an echo confirms nothing"),
+                        // Evidence the receipt does not take (another agent or turn): logged.
+                        Ok(Err(workriver_chat::Error::Refused(why))) => tracing::info!(agent = %agent, %why, "an echo confirms nothing"),
+                        // A fault of the store is a fault, never a rejected confirmation.
+                        Ok(Err(workriver_chat::Error::Fault(f))) => return Err(f.into()),
                         Err(e) => return Err(e),
                     }
                 }
@@ -1336,9 +1408,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                     self.b.write(&side, |unit| Ok::<_, Error>(self.chat.turn_ended(unit, t.clone(), Some(key.clone()), *posts)?))?;
                 }
                 evidence.push(notice.clone());
-                self.steps.soon();
+                self.steps.soon(agent);
             }
-            Notice::Hello(_) | Notice::State { state: Live::Idle, .. } => self.steps.soon(),
+            Notice::Hello(_) | Notice::State { state: Live::Idle, .. } => self.steps.soon(agent),
             _ => {}
         }
         Ok(Recorded::Written { evidence })
@@ -1515,36 +1587,42 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         Ok(sides)
     }
 
-    /// X8 for this machine: messages written in P are taken in `ord` across agents (the pass
-    /// walks the waiting inputs, not the agents), then each idle agent's own next message.
-    /// One message is handed to each agent at a time.
+    /// X8 for this machine. What the text gives (code.md 2, X8's row; chat.md 3.2): messages
+    /// written in P are taken in `ord` across agents, the pass walking the waiting inputs and
+    /// not the agents; for one agent the order is chat's `next_for`, one delivery in progress
+    /// at a time. So the inputs of every side this machine answers for (its own, and P's for
+    /// its managers) are merged by `ord`, and each is offered to its recipient in that order,
+    /// as often as it appears; then each idle agent's own next message (those written in a
+    /// machine stream).
     pub fn hand_over(&self) -> Result<Each<AgentId, Handed>, Error> {
-        let order = self.b.read(|view| {
-            let mut order: Vec<AgentId> = Vec::new();
-            let inputs = self.inputs(view)?;
+        let (inputs, idle) = self.b.read(|view| {
+            let mut inputs: Vec<(workriver_chat::Ord, AgentId)> = Vec::new();
+            let open = self.inputs(view)?;
             for side in self.sides(view)? {
                 let mut after = None;
                 loop {
-                    let page = self.chat.waiting(view, &side, inputs, after, MOST_PER_PAGE)?;
+                    let page = self.chat.waiting(view, &side, open, after, MOST_PER_PAGE)?;
                     let Some(last) = page.last() else { break };
                     after = last.ord;
                     for p in &page {
-                        if let Some(id) = self.recipient(view, p)?
-                            && !order.contains(&id)
-                        {
-                            order.push(id);
+                        if let (Some(ord), Some(id)) = (p.ord, self.recipient(view, p)?) {
+                            inputs.push((ord, id));
                         }
                     }
                 }
             }
-            for a in self.b.in_states(O, view, self.me(), &[AgentState::Idle])? {
-                if !order.contains(&a.id) {
-                    order.push(a.id);
-                }
-            }
-            Ok::<_, Error>(order)
+            inputs.sort_by_key(|(ord, _)| *ord);
+            let idle: Vec<AgentId> = self.b.in_states(O, view, self.me(), &[AgentState::Idle])?.into_iter().map(|a| a.id).collect();
+            Ok::<_, Error>((inputs, idle))
         })?;
-        Ok(order.into_iter().map(|id| each("hand over", id.clone(), self.hand_one(&id))).collect())
+        let mut out = Vec::new();
+        for (_, id) in inputs {
+            out.push(each("hand over", id.clone(), self.hand_one(&id)));
+        }
+        for id in idle {
+            out.push(each("hand over", id.clone(), self.hand_one(&id)));
+        }
+        Ok(out)
     }
 
     /// The agent of this machine a waiting input is for, if it is here.
@@ -1566,8 +1644,23 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     /// side's unit with the agent idle, of its present generation, no close accepted, its team
     /// not stopped and its scope asked again there (one delivery in progress per agent,
     /// chat.md 3.2); then the write step, which checks again (runtime.md 12.5).
+    /// A message the side refuses (voided, out of its scope) is taken up all the same, and
+    /// the agent's next one is offered in the same step.
     pub fn hand_one(&self, id: &AgentId) -> Result<Handed, Error> {
         let _step = self.steps.take(id);
+        let mut refused = false;
+        for _ in 0..MOST_PER_PAGE {
+            match self.hand_next(id)? {
+                Handed::Refused => refused = true,
+                Handed::Nothing if refused => return Ok(Handed::Refused),
+                h => return Ok(h),
+            }
+        }
+        Ok(Handed::Refused)
+    }
+
+    /// One message, in the caller's step.
+    fn hand_next(&self, id: &AgentId) -> Result<Handed, Error> {
         let next = self.b.read(|view| {
             let a = self.row(view, id)?;
             if a.state != AgentState::Idle || a.fenced() || &a.machine != self.me() || self.team_stopped(view, &a)? {
@@ -1602,13 +1695,21 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         access_chat::scope_of(self.b, view, &reference(a), blind.as_ref())
     }
 
-    /// The write step of a delivery accepted for `agent`'s `generation` and known unwritten
-    /// (runtime.md 12.5 item 1): the generation, the idle state, the fence, the team and the
-    /// recipient's scope read again, then the prompt; the sidecar checks its record and
-    /// whether the harness is busy.
-    fn give(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<Handed, Error> {
-        let write = self.b.read(|view| {
-            let Some(a) = self.b.agent(O, view, agent)? else { return Ok(Write::Gone) };
+    /// The decision to write a prompt, with its last check, in one unit of the agent's machine
+    /// (runtime.md 12.1 item 2 and 12.5): the generation, the idle state, the close fence, the
+    /// team and the recipient's scope are read, and the row is marked `working`, in the same
+    /// unit. **What makes the check and the decision one is the unit**: it reads and writes the
+    /// agent's row, which a unit accepting a close also writes, so the two are serial (12.1
+    /// item 1's `Needs:`). A close or team stop committed before it is seen here, and nothing
+    /// is written. One committed after it finds the agent recorded as working: it is a close
+    /// of a turn that runs, which 12.1 item 2 allows ("the close stops the turn"), and the
+    /// close's own step, which waits for this agent's step, reaches the harness after the
+    /// prompt. The mark is taken back when the prompt did not start a turn ([`Self::unmark`]).
+    fn decide(&self, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<Write, Error> {
+        self.b.write(&self.mine(), |unit| {
+            let view = B::view(unit);
+            let Some(mut a) = self.b.agent(O, view, agent)? else { return Ok(Write::Gone) };
+            authorize(&Principal::workriver(), Action::HandMessage, &Target::agent(reference(&a)))?;
             if a.generation != generation || a.state == AgentState::Stopped || a.accounted() || (a.state == AgentState::Closed && !a.fenced()) {
                 return Ok(Write::Gone);
             }
@@ -1621,18 +1722,43 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                 Err(workriver_chat::Error::Refused(Refusal::OutOfScope)) => return Ok(Write::Hidden),
                 // Its message left P: ending it ends it `input_lost` (chat.md 3.2).
                 Err(workriver_chat::Error::Refused(Refusal::NoSuchMessage)) => return Ok(Write::Gone),
+                // A fault of the store is a fault, never a message out of scope.
                 Err(e) => return Err(e.into()),
             };
             let role = match &m.author {
                 Author::Agent(by) => self.b.agent(O, view, by)?.map(|r| r.role),
                 _ => None,
             };
-            Ok::<_, Error>(Write::Text(m.form(role)))
-        })?;
-        match write {
+            let mark = Mark { turn: a.turn, heard: self.steps.heard(agent) };
+            a.state = AgentState::Working;
+            self.b.update_agent(O, unit, &a)?;
+            Ok::<_, Error>(Write::Text(m.form(role), mark))
+        })
+    }
+
+    /// Takes the mark of [`Self::decide`] back, in its own unit, when the prompt started no
+    /// turn: only while the row is still that mark (the same generation, `working` at the same
+    /// turn) and nothing was heard of the agent since; its `state_since` was never moved.
+    fn unmark(&self, agent: &AgentId, generation: u32, mark: &Mark) -> Result<(), Error> {
+        self.b.write(&self.mine(), |unit| {
+            let mut a = self.row(B::view(unit), agent)?;
+            authorize(&Principal::workriver(), Action::HandMessage, &Target::agent(reference(&a)))?;
+            if (a.generation, a.state, a.turn) == (generation, AgentState::Working, mark.turn) && self.steps.heard(agent) == mark.heard {
+                a.state = AgentState::Idle;
+                self.b.update_agent(O, unit, &a)?;
+            }
+            Ok::<_, Error>(())
+        })
+    }
+
+    /// The write step of a delivery accepted for `agent`'s `generation` and known unwritten
+    /// (runtime.md 12.5 item 1): decided in one unit with its last check ([`Self::decide`]),
+    /// then the prompt; the sidecar checks its record and whether the harness is busy.
+    fn give(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<Handed, Error> {
+        match self.decide(key, agent, generation)? {
             Write::Gone | Write::Hidden => self.end(side, key, Reason::NotIssued, Handed::NotIssued),
-            Write::Wait => Ok(self.in_doubt(Handed::InProgress)),
-            Write::Text(text) => self.prompt(side, key, agent, generation, &text),
+            Write::Wait => Ok(self.in_doubt(agent, Handed::InProgress)),
+            Write::Text(text, mark) => self.prompt(side, key, agent, generation, &text, &mark),
         }
     }
 
@@ -1641,18 +1767,21 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         Ok(h)
     }
 
-    /// Gives a delivery to its agent's generation, and records what came back.
-    fn prompt(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32, text: &str) -> Result<Handed, Error> {
-        match self.runtime.prompt(&ActionId::delivery(key), agent, generation, text) {
-            Ok(Prompted::Turn(turn)) => {
-                self.confirm(side, key, agent, generation, turn)?;
-                Ok(Handed::Confirmed(turn))
-            }
-            Ok(Prompted::Busy) => Ok(self.in_doubt(Handed::Busy)),
-            Err(Fail::Unreachable) => Ok(self.in_doubt(Handed::InProgress)),
+    /// Gives a decided delivery to its agent's generation, and records what came back.
+    fn prompt(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32, text: &str, mark: &Mark) -> Result<Handed, Error> {
+        let out = self.runtime.prompt(&ActionId::delivery(key), agent, generation, text);
+        if let Ok(Prompted::Turn(turn)) = out {
+            self.confirm(side, key, agent, generation, turn)?;
+            return Ok(Handed::Confirmed(turn));
+        }
+        self.unmark(agent, generation, mark)?;
+        match out {
+            Ok(Prompted::Turn(_)) => unreachable!("handled above"),
+            Ok(Prompted::Busy) => Ok(self.in_doubt(agent, Handed::Busy)),
+            Err(Fail::Unreachable) => Ok(self.in_doubt(agent, Handed::InProgress)),
             Err(Fail::Lost | Fail::NoConfirmation) => {
                 self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
-                Ok(self.in_doubt(Handed::Unconfirmed))
+                Ok(self.in_doubt(agent, Handed::Unconfirmed))
             }
             Err(Fail::Harness(_) | Fail::HarnessMissing) => self.end(side, key, Reason::NotIssued, Handed::NotIssued),
         }
@@ -1714,7 +1843,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         let action = ActionId::delivery(key);
         let state = match self.runtime.asked(&agent, generation, &action) {
             Ok(s) => s,
-            Err(_) => return Ok(self.in_doubt(Handed::InProgress)),
+            Err(_) => return Ok(self.in_doubt(&agent, Handed::InProgress)),
         };
         match state {
             ActionState::Done(Done::Prompted { turn }) => {
@@ -1727,7 +1856,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             ActionState::Unknown | ActionState::Accepted => match self.runtime.live(&agent, generation) {
                 Liveness::Alive(_) => self.give(side, key, &agent, generation),
                 Liveness::Dead => self.end(side, key, Reason::NotIssued, Handed::NotIssued),
-                Liveness::NotKnown => Ok(self.in_doubt(Handed::InProgress)),
+                Liveness::NotKnown => Ok(self.in_doubt(&agent, Handed::InProgress)),
             },
             // Possibly given: sent again, and the sidecar decides (it writes again only if
             // its harness deduplicates by the id); gone: `agent_gone`.
@@ -1736,10 +1865,11 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     }
 
     /// A delivery `possibly_issued`, in its agent's step: `agent_gone` when that generation is
-    /// gone or known dead; in progress while a close is owed, its team is stopped, it is lost
-    /// or not known; `no_echo` when the recipient may no longer read it; else sent again with
-    /// the same id, and the sidecar applies inputs.md 1.3 (written again only where its
-    /// harness deduplicates; else it answers that it may have been, and the receipt ends
+    /// gone or known dead; in progress while it is lost or not known; then decided with its
+    /// last check like a first write ([`Self::decide`]: in progress while a close is owed or
+    /// its team is stopped, `no_echo` when the recipient may no longer read it); then sent
+    /// again with the same id, and the sidecar applies inputs.md 1.3 (written again only where
+    /// its harness deduplicates; else it answers that it may have been, and the receipt ends
     /// `no_echo`).
     fn again(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<Handed, Error> {
         let action = ActionId::delivery(key);
@@ -1747,41 +1877,33 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         if row.as_ref().is_none_or(|a| a.generation != generation || a.state == AgentState::Stopped || a.accounted()) {
             return self.end(side, key, Reason::AgentGone, Handed::AgentGone);
         }
-        let stopped = match &row {
-            Some(a) => self.b.read(|view| self.team_stopped(view, a))?,
-            None => false,
-        };
-        if stopped || row.as_ref().is_some_and(|a| a.fenced() || a.state == AgentState::Lost) {
-            return Ok(self.in_doubt(Handed::InProgress));
+        if row.as_ref().is_some_and(|a| a.state == AgentState::Lost) {
+            return Ok(self.in_doubt(agent, Handed::InProgress));
         }
         match self.runtime.live(agent, generation) {
             Liveness::Dead => return self.end(side, key, Reason::AgentGone, Handed::AgentGone),
-            Liveness::NotKnown => return Ok(self.in_doubt(Handed::InProgress)),
+            Liveness::NotKnown => return Ok(self.in_doubt(agent, Handed::InProgress)),
             Liveness::Alive(_) => {}
         }
-        let text = self.b.read(|view| {
-            let a = self.row(view, agent)?;
-            let scope = self.scope(view, &a)?;
-            let role = |m: &workriver_chat::Message| match &m.author {
-                Author::Agent(by) => self.b.agent(O, view, by).map(|r| r.map(|r| r.role)),
-                _ => Ok(None),
-            };
-            Ok::<_, Error>(match self.chat.full(view, &scope, key.message.clone()) {
-                Ok(m) => Some(m.form(role(&m)?)),
-                Err(_) => None,
-            })
-        })?;
-        // What the recipient may no longer read is not sent again, in any form.
-        let Some(text) = text else {
-            self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
-            return self.end(side, key, Reason::NoEcho, Handed::NoEcho);
-        };
-        match self.runtime.prompt(&action, agent, generation, &text) {
-            Ok(Prompted::Turn(turn)) => {
-                self.confirm(side, key, agent, generation, turn)?;
-                Ok(Handed::Confirmed(turn))
+        let (text, mark) = match self.decide(key, agent, generation)? {
+            Write::Gone => return self.end(side, key, Reason::AgentGone, Handed::AgentGone),
+            Write::Wait => return Ok(self.in_doubt(agent, Handed::InProgress)),
+            // What the recipient may no longer read is not sent again, in any form.
+            Write::Hidden => {
+                self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
+                return self.end(side, key, Reason::NoEcho, Handed::NoEcho);
             }
-            Ok(Prompted::Busy) | Err(Fail::Unreachable | Fail::Lost) => Ok(self.in_doubt(Handed::InProgress)),
+            Write::Text(text, mark) => (text, mark),
+        };
+        let out = self.runtime.prompt(&action, agent, generation, &text);
+        if let Ok(Prompted::Turn(turn)) = out {
+            self.confirm(side, key, agent, generation, turn)?;
+            return Ok(Handed::Confirmed(turn));
+        }
+        self.unmark(agent, generation, &mark)?;
+        match out {
+            Ok(Prompted::Turn(_)) => unreachable!("handled above"),
+            Ok(Prompted::Busy) | Err(Fail::Unreachable | Fail::Lost) => Ok(self.in_doubt(agent, Handed::InProgress)),
             Err(Fail::NoConfirmation | Fail::Harness(_) | Fail::HarnessMissing) => {
                 self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
                 self.end(side, key, Reason::NoEcho, Handed::NoEcho)

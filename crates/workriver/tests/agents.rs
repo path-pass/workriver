@@ -1156,3 +1156,236 @@ fn an_earlier_turn_s_end_or_idle_does_not_move_the_row() {
     assert_eq!((row.state, row.turn), (AgentState::Working, 2));
     assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::Nothing);
 }
+
+// --- fix round 2: what the runtime answered is applied only to the row it was about ---
+
+/// The stand-in with something played at a call: before a prompt is written, and in place of
+/// a liveness answer.
+struct Hook<'a> {
+    rt: &'a StandIn,
+    before_prompt: Box<dyn Fn(&AgentId) + Send + Sync + 'a>,
+    live: Box<Answer<'a>>,
+}
+
+/// A liveness answer played in place of the stand-in's, or none for its own.
+type Answer<'a> = dyn Fn(&AgentId, u32) -> Option<Liveness> + Send + Sync + 'a;
+
+impl Runtime for Hook<'_> {
+    fn spawn(&self, action: &ActionId, launch: &Launch) -> Result<Spawned, Fail> {
+        self.rt.spawn(action, launch)
+    }
+    fn prompt(&self, action: &ActionId, who: &AgentId, generation: u32, text: &str) -> Result<Prompted, Fail> {
+        (self.before_prompt)(who);
+        self.rt.prompt(action, who, generation, text)
+    }
+    fn interrupt(&self, action: &ActionId, who: &AgentId, generation: u32, turn: u32) -> Result<(), Fail> {
+        self.rt.interrupt(action, who, generation, turn)
+    }
+    fn close(&self, action: &ActionId, who: &AgentId, generation: u32) -> Result<CloseOutcome, Fail> {
+        self.rt.close(action, who, generation)
+    }
+    fn sweep(&self, action: &ActionId, processes: &[Process]) -> Result<Vec<(Process, ProcessOutcome)>, Fail> {
+        self.rt.sweep(action, processes)
+    }
+    fn asked(&self, who: &AgentId, generation: u32, action: &ActionId) -> Result<ActionState, Fail> {
+        self.rt.asked(who, generation, action)
+    }
+    fn asked_sweep(&self, action: &ActionId) -> Result<ActionState, Fail> {
+        self.rt.asked_sweep(action)
+    }
+    fn live(&self, who: &AgentId, generation: u32) -> Liveness {
+        (self.live)(who, generation).unwrap_or_else(|| self.rt.live(who, generation))
+    }
+}
+
+fn hook<'a>(r: &'a Rig) -> Hook<'a> {
+    Hook { rt: &r.rt, before_prompt: Box::new(|_| {}), live: Box::new(|_, _| None) }
+}
+
+#[test]
+fn a_close_accepted_after_the_decision_to_prompt_is_a_close_of_a_turn_that_runs() {
+    // Review round 2, P1-1: the last check and the decision are one unit, which records the
+    // agent as working before the harness is written to.
+    let r = Rig::new();
+    let (_, w, _) = assigned(&r);
+    let me = r.w.n.me.clone();
+    let seen = std::sync::Mutex::new(None);
+    let h = Hook {
+        before_prompt: Box::new(|a| {
+            *seen.lock().unwrap() = Some(r.row(a).state);
+            // The user's close commits now, between the decision and the write.
+            r.w.n.b.write(&Side::Machine(me.clone()), |u| agents::accept_close(r.w.n.b, u, &me, a, 1, By::Human)).unwrap();
+        }),
+        ..hook(&r)
+    };
+    let ag = Agents { runtime: &h, ..r.ag() };
+    assert!(matches!(ag.hand_one(&w).unwrap(), Handed::Confirmed(1)));
+    assert_eq!(*seen.lock().unwrap(), Some(AgentState::Working), "recorded working before the write");
+    // The close stops the turn it found running.
+    assert!(matches!(&r.ag().carry_out_closes().map(done).unwrap()[..], [(_, Closing::Closed(_))]));
+    assert_eq!((r.rt.up(&w), r.row(&w).state), (vec![], AgentState::Closed));
+    // A close committed before the decision: nothing is written, and the delivery waits.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    r.ag().close(&c.tl, &w, 1).unwrap();
+    assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::Nothing);
+    assert_eq!(r.rt.prompts_of(&w).len(), 0);
+    let id = receipt_message(&r, &c, &t);
+    assert_eq!(receipt_of_assigned_raw(&r, &id), None, "nothing taken up: X8 fences an agent with a close accepted");
+}
+
+#[test]
+fn a_prompt_that_starts_no_turn_takes_its_mark_back_unless_something_was_heard_since() {
+    let r = Rig::new();
+    let (_, w, _) = assigned(&r);
+    let since = r.row(&w).state_since;
+    r.rt.unreachable(true);
+    assert_eq!(r.ag().hand_one(&w).unwrap(), Handed::InProgress);
+    let row = r.row(&w);
+    assert_eq!((row.state, row.state_since), (AgentState::Idle, since), "the mark is taken back, its idle period kept");
+}
+
+#[test]
+fn a_liveness_answer_is_not_applied_after_a_notice_of_the_agent_was_recorded() {
+    // Review round 2, P1-2: not known, then the worker's hello (the same state and turn),
+    // then the check would write lost.
+    let r = Rig::new();
+    let c = r.crew("one");
+    let w = r.worker(&c, "w");
+    let h = Hook {
+        live: Box::new(|a, g| {
+            if a == &w {
+                r.rt.reconnect(a, g);
+                r.pump();
+                return Some(Liveness::NotKnown);
+            }
+            None
+        }),
+        ..hook(&r)
+    };
+    let ag = Agents { runtime: &h, ..r.ag() };
+    let checked = ag.check_running().map(done).unwrap();
+    assert!(checked.contains(&(w.clone(), None)), "{checked:?}");
+    assert_eq!(r.row(&w).state, AgentState::Idle);
+}
+
+#[test]
+fn a_stop_goes_to_a_turn_that_may_run_and_not_past_an_accepted_close() {
+    // Review round 2, P2-1; inputs.md 4.13.
+    let r = Rig::new();
+    let (c, w, _) = assigned(&r);
+    let Handed::Confirmed(turn) = r.ag().hand_one(&w).unwrap() else { panic!() };
+    r.pump();
+    r.rt.unreachable(true);
+    r.ag().check_running().map(done).unwrap();
+    assert_eq!(r.row(&w).state, AgentState::Lost);
+    r.rt.unreachable(false);
+    assert!(matches!(r.ag().stop_turn(&c.tl, &w, 1, turn).unwrap(), Stopping::Issued(_)), "a lost row may still run its turn");
+    assert_eq!(r.rt.count(|e| matches!(e, Effect::Interrupt { .. })), 1);
+    let r = Rig::new();
+    let (c, w, _) = assigned(&r);
+    let Handed::Confirmed(turn) = r.ag().hand_one(&w).unwrap() else { panic!() };
+    r.pump();
+    r.ag().close(&c.tl, &w, 1).unwrap();
+    assert_eq!(r.ag().stop_turn(&c.tl, &w, 1, turn).unwrap(), Stopping::AlreadyEnded);
+    assert_eq!(r.rt.count(|e| matches!(e, Effect::Interrupt { .. })), 0);
+}
+
+#[test]
+fn a_voided_input_does_not_hold_back_its_recipient_s_next_one() {
+    // Review round 2, P2-2: A1 (voided), A2, B3; one pass gives A2 and B3.
+    let r = Rig::new();
+    let c = r.crew("one");
+    let a = r.worker(&c, "a");
+    let b = r.worker(&c, "b");
+    user_post(&r, &c.intent, workriver_chat::Recipient::Agent(a.clone()));
+    user_post(&r, &c.intent, workriver_chat::Recipient::Agent(a.clone()));
+    user_post(&r, &c.intent, workriver_chat::Recipient::Agent(b.clone()));
+    let first = r.messages(&channel(&c.intent)).into_iter().find(|m| m.recipient == Some(workriver_chat::Recipient::Agent(a.clone()))).unwrap().id;
+    let n = &r.w.n;
+    n.b.write(&Side::Project, |u| {
+        let scope = workriver::access::chat::scope(n.b, Sqlite::view(u), &r.w.user.principal(Sqlite::view(u))?)?;
+        Ok::<_, Error>(n.chat.request_void(u, &scope, first.clone())?)
+    })
+    .unwrap();
+    r.ag().hand_over().map(done).unwrap();
+    assert_eq!((r.rt.prompts_of(&a).len(), r.rt.prompts_of(&b).len()), (1, 1));
+}
+
+#[test]
+fn the_close_of_a_generation_is_read_after_a_later_one_was_claimed() {
+    // Review round 2, P2-4.
+    let r = Rig::new();
+    let c = r.crew("one");
+    let me = r.w.n.me.clone();
+    r.w.n.b.write(&Side::Machine(me.clone()), |u| agents::accept_close(r.w.n.b, u, &me, &c.lead, 1, By::Human)).unwrap();
+    r.ag().carry_out_closes().map(done).unwrap();
+    r.work().start_team_again(&r.w.user, &c.intent).unwrap();
+    assert_eq!(r.work().start_team(&Caller::workriver(), &c.intent).unwrap(), Some(c.lead.clone()));
+    assert_eq!(r.row(&c.lead).generation, 2);
+    let outcome = r.w.n.b.read(|v| agents::close_outcome(r.w.n.b, v, &c.lead, 1)).unwrap();
+    assert!(outcome.is_some_and(|o| o.contains("ended")));
+    assert_eq!(r.w.n.b.read(|v| agents::close_outcome(r.w.n.b, v, &c.lead, 2)).unwrap(), None);
+}
+
+#[test]
+fn a_launch_completed_from_a_live_generation_keeps_what_its_hello_said() {
+    // Review round 2, P2-5.
+    let r = Rig::new();
+    let c = r.crew("one");
+    let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
+    r.rt.fail_next(Fault::DieAfterWrite);
+    r.ag().spawn_claimed().map(done).unwrap();
+    r.rt.own_turn(&w, 1);
+    r.rt.take_notices();
+    assert!(matches!(&r.ag().spawn_claimed().map(done).unwrap()[..], [(_, Launched::Up)]));
+    let row = r.row(&w);
+    assert_eq!((row.state, row.turn), (AgentState::Working, 1));
+}
+
+#[test]
+fn a_damaged_message_is_a_fault_and_never_ends_a_delivery() {
+    // Review round 2, P2-6 (a constructed state): the resend's read fails; the receipt stays in
+    // progress, and goes on once the message reads again.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    r.rt.dedupes_prompts(true);
+    r.rt.fail_next(Fault::DieAfterMark);
+    r.ag().hand_one(&w).unwrap();
+    let id = receipt_message(&r, &c, &t);
+    let kind: String = r.w.n.raw().query_row("SELECT kind FROM message WHERE id = ?1", [id.as_str()], |x| x.get(0)).unwrap();
+    r.w.n.raw().execute("UPDATE message SET kind = 'no such kind' WHERE id = ?1", [id.as_str()]).unwrap();
+    let out = r.ag().reconcile_deliveries().unwrap();
+    assert!(out.iter().all(|(_, h)| matches!(h, Err(Error::Fault(_)))), "{out:?}");
+    assert_eq!(receipt_of_assigned_raw(&r, &id), Some("unconfirmed".to_string()), "still being reconciled");
+    r.w.n.raw().execute("UPDATE message SET kind = ?2 WHERE id = ?1", [id.as_str(), kind.as_str()]).unwrap();
+    assert!(matches!(&r.ag().reconcile_deliveries().map(done).unwrap()[..], [(_, Handed::Confirmed(1))]));
+}
+
+fn receipt_message(r: &Rig, c: &Crew, t: &TaskId) -> workriver::ids::MessageId {
+    let root = r.w.n.b.read(|v| work::show_task(r.w.n.b, v, r.w.n.stand, &r.w.user, t)).unwrap().task.thread_root;
+    r.messages(&Place::thread(Channel::Intent(c.intent.clone()), root)).into_iter().find(|m| m.text == "Assigned to you.").unwrap().id
+}
+
+fn receipt_of_assigned_raw(r: &Rig, id: &workriver::ids::MessageId) -> Option<String> {
+    use workriver_store::rusqlite::OptionalExtension;
+    r.w.n.raw().query_row("SELECT progress FROM chat_delivery WHERE message_id = ?1", [id.as_str()], |x| x.get(0)).optional().unwrap()
+}
+
+#[test]
+fn a_store_fault_on_an_echo_s_receipt_is_a_fault_and_not_taken_evidence() {
+    // Review round 2, P2-7 (a constructed state): the receipt's update fails.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    r.rt.fail_next(Fault::LoseConfirmation);
+    r.ag().hand_one(&w).unwrap();
+    let id = receipt_message(&r, &c, &t);
+    let action = ActionId::delivery(&r.w.n.b.read(|v| r.w.n.chat.in_progress(v, &Side::Machine(r.w.n.me.clone()))).unwrap()[0].key);
+    r.w.n.raw().execute_batch("CREATE TRIGGER fail_receipt BEFORE UPDATE ON chat_delivery BEGIN SELECT RAISE(ABORT, 'injected'); END;").unwrap();
+    let echoed = r.ag().notice(&r.sidecar(&w, 1), &w, &Notice::Echo { action: action.clone(), turn: 1 });
+    assert!(matches!(echoed, Err(Error::Fault(_))), "{echoed:?}");
+    r.w.n.raw().execute_batch("DROP TRIGGER fail_receipt;").unwrap();
+    assert_eq!(receipt_of_assigned_raw(&r, &id), Some("unconfirmed".to_string()));
+    assert!(matches!(r.ag().notice(&r.sidecar(&w, 1), &w, &Notice::Echo { action, turn: 1 }).unwrap(), Recorded::Written { .. }));
+    assert_eq!(receipt_of_assigned_raw(&r, &id), Some("confirmed".to_string()));
+}

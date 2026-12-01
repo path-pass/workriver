@@ -6,11 +6,15 @@ use super::*;
 
 impl Runtime for Sched<'_> {
     fn spawn(&self, action: &ActionId, launch: &Launch) -> Result<Spawned, Fail> {
+        self.judge_doubts();
         let at = self.arrive(&launch.agent);
         self.gate.park(format!("spawn {}/{}", launch.agent, launch.generation), true);
         let before = self.effects();
         let out = self.rt.spawn(action, launch);
         self.on_spawn(&launch.agent, launch.generation, &at, before);
+        if matches!(out, Err(Fail::Unreachable | Fail::Lost | Fail::NoConfirmation)) {
+            self.doubted(&launch.agent, Doubt::Spawn(launch.generation));
+        }
         self.count(action, self.new_effects(before).iter().filter(|e| matches!(e, Effect::Spawn { .. })).count());
         // A spawn may come back late.
         self.gate.park(format!("spawn {}/{} returns", launch.agent, launch.generation), false);
@@ -18,27 +22,46 @@ impl Runtime for Sched<'_> {
     }
 
     fn prompt(&self, action: &ActionId, agent: &AgentId, generation: u32, text: &str) -> Result<Prompted, Fail> {
+        self.judge_doubts();
         let at = self.arrive(agent);
         self.gate.park(format!("prompt {agent}/{generation}"), true);
         let running = self.rt.running(agent, generation);
+        let now = self.arrive(agent);
         let before = self.effects();
         let out = self.rt.prompt(action, agent, generation, text);
-        self.on_prompt(agent, generation, &at, running, before);
+        self.on_prompt(agent, generation, &at, &now, running, before);
+        if (matches!(out, Err(Fail::Unreachable | Fail::Lost | Fail::NoConfirmation)) || matches!(out, Ok(Prompted::Busy)))
+            && let Some(key) = action.delivery_key()
+        {
+            self.doubted(agent, Doubt::Delivery(key));
+        }
         self.count(action, self.new_effects(before).iter().filter(|e| matches!(e, Effect::Prompt { .. })).count());
+        self.gate.park(format!("prompt {agent}/{generation} returns"), false);
         out
     }
 
     fn interrupt(&self, action: &ActionId, agent: &AgentId, generation: u32, turn: u32) -> Result<(), Fail> {
+        self.judge_doubts();
         self.gate.park(format!("interrupt {agent}/{generation}/{turn}"), true);
-        self.rt.interrupt(action, agent, generation, turn)
+        let out = self.rt.interrupt(action, agent, generation, turn);
+        if matches!(out, Err(Fail::Unreachable | Fail::Lost | Fail::NoConfirmation)) {
+            self.doubted(agent, Doubt::Other);
+        }
+        self.gate.park(format!("interrupt {agent}/{generation}/{turn} returns"), false);
+        out
     }
 
     fn close(&self, action: &ActionId, agent: &AgentId, generation: u32) -> Result<CloseOutcome, Fail> {
+        self.judge_doubts();
         let at = self.arrive(agent);
         self.gate.park(format!("close {agent}/{generation}"), true);
         let before = self.effects();
         let out = self.rt.close(action, agent, generation);
         self.on_close(agent, generation, &at, before);
+        if matches!(out, Err(Fail::Unreachable | Fail::Lost | Fail::NoConfirmation)) {
+            self.doubted(agent, Doubt::Close(generation));
+        }
+        self.gate.park(format!("close {agent}/{generation} returns"), false);
         out
     }
 
@@ -48,8 +71,14 @@ impl Runtime for Sched<'_> {
     }
 
     fn asked(&self, agent: &AgentId, generation: u32, action: &ActionId) -> Result<ActionState, Fail> {
-        self.gate.park(format!("asked {action}"), false);
-        self.rt.asked(agent, generation, action)
+        self.judge_doubts();
+        self.gate.park(format!("asked {agent}/{generation} {action}"), false);
+        let out = self.rt.asked(agent, generation, action);
+        if out.is_err() {
+            self.doubted(agent, Doubt::Other);
+        }
+        self.gate.park(format!("asked {agent}/{generation} {action} returns"), false);
+        out
     }
 
     fn asked_sweep(&self, action: &ActionId) -> Result<ActionState, Fail> {
@@ -58,8 +87,11 @@ impl Runtime for Sched<'_> {
     }
 
     fn live(&self, agent: &AgentId, generation: u32) -> Liveness {
+        self.judge_doubts();
         self.gate.park(format!("live {agent}/{generation}"), false);
-        self.rt.live(agent, generation)
+        let out = self.rt.live(agent, generation);
+        self.gate.park(format!("live {agent}/{generation} returns {:?}", std::mem::discriminant(&out)), false);
+        out
     }
 }
 
@@ -146,4 +178,17 @@ pub(super) fn set_unreachable(rt: &StandIn, on: bool) {
 /// The user's close took: the fence is the user's now.
 pub(super) fn is_fenced(r: &Result<CloseAccepted, Error>) -> bool {
     matches!(r, Ok(CloseAccepted::Fenced))
+}
+
+/// `node`'s timer: the earliest deadline `agents` keeps.
+pub(super) fn due(d: &Daemon) -> Option<SystemTime> {
+    d.0.due()
+}
+
+pub(super) fn ask_again_pass(ag: &Agents<'_, Sqlite>, now: SystemTime) -> Result<(), Error> {
+    all(ag.ask_again(now))
+}
+
+pub(super) fn due_for(d: &Daemon, agent: &AgentId) -> Option<SystemTime> {
+    d.0.due_for(agent)
 }
