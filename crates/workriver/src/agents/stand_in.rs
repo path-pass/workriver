@@ -261,9 +261,11 @@ impl Sidecar {
     /// Its connection ends: what was in flight on it is lost, both ways. What it was given
     /// on it and had not read goes with it: the inbox is the binding's, and the next `owed`,
     /// on the next connection, is the only source of what is asked (runtime.md 12.1 item 2).
+    /// The end of an earlier connection not yet reported still reaches the daemon (its socket
+    /// closed), as a child's exit does.
     fn hang_up(&mut self) {
         if let Some(conn) = self.conn.take() {
-            self.outbox.retain(|o| matches!(o, Out::Exit { .. }));
+            self.outbox.retain(|o| matches!(o, Out::Exit { .. } | Out::Hangup { .. }));
             self.outbox.push_back(Out::Hangup { conn });
         }
         self.inbox.clear();

@@ -2227,3 +2227,24 @@ fn a_panic_as_the_consumer_begins_hangs_up_its_connections() {
     assert!(!r.w.n.stand.panic_once.load(std::sync::atomic::Ordering::SeqCst));
     assert!(r.rt.conn(&m,g).is_none(),"pre-panic connection survived the reset");
 }
+
+#[test]
+fn a_sidecar_that_drops_two_connections_in_a_row_reports_both_ends() {
+    // Found by the randomized test once it drove the real queue: the second drop lost the
+    // first connection's end, and the daemon kept a binding to a connection that was gone.
+    let r = Rig::new();
+    let c = r.crew("ends");
+    let w = r.worker(&c, "w");
+    let first = r.rt.conn(&w, 1).unwrap();
+    r.rt.drop_conn(&w, 1);
+    assert!(r.rt.connect(&w, 1));
+    let second = r.rt.conn(&w, 1).unwrap();
+    r.rt.drop_conn(&w, 1);
+    let mut ends = Vec::new();
+    while let Some(o) = r.rt.send(&w, 1) {
+        if let Out::Hangup { conn } = o {
+            ends.push(conn);
+        }
+    }
+    assert_eq!(ends, vec![first, second]);
+}
