@@ -97,9 +97,11 @@ built as written.
   `side` (the side that answered for the code when it was derived: empty for an agent, the
   page machine's for the manager, the team's machine for a teamlead); `arrived` (a rowid of
   `message`), `at`, `at_id` (a time and id), `orderer`, `placed` (a
-  `pos` of that orderer), `passed` (a rowid). Registered with the store as derived
-  (`sqlite::derived()`, `Schema::with_derived`): **every whole-content apply empties it in
-  its transaction**, whichever stream it replaces. It decides nothing: a message waits
+  `pos` of that orderer), `passed` (a rowid). Registered with the store as derived, as part
+  of chat's whole share of the schema (`sqlite::part()`, `Schema::with_part`, the one thing an
+  assembler takes of chat's schema): **every whole-content apply empties it in its
+  transaction**, whichever stream it replaces. The lookup refuses (`Broken`, saying what to
+  register) a store that does not register it and `chat_settled_input` as derived. It decides nothing: a message waits
   exactly when it has no receipt of the side it names; the table only says where a search
   may start. Emptying it loses nothing but the time to derive it again.
 

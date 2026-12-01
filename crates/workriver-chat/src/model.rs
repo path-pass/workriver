@@ -95,6 +95,23 @@ pub enum Places {
     Thread { intent: IntentId, root: MessageId },
 }
 
+impl Places {
+    /// Section 5's rule, the one function chat filters with and `access` authorizes with:
+    /// whether these places hold `place`, or, with `message`, that stored message of it (a
+    /// blind worker's thread holds its root as well as its replies). `project` is the
+    /// project of the place's channel: a project channel's own, an intent channel's as
+    /// `team_of` answers; none when it is not known, and then a manager's places hold
+    /// nothing there.
+    pub fn holds(&self, project: Option<&ProjectId>, place: &Place, message: Option<&MessageId>) -> bool {
+        match self {
+            Places::All => true,
+            Places::Project(p) => project == Some(p),
+            Places::Intent(i) => place.channel == Channel::Intent(i.clone()),
+            Places::Thread { intent, root } => place.channel == Channel::Intent(intent.clone()) && (place.root.as_ref() == Some(root) || message == Some(root)),
+        }
+    }
+}
+
 /// The page machine: its number and its machine (chat.md 3.3). A number alone is not enough.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hub {
@@ -433,6 +450,8 @@ pub enum Refusal {
     NotResendable(&'static str),
     /// The delivery does not fit the agent, role, generation, receipt or reason given.
     Delivery(&'static str),
+    /// More ids than one read takes.
+    TooMany,
 }
 
 impl fmt::Display for Refusal {
@@ -448,6 +467,7 @@ impl fmt::Display for Refusal {
             Refusal::NotTheUser => f.write_str("only the user has this"),
             Refusal::OtherPageMachine => f.write_str("read under another page machine: reload"),
             Refusal::NotVoidable => f.write_str("not an input of the user that can still be voided"),
+            Refusal::TooMany => f.write_str("more ids than one read takes"),
         }
     }
 }

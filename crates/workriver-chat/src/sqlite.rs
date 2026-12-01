@@ -10,19 +10,21 @@
 //! `chat_order` and `chat_read` store an absent intent or root as empty text, so that a place
 //! is one comparable key; `message` stores them as `NULL`.
 //!
-//! One local, unsynced table besides, derived from those four and registered with the store
-//! as derived ([`derived`]), so that every whole-content apply empties it: `chat_settled`
-//! (NOTES, Deviations). It says how far a recipient code's machine-stream messages in a
+//! Two local, unsynced tables besides, derived from those four and registered with the store
+//! as derived, so that every whole-content apply empties them: `chat_settled` and
+//! `chat_settled_input` (NOTES, Deviations). Chat's whole share of the schema is [`part`],
+//! the one thing an assembler takes of it; the lookup that relies on those tables refuses a
+//! store that does not register them as derived. It says how far a recipient code's machine-stream messages in a
 //! channel are settled, so that finding the next delivery starts after what was handed over
 //! instead of walking it again.
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use workriver_store::{Sqlite, Stream, Streams, Table, Unit, View, fault};
+use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
 use crate::model::{AgentId, Author, Channel, DeliveryKey, IntentId, Kind, MachineId, Message, MessageId, Ord, Outcome, Place, Pos, Progress, ProjectId, Reason, Receipt, Recipient, RecordRef, Turn};
-use crate::store::{Addressed, Bound, ChannelKey, ChatChanged, Code, Cut, InTurn, MentionPlace, NewMessage, Own, Port, TailFrom, Waiting};
+use crate::store::{Addressed, Bound, ChannelKey, ChatChanged, Code, Cut, InTurn, MentionPlace, NewMessage, Own, Port, TailFrom, Waiting, WithOrders};
 
 const MESSAGE: Table = Table {
     name: "message",
@@ -54,19 +56,32 @@ const READ: Table = Table {
     streams: Streams::Project,
 };
 
-/// Chat's tables at schema version 1, for the store's registry.
-pub fn tables() -> Vec<Table> {
-    vec![MESSAGE, ORDER, DELIVERY, READ]
+/// Chat's whole share of the store's schema, in one value so that none of it can be left out
+/// ([`workriver_store::Schema::with_part`]): its synced tables at each version with the step
+/// that makes them (version 1 creates every table and index), and its derived tables, which
+/// the store empties whenever a whole content replaces a stream (NOTES, Deviations).
+pub fn part() -> Part {
+    Part { versions: vec![Version { tables: vec![MESSAGE, ORDER, DELIVERY, READ], step: create }], derived: DERIVED }
 }
 
-/// Chat's local tables derived from those, for the store's registry of derived tables: the
-/// store empties them whenever a whole content replaces a stream (NOTES, Deviations).
-pub fn derived() -> &'static [&'static str] {
-    &["chat_settled", "chat_settled_input"]
+/// Chat's local tables derived from the synced ones.
+const DERIVED: &[&str] = &["chat_settled", "chat_settled_input"];
+
+/// The lookup keeps rows in [`DERIVED`] and relies on every whole-content apply emptying
+/// them: a store that does not register them as derived would hand over from what a replaced
+/// stream no longer holds. Refused before they are read or written.
+fn derived_registered(b: &Sqlite) -> Result<(), Fault> {
+    match DERIVED.iter().find(|t| !b.is_derived(t)) {
+        None => Ok(()),
+        Some(t) => Err(Fault::new(
+            FaultKind::Broken,
+            format!("{t} is not registered as derived in this store: build its schema with workriver_chat::sqlite::part() (Schema::with_part), which registers chat's tables, their steps and its derived tables together"),
+        )),
+    }
 }
 
 /// Creates chat's tables and indexes (the step of schema version 1).
-pub fn create(c: &Connection) -> rusqlite::Result<()> {
+fn create(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE message(
              id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -375,6 +390,22 @@ fn cut_args(cut: Cut) -> [Value; 2] {
     [int(cut.prefix as i64), int(cut.whole_up_to as i64)]
 }
 
+/// The messages among a list of ids (`?3`, [`id_list`]) by their key, each with every order
+/// row it has, as `owner pos` pairs joined by commas: neither an owner (a machine's id, or
+/// the hub's code) nor a number has a space or a comma.
+fn messages_in_sql() -> String {
+    format!(
+        "SELECT {}, (SELECT group_concat(o.owner || ' ' || o.pos, ',') FROM chat_order o WHERE o.message_id = m.id)
+         FROM message m {RECEIPT_JOIN} WHERE m.id IN (SELECT value FROM json_each(?3))",
+        columns("NULL")
+    )
+}
+
+/// Ids as one JSON array, for `json_each`: each is a canonical UUID, which needs no escaping.
+fn id_list(ids: &[MessageId]) -> String {
+    format!("[{}]", ids.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(","))
+}
+
 /// The cut that reads a text whole.
 const WHOLE: Cut = Cut { whole_up_to: i64::MAX as usize, prefix: 0 };
 
@@ -526,6 +557,31 @@ impl Port for Sqlite {
         Ok(messages(view.conn(), &sql, &args)?.pop())
     }
 
+    fn messages_in(&self, _: Own, view: &View<'_>, ids: &[MessageId], cut: Cut) -> Result<Vec<WithOrders>, Fault> {
+        let [prefix, whole] = cut_args(cut);
+        let mut st = view.conn().prepare_cached(&messages_in_sql()).map_err(fault)?;
+        let rows = st
+            .query_map(params_from_iter([prefix, whole, text(&id_list(ids))]), |r| Ok((message_row(r)?, r.get::<_, Option<String>>(26)?)))
+            .map_err(fault)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter()
+            .map(|(raw, orders)| {
+                let orders = orders
+                    .as_deref()
+                    .unwrap_or("")
+                    .split(',')
+                    .filter(|o| !o.is_empty())
+                    .map(|o| {
+                        let (by, pos) = o.split_once(' ').ok_or_else(|| broken("an order row that is not one"))?;
+                        Ok((side_of(by)?, pos.parse::<Pos>().map_err(|_| broken("a position that is not a number"))?))
+                    })
+                    .collect::<Result<Vec<_>, Fault>>()?;
+                Ok((complete(raw)?, orders))
+            })
+            .collect()
+    }
+
     fn placed(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, upto: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
         let [prefix, whole] = cut_args(cut);
         let mut args = vec![prefix, whole, text(channel.project.as_str()), text(intent_text(channel)), text(&owner(orderer)), int(upto), int(n as i64)];
@@ -655,6 +711,7 @@ impl Port for Sqlite {
     }
 
     fn first_input(&self, _: Own, view: &View<'_>, who: &Addressed) -> Result<Option<Waiting>, Fault> {
+        derived_registered(self)?;
         let [code, project, intent] = addressed_args(who);
         let args = [code, project, intent, text(&who.side.as_ref().map(owner).unwrap_or_default())];
         let raw: Option<RawWaiting> = view.conn().prepare_cached(&first_input_sql()).and_then(|mut st| st.query_row(params_from_iter(args), waiting_row).optional()).map_err(fault)?;
@@ -666,11 +723,13 @@ impl Port for Sqlite {
     }
 
     fn head(&self, _: Own, view: &View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Code]) -> Result<Option<Waiting>, Fault> {
+        derived_registered(self)?;
         let codes = coded(codes);
         head(view.conn(), channel, orderer.map(owner).as_deref(), &codes)?.map(waiting_of).transpose()
     }
 
     fn settle(&self, _: Own, unit: &mut Unit<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Code]) -> Result<(), Fault> {
+        derived_registered(self)?;
         let codes = coded(codes);
         settle_all(unit.conn(), channel, orderer.map(owner).as_deref(), &codes)
     }
@@ -1376,6 +1435,22 @@ mod tests {
         if mentions {
             c.execute("INSERT INTO chat_order SELECT id, owner, created_at, project_id, intent_id, '', rowid, 1 FROM message", []).unwrap();
         }
+    }
+
+    #[test]
+    fn messages_read_by_id_cost_the_same_in_a_long_channel() {
+        let mut seen = Vec::new();
+        for n in [60, 60_000] {
+            let c = db();
+            channel(&c, n, true);
+            let ids: Vec<MessageId> = [3, 30, 50].iter().map(|k| MessageId::parse(&format!("0193a000-0000-7000-8000-{k:012x}")).unwrap()).collect();
+            let args = [int(0), int(i64::MAX), text(&id_list(&ids))];
+            let got: Vec<Option<String>> = c.prepare(&messages_in_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(26)).unwrap().map(Result::unwrap).collect();
+            assert_eq!(got.len(), 3, "each id asked, by its key");
+            assert!(got.iter().all(|o| o.as_deref().is_some_and(|o| o.starts_with(&format!("{X} ")))), "{got:?}");
+            seen.push(steps(&c, &messages_in_sql(), &args));
+        }
+        assert!(seen[1] - seen[0] < 20, "steps at 60 and 60,000 messages: {seen:?}");
     }
 
     #[test]

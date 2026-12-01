@@ -8,7 +8,7 @@ use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, Outcome, Own, Port, RequestState, Way};
-use crate::ids::{BadId, IntentId, LineId, MachineId, MergeId, MergeRequestId, ProjectId, RepositoryId};
+use crate::ids::{IntentId, LineId, MachineId, MergeId, MergeRequestId, ProjectId, RepositoryId};
 
 const MERGE_REQUEST: Table = Table {
     name: "merge_request",
@@ -67,7 +67,7 @@ fn one(changed: usize, table: &str) -> Result<(), Fault> {
     }
 }
 
-fn id<T>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, BadId>) -> Result<T, Fault> {
+fn id<T, E>(table: &str, s: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
     parse(s).map_err(|_| broken(table, "an id not in its canonical spelling"))
 }
 

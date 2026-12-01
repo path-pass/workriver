@@ -12,7 +12,8 @@
 
 use std::fmt;
 
-use super::{Error, Principal, Role, Who, chat};
+use super::chat::{self, Channel, Place};
+use super::{Error, Principal, Role, Who};
 use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 
 /// One action of the inventory, as `<object>.<verb>`.
@@ -394,15 +395,6 @@ impl fmt::Display for Row {
     }
 }
 
-/// A chat place: a channel, and a thread of it when `root` is set (chat.md section 1).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub project: ProjectId,
-    /// An intent's channel; none for the project's.
-    pub intent: Option<IntentId>,
-    pub root: Option<MessageId>,
-}
-
 /// A task as a target names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskRef {
@@ -479,8 +471,14 @@ impl Target {
         Target { project: Some(agent.project.clone()), intent: agent.intent.clone(), agent: Some(agent), ..Target::default() }
     }
 
-    pub fn place(place: Place) -> Target {
-        Target { project: Some(place.project.clone()), intent: place.intent.clone(), place: Some(place), ..Target::default() }
+    /// A chat place, with its project: a project channel's own, an intent channel's as
+    /// `work`'s `team_of` says.
+    pub fn place(project: &ProjectId, place: Place) -> Target {
+        let intent = match &place.channel {
+            Channel::Intent(i) => Some(i.clone()),
+            Channel::Project(_) => None,
+        };
+        Target { project: Some(project.clone()), intent, place: Some(place), ..Target::default() }
     }
 
     pub fn peer(facts: PeerFacts) -> Target {
@@ -536,9 +534,9 @@ fn within(p: &Principal<'_>, scope: Scope, t: &Target) -> bool {
         RaisedIt => t.agent.as_ref().is_some_and(|a| Some(&a.id) == p.agent_id()),
         SourceOfOwnIntent => p.intent().is_some_and(|own| t.intent.is_some() && t.followed_by.contains(own)),
         BlindTask => p.blind().is_some_and(|b| t.task.as_ref().is_some_and(|k| k.id == b.task)),
-        ChatRead => t.place.as_ref().is_some_and(|place| chat::scope(p).is_ok_and(|s| s.read.holds(place, t.message.as_ref()))),
+        ChatRead => t.place.as_ref().is_some_and(|place| chat::places(p).is_ok_and(|(_, s)| chat::holds(&s, t.project.as_ref(), place, t.message.as_ref()))),
         // A post goes to a place; a message named beside it opens nothing.
-        ChatPost => t.place.as_ref().is_some_and(|place| chat::scope(p).is_ok_and(|s| s.post.holds(place, None))),
+        ChatPost => t.place.as_ref().is_some_and(|place| chat::places(p).is_ok_and(|(_, s)| chat::holds(&s, t.project.as_ref(), place, None))),
         Itself => p.agent_id().is_some() && t.agent.as_ref().map(|a| &a.id) == p.agent_id(),
         SidecarAgent => p.sidecar().is_some_and(|(agent, generation)| t.agent.as_ref().is_some_and(|a| &a.id == agent && a.generation == generation)),
         PeerPaired => p.peer_machine().is_some() && t.peer.is_some(),

@@ -59,6 +59,9 @@ pub struct Sqlite {
     read: ReadHandle,
     me: Stream,
     version: i64,
+    /// The local tables this store registers as derived (emptied by every whole-content
+    /// apply).
+    derived: Arc<[&'static str]>,
     listeners: RwLock<Vec<Arc<Listener>>>,
 }
 
@@ -163,8 +166,14 @@ impl Sqlite {
     /// [`Store::open`], as a backend.
     pub fn open(path: &Path, machine: &MachineId, schema: &Schema) -> Result<Sqlite> {
         let store = Store::open(path, machine, schema)?;
-        let (read, me, version) = (store.read_handle(), store.machine().clone(), store.schema_version());
-        Ok(Sqlite { store: Mutex::new(store), read, me, version, listeners: RwLock::new(Vec::new()) })
+        let (read, me, version, derived) = (store.read_handle(), store.machine().clone(), store.schema_version(), Arc::clone(&store.derived));
+        Ok(Sqlite { store: Mutex::new(store), read, me, version, derived, listeners: RwLock::new(Vec::new()) })
+    }
+
+    /// Whether `table` is registered as derived in this store: an adapter that keeps derived
+    /// rows asks before it relies on their being emptied.
+    pub fn is_derived(&self, table: &str) -> bool {
+        self.derived.iter().any(|d| d.eq_ignore_ascii_case(table))
     }
 
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the

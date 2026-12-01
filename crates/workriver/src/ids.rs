@@ -3,28 +3,23 @@
 //! so two different ids are never equal as text.
 //!
 //! An id carries no right (permissions.md section 1 rule 4): it only names a record.
+//!
+//! The ids two crates name (`MachineId`, `AgentId`, `MessageId`, `ProjectId`, `IntentId`)
+//! are `workriver-unit`'s, one type each for the chat crate and this one (code.md 4.2);
+//! they only parse there, and [`Fresh`] makes new ones here, of the records this crate
+//! writes (a message's id is made by chat alone). The ids only this crate names are its
+//! own, below; all of them parse through `workriver-unit`'s one rule ([`canonical_id`]),
+//! and refuse with its [`BadId`].
 
 use std::fmt;
 use std::io::Read;
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use workriver_unit::MachineId;
-
-/// A text that is not an id in its canonical spelling.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BadId(pub String);
-
-impl fmt::Display for BadId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} is not an id in its canonical spelling (a lower-case UUID)", self.0)
-    }
-}
-
-impl std::error::Error for BadId {}
+pub use workriver_unit::{AgentId, BadId, IntentId, MachineId, MessageId, ProjectId, canonical_id};
 
 macro_rules! id {
-    ($(#[$doc:meta])* $name:ident) => {
+    ($(#[$doc:meta])* $name:ident: $what:literal) => {
         $(#[$doc])*
         #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name(String);
@@ -37,7 +32,7 @@ macro_rules! id {
 
             /// The id in its one canonical spelling; anything else is refused.
             pub fn parse(s: &str) -> Result<$name, BadId> {
-                if canonical(s) { Ok($name(s.to_string())) } else { Err(BadId(shorten(s))) }
+                canonical_id($what, s).map(|s| $name(s.to_string()))
             }
 
             pub fn as_str(&self) -> &str {
@@ -59,41 +54,40 @@ macro_rules! id {
     };
 }
 
-id!(ProjectId);
-id!(RepositoryId);
-id!(TodoId);
-id!(HubId);
-id!(IntentId);
-id!(TaskId);
-id!(AgentId);
-id!(MessageId);
-id!(TeamId);
-id!(LineId);
-id!(FindingId);
-id!(EvidenceId);
-id!(NoteId);
-id!(MergeRequestId);
-id!(MergeId);
+id!(RepositoryId: "repository id");
+id!(TodoId: "to-do id");
+id!(HubId: "hub id");
+id!(TaskId: "task id");
+id!(TeamId: "team id");
+id!(LineId: "line id");
+id!(FindingId: "finding id");
+id!(EvidenceId: "evidence id");
+id!(NoteId: "note id");
+id!(MergeRequestId: "merge request id");
+id!(MergeId: "merge id");
 id!(
     /// An input's id (inputs.md 1.1): a gate's answer names it.
-    InputId
+    InputId: "input id"
 );
 
-fn canonical(s: &str) -> bool {
-    s.len() == 36
-        && s.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
-        })
+/// A new id of a record this machine writes, for the ids `workriver-unit` holds (which
+/// only parse there): `AgentId::new()` with this trait in scope.
+pub trait Fresh: Sized {
+    fn new() -> Self;
 }
 
-/// At most 64 characters of a refused text, for the refusal.
-fn shorten(s: &str) -> String {
-    match (s.char_indices().nth(63), s.chars().nth(64)) {
-        (Some((end, _)), Some(_)) => format!("{}…", &s[..end]),
-        _ => s.to_string(),
-    }
+macro_rules! fresh {
+    ($($name:ident),*) => {$(
+        impl Fresh for $name {
+            fn new() -> $name {
+                // A UUIDv7 as made here is always in the canonical spelling.
+                $name::parse(&uuid_v7()).expect("a new UUIDv7 is canonical")
+            }
+        }
+    )*};
 }
+
+fresh!(AgentId, IntentId, ProjectId);
 
 /// A UUIDv7 (RFC 9562): 48 bits of Unix milliseconds, then random bits. Ids this process
 /// makes one after another sort in that order (RFC 9562 section 6.2, method 3: within one
@@ -134,20 +128,31 @@ mod tests {
 
     #[test]
     fn a_new_id_is_a_canonical_uuid_v7() {
-        let id = ProjectId::new();
-        assert!(canonical(id.as_str()), "{id}");
+        let id = TaskId::new();
+        assert!(canonical_id("id", id.as_str()).is_ok(), "{id}");
         assert_eq!(&id.as_str()[14..15], "7");
         assert!(matches!(&id.as_str()[19..20], "8" | "9" | "a" | "b"));
+        assert_ne!(TaskId::new(), id);
+        assert_eq!(TaskId::parse(id.as_str()), Ok(id));
+    }
+
+    #[test]
+    fn workriver_unit_s_ids_are_made_here_the_same_way() {
+        let id = ProjectId::new();
+        assert!(canonical_id("id", id.as_str()).is_ok(), "{id}");
+        assert_eq!(&id.as_str()[14..15], "7");
         assert_ne!(ProjectId::new(), id);
         assert_eq!(ProjectId::parse(id.as_str()), Ok(id));
+        assert!(canonical_id("id", AgentId::new().as_str()).is_ok() && canonical_id("id", IntentId::new().as_str()).is_ok());
     }
 
     #[test]
     fn only_the_canonical_spelling_parses() {
-        assert!(ProjectId::parse("0193A000-0000-7000-8000-00000000000A").is_err());
-        assert!(ProjectId::parse("0193a000000070008000000000000000").is_err());
-        assert!(ProjectId::parse("").is_err());
+        assert!(TaskId::parse("0193A000-0000-7000-8000-00000000000A").is_err());
+        assert!(TaskId::parse("0193a000000070008000000000000000").is_err());
+        assert!(TaskId::parse("").is_err());
         let long = "x".repeat(500);
-        assert_eq!(ProjectId::parse(&long).unwrap_err().0.chars().count(), 64);
+        let refused = TaskId::parse(&long).unwrap_err();
+        assert_eq!((refused.given().chars().count(), refused.to_string().contains("task id")), (64, true));
     }
 }

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use node::*;
 use workriver::access::{BlindTask, Caller, Error, Role};
-use workriver::ids::{IntentId, MessageId, ProjectId, RepositoryId, TaskId, TodoId};
+use workriver::ids::{Fresh, IntentId, ProjectId, RepositoryId, TaskId, TodoId};
 use workriver::projects::{self, *};
 use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault};
@@ -69,7 +69,7 @@ fn world() -> World {
     let other_manager = n.agent_caller(&agent(Role::Manager, &other, None, &n.me), None);
     let teamlead = n.agent_caller(&agent(Role::Teamlead, &project, Some(&intent), &n.me), None);
     let worker = n.agent_caller(&agent(Role::Worker, &project, Some(&intent), &n.me), None);
-    let blind_task = BlindTask { task: TaskId::new(), intent: intent.clone(), thread_root: MessageId::new() };
+    let blind_task = BlindTask { task: TaskId::new(), intent: intent.clone(), thread_root: message_id() };
     let blind = n.agent_caller(&agent(Role::Worker, &project, Some(&intent), &n.me), Some(blind_task));
     let other_worker = n.agent_caller(&agent(Role::Worker, &other, Some(&IntentId::new()), &n.me), None);
     World { n, here, user, project, other, intent, manager, other_manager, teamlead, worker, blind, other_worker }
@@ -506,7 +506,7 @@ fn a_caller_is_bound_in_the_unit_so_a_close_or_a_blind_assignment_before_it_is_s
     let row = agent(Role::Worker, &w.project, Some(&w.intent), &w.n.me);
     let worker = w.n.agent_caller(&row, None);
     assert!(rd::repositories(&w.n, &worker, &w.project).is_ok());
-    w.n.facts.set_blind(&row.id, Some(BlindTask { task: TaskId::new(), intent: w.intent.clone(), thread_root: MessageId::new() }));
+    w.n.facts.set_blind(&row.id, Some(BlindTask { task: TaskId::new(), intent: w.intent.clone(), thread_root: message_id() }));
     not_allowed(rd::repositories(&w.n, &worker, &w.project));
 }
 

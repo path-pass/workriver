@@ -40,7 +40,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 
 use node::world::*;
-use workriver::ids::{IntentId, LineId, MergeRequestId, TaskId};
+use workriver::ids::{Fresh, IntentId, LineId, MergeRequestId, TaskId};
 use workriver::merges::{self, QueueAt};
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewTask, Page, EACH_IN_A_LIST};
 use workriver_store::rusqlite::{self, params, types::ValueRef};

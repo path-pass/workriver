@@ -101,7 +101,7 @@ fn one(changed: usize, table: &str) -> Result<(), Fault> {
     }
 }
 
-fn id<T>(table: &str, s: String, parse: impl Fn(&str) -> Result<T, crate::ids::BadId>) -> Result<T, Fault> {
+fn id<T, E>(table: &str, s: String, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Fault> {
     parse(&s).map_err(|_| broken(table, "an id not in its canonical spelling"))
 }
 
@@ -563,6 +563,7 @@ mod tests {
     use workriver_unit::{Backend, MachineId, Side};
 
     use super::*;
+    use crate::ids::Fresh;
 
     /// code review P3-3: a page deep in a long list costs about what one near its start does.
     #[test]

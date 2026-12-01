@@ -38,6 +38,9 @@ pub struct NewMessage<'a> {
     pub resend_of: Option<&'a MessageId>,
 }
 
+/// A message with every order row it has: its place, by the side that gave it.
+pub type WithOrders = (Message, Vec<(Side, Pos)>);
+
 /// How a list reads a long text: whole up to `whole_up_to` bytes; past that its first
 /// `prefix` bytes, marked long (the rules cut it to characters and lines).
 #[derive(Clone, Copy, Debug)]
@@ -168,6 +171,12 @@ pub trait Port: Backend {
 
     /// One message, whole, with its place in the order `orderer` gave and its receipt.
     fn message(&self, own: Own, view: &Self::View<'_>, id: &MessageId, orderer: Option<&Side>) -> Result<Option<Message>, Fault>;
+
+    /// The messages here among `ids`, each read as a list reads a text (`cut`), with the
+    /// receipt of the side it names and every order row it has, by the side that wrote it
+    /// (the rules keep the one of the channel's orderer, which `team_of` says). One read for
+    /// the whole batch; in no particular order.
+    fn messages_in(&self, own: Own, view: &Self::View<'_>, ids: &[MessageId], cut: Cut) -> Result<Vec<WithOrders>, Fault>;
 
     /// Up to `n` placed messages of a place at or below `upto`, newest first: the main line
     /// (`root` none), or a thread (its root, which must be a main-line message, and its

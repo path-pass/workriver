@@ -511,9 +511,11 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 
 ## 5. Who reads, who posts **[one-way]**
 
-`access` builds the `Scope`; the module filters `read`, `full`, `next_for`, `accept` (by
-its target's scope), `answer_place` and `unread` with the same function. `subscribe` is the
-user's alone and its notices carry nothing to filter (section 4).
+`access` builds the `Scope`; the module filters `read`, `full`, `beginnings`, `next_for`,
+`accept` (by its target's scope), `answer_place` and `unread` with the same function. That
+function is chat's, `Places::holds`, and `access` authorizes a read or a post of a place
+with it too: the rule is written once. `subscribe` is the user's alone and its notices carry
+nothing to filter (section 4).
 
 **The scope of an agent that is not the caller.** `next_for` and `accept` need the
 recipient's scope, and the runtime that calls them acts as workriver and holds no

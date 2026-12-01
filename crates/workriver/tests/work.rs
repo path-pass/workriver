@@ -928,8 +928,8 @@ fn the_posts_the_text_requires_are_made_with_their_records() {
     let new = w.work().supersede(&w.user, &u.intent, &new_intent("three"), None).unwrap();
     let ended = w.n.posted("intent_ended");
     assert_eq!(ended.iter().map(|m| (m.record.clone(), m.recipient.clone(), m.text.clone())).collect::<Vec<_>>(), vec![
-        (Some(t.intent.to_string()), Some("teamlead".into()), "abandoned".into()),
-        (Some(u.intent.to_string()), Some("teamlead".into()), format!("superseded by {new}"))
+        (Some(t.intent.to_string()), Some("teamlead".into()), "The intent is abandoned.".into()),
+        (Some(u.intent.to_string()), Some("teamlead".into()), format!("The intent is superseded by intent {new}."))
     ]);
     assert_eq!((ended[0].author.as_str(), ended[1].author.as_str()), (w.manager.id.as_str(), "human"));
 }
