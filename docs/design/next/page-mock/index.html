@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>workriver N4 页面示意</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="mockbar">
+  <b>N4 页面示意</b>
+  <nav>
+    <a href="#s-project">1 项目</a>
+    <a href="#s-intent">2 intent 与线程</a>
+    <a href="#s-states">3 五种状态</a>
+    <a href="#s-cards">4 三种卡片</a>
+    <a href="#s-agent">5 agent 输出与残留</a>
+    <a href="#s-needs">6 需要你</a>
+    <a href="#s-machines">7 机器</a>
+    <a href="#s-narrow">8 窄屏</a>
+  </nav>
+  <span class="theme">主题
+    <label><input type="radio" name="th" id="th-sys" checked> 跟随系统</label>
+    <label><input type="radio" name="th" id="th-light"> 浅色</label>
+    <label><input type="radio" name="th" id="th-dark"> 深色</label>
+  </span>
+</div>
+<p class="mocknote">这是设计的一张图，不是产品：没有逻辑，只能切换画面。数据全是编的。画面按 page.md 第 21 节每个待定问题的推荐画出，画出来不等于已决定。</p>
+
+<!-- ===================================================================== 1 -->
+<section class="screen" id="s-project">
+<h2 class="caption">1 · 项目：项目频道和 intent 列表</h2>
+<p class="caption">三栏（待定问题 1）。左：侧栏，项目 → intent，“需要你”的排前面并带未读数；同一个编号被取代过的只有一行，以前的尝试收在里面。中：项目频道，主人是 manager，不选人时发给 manager。右：intent / 合并 / 待办 三个标签。</p>
+<div class="app two">
+  <aside class="rail">
+    <div class="brand">≋ workriver <span class="fold"></span></div>
+    <div class="needs"><span>需要你</span><span class="count badge b-you">5</span></div>
+    <div class="search">转到… ⌘K</div>
+    <div class="scroll">
+      <div class="proj"><div class="name">笔记应用</div><div class="mgr">♔ mgr · 工作中</div></div>
+      <div class="row you"><div class="t"><span class="no">#14</span><span class="title">离线同步</span></div><div class="s"><span class="dotst d-you"></span>需要你 · desk-mini <span class="badge b-you-o">2</span></div></div>
+      <div class="row"><div class="t"><span class="no">#12</span><span class="title">导出 PDF</span></div><div class="s"><span class="dotst d-amber"></span>进行中 · build-box</div><div class="earlier">以前的尝试 (1)</div></div>
+      <div class="row"><div class="t"><span class="no">#9</span><span class="title">标签搜索</span></div><div class="s">等待额度，到 18:00 · build-box</div></div>
+      <div class="row"><div class="t"><span class="no">#11</span><span class="title">登录页改版</span></div><div class="s"><span class="dotst d-hold"></span>离线，自 14:02 · laptop</div></div>
+      <div class="row"><div class="t"><span class="no">#15</span><span class="title">夜间模式</span></div><div class="s">草稿</div></div>
+      <div class="ended">› 已结束 (6)</div>
+      <div class="proj"><div class="name">记账小工具</div><div class="mgr">♔ mgr-2 · 已停止：启动失败</div></div>
+      <div class="row"><div class="t"><span class="no">#3</span><span class="title">月度报表</span></div><div class="s">卡住：teamlead 已停止 · desk-mini</div></div>
+      <div class="ended">› 已结束 (2)</div>
+    </div>
+    <div class="bottom"><span>机器 <span class="dot"></span></span><span>设置</span></div>
+  </aside>
+  <main class="main">
+    <div class="head">
+      <div class="l1"><h1>笔记应用</h1><span class="chip">复制 id</span>
+        <span class="acts"><span class="btn">设置</span></span></div>
+      <div class="l2"><span><span class="mark m6" style="width:18px;height:18px">M</span> mgr · manager · 工作中，第 31 轮</span><span>codex · gpt-6.2</span><span class="btn ghost">停止这一轮</span><span class="btn ghost">关闭</span></div>
+    </div>
+    <div class="body2">
+      <div style="display:flex;flex-direction:column;min-height:0">
+        <div class="chan">
+          <div class="daysep">— 往上滚动读更早的 50 条 —</div>
+          <div class="msg me"><span class="mark m3">你</span><div>
+            <div class="who"><b>你</b><span class="chip to">→ manager</span><span class="time">09:12</span></div>
+            <div class="txt"><p>离线同步先做，导出 PDF 可以晚一点。标签搜索等额度回来再说。</p></div>
+            <div class="meta"><span class="st q">已读未回</span></div></div></div>
+          <div class="msg"><span class="mark m6">M</span><div>
+            <div class="who"><b>mgr</b><span class="role">manager</span><span class="time">09:14</span><span class="chip to">→ 你</span></div>
+            <div class="txt"><p>好的。#14 已委派给 desk-mini，排在 #12 前面。#12 的 teamlead 在等合并，我让它先等 #14 的第一条线合进去再说。</p></div>
+            <div class="meta"><a>在线程里回复 · 2</a></div></div></div>
+          <div class="msg sys"><span class="icon">◇</span><div>
+            <div class="who"><b class="q">系统</b><span class="time">09:15</span></div>
+            <div class="card folded small">intent <span class="mono">#14</span> 离线同步 已委派给 desk-mini</div></div></div>
+          <div class="msg"><span class="mark m6">M</span><div>
+            <div class="who"><b>mgr</b><span class="role">manager</span><span class="time">11:40</span><span class="chip to">→ 你</span></div>
+            <div class="txt"><p>#11 所在的 laptop 从 14:02 起离线。要等它回来，还是把 #11 换到别的机器上重做（取代）？</p></div>
+            <div class="meta"><a>在线程里回复</a></div></div></div>
+          <div class="msg me"><span class="mark m3">你</span><div>
+            <div class="who"><b>你</b><span class="chip to">→ manager</span><span class="time">刚才</span></div>
+            <div class="txt"><p>先等到明天上午。</p></div>
+            <div class="meta"><span class="st"><span class="dotst d-q"></span>未送达</span><a>作废</a></div></div></div>
+        </div>
+        <div class="input"><div class="to">发给 <span class="chip to">manager（默认）</span> · 输入 @ 选别人</div><div class="ph">写给 manager…</div><div class="bar"><span class="btn ghost">附件</span><span class="btn pri">发送</span></div></div>
+      </div>
+      <div class="side">
+        <div class="tabs"><span class="on">intent</span><span>合并</span><span>待办</span></div>
+        <div class="list">
+          <div class="irow you"><div class="t"><span class="grip">⋮⋮</span><span class="no">#14</span><b>离线同步</b></div><div class="s"><span class="dotst d-you"></span>需要你 · desk-mini · 线 3 · 任务 9</div><div class="s">在没有网络时也能编辑，回来后合并改动。</div></div>
+          <div class="irow"><div class="t"><span class="grip">⋮⋮</span><span class="no">#12</span><b>导出 PDF</b></div><div class="s"><span class="dotst d-amber"></span>进行中 · build-box · 合并请求 1</div></div>
+          <div class="irow"><div class="t"><span class="grip">⋮⋮</span><span class="no">#9</span><b>标签搜索</b></div><div class="s">等待额度，到 18:00 · build-box</div></div>
+          <div class="irow"><div class="t"><span class="grip">⋮⋮</span><span class="no">#11</span><b>登录页改版</b></div><div class="s"><span class="dotst d-hold"></span>离线，自 14:02 · laptop</div></div>
+          <div class="irow"><div class="t"><span class="grip">⋮⋮</span><span class="no">#15</span><b>夜间模式</b></div><div class="s">草稿 · <span class="btn" style="padding:0 6px">委派到机器…</span></div></div>
+          <div style="padding:10px 14px"><span class="btn">＋ 新 intent</span> <span class="q small">拖动或 Alt+↑/↓ 调整顺序</span></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</section>
+
+<!-- ===================================================================== 2 -->
+<section class="screen" id="s-intent">
+<h2 class="caption">2 · intent：工作流条、频道、打开的线程</h2>
+<p class="caption">intent 头部写着状态和机器；下面是可折叠的工作流条（待定问题 2），每条线一条泳道，末尾是它的合并请求和结果，不显示排队顺序、不显示“轮到”（决定 74）。频道里的系统消息画成卡片。右边打开的是任务 #5（盲审）的线程。</p>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">≋ workriver <span class="fold"></span></div>
+    <div class="needs"><span>需要你</span><span class="count badge b-you">5</span></div>
+    <div class="search">转到… ⌘K</div>
+    <div class="scroll">
+      <div class="proj"><div class="name">笔记应用</div><div class="mgr">♔ mgr · 工作中</div></div>
+      <div class="row you sel"><div class="t"><span class="no">#14</span><span class="title">离线同步</span></div><div class="s"><span class="dotst d-you"></span>需要你 · desk-mini <span class="badge b-you-o">2</span></div></div>
+      <div class="row"><div class="t"><span class="no">#12</span><span class="title">导出 PDF</span></div><div class="s"><span class="dotst d-amber"></span>进行中 · build-box</div></div>
+      <div class="row"><div class="t"><span class="no">#9</span><span class="title">标签搜索</span></div><div class="s">等待额度，到 18:00 · build-box</div></div>
+      <div class="row"><div class="t"><span class="no">#11</span><span class="title">登录页改版</span></div><div class="s"><span class="dotst d-hold"></span>离线，自 14:02 · laptop</div></div>
+      <div class="row"><div class="t"><span class="no">#15</span><span class="title">夜间模式</span></div><div class="s">草稿</div></div>
+      <div class="ended">› 已结束 (6)</div>
+    </div>
+    <div class="bottom"><span>机器 <span class="dot"></span></span><span>设置</span></div>
+  </aside>
+  <main class="main">
+    <div class="head">
+      <div class="l1"><span class="no">#14</span><h1>离线同步</h1><span class="badge b-you">需要你</span>
+        <span class="acts"><span class="btn ghost">复制 id</span><span class="btn">⋯</span></span></div>
+      <div class="l2"><span>desk-mini · 在线</span><span><span class="mark m1" style="width:18px;height:18px">L</span> lead-14 · teamlead · 工作中，第 12 轮</span><span>codex · gpt-6.2</span></div>
+    </div>
+    <div class="strip">
+      <div class="sum">工作流 · 线 3 · 在做 2 · 关卡在等 1 · 已交付 5 <span class="fold btn ghost">折叠 ▴</span></div>
+      <div class="lane"><span class="lname">线 1 sync-core <span class="mono">app</span></span>
+        <span class="node done">#1 设计</span><span class="seg"></span><span class="node done">#3 变更队列</span><span class="seg"></span><span class="node review done">#4 评审</span><span class="seg"></span><span class="node done">#6 修复</span><span class="seg"></span><span class="node merge done">合并 ✓ 3f2a9c1</span></div>
+      <div class="lane"><span class="lname">线 2 sync-ui <span class="mono">app</span></span>
+        <span class="node done">#2 冲突提示</span><span class="seg flow"></span><span class="node review run">#5 盲审</span><span class="seg none"></span><span class="node gate wait">#8 试用</span></div>
+      <div class="lane"><span class="lname">线 3 文档 <span class="q">无仓库</span></span>
+        <span class="node run">#7 用户说明</span></div>
+    </div>
+    <div class="chan">
+      <div class="daysep">今天</div>
+      <div class="msg sys"><span class="icon">#</span><div>
+        <div class="who"><b class="q">系统</b><span class="time">10:02</span></div>
+        <div class="card"><div class="ch"><b>#5 评审（盲审）：冲突提示</b><span class="r">在做</span></div>
+          <div class="small">线 2 · 由 <span class="mark m5" style="width:16px;height:16px;font-size:8px">R</span> rev-1 <span class="badge b-q">盲审 worker</span> 负责 · 评审提交 <span class="mono">8c41d07</span></div></div>
+        <div class="meta"><a>线程 · 6 条回复</a></div></div></div>
+      <div class="msg sys"><span class="icon">↗</span><div>
+        <div class="who"><b class="q">lead-14</b><span class="time">10:20</span><span class="chip to">→ manager</span></div>
+        <div class="card"><div class="ch"><b>合并请求：线 1 sync-core</b><span class="r mono">app · feat/offline-core</span></div>
+          <div class="small">候选提交 <span class="mono">a91e3b4</span> · 评审这个提交的：#4（结论 2 条，已处理）· 待处理发现 0</div>
+          <div class="small">结果：<span class="st water"><span class="dotst d-water"></span>已合并 3f2a9c1（merge commit）</span></div></div></div></div>
+      <div class="msg"><span class="mark m1">L</span><div>
+        <div class="who"><b>lead-14</b><span class="role">teamlead</span><span class="time">11:05</span><span class="chip to">→ 你</span></div>
+        <div class="txt"><p>冲突提示的样式我拿不准：两边都改了同一段时，默认保留本地还是保留服务器的？我在 #8 放了一个关卡，你试过之后再回答。</p></div>
+        <div class="meta"><a>在线程里回复</a></div></div></div>
+      <div class="msg me"><span class="mark m3">你</span><div>
+        <div class="who"><b>你</b><span class="chip to">→ teamlead</span><span class="time">11:12</span></div>
+        <div class="txt"><p>默认保留本地的，同时在顶部给一条提示，点开能看到服务器的版本。</p></div>
+        <div class="meta"><span class="st water"><span class="dotst d-water"></span>已送达</span><span class="q">第 12 轮在跑</span></div></div></div>
+      <div class="msg sys hl"><span class="icon">◆</span><div>
+        <div class="who"><b class="q">系统</b><span class="time">11:30</span><span class="chip to">→ 你</span></div>
+        <div class="card you"><div class="ch"><b>关卡 #8：试用冲突提示</b><span class="r badge b-you">在等你</span></div>
+          <div class="small">在 desk-mini 上打开预览版，断网编辑同一条笔记，再联网，看提示对不对。</div>
+          <div class="opts"><span class="btn pri">通过</span><span class="btn">不通过…</span><span class="q small">不通过要写原因</span></div></div></div></div>
+      <div class="unplaced">还没排进频道：desk-mini 还没收到（只在离线时出现）</div>
+    </div>
+    <div class="input"><div class="to">发给 <span class="chip to">teamlead（默认）</span> · 输入 @ 选别人</div><div class="ph">写给 lead-14…</div><div class="bar"><span class="btn ghost">附件</span><span class="btn pri">发送</span></div></div>
+  </main>
+  <aside class="panel">
+    <div class="ph"><h3>线程 · #5 评审（盲审）</h3><span class="x">✕</span></div>
+    <div class="scroll">
+      <div class="sect small"><span class="badge b-amber">在做</span> 线 2 · <span class="mark m5" style="width:16px;height:16px;font-size:8px">R</span> rev-1 <span class="badge b-q">盲审</span> · <a>打开任务</a></div>
+      <div class="msg"><span class="mark m5">R</span><div>
+        <div class="who"><b>rev-1</b><span class="role">盲审 worker</span><span class="time">10:40</span><span class="chip to">→ teamlead</span></div>
+        <div class="txt"><p>评审范围只是 <code>sync-ui</code> 吗？<code>conflict.ts</code> 里的合并逻辑算不算？</p></div>
+        <div class="meta"><span class="st q">teamlead：已回答</span></div></div></div>
+      <div class="msg"><span class="mark m1">L</span><div>
+        <div class="who"><b>lead-14</b><span class="role">teamlead</span><span class="time">10:44</span><span class="chip to">→ rev-1</span></div>
+        <div class="txt"><p>算，合并逻辑也看。</p></div></div></div>
+      <div class="msg me"><span class="mark m3">你</span><div>
+        <div class="who"><b>你</b><span class="chip to">→ rev-1</span><span class="time">10:51</span></div>
+        <div class="txt"><p>顺便看一下提示文字在窄屏上会不会被截断。</p></div>
+        <div class="meta"><span class="st water"><span class="dotst d-water"></span>已送达</span></div></div></div>
+      <div class="msg sys"><span class="icon">!</span><div>
+        <div class="who"><b class="q">系统</b><span class="time">11:20</span><span class="chip to">→ 你</span></div>
+        <div class="card you"><div class="ch"><b>rev-1 请求运行命令</b><span class="r badge b-you">在等你</span></div>
+          <pre>pnpm test -- conflict
+cwd: …/app.worktrees/review-5</pre>
+          <div class="opts"><span class="btn pri">允许</span><span class="btn">本会话都允许</span><span class="btn">拒绝</span><span class="btn">取消这一轮</span></div>
+          <div class="note"><a>查看完整请求</a></div></div></div></div>
+    </div>
+    <div class="picker">
+      <div class="opt on"><span class="mark m1" style="width:18px;height:18px">L</span> lead-14 <span class="why">teamlead · 工作中</span></div>
+      <div class="opt"><span class="mark m5" style="width:18px;height:18px">R</span> rev-1 <span class="why">盲审 · 工作中</span></div>
+      <div class="opt"><span class="mark m6" style="width:18px;height:18px">M</span> mgr <span class="why">manager</span></div>
+      <div class="opt grey"><span class="mark m2" style="width:18px;height:18px">A</span> worker-a <span class="why">已关闭</span></div>
+    </div>
+    <div class="input"><div class="to">发给 <span class="chip to">teamlead（默认）</span></div><div class="ph">@</div><div class="bar"><span class="btn pri">发送</span></div></div>
+  </aside>
+</div>
+</section>
+
+<!-- ===================================================================== 3 -->
+<section class="screen" id="s-states">
+<h2 class="caption">3 · 一条消息的五种状态（以及作废、重发）</h2>
+<p class="caption">每个输入（消息、关卡回答、批准回答、对 agent 的操作）都只显示这五种之一，用同样的词。未送达：空心点；处理中：琥珀色并写已经多久；已生效：水色；没有生效：灰色写原因；无法确认：橙色写原因，自己的消息可以重发一次。</p>
+<div class="app two" style="grid-template-columns:248px minmax(0,1fr);height:auto">
+  <aside class="rail"><div class="brand">≋ workriver</div><div class="needs"><span>需要你</span><span class="count badge b-you">5</span></div></aside>
+  <main class="main" style="border-right:0">
+    <div class="page">
+      <div class="statesgrid">
+        <div class="box"><h3>未送达</h3>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ teamlead</span><span class="time">14:20</span></div>
+            <div class="txt"><p>登录页的按钮颜色改回原来的。</p></div>
+            <div class="meta"><span class="st"><span class="dotst d-q"></span>未送达：laptop 离线</span><a>作废</a></div></div></div>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ worker-b</span><span class="time">14:22</span></div>
+            <div class="txt"><p>跑完测试后把结果贴到线程里。</p></div>
+            <div class="meta"><span class="st"><span class="dotst d-q"></span>未送达：对方正忙</span><a>作废</a></div></div></div>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ teamlead</span><span class="time">14:25</span></div>
+            <div class="txt"><p>先别动导出的模板。</p></div>
+            <div class="meta"><span class="st"><span class="dotst d-q"></span>已请求作废</span></div></div></div>
+        </div>
+        <div class="box"><h3>处理中</h3>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ worker-b</span><span class="time">14:31</span></div>
+            <div class="txt"><p>把旧的同步开关删掉。</p></div>
+            <div class="meta"><span class="st amber"><span class="dotst d-amber pulse"></span>处理中，已 3 分钟</span></div></div></div>
+          <div class="msg"><span class="mark m1">L</span><div><div class="who"><b>lead-14</b><span class="role">teamlead</span><span class="time">14:32</span></div>
+            <div class="txt q"><p>（停止 worker-b 的第 4 轮）</p></div>
+            <div class="meta"><span class="st amber"><span class="dotst d-amber pulse"></span>停止：处理中</span></div></div></div>
+        </div>
+        <div class="box"><h3>已生效</h3>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ teamlead</span><span class="time">11:12</span></div>
+            <div class="txt"><p>默认保留本地的。</p></div>
+            <div class="meta"><span class="st water"><span class="dotst d-water"></span>已送达</span><span class="q">第 12 轮在跑</span></div></div></div>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ manager</span><span class="time">09:12</span></div>
+            <div class="txt"><p>离线同步先做。</p></div>
+            <div class="meta"><span class="st q">已读未回</span></div></div></div>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ worker-a</span><span class="time">08:40</span></div>
+            <div class="txt"><p>队列满了要报错，不要静默丢。</p></div>
+            <div class="meta q small">（轮次结束、已回答：不再显示标记）</div></div></div>
+          <div class="msg sys"><span class="icon">◆</span><div><div class="who"><b class="q">系统</b><span class="time">昨天</span></div>
+            <div class="card folded small">关卡 #6 · 你的回答：通过 · <span class="st water"><span class="dotst d-water"></span>已回答：通过</span></div></div></div>
+        </div>
+        <div class="box"><h3>没有生效</h3>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ rev-1</span><span class="time">10:30</span></div>
+            <div class="txt"><p>rev-1，顺便看看线 1。</p></div>
+            <div class="meta"><span class="st q">没有生效：它看不到——它只能看到自己评审的线程</span></div></div></div>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ worker-a</span><span class="time">09:58</span></div>
+            <div class="txt strike"><p>把调试日志关掉。</p></div>
+            <div class="meta"><span class="st q">没有生效：已作废</span></div></div></div>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ worker-c</span><span class="time">09:20</span></div>
+            <div class="txt"><p>补一个测试。</p></div>
+            <div class="meta"><span class="st q">没有生效：没有送到 agent</span><a>重发</a></div></div></div>
+        </div>
+        <div class="box" style="grid-column:1 / -1"><h3>无法确认（少见）· 重发</h3>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ worker-b</span><span class="time">13:05</span></div>
+            <div class="txt"><p>先把 <code>syncQueue</code> 的上限调到 500。</p></div>
+            <div class="meta"><span class="st hold"><span class="dotst d-hold"></span>无法确认：agent 没了</span><a>看它恢复后的输出</a><span class="q">已重发</span></div></div></div>
+          <div class="msg me" style="margin-left:36px"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ worker-b</span><span class="time">13:09</span><span class="chip">重发自 13:05</span></div>
+            <div class="txt"><p>先把 <code>syncQueue</code> 的上限调到 500。</p></div>
+            <div class="meta"><span class="st water"><span class="dotst d-water"></span>已送达</span></div></div></div>
+          <div class="msg me"><span class="mark m3">你</span><div><div class="who"><b>你</b><span class="chip to">→ teamlead</span><span class="time">12:40</span></div>
+            <div class="txt"><p>文档先写中文版。</p></div>
+            <div class="meta"><span class="st hold"><span class="dotst d-hold"></span>无法确认</span><a>看 agent 的输出</a><span class="btn" style="padding:0 8px">重发</span></div></div></div>
+          <div class="card" style="margin:6px 16px 10px 52px;max-width:520px"><div class="ch"><b>重发这条消息？</b></div>
+            <div class="small">会把同样的文字作为一条新消息再发一次。如果第一条其实已经送到，对方会收到两次。</div>
+            <div class="opts"><span class="btn pri">重发</span><span class="btn">取消</span></div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</section>
+
+<!-- ===================================================================== 4 -->
+<section class="screen" id="s-cards">
+<h2 class="caption">4 · 三种卡片：批准（按 harness 给的选项）、模型的提问（平的表单）、自动审查拒绝后的“批准重试一次”</h2>
+<p class="caption">卡片就在它所在的线程或频道里，也在“需要你”里；在哪儿点都是同一个回答。“批准重试一次”有 1 分钟的倒计时，只是显示，决定权在 sidecar 的计时器；“已提交”只表示 Codex 收下了同意，不表示命令已经跑了。</p>
+<div class="app two" style="grid-template-columns:248px minmax(0,1fr);height:auto">
+  <aside class="rail"><div class="brand">≋ workriver</div><div class="needs"><span>需要你</span><span class="count badge b-you">5</span></div></aside>
+  <main class="main" style="border-right:0">
+    <div class="page">
+      <div class="statesgrid">
+        <div class="box"><h3>批准 · 改文件</h3>
+          <div style="padding:0 16px 8px">
+          <div class="card you"><div class="ch"><span class="mark m2" style="width:18px;height:18px">B</span><b>worker-b 请求修改文件</b><span class="r badge b-you">在等你</span></div>
+            <div class="small q">#14 离线同步 · 任务 #9 · 2 分钟前</div>
+            <div class="diff"><div class="h">src/sync/queue.ts</div><div class="h">@@ -12,7 +12,7 @@</div><div>  export const LIMIT = {</div><div class="d">-   items: 200,</div><div class="a">+   items: 500,</div><div>  }</div></div>
+            <div class="opts"><span class="btn pri">允许</span><span class="btn">本会话都允许</span><span class="btn">拒绝</span><span class="btn">取消这一轮</span></div>
+            <div class="note"><a>查看完整请求</a> · 选项和顺序都是 harness 给的</div></div>
+          <div class="card" style="margin-top:10px"><div class="ch"><b>worker-b 请求运行命令</b><span class="r st amber"><span class="dotst d-amber pulse"></span>处理中</span></div>
+            <pre>rm -rf node_modules/.cache</pre>
+            <div class="small">你的回答：<b>允许</b> · 确认之前卡片一直开着</div></div>
+          <div class="card folded small" style="margin-top:10px">worker-b 请求联网权限 · 已回答：本轮授予 · <span class="st water"><span class="dotst d-water"></span>已生效</span></div>
+          <div class="card you" style="margin-top:10px"><div class="ch"><b>worker-b 请求运行命令</b><span class="r badge b-you">在等你</span></div>
+            <pre>git push origin feat/offline-ui</pre>
+            <div class="opts"><span class="btn pri">允许</span><span class="btn">修改执行策略</span><span class="btn">取消这一轮</span></div>
+            <div class="payload">修改执行策略：["git","push"] 前缀放行（harness 原样给出）</div></div>
+          </div>
+        </div>
+        <div class="box"><h3>模型的提问 · 平的表单</h3>
+          <div style="padding:0 16px 8px">
+          <div class="card you"><div class="ch"><span class="mark m1" style="width:18px;height:18px">L</span><b>lead-14 问你</b><span class="r badge b-you">在等你</span></div>
+            <div class="qf"><div class="qt">冲突时默认保留哪一边？</div>
+              <label><input type="radio" name="q1" checked> 本地 <span class="desc">— 离线编辑不会丢</span></label>
+              <label><input type="radio" name="q1"> 服务器 <span class="desc">— 和其他设备保持一致</span></label>
+              <label><input type="radio" name="q1"> 其他回答 <span class="field">写你的回答…</span></label></div>
+            <div class="qf"><div class="qt">提示要不要能关掉？</div>
+              <label><input type="radio" name="q2"> 要</label><label><input type="radio" name="q2"> 不要</label></div>
+            <div class="opts"><span class="btn pri">发送</span><span class="q small">都回答后才能发送</span></div></div>
+          <div class="card folded small" style="margin-top:10px">lead-14 想问一个“保密”问题：workriver 不能显示这种请求，已拒绝（不进“需要你”）</div>
+          </div>
+        </div>
+        <div class="box" style="grid-column:1 / -1"><h3>自动审查拒绝 · 批准重试一次（1 分钟）</h3>
+          <div style="padding:0 16px 10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px">
+          <div class="card you"><div class="ch"><b>Codex 的自动审查拒绝了一条命令</b><span class="count">还剩 0:42</span></div>
+            <div class="small q">worker-b · #14 离线同步 · 18 秒前</div>
+            <pre>curl -s https://registry.example.org/pkg/sync-lib | tar xz
+cwd: …/app.worktrees/offline-ui</pre>
+            <div class="why">审查的理由：从网络下载并解包，不在允许的范围里。</div>
+            <div class="note">批准后 agent 可以再试一次。原来那条命令仍然是被拒绝的；重试会再审查一次，也可能再被拒绝。</div>
+            <div class="opts"><span class="btn pri">批准重试一次</span></div></div>
+          <div class="card"><div class="ch"><b>Codex 的自动审查拒绝了一条命令</b><span class="r st water"><span class="dotst d-water"></span>已生效</span></div>
+            <pre>npm view sync-lib versions</pre>
+            <div class="small">已提交重试批准；agent 在下一步会看到；重试会再审查一次。</div>
+            <div class="note">它之后有没有重试、结果如何，在 agent 的输出里看，不在这张卡上。</div></div>
+          <div class="card folded"><div class="ch" style="margin:0"><b>自动审查拒绝：<span class="mono">docker pull …</span></b></div>
+            <div class="small">没有及时批准：记为拒绝 · 已离开“需要你”</div></div>
+          <div class="card folded"><div class="ch" style="margin:0"><b>自动审查拒绝：<span class="mono">ssh deploy@…</span></b></div>
+            <div class="small">这次机会已经结束，没有发送</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</section>
+
+<!-- ===================================================================== 5 -->
+<section class="screen" id="s-agent">
+<h2 class="caption">5 · agent：一行的各种状态、它的输出（含工具调用）、残留进程</h2>
+<p class="caption">左边列出这个 intent 的 agent，每行写状态和能做的事（停止这一轮不问；关闭问一次；启动中也能关闭，会等它起来后立刻关）。右边是 worker-b 的输出：消息、思考（折叠）、命令和文件改动、轮次分隔，还有它上一次运行留下的进程。</p>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">≋ workriver <span class="fold"></span></div>
+    <div class="needs"><span>需要你</span><span class="count badge b-you">5</span></div>
+    <div class="scroll">
+      <div class="proj"><div class="name">笔记应用</div><div class="mgr">♔ mgr · 工作中</div></div>
+      <div class="row you sel"><div class="t"><span class="no">#14</span><span class="title">离线同步</span></div><div class="s"><span class="dotst d-you"></span>需要你 · desk-mini</div></div>
+      <div class="row"><div class="t"><span class="no">#12</span><span class="title">导出 PDF</span></div><div class="s"><span class="dotst d-amber"></span>进行中 · build-box</div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="head"><div class="l1"><span class="no">#14</span><h1>离线同步 · agent</h1></div><div class="l2">desk-mini · 在线</div></div>
+    <div class="page" style="padding-top:8px">
+      <div class="aline"><span class="mark m1">L</span><span class="n">lead-14</span><span class="role">teamlead</span><span class="st amber"><span class="dotst d-amber"></span>工作中，第 12 轮</span><span class="acts"><span class="btn ghost">停止这一轮</span><span class="btn ghost">关闭</span></span></div>
+      <div class="aline" style="background:var(--sunken);margin:0 -8px;padding:7px 8px;border-radius:6px"><span class="mark m2">B</span><span class="n">worker-b</span><span class="role">worker · #9</span><span class="st amber"><span class="dotst d-amber"></span>工作中，第 4 轮</span><span class="acts"><span class="btn ghost">停止这一轮</span><span class="btn ghost">关闭</span></span>
+        <span class="sub"><span class="st hold"><span class="dotst d-hold"></span>上一次运行留下的 2 个进程还在运行</span> · <a>结束这些进程</a></span></div>
+      <div class="aline"><span class="mark m5">R</span><span class="n">rev-1</span><span class="role">盲审 worker · 为评审 #5 而建</span><span class="st"><span class="dotst d-you"></span>在等你</span><span class="acts"><span class="btn ghost">停止这一轮</span><span class="btn ghost">关闭</span></span></div>
+      <div class="aline"><span class="mark m4">C</span><span class="n">worker-c</span><span class="role">worker · #7</span><span class="st amber"><span class="dotst d-amber"></span>启动中</span><span class="acts"><span class="btn ghost">关闭</span></span></div>
+      <div class="aline"><span class="mark m6">D</span><span class="n">worker-d</span><span class="role">worker</span><span class="st amber"><span class="dotst d-amber"></span>关闭中…：它一启动就会关闭</span></div>
+      <div class="aline"><span class="mark m3">E</span><span class="n">worker-e</span><span class="role">worker · #10</span><span class="st">等待额度，到 18:00</span><span class="acts"><span class="btn ghost">关闭</span></span></div>
+      <div class="aline"><span class="mark m4">F</span><span class="n">worker-f</span><span class="role">worker</span><span class="st hold"><span class="dotst d-hold"></span>它的 sidecar 没有回应</span><span class="acts"><span class="btn ghost">关闭</span></span>
+        <span class="sub">已请求关闭，但无法完成 · <a>结束它的进程</a>（列出 3 个，确认一次）</span></div>
+      <div class="aline"><span class="mark m2">G</span><span class="n">worker-g</span><span class="role">worker</span><span class="st q">已停止：harness 退出（代码 1）</span><span class="acts"><span class="btn ghost">关闭</span></span>
+        <span class="sub">它的 teamlead 可以恢复它（待定问题 6）</span></div>
+      <div class="aline"><span class="mark m5">H</span><span class="n">rev-0</span><span class="role">盲审 worker · 为评审 #4 而建</span><span class="st q">已交付；留着答疑，直到 teamlead 关闭它</span><span class="acts"><span class="btn ghost">关闭</span></span></div>
+      <div class="aline"><span class="mark m1">A</span><span class="n">worker-a</span><span class="role">worker</span><span class="st q">已被你关闭</span>
+        <span class="sub"><span class="st hold"><span class="dotst d-hold"></span>关闭了，但还有 1 个进程在运行</span> · <a>结束这些进程</a></span></div>
+    </div>
+  </main>
+  <aside class="panel">
+    <div class="ph"><span class="mark m2">B</span><h3>worker-b</h3><span class="q small">worker · 第 2 代</span><span class="x">✕</span></div>
+    <div class="sect">
+      <div class="kv"><span class="k">状态</span><span class="st amber"><span class="dotst d-amber"></span>工作中，第 4 轮 · <span class="btn ghost" style="padding:0 4px">停止这一轮</span><span class="btn ghost" style="padding:0 4px">关闭</span></span>
+        <span class="k">任务</span><span>#9 变更队列上限 · 线 2</span>
+        <span class="k">运行</span><span>codex 0.172.0 · 要的 gpt-6.2 · 实际 gpt-6.2</span>
+        <span class="k">在哪儿说话</span><span>#9 的线程</span></div>
+    </div>
+    <div class="sect"><h4>上一次运行留下的进程（读于 14:40 · <a>再读一次</a>）</h4>
+      <table class="proc"><tr><th>pid</th><th>启动</th><th>命令</th><th>怎么找到的</th></tr>
+        <tr><td class="mono">48211</td><td>13:02</td><td class="mono">node vite</td><td>标记</td></tr>
+        <tr><td class="mono">48230</td><td>13:02</td><td class="mono">esbuild</td><td>标记</td></tr></table>
+      <div class="opts" style="margin-top:6px"><span class="btn">结束这些进程…</span></div></div>
+    <div class="scroll out">
+      <div class="turn">第 4 轮开始 · 来自你 13:09 的消息</div>
+      <div class="row think">▸ 思考（折叠）</div>
+      <div class="row">先看一下队列上限是在哪里定义的，然后改成 500，并补一个满了要报错的测试。</div>
+      <div class="row tool"><div class="th"><b>命令</b><span class="mono">rg -n "LIMIT" src/sync</span><span class="r st water">完成 · 退出 0</span></div>
+        <div class="tb"><pre>src/sync/queue.ts:12:export const LIMIT = {
+src/sync/queue.ts:31:  if (q.length &gt;= LIMIT.items) {</pre></div></div>
+      <div class="row tool"><div class="th"><b>改文件</b><span class="mono">src/sync/queue.ts</span><span class="r st water">已应用</span></div>
+        <div class="tb"><div class="diff"><div class="h">@@ -12,7 +12,7 @@</div><div class="d">-   items: 200,</div><div class="a">+   items: 500,</div></div></div></div>
+      <div class="row tool"><div class="th"><b>命令</b><span class="mono">pnpm test -- queue</span><span class="r st amber"><span class="dotst d-amber pulse"></span>运行了 1 分 20 秒</span></div>
+        <div class="tb"><pre>✓ queue keeps order (4 ms)
+✓ queue refuses past limit (2 ms)
+… 显示全部</pre><span class="q small">harness 的原始帧</span></div></div>
+      <div class="row tool"><div class="th"><b>请求</b><span>运行命令 <span class="mono">git push …</span></span><span class="r badge b-you">在等你</span></div><div class="tb"><a>去卡片</a></div></div>
+      <div class="turn">往下有新内容时自动跟随</div>
+    </div>
+  </aside>
+</div>
+</section>
+
+<!-- ===================================================================== 6 -->
+<section class="screen" id="s-needs">
+<h2 class="caption">6 · 需要你</h2>
+<p class="caption">前三组是 README 定义的“需要你”：在等的关卡、待回答的批准和卡片、发给你还没读的消息。第四组“只有你能处理的问题”是待定问题 3 的推荐，画成更安静的样子。</p>
+<div class="app two">
+  <aside class="rail">
+    <div class="brand">≋ workriver <span class="fold"></span></div>
+    <div class="needs" style="background:var(--rail-3)"><span>需要你</span><span class="count badge b-you">5</span></div>
+    <div class="scroll">
+      <div class="proj"><div class="name">笔记应用</div><div class="mgr">♔ mgr · 工作中</div></div>
+      <div class="row you"><div class="t"><span class="no">#14</span><span class="title">离线同步</span></div><div class="s"><span class="dotst d-you"></span>需要你 · desk-mini <span class="badge b-you-o">2</span></div></div>
+      <div class="row"><div class="t"><span class="no">#12</span><span class="title">导出 PDF</span></div><div class="s"><span class="dotst d-amber"></span>进行中 · build-box</div></div>
+      <div class="proj"><div class="name">记账小工具</div><div class="mgr">♔ mgr-2 · 已停止：启动失败</div></div>
+    </div>
+    <div class="bottom"><span>机器 <span class="dot"></span></span><span>设置</span></div>
+  </aside>
+  <main class="main" style="border-right:0">
+    <div class="page">
+      <h2>需要你</h2>
+      <div class="grp">关卡 1</div>
+      <div class="nrow you"><span class="ic">◆</span><div><div class="t">试用冲突提示</div><div class="s">#14 离线同步 · 线 2 · 关卡 #8</div></div><div class="r">20 分钟<span><span class="btn pri" style="padding:0 8px">通过</span> <span class="btn" style="padding:0 8px">不通过…</span></span></div></div>
+      <div class="grp">批准和卡片 3</div>
+      <div class="nrow you"><span class="ic">!</span><div><div class="t">rev-1 请求运行命令 <span class="mono">pnpm test -- conflict</span></div><div class="s">#14 离线同步 · #5 的线程</div></div><div class="r">9 分钟</div></div>
+      <div class="nrow you"><span class="ic">?</span><div><div class="t">lead-14 问你：冲突时默认保留哪一边？</div><div class="s">#14 离线同步 · 频道</div></div><div class="r">4 分钟</div></div>
+      <div class="nrow you"><span class="ic">↻</span><div><div class="t">自动审查拒绝：<span class="mono">curl -s https://registry.example.org/…</span></div><div class="s">#14 离线同步 · worker-b · 批准重试一次</div></div><div class="r"><b style="color:var(--you-ink)">还剩 0:42</b></div></div>
+      <div class="grp">发给你的消息 1</div>
+      <div class="nrow"><span class="ic">✉</span><div><div class="t">#11 所在的 laptop 从 14:02 起离线。要等它回来，还是…</div><div class="s">mgr · 笔记应用 · 项目频道</div></div><div class="r">2 小时<a>标为已读</a></div></div>
+      <div class="grp">只有你能处理的问题 4 <span class="q" style="font-weight:400">（待定问题 3）</span></div>
+      <div class="nrow"><span class="ic">♔</span><div><div class="t">记账小工具的 manager 启动失败</div><div class="s">codex：找不到模型 “gpt-x” · 不会自己重试</div></div><div class="r"><span class="btn" style="padding:0 8px">重新启动</span></div></div>
+      <div class="nrow"><span class="ic">⚠</span><div><div class="t">worker-f 的 sidecar 没有回应</div><div class="s">#14 离线同步 · 已请求关闭，但无法完成</div></div><div class="r"><a>结束它的进程…</a></div></div>
+      <div class="nrow"><span class="ic">⚠</span><div><div class="t">一条消息无法确认：“文档先写中文版。”</div><div class="s">#12 导出 PDF · → teamlead</div></div><div class="r"><a>看 agent 的输出</a><a>重发</a></div></div>
+      <div class="nrow"><span class="ic">⚠</span><div><div class="t">desk-mini 上有 3 个残留进程</div><div class="s">它们的 agent 已关闭或不在了</div></div><div class="r"><a>去机器页</a></div></div>
+    </div>
+  </main>
+</div>
+</section>
+
+<!-- ===================================================================== 7 -->
+<section class="screen" id="s-machines">
+<h2 class="caption">7 · 机器</h2>
+<p class="caption">谁是页面机器、编号多少；每台机器的版本、连接和同步、harness（可执行文件、版本、行为测试、额度）、负载、进程（agent 的进程和残留）和输出文件大小。进程只在打开和点“再读一次”时读，不轮询。列表下面永远有那一句话。</p>
+<div class="app two">
+  <aside class="rail">
+    <div class="brand">≋ workriver <span class="fold"></span></div>
+    <div class="needs"><span>需要你</span><span class="count badge b-you">5</span></div>
+    <div class="scroll"><div class="proj"><div class="name">笔记应用</div></div><div class="proj"><div class="name">记账小工具</div></div></div>
+    <div class="bottom"><span style="color:var(--rail-ink)">机器 <span class="dot"></span></span><span>设置</span></div>
+  </aside>
+  <main class="main" style="border-right:0">
+    <div class="page">
+      <h2>机器</h2>
+      <div class="small q">页面机器：<b style="color:var(--ink)">desk-mini</b>，编号 4 · 切换页面机器、紧急接管和 --keep 都在命令行里做（workriver serve）</div>
+
+      <div class="mcard">
+        <div class="mh"><b>desk-mini</b><span class="badge b-q">本机</span><span class="badge b-water">页面机器</span><span class="q small">版本 0.9.0 · 在线</span>
+          <span class="acts"><span class="btn">重新检测</span><span class="btn ghost">复制 id</span></span></div>
+        <div class="mb">
+          <div><h4 style="margin:0 0 6px;font-size:12px;color:var(--ink-2)">harness</h4>
+            <table class="proc"><tr><th>harness</th><th>版本</th><th>行为测试</th><th>额度</th><th></th></tr>
+              <tr><td>codex</td><td class="mono">0.172.0</td><td>0.172.0 通过</td><td>正常</td><td><span class="btn" style="padding:0 6px">行为测试</span></td></tr>
+              <tr><td>claude</td><td class="mono">3.4.1</td><td class="q">没测过</td><td>用完，到 18:00</td><td><span class="btn" style="padding:0 6px">行为测试</span></td></tr></table></div>
+          <div><h4 style="margin:0 0 6px;font-size:12px;color:var(--ink-2)">负载（每 15 秒，页面可见时）</h4>
+            <div class="small">CPU 38% <div class="gauge"><i style="width:38%"></i></div></div>
+            <div class="small" style="margin-top:6px">内存 11.2 / 32 GB · agent 占 4.1 GB <div class="gauge"><i style="width:35%"></i></div></div>
+            <div class="small" style="margin-top:6px">输出文件：共 2.3 GB（14 个）</div></div>
+          <div class="full"><h4 style="margin:0 0 6px;font-size:12px;color:var(--ink-2)">进程（读于 14:40 · <a>再读一次</a>）</h4>
+            <div class="small" style="margin-bottom:4px"><b>agent 的进程</b></div>
+            <table class="proc"><tr><th>agent</th><th>pid</th><th>启动</th><th>命令</th><th>怎么找到的</th></tr>
+              <tr><td>worker-b · 第 2 代</td><td class="mono">51002</td><td>13:09</td><td class="mono">node</td><td>标记</td></tr>
+              <tr><td>worker-b（看不出是哪一代）</td><td class="mono">51340</td><td>14:31</td><td class="mono">pnpm</td><td>第二标记</td></tr>
+              <tr><td>lead-14 · 第 1 代</td><td class="mono">39911</td><td>08:02</td><td class="mono">codex</td><td>标记</td></tr></table>
+            <div class="small" style="margin:10px 0 4px"><b>残留</b> · <span class="q">标记指向的 agent 已关闭、已停止、不在了，或是它以前的一代</span></div>
+            <table class="proc"><tr><th></th><th>pid</th><th>启动</th><th>命令</th><th>标记指向</th><th>结果</th></tr>
+              <tr><td><input type="checkbox" checked></td><td class="mono">48211</td><td>13:02</td><td class="mono">node vite</td><td>worker-b · 第 1 代</td><td></td></tr>
+              <tr><td><input type="checkbox" checked></td><td class="mono">48230</td><td>13:02</td><td class="mono">esbuild</td><td>worker-b · 第 1 代</td><td></td></tr>
+              <tr><td><input type="checkbox"></td><td class="mono">22871</td><td>昨天</td><td class="mono">python3</td><td>worker-a（已关闭）</td><td><span class="st q">上次：检查不了，没发信号</span></td></tr></table>
+            <div class="opts" style="margin-top:8px;display:flex;gap:6px"><span class="btn">结束选中的 2 个…</span><span class="btn ghost">全选</span></div>
+            <p class="plain">系统不显示环境变量的进程不会列在这里。agent 留下的其他东西，可以手动结束，或者重启这台机器。</p></div>
+        </div>
+      </div>
+
+      <div class="mcard">
+        <div class="mh"><b>build-box</b><span class="q small">版本 0.9.0 · 在线 · 上次同步 14:41</span><span class="acts"><span class="btn">重新检测</span><span class="btn ghost">移除</span></span></div>
+        <div class="mb"><div class="small">codex 0.172.0 · 行为测试通过 · 额度正常</div><div class="small">项目“笔记应用”在这台机器上的批准方式：ask（项目默认 auto）</div></div>
+      </div>
+      <div class="mcard">
+        <div class="mh"><b>laptop</b><span class="badge b-hold">离线，自 14:02</span><span class="badge b-hold">版本 0.8.7，和页面机器不同：不同步</span><span class="acts"><span class="btn ghost">移除</span></span></div>
+        <div class="mb"><div class="small q">项目流：同步停止（版本不同）· <span class="btn" style="padding:0 6px">整份重发…</span> <span class="q">（交换在 N5 实现）</span></div></div>
+      </div>
+      <span class="btn">＋ 添加机器</span>
+    </div>
+  </main>
+</div>
+</section>
+
+<!-- ===================================================================== 8 -->
+<section class="screen" id="s-narrow">
+<h2 class="caption">8 · 窄屏（&lt; 720 px）</h2>
+<p class="caption">一次一栏。顶栏：菜单（侧栏变成抽屉）、当前位置、“需要你”和数量。工作流条默认折叠成一行。线程、任务、agent 占满整屏，左上角返回。</p>
+<div class="narrowrow">
+  <div class="phone">
+    <div class="top"><span>☰</span><span class="t">#14 离线同步</span><span class="badge b-you">5</span></div>
+    <div class="sum">需要你 · desk-mini · 线 3 · 在做 2 · 关卡在等 1 ▾</div>
+    <div class="chan">
+      <div class="msg"><span class="mark m1">L</span><div>
+        <div class="who"><b>lead-14</b><span class="role">teamlead</span><span class="time">11:05</span><span class="chip to">→ 你</span></div>
+        <div class="txt"><p>冲突提示的样式我拿不准，在 #8 放了一个关卡，你试过之后再回答。</p></div>
+        <div class="meta"><a>在线程里回复</a></div></div></div>
+      <div class="msg me"><span class="mark m3">你</span><div>
+        <div class="who"><b>你</b><span class="chip to">→ teamlead</span><span class="time">11:12</span></div>
+        <div class="txt"><p>默认保留本地的。</p></div>
+        <div class="meta"><span class="st water"><span class="dotst d-water"></span>已送达</span></div></div></div>
+      <div class="msg sys hl"><span class="icon">◆</span><div>
+        <div class="who"><b class="q">系统</b><span class="time">11:30</span></div>
+        <div class="card you"><div class="ch"><b>关卡 #8：试用冲突提示</b></div>
+          <div class="opts"><span class="btn pri">通过</span><span class="btn">不通过…</span></div></div></div></div>
+      <div class="msg sys"><span class="icon">↻</span><div>
+        <div class="who"><b class="q">系统</b><span class="time">11:41</span></div>
+        <div class="card you"><div class="ch"><b>自动审查拒绝了一条命令</b><span class="count">0:42</span></div>
+          <pre>curl -s https://registry.example.org/…</pre>
+          <div class="opts"><span class="btn pri">批准重试一次</span></div></div></div></div>
+    </div>
+    <div class="input"><div class="to">发给 <span class="chip to">teamlead</span></div><div class="ph">写给 lead-14…</div><div class="bar"><span class="btn pri">发送</span></div></div>
+  </div>
+  <div class="phone">
+    <div class="top"><span>←</span><span class="t">worker-b</span><span class="badge b-you">5</span></div>
+    <div class="sum">worker · 工作中，第 4 轮 · <span class="btn ghost" style="padding:0 4px">停止这一轮</span> <span class="btn ghost" style="padding:0 4px">关闭</span></div>
+    <div class="chan out" style="padding:6px 12px">
+      <div class="turn">第 4 轮开始</div>
+      <div class="row">先看一下队列上限是在哪里定义的，然后改成 500。</div>
+      <div class="row tool"><div class="th"><b>改文件</b><span class="mono">queue.ts</span><span class="r st water">已应用</span></div>
+        <div class="tb"><div class="diff"><div class="d">-   items: 200,</div><div class="a">+   items: 500,</div></div></div></div>
+      <div class="row tool"><div class="th"><b>命令</b><span class="mono">pnpm test</span><span class="r st amber">运行中</span></div></div>
+    </div>
+  </div>
+</div>
+</section>
+
+</body>
+</html>
