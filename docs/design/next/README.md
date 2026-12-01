@@ -27,6 +27,7 @@ round 3 > revision 3.
 | [chat.md](chat.md) | Channels and threads, the one recipient, delivery, the interface, who reads and posts | **Fixed** (its section 9: direction) |
 | [permissions.md](permissions.md) | The permission inventory: every way in, one row each | **Fixed** (new in 3.1) |
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, the action record, models, commands **fixed** |
+| [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and action record, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; seven choices open for the user (its section 14.4) |
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
@@ -138,6 +139,9 @@ N2: the sidecar's details, recovery, close. N3: Claude. N4: the page. N5 and N6:
 exchange, the mechanics of changing the page machine, upgrade. Each is detailed and reviewed before it
 starts. What these files say about them is revision 2 where it still holds, corrected by the
 decisions, and not expanded.
+
+N2 has its detail: [sidecar.md](sidecar.md). It adds nine one-way doors of its own (its
+section 11) to the table below and changes none of them.
 
 ### 3.3 The one-way doors
 
@@ -1027,7 +1031,7 @@ Each gets its own detailed design and review before it starts.
 
 | Segment | Builds | Its acceptance will at least cover |
 |---|---|---|
-| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | The protocol's language-neutral tests; **per real harness, which branch of the action rule it gives** (an echo that names the action; deduplication by id; whether a restarted sidecar learns how a request or a turn ended; a certain turn for a post); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a daemon restart that stops no agent and applies no event twice; the close fence against a real spawn; leftovers in three kinds, checked again before a signal |
+| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | [sidecar.md](sidecar.md) section 14 has the slices and which of these each makes real. The protocol's language-neutral tests; **per real harness, which branch of the action rule it gives** (an echo that names the action; deduplication by id; whether a restarted sidecar learns how a request or a turn ended; a certain turn for a post); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a daemon restart that stops no agent and applies no event twice; the close fence against a real spawn; leftovers in three kinds, checked again before a signal |
 | N3 | The Claude adapter, the behaviour test, PATH | The same per-harness answers for Claude; what N0 did not test; the classifier's two forms; no MCP configuration in the arguments |
 | N4 | The page | Every user action; the five states; threads; first, the 10,000-message channel with `react-virtuoso`; its performance items |
 | N5 | The connection, the exchange, fetching, registering machines | Send and apply a whole content in chunks to bring a new machine up to date. Measure peak memory on both sides as the stream grows. Check that local writes can proceed without a long wait. Refuse an absurd frame length. Verify P across a push whose announced `hub` row arrives last, and one where it never arrives ([sync.md](sync.md) §5.2). Three machines; version mismatch stops sync only; each kind of stop shows what it is; the abnormal disconnects; one connection for notices and data under load; pairing against a wrong target; real git for a merge; its performance items |

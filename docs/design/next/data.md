@@ -517,6 +517,7 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `token` | [runtime.md](runtime.md) section 4 |
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
+| `agent_position` | `agents`' own, from N2: per agent (`agent_id`), the `generation` and the `seq` of the last sidecar notice applied, written in the last unit that notice needs. A notice at or below it is not applied again, and a new binding asks the sidecar for what follows it ([sidecar.md](sidecar.md) section 3.5). A new generation starts at 0 |
 | `chat_settled` | Chat's SQLite adapter records how far it may skip machine-stream messages for a recipient code in a channel on the answering side. It tracks arrival here, message time and id, the orderer's `pos`, and which arrivals those searches still cover. A message passed is settled (it has the receipt of the side it names), names another side for the role, or is still found by another search. |
 | `chat_settled_input` | For a recipient code, its lookup scope (all channels for an agent id, a project for a manager, an intent for a teamlead) and answering side, the `ord` through which every input is settled or names another side for the role. |
 

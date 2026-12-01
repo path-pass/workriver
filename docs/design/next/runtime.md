@@ -9,6 +9,11 @@ The main document is [README.md](README.md). Each section says its status.
 - **DIRECTION** (N2 for the sidecar and recovery, N3 for Claude): everything else. It is
   detailed and reviewed on its own before that segment starts. It says what revision 2 said
   where that is still right, and is not expanded here.
+- **N2's detail is [sidecar.md](sidecar.md)**: the process, the frames and their bounds,
+  the event position, the sidecar's file and action record, the Codex adapter, close and
+  sweep, N2's slices and its one-way doors. Wherever this file says "N2 sets it", "N2
+  says" or "to settle in N2", the answer is there; where a direction section here and
+  that file differ, that file holds (its section 13 lists each difference).
 
 Claude is hosted by **a Rust sidecar that speaks the local `claude`'s two-way JSON stream**.
 "Measured" below means the N0 probe (real subscription, `claude` 2.1.329 / 330 / 332) and
@@ -756,8 +761,10 @@ delivery follows [inputs.md](inputs.md) section 4.10. N2 must say how the user c
 `dead` when a hung sidecar holds its lock, including a live child that never sends its
 first `hello`. In N1 a silent child leaves the row `starting`: Close stays disabled and a
 user's or teamlead's close is refused (`agent_starting`, decision 80). Silence alone neither
-fails the launch nor permits a second claim. N2 must let this launch end so the row cannot
-stay `starting` forever. The deadline or machine observation that permits it is open.
+fails the launch nor permits a second claim. N2 lets this launch end so the row cannot
+stay `starting` forever: the launch deadline, at which the consumer ends the child it
+holds, and the user's sweep where it holds none ([sidecar.md](sidecar.md) sections 2.6
+and 2.7).
 
 `alive` is not asked: it is the binding the consumer holds. `dead` and `not known` are
 what the consumer observes on its machine while it handles one event: the observation and

@@ -330,6 +330,34 @@ Left to N2 by this: the frames and version; the event position and `events {afte
 bounds of a connection; how a hung sidecar holding its lock is resolved, including a
 silent child before its first `hello` while a close is refused.
 
+**Added after: N2's detailed design** ([sidecar.md](sidecar.md), new). It makes fixed what
+runtime.md left to N2, changes no decision of the user, and adds to the N1 seam only
+(fields, notice kinds, one publication). What it settles:
+
+| What | Before (direction, or open) | Now | Where |
+|---|---|---|---|
+| A sidecar and its generation | "N2 says whether a sidecar can come back to a living harness" | One sidecar process per generation, never a second: the harness is on its pipes and dies with it. A dead sidecar is a dead generation | sidecar.md §1, §11 D1 |
+| Starting a sidecar | Unsaid | `launch.json` in the instance directory (no secret), the two tokens and the marker in the environment, a session of its own; the harness gets the login-shell PATH behind the binary's own directory, `WORKRIVER_TOKEN`, the marker, and no `WORKRIVER_USER` | sidecar.md §2.2–2.4 |
+| The data directory | "N2 takes the lock" | `<data>/lock`, held by the daemon while it runs | sidecar.md §2.1 |
+| `dead` | "N2 says which observations count" | The instance lock is free and the process `harness.json` names is gone; observed again at a deadline | sidecar.md §2.6 |
+| A launch that never says `hello`; a hung sidecar with its lock | Open; the row could stay `starting` for ever | A launch deadline at which the consumer ends the child it holds; the sidecar bounds its harness's start; with no child held, and for any hung sidecar, the user's sweep is the way to `dead` | sidecar.md §2.6, §2.7; runtime.md §12.2 |
+| The harness died, the sidecar lives | "N2 sets the bound" | Outcomes, `stopped`, exit within 5 s | sidecar.md §2.8 |
+| The frames | JSON-RPC, with reads that are answered | JSON-RPC notifications only, nothing answered; protocol version 1 and what a mismatch does; the bounds, each ending at most a binding | sidecar.md §3 |
+| Reads for the page | `read`, `request` through the sidecar | The daemon reads the agent's file itself, read-only | sidecar.md §7 |
+| The event position | "N2 adds it" | Every notice is a row of the file first and carries its `seq`; the sidecar sends a suffix in order from `events {after}`; the daemon keeps the applied position in a local table, written in the last unit a notice needs | sidecar.md §3.5; data.md §6.3 |
+| The file | Two tables, sketched | `meta`, `event`, `action` with `generation`, `target`, `seq`; the event kinds; what is durable before what, and each crash point's receipt | sidecar.md §4 |
+| A turn | Counted by the sidecar, unsaid how | A span of activity, so a request or its resolution after the harness's own turn end is inside a turn | sidecar.md §4.5 |
+| The action id's text | In the code only | Written down, and kept in files | sidecar.md §3.4 |
+| Codex | "A contract test of N2" | The mapping; one effect by the record alone (Codex does not deduplicate); the sidecar's own gate against joining a running turn, and what is reported if it joins; the three approval kinds; what history cannot say; no certain turn for a post | sidecar.md §5 |
+| Close and sweep | Direction | The close's steps in one deadline; the session as the tie for an unreadable process; the process read and the leftovers; the sweep and the machine's record | sidecar.md §6 |
+| A failed resume | "A new session whose first prompt is the mechanism guide and the brief" | The guide is the session's instructions; nothing is prompted that is not a row; a restarted agent is told by an ordinary message (open for the user) | sidecar.md §5.1, §9 |
+| The present `runtime/acp/` | "Material" as a whole | Per file: carried, rewritten, or gone | sidecar.md §13 |
+
+Open for the user (sidecar.md §14.4): the four time limits; a sidecar whose daemon stays
+away; who may end a sidecar that does not answer; running agents at an upgrade that
+changes the protocol; what `ask` and `auto` mean for Codex; how an agent leaves
+`waiting_quota`; the message to a restarted agent.
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The
