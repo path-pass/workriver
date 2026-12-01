@@ -10,15 +10,17 @@
 //! `chat_order` and `chat_read` store an absent intent or root as empty text, so that a place
 //! is one comparable key; `message` stores them as `NULL`.
 //!
-//! One local, unsynced table besides, derived from those four and registered with the store
-//! as derived ([`derived`]), so that every whole-content apply empties it: `chat_settled`
-//! (NOTES, Deviations). It says how far a recipient code's machine-stream messages in a
+//! Two local, unsynced tables besides, derived from those four and registered with the store
+//! as derived, so that every whole-content apply empties them: `chat_settled` and
+//! `chat_settled_input` (NOTES, Deviations). Chat's whole share of the schema is [`part`],
+//! the one thing an assembler takes of it; the lookup that relies on those tables refuses a
+//! store that does not register them as derived. It says how far a recipient code's machine-stream messages in a
 //! channel are settled, so that finding the next delivery starts after what was handed over
 //! instead of walking it again.
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use workriver_store::{Sqlite, Stream, Streams, Table, Unit, View, fault};
+use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
 use crate::model::{AgentId, Author, Channel, DeliveryKey, IntentId, Kind, MachineId, Message, MessageId, Ord, Outcome, Place, Pos, Progress, ProjectId, Reason, Receipt, Recipient, RecordRef, Turn};
@@ -54,19 +56,32 @@ const READ: Table = Table {
     streams: Streams::Project,
 };
 
-/// Chat's tables at schema version 1, for the store's registry.
-pub fn tables() -> Vec<Table> {
-    vec![MESSAGE, ORDER, DELIVERY, READ]
+/// Chat's whole share of the store's schema, in one value so that none of it can be left out
+/// ([`workriver_store::Schema::with_part`]): its synced tables at each version with the step
+/// that makes them (version 1 creates every table and index), and its derived tables, which
+/// the store empties whenever a whole content replaces a stream (NOTES, Deviations).
+pub fn part() -> Part {
+    Part { versions: vec![Version { tables: vec![MESSAGE, ORDER, DELIVERY, READ], step: create }], derived: DERIVED }
 }
 
-/// Chat's local tables derived from those, for the store's registry of derived tables: the
-/// store empties them whenever a whole content replaces a stream (NOTES, Deviations).
-pub fn derived() -> &'static [&'static str] {
-    &["chat_settled", "chat_settled_input"]
+/// Chat's local tables derived from the synced ones.
+const DERIVED: &[&str] = &["chat_settled", "chat_settled_input"];
+
+/// The lookup keeps rows in [`DERIVED`] and relies on every whole-content apply emptying
+/// them: a store that does not register them as derived would hand over from what a replaced
+/// stream no longer holds. Refused before they are read or written.
+fn derived_registered(b: &Sqlite) -> Result<(), Fault> {
+    match DERIVED.iter().find(|t| !b.is_derived(t)) {
+        None => Ok(()),
+        Some(t) => Err(Fault::new(
+            FaultKind::Broken,
+            format!("{t} is not registered as derived in this store: build its schema with workriver_chat::sqlite::part() (Schema::with_part), which registers chat's tables, their steps and its derived tables together"),
+        )),
+    }
 }
 
 /// Creates chat's tables and indexes (the step of schema version 1).
-pub fn create(c: &Connection) -> rusqlite::Result<()> {
+fn create(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE message(
              id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -696,6 +711,7 @@ impl Port for Sqlite {
     }
 
     fn first_input(&self, _: Own, view: &View<'_>, who: &Addressed) -> Result<Option<Waiting>, Fault> {
+        derived_registered(self)?;
         let [code, project, intent] = addressed_args(who);
         let args = [code, project, intent, text(&who.side.as_ref().map(owner).unwrap_or_default())];
         let raw: Option<RawWaiting> = view.conn().prepare_cached(&first_input_sql()).and_then(|mut st| st.query_row(params_from_iter(args), waiting_row).optional()).map_err(fault)?;
@@ -707,11 +723,13 @@ impl Port for Sqlite {
     }
 
     fn head(&self, _: Own, view: &View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Code]) -> Result<Option<Waiting>, Fault> {
+        derived_registered(self)?;
         let codes = coded(codes);
         head(view.conn(), channel, orderer.map(owner).as_deref(), &codes)?.map(waiting_of).transpose()
     }
 
     fn settle(&self, _: Own, unit: &mut Unit<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Code]) -> Result<(), Fault> {
+        derived_registered(self)?;
         let codes = coded(codes);
         settle_all(unit.conn(), channel, orderer.map(owner).as_deref(), &codes)
     }

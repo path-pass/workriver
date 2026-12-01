@@ -287,12 +287,21 @@ struct Acting {
     agent: Option<AgentId>,
     /// The author of what it posts, in the unit opened for `side`: its chat scope, as
     /// `access` builds it, and the turn the call was made in when the entry knows it for
-    /// certain (chat.md 4).
-    poster: Poster,
+    /// certain (chat.md 4). Built with the rest, but a command answers for it only when it
+    /// posts: one that posts nothing needs no page machine on record ([`Acting::poster`]).
+    poster: Result<Poster, Error>,
+}
+
+impl Acting {
+    /// The author of a post, or why there is none here (no page machine on record).
+    fn poster(&self) -> Result<&Poster, Error> {
+        self.poster.as_ref().map_err(Clone::clone)
+    }
 }
 
 fn acting<B: ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, p: &Principal<'_>, side: &Side) -> Result<Acting, Error> {
-    let poster = Poster { scope: chat::scope(b, view, p)?, turn: c.turn(p)?, side: side.clone() };
+    let turn = c.turn(p)?;
+    let poster = chat::scope(b, view, p).map(|scope| Poster { scope, turn, side: side.clone() });
     Ok(Acting { who: p.who(), agent: p.agent_id().cloned(), poster })
 }
 
@@ -461,7 +470,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         intent.close_note = note.map(str::to_string);
         self.b.update_intent(O, unit, &intent)?;
         if delegated {
-            self.posts.intent_ended(unit, &by.poster, &channel(&intent), &intent.id, superseded_by)?;
+            self.posts.intent_ended(unit, by.poster()?, &channel(&intent), &intent.id, superseded_by)?;
         }
         Ok(())
     }
@@ -842,7 +851,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if merges::unsettled(self.b, view, id)? {
                 return Err(Error::Invalid(format!("{row}: a merge request of the intent has no result and is not withdrawn")));
             }
-            let message = self.posts.team_finished(unit, &by.poster, &channel(&intent), &team.id, handoff)?;
+            let message = self.posts.team_finished(unit, by.poster()?, &channel(&intent), &team.id, handoff)?;
             team.handoff = Some(message.clone());
             team.state = TeamState::Finished;
             self.b.update_team(O, unit, &team)?;
@@ -958,7 +967,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state)));
             }
             nonempty("the handoff", handoff)?;
-            let message = self.posts.line_closed(unit, &by.poster, &channel(&intent), &line.id, handoff)?;
+            let message = self.posts.line_closed(unit, by.poster()?, &channel(&intent), &line.id, handoff)?;
             line.handoff = Some(message.clone());
             line.state = LineState::Closed;
             self.b.update_line(O, unit, &line)?;
@@ -1154,7 +1163,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.blind_limit(view, row, &task, agent)?;
             task.agent = Some(agent.clone());
             self.b.update_task(O, unit, &task)?;
-            self.posts.assigned(unit, &by.poster, &thread(&intent, &task), &task.id, &a.agent)?;
+            self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
             Ok(())
         })
     }
@@ -1187,7 +1196,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: a teamlead never takes a blind review")));
             }
             let taken = task.agent.is_none();
-            let agent = task.agent.clone().or(by.agent).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent")))?;
+            let agent = task.agent.clone().or(by.agent.clone()).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent")))?;
             self.blind_limit(view, row, &task, &agent)?;
             // The task gets its agent here: the reply T6 makes goes to it (chat.md 6).
             let to = if taken { Some(found("agent", &agent, self.others.agent(view, &agent)?)?.agent) } else { None };
@@ -1195,7 +1204,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             task.state = TaskState::Doing;
             self.b.update_task(O, unit, &task)?;
             if let Some(to) = &to {
-                self.posts.assigned(unit, &by.poster, &thread(&intent, &task), &task.id, to)?;
+                self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, to)?;
             }
             Ok(())
         })
@@ -1227,13 +1236,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let agent = task.agent.clone().ok_or_else(|| broken(format!("task {id} is doing with no agent")))?;
             let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
             let place = thread(&intent, &task);
-            let message = self.posts.delivered(unit, &by.poster, &place, id, &d.note)?;
+            let message = self.posts.delivered(unit, by.poster()?, &place, id, &d.note)?;
             let mut ids = Vec::new();
             for (n, f) in d.findings.iter().enumerate() {
                 let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
                 let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
                 self.b.insert_finding(O, unit, &finding)?;
-                self.posts.finding(unit, &by.poster, &place, id, &finding)?;
+                self.posts.finding(unit, by.poster()?, &place, id, &finding)?;
                 ids.push(finding.id);
             }
             task.state = TaskState::Delivered;

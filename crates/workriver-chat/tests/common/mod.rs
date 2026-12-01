@@ -80,17 +80,15 @@ const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root
 const DELEGATION: Table = Table { name: "delegation", columns: &["id", "owner", "project_id", "team"], key: &["id"], streams: Streams::Project };
 
 fn step(c: &Connection) -> rusqlite::Result<()> {
-    workriver_chat::sqlite::create(c)?;
     c.execute_batch(
         "CREATE TABLE task(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, thread_root TEXT);
          CREATE TABLE delegation(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, project_id TEXT NOT NULL, team TEXT NOT NULL);",
     )
 }
 
+/// The other owners' tables, with chat's whole share, as `node` assembles them.
 pub fn schema() -> Schema {
-    let mut tables = workriver_chat::sqlite::tables();
-    tables.extend([TASK, DELEGATION]);
-    Schema::new(vec![Version { tables, step }]).unwrap().with_derived(workriver_chat::sqlite::derived()).unwrap()
+    Schema::new(vec![Version { tables: vec![TASK, DELEGATION], step }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
 }
 
 /// One machine: its data directory, its backend, chat over it, and the inputs' counter the

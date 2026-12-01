@@ -18,7 +18,7 @@ use workriver::merges::Way;
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
 use workriver_chat::{Accept, Author, AuthorTurn, Confirm, Inputs, Message, Outcome, Pending, Posts, Progress, Reason, Recipient, Taken, Target as To, Turn};
 use workriver_store::{Sqlite, Stream, View};
-use workriver_unit::{Backend, Side};
+use workriver_unit::{Backend, FaultKind, Side};
 
 /// The user's chat scope, as `access` builds it in a view.
 fn user_scope(w: &World) -> Scope {
@@ -102,65 +102,94 @@ fn offer(w: &World, agent: &AgentId) -> Option<Pending> {
         .unwrap()
 }
 
-/// The runtime accepts `p` for `agent` on `side`: the agent's scope and generation are built
-/// anew in the accepting unit, from its row and blind review read there, never kept from the
-/// offer (an assignment between the two changes them).
-fn accept(w: &World, agent: &AgentId, side: &Side, p: &Pending) -> Taken {
+/// The runtime accepts `p` for `agent` on `side`, all in the accepting unit: the agent's scope
+/// and generation built from its row and blind review read there, never kept from the offer
+/// (an assignment between the two changes them); and, when it is taken, the message whole as
+/// that scope reads it there (`full`), never the offer's text (an offer made during a blind
+/// review has none).
+fn accept(w: &World, agent: &AgentId, side: &Side, p: &Pending) -> (Taken, Option<(u32, Message)>) {
     w.n.b
         .write(side, |u| {
             let (scope, generation) = target_in(w, Sqlite::view(u), agent)?;
-            Ok::<_, Error>(w.n.chat.accept(u, p.key.clone(), Some(To { scope: &scope, generation }), Accept::Accepted, Inputs::Open)?)
+            let taken = w.n.chat.accept(u, p.key.clone(), Some(To { scope: &scope, generation }), Accept::Accepted, Inputs::Open)?;
+            let read = match taken {
+                Taken::Accepted => Some((generation, w.n.chat.full(Sqlite::view(u), &scope, p.key.message.clone())?)),
+                _ => None,
+            };
+            Ok::<_, Error>((taken, read))
         })
         .unwrap()
 }
 
-/// A message handed over: the offer, what the acceptance took, and for one taken, its turn
-/// and the form the agent is given.
-type Started = (Pending, Taken, Option<(Turn, String)>);
+/// What the runtime made of an offer.
+#[derive(Debug)]
+enum Handed {
+    /// Accepted; the prompt formed from the text read in the accepting unit, and only then
+    /// confirmed: its turn runs.
+    Prompted { turn: Turn, form: String },
+    /// Not taken (the agent may not read its place now, ...): a result, nothing prompted.
+    Refused(Taken),
+}
 
-/// The next message for `agent` handed over and its prompt confirmed, its turn still running:
-/// the offer, the acceptance, the turn the runtime returned, and the form the agent is given.
-/// None when nothing waits; an offer that is not accepted (no text: the agent may not read
-/// its place now) comes back with no turn and no form.
-fn start(w: &World, agent: &AgentId, side: &Side) -> Option<Started> {
-    let p = offer(w, agent)?;
-    if let Some(m) = &p.message {
-        assert_eq!(m.recipient_side.as_ref(), Some(side), "a delivery's functions run on its message's side");
+impl Handed {
+    fn prompted(self) -> (Turn, String) {
+        match self {
+            Handed::Prompted { turn, form } => (turn, form),
+            Handed::Refused(taken) => panic!("not taken: {taken:?}"),
+        }
     }
-    let taken = accept(w, agent, side, &p);
-    if taken != Taken::Accepted {
-        return Some((p, taken, None));
-    }
+}
+
+/// The runtime takes up offer `p` for `agent` on `side`: accepts it, forms the prompt from the
+/// text read in the accepting unit, then confirms it; its turn is left running.
+fn take(w: &World, agent: &AgentId, side: &Side, p: &Pending) -> Handed {
+    let (taken, read) = accept(w, agent, side, p);
+    let Some((generation, m)) = read else { return Handed::Refused(taken) };
+    assert_eq!(m.recipient_side.as_ref(), Some(side), "a delivery's functions run on its message's side");
     assert_eq!(offer(w, agent), None, "one delivery in progress per agent");
     // Accepted again: the receipt that was there, nothing written, never prompted on.
-    assert!(matches!(accept(w, agent, side, &p), Taken::Already(_)));
-    let generation = w.n.stand_agent(agent).generation;
-    let turn = Turn { agent: agent.clone(), generation, n: TURNS.fetch_add(1, Ordering::Relaxed) };
-    w.n.b.write(side, |u| w.n.chat.confirm(u, p.key.clone(), turn.clone(), Confirm::Handed)).unwrap();
-    let m = p.message.clone().expect("an accepted offer has its text");
-    // The role in the head is the author's, from workriver's records.
+    assert!(matches!(accept(w, agent, side, p), (Taken::Already(_), None)));
+    // The prompt exists before the confirmation. The role in the head is the author's, from
+    // workriver's records.
     let role = match &m.author {
         Author::Agent(a) => Some(w.n.stand_agent(a).role),
         _ => None,
     };
-    Some((p, taken, Some((turn, m.form(role)))))
+    let form = m.form(role);
+    let turn = Turn { agent: agent.clone(), generation, n: TURNS.fetch_add(1, Ordering::Relaxed) };
+    w.n.b.write(side, |u| w.n.chat.confirm(u, p.key.clone(), turn.clone(), Confirm::Handed)).unwrap();
+    Handed::Prompted { turn, form }
+}
+
+/// The next offer for `agent`, taken up; none when nothing waits.
+fn start(w: &World, agent: &AgentId, side: &Side) -> Option<(Pending, Handed)> {
+    let p = offer(w, agent)?;
+    let handed = take(w, agent, side, &p);
+    Some((p, handed))
 }
 
 fn end_turn(w: &World, side: &Side, turn: &Turn, p: &Pending) {
     w.n.b.write(side, |u| w.n.chat.turn_ended(u, turn.clone(), Some(p.key.clone()), Posts::Unknown)).unwrap();
 }
 
-/// The next message for `agent`, handed over whole: accepted, confirmed, its turn ended.
-fn hand_over(w: &World, agent: &AgentId, side: &Side) -> Option<(Pending, String)> {
-    let (p, taken, started) = start(w, agent, side)?;
-    let (turn, form) = started.unwrap_or_else(|| panic!("{:?} was not accepted: {taken:?}", p.key));
-    end_turn(w, side, &turn, &p);
-    Some((p, form))
+/// The next message for `agent`, handed over whole: taken up and, when prompted, its turn
+/// ended. A refusal comes back as it is.
+fn hand_over(w: &World, agent: &AgentId, side: &Side) -> Option<(Pending, Handed)> {
+    let (p, handed) = start(w, agent, side)?;
+    if let Handed::Prompted { turn, .. } = &handed {
+        end_turn(w, side, turn, &p);
+    }
+    Some((p, handed))
 }
 
-/// What `agent` is handed, in order, until nothing waits for it.
+/// What `agent` is prompted with, in order, until nothing waits for it; refusals are passed.
 fn handed(w: &World, agent: &AgentId, side: &Side) -> Vec<(Pending, String)> {
-    std::iter::from_fn(|| hand_over(w, agent, side)).collect()
+    std::iter::from_fn(|| hand_over(w, agent, side))
+        .filter_map(|(p, h)| match h {
+            Handed::Prompted { form, .. } => Some((p, form)),
+            Handed::Refused(_) => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -325,36 +354,47 @@ fn a_recipient_s_scope_is_built_in_the_unit_that_accepts_not_kept_from_the_offer
     assert!(first.message.is_some(), "an ordinary worker reads the thread");
     let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "review") }).unwrap();
     w.work().assign(&t.tl, &review, &worker.id).unwrap();
-    assert_eq!(accept(&w, &worker.id, &on_me, &first), Taken::NotAccepted(Reason::NotVisible));
+    assert_eq!(accept(&w, &worker.id, &on_me, &first), (Taken::NotAccepted(Reason::NotVisible), None));
     let stored = &replies(&w, &t.intent, &task(&w, &implement).thread_root)[0];
     let r = stored.receipt.as_ref().unwrap();
     assert_eq!((r.progress, r.reason, r.target.clone()), (Progress::NotAccepted, Some(Reason::NotVisible), Some((worker.id.clone(), 1))));
 
     // Next, the review's own assignment, in its thread: handed over.
-    let (p, _) = hand_over(&w, &worker.id, &on_me).unwrap();
+    let (p, review_handed) = hand_over(&w, &worker.id, &on_me).unwrap();
+    assert!(review_handed.prompted().1.contains("a notice of task"), "the review's assignment");
     assert_eq!(card(p.message.as_ref().unwrap()).1, review.as_str());
 
     // A follow-up assigned while it holds the review: offered with a key and no text, since
     // the blind worker may not read that thread now. It delivers the review before the
-    // runtime accepts: the accepting unit's scope is the ordinary worker's, and it is taken.
+    // runtime takes the offer up: the accepting unit's scope is the ordinary worker's, it is
+    // taken, its text is read there, the prompt is formed from it and only then confirmed.
     let follow = w.task(&t, Kind::Research, None);
     w.work().assign(&t.tl, &follow, &worker.id).unwrap();
+    let follow_root = task(&w, &follow).thread_root;
     let offered = offer(&w, &worker.id).expect("the follow-up waits");
-    assert_eq!((offered.message.as_ref(), offered.key.message.clone()), (None, replies(&w, &t.intent, &task(&w, &follow).thread_root)[0].id.clone()));
+    assert_eq!((offered.message.as_ref(), offered.key.message.clone()), (None, replies(&w, &t.intent, &follow_root)[0].id.clone()));
     w.work().start_task(&wc, &review).unwrap();
     w.work().deliver(&wc, &review, &Delivery { note: "reviewed".into(), findings: Vec::new(), reviewed_sha: Some("c".into()) }).unwrap();
-    assert_eq!(accept(&w, &worker.id, &on_me, &offered), Taken::Accepted);
+    let (turn, form) = take(&w, &worker.id, &on_me, &offered).prompted();
+    assert!(form.contains(&format!("the thread of message {follow_root}; a notice of task {follow}]\nAssigned to you.")), "{form}");
+    end_turn(&w, &on_me, &turn, &offered);
+    let r = replies(&w, &t.intent, &follow_root)[0].receipt.clone().unwrap();
+    assert_eq!((r.progress, r.target, r.turn, r.outcome), (Progress::Confirmed, Some((worker.id.clone(), 1)), Some(turn.n), Some(Outcome::Ended)));
 
-    // An offer with no text, accepted while the review is still held, is refused the same way
-    // and nothing is prompted.
+    // While the review is still held, the same offer with no text is refused: a result, not a
+    // failure; nothing is prompted or confirmed, and the hand-over goes on past it.
     let (other, _) = w.worker(&t, &model("codex", None));
     let second = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "again") }).unwrap();
     w.work().assign(&t.tl, &second, &other.id).unwrap();
     let elsewhere = w.task(&t, Kind::Research, None);
     w.work().assign(&t.tl, &elsewhere, &other.id).unwrap();
-    hand_over(&w, &other.id, &on_me).expect("the review's assignment");
-    let (p, taken, started) = start(&w, &other.id, &on_me).expect("the other assignment waits");
-    assert_eq!((p.message, taken, started.is_none()), (None, Taken::NotAccepted(Reason::NotVisible), true));
+    let got: Vec<_> = std::iter::from_fn(|| hand_over(&w, &other.id, &on_me)).collect();
+    assert_eq!(got.len(), 2);
+    assert!(matches!(&got[0].1, Handed::Prompted { .. }), "the review's assignment");
+    assert_eq!((got[1].0.message.as_ref(), matches!(got[1].1, Handed::Refused(Taken::NotAccepted(Reason::NotVisible)))), (None, true));
+    let r = replies(&w, &t.intent, &task(&w, &elsewhere).thread_root)[0].receipt.clone().unwrap();
+    assert_eq!((r.progress, r.reason, r.turn), (Progress::NotAccepted, Some(Reason::NotVisible), None));
+    assert_eq!(handed(&w, &other.id, &on_me).len(), 0, "nothing more waits");
 }
 
 #[test]
@@ -370,8 +410,8 @@ fn a_record_s_post_carries_its_author_s_certain_turn_and_answers_the_delivery_of
 
     // Its assignment handed over; in that turn the worker delivers, the entry certain of the
     // turn: the note carries it, and when the turn ends the assignment was answered.
-    let (p, _, started) = start(&w, &worker.id, &on_me).unwrap();
-    let (turn, _) = started.unwrap();
+    let (p, started) = start(&w, &worker.id, &on_me).unwrap();
+    let (turn, _) = started.prompted();
     // A turn of another generation, or of another agent, is not the caller's.
     let stale = Turn { generation: turn.generation + 1, ..turn.clone() };
     assert!(matches!(w.work().deliver(&wc.clone().in_turn(stale), &id, &note("x")), Err(Error::NotAllowed(_))));
@@ -388,8 +428,8 @@ fn a_record_s_post_carries_its_author_s_certain_turn_and_answers_the_delivery_of
     let other = w.task(&t, Kind::Implement, None);
     w.work().assign(&t.tl, &other, &worker.id).unwrap();
     w.work().start_task(&wc, &other).unwrap();
-    let (p, _, started) = start(&w, &worker.id, &on_me).unwrap();
-    let (turn, _) = started.unwrap();
+    let (p, started) = start(&w, &worker.id, &on_me).unwrap();
+    let (turn, _) = started.prompted();
     w.work().deliver(&wc, &other, &note("done, turn unknown")).unwrap();
     end_turn(&w, &on_me, &turn, &p);
     let thread = replies(&w, &t.intent, &task(&w, &other).thread_root);
@@ -500,8 +540,8 @@ fn a_post_that_names_no_place_answers_where_its_turn_s_delivery_was() {
     let place = thread(&t.intent, &task(&w, &id).thread_root);
 
     // The runtime hands the assignment over and the prompt starts a turn.
-    let (p, _, started) = start(&w, &worker.id, &on_me).unwrap();
-    let (turn, _) = started.unwrap();
+    let (p, started) = start(&w, &worker.id, &on_me).unwrap();
+    let (turn, _) = started.prompted();
     let chat = w.n.chat;
 
     // The worker answers without naming a place, in its turn: the entry asks chat for the
@@ -581,6 +621,33 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     // W17 finds the handoff in the intent's channel with its order row, in chat itself.
     w.n.set_life(&t.lead.id, "closed", false, None);
     w.work().done(&w.mc, &t.intent, Some("shipped")).unwrap();
+}
+
+#[test]
+fn a_command_needs_the_page_machine_s_row_only_when_it_posts() {
+    // Review P3-2: with no hub row, adding a line passed and editing it was refused.
+    let w = World::new();
+    let t = w.team("no hub");
+    let line = w.line(&t, Some(&w.remote));
+    w.n.raw().execute_batch("DELETE FROM hub").unwrap();
+    let other = w.work().add_line(&t.tl, &t.intent, &NewLine { title: "another".into(), ..NewLine::default() }).unwrap();
+    w.work().edit_line(&t.tl, &line, &work::LineEdit { title: Some("renamed".into()), ..work::LineEdit::default() }).unwrap();
+    w.work().drop_line(&t.tl, &other).unwrap();
+    // A command that posts is refused, and writes nothing.
+    let closed = w.work().close_line(&t.tl, &line, "the handoff");
+    assert!(matches!(&closed, Err(Error::Invalid(why)) if why.contains("no page machine")), "{closed:?}");
+    w.work().edit_line(&t.tl, &line, &work::LineEdit { title: Some("still open".into()), ..work::LineEdit::default() }).unwrap();
+}
+
+#[test]
+fn a_storage_fault_under_the_handoff_s_reading_keeps_its_kind() {
+    // Review P3-1: a broken read of the page machine came back as a refusal.
+    let w = World::new();
+    let t = w.team("broken");
+    let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
+    w.n.raw().execute_batch("ALTER TABLE hub RENAME TO hub_gone").unwrap();
+    let got = w.n.b.read(|v| Others::ordered_in(w.n.stand, v, &handoff, &intent_channel(&t.intent)));
+    assert!(matches!(&got, Err(f) if f.kind == FaultKind::Broken), "{got:?}");
 }
 
 #[test]

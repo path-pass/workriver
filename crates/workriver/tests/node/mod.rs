@@ -43,14 +43,13 @@ fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     projects::sqlite::v1(conn)?;
     workriver::work::sqlite::v1(conn)?;
     workriver::merges::sqlite::v1(conn)?;
-    workriver_chat::sqlite::create(conn)?;
     stand::v1(conn)
 }
 
+/// The modules' schema as `node` puts it together: chat's whole share is one call.
 pub fn schema() -> Schema {
-    let mut tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat();
-    tables.extend(workriver_chat::sqlite::tables());
-    Schema::new(vec![Version { tables, step: v1 }]).unwrap()
+    let tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat();
+    Schema::new(vec![Version { tables, step: v1 }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests

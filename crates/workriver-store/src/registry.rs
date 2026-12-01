@@ -63,6 +63,9 @@ impl Table {
     }
 }
 
+/// A version's step: converts a database of the version before into it.
+pub type Step = fn(&Connection) -> rusqlite::Result<()>;
+
 /// One schema version: the synced tables as they are at it, and the step that converts a
 /// database of the version before into it (version 1's step creates the tables).
 ///
@@ -71,12 +74,22 @@ impl Table {
 /// version's change and the check of the real schema; it cannot see what the step reads.
 pub struct Version {
     pub tables: Vec<Table>,
-    pub step: fn(&Connection) -> rusqlite::Result<()>,
+    pub step: Step,
+}
+
+/// One owner's share of the schema, handed over whole so that no piece of it can be left
+/// out ([`Schema::with_part`]): its versions from 1, each with the synced tables it has at that
+/// version and the step that converts them into it, and its derived tables.
+pub struct Part {
+    pub versions: Vec<Version>,
+    pub derived: &'static [&'static str],
 }
 
 /// Every schema version, from 1, in order, and the derived tables of the newest one.
 pub struct Schema {
     versions: Vec<Version>,
+    /// The steps the parts add to each version, by index, run after the version's own.
+    part_steps: Vec<Vec<Step>>,
     derived: Vec<&'static str>,
 }
 
@@ -93,7 +106,38 @@ impl Schema {
                 }
             }
         }
-        Ok(Schema { versions, derived: Vec::new() })
+        let part_steps = versions.iter().map(|_| Vec::new()).collect();
+        Ok(Schema { versions, part_steps, derived: Vec::new() })
+    }
+
+    /// Adds an owner's whole share: its tables to each version (its version `i` to the
+    /// schema's version `i`; the versions after its last keep its last tables, with no step),
+    /// its steps after each version's own, and its derived tables. A part with more versions
+    /// than the schema, or a table registered twice, is refused.
+    pub fn with_part(mut self, part: Part) -> Result<Schema> {
+        if part.versions.is_empty() || part.versions.len() > self.versions.len() {
+            return Err(Error::Registry(format!("a part of {} versions in a schema of {}", part.versions.len(), self.versions.len())));
+        }
+        let mut tables: Vec<Table> = Vec::new();
+        for i in 0..self.versions.len() {
+            if let Some(v) = part.versions.get(i) {
+                tables = v.tables.clone();
+                self.part_steps[i].push(v.step);
+            }
+            for t in &tables {
+                t.validate()?;
+                if self.versions[i].tables.iter().any(|o| o.name.eq_ignore_ascii_case(t.name)) {
+                    return Err(Error::Registry(format!("{} is registered twice", t.name)));
+                }
+                self.versions[i].tables.push(*t);
+            }
+        }
+        self.with_derived(part.derived)
+    }
+
+    /// The steps the parts added to version `n`, after its own.
+    pub(crate) fn part_steps(&self, n: i64) -> &[Step] {
+        &self.part_steps[n as usize - 1]
     }
 
     /// Registers local, unsynced tables of the newest version as derived: each holds only

@@ -7,7 +7,7 @@
 //! everywhere, so there is one record of a message.
 
 use workriver::access::chat::{self, Place, Scope};
-use workriver::access::{AgentRef, AgentRow, BlindTask, Caller, Connection, Facts, Principal, Role};
+use workriver::access::{AgentRef, AgentRow, BlindTask, Caller, Connection, Error, Facts, Principal, Role};
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
 use workriver::inputs::Counter;
 use workriver_chat::{self as wc, Chat, Ord};
@@ -167,7 +167,11 @@ impl Others<Sqlite> for Stand {
     }
 
     fn ordered_in(&self, view: &View<'_>, message: &MessageId, channel: &Place) -> Result<bool, Fault> {
-        let scope = chat::scope(self.b, view, &Principal::workriver()).map_err(fault_of)?;
+        // A storage fault keeps its kind; only a refusal of `access` becomes a refused read.
+        let scope = chat::scope(self.b, view, &Principal::workriver()).map_err(|e| match e {
+            Error::Fault(f) => f,
+            other => fault_of(other),
+        })?;
         match self.chat.full(view, &scope, message.clone()) {
             Ok(m) => Ok(&m.place == channel && m.pos.is_some()),
             Err(wc::Error::Refused(wc::Refusal::NoSuchMessage | wc::Refusal::OutOfScope)) => Ok(false),

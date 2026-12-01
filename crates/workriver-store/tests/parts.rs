@@ -1,0 +1,67 @@
+//! An owner's whole share of the schema, added in one call: its tables join each version, its
+//! steps run after the version's own, its derived tables are registered, all or nothing.
+
+mod common;
+
+use common::*;
+use workriver_store::rusqlite::{self, Connection};
+use workriver_store::{Error, Part, Replace, Schema, Version};
+
+fn note_only(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(NOTE_DDL)
+}
+
+/// The counter's owner: its synced table and a table derived from it.
+fn counter_part(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(&format!("{COUNTER_DDL} CREATE TABLE seen(x INTEGER);"))
+}
+
+fn part() -> Part {
+    Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], derived: &["seen"] }
+}
+
+#[test]
+fn a_part_brings_its_tables_its_step_and_its_derived_tables_together() {
+    let schema = Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap().with_part(part()).unwrap();
+    let a = Machine::with(A, &schema);
+    let b = Machine::with(B, &schema);
+    // Its table is synced like the base's.
+    a.note(&P, "n1", "one").unwrap();
+    a.sql(&P, "INSERT INTO counter VALUES ('c', 'hub', 1)").unwrap();
+    carry(&a, &b, &P).unwrap();
+    let counted: i64 = b.raw().query_row("SELECT count(*) FROM counter", [], |r| r.get(0)).unwrap();
+    assert_eq!(counted, 1);
+    // Its derived table is emptied by a whole content.
+    b.sql(&m(B), "INSERT INTO seen VALUES (1)").unwrap();
+    b.store.apply_whole(&a.whole(&P), Replace::Ordinary).unwrap();
+    let seen: i64 = b.raw().query_row("SELECT count(*) FROM seen", [], |r| r.get(0)).unwrap();
+    assert_eq!(seen, 0);
+}
+
+#[test]
+fn a_later_version_keeps_a_part_s_last_tables_and_runs_only_its_own_step() {
+    let v1 = || Version { tables: vec![NOTE], step: note_only };
+    let one = Schema::new(vec![v1()]).unwrap().with_part(part()).unwrap();
+    let a = Machine::with(A, &one);
+    a.sql(&P, "INSERT INTO counter VALUES ('c', 'hub', 1)").unwrap();
+    let Machine { dir, store } = a;
+    drop(store);
+    // Version 2 changes nothing of the part: its table is still checked there, and kept.
+    let two = Schema::new(vec![v1(), Version { tables: vec![NOTE], step: |c| c.execute_batch("CREATE TABLE later(x INTEGER)") }]).unwrap().with_part(part()).unwrap();
+    let store = workriver_store::Store::open(&db(dir.path()), &mid(A), &two).unwrap();
+    assert_eq!(store.schema_version(), 2);
+    let counted: i64 = Connection::open(db(dir.path())).unwrap().query_row("SELECT count(*) FROM counter", [], |r| r.get(0)).unwrap();
+    assert_eq!(counted, 1);
+}
+
+#[test]
+fn a_part_that_does_not_fit_is_refused_whole() {
+    let base = || Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap();
+    let two = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }, Version { tables: vec![COUNTER], step: counter_part }], derived: &[] };
+    assert!(matches!(base().with_part(two), Err(Error::Registry(_))), "more versions than the schema");
+    let none = Part { versions: Vec::new(), derived: &["seen"] };
+    assert!(matches!(base().with_part(none), Err(Error::Registry(_))), "no version");
+    let twice = Part { versions: vec![Version { tables: vec![NOTE], step: note_only }], derived: &[] };
+    assert!(matches!(base().with_part(twice), Err(Error::Registry(_))), "a table registered twice");
+    assert!(matches!(base().with_part(part()).unwrap().with_part(part()), Err(Error::Registry(_))), "a part added twice");
+}
