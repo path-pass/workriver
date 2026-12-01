@@ -1104,6 +1104,14 @@ impl<'a> Run<'a> {
     /// writes a few to them and voids some, and one hand-over pass runs. Acceptances follow
     /// `ord` across agents: each recipient's first one it can take.
     fn probe_order(&mut self) {
+        // What is in the queue now comes before the probe's pass: handled first, so that
+        // the agents it picks are as the pass will find them.
+        for _ in 0..100_000 {
+            if self.d.queue.is_empty() {
+                break;
+            }
+            self.handle(Source::Queue);
+        }
         let f = self.f;
         let busy: HashSet<AgentId> = f.in_progress().into_iter().filter_map(|d| d.receipt.target.map(|(a, _)| a)).collect();
         let mut ready: Vec<Agent> = f
@@ -1363,11 +1371,13 @@ impl<'a> Run<'a> {
     /// every reaction runs until nothing changes.
     fn settle(&mut self) {
         self.note("settle".into());
-        for (a, g) in self.rt.sidecars() {
-            self.rt.silent(&a, g, false);
-            self.rt.revive(&a, g);
-        }
         for round in 0..20 {
+            // Every sidecar speaks and one that died comes back, also one that met a fault
+            // left pending in an earlier round.
+            for (a, g) in self.rt.sidecars() {
+                self.rt.silent(&a, g, false);
+                self.rt.revive(&a, g);
+            }
             let before = (self.rt.effects().len(), self.f.all(), self.f.in_progress().len());
             self.begin();
             let w = self.f.work();
