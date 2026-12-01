@@ -287,15 +287,17 @@ path changing the agent between them.
 | The row marked `working` when a prompt was decided | Written before the call, taken back if no turn started | Gone: only a notice writes `working` | runtime.md §12.1 |
 | What a call left in doubt | Asked again at start, at connect, at a deadline per agent | Gone: a request with no outcome is owed and is published again at `hello`. The one deadline left is for observing a `lost` agent again | runtime.md §12.1, §12.2 |
 | A command's answer | For a stop or close: the receipt as written; other paths waited for the agent's turn | Every command answers at once from its row | runtime.md §12.6 |
-| The spawn | A runtime call with its own action states; a spawn that returned late | The claim row; the daemon's task starts the sidecar child; its first `hello` completes the launch, its exit before one fails it | runtime.md §12.1 item 5; permissions.md X11, X25 |
+| The spawn | A runtime call with its own action states; a spawn that returned late | The claim row; the daemon's task starts the sidecar child; its first `hello` gets `owed`; the first report that the harness is up completes the launch, and a spawn error, `state stopped` or the present child's earlier exit fails it | runtime.md §12.1 item 5; permissions.md X11, X25 |
 | Order across agents | The hand-over pass, with a step per agent | Acceptances commit in `ord` across agents, one unit each; two sidecars' writes are not ordered with each other | code.md §2; permissions.md X8 |
 | A stop naming a turn that is not running | Decided by the daemon from its row | An older or dead generation: the daemon, at acceptance. Otherwise the sidecar says | runtime.md §12.6; inputs.md §2.4 |
 | Restart | The daemon's | Both sides, one table | runtime.md §12.7 |
 | N1's runtime interface and stand-in | Call and return; the stand-in answered calls | Publish requests, receive notices; the stand-in plays the sidecar with its queue; tests step both sides | runtime.md §12.8; R §9.1 |
 
+The subscription review specifies close-first publication, withdrawal by a fresh `owed`, and reconnect after a notice could not be applied. A receipt stays `accepted` while confirmation is pending; harness death settles outstanding requests. N1 also checks order, claims and the manager's try (runtime.md §12; inputs.md §1.4; data.md §6.2).
+
 Left to N2 by this: the frames and version; the event position and `events {after}`; the
-bounds of a connection; how the user reaches `dead` when a hung sidecar holds its lock, the
-one case in which a close cannot be immediate.
+bounds of a connection; how a hung sidecar holding its lock is resolved, including a
+silent child before its first `hello` while a close is refused.
 
 # Revision 3.3
 

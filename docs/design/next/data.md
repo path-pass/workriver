@@ -472,7 +472,8 @@ request on a machine; the page reads the one written by the request's own machin
 | `runs_model?`, `runs_version?` | What the harness of the present generation reports it really runs; emptied when a new generation is claimed |
 | `session?` | The harness's own session id; kept across generations, since a launch resumes it |
 | `generation` INTEGER, `turn` INTEGER | The turn only goes up within a generation; a new generation starts at 0 |
-| `start_error?` | Why the last launch failed, as the harness said it; emptied when a new generation is claimed |
+| `launch_try?` INTEGER | The project's `start_try` when this manager's generation was claimed. After a failed launch only a higher try starts it again |
+| `start_error?` | Why the last launch failed; emptied when a new generation is claimed |
 | `state` | `starting` / `idle` / `working` / `blocked` / `waiting_quota` / `lost` / `stopped` / `closed` |
 | `state_since`, `quota_until?` | |
 | `started_by` | An agent id, `human`, or `workriver` |

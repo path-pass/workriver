@@ -725,12 +725,15 @@ One machine. No agent runtime, no sync, no page. What stands in for them:
   [runtime.md](runtime.md) section 12.8: requests are published to it and it gives notices
   back; nothing is called and waited for. It holds the queue of its agent with a stop and a
   close that wait behind nothing, keeps the three states of an action id as a sidecar must,
-  **counts every write to its harness**, and can be told, independently: to lose a notice
-  while the effect happened; to die before the mark, after the mark, after the write, after
-  the outcome; to drop its connection and say `hello` again; to stay silent; to exit before
-  its first `hello`. Liveness has three answers and a prompt to a busy harness is reported
+  **counts every write to its harness**. It can drop the connection with an outcome still
+  undelivered after the effect; die before the mark, after the mark, after the write or
+  after the outcome; reconnect while awaiting confirmation; lose its harness; stay silent
+  before `hello` (the row stays `starting` in N1); or exit before reporting the harness up. Liveness has three answers and a prompt to a busy harness is reported
   `busy` and kept. It is compiled for tests only: `node` has no default runtime
-  ([code.md](code.md) section 4.3). The tests step both sides one event at a time. N1 covers
+  ([code.md](code.md) section 4.3). The tests choose each agent's next step, including a
+  commit's `Changed`. They check acceptances in `ord` across eligible agents, no new claim
+  or consumed start while a close is owed or the row is `lost`, and the manager's start try
+  across a user's close, a failed launch and a daemon restart (runtime 12.8). N1 covers
   one daemon and crash followed by restart, of the daemon and of a stand-in. N2 takes the data directory's file
   lock to exclude a second daemon on that directory.
 - **Merges are recorded only**: the script playing the teamlead calls `merge done` with a

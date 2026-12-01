@@ -187,8 +187,7 @@ Every notice is authorized as `sidecar(agent, generation)` and is **dropped, wit
 line, unless all hold**: it came on the connection that sent `hello` for that agent and
 generation, **and that connection is the one bound now** (a later `hello` for the same
 agent and generation takes the binding); that generation is the agent's present one; its
-close has not been accounted for. A row set `closed` at acceptance may still bind at
-`hello` and report the close. Both tokens end when the close is accounted for. **What each
+close has not been accounted for. Both tokens end when the close is accounted for. **What each
 notice may then change, and what it must match first (its turn, the row's state), is the
 table of [runtime.md](runtime.md) section 12.3**: a notice of
 an earlier turn, or a repeated one, does not move the row. Evidence
@@ -198,8 +197,8 @@ reaction named, in one transaction.
 
 | # | Notice | Target | Written by |
 |---|---|---|---|
-| S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. X11 for a row `starting`; X19 for the pending set. Reconcile outstanding actions |
-| S2 | `state`, `quota`, `compacted` | Its agent | X18: `agent.state`, `turn`, `quota_until`, `runs_model`; `machine_harness` quota; X9 for the message |
+| S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. A row `starting` stays so. X19 for the pending set. Publish the whole `owed`, close first |
+| S2 | `state`, `quota`, `compacted` | Its agent | X11 for a starting harness's first up report or launch failure; otherwise X18 for `agent.state`, `turn`, `quota_until`, `runs_model`; `machine_harness` quota; X9 for the message |
 | S3 | `pending` added | A request of its agent | X19: opens an `approval` row. A request of a turn that was running when the team ended is opened too. X9 for the message to the user |
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled`; X7 for the answer it is evidence for |
 | S5 | `outcome` of an action (for a prompt its echo); `busy` | An action of its agent | X7: the receipt of that action id, on the side that receipt lives |
@@ -245,12 +244,12 @@ Each runs as `workriver`, reads the present state, and is safe to run again
 | X3 | Close a finished team's teamlead | A `finished` team's teamlead | Idle, **and none of its requests pending** | The agent closed |
 | X4 | Order arrived messages | A message of another stream in a channel this machine orders | — | `chat_order` in this machine's ordering stream; keyed by the message's id |
 | X5 | Accept an input | An input that names this side and has no receipt | **Gate; settled; next in `ord`** | The receipt (`gate_receipt`, `approval_receipt`, `order_receipt` in M; `chat_delivery` in P for a manager, in M otherwise); for a gate, the task and its message |
-| X6 | Publish what is owed | A receipt in progress on this side, or a close with no outcome, of an agent whose sidecar is connected | Read from the rows on a change and at each `hello`, by the agent's task; its input is still here (else X7 ends it `input_lost`). The target was checked in the accepting unit and the sidecar is the one that says whether it still holds ([runtime.md](runtime.md) section 12.1). A sweep is the machine's daemon's own | Nothing; sends to the sidecar and does not wait |
-| X7 | Record or reconcile | A receipt `accepted` or `unconfirmed` without a reason, on this side, on its sidecar's `outcome` or `closed` notice, or, for a generation known dead, from the agent's file. **Also a final `no_echo`, `agent_gone` or `request_ended`, to `confirmed` only, on evidence matched to it** | — | That receipt; for an approval, its settlement; for a close, the agent's row; for a vanished input, `input_lost` |
+| X6 | Publish what is owed | A receipt in progress on this side, or a close with no outcome, of an agent whose sidecar is connected | Read from the rows on a change and at each `hello`, by the agent's task. Publish a close first. If X7 ends a vanished input `input_lost`, refresh the whole `owed` on the current connection. The target was checked in the accepting unit and the sidecar is the one that says whether it still holds ([runtime.md](runtime.md) section 12.1). A sweep is the machine's daemon's own | Nothing; sends to the sidecar and does not wait |
+| X7 | Record or reconcile | An `accepted` receipt, on this side, on its sidecar's `outcome` or `closed` notice, or, for a generation known dead, from the agent's file. **Also a final `no_echo`, `agent_gone` or `request_ended`, to `confirmed` only, on evidence matched to it** | — | That receipt; for an approval, its settlement; for a close, the agent's row; for a vanished input, `input_lost` |
 | X8 | Hand a message to an idle agent | The next waiting message for an agent on this side | The agent idle, of its present generation, **with no close accepted and its team not `stopped`**, checked in the accepting unit and nowhere later in the daemon; **the sidecar checks its record, then whether the harness is busy, and keeps a prompt it cannot write yet** ([runtime.md](runtime.md) section 12.5); no earlier delivery to it accepted and unissued; its scope allows the place (asked at acceptance only: an agent's scope does not change in its life). **Messages written in P are accepted in `ord` across agents: the pass walks the waiting inputs, not the agents, one accepting unit each**. **A message written in P: X5's gate. A message written in a machine stream: no gate** | As X5–X7 for a delivery; at the turn's end, its result |
 | X9 | Post a message for a record | The record just written | In that record's transaction and stream, by the reaction or command that writes the record. Its order row, when another machine orders the channel, is X4 there | `message` (and its order row when the streams agree) |
 | X10 | Recover an agent | A manager or teamlead whose process died: its row is `stopped`, never `lost` | The team working (a manager: its project open, page machine serving); **no close accepted for it**. Leave a teamlead whose last start failed (`team.fail_reason` set) to `intent start-again`. A manager whose launch failed waits for `project start-again` | The agent's row, a new generation |
-| X11 | Complete or fail a launch | An agent row `starting` for a generation | Still `starting` for that generation. What the launch reports (session, model, version) is taken from its first `hello`; the sidecar child's exit before one fails it. On success the agent is `idle`. For a teamlead, change the team to `working` only if it is still `starting`. On failure the agent is `stopped`, and for a teamlead, **when the team is `starting`**, `team.failed` with the reason; **a `working` team stays `working`, with the reason in `team.fail_reason`** (shown as Stuck). **A `hello` for a generation with a close owed is bound and answered with what is owed, the close; one for a generation the row has left is refused** | The agent's row; the team's row |
+| X11 | Complete or fail a launch | An agent row `starting` for a generation | Still `starting` for that generation. The first `hello` only binds and gets `owed`. A close in it is carried out before starting a harness. Otherwise the first report that the harness is up completes the unfenced launch with its session, model and version. A spawn failure, `state stopped` or the present child's exit before that report fails the launch. On success the agent takes the reported running state and turn. For a teamlead, change the team to `working` only if it is still `starting`. On failure the agent is `stopped`, and for a teamlead, **when the team is `starting`**, `team.failed` with the reason; **a `working` team stays `working`, with the reason in `team.fail_reason`** (shown as Stuck). **A `hello` for a generation with a close owed is bound and answered with what is owed, the close; one for a generation the row has left is refused** | The agent's row; the team's row |
 | X12 | Start and stop managers | Each open project | Page machine, serving. A project's manager is started unless **`manager_closed_try` is not below `project.start_try`** (the user closed it and has not started it again). After a failed launch it stays stopped with the reason until `project start-again` advances the try for that launch; a restart of the page service does not try again. A closed manager gets its new generation only once its close is accounted for ([runtime.md](runtime.md) section 12.4). Stopped when the service stops (`closed_by = workriver`) or the project is archived | The manager's `agent` row |
 | X13 | Detect harnesses | This machine | At the daemon's start; on P9 or L5; when a start failed for a missing harness | `machine_harness` |
 | X14 | Send an idle reminder | An idle agent, per [runtime.md](runtime.md) section 6 | Not already sent for this idle period; still idle since then, no close accepted, its team not `stopped`, not waiting on the user: all in the writing unit | `reminder`; a message |
@@ -282,10 +281,14 @@ Each runs as `workriver`, reads the present state, and is safe to run again
   of a turn (at once; nothing written after it; the held prompt `not_issued`); a prompt
   accepted before a close and read after it (not written); a stop and a close accepted
   while an earlier request has no outcome (the command answers at once); a request
-  published twice, and again after a daemon restart (one effect); a request committed with
+  published again after a daemon restart while its confirmation is pending (one write and
+  one outcome); a store fault applying an outcome (drop the binding, reconnect, settle);
+  a held prompt withdrawn by a fresh `owed`; a request committed with
   no sidecar connected (in progress; published at `hello`); a notice put in the channel by
   the connection's thread while another is applied (applied in order); a `hello` arriving
   while a lost connection is observed (the row is never left `lost` with a sidecar bound);
+  a replaced connection's end and an old child's exit (neither changes the row);
+  a first `hello` with no fence (still `starting` until the harness reports that it is up);
   a team stopped between X25's unit and the child's start (the sidecar starts no harness),
   and between X8's read and its accepting unit (no prompt); the end of turn 1, and `idle` of turn 1, after turn 2 began (the row
   stays `working`, 2); a liveness check across a reconnect with a turn running (never
