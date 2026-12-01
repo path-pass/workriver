@@ -296,15 +296,18 @@ pub enum Notice {
 }
 
 /// One action of a sidecar's record, as its file keeps it (runtime.md 2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recorded {
     Accepted,
     PossiblyIssued,
     Done(How),
+    /// A close carried out: what it ended and what it left (its outcome is the `closed`
+    /// notice, so its record keeps it whole).
+    Closed(CloseOutcome),
 }
 
 /// What reading a dead generation's file found of one action (runtime.md 12.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordRead {
     Found(Recorded),
     /// The file was read, and the sidecar never received this id.
@@ -354,6 +357,11 @@ pub trait Runtime: Send + Sync {
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// One action of a generation known dead, read from its file.
     fn recorded(&self, agent: &AgentId, generation: u32, action: &ActionId) -> RecordRead;
+    /// The marker sweep of a generation known dead (runtime.md 5, 12.2): every process left
+    /// on this machine with that generation's marker is ended where it still matches, and
+    /// what it found is said in a close's three kinds. A local action, as `observe` is: the
+    /// close of a dead generation is accounted for with it, in the same handling.
+    fn reap(&self, agent: &AgentId, generation: u32) -> CloseOutcome;
     /// The machine's own: the marker sweep of the named processes. Its outcome goes to the
     /// machine's handler as a [`Swept`].
     fn sweep(&self, action: &ActionId, processes: &[Process]);

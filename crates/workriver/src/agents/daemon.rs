@@ -104,7 +104,11 @@ where
                 match task.handle(&agents, event) {
                     Ok(Handled { observe_again: true }) => deadline = Some(Instant::now() + OBSERVE_AGAIN),
                     Ok(_) => {}
-                    Err(e) => tracing::warn!(agent = %task.agent(), error = %e, "an event of the agent's task failed"),
+                    // The failure ended the binding (`Task::handle`); the task observes again.
+                    Err(e) => {
+                        tracing::warn!(agent = %task.agent(), error = %e, "an event of the agent's task failed");
+                        deadline = Some(Instant::now() + OBSERVE_AGAIN);
+                    }
                 }
             }
         });

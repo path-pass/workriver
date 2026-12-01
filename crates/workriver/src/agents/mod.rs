@@ -334,10 +334,19 @@ pub enum CloseAccepted {
     NoTarget,
     /// It has moved to a newer generation: `agent_restarted`. Nothing changed.
     Restarted,
+    /// It is starting, or a start of it (a manager's or a teamlead's) is pending:
+    /// `agent_starting` (the user's decision 80). Nothing changed: the start stands.
+    Starting,
 }
 
+/// The words of `agent_starting` (inputs.md 1.2).
+pub const STARTING: &str = "It is starting. Close it once it has started.";
+
 /// The agent's part of a close's acceptance, in the accepting unit (opened for this machine
-/// `me`): the agent exists here and is that generation, or is already closed; then the fence.
+/// `me`): the agent exists here and is that generation, or is already closed; it is not
+/// `starting` and no start of it is pending (`agent_starting`, the user's decision 80: the
+/// start stands; workriver's own fences, X2's and X12's, do not come through here); then the
+/// fence.
 /// The user's close takes over a fence that is not yet accounted for, and records the counter
 /// as it stands now, so a later close of the user's is never lost behind an earlier one
 /// (runtime.md 12.4); another's close on a fence changes nothing. `inputs` calls it for the
@@ -353,6 +362,9 @@ pub fn accept_close<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mu
     if a.state == AgentState::Closed && a.close_outcome.is_some() {
         return Ok(CloseAccepted::AlreadyClosed);
     }
+    if a.state == AgentState::Starting || start_pending(b, B::view(unit), me, &a)? {
+        return Ok(CloseAccepted::Starting);
+    }
     if a.fenced() {
         if by == By::Human {
             a.closed_by = Some(By::Human);
@@ -363,6 +375,21 @@ pub fn accept_close<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mu
     }
     fence(b, unit, a, by)?;
     Ok(CloseAccepted::Fenced)
+}
+
+/// Whether a start of the user's or the manager's is recorded for this manager or teamlead
+/// and not yet taken up (inputs.md 2.4, W29): a teamlead's intent asks a `start_try` above
+/// its team's `tried`, for a team that may still start; a manager's project asks a
+/// `start_try` above the one its present generation was claimed at, while it wants a manager.
+fn start_pending<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, me: &MachineId, a: &Agent) -> Result<bool, Error> {
+    Ok(match (a.role, &a.intent) {
+        (Role::Teamlead, Some(i)) => match (work::intent(b, view, i)?, work::team(b, view, i, me)?) {
+            (Some(intent), Some(team)) => team.lead.as_ref() == Some(&a.id) && intent.start_try > team.tried && !matches!(team.state, TeamState::Finished | TeamState::Stopped),
+            _ => false,
+        },
+        (Role::Manager, None) => projects::project(b, view, &a.project)?.is_some_and(|pr| projects::manager_wanted(&pr) && a.launch_try.is_some_and(|t| t < pr.start_try)),
+        _ => false,
+    })
 }
 
 /// `access`' facts of an agent's binding, from `agents`' rows (and `work`'s blind review and
@@ -524,6 +551,15 @@ pub enum Frame {
     Notice(Notice),
 }
 
+/// An input waiting in X8's ordered pass: its `ord`, the agent of this machine it is for,
+/// and its delivery's key, which the pass takes up exactly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub ord: workriver_chat::Ord,
+    pub agent: AgentId,
+    pub key: DeliveryKey,
+}
+
 /// One reminder sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
@@ -659,7 +695,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
 
     /// T16 `agent close --generation G`: the teamlead, a worker of its intent; that
     /// generation, or already closed (an older one is refused: the teamlead never saw the
-    /// newer). Writes the fence: the close is owed to the agent's sidecar from then on.
+    /// newer); refused while it is `starting` (`agent_starting`, the user's decision 80). Writes the fence: the close is owed to the agent's sidecar from then on.
     /// OPEN: the teamlead's own receipt (X23, written in this unit: runtime.md 12.6) is
     /// `inputs`' table.
     pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
@@ -674,6 +710,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             match accept_close(self.b, unit, me, id, generation, By::Agent(by))? {
                 CloseAccepted::Restarted => Err(Error::Invalid(format!("{row}: agent {id} has moved to generation {}; look at it as it is now", a.generation))),
                 CloseAccepted::NoTarget => Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine"))),
+                CloseAccepted::Starting => Err(Error::Invalid(format!("{row}: agent_starting: agent {id}: {STARTING}"))),
                 done => Ok(done),
             }
         })
@@ -941,40 +978,55 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
 
     /// X8 for this machine (code.md 2, X8's row; chat.md 3.2; runtime.md 12.5): the waiting
     /// inputs of every side this machine answers for (its own, and P's for its managers) are
-    /// merged by `ord`, and for each its recipient's next message is taken up, **one accepting
-    /// unit per input**, so acceptances commit in `ord` across agents (a refused one, voided
-    /// say, takes that input's turn and passes nothing); then each idle agent's own next
-    /// messages (those written in a machine stream). An acceptance is the request:
+    /// merged by `ord`, and each is taken up as itself, **one accepting unit per input**, so
+    /// acceptances commit in `ord` across agents (a refused one, voided say, takes that input's
+    /// turn and passes nothing); then each idle agent's own next messages (those written in a
+    /// machine stream).
+    ///
+    /// What orders passes that overlap (two run at once, or one runs on a snapshot another has
+    /// already acted on): each slot accepts exactly the key it was read with, never "the
+    /// recipient's next", and chat's `accept` writes a key's receipt once (a key already
+    /// receipted answers `Already` and passes nothing) and only for an agent with nothing in
+    /// progress, in a unit the backend keeps serial with every other acceptance. Ords are
+    /// given in P by serial units in increasing order, so a snapshot that holds a key holds
+    /// every earlier key not yet receipted. So whichever pass reaches a slot first, a key is
+    /// never accepted in an earlier key's place, and each pass commits in `ord`. An acceptance is the request:
     /// the agent's task publishes it to the sidecar, which writes it when the agent is free.
     pub fn hand_over(&self) -> Result<Each<AgentId, Handed>, Error> {
-        let (inputs, idle) = self.b.read(|view| {
-            let mut inputs: Vec<(workriver_chat::Ord, AgentId)> = Vec::new();
-            let open = self.inputs(view)?;
-            for side in self.sides(view)? {
-                let mut after = None;
-                loop {
-                    let page = self.chat.waiting(view, &side, open, after, MOST_PER_PAGE)?;
-                    let Some(last) = page.last() else { break };
-                    after = last.ord;
-                    for p in &page {
-                        if let (Some(ord), Some(id)) = (p.ord, self.recipient(view, p)?) {
-                            inputs.push((ord, id));
-                        }
-                    }
-                }
-            }
-            inputs.sort_by_key(|(ord, _)| *ord);
-            let idle: Vec<AgentId> = self.b.in_states(O, view, self.me(), &[AgentState::Idle])?.into_iter().map(|a| a.id).collect();
-            Ok::<_, Error>((inputs, idle))
-        })?;
-        let mut out = Vec::new();
-        for (_, id) in inputs {
-            out.push(each("hand over", id.clone(), self.hand_next(&id)));
-        }
+        let (inputs, idle) = self.b.read(|view| Ok::<_, Error>((self.waiting_inputs(view)?, self.b.in_states(O, view, self.me(), &[AgentState::Idle])?.into_iter().map(|a| a.id).collect::<Vec<_>>())))?;
+        let mut out = self.hand_inputs(&inputs);
         for id in idle {
             out.push(each("hand over", id.clone(), self.hand_one(&id)));
         }
         Ok(out)
+    }
+
+    /// The first half of X8's ordered pass: the inputs waiting on every side this machine
+    /// answers for, merged by `ord`, each with the agent of this machine it is for.
+    pub fn waiting_inputs(&self, view: &B::View<'_>) -> Result<Vec<Waiting>, Error> {
+        let mut inputs: Vec<Waiting> = Vec::new();
+        let open = self.inputs(view)?;
+        for side in self.sides(view)? {
+            let mut after = None;
+            loop {
+                let page = self.chat.waiting(view, &side, open, after, MOST_PER_PAGE)?;
+                let Some(last) = page.last() else { break };
+                after = last.ord;
+                for p in &page {
+                    if let (Some(ord), Some(agent)) = (p.ord, self.recipient(view, p)?) {
+                        inputs.push(Waiting { ord, agent, key: p.key.clone() });
+                    }
+                }
+            }
+        }
+        inputs.sort_by_key(|w| w.ord);
+        Ok(inputs)
+    }
+
+    /// The second half: each input taken up as itself, in the order given, one accepting unit
+    /// each. Passes may overlap: what orders them is said at [`Agents::hand_over`].
+    pub fn hand_inputs(&self, inputs: &[Waiting]) -> Each<AgentId, Handed> {
+        inputs.iter().map(|w| each("hand over", w.agent.clone(), self.hand_key(&w.agent, &w.key))).collect()
     }
 
     /// The agent of this machine a waiting input is for, if it is here.
@@ -1008,6 +1060,28 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             }
         }
         Ok(Handed::Refused)
+    }
+
+    /// One input of the ordered pass, exactly as read: accepted for its recipient `id` if that
+    /// agent may take it now (as `hand_next` checks), else nothing.
+    fn hand_key(&self, id: &AgentId, key: &DeliveryKey) -> Result<Handed, Error> {
+        let side = self.delivery_side(id, key)?;
+        let taken = self.b.write(&side, |unit| {
+            let view = B::view(unit);
+            let now = self.row(view, id)?;
+            authorize(&Principal::workriver(), Action::HandMessage, &Target::agent(reference(&now)))?;
+            if now.state != AgentState::Idle || now.fenced() || &now.machine != self.me() || self.team_stopped(view, &now)? {
+                return Ok(Taken::Later);
+            }
+            let scope = self.scope(view, &now)?;
+            let held = self.inputs(view)?;
+            Ok::<_, Error>(self.chat.accept(unit, key.clone(), Some(To { scope: &scope, generation: now.generation }), Accept::Accepted, held)?)
+        })?;
+        Ok(match taken {
+            Taken::Accepted => Handed::Accepted(key.clone()),
+            Taken::NotAccepted(_) => Handed::Refused,
+            Taken::Already(_) | Taken::Later => Handed::Nothing,
+        })
     }
 
     fn hand_next(&self, id: &AgentId) -> Result<Handed, Error> {

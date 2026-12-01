@@ -1460,6 +1460,296 @@ fn the_daemon_runs_one_task_per_agent_and_hands_it_the_events() {
     });
 }
 
+// --- the fix round after the rebuild's reviews: the stand-in as the sidecar, and the
+// rules of the text ---
+
+#[test]
+fn a_deduplicating_retry_of_an_earlier_life_waits_while_a_turn_runs_or_a_request_is_open() {
+    // runtime.md 12.5: the recovery of a mark from before the sidecar's own start consults the
+    // harness's state like any prompt.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    r.rt.dedupes_prompts(true);
+    accept(&r, &w);
+    r.rt.fail_next(Fault::DieAfterMark);
+    r.run();
+    assert_eq!(r.rt.prompts_of(&w).len(), 0, "it died before the write");
+    assert!(r.rt.revive(&w, 1));
+    assert_eq!(r.rt.own_turn(&w, 1), Some(1));
+    assert!(r.rt.request(&w, 1, true));
+    r.run();
+    assert_eq!(r.rt.prompts_of(&w).len(), 0, "kept behind the running turn and its open request");
+    assert!(r.rt.holds(&w, 1));
+    assert_eq!(r.rt.running(&w, 1), Some(1));
+    assert!(r.rt.request(&w, 1, false));
+    r.rt.end_turn(&w, 1, Ended::Finished, Posts::Unknown);
+    r.run();
+    assert_eq!(r.rt.prompts_of(&w).len(), 1);
+    assert_eq!(r.rt.count(|e| matches!(e, Effect::Prompt { busy: true, .. })), 0);
+    assert_eq!(r.rt.running(&w, 1), Some(2));
+    assert_eq!(receipt_of_assigned(&r, &c, &t).progress, Progress::Confirmed);
+}
+
+#[test]
+fn a_new_connection_acts_on_nothing_published_on_the_old_one() {
+    // runtime.md 12.1 item 2: the inbox is the binding's; the new connection's `owed` is the
+    // only source of what is asked.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    accept(&r, &w);
+    r.changed_all();
+    r.daemon();
+    assert!(r.rt.pending(&w, 1).1 > 0, "published, not read yet");
+    assert!(r.rt.drop_conn(&w, 1) && r.deliver(&w, 1));
+    r.daemon();
+    assert_eq!(r.user_close(&w, 1), CloseAccepted::Fenced);
+    assert!(r.rt.connect(&w, 1));
+    assert!(!r.rt.read(&w, 1), "nothing to read before this connection's own `owed`");
+    r.run();
+    assert_eq!(r.rt.prompts_of(&w).len(), 0);
+    assert_eq!(r.row(&w).state, AgentState::Closed);
+    assert_eq!(receipt_of_assigned(&r, &c, &t).reason, Some(Reason::NotIssued));
+}
+
+#[test]
+fn a_close_reports_what_carried_its_marker_whether_its_sidecar_closed_it_or_it_was_dead() {
+    for dead in [false, true] {
+        let r = Rig::new();
+        let c = r.crew("c");
+        let w = r.worker(&c, "w");
+        let p = Process { pid: 93, start: "marker-process-93".into(), marker: format!("{w}/1") };
+        r.rt.leave(p.clone(), true);
+        if dead {
+            r.rt.die(&w, 1);
+            r.run();
+            assert_eq!(r.row(&w).state, AgentState::Stopped);
+        }
+        assert_eq!(r.user_close(&w, 1), CloseAccepted::Fenced);
+        r.run();
+        assert!(r.close_outcome(&w, 1).unwrap().contains("marker-process-93"), "dead: {dead}");
+        assert_eq!(r.rt.count(|e| matches!(e, Effect::Signal { process } if process.pid == 93)), 1);
+        // A later sweep finds nothing left to signal.
+        r.ag().dispatch_sweep(&ActionId::order("later"), &[p]).unwrap();
+        assert_eq!(r.rt.count(|e| matches!(e, Effect::Signal { process } if process.pid == 93)), 1);
+    }
+    // A close recorded before its sidecar died keeps what it ended.
+    let r = Rig::new();
+    let c = r.crew("c");
+    let w = r.worker(&c, "w");
+    r.user_close(&w, 1);
+    r.rt.fail_next(Fault::DieAfterOutcome);
+    r.run();
+    assert_eq!(r.closes_of(&w), 1);
+    assert!(r.row(&w).accounted());
+    let report: serde_json::Value = serde_json::from_str(&r.close_outcome(&w, 1).unwrap()).unwrap();
+    assert_eq!(report["ended"].as_array().unwrap().len(), 1, "the harness it ended: {report}");
+}
+
+#[test]
+fn an_answer_settles_only_the_request_it_names_and_meets_each_fault() {
+    let answer = |request: &str| Request { action: ActionId::order("reply"), generation: 1, what: Asked::Answer { request: request.into(), answer: "yes".into() } };
+    let answers = |r: &Rig, w: &AgentId| r.rt.count(|e| matches!(e, Effect::Answer { agent: x, .. } if x == w));
+    let blocked = |r: &Rig| {
+        let c = r.crew("c");
+        let w = r.worker(&c, "w");
+        r.rt.own_turn(&w, 1);
+        assert!(r.rt.request(&w, 1, true));
+        w
+    };
+    // An answer naming a request that ended does not settle the one open.
+    let r = Rig::new();
+    let w = blocked(&r);
+    let open = r.rt.open_request_id(&w, 1).unwrap();
+    assert!(r.rt.publish(r.bound(&w).unwrap().0, &[answer("an-ended-request")]));
+    assert!(r.rt.read(&w, 1));
+    assert_eq!(answers(&r, &w), 0);
+    assert_eq!(r.rt.open_request_id(&w, 1), Some(open));
+    assert_eq!(r.rt.record(&w, 1, &ActionId::order("reply")), Some(Recorded::Done(How::NotWritten(Unwritten::RequestEnded))));
+    // The one it names, with each fault after the write.
+    for (fault, left) in [(Fault::DieAfterWrite, Recorded::PossiblyIssued), (Fault::DieAfterOutcome, Recorded::Done(How::Done(Done::Answered)))] {
+        let r = Rig::new();
+        let w = blocked(&r);
+        let open = r.rt.open_request_id(&w, 1).unwrap();
+        r.rt.fail_next(fault);
+        assert!(r.rt.publish(r.bound(&w).unwrap().0, &[answer(&open)]));
+        assert!(r.rt.read(&w, 1));
+        assert_eq!(answers(&r, &w), 1);
+        assert!(!r.rt.alive(&w, 1), "{fault:?}: it died there");
+        assert!(!r.rt.open_request(&w, 1));
+        assert_eq!(r.rt.record(&w, 1, &ActionId::order("reply")), Some(left));
+    }
+}
+
+#[test]
+fn a_stop_written_before_its_sidecar_died_is_recovered_as_having_stopped_its_turn() {
+    // inputs.md 1.4: the sole stop issued for that exact turn, whose end names it.
+    let r = Rig::new();
+    let c = r.crew("s");
+    let w = r.worker(&c, "w");
+    r.rt.own_turn(&w, 1);
+    r.run();
+    let Stopping::Accepted(action) = r.ag().stop_turn(&c.tl, &w, 1, 1).unwrap() else { panic!() };
+    r.rt.fail_next(Fault::DieAfterWrite);
+    r.run();
+    assert!(r.rt.revive(&w, 1));
+    r.run();
+    assert_eq!(r.rt.count(|e| matches!(e, Effect::Interrupt { action: a, .. } if a == &action)), 1);
+    let orders = r.w.n.orders();
+    let row = orders.iter().find(|(a, ..)| a == &action).unwrap();
+    assert_eq!(row.2.as_deref(), Some("Done(Interrupted { turn: 1 })"));
+}
+
+#[test]
+fn a_child_s_exit_before_its_harness_was_up_fails_the_launch_once_the_generation_is_dead() {
+    // runtime.md 12.1 item 5 and X11: the exit is kept while the generation is not known
+    // dead, and the launch fails with it then; nothing is launched again.
+    let r = Rig::new();
+    let c = r.crew("c");
+    let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
+    r.tell(&w, Event::Changed);
+    r.daemon();
+    assert!(r.rt.connect(&w, 1) && r.deliver(&w, 1));
+    r.daemon();
+    assert!(r.rt.work(&w, 1), "its harness starts");
+    assert!(r.rt.die_alone(&w, 1));
+    r.settle(false);
+    assert_eq!(r.row(&w).state, AgentState::Starting, "not known: its harness lives");
+    assert!(r.rt.die(&w, 1));
+    r.tell(&w, Event::Deadline);
+    r.settle(true);
+    let row = r.row(&w);
+    assert_eq!((row.state, row.generation, r.spawns_of(&w)), (AgentState::Stopped, 1, 1));
+    assert_eq!(row.start_error.as_deref(), Some("the sidecar died"));
+}
+
+#[test]
+fn a_prompt_written_before_its_recipient_s_scope_narrowed_is_settled_by_its_sidecar() {
+    // chat.md 3.2 and 5: the scope is asked once, at acceptance; publication never asks it
+    // again, so a prompt already written is never ended `not_issued` by a later change.
+    for issued in [false, true] {
+        let r = Rig::new();
+        let (c, w, t) = assigned(&r);
+        if issued {
+            accept(&r, &w);
+            r.changed_all();
+            r.settle(false);
+            assert_eq!(r.rt.prompts_of(&w).len(), 1, "written, its confirmation still to come");
+        }
+        let task = r.work().add_task(&c.tl, &c.intent, &NewTask { blind: true, reviews: Some(t.clone()), ..new_task(Kind::Review, "blind") }).unwrap();
+        r.work().assign(&c.tl, &task, &w).unwrap();
+        if issued {
+            r.run();
+            assert_eq!(r.rt.prompts_of(&w).len(), 1);
+            assert_eq!(receipt_of_assigned(&r, &c, &t).progress, Progress::Confirmed);
+        } else {
+            r.ag().hand_over().map(done).unwrap();
+            assert_eq!(receipt_of_assigned(&r, &c, &t).reason, Some(Reason::NotVisible), "asked at acceptance");
+            assert!(r.rt.prompts_of(&w).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_close_of_an_agent_starting_or_with_a_start_pending_is_refused_and_the_start_stands() {
+    // The user's decision 80 (inputs.md 2.4, W29, T16): for the user and the teamlead alike.
+    let r = Rig::new();
+    let c = r.crew("c");
+    let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
+    invalid(r.ag().close(&c.tl, &w, 1), "agent_starting");
+    assert_eq!(r.user_close(&w, 1), CloseAccepted::Starting);
+    assert!(!r.row(&w).fenced());
+    r.run();
+    assert_eq!((r.row(&w).state, r.spawns_of(&w)), (AgentState::Idle, 1), "the start stood");
+    assert_eq!(r.ag().close(&c.tl, &w, 1).unwrap(), CloseAccepted::Fenced);
+    // A teamlead whose start the user asked for and X1 has not taken up yet.
+    r.rt.die(&c.lead, 1);
+    r.run();
+    assert_eq!(r.row(&c.lead).state, AgentState::Stopped);
+    r.work().start_team_again(&r.w.user, &c.intent).unwrap();
+    assert_eq!(r.user_close(&c.lead, 1), CloseAccepted::Starting);
+    r.work().start_team(&Caller::workriver(), &c.intent).unwrap();
+    assert_eq!(r.row(&c.lead).generation, 2);
+    assert_eq!(r.user_close(&c.lead, 2), CloseAccepted::Starting);
+    r.run();
+    assert_eq!(r.user_close(&c.lead, 2), CloseAccepted::Fenced);
+    // workriver's own fence on a starting row (X2) is not refused: see
+    // a_close_committed_between_the_spawn_and_the_first_owed_starts_no_harness.
+}
+
+#[test]
+fn hand_over_passes_that_overlap_accept_inputs_in_ord() {
+    // One pass reads A1, B2, A3; another takes up A1 (voided) before the first goes on. The
+    // first must not accept A3 in A1's place before B2.
+    let r = Rig::new();
+    let c = r.crew("o");
+    let a = r.worker(&c, "a");
+    let b = r.worker(&c, "b");
+    use workriver_chat::Recipient::Agent as ToAgent;
+    for id in [&a, &b, &a] {
+        user_post(&r, &c.intent, ToAgent(id.clone()));
+    }
+    let first = r.messages(&channel(&c.intent)).into_iter().find(|m| m.recipient == Some(ToAgent(a.clone()))).unwrap().id;
+    let n = &r.w.n;
+    n.b.write(&Side::Project, |u| {
+        let v = Sqlite::view(u);
+        let scope = workriver::access::chat::scope(n.b, v, &r.w.user.principal(v)?)?;
+        Ok::<_, Error>(n.chat.request_void(u, &scope, first.clone())?)
+    })
+    .unwrap();
+    let read = n.b.read(|v| r.ag().waiting_inputs(v)).unwrap();
+    assert_eq!(read.iter().map(|w| w.agent.clone()).collect::<Vec<_>>(), [a.clone(), b.clone(), a.clone()]);
+    let other = done(r.ag().hand_inputs(&read[..1]));
+    assert_eq!(other, [(a.clone(), Handed::Refused)]);
+    let accepted: Vec<AgentId> = done(r.ag().hand_inputs(&read)).into_iter().filter(|(_, h)| matches!(h, Handed::Accepted(_))).map(|(id, _)| id).collect();
+    assert_eq!(accepted, [b, a]);
+}
+
+#[test]
+fn a_failed_unit_ends_the_binding_and_the_task_observes_again() {
+    // runtime.md 12.3: a failed unit ends the binding; the task's loop observes again at its
+    // deadline after any failure (daemon.rs), so nothing is left with no event to wake it.
+    let r = Rig::new();
+    let (c, w, t) = assigned(&r);
+    accept(&r, &w);
+    assert!(r.rt.drop_conn(&w, 1) && r.deliver(&w, 1));
+    r.daemon();
+    assert!(r.rt.connect(&w, 1) && r.deliver(&w, 1));
+    let raw = r.w.n.raw();
+    raw.execute_batch("ALTER TABLE chat_delivery RENAME TO hidden_delivery;").unwrap();
+    assert!(r.handle(&w).unwrap().is_err(), "the first `owed` cannot be read");
+    raw.execute_batch("ALTER TABLE hidden_delivery RENAME TO chat_delivery;").unwrap();
+    assert_eq!(r.bound(&w), None, "the binding is ended");
+    assert_eq!(r.rt.conn(&w, 1), None, "and its connection hung up");
+    r.settle(true);
+    assert_eq!(r.rt.prompts_of(&w).len(), 1, "its next `hello` gets the `owed` again");
+    assert_eq!(receipt_of_assigned(&r, &c, &t).progress, Progress::Confirmed);
+
+    // A notice that cannot be applied, from a sidecar that then falls silent and dies: the
+    // deadline the loop keeps after the failure finds it dead.
+    let r = Rig::new();
+    let (_c, w, _) = assigned(&r);
+    accept(&r, &w);
+    r.changed_all();
+    r.settle(false);
+    assert!(r.rt.confirm(&w, 1));
+    let raw = r.w.n.raw();
+    raw.execute_batch("CREATE TRIGGER miss BEFORE UPDATE ON chat_delivery BEGIN SELECT RAISE(ABORT, 'fault'); END;").unwrap();
+    while r.deliver(&w, 1) {
+        if r.handle(&w).is_some_and(|h| h.is_err()) {
+            break;
+        }
+    }
+    raw.execute_batch("DROP TRIGGER miss;").unwrap();
+    assert_eq!(r.bound(&w), None);
+    r.rt.silent(&w, 1, true);
+    assert!(r.rt.die(&w, 1));
+    while r.deliver(&w, 1) {}
+    r.daemon();
+    r.tell(&w, Event::Deadline);
+    r.daemon();
+    assert_eq!(r.row(&w).state, AgentState::Stopped);
+}
+
 // --- helpers ---
 
 /// A message by the user to `to` in the intent's channel, written in P with its `ord`.

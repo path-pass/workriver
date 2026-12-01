@@ -14,7 +14,11 @@
 //!
 //! `AGENTS_SEEDS=a..b` runs those seeds; `AGENTS_STEPS=n` the steps of each; `AGENTS_LOG=n`
 //! shows the last n steps of a failed seed; `AGENTS_STATS=1` prints how often each kind of
-//! step ran.
+//! step ran; `AGENTS_IGNORE=I18,I21` sets those invariants aside (a seed stops at its first
+//! violation, so one class can hide another).
+//!
+//! A third of the seeds are focused: each kind of step, harness event and fault is weighted
+//! by a random square, so that long chains of a few kinds come up.
 
 mod node;
 
@@ -54,6 +58,10 @@ const ORDER: &str = "I14 inputs written in P are accepted in ord across agents: 
 const STOP_REACHES: &str = "I15 a stop of a turn that runs, with no close accepted, reaches the harness once its sidecar is connected";
 const NO_CLAIM: &str = "I16 no generation is claimed while a close is owed or the row is lost";
 const ONE_OUTCOME: &str = "I17 every request has exactly one outcome: a final receipt only ever becomes confirmed";
+const CLOSE_WHILE_STARTING: &str = "I21 no close of the user's or a teamlead's is accepted while its agent is starting (the user's decision 80)";
+const RELAUNCH: &str = "I22 the daemon claims a launch again by itself only when an earlier daemon may have spawned it; one whose child it saw exit before its harness was up fails instead";
+const STOP_TRUE: &str = "I23 a stop is answered `already_ended` only when it interrupted nothing";
+const INBOX: &str = "I18 a sidecar writes to its harness only what was published to it on the connection it holds: its inbox is that binding's";
 
 // --- a small generator ---
 
@@ -254,6 +262,11 @@ struct Book {
 
 impl Book {
     fn violate(&mut self, which: &str, detail: String) {
+        // `AGENTS_IGNORE=I18,I21` sets those invariants aside, to see what else a build breaks.
+        let ignored = std::env::var("AGENTS_IGNORE").unwrap_or_default();
+        if ignored.split(',').any(|i| !i.is_empty() && which.split_whitespace().next() == Some(i)) {
+            return;
+        }
         if self.violations.len() < 20 {
             self.violations.push(format!("{which}: {detail}"));
         }
@@ -292,6 +305,69 @@ struct Run<'a> {
     stats: BTreeMap<&'static str, usize>,
     /// Sidecars told to be silent.
     silenced: Vec<(AgentId, u32)>,
+    /// What each connection was given: every action of every `owed` published on it.
+    published_on: HashMap<Conn, HashSet<String>>,
+    /// How often each kind of step is chosen ([`KINDS`]): a third of the seeds lean hard on a
+    /// few kinds, so that long chains of one kind (faults, harness turns) come up.
+    weights: Vec<u32>,
+    harness_w: Vec<u32>,
+    fault_w: Vec<u32>,
+    /// The generations that were `starting` when the daemon last started: an earlier daemon
+    /// may have spawned them.
+    starting_at_restart: HashSet<(AgentId, u32)>,
+    /// The tasks the teamleads made, by intent: what a review can review.
+    made: Vec<(IntentId, workriver::ids::TaskId)>,
+}
+
+/// The kinds of step and their weights in an ordinary seed.
+const KINDS: [(&str, u32); 12] =
+    [("pass", 8), ("command", 12), ("handle", 22), ("sidecar", 30), ("harness", 9), ("fault", 4), ("restart", 1), ("deadline", 1), ("quiet", 1), ("order", 2), ("stop", 3), ("race", 7)];
+
+/// Harness events (a turn ends, one starts by itself, a request opens or settles, the quota
+/// ends, it comes back) and faults (a write that meets a fault, a dropped connection, a death
+/// alone, a revival, a death with the harness, the harness's death, silence), by weight.
+const HARNESS: [u32; 5] = [6, 1, 1, 1, 1];
+const FAULTS: [u32; 7] = [4, 2, 1, 2, 1, 1, 1];
+
+/// The index chosen among `weights`.
+fn pick(rng: &mut Rng, weights: &[u32]) -> usize {
+    let total: u32 = weights.iter().sum();
+    let mut at = rng.below(total.max(1) as usize) as u32;
+    for (k, w) in weights.iter().enumerate() {
+        if at < *w {
+            return k;
+        }
+        at -= w;
+    }
+    weights.len() - 1
+}
+
+/// Weights as given, or, in a focused seed, each scaled by a random square (never all zero).
+fn focus(seed: u64, salt: u64, base: &[u32]) -> Vec<u32> {
+    if !seed.is_multiple_of(3) {
+        return base.to_vec();
+    }
+    let mut rng = Rng(seed ^ salt);
+    let w: Vec<u32> = base.iter().map(|w| w * (rng.below(4) as u32).pow(2)).collect();
+    if w.iter().all(|w| *w == 0) { base.to_vec() } else { w }
+}
+
+/// The weights of a seed: as [`KINDS`] says, or, for a third of the seeds, each scaled by a
+/// random square (zero included), handling, the sidecars' steps and the commands never below
+/// their own.
+fn weights(seed: u64) -> Vec<u32> {
+    let mut rng = Rng(seed ^ 0x5eed_f0c5);
+    if !seed.is_multiple_of(3) {
+        return KINDS.iter().map(|(_, w)| *w).collect();
+    }
+    KINDS
+        .iter()
+        .map(|(k, w)| {
+            let r = rng.below(4) as u32;
+            let scaled = w * r * r;
+            if matches!(*k, "handle" | "sidecar" | "command") { scaled.max(*w) } else { scaled }
+        })
+        .collect()
 }
 
 impl<'a> Run<'a> {
@@ -338,7 +414,21 @@ impl<'a> Run<'a> {
         let before = self.f.row(a);
         let stopped = before.as_ref().is_some_and(|r| self.f.stopped(r));
         let effects = self.rt.effects().len();
+        let (published, bound_before) = (self.rt.published(), task.bound());
+        let hello_on = if let Event::Connected { conn, generation, .. } = &e { Some((*conn, *generation)) } else { None };
         let r = api::handle(&mut task, &self.ag(), e);
+        // What it published, it published on the connection it held: what is owed to that
+        // generation now (the deliveries in progress for it and the stops accepted for it).
+        if self.rt.published() > published
+            && let Some((conn, g)) = task.bound().or(bound_before).or(hello_on)
+        {
+            let owed = self.owed_now(a, g);
+            self.published_on.entry(conn).or_default().extend(owed);
+        }
+        if r.is_err() {
+            // The task's loop observes again after a failure.
+            self.d.deadlines.insert(a.clone());
+        }
         // A spawn is the task's, from the row it handled: `starting` for that generation and
         // fenced by nobody, or the next one it claimed in place of a spawn known dead.
         for e in self.rt.effects()[effects..].to_vec() {
@@ -352,6 +442,12 @@ impl<'a> Run<'a> {
                 }
                 if self.user_closed.contains(&agent) {
                     self.book.violate(USER_CLOSE, format!("spawn of {agent}/{generation}, which the user closed"));
+                }
+                // A claim the task made by itself, in place of a launch known dead.
+                if let Some(r) = before.as_ref().filter(|r| r.generation + 1 == generation)
+                    && !self.starting_at_restart.contains(&(agent.clone(), r.generation))
+                {
+                    self.book.violate(RELAUNCH, format!("{agent}/{} was launched again as {generation} by the daemon, which spawned it in its present life", r.generation));
                 }
             }
         }
@@ -381,6 +477,33 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// What is owed to `a`'s generation `g` now: its deliveries in progress and its stops.
+    fn owed_now(&self, a: &AgentId, g: u32) -> HashSet<String> {
+        let target = Some((a.clone(), g));
+        let mut out: HashSet<String> = self.f.in_progress().into_iter().filter(|d| d.receipt.target == target).map(|d| agents::ActionId::delivery(&d.key).to_string()).collect();
+        out.extend(self.f.n.orders().into_iter().filter(|(_, state, _, who, at)| state == "accepted" && who == a && *at == g).map(|(action, ..)| action.to_string()));
+        out
+    }
+
+    /// One step of `a`'s sidecar of generation `g` that may write to its harness; what it
+    /// writes is checked against what its present connection was given (I18).
+    fn act(&mut self, a: &AgentId, g: u32, op: impl FnOnce(&StandIn) -> bool) -> bool {
+        let conn = self.rt.conn(a, g);
+        let seen = self.rt.effects().len();
+        let did = op(self.rt);
+        for e in self.rt.effects()[seen..].to_vec() {
+            let action = match &e {
+                Effect::Prompt { agent, generation, action, .. } | Effect::Interrupt { agent, generation, action, .. } | Effect::Answer { agent, generation, action, .. } if agent == a && *generation == g => action.to_string(),
+                _ => continue,
+            };
+            let given = conn.and_then(|c| self.published_on.get(&c)).is_some_and(|s| s.contains(&action));
+            if !given {
+                self.book.violate(INBOX, format!("{action} written to {a}/{g} on {conn:?}, which was never given it"));
+            }
+        }
+        did
+    }
+
     fn handle_any(&mut self) {
         let waiting: Vec<AgentId> = self.d.queues.iter().filter(|(_, q)| !q.is_empty()).map(|(a, _)| a.clone()).collect();
         if let Some(a) = self.rng.pick(&waiting) {
@@ -400,6 +523,7 @@ impl<'a> Run<'a> {
 
     fn restart(&mut self) {
         self.note("restart: the daemon dies".into());
+        self.starting_at_restart = self.f.all().into_iter().filter(|a| a.state == AgentState::Starting).map(|a| (a.id.clone(), a.generation)).collect();
         self.rt.daemon_gone();
         self.d = Daemon::default();
         match api::tasks_at_start(&self.ag()) {
@@ -445,8 +569,8 @@ impl<'a> Run<'a> {
                 let did = match op {
                     0 => self.rt.connect(&a, g),
                     1 => self.deliver(&a, g),
-                    2 => self.rt.read(&a, g),
-                    3 => self.rt.work(&a, g),
+                    2 => self.act(&a, g, |rt| rt.read(&a, g)),
+                    3 => self.act(&a, g, |rt| rt.work(&a, g)),
                     _ => self.rt.confirm(&a, g),
                 };
                 if did {
@@ -458,29 +582,45 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn harness_event(&mut self) {
+    /// Mostly a sidecar on which `fit` says the step can take effect; else any.
+    fn pick_sidecar(&mut self, fit: impl Fn(&StandIn, &AgentId, u32) -> bool) -> Option<(AgentId, u32)> {
         let all = self.rt.sidecars();
-        let Some((a, g)) = self.rng.pick(&all) else { return };
-        match self.rng.below(10) {
-            0..=5 => {
+        let rt = self.rt;
+        let fitting: Vec<(AgentId, u32)> = all.iter().filter(|(a, g)| fit(rt, a, *g)).cloned().collect();
+        let from = if !fitting.is_empty() && self.rng.chance(80) { fitting } else { all };
+        self.rng.pick(&from)
+    }
+
+    fn harness_event(&mut self) {
+        let kind = pick(&mut self.rng, &self.harness_w);
+        let Some((a, g)) = self.pick_sidecar(|rt, a, g| match kind {
+            0 | 2 => rt.running(a, g).is_some(),
+            1 => rt.harness_up(a, g) && rt.running(a, g).is_none(),
+            _ => rt.harness_up(a, g),
+        }) else {
+            return;
+        };
+        match kind {
+            0 => {
                 let how = if self.rng.chance(20) { Ended::Interrupted } else { Ended::Finished };
                 let posts = if self.rng.chance(30) { Posts::Complete } else { Posts::Unknown };
                 if let Some(t) = self.rt.end_turn(&a, g, how, posts) {
                     self.note(format!("{a}/{g} ends turn {t}"));
                 }
             }
-            6 => {
+            1 => {
                 if let Some(t) = self.rt.own_turn(&a, g) {
                     self.note(format!("{a}/{g} starts turn {t} by itself"));
+                    self.count(if self.rt.alive(&a, g) { "own turn" } else { "own turn, sidecar down" });
                 }
             }
-            7 => {
+            2 => {
                 let open = self.rng.chance(60);
                 if self.rt.request(&a, g, open) {
                     self.note(format!("{a}/{g} request open {open}"));
                 }
             }
-            8 => {
+            3 => {
                 let until = if self.rng.chance(50) { Some("tomorrow") } else { None };
                 if self.rt.quota(&a, g, until) {
                     self.note(format!("{a}/{g} is out of quota"));
@@ -495,24 +635,39 @@ impl<'a> Run<'a> {
     }
 
     fn fault(&mut self) {
-        let all = self.rt.sidecars();
-        let Some((a, g)) = self.rng.pick(&all) else { return };
-        let k = self.rng.below(12);
+        let k = pick(&mut self.rng, &self.fault_w);
+        let Some((a, g)) = self.pick_sidecar(|rt, a, g| match k {
+            // A write's fault: a sidecar with something to read or a prompt it keeps.
+            0 => rt.alive(a, g) && (rt.pending(a, g).1 > 0 || rt.holds(a, g)),
+            3 => !rt.alive(a, g) && rt.harness_up(a, g),
+            _ => rt.alive(a, g),
+        }) else {
+            return;
+        };
         let did = match k {
-            0..=3 => {
+            0 => {
                 let fault = self.rng.pick(&[Fault::DieBeforeMark, Fault::DieAfterMark, Fault::DieAfterWrite, Fault::DieAfterOutcome, Fault::LoseConfirmation]).unwrap();
                 self.rt.fail_next(fault);
                 // It meets the next write of this sidecar, if it reads or works now.
-                let wrote = self.rt.read(&a, g) || self.rt.work(&a, g);
+                let wrote = self.act(&a, g, |rt| rt.read(&a, g) || rt.work(&a, g));
                 self.rt.clear_fault();
                 self.note(format!("{a}/{g} with {fault:?}: {wrote}"));
+                if wrote {
+                    self.count(match fault {
+                        Fault::DieBeforeMark => "fault: die before the mark",
+                        Fault::DieAfterMark => "fault: die after the mark",
+                        Fault::DieAfterWrite => "fault: die after the write",
+                        Fault::DieAfterOutcome => "fault: die after the outcome",
+                        Fault::LoseConfirmation => "fault: lose the confirmation",
+                    });
+                }
                 wrote
             }
-            4..=5 => self.rt.drop_conn(&a, g),
-            6 => self.rt.die_alone(&a, g),
-            7..=8 => self.rt.revive(&a, g),
-            9 => self.rt.die(&a, g),
-            10 => self.rt.harness_dies(&a, g),
+            1 => self.rt.drop_conn(&a, g),
+            2 => self.rt.die_alone(&a, g),
+            3 => self.rt.revive(&a, g),
+            4 => self.rt.die(&a, g),
+            5 => self.rt.harness_dies(&a, g),
             _ => {
                 self.rt.silent(&a, g, true);
                 self.silenced.push((a.clone(), g));
@@ -520,8 +675,9 @@ impl<'a> Run<'a> {
                 false
             }
         };
-        if did && k >= 4 {
-            self.note(format!("{a}/{g}: {}", ["", "", "", "", "drops its connection", "drops its connection", "dies alone", "revives", "revives", "dies", "loses its harness", ""][k]));
+        if did && k >= 1 {
+            self.count(["", "fault: drop", "fault: die alone", "fault: revive", "fault: die", "fault: harness dies", ""][k]);
+            self.note(format!("{a}/{g}: {}", ["", "drops its connection", "dies alone", "revives", "dies", "loses its harness", ""][k]));
         }
     }
 
@@ -577,8 +733,25 @@ impl<'a> Run<'a> {
 
     /// X8, judged against I7: no acceptance for an agent whose team was stopped when the pass
     /// began.
+    /// I21: a close accepted for a generation its row was `starting` at, just before.
+    fn refused_while_starting(&mut self, was: Option<&Agent>, g: u32, accepted: bool) {
+        if accepted && let Some(r) = was.filter(|r| r.state == AgentState::Starting && r.generation == g) {
+            self.book.violate(CLOSE_WHILE_STARTING, format!("the close of {}/{g} was accepted while it was starting", r.id));
+        }
+    }
+
     fn hand_over(&mut self) -> Result<Vec<(AgentId, DeliveryKey)>, Error> {
+        let before: HashMap<AgentId, Agent> = self.f.all().into_iter().map(|a| (a.id.clone(), a)).collect();
         let accepted = api::hand_over(&self.ag())?;
+        for (a, key) in &accepted {
+            // No delivery is accepted after the fence (runtime.md 12.5).
+            if let Some(r) = before.get(a)
+                && r.fenced()
+                && self.f.row(a).is_some_and(|now| now.generation == r.generation)
+            {
+                self.book.violate(NOTHING_AFTER_CLOSE, format!("{key:?} accepted for {a}/{}, whose close was accepted", r.generation));
+            }
+        }
         for (a, key) in &accepted {
             let row = self.rows_at_start.get(a);
             if let Some(i) = row.and_then(|r| r.intent.as_ref())
@@ -590,18 +763,31 @@ impl<'a> Run<'a> {
         Ok(accepted)
     }
 
+    /// The workers among `rows`: mostly those a delivery is in progress for, when there are.
+    fn workers<'r>(&mut self, rows: &'r [Agent]) -> Vec<&'r Agent> {
+        let all: Vec<&Agent> = rows.iter().filter(|a| a.role == Role::Worker).collect();
+        let owed: HashSet<AgentId> = self.f.in_progress().into_iter().filter_map(|d| d.receipt.target.map(|(a, _)| a)).collect();
+        let busy: Vec<&Agent> = all.iter().filter(|a| owed.contains(&a.id)).copied().collect();
+        if !busy.is_empty() && self.rng.chance(60) { busy } else { all }
+    }
+
     fn command(&mut self) {
         let f = self.f;
         let ag = self.ag();
         let rows = f.all();
-        match self.rng.below(22) {
+        match self.rng.below(24) {
             // The user closes an agent, mostly one not closed yet.
             0..=1 => {
+                if !self.rng.chance(50) {
+                    return;
+                }
                 let open: Vec<Agent> = rows.iter().filter(|a| a.state != AgentState::Closed).cloned().collect();
                 let Some(a) = (if self.rng.chance(85) { self.rng.pick(&open) } else { self.rng.pick(&rows) }) else { return };
                 let g = if self.rng.chance(15) { a.generation.saturating_sub(1).max(1) } else { a.generation };
+                let was = f.row(&a.id);
                 let r = api::user_close(f, &a.id, g);
                 self.note(format!("the user closes {}/{g}: {r:?}", a.id));
+                self.refused_while_starting(was.as_ref(), g, matches!(r, Ok(true)));
                 match r {
                     Ok(true) if f.row(&a.id).is_some_and(|r| r.closed_by == Some(By::Human) && r.closed_generation == Some(g)) => {
                         self.user_closed.insert(a.id.clone());
@@ -612,11 +798,13 @@ impl<'a> Run<'a> {
             }
             // The teamlead closes one of its workers.
             2 => {
-                let workers: Vec<&Agent> = rows.iter().filter(|a| a.role == Role::Worker).collect();
+                let workers = self.workers(&rows);
                 let Some(w) = self.rng.pick(&workers) else { return };
                 let Some(lead) = f.team_of(w).and_then(|t| t.lead) else { return };
                 let Some(tl) = f.caller(self.rt, &lead) else { return };
+                let was = f.row(&w.id);
                 let r = api::close(&ag, &tl, &w.id, w.generation);
+                self.refused_while_starting(was.as_ref(), w.generation, r.is_ok());
                 self.note(format!("the teamlead closes {}/{}: {r:?}", w.id, w.generation));
             }
             // The teamlead starts a worker.
@@ -689,7 +877,7 @@ impl<'a> Run<'a> {
             }
             // The teamlead gives a worker a task.
             10 | 13 | 18..=19 => {
-                let workers: Vec<&Agent> = rows.iter().filter(|a| a.role == Role::Worker).collect();
+                let workers = self.workers(&rows);
                 let Some(w) = self.rng.pick(&workers) else { return };
                 let i = w.intent.clone().unwrap();
                 let Some(lead) = f.team(&i).and_then(|t| t.lead) else { return };
@@ -697,15 +885,37 @@ impl<'a> Run<'a> {
                 self.tasks += 1;
                 let new = NewTask { kind: Kind::Implement, title: format!("task {}", self.tasks), text: "do it".into(), line: None, blind: false, after: Vec::new(), reviews: None, cause: None };
                 let r = f.work().add_task(&tl, &i, &new).and_then(|t| f.work().assign(&tl, &t, &w.id).map(|()| t));
+                if let Ok(t) = &r {
+                    self.made.push((i.clone(), t.clone()));
+                }
                 if let Some(m) = r.as_ref().ok().and_then(|t| f.assigned_notice(t)) {
                     self.posted.push(m);
                 }
                 self.note(format!("the teamlead assigns a task to {}: {r:?}", w.id));
                 self.kick();
             }
+            // The teamlead gives a worker a blind review of a task of its intent, through the
+            // work API as it is on this branch.
+            22..=23 => {
+                let workers = self.workers(&rows);
+                let Some(w) = self.rng.pick(&workers) else { return };
+                let i = w.intent.clone().unwrap();
+                let of_intent: Vec<workriver::ids::TaskId> = self.made.iter().filter(|(at, _)| at == &i).map(|(_, t)| t.clone()).collect();
+                let Some(reviewed) = self.rng.pick(&of_intent) else { return };
+                let Some(lead) = f.team(&i).and_then(|t| t.lead) else { return };
+                let Some(tl) = f.caller(self.rt, &lead) else { return };
+                self.tasks += 1;
+                let new = NewTask { kind: Kind::Review, title: format!("review {}", self.tasks), text: "review it".into(), line: None, blind: true, after: Vec::new(), reviews: Some(reviewed), cause: None };
+                let r = f.work().add_task(&tl, &i, &new).and_then(|t| f.work().assign(&tl, &t, &w.id).map(|()| t));
+                if let Some(m) = r.as_ref().ok().and_then(|t| f.assigned_notice(t)) {
+                    self.posted.push(m);
+                }
+                self.note(format!("the teamlead gives {} a blind review: {r:?}", w.id));
+                self.kick();
+            }
             // The teamlead stops a worker's turn: the running one, or the row's.
             _ => {
-                let workers: Vec<&Agent> = rows.iter().filter(|a| a.role == Role::Worker).collect();
+                let workers = self.workers(&rows);
                 let Some(w) = self.rng.pick(&workers) else { return };
                 let Some(lead) = f.team_of(w).and_then(|t| t.lead) else { return };
                 let Some(tl) = f.caller(self.rt, &lead) else { return };
@@ -844,10 +1054,12 @@ impl<'a> Run<'a> {
                     }
                 }
                 3..=4 => {
-                    let _ = self.rt.read(&a.id, g) || self.rt.work(&a.id, g) || self.deliver(&a.id, g);
+                    let _ = self.act(&a.id, g, |rt| rt.read(&a.id, g) || rt.work(&a.id, g)) || self.deliver(&a.id, g);
                 }
                 5 => {
+                    let was = f.row(&a.id);
                     let r = api::user_close(f, &a.id, g);
+                    self.refused_while_starting(was.as_ref(), g, matches!(r, Ok(true)));
                     self.note(format!("race: the user closes {}/{g}: {r:?}", a.id));
                     if matches!(r, Ok(true)) {
                         self.user_closed.insert(a.id.clone());
@@ -911,39 +1123,40 @@ impl<'a> Run<'a> {
             self.rt.silent(&a, g, false);
             self.note(format!("{a}/{g} speaks again"));
         }
-        match self.rng.below(100) {
-            0..=7 => self.pass(),
-            8..=19 => self.command(),
-            20..=41 => {
+        let kind = pick(&mut self.rng, &self.weights);
+        match KINDS[kind].0 {
+            "pass" => self.pass(),
+            "command" => self.command(),
+            "handle" => {
                 self.count("handle");
                 self.handle_any();
                 if self.rng.chance(30) {
                     self.handle_any();
                 }
             }
-            42..=71 => self.sidecar_step(),
-            72..=80 => {
+            "sidecar" => self.sidecar_step(),
+            "harness" => {
                 self.count("harness");
                 self.harness_event();
             }
-            81..=84 => {
+            "fault" => {
                 self.count("fault");
                 self.fault();
             }
-            85 if self.rng.chance(50) => {
+            "restart" if self.rng.chance(50) => {
                 self.count("restart");
                 self.restart();
             }
-            86 => {
+            "deadline" => {
                 let all = self.f.all();
                 if let Some(a) = self.rng.pick(&all) {
                     self.tell(&a.id, Event::Deadline);
                 }
             }
-            87 => self.probe_quiet(),
-            88..=89 => self.probe_order(),
-            90..=92 => self.probe_stop(),
-            93..=99 => self.probe_race(),
+            "quiet" => self.probe_quiet(),
+            "order" => self.probe_order(),
+            "stop" => self.probe_stop(),
+            "race" => self.probe_race(),
             _ => {}
         }
         self.check(false);
@@ -963,7 +1176,7 @@ impl<'a> Run<'a> {
             let mut any = self.drain_daemon();
             for (a, g) in self.rt.sidecars() {
                 for _ in 0..200 {
-                    let did = self.rt.connect(&a, g) || self.deliver(&a, g) || self.rt.read(&a, g) || self.rt.work(&a, g) || self.rt.confirm(&a, g);
+                    let did = self.rt.connect(&a, g) || self.deliver(&a, g) || self.act(&a, g, |rt| rt.read(&a, g) || rt.work(&a, g)) || self.rt.confirm(&a, g);
                     if !did {
                         break;
                     }
@@ -1070,6 +1283,12 @@ impl<'a> Run<'a> {
             }
         }
         self.seen = effects.len();
+        let interrupted: HashSet<String> = effects.iter().filter_map(|e| if let Effect::Interrupt { action, .. } = e { Some(action.to_string()) } else { None }).collect();
+        for (action, _, result, agent, generation) in f.n.orders() {
+            if result.as_deref() == Some("Done(AlreadyEnded)") && interrupted.contains(&action.to_string()) {
+                self.book.violate(STOP_TRUE, format!("the stop {action} of {agent}/{generation} interrupted its turn and was answered already_ended"));
+            }
+        }
         // I3: one effect per request.
         let mut per: HashMap<String, usize> = HashMap::new();
         for e in &effects {
@@ -1276,6 +1495,12 @@ fn one(seed: u64) -> Vec<String> {
         receipts: HashMap::new(),
         stats: BTreeMap::new(),
         silenced: Vec::new(),
+        published_on: HashMap::new(),
+        weights: weights(seed),
+        harness_w: focus(seed, 0x4a55, &HARNESS),
+        starting_at_restart: HashSet::new(),
+        fault_w: focus(seed, 0xfa17, &FAULTS),
+        made: Vec::new(),
     };
     // Half the seeds play a harness that deduplicates prompts by their id.
     if seed.is_multiple_of(2) {
@@ -1330,3 +1555,4 @@ fn the_invariants_hold_under_random_interleavings() {
     }
     assert!(failed.is_empty(), "{} seeds broke an invariant:\n{}", failed.len(), failed.join("\n\n"));
 }
+

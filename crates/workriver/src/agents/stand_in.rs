@@ -19,6 +19,39 @@
 //! to die with its harness; to stay silent; to exit before its harness is up; that its file
 //! cannot be read. A spawn that "returns late" is a child whose `hello` the test sends after
 //! anything else it chooses.
+//!
+//! **Where it decides what runtime.md section 12 does not say** (N2's sidecar must decide the
+//! same, or say otherwise in the text):
+//!
+//! 1. The inbox is the connection's: what an `owed` gave it and it had not read goes when that
+//!    connection ends, and a new connection reads nothing before its own first `owed`. A prompt
+//!    it keeps after `busy` stays across a reconnect, is written only once the new
+//!    connection's first `owed` is read, and is dropped when that `owed` does not hold it.
+//! 2. A prompt marked `possibly_issued` in an earlier life, with a harness that deduplicates
+//!    by id and never took it, is a new write under 12.5's rule: kept with `busy` while a
+//!    turn runs, a request is open or another prompt waits for its confirmation; its mark
+//!    stays until it is written.
+//! 3. An answer names its request and is written only to that request while it is open. One
+//!    marked in an earlier life is written again only while that request is still open (the
+//!    harness takes one answer per request); otherwise it is in doubt, `gone` when the harness
+//!    is. OPEN for `inputs`: inputs.md 1.4 calls the second `request_ended`; the protocol has
+//!    no such outcome, so `inputs` maps "in doubt, request ended" to it. After a close it is
+//!    "not written (closed)". A lost confirmation means nothing for an answer: the harness
+//!    takes it at once.
+//! 4. The harness keeps how each turn ended and which stop interrupted it. A stop marked in an
+//!    earlier life whose turn has ended is done `interrupted` when that record names it, else
+//!    `already_ended`; one whose turn still runs is issued again (a stop of a named turn is
+//!    idempotent, inputs.md 1.3). The turn's end lost with the connection is not sent again:
+//!    that replay is N2's `events {after}`.
+//! 5. A close ends the harness, then the generation's marker sweep (runtime.md 5): each process
+//!    left with that marker is signalled and named `ended`, one whose environment cannot be
+//!    read is named `unverifiable` and not signalled. Its outcome is recorded whole and kept
+//!    when the sidecar dies after it ([`Recorded::Closed`]); the daemon reads it for a
+//!    generation known dead and adds its own sweep of the marker ([`Runtime::reap`]). A
+//!    harness that dies with a close owed reports that sweep as the close's outcome.
+//! 6. The marker is `<agent>/<generation>`; a request's id is `request-<turn>-<n>`.
+//! 7. A harness is its own process: it may start a turn while its sidecar is down, and what it
+//!    says then is lost; the next `hello` says where it is.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -89,7 +122,13 @@ struct Harness {
     turn: u32,
     /// The turn that runs, and the action that started it as the harness names it.
     running: Option<(u32, Option<ActionId>)>,
-    open_request: bool,
+    /// The request of the running turn that waits for an answer, by its id.
+    open_request: Option<String>,
+    /// How many requests it opened: their ids.
+    requests: u32,
+    /// Each turn that ended, and the stop that interrupted it, if one did: the harness's own
+    /// record, which a sidecar that comes back reads (runtime.md 12.7).
+    ended: HashMap<u32, Option<ActionId>>,
     /// Every prompt it took, with the turn it started: what a deduplicating harness knows.
     started: HashMap<ActionId, u32>,
     process: Process,
@@ -170,7 +209,9 @@ impl Inner {
             Rec::Done(_) | Rec::Closed(_) => 3,
         };
         let records = self.records.entry(key.clone()).or_default();
-        if records.get(action).is_none_or(|now| rank(&to) > rank(now)) {
+        // A mark of this life replaces one of an earlier life: it is this life's own write.
+        let again = matches!((records.get(action), &to), (Some(Rec::PossiblyIssued(was)), Rec::PossiblyIssued(now)) if now > was);
+        if again || records.get(action).is_none_or(|now| rank(&to) > rank(now)) {
             records.insert(action.clone(), to);
         }
     }
@@ -195,12 +236,15 @@ impl Sidecar {
         }
     }
 
-    /// Its connection ends: what was in flight on it is lost.
+    /// Its connection ends: what was in flight on it is lost, both ways. What it was given
+    /// on it and had not read goes with it: the inbox is the binding's, and the next `owed`,
+    /// on the next connection, is the only source of what is asked (runtime.md 12.1 item 2).
     fn hang_up(&mut self) {
         if let Some(conn) = self.conn.take() {
             self.outbox.retain(|o| matches!(o, Out::Exit { .. }));
             self.outbox.push_back(Out::Hangup { conn });
         }
+        self.inbox.clear();
         self.read_owed = false;
         self.reported_up = false;
     }
@@ -236,12 +280,12 @@ impl Sidecar {
     }
 
     fn busy(&self) -> bool {
-        self.harness.as_ref().is_some_and(|h| h.running.is_some() || h.open_request) || self.awaiting.is_some()
+        self.harness.as_ref().is_some_and(|h| h.running.is_some() || h.open_request.is_some()) || self.awaiting.is_some()
     }
 }
 
 fn live(h: &Harness) -> Live {
-    if h.open_request {
+    if h.open_request.is_some() {
         Live::Blocked
     } else if h.running.is_some() {
         Live::Working
@@ -323,6 +367,7 @@ impl StandIn {
             s.conn = None;
             s.child = None;
             s.outbox.clear();
+            s.inbox.clear();
             s.read_owed = false;
             s.reported_up = false;
         }
@@ -340,6 +385,7 @@ impl StandIn {
             return false;
         }
         s.conn = Some(conn);
+        s.inbox.clear();
         s.read_owed = false;
         s.reported_up = false;
         let hello = s.hello();
@@ -383,7 +429,7 @@ impl StandIn {
             Asked::Close => close(&mut i, &key, &r.action),
             Asked::Prompt { text } => prompt(&mut i, &key, published, &r, &text, dedupes),
             Asked::Stop { turn } => stop(&mut i, &key, &r.action, turn),
-            Asked::Answer { .. } => answer(&mut i, &key, &r.action),
+            Asked::Answer { request, .. } => answer(&mut i, &key, &r.action, &request),
         }
         true
     }
@@ -414,7 +460,7 @@ impl StandIn {
             let runs_model = l.model.as_ref().map(|m| runs.get(m).cloned().unwrap_or_else(|| m.clone()));
             let session = l.resume.clone().unwrap_or_else(|| format!("session-{}-{}", l.agent, l.generation));
             let process = Process { pid, start: format!("start-{pid}"), marker: format!("{}/{}", l.agent, l.generation) };
-            s.harness = Some(Harness { turn: 0, running: None, open_request: false, started: HashMap::new(), process, session, runs_model });
+            s.harness = Some(Harness { turn: 0, running: None, open_request: None, requests: 0, ended: HashMap::new(), started: HashMap::new(), process, session, runs_model });
             i.effects.push(Effect::Start { agent: agent.clone(), generation });
             return true;
         }
@@ -523,9 +569,11 @@ impl StandIn {
         let close = s.inbox.iter().find(|(_, r)| r.what == Asked::Close).map(|(_, r)| r.action.clone());
         match close {
             Some(action) => {
-                i.mark(&key, &action, Rec::Closed(CloseOutcome::default()));
+                // Its close: the harness is gone already; what is left with its marker.
+                let outcome = reap(&mut i, &key);
+                i.mark(&key, &action, Rec::Closed(outcome.clone()));
                 let s = i.sidecar(&key).expect("the sidecar");
-                s.say(Notice::Closed { outcome: CloseOutcome::default() });
+                s.say(Notice::Closed { outcome });
             }
             None => s.say(Notice::Stopped { reason: Some("the harness exited".into()) }),
         }
@@ -558,7 +606,8 @@ impl StandIn {
         }
         let h = s.harness.as_mut()?;
         let (turn, by) = h.running.take()?;
-        h.open_request = false;
+        h.open_request = None;
+        h.ended.insert(turn, None);
         end_awaited(&mut i, &key, turn);
         let s = i.sidecar(&key)?;
         s.say(Notice::TurnEnded { turn, how, by_action: by, stopped_by: None, posts });
@@ -566,13 +615,12 @@ impl StandIn {
         Some(turn)
     }
 
-    /// The harness of that generation starts a turn by itself.
+    /// The harness of that generation starts a turn by itself. It is its own process: it may
+    /// do so while its sidecar is down, and what it says then is lost (the next `hello` says
+    /// where it is).
     pub fn own_turn(&self, agent: &AgentId, generation: u32) -> Option<u32> {
         let mut i = self.lock();
         let s = i.sidecar(&(agent.clone(), generation))?;
-        if !s.alive {
-            return None;
-        }
         let h = s.harness.as_mut()?;
         if h.running.is_some() {
             return None;
@@ -593,10 +641,15 @@ impl StandIn {
         }
         let Some(h) = s.harness.as_mut() else { return false };
         let Some((turn, _)) = h.running else { return false };
-        if h.open_request == open {
+        if h.open_request.is_some() == open {
             return false;
         }
-        h.open_request = open;
+        h.open_request = if open {
+            h.requests += 1;
+            Some(format!("request-{turn}-{}", h.requests))
+        } else {
+            None
+        };
         let state = live(h);
         s.say(Notice::State { state, turn, session: None, runs_model: None, runs_version: None });
         true
@@ -678,7 +731,12 @@ impl StandIn {
 
     /// Whether a request of that generation's harness is open.
     pub fn open_request(&self, agent: &AgentId, generation: u32) -> bool {
-        self.lock().sidecars.get(&(agent.clone(), generation)).and_then(|s| s.harness.as_ref()).is_some_and(|h| h.open_request)
+        self.open_request_id(agent, generation).is_some()
+    }
+
+    /// The id of the request of that generation's harness that is open, if one is.
+    pub fn open_request_id(&self, agent: &AgentId, generation: u32) -> Option<String> {
+        self.lock().sidecars.get(&(agent.clone(), generation)).and_then(|s| s.harness.as_ref()).and_then(|h| h.open_request.clone())
     }
 
     /// The connection that sidecar has now.
@@ -737,7 +795,7 @@ fn recorded(r: &Rec) -> Recorded {
         Rec::Accepted => Recorded::Accepted,
         Rec::PossiblyIssued(_) => Recorded::PossiblyIssued,
         Rec::Done(h) => Recorded::Done(*h),
-        Rec::Closed(_) => Recorded::Done(How::Done(Done::AlreadyEnded)),
+        Rec::Closed(o) => Recorded::Closed(o.clone()),
     }
 }
 
@@ -837,6 +895,11 @@ fn close(i: &mut Inner, key: &(AgentId, u32), action: &ActionId) {
         outcome.ended.push(h.process);
         i.effects.push(Effect::Close { agent: key.0.clone(), generation: key.1 });
     }
+    // The group: what is left with this generation's marker (runtime.md 5).
+    let left = reap(i, key);
+    outcome.ended.extend(left.ended);
+    outcome.alive.extend(left.alive);
+    outcome.unverifiable.extend(left.unverifiable);
     if fault == Some(Fault::DieAfterWrite) {
         i.sidecar(key).expect("the sidecar").die();
         return;
@@ -851,6 +914,25 @@ fn close(i: &mut Inner, key: &(AgentId, u32), action: &ActionId) {
     s.exit(None);
 }
 
+/// The marker sweep of one generation: each process left with its marker is signalled and
+/// ended, unless its environment cannot be read (then it is not signalled).
+fn reap(i: &mut Inner, key: &(AgentId, u32)) -> CloseOutcome {
+    let marker = format!("{}/{}", key.0, key.1);
+    let mut out = CloseOutcome::default();
+    let (mine, rest): (Vec<Process>, Vec<Process>) = std::mem::take(&mut i.leftovers).into_iter().partition(|p| p.marker == marker);
+    i.leftovers = rest;
+    for p in mine {
+        if i.unreadable_env.contains(&p.pid) {
+            out.unverifiable.push(p.clone());
+            i.leftovers.push(p);
+        } else {
+            i.effects.push(Effect::Signal { process: p.clone() });
+            out.ended.push(p);
+        }
+    }
+    out
+}
+
 /// A prompt, read (runtime.md 12.5): its record first; then `busy`, kept; else written.
 fn prompt(i: &mut Inner, key: &(AgentId, u32), published: u64, r: &Request, text: &str, dedupes: bool) {
     let action = &r.action;
@@ -862,13 +944,21 @@ fn prompt(i: &mut Inner, key: &(AgentId, u32), published: u64, r: &Request, text
     match i.rec(key, action) {
         // Its own write: the confirmation can still come. No new write, no outcome.
         Some(Rec::PossiblyIssued(l)) if l == life => {}
-        // A mark from before its own start: the recovery rule of inputs.md 1.3.
+        // A mark from before its own start: the recovery rule of inputs.md 1.3. A harness
+        // that deduplicates by the id answers whether it took it; one it never took is a new
+        // write, under the same rule as any prompt (runtime.md 12.5): kept while a turn runs,
+        // a request is open or another prompt waits for its confirmation.
         Some(Rec::PossiblyIssued(_)) => {
             let s = i.sidecar(key).expect("the sidecar");
+            let busy = s.busy();
             match s.harness.as_ref() {
                 None => settle(i, key, action, How::InDoubt { gone: true }),
                 Some(h) if dedupes => match h.started.get(action).copied() {
                     Some(turn) => settle(i, key, action, How::Done(Done::Prompted { turn })),
+                    None if busy => {
+                        s.held = Some((published, r.clone()));
+                        s.say(Notice::Busy { action: action.clone() });
+                    }
                     None => write_prompt(i, key, published, r, text),
                 },
                 Some(_) => settle(i, key, action, How::InDoubt { gone: false }),
@@ -901,7 +991,7 @@ fn write_prompt(i: &mut Inner, key: &(AgentId, u32), published: u64, r: &Request
     }
     let Some(fault) = mark(i, key, action) else { return };
     let s = i.sidecar(key).expect("the sidecar");
-    let busy = s.harness.as_ref().is_some_and(|h| h.running.is_some() || h.open_request);
+    let busy = s.harness.as_ref().is_some_and(|h| h.running.is_some() || h.open_request.is_some());
     let after_close = s.read_close || closed_before(i, key);
     let s = i.sidecar(key).expect("the sidecar");
     let Some(h) = s.harness.as_mut() else { return };
@@ -937,7 +1027,11 @@ fn stop(i: &mut Inner, key: &(AgentId, u32), action: &ActionId, turn: u32) {
     let s = i.sidecar(key).expect("the sidecar");
     let runs = !s.read_close && s.harness.as_ref().is_some_and(|h| h.running.as_ref().is_some_and(|r| r.0 == turn));
     if !runs {
-        settle(i, key, action, How::Done(Done::AlreadyEnded));
+        // Marked in an earlier life and that turn ended: the harness's own record says
+        // whether this stop interrupted it (inputs.md 1.4: the end names this order).
+        let stopped = matches!(i.rec(key, action), Some(Rec::PossiblyIssued(_)))
+            && i.sidecar(key).expect("the sidecar").harness.as_ref().is_some_and(|h| h.ended.get(&turn) == Some(&Some(action.clone())));
+        settle(i, key, action, How::Done(if stopped { Done::Interrupted { turn } } else { Done::AlreadyEnded }));
         return;
     }
     let Some(fault) = mark(i, key, action) else { return };
@@ -950,7 +1044,8 @@ fn stop(i: &mut Inner, key: &(AgentId, u32), action: &ActionId, turn: u32) {
     let s = i.sidecar(key).expect("the sidecar");
     let Some(h) = s.harness.as_mut() else { return };
     let by = h.running.take().and_then(|r| r.1);
-    h.open_request = false;
+    h.open_request = None;
+    h.ended.insert(turn, Some(action.clone()));
     i.effects.push(Effect::Interrupt { agent: key.0.clone(), generation: key.1, turn, action: action.clone(), after_close });
     let s = i.sidecar(key).expect("the sidecar");
     s.say(Notice::TurnEnded { turn, how: Ended::Interrupted, by_action: by, stopped_by: Some(action.clone()), posts: Posts::Unknown });
@@ -965,23 +1060,46 @@ fn stop(i: &mut Inner, key: &(AgentId, u32), action: &ActionId, turn: u32) {
     }
 }
 
-/// An answer, read: written if its request is open, else "not written".
-fn answer(i: &mut Inner, key: &(AgentId, u32), action: &ActionId) {
+/// An answer, read: written if the request it names is the one open, else "not written".
+/// A mark from an earlier life is written again only while that request is still open: the
+/// harness takes exactly one answer per request (inputs.md 1.3's last condition).
+fn answer(i: &mut Inner, key: &(AgentId, u32), action: &ActionId, request: &str) {
     if from_record(i, key, action) {
         return;
     }
     let s = i.sidecar(key).expect("the sidecar");
-    if s.read_close || !s.harness.as_ref().is_some_and(|h| h.open_request) {
-        settle(i, key, action, How::NotWritten(Unwritten::RequestEnded));
-        return;
+    let (life, read_close) = (s.life, s.read_close);
+    let open = s.harness.as_ref().map(|h| h.open_request.as_deref() == Some(request));
+    match (i.rec(key, action), open) {
+        // Its own write in this life: answered at once, so its outcome is already recorded.
+        (Some(Rec::PossiblyIssued(l)), _) if l == life => {}
+        (Some(Rec::PossiblyIssued(_)), Some(true)) if !read_close => write_answer(i, key, action),
+        (Some(Rec::PossiblyIssued(_)), open) => settle(i, key, action, How::InDoubt { gone: open.is_none() }),
+        _ if read_close => settle(i, key, action, How::NotWritten(Unwritten::Closed)),
+        (_, None) => settle(i, key, action, How::NotWritten(Unwritten::HarnessGone)),
+        (_, Some(false)) => settle(i, key, action, How::NotWritten(Unwritten::RequestEnded)),
+        (_, Some(true)) => write_answer(i, key, action),
     }
-    let Some(_) = mark(i, key, action) else { return };
+}
+
+/// Writes an answer to the open request: marked first; the harness takes it at once.
+fn write_answer(i: &mut Inner, key: &(AgentId, u32), action: &ActionId) {
+    let Some(fault) = mark(i, key, action) else { return };
+    let s = i.sidecar(key).expect("the sidecar");
+    let after_close = s.read_close || closed_before(i, key);
     let s = i.sidecar(key).expect("the sidecar");
     if let Some(h) = s.harness.as_mut() {
-        h.open_request = false;
+        h.open_request = None;
     }
-    i.effects.push(Effect::Answer { agent: key.0.clone(), generation: key.1, action: action.clone(), after_close: false });
-    settle(i, key, action, How::Done(Done::Answered));
+    i.effects.push(Effect::Answer { agent: key.0.clone(), generation: key.1, action: action.clone(), after_close });
+    match fault {
+        Some(Fault::DieAfterWrite) => i.sidecar(key).expect("the sidecar").die(),
+        Some(Fault::DieAfterOutcome) => {
+            i.mark(key, action, Rec::Done(How::Done(Done::Answered)));
+            i.sidecar(key).expect("the sidecar").die();
+        }
+        _ => settle(i, key, action, How::Done(Done::Answered)),
+    }
 }
 
 impl Runtime for StandIn {
@@ -1066,6 +1184,10 @@ impl Runtime for StandIn {
             Some(r) => RecordRead::Found(recorded(&r)),
             None => RecordRead::Absent,
         }
+    }
+
+    fn reap(&self, agent: &AgentId, generation: u32) -> CloseOutcome {
+        reap(&mut self.lock(), &(agent.clone(), generation))
     }
 
     fn sweep(&self, action: &ActionId, processes: &[Process]) {

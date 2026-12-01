@@ -94,3 +94,4 @@ pub(super) fn user_close(f: &Fix, id: &AgentId, generation: u32) -> Result<bool,
     let r = f.n.b.write(&Side::Machine(me.clone()), |u| agents::accept_close(f.n.b, u, &me, id, generation, By::Human))?;
     Ok(r == CloseAccepted::Fenced)
 }
+

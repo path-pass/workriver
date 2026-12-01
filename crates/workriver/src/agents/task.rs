@@ -8,7 +8,7 @@
 
 use std::time::SystemTime;
 
-use workriver_chat::{Reason, Refusal, Turn};
+use workriver_chat::{Reason, Turn};
 
 use super::*;
 
@@ -25,6 +25,10 @@ pub struct Task {
     /// The generation that was `starting` when this daemon started: an earlier daemon may
     /// have spawned it, so it is observed before anything is spawned (runtime.md 12.2).
     unsure: Option<u32>,
+    /// The child it spawned for this generation exited before its harness was reported up,
+    /// with why, while the machine did not show that generation dead yet: kept until it does,
+    /// and then the launch fails with it (runtime.md 12.1 item 5, X11).
+    exited: Option<(u32, String)>,
 }
 
 /// What a handling leaves for the task's loop.
@@ -42,15 +46,13 @@ enum Owed {
     Request(Request),
     /// Its message left P: chat ends it `input_lost` (chat.md 3.2).
     Lost(Side, DeliveryKey),
-    /// Its recipient may not read it: `not_issued`.
-    Unreadable(Side, DeliveryKey),
 }
 
 impl Task {
     /// The task of an agent first met while this daemon runs: every `starting` generation it
     /// sees was claimed after this daemon started, so none was spawned yet.
     pub fn new(agent: AgentId) -> Task {
-        Task { agent, bound: None, child: None, spawned: None, unsure: None }
+        Task { agent, bound: None, child: None, spawned: None, unsure: None, exited: None }
     }
 
     /// The task of an agent found at the daemon's start; `starting` is the generation its row
@@ -68,9 +70,24 @@ impl Task {
         self.bound
     }
 
-    /// Handles one event (runtime.md 12.1 item 4). A failure is returned after the binding it
-    /// concerned was ended where 12.3 says so; the task goes on with its next event.
+    /// Handles one event (runtime.md 12.1 item 4). A failure of any unit ends the binding
+    /// the task holds (runtime.md 12.3: the sidecar says `hello` again and `owed` recovers
+    /// what was owed) and is returned; the task's loop then observes again at
+    /// [`OBSERVE_AGAIN`], so no failure is left with no event to wake it.
     pub fn handle<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Result<Handled, Error>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+    {
+        let r = self.handle_one(ag, event);
+        if r.is_err()
+            && let Some((conn, _)) = self.bound.take()
+        {
+            ag.runtime.hang_up(conn);
+        }
+        r
+    }
+
+    fn handle_one<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Result<Handled, Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
@@ -81,16 +98,9 @@ impl Task {
                     tracing::info!(agent = %self.agent, generation, ?conn, "a notice of a connection that is not bound now is dropped");
                     return Ok(QUIET);
                 }
-                match ag.apply(&self.agent, generation, &notice) {
-                    Ok(()) => Ok(QUIET),
-                    Err(e) => {
-                        // 12.3: a unit that failed ends the binding before another notice of
-                        // it is applied; `hello` and `owed` recover what it carried.
-                        self.bound = None;
-                        ag.runtime.hang_up(conn);
-                        Err(e)
-                    }
-                }
+                // 12.3: a unit that fails ends the binding before another notice of it is
+                // applied (`handle`); `hello` and `owed` recover what it carried.
+                ag.apply(&self.agent, generation, &notice).map(|()| QUIET)
             }
             Event::Disconnected { conn } => {
                 if self.bound.map(|(c, _)| c) != Some(conn) {
@@ -196,7 +206,6 @@ impl Task {
             match o {
                 Owed::Request(r) => requests.push(r),
                 Owed::Lost(side, key) => ag.b.write(&side, |unit| Ok::<_, Error>(ag.chat.reconciling(unit, key.clone())?))?,
-                Owed::Unreadable(side, key) => ag.b.write(&side, |unit| Ok::<_, Error>(ag.chat.end_unconfirmed(unit, key.clone(), Reason::NotIssued)?))?,
             }
         }
         if !ag.runtime.publish(conn, &requests) {
@@ -236,7 +245,14 @@ impl Task {
                 match ag.runtime.observe(&self.agent, g) {
                     Observed::NotKnown => AGAIN,
                     Observed::Dead if a.close_owed() => {
-                        ag.account(&self.agent, g, &CloseOutcome::default())?;
+                        ag.account(&self.agent, g, &ag.dead_close(&self.agent, g))?;
+                        QUIET
+                    }
+                    // The child this task spawned exited before its harness came up, and the
+                    // generation is now known dead: the launch fails with that exit (X11).
+                    Observed::Dead if self.exited.as_ref().is_some_and(|(e, _)| *e == g) => {
+                        let why = self.exited.take().map(|(_, why)| why).unwrap_or_default();
+                        ag.fail_launch(&self.agent, g, &why, false)?;
                         QUIET
                     }
                     Observed::Dead => {
@@ -251,7 +267,10 @@ impl Task {
             }
             AgentState::Idle | AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota | AgentState::Lost => match ag.runtime.observe(&self.agent, g) {
                 Observed::Dead => {
-                    ag.dead(&self.agent, g)?;
+                    // With a close owed, the close finds it dead: its outcome is read before
+                    // the unit, which records it only if the close is still owed there.
+                    let outcome = a.close_owed().then(|| ag.dead_close(&self.agent, g));
+                    ag.dead(&self.agent, g, outcome.as_ref())?;
                     QUIET
                 }
                 Observed::NotKnown => {
@@ -261,7 +280,7 @@ impl Task {
             },
             // Known dead: a close owed finds it dead.
             AgentState::Stopped if a.close_owed() => {
-                ag.account(&self.agent, g, &CloseOutcome::default())?;
+                ag.account(&self.agent, g, &ag.dead_close(&self.agent, g))?;
                 QUIET
             }
             AgentState::Stopped | AgentState::Closed => QUIET,
@@ -321,7 +340,9 @@ impl Task {
     /// observed, unless a sidecar is still bound. OPEN: runtime.md 12.1 item 5 fails the launch
     /// on the child's exit alone; a harness the sidecar started may outlive it, and 12.2 lets
     /// nothing irreversible follow from "not known", so the generation is observed first and
-    /// stays `starting` while it is not known dead.
+    /// stays `starting` while it is not known dead. The exit and its error are kept until the
+    /// generation is seen dead (`look`): the launch then fails with them, and never starts a
+    /// new generation in its place.
     fn exited<B>(&mut self, ag: &Agents<'_, B>, generation: u32, error: Option<String>) -> Result<Handled, Error>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
@@ -332,10 +353,11 @@ impl Task {
             && a.state == AgentState::Starting
             && !a.fenced()
         {
+            let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
             if ag.runtime.observe(&self.agent, generation) == Observed::NotKnown {
+                self.exited = Some((generation, why));
                 return Ok(AGAIN);
             }
-            let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
             ag.fail_launch(&self.agent, generation, &why, false)?;
             return Ok(QUIET);
         }
@@ -380,7 +402,7 @@ impl Task {
                     ag.b.write(&side, |unit| ag.confirmed(ag.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed)))?;
                 }
                 RecordRead::Found(Recorded::PossiblyIssued | Recorded::Done(How::InDoubt { .. })) => ag.end_delivery(&side, &key, Reason::AgentGone)?,
-                RecordRead::Found(Recorded::Accepted | Recorded::Done(_)) | RecordRead::Absent => ag.end_delivery(&side, &key, Reason::NotIssued)?,
+                RecordRead::Found(Recorded::Accepted | Recorded::Done(_) | Recorded::Closed(_)) | RecordRead::Absent => ag.end_delivery(&side, &key, Reason::NotIssued)?,
             }
         }
         Ok(())
@@ -405,7 +427,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             if a.close_owed() {
                 out.push(Owed::Request(Request { action: ActionId::close(agent, generation), generation, what: Asked::Close }));
             }
-            let scope = self.scope(view, &a)?;
+            // The recipient's scope was asked once, when the delivery was accepted (chat.md 3.2
+            // and 5): publication does not ask it again, and reads the message as workriver.
+            let scope = access_chat::scope(self.b, view, &Principal::workriver())?;
             for side in self.sides(view)? {
                 for d in self.chat.in_progress(view, &side)? {
                     if d.receipt.target.as_ref() != Some(&(agent.clone(), generation)) {
@@ -415,14 +439,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                         out.push(Owed::Lost(side.clone(), d.key));
                         continue;
                     }
-                    let m = match self.chat.full(view, &scope, d.key.message.clone()) {
-                        Ok(m) => m,
-                        Err(workriver_chat::Error::Refused(Refusal::OutOfScope | Refusal::NoSuchMessage)) => {
-                            out.push(Owed::Unreadable(side.clone(), d.key));
-                            continue;
-                        }
-                        Err(e) => return Err(e.into()),
-                    };
+                    let m = self.chat.full(view, &scope, d.key.message.clone())?;
                     let role = match &m.author {
                         workriver_chat::Author::Agent(by) => self.b.agent(O, view, by)?.map(|r| r.role),
                         _ => None,
@@ -684,16 +701,20 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     }
 
     /// Observed dead (12.2): a running or lost row of that generation becomes `stopped`, or,
-    /// with a close owed, the close finds it dead and records `closed`.
-    fn dead(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
+    /// with a close owed and its outcome read (`dead_close`), the close finds it dead and
+    /// records `closed`. A close owed with no outcome read leaves it `stopped`: the fence's
+    /// own change makes the task account for it from there.
+    fn dead(&self, id: &AgentId, generation: u32, close: Option<&CloseOutcome>) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let mut a = self.row(B::view(unit), id)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             if a.generation != generation || !running(&a) || a.accounted() {
                 return Ok(());
             }
-            if a.close_owed() {
-                return self.closed_in(unit, a, generation, &CloseOutcome::default()).map(drop);
+            if a.close_owed()
+                && let Some(outcome) = close
+            {
+                return self.closed_in(unit, a, generation, outcome).map(drop);
             }
             a.state = AgentState::Stopped;
             a.state_since = SystemTime::now();
@@ -718,8 +739,23 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         })
     }
 
-    /// A close of `generation` known done with nothing left to say of it (the generation never
-    /// ran, or it is known dead): `closed`, in its own unit.
+    /// What the close of a generation known dead found (12.2): the outcome its sidecar
+    /// recorded, if it recorded one before it died, and what the sweep of the generation's
+    /// marker finds now. Read and swept before the unit that records it.
+    fn dead_close(&self, id: &AgentId, generation: u32) -> CloseOutcome {
+        let mut outcome = match self.runtime.recorded(id, generation, &ActionId::close(id, generation)) {
+            RecordRead::Found(Recorded::Closed(o)) => o,
+            _ => CloseOutcome::default(),
+        };
+        let left = self.runtime.reap(id, generation);
+        outcome.ended.extend(left.ended);
+        outcome.alive.extend(left.alive);
+        outcome.unverifiable.extend(left.unverifiable);
+        outcome
+    }
+
+    /// A close of `generation` known done (the generation never ran, or it is known dead):
+    /// `closed` with its outcome, in its own unit.
     fn account(&self, id: &AgentId, generation: u32, outcome: &CloseOutcome) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let a = self.row(B::view(unit), id)?;
