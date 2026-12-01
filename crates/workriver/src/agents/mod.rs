@@ -3,78 +3,77 @@
 //!
 //! It owns `agent`, `machine_harness` and `reminder` (each a machine stream's; data.md 2 and
 //! 6.2). Its commands are permissions.md T14-T17 (a worker's start by its teamlead, a stop of
-//! a turn, a close, a resume); its reactions X8 (hand one message over), X10 (recover a
-//! manager or teamlead), X11 (complete or fail a launch), X12 (managers), X13 (harnesses),
-//! X14 (idle reminders), X18 (a sidecar's notices), X24 (remember a manager the user closed)
-//! and X25 (spawn a claimed launch), with `agents`' part of X2 (close a stopped team's
-//! agents) and of the close's fence (inputs.md 2.4); its read R12, and R3's harness rows.
+//! a turn, a close, a resume); its reactions X8 (accept one message for an idle agent), X10
+//! (recover a manager or teamlead), X11 (complete or fail a launch), X12 (managers), X13
+//! (harnesses), X14 (idle reminders), X18 (a sidecar's notices), X24 (remember a manager the
+//! user closed) and X25 (spawn a claimed launch), with `agents`' part of X2 (close a stopped
+//! team's agents) and of the close's fence (inputs.md 2.4); its read R12, and R3's harness
+//! rows.
 //!
-//! It is built to runtime.md section 12:
+//! It is built to runtime.md section 12, the user's decision 83: **the queue of an agent is
+//! its sidecar's**.
 //!
-//! - **Every change of a row is decided in the unit that writes it** (12.1 item 1): each
-//!   write reads the row in its unit and goes through only if the generation, the state and
-//!   the turn are what that step needs. A list a pass read, and what a runtime call returned,
-//!   only say where to look.
-//! - **A condition is checked in the last unit before the effect** (12.1 item 2): for a spawn
-//!   the unit that issues its tokens; for a prompt the accepting unit and again the read just
-//!   before it is written.
-//! - **Effects on one agent are issued one at a time** (12.1 item 3): a step that calls the
-//!   runtime for an agent takes that agent's turn ([`Steps`]), reads its row anew, acts,
-//!   records and lets go. Recording a notice does not wait for it.
-//! - **Liveness has three answers** ([`Liveness`], 12.2); "not known" leads to nothing that
-//!   cannot be taken back.
-//! - **What a notice may change, and what it must match, is one table** (`Agents::rule`,
-//!   12.3).
+//! - **A request is a row** (12.1 item 1): a prompt is chat's delivery receipt, accepted in
+//!   one unit that checks everything the daemon checks ([`Agents::hand_over`]); a stop is
+//!   `inputs`' receipt ([`Others::accept_stop`]); a close is the fence ([`accept_close`]); a
+//!   launch is the row `starting` (the claim). Nothing in the daemon checks it again or
+//!   carries it out later: the sidecar does.
+//! - **One task per agent writes what is so** (12.1 item 4, [`Task`]): it is given the
+//!   sidecar's `hello`, its notices in the order they arrived, the connection's end, the
+//!   child's exit, "a row changed" and its own deadline, and handles each in one unit that
+//!   reads the row and writes by runtime.md 12.3's table. On "changed" it publishes what is
+//!   owed, the whole set, close first, after its unit. The spawn is its own (12.1 item 5).
+//!   [`Daemon`] is the tokio loop around it; the tests call [`Task::handle`] one event at a
+//!   time.
+//! - **No command and no reaction writes what is so**: state, turn, session, model,
+//!   version, the launch's error, the quota and a close's outcome are the task's alone.
+//! - **Liveness has three answers** (12.2): `alive` is the binding the task holds; `dead` and
+//!   `not known` are what the task observes when it has none. "Not known" leads to nothing
+//!   that cannot be taken back.
 //! - **One generation at a time** (12.4): a new one is claimed only when the present one is
 //!   known dead with no close owed, or closed with its close accounted for
 //!   ([`Agent::claimable`]); so what is owed (a spawn, a close) is always the present
 //!   generation's and is found in its row.
-//! - **A prompt is written only to an idle agent** (12.5): checked at acceptance, again by
-//!   the step that writes it, and by the sidecar, which answers `busy`.
 //! - **A pass treats each target on its own** (code.md 2 rule 7): a fault for one is logged
 //!   and returned with it, and the others are still done.
 //!
-//! **An effect outside the database is a row** (code.md 2 rule 6): a process to spawn is a
-//! row `starting`; a close to carry out is a row whose close was accepted for its generation
-//! and is not yet accounted for. Each reaction, run again, finds the same work in the rows and
-//! asks the runtime what an earlier run left before it acts (inputs.md 1.3). Units of work
-//! never span a runtime call: accept, act, record (code.md checklist row 7).
-//!
 //! What it needs of records it does not own it reads through their owners' functions
-//! (`work`, `projects`, `access`, the chat crate), and two facts of modules not built yet
-//! through [`Others`]: whether project state is current (`sync`) and whether an agent waits
-//! on the user (`work`'s gates and `inputs`' approvals).
+//! (`work`, `projects`, `access`, the chat crate), and the facts of modules not built yet
+//! through [`Others`]: whether project state is current (`sync`), whether an agent waits on
+//! the user (`work`'s gates and `inputs`' approvals), and `inputs`' requests and receipts.
 //!
-//! For `inputs` (its slice comes next), the agent side of the user's and the teamlead's
-//! orders: [`accept_close`] (the fence, in the accepting unit), [`Agents::carry_out_closes`]
-//! and [`close_outcome`] (what a close's receipt is confirmed with), [`Agents::dispatch_stop`]
-//! and [`Agents::dispatch_sweep`] (X6 for a stop and a sweep), and the evidence a notice
-//! carries ([`Recorded::evidence`]).
+//! For `inputs` (its slice comes next): [`accept_close`] (the fence, in the accepting unit)
+//! and [`close_outcome`] (what a close's receipt is confirmed with); [`Others::owed`],
+//! [`Others::accept_stop`] and [`Others::evidence`], which `inputs` answers: its stops and
+//! answers in progress are owed to the sidecar, and the outcomes and turns' ends are its
+//! evidence; [`Agents::dispatch_sweep`] for the user's sweep, whose outcome comes to the
+//! machine as a [`Swept`].
 
 pub mod runtime;
 pub mod sqlite;
 #[cfg(feature = "stand-in")]
 pub mod stand_in;
 mod store;
+mod task;
+mod daemon;
 
-use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-pub use runtime::{ActionId, ActionState, CloseOutcome, Done, Fail, Hello, How, Launch, Live, Liveness, Notice, Process, ProcessOutcome, Prompted, Runtime, Spawned};
+pub use daemon::Daemon;
+pub use runtime::{ActionId, Asked, ChildId, CloseOutcome, Conn, Done, Ended, Event, Fail, Hello, How, Launch, Live, Notice, Observed, Process, ProcessOutcome, RecordRead, Recorded, Request, Runtime, Swept, Unwritten};
 pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Quota, Reminder};
+pub use task::{Handled, Task};
 
 use store::{Own, Port};
-use workriver_chat::{Accept, Author, Chat, ChatStore, DeliveryKey, Inputs, Reason, Refusal, Taken, Target as To, Turn};
+use workriver_chat::{Accept, Chat, ChatStore, DeliveryKey, Inputs, Taken, Target as To};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
-use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Bound, Caller, End, Error, Principal, Role, Target, authorize};
-use crate::ids::{AgentId, Fresh, InputId, IntentId, MachineId, ProjectId};
+use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
+use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId};
 use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore};
-use crate::work::{self, AgentFacts, Fence, Life, Task, TeamState, WorkStore};
-
+use crate::work::{self, AgentFacts, Fence, Life, Task as WorkTask, TeamState, WorkStore};
 /// `agents`' storage port, as a bound: every backend that implements the port, inside
 /// `agents`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
 /// takes a witness whose constructor is visible only inside `agents`.
@@ -105,120 +104,26 @@ pub const MOST_PER_PAGE: u32 = 200;
 pub const FIRST_REMINDER: Duration = Duration::from_secs(10 * 60);
 pub const SECOND_REMINDER: Duration = Duration::from_secs(30 * 60);
 
-/// How long after a step was left in doubt (or a delivery answered `busy`) `agents` asks
-/// again by itself (runtime.md 12.1; two-way: N2 sets the bounds of a call).
-pub const ASK_AGAIN: Duration = Duration::from_secs(30);
+/// How long the agent's task waits before it observes again a generation it found "not
+/// known" (runtime.md 12.2; two-way: N2 sets it).
+pub const OBSERVE_AGAIN: Duration = Duration::from_secs(30);
 
-/// What `agents` needs of modules not built yet, in the operation's view.
+/// What `agents` needs of modules not built yet, in the operation's view or unit.
 pub trait Others<B: Backend>: Send + Sync {
     /// `sync`: project state is current (inputs.md 1.6).
     fn current(&self, view: &B::View<'_>) -> Result<bool, Fault>;
     /// `work` and `inputs`: the agent waits on the user: a gate of its task is waiting, or
     /// an approval of it is pending (runtime.md 6).
     fn waits_on_user(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
-}
-
-// --- one step at a time per agent (runtime.md 12.1 item 3) ---
-
-#[derive(Default)]
-struct StepsInner {
-    held: HashSet<AgentId>,
-    waiting: usize,
-    /// The deadline kept for each agent something of is in doubt (runtime.md 12.1).
-    due: HashMap<AgentId, SystemTime>,
-    /// How many notices of each agent were recorded: an answer the runtime gave before one
-    /// was recorded is not applied after it (12.3's rule, match before you change).
-    heard: HashMap<AgentId, u64>,
-}
-
-/// The daemon's own memory for its steps, not a record: which agents a step holds now, and
-/// when to ask again what was left in doubt. A restarted daemon has none of it and finds what
-/// was under way in the rows and the sidecars' records (runtime.md 12.1 item 3).
-#[derive(Default)]
-pub struct Steps {
-    inner: Mutex<StepsInner>,
-    free: Condvar,
-}
-
-/// A step's turn on an agent; given back when dropped.
-struct Step<'a> {
-    of: &'a Steps,
-    agent: AgentId,
-}
-
-impl Drop for Step<'_> {
-    fn drop(&mut self) {
-        self.of.lock().held.remove(&self.agent);
-        self.of.free.notify_all();
-    }
-}
-
-impl Steps {
-    fn lock(&self) -> MutexGuard<'_, StepsInner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Takes `agent`'s turn, waiting while another step holds it.
-    fn take(&self, agent: &AgentId) -> Step<'_> {
-        let mut s = self.lock();
-        while s.held.contains(agent) {
-            s.waiting += 1;
-            s = self.free.wait(s).unwrap_or_else(PoisonError::into_inner);
-            s.waiting -= 1;
-        }
-        s.held.insert(agent.clone());
-        Step { of: self, agent: agent.clone() }
-    }
-
-    /// How many steps wait for another's turn on an agent now.
-    pub fn waiting(&self) -> usize {
-        self.lock().waiting
-    }
-
-    /// When to ask again by itself: the earliest deadline kept for an agent something of is
-    /// in doubt, or a delivery to it answered `busy`. `node` keeps a timer on it and calls
-    /// [`Agents::ask_again`].
-    pub fn due(&self) -> Option<SystemTime> {
-        self.lock().due.values().min().copied()
-    }
-
-    /// The deadline kept for `agent`, if one is.
-    pub fn due_for(&self, agent: &AgentId) -> Option<SystemTime> {
-        self.lock().due.get(agent).copied()
-    }
-
-    /// Something of `agent` is in doubt: ask again by [`ASK_AGAIN`] at the latest.
-    fn doubt(&self, agent: &AgentId) {
-        let at = SystemTime::now() + ASK_AGAIN;
-        let mut s = self.lock();
-        let d = s.due.entry(agent.clone()).or_insert(at);
-        *d = (*d).min(at);
-    }
-
-    /// Something may have changed what is in doubt for `agent`: its sidecar connected, its
-    /// turn ended, it went idle (runtime.md 12.1, 12.5): ask again now.
-    fn soon(&self, agent: &AgentId) {
-        self.lock().due.insert(agent.clone(), SystemTime::now());
-    }
-
-    /// The agents whose deadline has come by `now`; their deadlines are taken.
-    fn take_due(&self, now: SystemTime) -> Vec<AgentId> {
-        let mut s = self.lock();
-        let mut due: Vec<AgentId> = s.due.iter().filter(|(_, at)| **at <= now).map(|(a, _)| a.clone()).collect();
-        due.sort();
-        for a in &due {
-            s.due.remove(a);
-        }
-        due
-    }
-
-    fn heard(&self, agent: &AgentId) -> u64 {
-        self.lock().heard.get(agent).copied().unwrap_or(0)
-    }
-
-    fn hear(&self, agent: &AgentId) {
-        *self.lock().heard.entry(agent.clone()).or_insert(0) += 1;
-    }
+    /// `inputs`: the stops and answers owed to that generation of the agent, each with its
+    /// action id: its receipts in progress (runtime.md 12.1 item 1).
+    fn owed(&self, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Request>, Fault>;
+    /// `inputs`: a teamlead's stop of that turn (T15, X23), its `order_receipt` with origin
+    /// `local`, `accepted`, written in the command's unit; returns its action id.
+    fn accept_stop(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, turn: u32) -> Result<ActionId, Fault>;
+    /// `inputs`: a sidecar's notice that is evidence for its receipts (X7): an outcome of an
+    /// action that is not a delivery, and every turn's end; in the unit that applies it.
+    fn evidence(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, notice: &Notice) -> Result<(), Fault>;
 }
 
 /// `agents` over one backend, with what `node` gives it.
@@ -230,8 +135,16 @@ pub struct Agents<'a, B: ChatStore> {
     pub runtime: &'a dyn Runtime,
     pub chat: &'a Chat<B>,
     pub others: &'a dyn Others<B>,
-    pub steps: &'a Steps,
 }
+
+impl<B: ChatStore> Clone for Agents<'_, B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B: ChatStore> Copy for Agents<'_, B> {}
+
 
 fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, Error> {
     t.ok_or_else(|| Error::Missing(format!("{what} {id}")))
@@ -342,18 +255,14 @@ fn start_try<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, a: &Agent)
 }
 
 /// The fence (inputs.md 2.4), in the caller's unit: who closed it, which generation, the
-/// start counter then, the outcome emptied; a row still `starting` is `closed` there and
-/// then, so the launch's own completion cannot succeed. The tokens end when the close is
-/// accounted for.
+/// start counter then, the outcome emptied. It writes what is asked and nothing of what is
+/// so (runtime.md 12.1 item 4): the row's state is the task's, and the tokens end when the
+/// close is accounted for.
 fn fence<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, mut a: Agent, by: By) -> Result<Agent, Error> {
     a.closed_try = start_try(b, B::view(unit), &a)?;
     a.closed_by = Some(by);
     a.closed_generation = Some(a.generation);
     a.close_outcome = None;
-    if a.state == AgentState::Starting {
-        a.state = AgentState::Closed;
-        a.state_since = SystemTime::now();
-    }
     b.update_agent(O, unit, &a)?;
     Ok(a)
 }
@@ -458,8 +367,8 @@ pub fn accept_close<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, unit: &mu
 
 /// `access`' facts of an agent's binding, from `agents`' rows (and `work`'s blind review and
 /// `projects`' machines): `node` hands it to every caller. An agent is closed for its tokens
-/// once its close is accounted for (permissions.md 7.1): a row set `closed` at acceptance may
-/// still bind its sidecar and report the close.
+/// once its close is accounted for (permissions.md 7.1): a fenced row's sidecar may still bind
+/// and report the close.
 pub struct AccessFacts<'a, B> {
     pub b: &'a B,
 }
@@ -573,6 +482,7 @@ pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn(AgentsChanged) + Send + Sync>)
     b.watch(O, f)
 }
 
+
 // --- what the commands and reactions answer ---
 
 /// What `agent start` makes (T14). The model is passed to the harness as it is.
@@ -585,94 +495,33 @@ pub struct NewWorker {
     pub dir: Option<String>,
 }
 
-/// What a launch came to (X25, X11). A hint only: the rows say it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Launched {
-    /// It came up: the agent is idle.
-    Up,
-    /// The harness refused or is missing: the agent is `stopped`, with the error as it is.
-    Failed(String),
-    /// It came up for a claim that is gone (a close accepted for that generation, or a later
-    /// generation): the process was ended, and the close accounted for when it is the row's.
-    Ended,
-    /// Nothing to do: the row is not `starting` for that generation (another run completed
-    /// it, or a close took it), or its team is stopped (X2 closes it).
-    Nothing,
-    /// The runtime does not answer, or did not say: still `starting`; asked again.
-    InDoubt,
-    /// An earlier spawn may have been made and it is known dead: a new generation is claimed,
-    /// to be spawned on the next run.
-    Reclaimed(u32),
-}
-
-/// What a carried-out close came to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Closing {
-    Closed(CloseOutcome),
-    /// The runtime did not answer or did not say: still owed; asked again.
-    InDoubt,
-    /// Nothing is owed any more (another step accounted for it).
-    Nothing,
-}
-
-/// What a stop came to when it was dispatched (X6 for a stop).
+/// What a teamlead's stop came to at acceptance (T15; runtime.md 12.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stopping {
-    /// That turn is not the running one, or the generation is older: nothing is sent; the
-    /// result is `already_ended`.
+    /// A generation the row has left, one known dead, or one whose close is accounted for:
+    /// `confirmed`, `already_ended`, and nothing is owed.
     AlreadyEnded,
-    /// Sent with this action id; whether it stopped the turn is that turn's end.
-    Issued(ActionId),
-    /// Sent, and it came back without its outcome: not reached, possibly written, or refused
-    /// by the harness, kept apart (inputs.md 1.3).
-    Failed(ActionId, Fail),
+    /// Its receipt is written `accepted` with this action id; the sidecar says whether that
+    /// turn ran.
+    Accepted(ActionId),
 }
 
-/// What a hand-over came to (X8).
+/// What one acceptance of X8 came to. A hint only: the receipt says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Handed {
     /// Nothing waits, or the agent is not idle, or a delivery to it is in progress.
     Nothing,
     /// The side would not take it up: `not_accepted` with chat's code.
     Refused,
-    /// Given; the runtime confirmed the turn it started.
-    Confirmed(u32),
-    /// Given and no confirmation came: `unconfirmed`, to reconcile.
-    Unconfirmed,
-    /// Known not given (the harness refused it, it is gone, or the recipient may no longer
-    /// read it): `unconfirmed`, `not_issued`.
-    NotIssued,
-    /// Possibly given, the harness alive, nothing shows it took it: `no_echo`.
-    NoEcho,
-    /// Possibly given, and the agent is gone: `agent_gone`.
-    AgentGone,
-    /// The sidecar answered `busy`: the receipt stays `accepted`, tried again at a turn's end,
-    /// an `idle`, a reconnect, the daemon's start or the deadline.
-    Busy,
-    /// The sidecar does not answer, or a close is owed, or the team stopped: the receipt
-    /// stays in progress.
-    InProgress,
+    /// Accepted for the agent's present generation: owed to its sidecar.
+    Accepted(DeliveryKey),
 }
 
-/// What a notice was recorded as (X18).
+/// A sidecar's frame on its connection, as the entry reads it (runtime.md 2).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Recorded {
-    /// Taken (whether or not it changed the row, by 12.3's table); with the evidence it
-    /// carries for `inputs` (an echo, a turn's end).
-    Written { evidence: Vec<Notice> },
-    /// Dropped, with why (permissions.md 7.1): not the connection bound to that agent and
-    /// generation, not its present generation, its close accounted for, or a `hello` of a
-    /// generation known dead.
-    Dropped(String),
-}
-
-impl Recorded {
-    pub fn evidence(&self) -> &[Notice] {
-        match self {
-            Recorded::Written { evidence } => evidence,
-            Recorded::Dropped(_) => &[],
-        }
-    }
+pub enum Frame {
+    Hello(Hello),
+    Notice(Notice),
 }
 
 /// One reminder sent.
@@ -701,25 +550,6 @@ struct Due {
     wait: Duration,
     place: Place,
     to: Recipient,
-}
-
-/// What the step that writes a delivery found when it looked again (runtime.md 12.5).
-enum Write {
-    /// Its agent's generation is gone, known dead, or closed: `not_issued`.
-    Gone,
-    /// The recipient may no longer read the message (a blind review since): `not_issued`.
-    Hidden,
-    /// Not now: the agent is not idle, a close is owed, or its team stopped.
-    Wait,
-    /// Decided: write it, in this form; the row is marked.
-    Text(String, Mark),
-}
-
-/// The mark [`Agents::decide`] left on the row: the turn it was at, and how much had been
-/// heard of the agent then.
-struct Mark {
-    turn: u32,
-    heard: u64,
 }
 
 impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agents<'_, B> {
@@ -803,14 +633,16 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         })
     }
 
+
     /// T15 `agent stop --generation G --turn N`: the teamlead, a worker of its intent; no team
-    /// state. The exact target is the command's: a turn that is not the running one, or an
-    /// older generation, sends nothing. OPEN: its durable receipt (X23's `order_receipt`,
-    /// origin `local`, written before anything is sent: runtime.md 12.6) is `inputs`' table;
-    /// until that slice, the command dispatches at once.
+    /// state. In one unit (runtime.md 12.6): a generation the row has left, one known dead, or
+    /// one whose close is accounted for answers `already_ended` and nothing is owed; else
+    /// `inputs`' receipt is written `accepted` with the exact target, and the command answers
+    /// from it at once. Whether that turn runs is the sidecar's to say.
     pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<Stopping, Error> {
         let me = self.me();
-        self.b.read(|view| {
+        self.b.write(&self.mine(), |unit| {
+            let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
             let row = authorize(&p, Action::AgentStop, &Target::agent(reference(&a)))?;
@@ -818,39 +650,18 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             if &a.machine != me {
                 return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine")));
             }
-            Ok(())
-        })?;
-        self.dispatch_stop(&ActionId::order(InputId::new().as_str()), id, generation, turn)
-    }
-
-    /// X6 for a stop (inputs.md 2.4): in that agent's step, the exact target checked again
-    /// against the row, then the runtime. The turn's end that names this action is the
-    /// evidence that it stopped. What came back without an outcome is handed on as it is.
-    pub fn dispatch_stop(&self, action: &ActionId, id: &AgentId, generation: u32, turn: u32) -> Result<Stopping, Error> {
-        let _step = self.steps.take(id);
-        let a = self.b.read(|view| self.row(view, id))?;
-        // That turn may run: the row's own turn, not known ended (a row lost may still run it),
-        // and no close accepted (that close stops it: inputs.md 4.13, `already_ended`).
-        let may_run = matches!(a.state, AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota | AgentState::Lost) && a.turn == turn && !a.fenced();
-        if a.generation != generation || !may_run {
-            return Ok(Stopping::AlreadyEnded);
-        }
-        match self.runtime.interrupt(action, id, generation, turn) {
-            Ok(()) => Ok(Stopping::Issued(action.clone())),
-            Err(f) => {
-                if !matches!(f, Fail::Harness(_) | Fail::HarnessMissing) {
-                    self.steps.doubt(id);
-                }
-                Ok(Stopping::Failed(action.clone(), f))
+            if a.generation != generation || a.state == AgentState::Stopped || a.accounted() {
+                return Ok(Stopping::AlreadyEnded);
             }
-        }
+            Ok(Stopping::Accepted(self.others.accept_stop(unit, id, generation, turn)?))
+        })
     }
 
     /// T16 `agent close --generation G`: the teamlead, a worker of its intent; that
     /// generation, or already closed (an older one is refused: the teamlead never saw the
-    /// newer). Writes the fence; the close itself is carried out by
-    /// [`Agents::carry_out_closes`], which finds it in the row. OPEN: the teamlead's own
-    /// receipt (X23, written in this unit: runtime.md 12.6) is `inputs`' table.
+    /// newer). Writes the fence: the close is owed to the agent's sidecar from then on.
+    /// OPEN: the teamlead's own receipt (X23, written in this unit: runtime.md 12.6) is
+    /// `inputs`' table.
     pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
         let me = self.me();
         self.b.write(&self.mine(), |unit| {
@@ -869,214 +680,17 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     }
 
     /// X6 for a sweep: the processes named, each checked again at the signal by the runtime.
-    /// The user's alone (W30); its acceptance and receipt are `inputs`'. An empty list is
-    /// refused: there is no "all".
-    pub fn dispatch_sweep(&self, action: &ActionId, processes: &[Process]) -> Result<Result<Vec<(Process, ProcessOutcome)>, Fail>, Error> {
+    /// The user's alone (W30); its acceptance and receipt are `inputs`', and its outcome comes
+    /// to the machine as a [`Swept`]. An empty list is refused: there is no "all".
+    pub fn dispatch_sweep(&self, action: &ActionId, processes: &[Process]) -> Result<(), Error> {
         if processes.is_empty() {
             return Err(Error::Invalid("a sweep names its processes; there is no \"all\"".into()));
         }
-        Ok(self.runtime.sweep(action, processes))
+        self.runtime.sweep(action, processes);
+        Ok(())
     }
 
-    /// What was left in doubt is asked again (runtime.md 12.1), for each agent whose deadline
-    /// has come by `now`: its claim to spawn, its close owed, its deliveries in progress.
-    /// `node` calls it at [`Steps::due`]; at the daemon's start the passes run whole.
-    pub fn ask_again(&self, now: SystemTime) -> Result<Each<AgentId, ()>, Error> {
-        let due = self.steps.take_due(now);
-        let open = self.b.read(|view| {
-            let mut open = Vec::new();
-            for side in self.sides(view)? {
-                for d in self.chat.in_progress(view, &side)? {
-                    open.push((side.clone(), d));
-                }
-            }
-            Ok::<_, Error>(open)
-        })?;
-        let one = |id: &AgentId| -> Result<(), Error> {
-            self.launch(id)?;
-            self.close_one(id)?;
-            for (side, d) in open.iter().filter(|(_, d)| d.receipt.target.as_ref().is_some_and(|(a, _)| a == id)) {
-                self.reconcile_one(side, d)?;
-            }
-            Ok(())
-        };
-        Ok(due.into_iter().map(|id| each("ask again", id.clone(), one(&id))).collect())
-    }
-
-    // --- X25 and X11: launches ---
-
-    /// X25 then X11, for every claim of this machine: an agent row `starting`. Each is
-    /// decided in its own step from its row read anew; what an earlier run left is asked of
-    /// the runtime first, so no launch is spawned twice and none is lost. Safe to run again.
-    pub fn spawn_claimed(&self) -> Result<Each<AgentId, Launched>, Error> {
-        let claims = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Starting])?))?;
-        Ok(claims.into_iter().map(|a| each("launch", a.id.clone(), self.launch(&a.id))).collect())
-    }
-
-    fn launch(&self, id: &AgentId) -> Result<Launched, Error> {
-        let _step = self.steps.take(id);
-        let a = self.b.read(|view| self.row(view, id))?;
-        if a.state != AgentState::Starting || &a.machine != self.me() {
-            return Ok(Launched::Nothing);
-        }
-        let generation = a.generation;
-        let action = ActionId::spawn(id, generation);
-        let asked = match self.runtime.asked(id, generation, &action) {
-            Ok(s) => s,
-            Err(_) => return Ok(self.in_doubt(id, Launched::InDoubt)),
-        };
-        match asked {
-            ActionState::Done(Done::Spawned(s)) => return self.complete(id, generation, Ok(s), None),
-            ActionState::Done(Done::Failed(e)) => return self.complete(id, generation, Err(Fail::Harness(e)), None),
-            ActionState::Done(other) => return Err(broken(format!("the launch {action} is recorded as {other:?}"))),
-            ActionState::PossiblyIssued => {
-                return match self.runtime.live(id, generation) {
-                    Liveness::Alive(h) => self.complete(id, generation, Ok(Spawned { runs_model: h.runs_model, runs_version: h.runs_version, session: h.session }), Some((h.state, h.turn))),
-                    Liveness::Dead => self.reclaim(id, generation),
-                    Liveness::NotKnown => Ok(self.in_doubt(id, Launched::InDoubt)),
-                };
-            }
-            ActionState::Unknown | ActionState::Accepted => {}
-        }
-        // The last unit before the spawn: the claim and its team checked, the tokens issued.
-        let launch = self.b.write(&self.mine(), |unit| {
-            let view = B::view(unit);
-            let now = self.row(view, id)?;
-            authorize(&Principal::workriver(), Action::SpawnLaunch, &Target::agent(reference(&now)))?;
-            if now.state != AgentState::Starting || now.generation != generation || self.team_stopped(view, &now)? {
-                return Ok(None);
-            }
-            let approvals = projects::approvals_for(self.b, view, &now.project, self.me())?;
-            // One live pair per generation: issuing again ends the earlier pair of it.
-            access::end(self.b, unit, id, End::Reissued(generation))?;
-            let agent_token = access::issue(self.b, unit, &Bound::Agent { agent: id.clone(), generation })?;
-            let sidecar_token = access::issue(self.b, unit, &Bound::Sidecar { agent: id.clone(), generation })?;
-            Ok::<_, Error>(Some(Launch {
-                agent: id.clone(),
-                generation,
-                role: now.role,
-                project: now.project.clone(),
-                intent: now.intent.clone(),
-                name: now.name.clone(),
-                harness: now.harness.clone(),
-                model: now.model.clone(),
-                dir: now.dir.clone(),
-                approvals,
-                resume: now.session.clone(),
-                agent_token: agent_token.expose().to_string(),
-                sidecar_token: sidecar_token.expose().to_string(),
-            }))
-        })?;
-        let Some(launch) = launch else { return Ok(Launched::Nothing) };
-        match self.runtime.spawn(&action, &launch) {
-            Ok(s) => self.complete(id, generation, Ok(s), None),
-            Err(f @ (Fail::Harness(_) | Fail::HarnessMissing)) => self.complete(id, generation, Err(f), None),
-            Err(Fail::Unreachable | Fail::Lost | Fail::NoConfirmation) => Ok(self.in_doubt(id, Launched::InDoubt)),
-        }
-    }
-
-    fn in_doubt<T>(&self, agent: &AgentId, t: T) -> T {
-        self.steps.doubt(agent);
-        t
-    }
-
-    /// A spawn that may have been made, and that generation is known dead: a new generation
-    /// is claimed, in a unit that finds the row still that claim (runtime.md 12.4).
-    fn reclaim(&self, id: &AgentId, generation: u32) -> Result<Launched, Error> {
-        self.b.write(&self.mine(), |unit| {
-            let view = B::view(unit);
-            let mut now = self.row(view, id)?;
-            authorize(&Principal::workriver(), Action::SpawnLaunch, &Target::agent(reference(&now)))?;
-            if now.state != AgentState::Starting || now.generation != generation || now.fenced() || self.team_stopped(view, &now)? {
-                return Ok(Launched::Nothing);
-            }
-            // Known dead: claimable as a stopped row is.
-            now.state = AgentState::Stopped;
-            let claimed = new_generation(self.b, unit, now)?;
-            Ok(Launched::Reclaimed(claimed.generation))
-        })
-    }
-
-    /// X11 after a spawn came back for `generation`: completes or fails the launch only while
-    /// its row is still `starting` for it. A spawn that came up for a claim that is gone (a
-    /// close accepted for that generation, or a later generation) is ended, and accounted for
-    /// when the close is the row's. A row already up for that generation was completed by
-    /// another run: nothing is done.
-    /// `seen` is the state and turn a live generation's hello carried, when that is how the
-    /// launch is completed: the row takes them as S2 allows.
-    fn complete(&self, id: &AgentId, generation: u32, outcome: Result<Spawned, Fail>, seen: Option<(Live, u32)>) -> Result<Launched, Error> {
-        enum Next {
-            Done(Launched),
-            End,
-        }
-        let next = self.b.write(&self.mine(), |unit| {
-            let now = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::CompleteLaunch, &Target::agent(reference(&now)))?;
-            if now.state == AgentState::Starting && now.generation == generation {
-                let launched = self.settle_launch(unit, now, outcome.clone())?;
-                if let Some((state, turn)) = seen {
-                    let mut up = self.row(B::view(unit), id)?;
-                    if up.generation == generation && up.state.running() && s2(&mut up, state, turn) {
-                        self.b.update_agent(O, unit, &up)?;
-                    }
-                }
-                return Ok(Next::Done(launched));
-            }
-            let gone = now.generation > generation || (now.generation == generation && now.fenced());
-            Ok::<_, Error>(if outcome.is_ok() && gone { Next::End } else { Next::Done(Launched::Nothing) })
-        })?;
-        match next {
-            Next::Done(l) => Ok(l),
-            Next::End => match self.runtime.close(&ActionId::close(id, generation), id, generation) {
-                Ok(o) => {
-                    self.record_closed(id, generation, &o)?;
-                    Ok(Launched::Ended)
-                }
-                Err(_) => Ok(self.in_doubt(id, Launched::InDoubt)),
-            },
-        }
-    }
-
-    /// X11 in the caller's unit, for a row `starting` of the launch's generation: on success
-    /// the agent is idle with what its harness reports; on failure `stopped`, with the
-    /// harness's error as it is (and a missing harness's row updated), and its teamlead or
-    /// manager is told. A teamlead's team follows (`work::launched`).
-    fn settle_launch(&self, unit: &mut B::Unit<'_>, mut a: Agent, outcome: Result<Spawned, Fail>) -> Result<Launched, Error> {
-        let me = self.me();
-        a.state_since = SystemTime::now();
-        let launched = match &outcome {
-            Ok(s) => {
-                a.state = AgentState::Idle;
-                a.start_error = None;
-                a.runs_model = s.runs_model.clone().or(a.runs_model.take());
-                a.runs_version = s.runs_version.clone().or(a.runs_version.take());
-                a.session = s.session.clone().or(a.session.take());
-                self.b.update_agent(O, unit, &a)?;
-                Launched::Up
-            }
-            Err(f) => {
-                a.state = AgentState::Stopped;
-                a.start_error = Some(f.to_string());
-                if *f == Fail::HarnessMissing
-                    && let Some(h) = self.b.harnesses(O, B::view(unit), me)?.into_iter().find(|h| h.harness == a.harness)
-                {
-                    self.b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: SystemTime::now(), ..h })?;
-                }
-                self.b.update_agent(O, unit, &a)?;
-                self.tell(unit, &a, &format!("Agent {} ({}) could not start: {f}", a.name, a.id))?;
-                Launched::Failed(f.to_string())
-            }
-        };
-        if a.role == Role::Teamlead
-            && let Some(i) = &a.intent
-        {
-            let why = outcome.as_ref().err().map(Fail::to_string);
-            work::launched(self.b, unit, &Principal::workriver(), me, i, why.as_deref().map_or(Ok(()), Err))?;
-        }
-        Ok(launched)
-    }
-
-    // --- closes ---
+    // --- closes and managers ---
 
     /// `agents`' part of X2's second target: each agent `work` named of a `stopped` team gets
     /// the fence, closed by workriver. Run again, it fences none twice.
@@ -1095,64 +709,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             })
         };
         Ok(ids.iter().map(|id| each("close a stopped team's agent", id.clone(), one(id))).collect())
-    }
-
-    /// Carries out every close owed on this machine: a row whose close was accepted for its
-    /// present generation and is not accounted for, each in its agent's step (a spawn of it
-    /// that returns meanwhile is ended by X11 first). The runtime's close is idempotent on its
-    /// exact generation, so a close run again after a crash ends nothing twice.
-    pub fn carry_out_closes(&self) -> Result<Each<AgentId, Closing>, Error> {
-        let owed = self.b.read(|view| Ok::<_, Error>(self.b.closes_owed(O, view, self.me())?))?;
-        Ok(owed.into_iter().map(|a| each("close", a.id.clone(), self.close_one(&a.id))).collect())
-    }
-
-    fn close_one(&self, id: &AgentId) -> Result<Closing, Error> {
-        let _step = self.steps.take(id);
-        let a = self.b.read(|view| self.row(view, id))?;
-        if !a.close_owed() || &a.machine != self.me() {
-            return Ok(Closing::Nothing);
-        }
-        match self.runtime.close(&ActionId::close(id, a.generation), id, a.generation) {
-            Ok(o) => {
-                self.record_closed(id, a.generation, &o)?;
-                Ok(Closing::Closed(o))
-            }
-            Err(_) => Ok(self.in_doubt(id, Closing::InDoubt)),
-        }
-    }
-
-    /// Records the close of `generation` as accounted for, in a unit of its own.
-    fn record_closed(&self, id: &AgentId, generation: u32, outcome: &CloseOutcome) -> Result<bool, Error> {
-        self.b.write(&self.mine(), |unit| {
-            let a = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
-            self.closed_in(unit, a, generation, outcome)
-        })
-    }
-
-    /// S7 in the caller's unit: `closed`, its outcome, its tokens ended, once per generation
-    /// (an earlier generation's outcome in the row does not count). A close nobody accepted
-    /// (the sidecar's own `closed`) is written as workriver's (N2 confirms a close by hand).
-    fn closed_in(&self, unit: &mut B::Unit<'_>, mut a: Agent, generation: u32, outcome: &CloseOutcome) -> Result<bool, Error> {
-        if a.generation != generation || a.accounted() {
-            return Ok(false);
-        }
-        if !a.fenced() {
-            a.closed_try = start_try(self.b, B::view(unit), &a)?;
-            a.closed_by = Some(By::Workriver);
-            a.closed_generation = Some(generation);
-        }
-        if a.state != AgentState::Closed {
-            a.state = AgentState::Closed;
-            a.state_since = SystemTime::now();
-        }
-        a.close_outcome = Some(outcome.json());
-        self.b.update_agent(O, unit, &a)?;
-        access::end(self.b, unit, &a.id, End::Closed)?;
-        let left = outcome.alive.iter().chain(&outcome.unverifiable).map(|p| p.pid.to_string()).collect::<Vec<_>>();
-        let text = if left.is_empty() { format!("Agent {} ({}) was closed.", a.name, a.id) } else { format!("Agent {} ({}) was closed; still there: {}.", a.name, a.id, left.join(", ")) };
-        self.tell(unit, &a, &text)?;
-        Ok(true)
     }
 
     // --- X10, X12, X24 ---
@@ -1290,237 +846,33 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         Ok(closed.into_iter().map(|(project, at)| each("remember a manager's close", project.clone(), projects::remember_manager_closed(self.b, self.here, &workriver, &project, at))).collect())
     }
 
-    /// At the daemon's start, and when a connection is lost (runtime.md 12.2): each agent
-    /// recorded as running or `lost`, with no close owed, is asked for: known dead → `stopped`;
-    /// not known → `lost` (a row already `lost` stays); alive → nothing: whether it is idle or
-    /// working is its sidecar's to say. The check never writes `idle` or `working`.
-    pub fn check_running(&self) -> Result<Each<AgentId, Option<AgentState>>, Error> {
-        let states = [AgentState::Idle, AgentState::Working, AgentState::Blocked, AgentState::WaitingQuota, AgentState::Lost];
-        let rows = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &states)?))?;
-        Ok(rows.into_iter().filter(|a| !a.close_owed()).map(|a| each("check", a.id.clone(), self.check_one(&a.id))).collect())
-    }
+    // --- the entry's part (X18) ---
 
-    fn check_one(&self, id: &AgentId) -> Result<Option<AgentState>, Error> {
-        let _step = self.steps.take(id);
-        let a = self.b.read(|view| self.row(view, id))?;
-        let checked = a.state.running() || a.state == AgentState::Lost;
-        if !checked || a.close_owed() {
-            return Ok(None);
-        }
-        let heard = self.steps.heard(id);
-        let to = match self.runtime.live(id, a.generation) {
-            Liveness::Alive(_) => return Ok(None),
-            Liveness::Dead => AgentState::Stopped,
-            Liveness::NotKnown if a.state == AgentState::Lost => return Ok(None),
-            Liveness::NotKnown => AgentState::Lost,
+    /// What the entry does with a sidecar's frame on `conn` (runtime.md 12.1 item 4): it
+    /// authenticates it, the sidecar's token bound to its agent and generation on the
+    /// connection that sent `hello` (permissions.md 7.1, the entry's half), and returns the
+    /// event for that agent's task. It applies nothing: the task does, in the order the
+    /// frames arrived. A frame that does not authenticate is refused, with why.
+    pub fn frame(&self, c: &Caller<'_, B>, conn: Conn, frame: Frame) -> Result<(AgentId, Event), Error> {
+        let action = match &frame {
+            Frame::Hello(_) => Action::SidecarHello,
+            Frame::Notice(Notice::State { .. } | Notice::Stopped { .. } | Notice::Quota { .. }) => Action::SidecarState,
+            Frame::Notice(Notice::Busy { .. } | Notice::Outcome { .. }) => Action::SidecarOutcome,
+            Frame::Notice(Notice::TurnEnded { .. }) => Action::SidecarTurnEnded,
+            Frame::Notice(Notice::Closed { .. }) => Action::SidecarClosed,
         };
-        self.b.write(&self.mine(), |unit| {
-            let mut now = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&now)))?;
-            // The answer is applied only to the row it was asked about: the same generation,
-            // state and turn, and no notice of it recorded since (a hello that said the same
-            // still makes the answer old).
-            let still = (now.generation, now.state, now.turn) == (a.generation, a.state, a.turn) && self.steps.heard(id) == heard && !now.close_owed();
-            if !still {
-                return Ok(None);
-            }
-            now.state = to;
-            now.state_since = SystemTime::now();
-            self.b.update_agent(O, unit, &now)?;
-            if to == AgentState::Stopped {
-                self.tell(unit, &now, &format!("Agent {} ({}) stopped: its process is gone.", now.name, now.id))?;
-            }
-            Ok::<_, Error>(Some(to))
-        })
-    }
-
-    // --- X18: a sidecar's notices ---
-
-    /// X18: records a notice of the sidecar `c` for `agent`. It must be bound to that agent
-    /// and generation on the connection that sent `hello`, the generation the present one and
-    /// its close not accounted for (permissions.md 7.1, at the entry and again in the writing
-    /// unit); else it is dropped, with why. Then **runtime.md 12.3's table, in `rule` and
-    /// nowhere else**, decides what it may change and what it must match. A turn's end also
-    /// settles the delivery it names, in that delivery's side; an echo confirms it. Recording
-    /// a notice does not wait for the agent's step.
-    pub fn notice(&self, c: &Caller<'_, B>, agent: &AgentId, notice: &Notice) -> Result<Recorded, Error> {
-        let action = match notice {
-            Notice::Hello(_) => Action::SidecarHello,
-            Notice::State { .. } | Notice::Stopped | Notice::Quota { .. } => Action::SidecarState,
-            Notice::Echo { .. } => Action::SidecarOutcome,
-            Notice::TurnEnded { .. } => Action::SidecarTurnEnded,
-            Notice::Closed { .. } => Action::SidecarClosed,
-        };
-        let bound = self.b.read(|view| {
-            let p = match c.principal(view) {
-                Ok(p) => p,
-                Err(Error::NotAuthenticated(why)) => return Ok(Err(why)),
-                Err(e) => return Err(e),
-            };
-            let a = self.row(view, agent)?;
-            if let Err(e) = authorize(&p, action, &Target::agent(reference(&a))) {
-                return Ok(Err(e.to_string()));
-            }
-            Ok::<_, Error>(p.sidecar().map(|(_, g)| g).ok_or_else(|| "not a sidecar".to_string()))
+        let (agent, generation) = self.b.read(|view| {
+            let p = c.principal(view)?;
+            let (agent, generation) = p.sidecar().map(|(a, g)| (a.clone(), g)).ok_or_else(|| Error::NotAllowed("not a sidecar".into()))?;
+            let a = self.row(view, &agent)?;
+            authorize(&p, action, &Target::agent(reference(&a)))?;
+            Ok::<_, Error>((agent, generation))
         })?;
-        let generation = match bound {
-            Ok(g) => g,
-            Err(why) => return Ok(Recorded::Dropped(why)),
+        let event = match frame {
+            Frame::Hello(hello) => Event::Connected { conn, generation, hello },
+            Frame::Notice(notice) => Event::Notice { conn, generation, notice },
         };
-        let applied = self.b.write(&self.mine(), |unit| {
-            let a = self.row(B::view(unit), agent)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
-            if a.generation != generation {
-                return Ok(Err(format!("generation {generation} of agent {agent} is not its present one")));
-            }
-            if a.accounted() {
-                return Ok(Err(format!("the close of generation {generation} of agent {agent} is accounted for")));
-            }
-            self.steps.hear(agent);
-            self.rule(unit, a, notice)
-        })?;
-        if let Err(why) = applied {
-            tracing::info!(agent = %agent, generation, why, "a sidecar's notice is dropped");
-            return Ok(Recorded::Dropped(why));
-        }
-        let mut evidence = Vec::new();
-        match notice {
-            Notice::Echo { action, turn } => {
-                if let Some(key) = action.delivery_key() {
-                    let side = self.delivery_side(agent, &key)?;
-                    let t = Turn { agent: agent.clone(), generation, n: *turn };
-                    // The receipt must name this agent and generation: chat refuses otherwise.
-                    match self.b.write(&side, |unit| Ok::<_, Error>(self.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed))) {
-                        Ok(Ok(())) => {}
-                        // Evidence the receipt does not take (another agent or turn): logged.
-                        Ok(Err(workriver_chat::Error::Refused(why))) => tracing::info!(agent = %agent, %why, "an echo confirms nothing"),
-                        // A fault of the store is a fault, never a rejected confirmation.
-                        Ok(Err(workriver_chat::Error::Fault(f))) => return Err(f.into()),
-                        Err(e) => return Err(e),
-                    }
-                }
-                evidence.push(notice.clone());
-            }
-            Notice::TurnEnded { turn, started_by, posts, .. } => {
-                if let Some(key) = started_by.as_ref().and_then(ActionId::delivery_key) {
-                    let side = self.delivery_side(agent, &key)?;
-                    let t = Turn { agent: agent.clone(), generation, n: *turn };
-                    self.b.write(&side, |unit| Ok::<_, Error>(self.chat.turn_ended(unit, t.clone(), Some(key.clone()), *posts)?))?;
-                }
-                evidence.push(notice.clone());
-                self.steps.soon(agent);
-            }
-            Notice::Hello(_) | Notice::State { state: Live::Idle, .. } => self.steps.soon(agent),
-            _ => {}
-        }
-        Ok(Recorded::Written { evidence })
-    }
-
-    /// runtime.md 12.3's table, in the notice's writing unit, for a row of the notice's
-    /// generation whose close is not accounted for. `Err` drops the notice with why.
-    fn rule(&self, unit: &mut B::Unit<'_>, mut a: Agent, notice: &Notice) -> Result<Result<(), String>, Error> {
-        use AgentState as S;
-        let running = |a: &Agent| a.state.running() || a.state == S::Lost;
-        match notice {
-            // S1 `hello`: the binding (the entry's); `session`, `runs_model`, `runs_version`,
-            // each only when it states one. A row `starting`: X11 completes the launch. Every
-            // running row takes the state and turn as S2 allows. Never moves a row `stopped`.
-            Notice::Hello(h) => {
-                if a.state == S::Stopped {
-                    return Ok(Err(format!("a hello of generation {} of agent {}, which is known dead", a.generation, a.id)));
-                }
-                a.session = h.session.clone().or(a.session.take());
-                a.runs_model = h.runs_model.clone().or(a.runs_model.take());
-                a.runs_version = h.runs_version.clone().or(a.runs_version.take());
-                if a.state == S::Starting {
-                    let spawned = Spawned { runs_model: a.runs_model.clone(), runs_version: a.runs_version.clone(), session: a.session.clone() };
-                    self.settle_launch(unit, a.clone(), Ok(spawned))?;
-                    a = self.row(B::view(unit), &a.id)?;
-                }
-                if running(&a) {
-                    s2(&mut a, h.state, h.turn);
-                }
-                self.b.update_agent(O, unit, &a)?;
-            }
-            // S2 `state`: the row running or lost; the notice's turn not below the row's; with
-            // the row's own turn, `working` or `blocked` only while the row does not say that
-            // turn ended. Never completes a launch nor revives a row `stopped`.
-            Notice::State { state, turn } => {
-                if running(&a) && s2(&mut a, *state, *turn) {
-                    self.b.update_agent(O, unit, &a)?;
-                }
-            }
-            // S2 `stopped`: a running row with no close accepted becomes `stopped`; with one
-            // accepted, the close finds it dead. A row `starting`: X11 fails the launch.
-            Notice::Stopped => {
-                if a.state == S::Starting {
-                    self.settle_launch(unit, a, Err(Fail::Harness("the harness exited before it came up".into())))?;
-                } else if running(&a) && !a.fenced() {
-                    a.state = S::Stopped;
-                    a.state_since = SystemTime::now();
-                    self.b.update_agent(O, unit, &a)?;
-                    self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?;
-                }
-            }
-            // S2 `quota`: a row idle, working or blocked becomes `waiting_quota` and one
-            // message goes; a row already `waiting_quota` takes `quota_until` and the harness
-            // columns from the later notice and posts nothing.
-            Notice::Quota { until } => {
-                let entering = matches!(a.state, S::Idle | S::Working | S::Blocked);
-                if !entering && a.state != S::WaitingQuota {
-                    return Ok(Ok(()));
-                }
-                if entering {
-                    a.state = S::WaitingQuota;
-                    a.state_since = SystemTime::now();
-                }
-                if until.is_some() || entering {
-                    a.quota_until = until.clone().or(a.quota_until.take());
-                }
-                self.b.update_agent(O, unit, &a)?;
-                if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| h.harness == a.harness) {
-                    self.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(SystemTime::now()), ..h })?;
-                }
-                if entering {
-                    let text = match &a.quota_until {
-                        Some(t) => format!("Agent {} ({}) is waiting for quota until {t}.", a.name, a.id),
-                        None => format!("Agent {} ({}) is waiting for quota.", a.name, a.id),
-                    };
-                    self.tell(unit, &a, &text)?;
-                }
-            }
-            // S5 `echo`: the row's `turn` and `working`, only when the echo's turn is above
-            // the row's. The receipt is X7's (after this unit).
-            Notice::Echo { turn, .. } => {
-                if a.state.running() && *turn > a.turn {
-                    a.turn = *turn;
-                    a.state = S::Working;
-                    a.state_since = SystemTime::now();
-                    self.b.update_agent(O, unit, &a)?;
-                }
-            }
-            // S6 `turn_ended`: `turn` upward only; `idle` only when that turn is not below the
-            // row's and the row is working or blocked. Its evidence settles only what names it.
-            Notice::TurnEnded { turn, .. } => {
-                if running(&a) && *turn >= a.turn {
-                    let was = (a.state, a.turn);
-                    a.turn = *turn;
-                    if matches!(a.state, S::Working | S::Blocked) {
-                        a.state = S::Idle;
-                        a.state_since = SystemTime::now();
-                    }
-                    if (a.state, a.turn) != was {
-                        self.b.update_agent(O, unit, &a)?;
-                    }
-                }
-            }
-            // S7 `closed`: recorded once per generation.
-            Notice::Closed { outcome } => {
-                let g = a.generation;
-                self.closed_in(unit, a, g, outcome)?;
-            }
-        }
-        Ok(Ok(()))
+        Ok((agent, event))
     }
 
     /// A system message about `a` to the one who decides (chat.md 7: an agent stopped,
@@ -1587,13 +939,13 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         Ok(sides)
     }
 
-    /// X8 for this machine. What the text gives (code.md 2, X8's row; chat.md 3.2): messages
-    /// written in P are taken in `ord` across agents, the pass walking the waiting inputs and
-    /// not the agents; for one agent the order is chat's `next_for`, one delivery in progress
-    /// at a time. So the inputs of every side this machine answers for (its own, and P's for
-    /// its managers) are merged by `ord`, and each is offered to its recipient in that order,
-    /// as often as it appears; then each idle agent's own next message (those written in a
-    /// machine stream).
+    /// X8 for this machine (code.md 2, X8's row; chat.md 3.2; runtime.md 12.5): the waiting
+    /// inputs of every side this machine answers for (its own, and P's for its managers) are
+    /// merged by `ord`, and for each its recipient's next message is taken up, **one accepting
+    /// unit per input**, so acceptances commit in `ord` across agents (a refused one, voided
+    /// say, takes that input's turn and passes nothing); then each idle agent's own next
+    /// messages (those written in a machine stream). An acceptance is the request:
+    /// the agent's task publishes it to the sidecar, which writes it when the agent is free.
     pub fn hand_over(&self) -> Result<Each<AgentId, Handed>, Error> {
         let (inputs, idle) = self.b.read(|view| {
             let mut inputs: Vec<(workriver_chat::Ord, AgentId)> = Vec::new();
@@ -1617,7 +969,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         })?;
         let mut out = Vec::new();
         for (_, id) in inputs {
-            out.push(each("hand over", id.clone(), self.hand_one(&id)));
+            out.push(each("hand over", id.clone(), self.hand_next(&id)));
         }
         for id in idle {
             out.push(each("hand over", id.clone(), self.hand_one(&id)));
@@ -1640,14 +992,13 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         })
     }
 
-    /// X8 for one agent, in its step: the next waiting message on its side, accepted in that
-    /// side's unit with the agent idle, of its present generation, no close accepted, its team
-    /// not stopped and its scope asked again there (one delivery in progress per agent,
-    /// chat.md 3.2); then the write step, which checks again (runtime.md 12.5).
-    /// A message the side refuses (voided, out of its scope) is taken up all the same, and
-    /// the agent's next one is offered in the same step.
+    /// X8 for one agent: its next waiting message on its side, accepted in that side's unit
+    /// with the agent idle as its sidecar last said, of its present generation, no close
+    /// accepted, its team not stopped and its scope asked there (one delivery in progress per
+    /// agent, chat.md 3.2). That is all the daemon checks (runtime.md 12.5 item 1). A message
+    /// the side refuses (voided, out of its scope) is taken up all the same, and the agent's
+    /// next one is offered.
     pub fn hand_one(&self, id: &AgentId) -> Result<Handed, Error> {
-        let _step = self.steps.take(id);
         let mut refused = false;
         for _ in 0..MOST_PER_PAGE {
             match self.hand_next(id)? {
@@ -1659,7 +1010,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         Ok(Handed::Refused)
     }
 
-    /// One message, in the caller's step.
     fn hand_next(&self, id: &AgentId) -> Result<Handed, Error> {
         let next = self.b.read(|view| {
             let a = self.row(view, id)?;
@@ -1682,233 +1032,17 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             let held = self.inputs(view)?;
             Ok::<_, Error>(self.chat.accept(unit, pending.key.clone(), Some(To { scope: &scope, generation: now.generation }), Accept::Accepted, held)?)
         })?;
-        match taken {
-            Taken::Accepted => self.give(&side, &pending.key, id, a.generation),
-            Taken::NotAccepted(_) => Ok(Handed::Refused),
-            Taken::Already(_) | Taken::Later => Ok(Handed::Nothing),
-        }
+        Ok(match taken {
+            Taken::Accepted => Handed::Accepted(pending.key),
+            Taken::NotAccepted(_) => Handed::Refused,
+            Taken::Already(_) | Taken::Later => Handed::Nothing,
+        })
     }
 
     /// The agent's chat scope, from its row and the blind review it holds (chat.md 5).
     fn scope(&self, view: &B::View<'_>, a: &Agent) -> Result<Scope, Error> {
         let blind = work::blind_task(self.b, view, &a.id)?;
         access_chat::scope_of(self.b, view, &reference(a), blind.as_ref())
-    }
-
-    /// The decision to write a prompt, with its last check, in one unit of the agent's machine
-    /// (runtime.md 12.1 item 2 and 12.5): the generation, the idle state, the close fence, the
-    /// team and the recipient's scope are read, and the row is marked `working`, in the same
-    /// unit. **What makes the check and the decision one is the unit**: it reads and writes the
-    /// agent's row, which a unit accepting a close also writes, so the two are serial (12.1
-    /// item 1's `Needs:`). A close or team stop committed before it is seen here, and nothing
-    /// is written. One committed after it finds the agent recorded as working: it is a close
-    /// of a turn that runs, which 12.1 item 2 allows ("the close stops the turn"), and the
-    /// close's own step, which waits for this agent's step, reaches the harness after the
-    /// prompt. The mark is taken back when the prompt did not start a turn ([`Self::unmark`]).
-    fn decide(&self, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<Write, Error> {
-        self.b.write(&self.mine(), |unit| {
-            let view = B::view(unit);
-            let Some(mut a) = self.b.agent(O, view, agent)? else { return Ok(Write::Gone) };
-            authorize(&Principal::workriver(), Action::HandMessage, &Target::agent(reference(&a)))?;
-            if a.generation != generation || a.state == AgentState::Stopped || a.accounted() || (a.state == AgentState::Closed && !a.fenced()) {
-                return Ok(Write::Gone);
-            }
-            if a.fenced() || self.team_stopped(view, &a)? || a.state != AgentState::Idle {
-                return Ok(Write::Wait);
-            }
-            let scope = self.scope(view, &a)?;
-            let m = match self.chat.full(view, &scope, key.message.clone()) {
-                Ok(m) => m,
-                Err(workriver_chat::Error::Refused(Refusal::OutOfScope)) => return Ok(Write::Hidden),
-                // Its message left P: ending it ends it `input_lost` (chat.md 3.2).
-                Err(workriver_chat::Error::Refused(Refusal::NoSuchMessage)) => return Ok(Write::Gone),
-                // A fault of the store is a fault, never a message out of scope.
-                Err(e) => return Err(e.into()),
-            };
-            let role = match &m.author {
-                Author::Agent(by) => self.b.agent(O, view, by)?.map(|r| r.role),
-                _ => None,
-            };
-            let mark = Mark { turn: a.turn, heard: self.steps.heard(agent) };
-            a.state = AgentState::Working;
-            self.b.update_agent(O, unit, &a)?;
-            Ok::<_, Error>(Write::Text(m.form(role), mark))
-        })
-    }
-
-    /// Takes the mark of [`Self::decide`] back, in its own unit, when the prompt started no
-    /// turn: only while the row is still that mark (the same generation, `working` at the same
-    /// turn) and nothing was heard of the agent since; its `state_since` was never moved.
-    fn unmark(&self, agent: &AgentId, generation: u32, mark: &Mark) -> Result<(), Error> {
-        self.b.write(&self.mine(), |unit| {
-            let mut a = self.row(B::view(unit), agent)?;
-            authorize(&Principal::workriver(), Action::HandMessage, &Target::agent(reference(&a)))?;
-            if (a.generation, a.state, a.turn) == (generation, AgentState::Working, mark.turn) && self.steps.heard(agent) == mark.heard {
-                a.state = AgentState::Idle;
-                self.b.update_agent(O, unit, &a)?;
-            }
-            Ok::<_, Error>(())
-        })
-    }
-
-    /// The write step of a delivery accepted for `agent`'s `generation` and known unwritten
-    /// (runtime.md 12.5 item 1): decided in one unit with its last check ([`Self::decide`]),
-    /// then the prompt; the sidecar checks its record and whether the harness is busy.
-    fn give(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<Handed, Error> {
-        match self.decide(key, agent, generation)? {
-            Write::Gone | Write::Hidden => self.end(side, key, Reason::NotIssued, Handed::NotIssued),
-            Write::Wait => Ok(self.in_doubt(agent, Handed::InProgress)),
-            Write::Text(text, mark) => self.prompt(side, key, agent, generation, &text, &mark),
-        }
-    }
-
-    fn end(&self, side: &Side, key: &DeliveryKey, reason: Reason, h: Handed) -> Result<Handed, Error> {
-        self.b.write(side, |unit| Ok::<_, Error>(self.chat.end_unconfirmed(unit, key.clone(), reason)?))?;
-        Ok(h)
-    }
-
-    /// Gives a decided delivery to its agent's generation, and records what came back.
-    fn prompt(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32, text: &str, mark: &Mark) -> Result<Handed, Error> {
-        let out = self.runtime.prompt(&ActionId::delivery(key), agent, generation, text);
-        if let Ok(Prompted::Turn(turn)) = out {
-            self.confirm(side, key, agent, generation, turn)?;
-            return Ok(Handed::Confirmed(turn));
-        }
-        self.unmark(agent, generation, mark)?;
-        match out {
-            Ok(Prompted::Turn(_)) => unreachable!("handled above"),
-            Ok(Prompted::Busy) => Ok(self.in_doubt(agent, Handed::Busy)),
-            Err(Fail::Unreachable) => Ok(self.in_doubt(agent, Handed::InProgress)),
-            Err(Fail::Lost | Fail::NoConfirmation) => {
-                self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
-                Ok(self.in_doubt(agent, Handed::Unconfirmed))
-            }
-            Err(Fail::Harness(_) | Fail::HarnessMissing) => self.end(side, key, Reason::NotIssued, Handed::NotIssued),
-        }
-    }
-
-    /// The prompt started `turn`: the agent is working on it (its own machine's unit, only when
-    /// the turn is above the row's), then the delivery is confirmed and bound to that turn
-    /// (its side's unit).
-    fn confirm(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32, turn: u32) -> Result<(), Error> {
-        self.b.write(&self.mine(), |unit| {
-            let mut now = self.row(B::view(unit), agent)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&now)))?;
-            if now.generation == generation && now.state.running() && turn > now.turn {
-                now.turn = turn;
-                now.state = AgentState::Working;
-                now.state_since = SystemTime::now();
-                self.b.update_agent(O, unit, &now)?;
-            }
-            Ok::<_, Error>(())
-        })?;
-        let t = Turn { agent: agent.clone(), generation, n: turn };
-        self.b.write(side, |unit| Ok::<_, Error>(self.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed)?))
-    }
-
-    /// Reconciles every delivery in progress on this machine's sides (inputs.md 1.4): at the
-    /// daemon's start, when a sidecar connects, at a turn's end or `idle`, and at the deadline
-    /// (an accepted delivery answered `busy` is one of them). Each in its agent's step.
-    pub fn reconcile_deliveries(&self) -> Result<Each<String, Handed>, Error> {
-        let open = self.b.read(|view| {
-            let mut open = Vec::new();
-            for side in self.sides(view)? {
-                for d in self.chat.in_progress(view, &side)? {
-                    open.push((side.clone(), d));
-                }
-            }
-            Ok::<_, Error>(open)
-        })?;
-        Ok(open.into_iter().map(|(side, d)| each("reconcile", format!("{}/{}", d.key.message, runtime::recipient_code(&d.key.recipient)), self.reconcile_one(&side, &d))).collect())
-    }
-
-    fn reconcile_one(&self, side: &Side, d: &workriver_chat::InProgress) -> Result<Handed, Error> {
-        let key = &d.key;
-        if !d.message_here {
-            // Its input left P: chat ends it `input_lost` at the next step, whatever it is.
-            self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
-            return Ok(Handed::NotIssued);
-        }
-        let Some((agent, generation)) = d.receipt.target.clone() else { return Ok(Handed::Nothing) };
-        if !self.b.read(|view| Ok::<_, Error>(self.b.agent(O, view, &agent)?.is_some_and(|a| &a.machine == self.me())))? {
-            return Ok(Handed::Nothing);
-        }
-        let _step = self.steps.take(&agent);
-        // Another step may have settled it meanwhile.
-        let still = self.b.read(|view| Ok::<_, Error>(self.chat.in_progress(view, side)?.into_iter().find(|i| &i.key == key)))?;
-        let Some(d) = still else { return Ok(Handed::Nothing) };
-        if d.receipt.target != Some((agent.clone(), generation)) {
-            return Ok(Handed::Nothing);
-        }
-        let action = ActionId::delivery(key);
-        let state = match self.runtime.asked(&agent, generation, &action) {
-            Ok(s) => s,
-            Err(_) => return Ok(self.in_doubt(&agent, Handed::InProgress)),
-        };
-        match state {
-            ActionState::Done(Done::Prompted { turn }) => {
-                self.confirm(side, key, &agent, generation, turn)?;
-                Ok(Handed::Confirmed(turn))
-            }
-            ActionState::Done(Done::Failed(_)) => self.end(side, key, Reason::NotIssued, Handed::NotIssued),
-            ActionState::Done(other) => Err(broken(format!("the delivery {action} is recorded as {other:?}"))),
-            // Only accepted, or never received: the alive branch writes it now under 12.5.
-            ActionState::Unknown | ActionState::Accepted => match self.runtime.live(&agent, generation) {
-                Liveness::Alive(_) => self.give(side, key, &agent, generation),
-                Liveness::Dead => self.end(side, key, Reason::NotIssued, Handed::NotIssued),
-                Liveness::NotKnown => Ok(self.in_doubt(&agent, Handed::InProgress)),
-            },
-            // Possibly given: sent again, and the sidecar decides (it writes again only if
-            // its harness deduplicates by the id); gone: `agent_gone`.
-            ActionState::PossiblyIssued => self.again(side, key, &agent, generation),
-        }
-    }
-
-    /// A delivery `possibly_issued`, in its agent's step: `agent_gone` when that generation is
-    /// gone or known dead; in progress while it is lost or not known; then decided with its
-    /// last check like a first write ([`Self::decide`]: in progress while a close is owed or
-    /// its team is stopped, `no_echo` when the recipient may no longer read it); then sent
-    /// again with the same id, and the sidecar applies inputs.md 1.3 (written again only where
-    /// its harness deduplicates; else it answers that it may have been, and the receipt ends
-    /// `no_echo`).
-    fn again(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<Handed, Error> {
-        let action = ActionId::delivery(key);
-        let row = self.b.read(|view| Ok::<_, Error>(self.b.agent(O, view, agent)?))?;
-        if row.as_ref().is_none_or(|a| a.generation != generation || a.state == AgentState::Stopped || a.accounted()) {
-            return self.end(side, key, Reason::AgentGone, Handed::AgentGone);
-        }
-        if row.as_ref().is_some_and(|a| a.state == AgentState::Lost) {
-            return Ok(self.in_doubt(agent, Handed::InProgress));
-        }
-        match self.runtime.live(agent, generation) {
-            Liveness::Dead => return self.end(side, key, Reason::AgentGone, Handed::AgentGone),
-            Liveness::NotKnown => return Ok(self.in_doubt(agent, Handed::InProgress)),
-            Liveness::Alive(_) => {}
-        }
-        let (text, mark) = match self.decide(key, agent, generation)? {
-            Write::Gone => return self.end(side, key, Reason::AgentGone, Handed::AgentGone),
-            Write::Wait => return Ok(self.in_doubt(agent, Handed::InProgress)),
-            // What the recipient may no longer read is not sent again, in any form.
-            Write::Hidden => {
-                self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
-                return self.end(side, key, Reason::NoEcho, Handed::NoEcho);
-            }
-            Write::Text(text, mark) => (text, mark),
-        };
-        let out = self.runtime.prompt(&action, agent, generation, &text);
-        if let Ok(Prompted::Turn(turn)) = out {
-            self.confirm(side, key, agent, generation, turn)?;
-            return Ok(Handed::Confirmed(turn));
-        }
-        self.unmark(agent, generation, &mark)?;
-        match out {
-            Ok(Prompted::Turn(_)) => unreachable!("handled above"),
-            Ok(Prompted::Busy) | Err(Fail::Unreachable | Fail::Lost) => Ok(self.in_doubt(agent, Handed::InProgress)),
-            Err(Fail::NoConfirmation | Fail::Harness(_) | Fail::HarnessMissing) => {
-                self.b.write(side, |unit| Ok::<_, Error>(self.chat.reconciling(unit, key.clone())?))?;
-                self.end(side, key, Reason::NoEcho, Handed::NoEcho)
-            }
-        }
     }
 
     // --- X14: idle reminders ---
@@ -1976,7 +1110,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         let Some(intent) = &a.intent else { return Ok(Vec::new()) };
         let channel = Channel::Intent(intent.clone());
         let me = Recipient::Agent(a.id.clone());
-        let doing: Vec<Task> = work::doing_of(self.b, view, &a.id)?;
+        let doing: Vec<WorkTask> = work::doing_of(self.b, view, &a.id)?;
         let mut out = Vec::new();
         for t in &doing {
             let thread = Place::thread(channel.clone(), t.thread_root.clone());
@@ -2037,3 +1171,4 @@ fn reminder_text(kind: &str, stage: u32, a: &Agent) -> String {
         _ => format!("Worker {} ({}) has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.name, a.id),
     }
 }
+
