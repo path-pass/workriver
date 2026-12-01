@@ -188,6 +188,12 @@ pub trait Port: Backend {
     /// The agents of `machine` in one of `states`, in the order they were made. A list says
     /// where to look; each is decided from its row read again in the unit that acts.
     fn in_states(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, states: &[AgentState]) -> Result<Vec<Agent>, Fault>;
+    /// The ids of `machine`'s agents whose close is not accounted for, in the order they were
+    /// made, read without the rest of their rows: an old row, closed and accounted for, is not
+    /// read at all, and each listed row is read on its own by whoever acts on it.
+    fn open(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<AgentId>, Fault>;
+    /// The managers that run on `machine`, whatever their state, in the order they were made.
+    fn managers(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault>;
     /// The manager of `project` that runs on `machine`, if one was ever made there.
     /// Needs: read in a unit, no other unit makes one before it commits.
     fn manager(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault>;

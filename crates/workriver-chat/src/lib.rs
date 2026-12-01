@@ -42,6 +42,12 @@ use workriver_unit::{Fault, FaultKind, Side};
 pub use model::*;
 pub use store::ChatChanged;
 
+/// Calls `f` after every committed change to chat's records, outside the unit: `node`
+/// connects the other owners' reactions to it once, as to every owner's notice (code.md 4.5).
+pub fn watch<B: ChatStore>(b: &B, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
+    b.watch(OWN, f)
+}
+
 use store::{Addressed, Bound, ChannelKey, Code, Cut, InTurn as InTurnPlace, NewMessage, Own, Port, TailFrom, Waiting, answering};
 
 /// Chat's storage port, as a bound: every backend that implements the port, inside this crate,

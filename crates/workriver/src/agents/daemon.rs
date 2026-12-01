@@ -9,13 +9,14 @@
 //!   connection's end, a child's exit and a sweep's completion go in as they come.
 //! - **"Rows changed" names no agent, and at most one waits**: the store's notice sets a mark
 //!   and queues one; taking it clears the mark before the pass reads, so a commit during the
-//!   pass queues the next one.
+//!   pass queues the next one. The mark is one pending wake, queued or delayed: a pass that
+//!   asks to run again after a pause joins a wake already pending instead of adding one.
 //! - **Timers put events in the queue**: an agent's deadline, a pass again after a pause, the
 //!   next idle reminder.
-//! - **A consumer that panics** is a daemon restart without the process ending (runtime.md
-//!   12.7): the queue and the consumer's memory are dropped whole, every sidecar connection is
-//!   hung up, and a new consumer begins as at the daemon's start, after a pause that grows
-//!   while it keeps failing.
+//! - **A consumer that panics**, as it begins or while it handles an event, is a daemon
+//!   restart without the process ending (runtime.md 12.7): the queue and the consumer's memory
+//!   are dropped whole, every sidecar connection is hung up, and a new consumer begins as at
+//!   the daemon's start, after a pause that grows while it keeps failing.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -61,17 +62,38 @@ struct Queued {
     _share: Option<OwnedSemaphorePermit>,
 }
 
+/// The one "rows changed" mark: none pending, one in the queue, or one due after a pause.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Wake {
+    #[default]
+    None,
+    Queued,
+    Delayed(Instant),
+}
+
 #[derive(Default)]
 struct State {
     events: VecDeque<Queued>,
-    /// A "rows changed" waits, or is due after a pause.
-    changed: bool,
+    /// The one "rows changed" pending, if any.
+    wake: Wake,
     /// Each connection's share of the queue.
     shares: HashMap<Conn, Arc<Semaphore>>,
     deadlines: HashMap<AgentId, Instant>,
-    pass_at: Option<Instant>,
     remind_at: Option<Instant>,
+    /// The pause before the next pass asked to run again: [`Timings::pass_again`], doubling
+    /// while passes keep failing, back to it after a pass that does not.
+    again: Option<Duration>,
     stop: bool,
+}
+
+impl State {
+    /// "Rows changed" in the queue, unless one is pending already (queued or delayed).
+    fn wake(&mut self) {
+        if self.wake == Wake::None {
+            self.wake = Wake::Queued;
+            self.events.push_back(Queued { event: Event::Changed, _share: None });
+        }
+    }
 }
 
 struct Shared {
@@ -112,25 +134,28 @@ impl Shared {
                 s.deadlines.remove(&agent);
                 s.events.push_back(Queued { event: Event::Deadline { agent }, _share: None });
             }
-            if s.pass_at.is_some_and(|at| at <= now) {
-                s.pass_at = None;
+            if let Wake::Delayed(at) = s.wake
+                && at <= now
+            {
+                s.wake = Wake::Queued;
                 s.events.push_back(Queued { event: Event::Changed, _share: None });
             }
             if s.remind_at.is_some_and(|at| at <= now) {
                 s.remind_at = None;
-                if !s.changed {
-                    s.changed = true;
-                    s.events.push_back(Queued { event: Event::Changed, _share: None });
-                }
+                s.wake();
             }
             if let Some(q) = s.events.pop_front() {
                 if q.event == Event::Changed {
                     // Cleared before the pass reads: a commit during it queues the next one.
-                    s.changed = false;
+                    s.wake = Wake::None;
                 }
                 return Some(q.event);
             }
-            let first = s.deadlines.values().chain(s.pass_at.iter()).chain(s.remind_at.iter()).min().copied();
+            let delayed = match s.wake {
+                Wake::Delayed(at) => Some(at),
+                _ => None,
+            };
+            let first = s.deadlines.values().chain(delayed.iter()).chain(s.remind_at.iter()).min().copied();
             s = match first {
                 Some(at) => self.ready.wait_timeout(s, at.saturating_duration_since(now)).unwrap_or_else(PoisonError::into_inner).0,
                 None => self.ready.wait(s).unwrap_or_else(PoisonError::into_inner),
@@ -138,21 +163,26 @@ impl Shared {
         }
     }
 
-    /// What a handling asked of the shell.
-    fn after(&self, h: Handled, t: &Timings) {
+    /// What a handling asked of the shell; `pass` says the handling was a pass.
+    fn after(&self, h: Handled, t: &Timings, pass: bool) {
         let mut s = self.lock();
         let now = Instant::now();
         for agent in h.deadlines {
             s.deadlines.insert(agent, now + t.observe_again);
         }
-        if h.walk_on && !s.changed {
-            s.changed = true;
-            s.events.push_back(Queued { event: Event::Changed, _share: None });
+        if h.walk_on {
+            s.wake();
         }
         if h.pass_again {
-            // Under the same mark: no commit queues another meanwhile.
-            s.changed = true;
-            s.pass_at = Some(now + t.pass_again);
+            if s.wake == Wake::None {
+                // Under the same mark: no commit queues another meanwhile. A wake already
+                // pending runs the pass again itself.
+                let pause = s.again.unwrap_or(t.pass_again);
+                s.wake = Wake::Delayed(now + pause);
+                s.again = Some((pause * 2).min(MOST_PAUSE));
+            }
+        } else if pass {
+            s.again = None;
         }
         if let Some(at) = h.remind_at {
             s.remind_at = Some(now + at.duration_since(SystemTime::now()).unwrap_or_default());
@@ -164,10 +194,10 @@ impl Shared {
     fn drop_all(&self) {
         let mut s = self.lock();
         s.events.clear();
-        s.changed = false;
+        s.wake = Wake::None;
         s.deadlines.clear();
-        s.pass_at = None;
         s.remind_at = None;
+        s.again = None;
     }
 }
 
@@ -240,9 +270,8 @@ impl Daemon {
     /// The store's change notice: "rows changed", which names no agent; at most one waits.
     pub fn changed(&self) {
         let mut s = self.shared.lock();
-        if !s.changed {
-            s.changed = true;
-            s.events.push_back(Queued { event: Event::Changed, _share: None });
+        if s.wake == Wake::None {
+            s.wake();
             self.shared.ready.notify_one();
         }
     }
@@ -275,8 +304,8 @@ fn conn_of(e: &Event) -> Option<Conn> {
     }
 }
 
-/// The consumer's thread: begin, then take one event at a time and handle it; a panic is
-/// caught here and the consumer begun again.
+/// The consumer's thread: begin, then take one event at a time and handle it; a panic, as it
+/// begins or as it handles, is caught here and the consumer begun again the one way.
 fn run<B>(shared: &Shared, agents: Agents<'static, B>, t: Timings)
 where
     B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + 'static,
@@ -293,7 +322,7 @@ where
                     consumer = Some(c);
                     shared.begun.fetch_add(1, Ordering::SeqCst);
                     shared.passes.fetch_add(1, Ordering::SeqCst);
-                    shared.after(h, &t);
+                    shared.after(h, &t, true);
                 }
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "the agents' consumer could not begin; it tries again");
@@ -301,8 +330,8 @@ where
                     continue;
                 }
                 Err(_) => {
-                    tracing::error!("the agents' consumer panicked as it began; it tries again");
-                    rest(shared, &mut pause);
+                    tracing::error!("the agents' consumer panicked as it began; its queue is dropped and it begins again");
+                    restart(shared, &agents, &mut pause);
                     continue;
                 }
             }
@@ -316,18 +345,28 @@ where
                     shared.passes.fetch_add(1, Ordering::SeqCst);
                 }
                 pause = t.begin_again;
-                shared.after(h, &t);
+                shared.after(h, &t, pass);
             }
             Err(_) => {
-                // runtime.md 12.7: a daemon restart without the process ending.
                 tracing::error!("the agents' consumer panicked; its queue and memory are dropped and it begins again");
                 consumer = None;
-                shared.drop_all();
-                agents.runtime.hang_up_all();
-                rest(shared, &mut pause);
+                restart(shared, &agents, &mut pause);
             }
         }
     }
+}
+
+/// runtime.md 12.7: a daemon restart without the process ending, after a consumer's panic as
+/// it began or as it handled an event. The queue and its timers go whole and every
+/// connection is hung up, bound or not (each sidecar says `hello` again to the next
+/// consumer, which publishes what is owed from the rows); then a pause.
+fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: &mut Duration)
+where
+    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + 'static,
+{
+    shared.drop_all();
+    agents.runtime.hang_up_all();
+    rest(shared, pause);
 }
 
 /// A pause before the consumer is begun again, longer each time while it keeps failing; it
@@ -350,8 +389,26 @@ mod tests {
         daemon.changed(); assert_eq!(daemon.shared.next(),Some(Event::Changed));
         daemon.changed();
         let t=Timings{pass_again:Duration::ZERO,..Timings::default()};
-        daemon.shared.after(Handled{pass_again:true,..Handled::default()},&t);
+        daemon.shared.after(Handled{pass_again:true,..Handled::default()},&t,true);
         assert_eq!(daemon.shared.next(),Some(Event::Changed));
         assert_eq!(daemon.shared.lock().events.len(),0,"another rows-changed is already queued");
+    }
+
+    #[test]
+    fn a_pass_that_keeps_failing_runs_again_after_a_pause_that_doubles_until_one_does_not() {
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) };
+        let t = Timings { pass_again: Duration::from_secs(1), ..Timings::default() };
+        let failed = || Handled { pass_again: true, ..Handled::default() };
+        let delay = |shared: &Shared| match std::mem::take(&mut shared.lock().wake) {
+            Wake::Delayed(at) => at.saturating_duration_since(Instant::now()),
+            w => panic!("no pass after a pause: {w:?}"),
+        };
+        shared.after(failed(), &t, true);
+        assert!(delay(&shared) <= Duration::from_secs(1));
+        shared.after(failed(), &t, true);
+        assert!(delay(&shared) > Duration::from_millis(1500));
+        shared.after(Handled::default(), &t, true);
+        shared.after(failed(), &t, true);
+        assert!(delay(&shared) <= Duration::from_secs(1));
     }
 }

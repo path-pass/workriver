@@ -167,6 +167,21 @@ pub struct CloseOutcome {
 }
 
 impl CloseOutcome {
+    /// This outcome, recorded first, joined with a later one: each process is named once, by
+    /// its identity (pid and start). A process both name takes the later verdict; one only
+    /// the earlier names (tied by the tree or the session, which no marker sweep finds) is
+    /// kept as it was.
+    pub fn joined(mut self, later: CloseOutcome) -> CloseOutcome {
+        let named: Vec<(u32, String)> = later.ended.iter().chain(&later.alive).chain(&later.unverifiable).map(|p| (p.pid, p.start.clone())).collect();
+        for list in [&mut self.ended, &mut self.alive, &mut self.unverifiable] {
+            list.retain(|p| !named.iter().any(|(pid, start)| *pid == p.pid && *start == p.start));
+        }
+        self.ended.extend(later.ended);
+        self.alive.extend(later.alive);
+        self.unverifiable.extend(later.unverifiable);
+        self
+    }
+
     /// As `agent.close_outcome` keeps it.
     pub fn json(&self) -> String {
         let list = |v: &[Process]| v.iter().map(Process::json).collect::<Vec<_>>();

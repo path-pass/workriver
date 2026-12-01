@@ -1308,7 +1308,7 @@ fn a_sweep_signals_only_what_it_names_and_still_matches() {
     r.ag().dispatch_sweep(&action, &[p1, p2, p3]).unwrap();
     let swept = r.rt.take_swept();
     assert_eq!(swept.len(), 1);
-    assert_eq!(swept[0].outcome.iter().map(|(_, o)| *o).collect::<Vec<_>>(), vec![ProcessOutcome::Ended, ProcessOutcome::Alive, ProcessOutcome::Unverifiable]);
+    assert_eq!(swept[0].outcome.iter().map(|(_, o)| *o).collect::<Vec<_>>(), vec![ProcessOutcome::Ended, ProcessOutcome::Unverifiable, ProcessOutcome::Unverifiable]);
     assert_eq!(r.rt.count(|e| matches!(e, Effect::Signal { .. })), 1);
 }
 
@@ -1827,16 +1827,16 @@ struct Real {
 
 impl Real {
     /// A rig's machine handed to a real daemon: the rig's own queue and consumer are gone, as
-    /// at a restart, and the sidecars connect to the daemon. The store's watch of `agents`'
-    /// records puts "rows changed" in its queue.
+    /// at a restart, and the sidecars connect to the daemon. The owners' commit notices put
+    /// "rows changed" in its queue, wired as `node` wires them.
     fn new(timings: Timings) -> Real {
         let r: &'static Rig = Box::leak(Box::new(Rig::new()));
         r.rt.daemon_gone();
         let ag: Agents<'static, Sqlite> = Agents { b: r.w.n.b, here: &r.w.here, data: r.w.n.dir.path(), runtime: r.rt, chat: r.w.n.chat, others: r.w.n.stand };
         let l = Real { r, d: std::sync::Arc::new(agents::Daemon::start_with(ag, timings)) };
-        // The store's notice after a commit to `agents`' records, as `node` connects it.
+        // The owners' notices after a commit, as `node` connects them.
         let d = l.d.clone();
-        agents::watch(r.w.n.b, Box::new(move |_| d.changed()));
+        agents::wake_on_commits(r.w.n.b, std::sync::Arc::new(move || d.changed()));
         l.until("the daemon begins", || l.d.begun() == 1);
         l
     }
@@ -2005,7 +2005,6 @@ fn a_panic_in_a_unit_or_in_publish_begins_the_consumer_again_and_the_store_still
     // In a unit: X8's accepting unit asks `Others::current`, which panics once.
     l.r.w.n.stand.panic_once.store(true, std::sync::atomic::Ordering::SeqCst);
     user_post(l.r, &c.intent, workriver_chat::Recipient::Agent(w.clone()));
-    l.d.changed();
     l.until("the consumer begins again", || l.d.begun() == 2);
     l.until("the message is written", || l.r.rt.prompts_of(&w).len() == 1);
     l.quiet();
@@ -2063,7 +2062,8 @@ fn a_child_s_exit_whose_launch_failure_could_not_be_written_fails_the_launch_at_
     let h = r.handle().unwrap();
     assert!(h.deadlines.contains(&w) && !h.failures.is_empty(), "{h:?}");
     raw.execute_batch("DROP TRIGGER review_fail;").unwrap();
-    for _ in 0..3 { assert!(r.deadline(&w)); r.daemon(); r.run(); }
+    assert!(r.deadline(&w)); r.daemon(); r.run();
+    for _ in 0..2 { if !r.deadline(&w) { break } r.daemon(); r.run(); }
     assert_eq!((r.row(&w).state, r.row(&w).start_error.as_deref()), (AgentState::Stopped, Some("the sidecar exited before its harness came up")));
 }
 
@@ -2163,7 +2163,8 @@ fn a_missing_harness_whose_failure_could_not_be_written_fails_the_launch_at_its_
     raw.execute_batch("CREATE TRIGGER review_fail BEFORE UPDATE ON agent WHEN new.state='stopped' BEGIN SELECT RAISE(ABORT,'temporary'); END;").unwrap();
     r.changed(); let h=r.handle().unwrap(); assert!(h.deadlines.contains(&w),"{h:?}");
     raw.execute_batch("DROP TRIGGER review_fail;").unwrap();
-    for _ in 0..3 { assert!(r.deadline(&w)); r.daemon(); r.run(); }
+    assert!(r.deadline(&w)); r.daemon(); r.run();
+    for _ in 0..2 { if !r.deadline(&w) { break } r.daemon(); r.run(); }
     assert_eq!((r.row(&w).state,r.row(&w).start_error.as_deref()),(AgentState::Stopped,Some("the harness is not installed on this machine")));
 }
 

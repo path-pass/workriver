@@ -489,6 +489,25 @@ pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn(AgentsChanged) + Send + Sync>)
     b.watch(O, f)
 }
 
+/// Connects to `wake` (the daemon's [`Daemon::changed`]) the commit notice of every owner
+/// whose records an `agents` reaction or the dispatch reads (runtime.md 12.1 item 4, "rows
+/// changed"; code.md 2): `agents`' own, chat's messages and deliveries (waiting messages,
+/// order rows, receipts), `work`'s (teams, tasks) and `projects`' (managers, approvals,
+/// serving). `node` calls it once when it assembles; `inputs`' notice joins it when `inputs`
+/// has its port (its orders are read through [`Others`]).
+pub fn wake_on_commits<B>(b: &B, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
+where
+    B: AgentsStore + WorkStore + ProjectsStore + ChatStore,
+{
+    let w = std::sync::Arc::clone(&wake);
+    watch(b, Box::new(move |_| w()));
+    let w = std::sync::Arc::clone(&wake);
+    workriver_chat::watch(b, Box::new(move |c| if c.messages || c.deliveries { w() }));
+    let w = std::sync::Arc::clone(&wake);
+    work::watch(b, Box::new(move |_| w()));
+    ProjectsStore::watch(b, Box::new(move |_| wake()));
+}
+
 
 // --- what the commands and reactions answer ---
 
@@ -540,12 +559,23 @@ pub struct Waiting {
     pub key: DeliveryKey,
 }
 
-/// What one step of X8's walk did: the acceptances in the order they committed, and where the
-/// walk goes on when inputs remain.
+/// What one step of X8's walk did: the acceptances in the order they committed, where the
+/// walk goes on when inputs remain, and each acceptance that failed (`agent: why`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Walked {
     pub accepted: Vec<(AgentId, DeliveryKey)>,
     pub next: Option<workriver_chat::Ord>,
+    pub failures: Vec<String>,
+}
+
+impl Walked {
+    fn took(&mut self, agent: AgentId, r: Result<Handed, Error>) {
+        match r {
+            Ok(Handed::Accepted(key)) => self.accepted.push((agent, key)),
+            Ok(_) => {}
+            Err(e) => self.failures.push(format!("{agent}: {e}")),
+        }
+    }
 }
 
 /// One reminder sent.
@@ -827,7 +857,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     /// the fence: each close is owed to its sidecar from then on.
     pub fn stop_managers(&self, all: bool) -> Result<Each<AgentId, bool>, Error> {
         let p = Principal::workriver();
-        let live = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?.into_iter().filter(|a| a.role == Role::Manager && a.state != AgentState::Closed && !a.fenced()).collect::<Vec<_>>()))?;
+        let live = self.b.read(|view| Ok::<_, Error>(self.b.managers(O, view, self.me())?.into_iter().filter(|a| a.state != AgentState::Closed && !a.fenced()).collect::<Vec<_>>()))?;
         let one = |id: &AgentId| {
             self.b.write(&self.mine(), |unit| {
                 let view = B::view(unit);
@@ -854,9 +884,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
                 return Ok::<_, Error>(Vec::new());
             }
             let mut out = Vec::new();
-            for a in self.b.in_states(O, view, self.me(), &AgentState::ALL)? {
-                if a.role == Role::Manager
-                    && a.fenced()
+            for a in self.b.managers(O, view, self.me())? {
+                if a.fenced()
                     && a.closed_by == Some(By::Human)
                     && let Some(t) = a.closed_try
                     && projects::project(self.b, view, &a.project)?.is_some_and(|pr| pr.manager_closed_try.is_none_or(|m| m < t))
@@ -1007,21 +1036,18 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     /// where the walk goes on, if inputs remain (the pass gives the queue a turn first).
     pub fn walk(&self, after: Option<workriver_chat::Ord>, page: u32) -> Result<Walked, Error> {
         let (inputs, next) = self.b.read(|view| self.waiting_page(view, after, page))?;
-        let mut accepted = Vec::new();
+        let mut w = Walked { next, ..Walked::default() };
         for (agent, r) in self.hand_inputs(&inputs) {
-            if let Ok(Handed::Accepted(key)) = r {
-                accepted.push((agent, key));
-            }
+            w.took(agent, r);
         }
         if next.is_none() {
             let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
             for a in idle {
-                if let (_, Ok(Handed::Accepted(key))) = each("hand over", a.id.clone(), self.hand_one(&a.id)) {
-                    accepted.push((a.id, key));
-                }
+                let (agent, r) = each("hand over", a.id.clone(), self.hand_one(&a.id));
+                w.took(agent, r);
             }
         }
-        Ok(Walked { accepted, next })
+        Ok(w)
     }
 
     /// The inputs waiting on every side this machine answers for, after `after`, merged by
@@ -1106,7 +1132,11 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     }
 
     /// One input of the ordered pass, exactly as read: accepted for its recipient `id` if that
-    /// agent may take it now (as `hand_next` checks), else nothing.
+    /// agent may take it now (as `hand_next` checks) and it is that agent's next message in
+    /// chat's hand-over order (chat.md 3: for one agent, messages written in P first, by
+    /// `ord`), else nothing. So an input the walk passed over while its agent was busy is
+    /// never overtaken by a later one for the same agent, on a later page or after the agent
+    /// became idle: that agent gets it first, here or as its own next message at the walk's end.
     fn hand_key(&self, id: &AgentId, key: &DeliveryKey) -> Result<Handed, Error> {
         let side = self.delivery_side(id, key)?;
         let taken = self.b.write(&side, |unit| {
@@ -1118,6 +1148,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             }
             let scope = self.scope(view, &now)?;
             let held = self.inputs(view)?;
+            if self.chat.next_for(view, &scope, held)?.is_none_or(|head| &head.key != key) {
+                return Ok(Taken::Later);
+            }
             Ok::<_, Error>(self.chat.accept(unit, key.clone(), Some(To { scope: &scope, generation: now.generation }), Accept::Accepted, held)?)
         })?;
         Ok(match taken {

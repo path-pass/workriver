@@ -375,6 +375,19 @@ impl Port for Sqlite {
         agents(view, &sql, params_from_iter(args))
     }
 
+    fn open(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<AgentId>, Fault> {
+        let mut st = view
+            .conn()
+            .prepare_cached("SELECT id FROM agent WHERE owner = ?1 AND NOT (closed_generation IS generation AND close_outcome IS NOT NULL) ORDER BY created_at, id")
+            .map_err(fault)?;
+        let ids = st.query_map([machine.as_str()], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        ids.iter().map(|a| id("agent", a, AgentId::parse)).collect()
+    }
+
+    fn managers(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault> {
+        agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE owner = ?1 AND role = 'manager' ORDER BY created_at, id"), [machine.as_str()])
+    }
+
     fn manager(&self, _: Own, view: &View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Option<Agent>, Fault> {
         first_agent(
             view,
@@ -519,6 +532,8 @@ mod tests {
         for sql in [
             format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 ORDER BY created_at, id"),
             format!("SELECT {AGENT_COLUMNS} FROM agent WHERE owner = ?1 AND state IN (?2, ?3) ORDER BY created_at, id"),
+            "SELECT id FROM agent WHERE owner = ?1 AND NOT (closed_generation IS generation AND close_outcome IS NOT NULL) ORDER BY created_at, id".to_string(),
+            format!("SELECT {AGENT_COLUMNS} FROM agent WHERE owner = ?1 AND role = 'manager' ORDER BY created_at, id"),
         ] {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let unbound = std::iter::repeat_n(Value::Null, st.parameter_count());

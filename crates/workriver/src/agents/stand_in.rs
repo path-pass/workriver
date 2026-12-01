@@ -921,7 +921,9 @@ fn close(i: &mut Inner, key: &(AgentId, u32), action: &ActionId) {
             continue;
         }
         let how = match (&r.what, i.rec(key, &r.action)) {
-            (Asked::Stop { .. }, _) => How::Done(Done::AlreadyEnded),
+            // A stop read with the close interrupts nothing now; one an earlier life wrote is
+            // done as the harness's own record says (as `stop` recovers it).
+            (Asked::Stop { turn }, _) => How::Done(if stopped_earlier(i, key, &r.action, *turn) { Done::Interrupted { turn: *turn } } else { Done::AlreadyEnded }),
             // Marked in an earlier life: possibly given, and the harness ends now.
             (_, Some(Rec::PossiblyIssued(_))) => How::InDoubt { gone: true },
             _ => How::NotWritten(Unwritten::Closed),
@@ -1061,6 +1063,12 @@ fn closed_before(i: &Inner, key: &(AgentId, u32)) -> bool {
     i.rec(key, &ActionId::close(&key.0, key.1)).is_some()
 }
 
+/// A stop marked in an earlier life whose turn has ended: whether the harness's own record
+/// says this stop interrupted it (inputs.md 1.4: the end names this order).
+fn stopped_earlier(i: &mut Inner, key: &(AgentId, u32), action: &ActionId, turn: u32) -> bool {
+    matches!(i.rec(key, action), Some(Rec::PossiblyIssued(_))) && i.sidecar(key).expect("the sidecar").harness.as_ref().is_some_and(|h| h.ended.get(&turn) == Some(&Some(action.clone())))
+}
+
 /// A stop, read: it waits behind nothing. It interrupts the turn it names if that turn runs,
 /// and is `already_ended` otherwise (or after a close).
 fn stop(i: &mut Inner, key: &(AgentId, u32), action: &ActionId, turn: u32) {
@@ -1070,10 +1078,7 @@ fn stop(i: &mut Inner, key: &(AgentId, u32), action: &ActionId, turn: u32) {
     let s = i.sidecar(key).expect("the sidecar");
     let runs = !s.read_close && s.harness.as_ref().is_some_and(|h| h.running.as_ref().is_some_and(|r| r.0 == turn));
     if !runs {
-        // Marked in an earlier life and that turn ended: the harness's own record says
-        // whether this stop interrupted it (inputs.md 1.4: the end names this order).
-        let stopped = matches!(i.rec(key, action), Some(Rec::PossiblyIssued(_)))
-            && i.sidecar(key).expect("the sidecar").harness.as_ref().is_some_and(|h| h.ended.get(&turn) == Some(&Some(action.clone())));
+        let stopped = stopped_earlier(i, key, action, turn);
         settle(i, key, action, How::Done(if stopped { Done::Interrupted { turn } } else { Done::AlreadyEnded }));
         return;
     }
@@ -1280,8 +1285,9 @@ impl Runtime for StandIn {
                         i.effects.push(Effect::Signal { process: gone });
                         ProcessOutcome::Ended
                     } else if i.leftovers.iter().any(|l| l.pid == p.pid) {
-                        // Another process holds that pid now: not signalled.
-                        ProcessOutcome::Alive
+                        // Another process holds that pid now: not signalled, and what became
+                        // of the one named cannot be told (inputs.md 4.7).
+                        ProcessOutcome::Unverifiable
                     } else {
                         ProcessOutcome::Ended
                     };
