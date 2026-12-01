@@ -5,7 +5,9 @@ project may have several repositories** (the user's decision 57). Added after: d
 storage behind ports with SQLite as one backend and room for a second beside it ([code.md](code.md) section 4.5).
 Added after that: the user's decisions of 2026-12-02 (section 3.4), of which one changes the
 model: **a blind review is assigned by making a new worker for it**, so blind is something
-an agent is made with and never a state a worker passes through. Revision 3.3 changed who
+an agent is made with and never a state a worker passes through. And decision 83: **the
+queue of an agent is its sidecar's**, which subscribes to what the daemon recorded as asked
+and carries it out ([runtime.md](runtime.md) section 12.1). Revision 3.3 changed who
 merges (decision 56: the manager only coordinates; the team merges). Revision
 3.2 was a small correction of revision 3.1: the eleven smallest fixes of its verification,
 and the user's decision 54 (there are no sites). Revision 3.1 was itself a narrow correction of revision 3: it closed
@@ -224,6 +226,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 79 | «b 我觉得b逻辑上更简单» | An idle worker with a task assigned and not started is reminded in that task's thread, as for a task it is doing. Two cases only: a worker that has a task; a worker that has none | [runtime.md](runtime.md) §6 |
 | 80 | «启动中系统知道？ui上启动中不让按关闭不就行了» | While a manager or teamlead has a start request pending, or an agent is starting, Close is disabled. A close request is refused with the reason: “It is starting. Close it once it has started.” The pending start stands | [inputs.md](inputs.md) §2.4; [permissions.md](permissions.md) W29, T16, X11 |
 | 81 | «系统机制不变 底层是新的id 但是人类识别用的ixx的id保持一致 怎么样»; «任务编号本身系统id也是独立的吧，那新的intent里从头开始更好理解吧» | Superseding makes a new intent with the same display number. Task numbers start again at 1. The page groups earlier attempts under the present one. A split gets a new number | sections 5.1, 7.2; [data.md](data.md) §6; [permissions.md](permissions.md) W15–W16 |
+| 83 | «直接改成加队列吧 队列的实现用什么»; «等等 我的理解是这个队列是sidecar用的 sidecar读取然后安排agent 所以读取到关闭 能瞬间关闭 理解一致吗»; «准确说是个订阅模型？sidecar订阅主进程 ，然后自己内部queue？» | Work on one agent is ordered by a queue, and the queue is the sidecar's. What is asked of an agent is a row; the sidecar subscribes to what is owed and orders and carries it out, so a close it reads takes effect at once; the outcome comes back as a notice. The daemon never calls a sidecar and waits, and one task per agent applies that sidecar's notices in order | [runtime.md](runtime.md) §2, §12; [code.md](code.md) §2, §5 rows 4, 5; [permissions.md](permissions.md) X6–X8, X18, X23, X25; [inputs.md](inputs.md) §1.3, §2.4 |
 | 82 | «这种情况task drop掉 然后新建task的流程是不是更简单？» | A blind review is assigned once. To change reviewers, drop the task and make a new blind review with its own thread and a new worker | section 5.4; [permissions.md](permissions.md) T6a |
 
 ## 4. Architecture
@@ -718,14 +721,20 @@ Each has its own branch and its own review, and runs on its own at its end. Revi
 One machine. No agent runtime, no sync, no page. What stands in for them:
 
 - **Agents are scripts** with real tokens issued through the real entry.
-- **The runtime is a stand-in** behind the `agents` module's own functions. It keeps the
-  three states of an action id as a sidecar would, **counts every effect it is asked for**,
-  and can be told, independently: to lose the confirmation while the effect happened; to die
-  before the mark, after the mark, after the write, after the outcome; to be unreachable; to
-  return a spawn late. It answers liveness with three answers and a prompt to a busy harness
-  with `busy`, as a sidecar must ([runtime.md](runtime.md) section 12), and it is compiled
-  for tests only: `node` has no default runtime ([code.md](code.md) section 4.3). N1 covers
-  two runs in one daemon and crash followed by restart. N2 takes the data directory's file
+- **The runtime is a stand-in that plays the sidecar**, behind the interface of
+  [runtime.md](runtime.md) section 12.8: requests are published to it and it gives notices
+  back; nothing is called and waited for. It holds the queue of its agent with a stop and a
+  close that wait behind nothing, keeps the three states of an action id as a sidecar must,
+  **counts every write to its harness**. It can drop the connection with an outcome still
+  undelivered after the effect; die before the mark, after the mark, after the write or
+  after the outcome; reconnect while awaiting confirmation; lose its harness; stay silent
+  before `hello` (the row stays `starting` in N1); or exit before reporting the harness up. Liveness has three answers and a prompt to a busy harness is reported
+  `busy` and kept. It is compiled for tests only: `node` has no default runtime
+  ([code.md](code.md) section 4.3). The tests choose each agent's next step, including a
+  commit's `Changed`. They check acceptances in `ord` across eligible agents, no new claim
+  or consumed start while a close is owed or the row is `lost`, and the manager's start try
+  across a user's close, a failed launch and a daemon restart (runtime 12.8). N1 covers
+  one daemon and crash followed by restart, of the daemon and of a stand-in. N2 takes the data directory's file
   lock to exclude a second daemon on that directory.
 - **Merges are recorded only**: the script playing the teamlead calls `merge done` with a
   commit id it made up. workriver runs no git in any segment; a real team merging for real

@@ -52,7 +52,11 @@ SQLite adapter uses read-only connections.
    in step they run once against what is there now. Reactions on the machine's own work do
    not wait.
 4. A reaction that writes uses its own module's write, in its own unit of work, in its own
-   stream; one that acts outside calls the agent runtime.
+   stream. **One that wants something done by an agent writes the request as a row and
+   stops there**: no reaction calls a sidecar and waits, and none has a second step that
+   acts on what a first one read. The agent's sidecar subscribes to what is owed and
+   carries it out; the outcome comes back as a notice
+   ([runtime.md](runtime.md) section 12.1).
 5. **The principal of a reaction is "workriver itself"**, with its own rows in the
    permission inventory ([permissions.md](permissions.md) section 7.3). It borrows nobody's
    rights.
@@ -67,9 +71,10 @@ SQLite adapter uses read-only connections.
 7. **A pass treats each target on its own.** A reaction that goes over several rows (the
    claims to spawn, the closes owed, the idle agents) decides for each from that row as
    read in the unit that acts on it, never from the list. A fault or a refusal for one is
-   logged and leaves that one for the next run; the others are still done. For an agent's
-   row and the effects on it, what keeps two runs apart is
-   [runtime.md](runtime.md) section 12.1.
+   logged and leaves that one for the next run; the others are still done. Two runs of a
+   reaction cannot act twice on an agent: each only writes a request's row in a unit that
+   reads what it needs, and the effect is ordered by that agent's sidecar, once per action
+   id ([runtime.md](runtime.md) section 12.1).
 
 | Module | Looks at | Does |
 |---|---|---|
@@ -79,19 +84,17 @@ SQLite adapter uses read-only connections.
 | | A finished team whose teamlead is idle and has no request pending | Closes the teamlead |
 | | A gate whose predecessors are all delivered, its intent delegated here and its team `working` | Makes it wait and posts to the user |
 | `inputs` | **With project state current and settled**: inputs that name this side and have no receipt (a message written in P included) | Accepts in `ord` ([inputs.md](inputs.md) 1.6) |
-| | Receipts `accepted`, or `unconfirmed` without a reason | Dispatches if the exact target still matches; reconciles |
 | | The approvals of an agent that closed or changed generation | Marks them gone |
 | `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
-| `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued. No close accepted for it; its team not `stopped` | Hands one message over, under the checks of [runtime.md](runtime.md) section 12.5. Messages written in P are taken in `ord` across agents |
-| | An accepted delivery still unwritten, including after `busy`: at a turn's end or idle, at daemon start or sidecar connect, or at its deadline | Checks the fence and the team again before giving it under the same rules (the scope was checked at acceptance and does not change) |
-| | An agent row `starting` for a generation with no spawn of this daemon under way and no live sidecar of that generation. Its team, if any, is not `stopped` | Spawns the claimed launch of a teamlead, worker or manager. At daemon start N2 must account for a spawn before the crash: identify it by its marker or claim a new generation |
-| | A spawn that returned | Completes the launch only if the row is still `starting` for that generation. If already completed for that generation, leaves it alone. If the generation has since been closed or replaced, ends the process and accounts for it (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
-| | A close accepted for an agent's present generation, with no outcome yet | Closes that generation and records the outcome; a spawn of it that returns is ended first |
+| `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it in progress. No close accepted for it; its team not `stopped` | Accepts one delivery: the request's row, in one unit, under [runtime.md](runtime.md) section 12.5. **The pass walks the waiting inputs in `ord`, not the agents, and accepts each in its own unit, so acceptances commit in `ord` across agents.** When each sidecar writes is its own: two agents' prompts are not ordered with each other |
+| | What is owed of an agent whose sidecar is connected: a delivery, a stop or an answer in progress, a close with no outcome (the agent's task, on a change and at each `hello`) | Publishes after the unit, close first; refreshes the whole set when a held request is withdrawn (12.1 items 2 and 4). `busy` changes nothing: the sidecar keeps the prompt |
+| | An agent row `starting` for a generation with no child of this daemon for it. Its team, if any, is not `stopped`; no fence (the agent's task) | Issues the tokens and, after the unit commits, starts the sidecar child (12.1 item 5). After a daemon restart it observes first (12.2) |
+| | For a row `starting`, the first report after `owed` that the harness is up; a spawn error, `state stopped` or the present child's exit before that report | Completes or fails the launch (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
+| | A close owed for a generation with no sidecar connected | Observes: known dead → `closed`, with what the sweep of its marker finds; not known → it stays owed |
 | | A manager or teamlead whose row is `stopped` (known dead; never `lost`) and for which no close is accepted | Recovers it unless its last launch failed; X10 leaves that to start-again |
-| | An agent recorded as running, at the daemon's start and when its connection is lost | Asks liveness: `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2) |
+| | An agent recorded as running, at the daemon's start and when its connection ends (the agent's task) | Observes: `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2) |
 | | A manager's row closed by the user whose `closed_try` is above `project.manager_closed_try` | Writes `project.manager_closed_try` (X24) |
-| | What a runtime call left in doubt | Asks again: at the daemon's start, when the sidecar connects, at a deadline it keeps |
-| | A sidecar's notices | Writes `agent`, `machine_harness`, each notice as far as [runtime.md](runtime.md) section 12.3 lets it; gives approvals and evidence to `inputs`; ends turns in chat |
+| | A sidecar's notices (the agent's task, in the order they arrive; never the connection's thread) | Writes `agent`, `machine_harness`, each notice as far as [runtime.md](runtime.md) section 12.3 lets it; gives approvals and evidence to `inputs`; ends turns in chat |
 | | This machine's harnesses, at the daemon's start | Writes `machine_harness` |
 | `sync` | New packets | Pushes, or sends "changed" |
 | | A higher page machine seen in a `hello` or an applied `hub` row | Remembers it first; stops this machine's page service if it was serving |
@@ -209,9 +212,9 @@ binary depends on all five.
 | `projects` | `hub`, `machine`, `project`, `repository`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is); `access` (the page machine, for a chat scope's `hub`) |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
 | `merges` | `merge_request`, `merge`, `merge_result` | Request, withdraw, result (the team's); queue, turn, return (the manager's; built, and not in the command line in this version); what a merge request shows | The entry; `work` (a team's finish) |
-| `inputs` | `counter` (the inputs' `ord`), `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; dispatch and reconcile; settle an approval from the runtime's events; a stop's and a close's receipt, the teamlead's local ones included (the fence itself is `agents`': its columns, written through `agents`' function in the accepting unit) | The entry; its own reactions; `agents` |
+| `inputs` | `counter` (the inputs' `ord`), `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; record outcomes and reconcile receipts; settle an approval from the runtime's events; a stop's and a close's receipt, the teamlead's local ones included (the fence itself is `agents`': its columns, written through `agents`' function in the accepting unit) | The entry; its own reactions; `agents` |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
-| `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children; whose turn it is to work on each agent ([runtime.md](runtime.md) section 12.1) | Start, resume; the fence and carrying a close out; dispatching a stop; hand a message over; an agent's facts for `work` (state, the fence, whether its close is accounted for); read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
+| `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children; one task per agent, the only writer of what its sidecar says is so ([runtime.md](runtime.md) section 12.1) | Start, resume; the fence; publishing what is owed to the agent's sidecar and applying its notices; accepting a delivery; an agent's facts for `work` (state, the fence, whether its close is accounted for); read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
 | `sync` | `sync_state`; the sessions with peers; `meta.seen_hub_n`, `seen_hub_machine` | The page machine's pull and push; a peer's answers; the page machine number and what `workriver serve` checks | The entry (`/api/peer`), `link`, the user's commands |
 | `link` | The ssh children | Open the connection to a machine; open a fetch channel | `sync`; the entry's fetches |
 | `metrics` | Its own sample files | Sampling, alerts, history | The entry |
@@ -569,8 +572,8 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 1 | Each mutable state has exactly one owner (section 4); other code goes through its functions. One port per owner; no port serves two |
 | 2 | State that can be read from the database is not kept a second time in memory. A derived table in the database belongs to the same owner, behind its port. It is local, registered as derived and listed in [data.md](data.md) section 6.3. It decides nothing and is written in the unit that writes the record it follows. A stated invariant holds under increments and local writes. Emptying it costs only time. Measurements show why an index or a different query cannot meet the same bound |
 | 3 | No structure that holds everything: a structure's fields belong to one state. The present `App` with 51 fields is the counter-example |
-| 4 | To wait for something, subscribe to it. A timer is a deadline that something owns, never a way to look again |
-| 5 | A lock where single ownership with a channel will not do, with the state it guards named; never held across an await |
+| 4 | To wait for something, subscribe to it. A timer is a deadline that something owns, never a way to look again. **Nothing in the daemon calls a sidecar and waits**: what is asked of an agent is a row, the sidecar subscribes to what is owed, and the outcome is a notice ([runtime.md](runtime.md) section 12.1) |
+| 5 | A lock where single ownership with a channel will not do, with the state it guards named; never held across an await. **No step is decided in one unit and carried out after a wait.** What an agent's sidecar says is so is written by that agent's one task, from its channel; a command or a reaction writes a request and its receipt, never that |
 | 6 | Every write is in a unit of work and goes through its owner's port. In the SQLite adapters: only on the store's write connection; a session per transaction; one stream per transaction |
 | 7 | No write transaction across an external wait: accept, act, record |
 | 8 | Who the caller is, is decided once at the entry; every route and command goes through `authorize`; reactions run as "workriver itself" |
