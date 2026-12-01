@@ -327,3 +327,36 @@ fn a_reader_open_before_a_writer_adds_frames_sees_them() {
     assert_eq!(got.iter().map(|x| x.raw.clone()).collect::<Vec<_>>(), vec![None, Some(b"{\"x\":1}".to_vec())]);
     assert_eq!(r.part(2, Part::Raw, 0, 10).unwrap(), b"{\"x\":1}".to_vec());
 }
+
+#[test]
+fn a_frame_committed_with_the_column_during_a_read_is_not_read_without_its_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '1');
+             CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
+             CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
+             INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'message', 't', '{}');",
+        )
+        .unwrap();
+    }
+    let r = Reader::open(&path).unwrap();
+    // Between the read's look at the schema (no column yet) and its rows, a writer of this
+    // version adds the column and commits a frame.
+    let p = path.clone();
+    r.between(move || {
+        let (mut w, _) = Writer::open(&p, 2).unwrap();
+        w.commit(&Tx { rows: vec![Row { raw: Some(b"{\"x\":1}".to_vec()), ..row(2, "frame", json!({})) }], actions: vec![] }).unwrap();
+    });
+    let first = rows(r.read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap());
+    // Whatever the read returns of that row has its bytes; a row it did not see comes next.
+    assert!(first.iter().all(|x| x.seq != 2 || x.raw.is_some()), "{first:?}");
+    r.between(|| {});
+    let after = first.last().map(|x| x.seq).unwrap_or(0);
+    let next = rows(r.read(&Read { raw: true, ..Read::page(Page::After(after), 10) }).unwrap());
+    let all: Vec<Option<Vec<u8>>> = first.iter().chain(&next).map(|x| x.raw.clone()).collect();
+    assert_eq!(all, vec![None, Some(b"{\"x\":1}".to_vec())]);
+}

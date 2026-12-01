@@ -66,8 +66,9 @@ pub enum Input {
     Stderr(String),
     /// The harness was started: what `harness.json` records of it.
     Spawned { pid: u32, start: u64, pgid: u32, sid: u32 },
-    /// The harness could not be started.
-    SpawnFailed { reason: String },
+    /// The harness could not be started; `group`: what its failed start ended of its group,
+    /// and what it left, when it was already running (2.8).
+    SpawnFailed { reason: String, group: CloseOutcome },
     /// A write to the harness's input failed: its input is unusable.
     InputBroken { reason: String },
     /// The connection has sent the first `taken` frames handed to it since it was made,
@@ -383,9 +384,9 @@ impl Core {
                     self.out(out, None);
                 }
             }
-            Input::SpawnFailed { reason } => {
+            Input::SpawnFailed { reason, group } => {
                 self.harness = Harness::Gone;
-                self.gone(Some(reason), CloseOutcome::default());
+                self.gone(Some(reason), group);
             }
             Input::InputBroken { reason } => self.fact(crate::adapter::Fact::Failed { reason: format!("the harness's input is broken: {reason}") }),
             Input::Drained { taken } => {

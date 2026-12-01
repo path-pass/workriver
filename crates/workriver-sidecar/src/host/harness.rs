@@ -3,7 +3,7 @@
 //! errors line by line and wait for its exit without reaping it; the loop gets each as one
 //! input.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -11,8 +11,10 @@ use std::process::{Child, Stdio};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::Ev;
+use super::ending::{self, CLOSE_ALL, Finished, TICK};
 use super::input::Pipe;
 use crate::adapter::Command;
+use crate::protocol::CloseOutcome;
 use crate::launch::{AGENT_TOKEN, HARNESS_FILE, HOME, HarnessFile, Launch, MARKER, PORT, SIDECAR_TOKEN, TOKEN, USER};
 use crate::process;
 
@@ -59,9 +61,12 @@ fn save(dir: &Path, value: &HarnessFile) -> std::io::Result<()> {
 }
 
 /// Starts the harness. `harness.json` says "a harness of this generation is being started"
-/// before, and names the process right after (2.4).
-pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, ev: UnboundedSender<Ev>) -> Result<Harness, String> {
-    save(dir, &HarnessFile { generation: launch.generation, ..HarnessFile::default() }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
+/// before, and names the process right after (2.4). `fail`: the fail point (host::FAIL);
+/// `start:output`, `start:errors` or `start:exit` makes that helper's start fail, once a file
+/// `member` is in `dir` (the test's harness writes it when it has started a process of its
+/// group), so the failure comes with the harness's group already more than its leader.
+pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Harness, (String, CloseOutcome)> {
+    save(dir, &HarnessFile { generation: launch.generation, ..HarnessFile::default() }).map_err(|e| (format!("cannot write {HARNESS_FILE}: {e}"), CloseOutcome::default()))?;
     let own = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let path = match own {
         Some(d) => format!("{}:{}", d.display(), launch.path),
@@ -88,12 +93,21 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     unsafe {
         cmd.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
     }
-    let child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", command.program.display()))?;
-    // Until everything the harness needs exists, a failure ends and reaps it here, and the
-    // start failed: a harness whose pipes nobody reads, or whose exit nobody waits for, is
-    // never left behind.
-    let mut started = Starting(Some(child));
-    let child = started.0.as_mut().expect("the child");
+    let mut child = cmd.spawn().map_err(|e| (format!("cannot start {}: {e}", command.program.display()), CloseOutcome::default()))?;
+    let pid = child.id();
+    let start = process::start(pid).unwrap_or(0);
+    match ready(&mut child, dir, launch, ev, fail) {
+        Ok(input) => Ok(Harness { child, pid, start, input }),
+        // Until everything the harness needs exists, a failure ends it here, as an end does
+        // (2.8), and the start failed: a harness whose pipes nobody reads, or whose exit
+        // nobody waits for, is never left behind, nor anything of its group.
+        Err(reason) => Err((reason, end_group(&mut child, start, &launch.marker))),
+    }
+}
+
+/// What a running harness needs before it counts as started: `harness.json` naming it, its
+/// input, and the threads that read its output and errors and wait for its exit.
+fn ready(child: &mut Child, dir: &Path, launch: &Launch, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Pipe, String> {
     let pid = child.id();
     let start = process::start(pid).unwrap_or(0);
     save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start: Some(start), pgid: Some(pid), sid: Some(pid) }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
@@ -105,7 +119,16 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
         let _ = failed.send(Ev::InputFailed(e));
     }))
     .map_err(|e| format!("cannot set up the harness's input: {e}"))?;
-    let helper = |name: &str, f: Box<dyn FnOnce() + Send>| std::thread::Builder::new().name(name.into()).spawn(f).map(drop).map_err(|e| format!("cannot start the harness's {name} reader: {e}"));
+    let helper = |name: &str, f: Box<dyn FnOnce() + Send>| {
+        if fail == Some(format!("start:{name}").as_str()) {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !dir.join("member").exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            return Err(format!("cannot start the harness's {name} reader: fail point"));
+        }
+        std::thread::Builder::new().name(name.into()).spawn(f).map(drop).map_err(|e| format!("cannot start the harness's {name} reader: {e}"))
+    };
     let out = ev.clone();
     helper(
         "output",
@@ -132,20 +155,41 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
             let _ = ev.send(Ev::LeaderExited(status));
         }),
     )?;
-    let child = started.0.take().expect("the child");
-    Ok(Harness { child, pid, start, input })
+    Ok(input)
 }
 
-/// A harness being started: ended and reaped if it is dropped before its start completes.
-struct Starting(Option<Child>);
-
-impl Drop for Starting {
-    fn drop(&mut self) {
-        if let Some(c) = &mut self.0 {
-            let _ = c.kill();
-            let _ = c.wait();
+/// Ends the group of a harness whose start failed, while its leader is held unreaped (no
+/// group is signalled after its leader is reaped, 2.8): what the group holds is listed, it is
+/// sent KILL (nothing of it was ever up), it is looked at until it is empty or the forced
+/// end's time is up, and then the leader is reaped. The outcome is what an end reports, by
+/// the same conversion: what was seen and is gone, what is still there, a group that could
+/// not be listed.
+fn end_group(child: &mut Child, start: u64, marker: &str) -> CloseOutcome {
+    let pid = child.id();
+    let others = |m: io::Result<Vec<u32>>| m.ok().map(|m| m.into_iter().filter(|x| *x != pid).collect::<Vec<_>>());
+    let mut last = others(process::members(pid));
+    let mut seen = last.clone().unwrap_or_default();
+    let _ = process::signal_group(pid, libc::SIGKILL);
+    let until = std::time::Instant::now() + CLOSE_ALL;
+    loop {
+        last = others(process::members(pid));
+        for m in last.iter().flatten() {
+            if !seen.contains(m) {
+                seen.push(*m);
+            }
         }
+        if last.as_ref().is_some_and(Vec::is_empty) || std::time::Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(TICK);
     }
+    let leader = match child.wait() {
+        Ok(s) => format!("{s}"),
+        Err(e) => format!("its exit cannot be read: {e}"),
+    };
+    let (ended, alive) = seen.into_iter().partition(|m| last.as_ref().is_some_and(|l| !l.contains(m)));
+    let f = Finished { leader: Some(leader), ended, alive, unlisted: last.is_none() };
+    ending::outcome(&f, pid, start, marker, &process::start)
 }
 
 /// Each line of `r`, without its newline. A line longer than [`LINE`] is cut there (4.1):

@@ -47,7 +47,8 @@ pub const EXIT_SECOND: i32 = 76;
 /// what reaches the harness in that moment; or `early:drained`, with which the connection's
 /// writer, before it sends the frame of `closed`, acknowledges what it sent before it (an
 /// older count, as a writer whose queue emptied a moment earlier would) and sends that frame
-/// 1.6 s later.
+/// 1.6 s later; or `start:output`, `start:errors`, `start:exit`: that helper thread of the
+/// harness's start fails (harness::start).
 pub const FAIL: &str = "WORKRIVER_SIDECAR_FAIL";
 
 /// One frame: at most this (3.1).
@@ -402,13 +403,13 @@ impl Host {
                 self.timers.retain(|(_, x)| *x != t);
                 self.timers.push((at, t));
             }
-            Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.agent_token, self.tx.clone()) {
+            Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.agent_token, self.tx.clone(), self.fail.as_deref()) {
                 Ok(h) => {
                     let (pid, start) = (h.pid, h.start);
                     self.harness = Some(h);
                     self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid });
                 }
-                Err(reason) => self.inputs.push_back(Input::SpawnFailed { reason }),
+                Err((reason, group)) => self.inputs.push_back(Input::SpawnFailed { reason, group }),
             },
             Effect::Fence => {
                 self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);

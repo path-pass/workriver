@@ -46,6 +46,18 @@ fn fake_harness() -> i32 {
         let _ = writeln!(o, "{v}");
         let _ = o.flush();
     };
+    // With FAKE_MEMBER it starts at once a process of its own group that outlives it, and
+    // names it in that file.
+    if let Ok(path) = std::env::var("FAKE_MEMBER") {
+        let mut member = Command::new("/bin/sleep").arg("60").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let tmp = format!("{path}.tmp");
+        std::fs::write(&tmp, member.id().to_string()).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
+        // Reaped here if it ends while the harness lives; it outlives the harness otherwise.
+        std::thread::spawn(move || {
+            let _ = member.wait();
+        });
+    }
     let log = std::env::var("FAKE_LOG").ok().map(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap());
     let mut n = 0;
     let mut running: Option<String> = None;
@@ -252,7 +264,18 @@ impl Instance {
         self.spawn_with(TOKEN, fail)
     }
 
+    /// A sidecar whose harness starts a member of its group at once (`member` names it).
+    fn spawn_member(&self, fail: Option<&str>) -> Started {
+        let mut s = self.spawn_cmd(TOKEN, fail);
+        s.env("FAKE_MEMBER", self.dir.join("member"));
+        Started::sidecar(s.spawn().unwrap(), &self.dir)
+    }
+
     fn spawn_with(&self, token: &str, fail: Option<&str>) -> Started {
+        Started::sidecar(self.spawn_cmd(token, fail).spawn().unwrap(), &self.dir)
+    }
+
+    fn spawn_cmd(&self, token: &str, fail: Option<&str>) -> Command {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("sidecar.log")).unwrap();
         let mut c = Command::new(std::env::current_exe().unwrap());
         c.arg("--host")
@@ -268,7 +291,7 @@ impl Instance {
         if let Some(f) = fail {
             c.env(workriver_sidecar::host::FAIL, f);
         }
-        Started { child: c.spawn().unwrap(), dir: Some(self.dir.clone()) }
+        c
     }
 
     /// The harness's process, as `harness.json` names it.
@@ -301,18 +324,38 @@ impl Instance {
 /// A process a test started, ended and reaped when it is dropped, whether the test passed or
 /// failed: a sidecar whose test failed would otherwise go on without a daemon (2.5: it
 /// reconnects without limit) and keep its harness. For a sidecar (`dir`), the harness that
-/// `harness.json` names is ended first, its group with it, only if it is still that process
-/// (pid and start time) and a child of this very sidecar: another sidecar of the same
-/// directory (the lock's owner, when this one was refused) keeps its own. Then the sidecar.
-/// Each is waited for, within a bound.
+/// `harness.json` names is ended first, its group with it, only if it was seen a child of this
+/// very sidecar while that lived (checked when the test signals it, waits for it, or drops
+/// it) and is still that process (pid and start time): another sidecar of the same directory
+/// (the lock's owner, when this one was refused) keeps its own, and this one's harness is
+/// ended even when it outlived its sidecar. Then the sidecar. Each is waited for, within a
+/// bound.
 struct Started {
     child: Child,
     dir: Option<PathBuf>,
+    /// Its harness (pid and start time), once verified as this sidecar's own child while the
+    /// sidecar lived: it is ended by this even after the sidecar is gone and it was reparented.
+    harness: Option<(u32, u64)>,
 }
 
 impl Started {
     fn of(child: Child) -> Started {
-        Started { child, dir: None }
+        Started { child, dir: None, harness: None }
+    }
+
+    fn sidecar(child: Child, dir: &Path) -> Started {
+        Started { child, dir: Some(dir.to_path_buf()), harness: None }
+    }
+
+    /// Takes the harness `harness.json` names as this sidecar's, if it is now its child.
+    fn own(&mut self) {
+        let named = self.dir.as_ref().and_then(|d| std::fs::read(d.join("harness.json")).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| {
+            let (pid, start) = (u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?);
+            (workriver_sidecar::process::start(pid) == Some(start) && parent(pid) == Some(self.child.id())).then_some((pid, start))
+        });
+        if named.is_some() {
+            self.harness = named;
+        }
     }
 }
 
@@ -331,10 +374,9 @@ impl std::ops::DerefMut for Started {
 
 impl Drop for Started {
     fn drop(&mut self) {
-        let harness = self.dir.as_ref().and_then(|d| std::fs::read(d.join("harness.json")).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| {
-            let (pid, start) = (u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?);
-            (workriver_sidecar::process::start(pid) == Some(start) && parent(pid) == Some(self.child.id())).then_some(pid)
-        });
+        self.own();
+        // Still that process (its start time), whoever its parent is now.
+        let harness = self.harness.filter(|(pid, start)| workriver_sidecar::process::start(*pid) == Some(*start)).map(|(pid, _)| pid);
         if let Some(pid) = harness {
             // SAFETY: signals the group the harness leads, checked to be that harness just now.
             unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
@@ -356,7 +398,8 @@ fn parent(pid: u32) -> Option<u32> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
-fn exits(child: &mut Child, within: Duration) -> Option<ExitStatus> {
+fn exits(child: &mut Started, within: Duration) -> Option<ExitStatus> {
+    child.own();
     let until = Instant::now() + within;
     while Instant::now() < until {
         if let Some(s) = child.try_wait().unwrap() {
@@ -405,7 +448,8 @@ fn outcome(d: &mut Daemon, action: &str) -> How {
     }
 }
 
-fn kill(child: &mut Child, sig: i32) {
+fn kill(child: &mut Started, sig: i32) {
+    child.own();
     // SAFETY: signals one child of this process.
     unsafe { libc::kill(child.id() as i32, sig) };
 }
@@ -905,6 +949,57 @@ fn a_shutdown_ends_by_one_deadline_whatever_holds_it() {
     assert!(matches!(Reader::recorded_at(&i.file(), "close:a7/1"), RecordRead::Found(Recorded::Closed(_))));
 }
 
+/// A start that fails after the harness is running (one of its three helper threads cannot
+/// start) ends the harness's group as an end does, not its leader alone, and records what it
+/// ended (2.8). The fake harness has a member of its group that would outlive its leader.
+fn a_start_that_fails_ends_the_harness_group() {
+    for point in ["start:output", "start:errors", "start:exit"] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut child = i.spawn_member(Some(point));
+        bind(&mut d, vec![]);
+        d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })).unwrap_or_else(|| panic!("{point}: no stopped"));
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0), "{point}");
+        let member: u32 = std::fs::read_to_string(i.dir.join("member")).unwrap().parse().unwrap();
+        let until = Instant::now() + WAIT;
+        while alive(member) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let left = alive(member);
+        if left {
+            // SAFETY: the member this test's harness started, named in its file.
+            unsafe { libc::kill(member as i32, libc::SIGKILL) };
+        }
+        assert!(!left, "{point}: the member {member} of the harness's group outlived the failed start");
+        let stopped = i.rows().into_iter().find(|r| r.kind == "stopped").unwrap();
+        assert!(stopped.body["group"]["ended"].as_array().unwrap().iter().any(|p| p["pid"] == member), "{point}: {}", stopped.body);
+    }
+}
+
+/// A sidecar that died before its guard is dropped: its harness, reparented once the sidecar
+/// is gone, is still its own and is ended with it.
+fn a_dead_sidecars_guard_ends_its_reparented_harness() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    // A harness that ignores TERM and outlives its input.
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "chatty") });
+    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    let harness = i.harness_pid().expect("the harness");
+    kill(&mut child, libc::SIGKILL);
+    child.wait().unwrap();
+    assert!(alive(harness), "the harness went with its sidecar: nothing to test");
+    drop(child);
+    let left = alive(harness);
+    if left {
+        // SAFETY: the harness this test's sidecar started, as harness.json names it.
+        unsafe { libc::kill(harness as i32, libc::SIGKILL) };
+    }
+    assert!(!left, "the guard left its dead sidecar's harness {harness} running");
+}
+
 /// A test that fails ends nothing by itself: what it started (the sidecar, and through it the
 /// harness) is ended and reaped as its guard is dropped.
 fn a_failing_test_leaves_no_process_behind() {
@@ -958,6 +1053,8 @@ fn main() {
         ("a_refusal_it_cannot_read_whole_closes_the_real_sidecar", a_refusal_it_cannot_read_whole_closes_the_real_sidecar),
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
+        ("a_start_that_fails_ends_the_harness_group", a_start_that_fails_ends_the_harness_group),
+        ("a_dead_sidecars_guard_ends_its_reparented_harness", a_dead_sidecars_guard_ends_its_reparented_harness),
         ("a_shutdown_ends_by_one_deadline_whatever_holds_it", a_shutdown_ends_by_one_deadline_whatever_holds_it),
         ("a_second_sidecar_of_a_closed_generation_starts_nothing", a_second_sidecar_of_a_closed_generation_starts_nothing),
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),

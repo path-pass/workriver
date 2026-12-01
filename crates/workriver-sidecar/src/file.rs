@@ -386,14 +386,17 @@ pub enum Part {
 const MAX_SEQ: u64 = i64::MAX as u64;
 
 /// A read-only reader of an output file (section 7). It holds no transaction open between
-/// calls: each read is one statement, so the sidecar's commits and checkpoints never wait
-/// for it.
+/// calls: each read is one short read transaction, so the sidecar's commits and checkpoints
+/// never wait for it.
 pub struct Reader {
     conn: Connection,
     /// The file has `event.raw`: a format-1 file written before it was added (decision 98)
     /// has not, until a writer of this version opens it; read-only, its frames are none. Read
     /// again while it is not there, so a writer's migration is seen by a reader already open.
     raw: std::cell::Cell<bool>,
+    /// For a test: run between a read's look at the schema and its rows.
+    #[cfg(feature = "testing")]
+    between: std::cell::RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Reader {
@@ -404,12 +407,23 @@ impl Reader {
         conn.busy_timeout(Duration::from_secs(5))?;
         match format_of(&conn)? {
             Some(f) if f == FORMAT => {
-                let r = Reader { conn, raw: std::cell::Cell::new(false) };
+                let r = Reader {
+                    conn,
+                    raw: std::cell::Cell::new(false),
+                    #[cfg(feature = "testing")]
+                    between: std::cell::RefCell::new(None),
+                };
                 r.has_raw()?;
                 Ok(r)
             }
             other => Err(rusqlite::Error::InvalidColumnType(0, format!("format {other:?}"), rusqlite::types::Type::Text)),
         }
+    }
+
+    /// For a test: `f` runs in every read between its look at the schema and its rows.
+    #[cfg(feature = "testing")]
+    pub fn between(&self, f: impl Fn() + 'static) {
+        *self.between.borrow_mut() = Some(Box::new(f));
     }
 
     /// Whether the file has `event.raw` now; once it has, it always will.
@@ -479,6 +493,9 @@ impl Reader {
     /// A bounded read (section 7). A row larger than the bound alone comes as
     /// [`Item::Large`], so the page stays within it and the reader can go on.
     pub fn read(&self, q: &Read) -> rusqlite::Result<Vec<Item>> {
+        // One snapshot for the schema and the rows: a writer that adds `raw` and a frame
+        // meanwhile is seen in neither or in both. Ended when the read returns.
+        let _snapshot = self.conn.unchecked_transaction()?;
         let limit = q.limit.clamp(1, PAGE_ROWS) as i64;
         // Positions beyond the largest `seq` SQLite holds: after one, nothing; before one,
         // every row.
@@ -489,7 +506,12 @@ impl Reader {
             Page::Before(s) => ("<", "DESC", s as i64),
             Page::End => ("<=", "DESC", i64::MAX),
         };
-        let (raw_len, raw_col) = if q.raw && self.has_raw()? { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
+        let has_raw = q.raw && self.has_raw()?;
+        #[cfg(feature = "testing")]
+        if let Some(f) = self.between.borrow().as_ref() {
+            f();
+        }
+        let (raw_len, raw_col) = if has_raw { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
         let sql = format!(
             "SELECT seq, generation, turn, kind, at, length(CAST(body AS BLOB)), {raw_len},
                     CASE WHEN length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN body END,
@@ -534,6 +556,8 @@ impl Reader {
     /// A position beyond any row's, an offset beyond SQLite's range or a frame the file has
     /// no column for gives nothing.
     pub fn part(&self, seq: u64, part: Part, offset: usize, len: usize) -> rusqlite::Result<Vec<u8>> {
+        // One snapshot for the schema and the row, as in [`Reader::read`].
+        let _snapshot = self.conn.unchecked_transaction()?;
         let col = match part {
             Part::Body => "body",
             Part::Raw if self.has_raw()? => "raw",
