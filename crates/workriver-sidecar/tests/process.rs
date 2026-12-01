@@ -248,11 +248,11 @@ impl Instance {
         self.dir.join("output.sqlite")
     }
 
-    fn spawn(&self, fail: Option<&str>) -> Child {
+    fn spawn(&self, fail: Option<&str>) -> Started {
         self.spawn_with(TOKEN, fail)
     }
 
-    fn spawn_with(&self, token: &str, fail: Option<&str>) -> Child {
+    fn spawn_with(&self, token: &str, fail: Option<&str>) -> Started {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("sidecar.log")).unwrap();
         let mut c = Command::new(std::env::current_exe().unwrap());
         c.arg("--host")
@@ -268,7 +268,7 @@ impl Instance {
         if let Some(f) = fail {
             c.env(workriver_sidecar::host::FAIL, f);
         }
-        c.spawn().unwrap()
+        Started { child: c.spawn().unwrap(), dir: Some(self.dir.clone()) }
     }
 
     /// The harness's process, as `harness.json` names it.
@@ -295,6 +295,56 @@ impl Instance {
 
     fn prompts_received(&self) -> usize {
         self.received().iter().filter(|(whole, _, head)| *whole && head.contains("\"t\":\"prompt\"")).count()
+    }
+}
+
+/// A process a test started, ended and reaped when it is dropped, whether the test passed or
+/// failed: a sidecar whose test failed would otherwise go on without a daemon (2.5: it
+/// reconnects without limit) and keep its harness. For a sidecar (`dir`), the harness that
+/// `harness.json` names is ended first, its group with it, if it is still that process (pid
+/// and start time); then the sidecar. Each is waited for, within a bound.
+struct Started {
+    child: Child,
+    dir: Option<PathBuf>,
+}
+
+impl Started {
+    fn of(child: Child) -> Started {
+        Started { child, dir: None }
+    }
+}
+
+impl std::ops::Deref for Started {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.child
+    }
+}
+
+impl std::ops::DerefMut for Started {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let harness = self.dir.as_ref().and_then(|d| std::fs::read(d.join("harness.json")).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| {
+            let (pid, start) = (u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?);
+            (workriver_sidecar::process::start(pid) == Some(start)).then_some(pid)
+        });
+        if let Some(pid) = harness {
+            // SAFETY: signals the group the harness leads, checked to be that harness just now.
+            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(pid) = harness {
+            let until = Instant::now() + WAIT;
+            while alive(pid) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 }
 
@@ -620,7 +670,7 @@ fn the_file_is_read_after_its_writer_is_killed_mid_write() {
     for round in 0..3 {
         let barrier = tmp.path().join(format!("barrier{round}"));
         let before = Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0);
-        let mut child = Command::new(std::env::current_exe().unwrap()).arg("--writer").arg(&path).arg(&barrier).stdout(Stdio::null()).spawn().unwrap();
+        let mut child = Started::of(Command::new(std::env::current_exe().unwrap()).arg("--writer").arg(&path).arg(&barrier).stdout(Stdio::null()).spawn().unwrap());
         let until = Instant::now() + WAIT;
         while !barrier.exists() {
             assert!(Instant::now() < until, "the writer never reached its transaction");
@@ -781,6 +831,31 @@ fn a_dropped_test_daemon_listens_no_more() {
     assert!(std::net::TcpStream::connect(&addr).is_err(), "still listening after the drop");
 }
 
+/// A test that fails ends nothing by itself: what it started (the sidecar, and through it the
+/// harness) is ended and reaped as its guard is dropped.
+fn a_failing_test_leaves_no_process_behind() {
+    let (mut host, mut harness) = (0, 0);
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let child = i.spawn(None);
+        bind(&mut d, vec![]);
+        up(&mut d);
+        host = child.id();
+        harness = i.harness_pid().expect("the harness is up");
+        panic!("a test that fails here, its sidecar and harness running");
+    }));
+    assert!(failed.is_err());
+    assert!(host != 0 && !alive(host), "the sidecar {host} outlived its test");
+    assert!(harness != 0 && !alive(harness), "the harness {harness} outlived its test");
+}
+
+/// The children of this process still there (`pgrep -P`).
+fn children() -> Vec<u32> {
+    let out = Command::new("pgrep").arg("-P").arg(std::process::id().to_string()).output().map(|o| o.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&out).split_whitespace().filter_map(|p| p.parse().ok()).collect()
+}
+
 // ---- the runner -------------------------------------------------------------------------
 
 fn main() {
@@ -808,6 +883,7 @@ fn main() {
         ("a_tool_row_holds_its_process_as_the_loop_read_it", a_tool_row_holds_its_process_as_the_loop_read_it),
         ("a_refusal_it_cannot_read_whole_closes_the_real_sidecar", a_refusal_it_cannot_read_whole_closes_the_real_sidecar),
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
+        ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
     ];
     // libtest's own flags are accepted and ignored; any other argument filters by name.
     let filters: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();
@@ -819,7 +895,13 @@ fn main() {
         }
         ran += 1;
         let started = Instant::now();
-        let ok = std::panic::catch_unwind(test).is_ok();
+        let mut ok = std::panic::catch_unwind(test).is_ok();
+        // Every test ends and reaps what it started, whether it passed or failed.
+        let left = children();
+        if !left.is_empty() {
+            println!("{name} left processes: {left:?}");
+            ok = false;
+        }
         println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, started.elapsed().as_secs_f32());
         if !ok {
             failed.push(name);
