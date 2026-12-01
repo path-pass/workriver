@@ -38,6 +38,9 @@ pub struct NewMessage<'a> {
     pub resend_of: Option<&'a MessageId>,
 }
 
+/// A message with every order row it has: its place, by the side that gave it.
+pub type WithOrders = (Message, Vec<(Side, Pos)>);
+
 /// How a list reads a long text: whole up to `whole_up_to` bytes; past that its first
 /// `prefix` bytes, marked long (the rules cut it to characters and lines).
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +65,23 @@ pub struct Addressed {
     pub recipient: Recipient,
     pub project: Option<ProjectId>,
     pub intent: Option<IntentId>,
+    /// The side that answers for the code now, when that is a rule ([`answering`]): only the
+    /// messages that name it wait here.
+    pub side: Option<Side>,
+}
+
+/// A recipient code with the side that answers for it now, if any.
+pub type Code = (Recipient, Option<Side>);
+
+/// The side that answers for a code now: the page machine's for the manager, the intent's team
+/// machine (its channel's orderer) for a teamlead; none fixed for an agent named by id. A
+/// message that names another side is that side's to hand over (chat.md 3.2), not this one's.
+pub fn answering(recipient: &Recipient, orderer: Option<&Side>) -> Option<Side> {
+    match recipient {
+        Recipient::Manager => Some(Side::Project),
+        Recipient::Teamlead => orderer.cloned(),
+        Recipient::Agent(_) | Recipient::Human => None,
+    }
 }
 
 impl Addressed {
@@ -152,6 +172,12 @@ pub trait Port: Backend {
     /// One message, whole, with its place in the order `orderer` gave and its receipt.
     fn message(&self, own: Own, view: &Self::View<'_>, id: &MessageId, orderer: Option<&Side>) -> Result<Option<Message>, Fault>;
 
+    /// The messages here among `ids`, each read as a list reads a text (`cut`), with the
+    /// receipt of the side it names and every order row it has, by the side that wrote it
+    /// (the rules keep the one of the channel's orderer, which `team_of` says). One read for
+    /// the whole batch; in no particular order.
+    fn messages_in(&self, own: Own, view: &Self::View<'_>, ids: &[MessageId], cut: Cut) -> Result<Vec<WithOrders>, Fault>;
+
     /// Up to `n` placed messages of a place at or below `upto`, newest first: the main line
     /// (`root` none), or a thread (its root, which must be a main-line message, and its
     /// replies). Only `orderer`'s order counts; a placement whose message is not here is left
@@ -197,12 +223,22 @@ pub trait Port: Backend {
     fn spoken_channels(&self, own: Own, view: &Self::View<'_>, who: &Addressed) -> Result<Vec<ChannelKey>, Fault>;
 
     /// The first waiting message written in a machine stream for one of `codes` in the
-    /// channel, by the `pos` `orderer` gave it; it visits the channel's placed messages in that
-    /// order up to it.
-    fn first_placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
+    /// channel: of those `orderer` placed, the first by the `pos` it gave them; when it placed
+    /// none that waits, or the channel has no orderer now (`orderer` none), the first by time
+    /// and id. Its cost does not grow with what was handed over before: the
+    /// backend may start where [`Port::settle`] found everything settled.
+    fn head(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Code]) -> Result<Option<Waiting>, Fault>;
 
-    /// The first such message that `orderer` has not placed, by time and id.
-    fn first_unplaced(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side, codes: &[Recipient]) -> Result<Option<Waiting>, Fault>;
+    /// After this unit inserted a receipt of a message in `channel` (`orderer`: the side that
+    /// orders it now, if any): notes, for each of `codes`, how far the code's machine-stream
+    /// messages there are settled (each with the receipt of the side it names, whichever unit
+    /// asks), so that [`Port::head`] starts there. What it
+    /// notes is derived from chat's records and decides nothing: whether a message waits is
+    /// its receipt's alone. A backend whose `head` keeps within its bound without it does
+    /// nothing here; the rules never read its answer.
+    /// Needs: the same unit as the receipt's insert; a backend that keeps what it notes
+    /// forgets it when a stream's whole content replaces a copy (the store's derived tables).
+    fn settle(&self, own: Own, unit: &mut Self::Unit<'_>, channel: &ChannelKey, orderer: Option<&Side>, codes: &[Code]) -> Result<(), Fault>;
 
     /// Up to `limit` messages written in P that name `side` and have no receipt, by `ord`,
     /// after `after`.

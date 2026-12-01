@@ -84,12 +84,13 @@ shows*.
 | `no_target` | `not_accepted` | No such gate, request or agent on this side | "it is not there" | did not take effect | Nothing |
 | `agent_closed` | `not_accepted` | The agent named is closed | "the agent is closed" | did not take effect | @ someone else |
 | `agent_restarted` | `not_accepted` | The input names a generation the agent has left | "the agent restarted since; look at it as it is now" | did not take effect | Acts again if still wanted |
+| `agent_starting` | `not_accepted` | The named generation is starting, or a start request for the target manager or teamlead is pending | “It is starting. Close it once it has started.” | did not take effect | Waits for the launch to settle |
 | `intent_abandoned` | `not_accepted` | The intent is abandoned, or gone from P; the team is stopped | "the intent is abandoned" | did not take effect | Nothing |
 | `voided` | `not_accepted` | `void_at` is set | "voided" | did not take effect | Nothing |
 | `already_answered` | `not_accepted` | The gate has its answer; the request was answered; or another answer to it is in flight | "answered by another answer" | did not take effect | Nothing |
 | `not_waiting` | `not_accepted` | The gate is dropped or not waiting yet | "the gate is not waiting" | did not take effect | Nothing |
 | `misfit` | `not_accepted` | The option is not offered, or the answer does not fit the form | "the answer does not fit the request" | did not take effect | Answers again |
-| `not_visible` | `not_accepted` | The recipient may not read that place now (a blind review) | "not visible to it during its review" | did not take effect | @ it later |
+| `not_visible` | `not_accepted` | The recipient may not read that place: a blind worker, @-ed outside its review's thread | "not visible to it: it sees only its review's thread" | did not take effect | Writes it in that thread, or to someone else |
 | `request_ended` | `not_accepted` | Before acceptance the request was withdrawn by the harness, or its agent restarted or closed | "the harness withdrew the request" / "the agent restarted and the request ended with it" | did not take effect | Nothing; a new card appears if still needed |
 | `not_issued` | `unconfirmed` | After acceptance: **it is known that nothing was given to the harness** | "it did not reach the agent" | did not take effect | Writes it again if still wanted |
 | `request_ended` | `unconfirmed` | After acceptance: **possibly given**; the request it answered has ended (the agent restarted). The stored row claims nothing about whether the old write was taken | "the agent restarted and the request ended with it" | **did not take effect** (it is that old request's disposition) | Nothing; a new card appears if still needed |
@@ -163,8 +164,9 @@ side reads its own receipts in progress, and each says whether its input is stil
 a message: [chat.md](chat.md) section 4, `in_progress`).
 
 **Resend** is offered only for a final `no_echo`, `agent_gone` or `not_issued` delivery.
-Only the user's own messages qualify (pending the user's answer). Each may be resent once
-(pending the user's answer), and the new message may in turn qualify. The server checks
+Only the user's own messages qualify: an agent's and the system's have no resend. Each may
+be resent once, and the new message, the user's too, may in turn qualify (the user's decision
+of 2026-12-02). The server checks
 the author, the receipt and the absence of a resend in the transaction that writes it.
 A resend is a new message (`resend_of`), a new possible effect, and says so. It has the original's place,
 text and recipient: an agent named stays that agent, a role is resolved anew when the new
@@ -311,17 +313,18 @@ the `agent_order`'s id) or `local` (a teamlead's command; `order_id` is made for
 | Kind | Accepted when | Otherwise |
 |---|---|---|
 | `stop` | The agent exists on this machine | `no_target`. (A turn that is not the current one, or an older generation: accepted, and the result is `already_ended`) |
-| `close` | The agent exists on this machine and **is that generation**, or is already closed | `no_target`; `agent_restarted` when it has moved to a newer generation: the user never saw that one, and a stale close never changes it |
+| `close` | The agent exists on this machine, **is that generation** (including if already closed), and has no start pending | `agent_starting` (1.2); `no_target`; `agent_restarted` when it has moved to a newer generation: the user never saw that one, and a stale close never changes it |
 | `sweep` | Always; it acts only on the processes it names | Each is checked again at the signal |
+
+While a recorded start of a manager or teamlead awaits execution, or an agent's row is
+`starting`, the page disables Close and gives the reason in 1.2. The page machine refuses
+the order on that check (W29). The target machine checks again at acceptance, including
+for a teamlead's close of a worker (T16). A refusal leaves the start in place.
 
 **A close is a fence, from the moment it is accepted.** In the accepting transaction:
 
 - the agent's row gets `closed_by`, `closed_generation` and `closed_try` (the start counter
   of its intent, or of its project for a manager, as it stands then);
-- **if that generation's row is still `starting`, it is set `closed` there and then**: the
-  launch's claim is gone, so the launch's own completion, which goes through only for a row
-  still `starting` for that generation, cannot succeed. The sidecar can still bind by
-  `hello` and report `closed`. Both tokens end when the outcome is recorded;
 - for a manager the page machine also writes `project.manager_closed_try` in the project
   stream (a second transaction), so the fence moves with the role.
 

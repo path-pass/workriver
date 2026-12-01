@@ -158,15 +158,6 @@ pub(crate) fn delete_all_packets(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// A new random (version 4) UUID, from SQLite's randomness.
-pub(crate) fn new_id(conn: &Connection) -> Result<String> {
-    let mut b: Vec<u8> = conn.query_row("SELECT randomblob(16)", [], |r| r.get(0))?;
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    Ok(format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]))
-}
-
 /// The present time in UTC, RFC 3339 with milliseconds.
 pub(crate) fn now(conn: &Connection) -> Result<String> {
     Ok(conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?)

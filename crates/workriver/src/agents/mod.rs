@@ -1819,7 +1819,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             }
             Ok::<_, Error>(open)
         })?;
-        Ok(open.into_iter().map(|(side, d)| each("reconcile", format!("{}/{}", d.key.message, d.key.recipient.code()), self.reconcile_one(&side, &d))).collect())
+        Ok(open.into_iter().map(|(side, d)| each("reconcile", format!("{}/{}", d.key.message, runtime::recipient_code(&d.key.recipient)), self.reconcile_one(&side, &d))).collect())
     }
 
     fn reconcile_one(&self, side: &Side, d: &workriver_chat::InProgress) -> Result<Handed, Error> {

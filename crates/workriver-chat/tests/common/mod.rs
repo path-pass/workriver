@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use tempfile::TempDir;
 use workriver_chat::*;
-use workriver_store::rusqlite::{self, Connection, params};
+use workriver_store::rusqlite::{self, Connection, OptionalExtension, params};
 use workriver_store::{Schema, Sqlite, Stream, Streams, Table, Version, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
@@ -62,18 +62,33 @@ pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> R
     })
 }
 
+/// `work`'s answer as it reads the delegation in the current view: an intent's project and
+/// team machine, from a stand-in row of P (none: a draft).
+pub fn delegated(_: &Sqlite, v: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault> {
+    let found: Option<(String, String)> = v
+        .conn()
+        .query_row("SELECT project_id, team FROM delegation WHERE id = ?1", [i.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(fault)?;
+    Ok(found.map(|(p, t)| (ProjectId::parse(&p).unwrap(), mid(&t))))
+}
+
 /// Another owner's record, written in the same unit as a post (chat.md 4).
 const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"], streams: Streams::Machine };
 
+/// `work`'s delegation of an intent to its team machine, a row of P.
+const DELEGATION: Table = Table { name: "delegation", columns: &["id", "owner", "project_id", "team"], key: &["id"], streams: Streams::Project };
+
 fn step(c: &Connection) -> rusqlite::Result<()> {
-    workriver_chat::sqlite::create(c)?;
-    c.execute_batch("CREATE TABLE task(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, thread_root TEXT);")
+    c.execute_batch(
+        "CREATE TABLE task(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, thread_root TEXT);
+         CREATE TABLE delegation(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, project_id TEXT NOT NULL, team TEXT NOT NULL);",
+    )
 }
 
+/// The other owners' tables, with chat's whole share, as `node` assembles them.
 pub fn schema() -> Schema {
-    let mut tables = workriver_chat::sqlite::tables();
-    tables.push(TASK);
-    Schema::new(vec![Version { tables, step }]).unwrap()
+    Schema::new(vec![Version { tables: vec![TASK, DELEGATION], step }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
 }
 
 /// One machine: its data directory, its backend, chat over it, and the inputs' counter the
@@ -91,7 +106,14 @@ pub type U<'a> = <Sqlite as Backend>::Unit<'a>;
 pub fn node(id: &'static str) -> Node {
     let dir = TempDir::new().unwrap();
     let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(id), &schema()).unwrap());
-    Node { chat: Chat::new(Arc::clone(&b), team_of), b, dir, me: id, ord: AtomicI64::new(0) }
+    Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me: id, ord: AtomicI64::new(0) }
+}
+
+/// A machine whose `team_of` reads the delegation rows of its copy of P ([`delegated`]).
+pub fn node_delegating(id: &'static str) -> Node {
+    let dir = TempDir::new().unwrap();
+    let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(id), &schema()).unwrap());
+    Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), delegated), b, dir, me: id, ord: AtomicI64::new(0) }
 }
 
 impl Node {
@@ -101,7 +123,7 @@ impl Node {
         drop(chat);
         drop(b);
         let b = Arc::new(Sqlite::open(&dir.path().join("main.sqlite"), &mid(me), &schema()).unwrap());
-        Node { chat: Chat::new(Arc::clone(&b), team_of), b, dir, me, ord }
+        Node { chat: Chat::<Sqlite>::new(Arc::clone(&b), team_of), b, dir, me, ord }
     }
 
     pub fn path(&self) -> PathBuf {
@@ -202,6 +224,15 @@ impl Node {
             }
             Ok(root)
         })
+    }
+
+    /// Delegates `intent` to `team` in P, as `work` would.
+    pub fn delegate(&self, intent: &str, team: &str) {
+        self.write(&Side::Project, |u| {
+            u.conn().execute("INSERT INTO delegation(id, owner, project_id, team) VALUES (?1, ?2, ?3, ?4)", params![intent, u.owner(), PROJECT, team]).map_err(fault)?;
+            Ok(())
+        })
+        .unwrap()
     }
 
     pub fn tasks(&self) -> Vec<(String, String)> {

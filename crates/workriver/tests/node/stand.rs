@@ -1,59 +1,86 @@
 //! Stand-ins for the modules not built yet, in tests only: `inputs` (a pending approval, the
 //! counter of `ord`, whether an agent waits on the user), and `sync` (project state current, a
 //! copy not based). `agents` is the real module; the helpers that set an agent's row up for a
-//! test of another module write its table as a fixture. For the unit tests of `work` and `merges`, a stand-in
-//! of their posts too (a post, a message with its order row), so that they count what was
-//! posted without the chat crate's rules; the wiring's test posts through the real chat.
-//! They keep their records in local tables of the node's own database, written in the
-//! caller's unit, so a unit that rolls back takes them with it, and the tests count the
-//! effects there.
+//! test of another module write its table as a fixture. The stand-ins keep their records in local tables of the node's
+//! own database, written in the caller's unit, so a unit that rolls back takes them with it.
+//! What `work` asks of chat ([`Others::ordered_in`], [`Others::texts`]) the real chat
+//! answers, as `node` will have it answer: `work` and `merges` post through the real chat
+//! everywhere, so there is one record of a message.
 
-use workriver::access::chat::{Channel, Place, Scope};
-use workriver::access::{AgentRef, AgentRow, BlindTask, Caller, Connection, Error, Facts, Role};
+use workriver::access::chat::{self, Place, Scope};
+use workriver::access::{AgentRef, AgentRow, BlindTask, Caller, Connection, Error, Facts, Principal, Role};
 use workriver::agents::{self, AccessFacts};
-use workriver::ids::{AgentId, Fresh, IntentId, LineId, MachineId, MessageId, ProjectId, TaskId, TeamId};
+use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
 use workriver::inputs::Counter;
-use workriver_chat::{Ord, Who};
-use workriver::merges::{self, MergeRequest, MergeResult, Merges};
+use workriver_chat::{self as wc, Chat, Ord};
+use workriver::merges::Merges;
 use workriver::projects::{Here, Model};
-use workriver::work::{self, AgentFacts, Finding, Life, Others, Posts, Work};
-use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult, params};
+use workriver::work::{AgentFacts, Life, Others, Work};
+use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
 use workriver_store::{Sqlite, Unit, View, fault};
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 use super::{Calling, Node};
 
 /// The stand-ins' tables, local and unsynced.
 pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     conn.execute_batch(
-        "CREATE TABLE stand_message(
-            id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT,
-            root TEXT, author TEXT NOT NULL, recipient TEXT, text TEXT NOT NULL, record TEXT,
-            ordered INTEGER NOT NULL DEFAULT 1);
-         CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
+        "CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
          CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);",
     )
 }
 
 pub struct Stand {
     pub b: &'static Sqlite,
+    pub chat: &'static Chat<Sqlite>,
     /// The data directory the node's agents work under.
     pub data: std::path::PathBuf,
 }
 
-/// One message as the stand-in chat keeps it.
+/// One message as chat stored it, for the tests' checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Msg {
     pub id: MessageId,
+    /// Which of the posts of `work` and `merges` wrote it: `task_made`, `assigned`,
+    /// `delivered`, `gate_waits`, `finding`, `line_closed`, `team_finished`,
+    /// `intent_ended`, `merge_requested`, `merge_turn`, `merge_returned`, `merge_result`;
+    /// read from its record's kind and its recipient (a turn's text says it is one); `text`
+    /// for a message with no record.
     pub kind: String,
     pub intent: Option<IntentId>,
     pub root: Option<MessageId>,
+    /// `human`, `system`, or an agent's id.
     pub author: String,
     /// `manager`, `teamlead`, `user`, an agent's id, or none.
     pub recipient: Option<String>,
     pub text: String,
     /// The id of the record it is about.
     pub record: Option<String>,
+}
+
+/// Which post wrote a message, from its record's kind and its recipient as stored.
+fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'static str {
+    match (record, recipient) {
+        (Some("task"), None) => "task_made",
+        (Some("task"), Some("teamlead")) => "delivered",
+        (Some("task"), Some("human")) => "gate_waits",
+        (Some("task"), Some(_)) => "assigned",
+        (Some("finding"), _) => "finding",
+        (Some("line"), _) => "line_closed",
+        (Some("team"), _) => "team_finished",
+        (Some("intent"), _) => "intent_ended",
+        (Some("merge_request"), _) => "merge_requested",
+        (Some("merge"), _) if text.starts_with("Your turn") => "merge_turn",
+        (Some("merge"), _) => "merge_returned",
+        (Some("merge_result"), _) => "merge_result",
+        (Some(other), _) => panic!("a record kind no post writes: {other}"),
+        (None, _) => "text",
+    }
+}
+
+/// A refusal of chat, or an error of `access`, as the fault `Others` answers with.
+fn fault_of(e: impl std::fmt::Display) -> Fault {
+    Fault::new(FaultKind::Refused, e.to_string())
 }
 
 fn role_text(r: Role) -> &'static str {
@@ -69,26 +96,6 @@ impl Stand {
         Ok(view.conn().query_row("SELECT 1 FROM stand_flag WHERE name = ?1", [name], |_| Ok(())).optional().map_err(fault)?.is_some())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn post(&self, unit: &mut Unit<'_>, kind: &str, place: &Place, by: &Scope, recipient: Option<&str>, text: &str, record: &str) -> Result<MessageId, Error> {
-        let id = MessageId::new();
-        let author = match &by.who {
-            Who::Human => "human".to_string(),
-            Who::System => "system".to_string(),
-            Who::Agent { id, .. } => id.to_string(),
-        };
-        let (project, intent) = match &place.channel {
-            Channel::Project(p) => (p.clone(), None),
-            Channel::Intent(i) => (work::team_of(self.b, Sqlite::view(unit), i)?.expect("a post in a delegated intent's channel").0, Some(i.clone())),
-        };
-        unit.conn()
-            .execute(
-                "INSERT INTO stand_message(id, kind, project_id, intent_id, root, author, recipient, text, record) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![id.as_str(), kind, project.as_str(), intent.as_ref().map(|i| i.as_str()), place.root.as_ref().map(|r| r.as_str()), author, recipient, text, record],
-            )
-            .map_err(fault)?;
-        Ok(id)
-    }
 }
 
 impl Facts<Sqlite> for Stand {
@@ -129,26 +136,25 @@ impl Others<Sqlite> for Stand {
     }
 
     fn ordered_in(&self, view: &View<'_>, message: &MessageId, channel: &Place) -> Result<bool, Fault> {
-        let Channel::Intent(intent) = &channel.channel else { return Ok(false) };
-        let here = view
-            .conn()
-            .query_row(
-                "SELECT 1 FROM stand_message WHERE id = ?1 AND intent_id = ?2 AND root IS NULL AND ordered = 1",
-                params![message.as_str(), intent.as_str()],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(fault)?;
-        Ok(here.is_some())
+        // A storage fault keeps its kind; only a refusal of `access` becomes a refused read.
+        let scope = chat::scope(self.b, view, &Principal::workriver()).map_err(|e| match e {
+            Error::Fault(f) => f,
+            other => fault_of(other),
+        })?;
+        match self.chat.full(view, &scope, message.clone()) {
+            Ok(m) => Ok(&m.place == channel && m.pos.is_some()),
+            Err(wc::Error::Refused(wc::Refusal::NoSuchMessage | wc::Refusal::OutOfScope)) => Ok(false),
+            Err(wc::Error::Refused(r)) => Err(fault_of(r)),
+            Err(wc::Error::Fault(f)) => Err(f),
+        }
     }
 
-    fn texts(&self, view: &View<'_>, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
-        let mut out = Vec::new();
-        for m in messages {
-            let text: Option<String> = view.conn().query_row("SELECT text FROM stand_message WHERE id = ?1", [m.as_str()], |r| r.get(0)).optional().map_err(fault)?;
-            out.extend(text.map(|t| (m.clone(), t)));
+    fn texts(&self, view: &View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
+        match self.chat.beginnings(view, scope, messages) {
+            Ok(got) => Ok(got.into_iter().map(|m| (m.id, m.text)).collect()),
+            Err(wc::Error::Refused(r)) => Err(fault_of(r)),
+            Err(wc::Error::Fault(f)) => Err(f),
         }
-        Ok(out)
     }
 
     fn current(&self, view: &View<'_>) -> Result<bool, Fault> {
@@ -165,59 +171,6 @@ impl Others<Sqlite> for Stand {
     }
 }
 
-impl Posts<Sqlite> for Stand {
-    fn task_made(&self, unit: &mut Unit<'_>, by: &Scope, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Error> {
-        self.post(unit, "task_made", channel, by, None, title, task.as_str())
-    }
-
-    fn assigned(&self, unit: &mut Unit<'_>, by: &Scope, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {
-        self.post(unit, "assigned", thread, by, Some(agent.id.as_str()), "assigned to you", task.as_str())
-    }
-
-    fn delivered(&self, unit: &mut Unit<'_>, by: &Scope, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error> {
-        self.post(unit, "delivered", thread, by, Some("teamlead"), note, task.as_str())
-    }
-
-    fn finding(&self, unit: &mut Unit<'_>, by: &Scope, thread: &Place, _: &TaskId, finding: &Finding) -> Result<MessageId, Error> {
-        self.post(unit, "finding", thread, by, None, &finding.text, finding.id.as_str())
-    }
-
-    fn line_closed(&self, unit: &mut Unit<'_>, by: &Scope, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error> {
-        self.post(unit, "line_closed", channel, by, Some("manager"), handoff, line.as_str())
-    }
-
-    fn team_finished(&self, unit: &mut Unit<'_>, by: &Scope, channel: &Place, team: &TeamId, handoff: &str) -> Result<MessageId, Error> {
-        self.post(unit, "team_finished", channel, by, Some("manager"), handoff, team.as_str())
-    }
-
-    fn gate_waits(&self, unit: &mut Unit<'_>, by: &Scope, thread: &Place, task: &TaskId) -> Result<MessageId, Error> {
-        self.post(unit, "gate_waits", thread, by, Some("user"), "a gate waits", task.as_str())
-    }
-
-    fn intent_ended(&self, unit: &mut Unit<'_>, by: &Scope, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error> {
-        let text = superseded_by.map_or("abandoned".to_string(), |n| format!("superseded by {n}"));
-        self.post(unit, "intent_ended", channel, by, Some("teamlead"), &text, intent.as_str())
-    }
-}
-
-impl merges::Posts<Sqlite> for Stand {
-    fn requested(&self, unit: &mut Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error> {
-        self.post(unit, "merge_requested", channel, by, Some("manager"), "requested", request.id.as_str())
-    }
-
-    fn turn(&self, unit: &mut Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error> {
-        self.post(unit, "merge_turn", channel, by, Some("teamlead"), "your turn", request.id.as_str())
-    }
-
-    fn returned(&self, unit: &mut Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, note: &str) -> Result<MessageId, Error> {
-        self.post(unit, "merge_returned", channel, by, Some("teamlead"), note, request.id.as_str())
-    }
-
-    fn result(&self, unit: &mut Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, _: &MergeResult) -> Result<MessageId, Error> {
-        self.post(unit, "merge_result", channel, by, Some("manager"), "result", request.id.as_str())
-    }
-}
-
 impl Counter<Sqlite> for Stand {
     fn next_ord(&self, unit: &mut Unit<'_>) -> Result<Ord, Fault> {
         unit.conn().query_row("INSERT INTO stand_counter(k, n) VALUES (1, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1 RETURNING n", [], |r| r.get(0)).map_err(fault)
@@ -225,13 +178,14 @@ impl Counter<Sqlite> for Stand {
 }
 
 impl Node {
-    /// `work` as `node` will put it together, with the stand-ins.
+    /// `work` as `node` will put it together: posting through chat, the modules not built
+    /// yet stood in.
     pub fn work<'a>(&'a self, here: &'a Here<Sqlite>) -> Work<'a, Sqlite> {
-        Work { b: self.b, here, others: self.stand, posts: self.stand }
+        Work { b: self.b, here, others: self.stand, posts: self.posts }
     }
 
     pub fn merges<'a>(&'a self, here: &'a Here<Sqlite>) -> Merges<'a, Sqlite> {
-        Merges { b: self.b, here, posts: self.stand }
+        Merges { b: self.b, here, posts: self.merge_posts }
     }
 
     /// The user's caller, bound with the stand-ins' facts.
@@ -295,38 +249,44 @@ impl Node {
         }
     }
 
-    /// Marks a message as having no order row here (or having one again).
+    /// Takes a message's order rows away behind the store's back (damage, as a test makes
+    /// it), or puts them back.
     pub fn set_ordered(&self, id: &MessageId, ordered: bool) {
-        self.local("UPDATE stand_message SET ordered = ?2 WHERE id = ?1", &[&id.as_str(), &ordered]);
+        let raw = self.raw();
+        raw.execute("CREATE TABLE IF NOT EXISTS stand_unordered AS SELECT * FROM chat_order WHERE 0", []).unwrap();
+        let (from, to) = if ordered { ("stand_unordered", "chat_order") } else { ("chat_order", "stand_unordered") };
+        raw.execute(&format!("INSERT INTO {to} SELECT * FROM {from} WHERE message_id = ?1"), [id.as_str()]).unwrap();
+        raw.execute(&format!("DELETE FROM {from} WHERE message_id = ?1"), [id.as_str()]).unwrap();
     }
 
-    /// Every message the stand-in chat holds, in the order posted.
+    /// Every message chat holds, in the order written.
     pub fn messages(&self) -> Vec<Msg> {
-        self.b
-            .read(|v| {
-                let mut st = v.conn().prepare("SELECT id, kind, intent_id, root, author, recipient, text, record FROM stand_message ORDER BY rowid").map_err(fault)?;
-                let rows = st
-                    .query_map([], |r| {
-                        Ok(Msg {
-                            id: MessageId::parse(&r.get::<_, String>(0)?).unwrap(),
-                            kind: r.get(1)?,
-                            intent: r.get::<_, Option<String>>(2)?.map(|i: String| IntentId::parse(&i).unwrap()),
-                            root: r.get::<_, Option<String>>(3)?.map(|i: String| MessageId::parse(&i).unwrap()),
-                            author: r.get(4)?,
-                            recipient: r.get(5)?,
-                            text: r.get(6)?,
-                            record: r.get(7)?,
-                        })
-                    })
-                    .map_err(fault)?
-                    .collect::<SqlResult<Vec<_>>>()
-                    .map_err(fault)?;
-                Ok::<_, Fault>(rows)
+        let raw = self.raw();
+        let mut st = raw.prepare("SELECT id, record_kind, intent_id, thread_root, author, recipient, text, record_id FROM message ORDER BY rowid").unwrap();
+        st.query_map([], |r| {
+                let record_kind: Option<String> = r.get(1)?;
+                let recipient: Option<String> = r.get(5)?;
+                let text: String = r.get(6)?;
+                Ok(Msg {
+                    id: MessageId::parse(&r.get::<_, String>(0)?).unwrap(),
+                    kind: post_kind(record_kind.as_deref(), recipient.as_deref(), &text).to_string(),
+                    intent: r.get::<_, Option<String>>(2)?.map(|i: String| IntentId::parse(&i).unwrap()),
+                    root: r.get::<_, Option<String>>(3)?.map(|i: String| MessageId::parse(&i).unwrap()),
+                    author: r.get(4)?,
+                    recipient: recipient.map(|r| match r.as_str() {
+                        "human" => "user".to_string(),
+                        other => other.strip_prefix("agent:").unwrap_or(other).to_string(),
+                    }),
+                    text,
+                    record: r.get(7)?,
+                })
             })
+            .unwrap()
+            .collect::<SqlResult<Vec<_>>>()
             .unwrap()
     }
 
-    /// The messages of one kind.
+    /// The messages one kind of post wrote.
     pub fn posted(&self, kind: &str) -> Vec<Msg> {
         self.messages().into_iter().filter(|m| m.kind == kind).collect()
     }

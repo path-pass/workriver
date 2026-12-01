@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use rusqlite::Connection;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, SchemaFault};
 use crate::guard::Guard;
 use crate::local::{self, MACHINE_KEY, VERSION_KEY};
 use crate::read::{BUSY, ReadHandle};
 use crate::registry::{Schema, Table};
-use crate::shape::check_database;
+use crate::shape::{check_database, trigger_on};
 use crate::stream::{MachineId, Stream};
 
 /// One machine's main database, open for writing. There is one per database file: a second
@@ -22,6 +22,8 @@ pub struct Store {
     pub(crate) me: Stream,
     pub(crate) version: i64,
     pub(crate) tables: Arc<[Table]>,
+    /// Local tables derived from synced rows, emptied by every whole-content apply.
+    pub(crate) derived: Arc<[&'static str]>,
     pub(crate) guard: Guard,
     read: ReadHandle,
     /// Held for the store's life: the one write connection's claim on the file.
@@ -65,9 +67,10 @@ impl Store {
         for n in stored + 1..=schema.latest() {
             migrate(&conn, &guard, schema, n, &me)?;
         }
+        check_derived(&conn, schema.derived())?;
         let tables: Arc<[Table]> = schema.version(schema.latest()).tables.clone().into();
         let read = ReadHandle { path: path.into(), tables: Arc::clone(&tables), version: schema.latest() };
-        Ok(Store { conn, me, version: schema.latest(), tables, guard, read, _writer: writer })
+        Ok(Store { conn, me, version: schema.latest(), tables, derived: schema.derived().into(), guard, read, _writer: writer })
     }
 
     /// This machine's own stream.
@@ -111,15 +114,37 @@ impl Store {
 fn migrate(conn: &Connection, guard: &Guard, schema: &Schema, n: i64, me: &Stream) -> Result<()> {
     let version = schema.version(n);
     let tx = local::begin(conn)?;
-    guard.without_rollback(|| (version.step)(conn).map_err(Error::from))?;
+    guard.without_rollback(|| {
+        (version.step)(conn)?;
+        schema.part_steps(n).iter().try_for_each(|step| step(conn))
+    }.map_err(Error::from))?;
     if conn.is_autocommit() {
         return Err(Error::TransactionLost);
     }
     local::set_meta(conn, VERSION_KEY, &n.to_string())?;
     check_database(conn, &version.tables)?;
+    if n == schema.latest() {
+        // Before the commit: a step that left out a derived table leaves the version before.
+        check_derived(conn, schema.derived())?;
+    }
     local::delete_all_packets(conn)?;
     local::rebase(conn, me, n)?;
     Ok(tx.commit()?)
+}
+
+/// Every derived table is a table of `main` with no trigger on it, so that the delete of a
+/// whole-content apply empties it.
+fn check_derived(conn: &Connection, derived: &[&'static str]) -> Result<()> {
+    for d in derived {
+        let here: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?1)", [d], |r| r.get(0))?;
+        if !here {
+            return Err(Error::Schema { table: d.to_string(), fault: SchemaFault::Missing });
+        }
+        if let Some(t) = trigger_on(conn, d)? {
+            return Err(Error::Schema { table: d.to_string(), fault: SchemaFault::Trigger(t) });
+        }
+    }
+    Ok(())
 }
 
 /// The lock beside the database that makes its write connection the only one.

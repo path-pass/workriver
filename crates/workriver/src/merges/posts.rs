@@ -1,17 +1,17 @@
 //! `merges`' [`Posts`] over the chat crate (chat.md 7): every notice in the intent's channel,
-//! posted in the unit that writes its record, routed there by `access`, carrying the request
-//! it is about. The manager's calls (a turn, a sending back) are written on the page
-//! machine's side and take their `ord` from the inputs' counter in that unit; the team's (a
-//! request, a result) on its machine, with none.
-//!
-//! OPEN: the commands do not carry their author's turn yet (the entry knows it, N2), so every
-//! post here is written with none.
+//! posted in the unit that writes its record, routed there by `access`, carrying the record
+//! it is about: a request its request, a turn and a sending back the `merge` row they
+//! change, a result the result (keyed by its request). Who posts is the [`Poster`] the
+//! command made where it opened the unit: its scope, its turn (certain, or none: chat.md 4),
+//! and the unit's side. A post in a unit of the page machine's side (the manager's calls)
+//! takes its `ord` from the inputs' counter in that unit; one of the team's machine none.
 
-use workriver_chat::{AuthorTurn, Channel, Chat, ChatStore, RecordRef};
+use workriver_chat::{Channel, Chat, ChatStore, RecordRef};
+use workriver_unit::{Fault, FaultKind, Side};
 
-use super::{MergeRequest, MergeResult, Outcome, Posts};
+use super::{Merge, MergeRequest, MergeResult, Outcome, Posts};
 use crate::access::Error;
-use crate::access::chat::{self, Place, PlaceFacts, Recipient, Scope};
+use crate::access::chat::{self, Place, PlaceFacts, Poster, Recipient};
 use crate::ids::MessageId;
 use crate::inputs::Counter;
 use crate::projects::ProjectsStore;
@@ -25,55 +25,47 @@ pub struct ChatPosts<'a, B: ChatStore> {
     pub counter: &'a dyn Counter<B>,
 }
 
-/// One notice: to whom, what, about which record, and whether its unit is of the page
-/// machine's side (then it takes an `ord`).
-struct Notice<'p> {
-    to: Recipient,
-    text: &'p str,
-    record: RecordRef,
-    on_project: bool,
-}
-
 impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
-    fn post(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, n: Notice<'_>) -> Result<MessageId, Error> {
-        let Notice { to, text, record, on_project } = n;
+    fn post(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, to: Recipient, text: &str, record: RecordRef) -> Result<MessageId, Error> {
         let team = match &channel.channel {
             Channel::Intent(i) => team_of(self.b, B::view(unit), i)?,
             Channel::Project(_) => None,
         };
-        let mut routing = chat::routing(by, channel, Some(&to), &PlaceFacts { team }, None)?;
-        if on_project {
+        let mut routing = chat::routing(&by.scope, channel, Some(&to), &PlaceFacts { team }, None)?;
+        if by.side == Side::Project {
             routing.ord = Some(self.counter.next_ord(unit)?);
         }
-        Ok(self.chat.post(unit, by, channel.clone(), text, routing, AuthorTurn(None), Some(record))?)
+        Ok(self.chat.post(unit, &by.scope, channel.clone(), text, routing, by.turn.clone(), Some(record))?)
     }
 }
 
-fn request_card(r: &MergeRequest) -> RecordRef {
-    RecordRef { kind: "merge_request".into(), id: r.id.to_string() }
+fn merge_card(m: &Merge) -> RecordRef {
+    RecordRef { kind: "merge".into(), id: m.id.to_string() }
 }
 
 impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
-    fn requested(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error> {
+    fn requested(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error> {
         let text = format!("Merge request: branch {} at {}.", request.branch, request.head_sha);
-        self.post(unit, by, channel, Notice { to: Recipient::Manager, text: &text, record: request_card(request), on_project: false })
+        let record = RecordRef { kind: "merge_request".into(), id: request.id.to_string() };
+        self.post(unit, by, channel, Recipient::Manager, &text, record)
     }
 
-    fn turn(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error> {
+    fn turn(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, merge: &Merge) -> Result<MessageId, Error> {
         let text = format!("Your turn to merge branch {}.", request.branch);
-        self.post(unit, by, channel, Notice { to: Recipient::Teamlead, text: &text, record: request_card(request), on_project: true })
+        self.post(unit, by, channel, Recipient::Teamlead, &text, merge_card(merge))
     }
 
-    fn returned(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, note: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, channel, Notice { to: Recipient::Teamlead, text: note, record: request_card(request), on_project: true })
+    fn returned(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, merge: &Merge) -> Result<MessageId, Error> {
+        let note = merge.note.as_deref().ok_or_else(|| Fault::new(FaultKind::Broken, format!("merge {} is sent back with no note", merge.id)))?;
+        self.post(unit, by, channel, Recipient::Teamlead, note, merge_card(merge))
     }
 
-    fn result(&self, unit: &mut B::Unit<'_>, by: &Scope, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Error> {
+    fn result(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Error> {
         let text = match &result.outcome {
             Outcome::Merged { sha, .. } => format!("Merged branch {} as {sha}.", request.branch),
             Outcome::Failed { note } => format!("Could not merge branch {}: {note}", request.branch),
         };
-        let record = RecordRef { kind: "merge_result".into(), id: request.id.to_string() };
-        self.post(unit, by, channel, Notice { to: Recipient::Manager, text: &text, record, on_project: false })
+        let record = RecordRef { kind: "merge_result".into(), id: result.request.to_string() };
+        self.post(unit, by, channel, Recipient::Manager, &text, record)
     }
 }

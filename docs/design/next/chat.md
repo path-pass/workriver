@@ -83,7 +83,7 @@ Three orders, each its own. **[one-way]**
 | Order | What it decides | Given by |
 |---|---|---|
 | Acceptance | Which of the user's inputs is looked at first | `ord` ([inputs.md](inputs.md) section 1.6) |
-| Hand-over, per agent | Which waiting message an idle agent gets next | The messages written in P first, by `ord`. Then the others: within one channel by `pos`; **between channels by the message's `created_at`, then its `id`** (a fixed order, not a promise about time). Every such message has its order row from its own transaction, so none waits for publication |
+| Hand-over, per agent | Which waiting message an idle agent gets next | Messages written in P first, by `ord`. For the others, take the head of each channel. Within a channel, placed messages come first by the current orderer's `pos`, then unplaced ones by `created_at` and `id`. If the channel has no orderer now, use `created_at` and `id` for all of them. **Between channel heads, use the message's `created_at`, then its `id`** |
 | Publication | Where a message stands in its channel | `pos` |
 
 ### 3.1 Publication
@@ -162,8 +162,10 @@ read.
 | `progress`, `reason?`, `result?` | [inputs.md](inputs.md) section 1.2. Result: `handed`; after that turn ended: `answered`, `not_answered`, or `ended` |
 
 - The action id of a delivery is `(message_id, recipient)`.
-- **Accepting asks the scope again**: a message written when the recipient could read its
-  place and accepted when it cannot is `not_accepted`, `not_visible`. A void seen at
+- **Accepting checks the recipient's scope**: a message in a place its recipient may not
+  read (a blind worker @-ed outside its thread) is `not_accepted`, `not_visible`. An agent's
+  scope is the same for its whole life (section 5), so this is asked once, here, and no
+  later step asks it again. A void seen at
   acceptance comes first: `not_accepted`, `voided`.
 - **An accepted delivery never moves.** A receipt is written once per action id. A new acceptance
   lets the runtime prompt. A repeat returns `Already` with the existing receipt and writes nothing. Whoever the
@@ -176,6 +178,18 @@ read.
   accepted for it: the acceptance writes nothing and answers "later", and the message stays
   without a receipt. The check is made in the accepting transaction, which the backend
   keeps serial with every other acceptance for that agent.
+- **Finding the next delivery does not read again what was handed over.** A backend may
+  keep how far the search has reached for a recipient. SQLite derives `chat_settled` for
+  machine-stream messages and `chat_settled_input` for P inputs in the unit that inserts
+  a receipt. The receipt of the side the message names settles it. The tables only shorten
+  the search, which starts again after any whole-content replacement ([data.md](data.md)
+  section 6.3).
+- **A role's message waits only on the side that answers for the role now.** For a manager
+  this is the page machine's side. For a teamlead it is the intent's team machine. Only the side
+  named when the message was written can receipt it. A message naming the former team
+  machine is skipped elsewhere, so it cannot hold up the new team's messages. The search
+  starts again when the answering side changes. A message addressed to an agent by id has
+  no role-side filter.
 - **A refusal may have no agent.** When the side finds nobody to accept for (`no_target`:
   no such agent on this side; `intent_abandoned`: the owner of a stopped team; or a void
   seen first for a role nobody holds), the receipt is `not_accepted` with that code and
@@ -402,8 +416,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   port's write holds this: it refuses a message that breaks either half, on every backend.
 - **`resend`** is the user's. The delivery must be final with reason `no_echo`, `agent_gone`
   or `not_issued` ([inputs.md](inputs.md) section 1.4). Only the user's own messages can
-  be resent (pending the user's answer). Each message may be resent once
-  (pending the user's answer). In the unit that writes the resend, chat checks the author and
+  be resent: an agent's and the system's have no resend. Each message may be resent once
+  (the user's decision of 2026-12-02). In the unit that writes the resend, chat checks the author and
   receipt and refuses if a message already has `resend_of` equal to this one's id. A
   resend is itself eligible under the same rules. Chat writes a new message in the same place with the
   same text and `resend_of` set, which nothing else sets. The recipient is the original's as
@@ -474,10 +488,14 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   It takes no scope. It places at most `limit` messages and returns how many; the reaction
   calls it again, in a new unit, while it returns `limit`.
 
-**State the module owns**: `message`, `chat_order`, `chat_delivery`, `chat_read`. Nothing in
-memory but subscribers. The crate exports no table name and no SQL, except what its adapter
-hands to `node` to register its tables and create them (`sqlite::tables`, `sqlite::create`).
-Inside it, the rules call chat's storage port; the module `sqlite` implements the port for
+**State the module owns**: `message`, `chat_order`, `chat_delivery`, `chat_read`, and the
+SQLite adapter's two derived tables, `chat_settled` and `chat_settled_input`
+([data.md](data.md) section 6.3). Nothing in memory but subscribers. The crate exports no
+table name and no SQL except through its adapter's functions for `node`: `sqlite::tables`
+to register the synced tables, `sqlite::create` to create the schema and `sqlite::derived()`
+for `Schema::with_derived`. The caller names the backend when it supplies `team_of`
+(`Chat::<Sqlite>::new(b, work::team_of::<Sqlite>)`).
+Inside the crate, the rules call chat's storage port; the module `sqlite` implements the port for
 the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 `workriver-store` ([code.md](code.md) section 4.5).
 
@@ -495,16 +513,19 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 
 ## 5. Who reads, who posts **[one-way]**
 
-`access` builds the `Scope`; the module filters `read`, `full`, `next_for`, `accept` (by
-its target's scope), `answer_place` and `unread` with the same function. `subscribe` is the
-user's alone and its notices carry nothing to filter (section 4).
+`access` builds the `Scope`; the module filters `read`, `full`, `beginnings`, `next_for`,
+`accept` (by its target's scope), `answer_place` and `unread` with the same function. That
+function is chat's, `Places::holds`, and `access` authorizes a read or a post of a place
+with it too: the rule is written once. `subscribe` is the user's alone and its notices carry
+nothing to filter (section 4).
 
 **The scope of an agent that is not the caller.** `next_for` and `accept` need the
 recipient's scope, and the runtime that calls them acts as workriver and holds no
-credential of that agent. `access` builds a scope from the agent's row and its undelivered
-blind task, if any (`scope_of`), which the runtime reads from `agents` and `work` in the
-same view or unit; the scope of a calling agent is built by that same function from the row
-its credential resolved to. No principal is made for the recipient: a principal still comes
+credential of that agent. `access` builds a scope from the agent's row (`scope_of`), which
+the runtime reads from `agents` in the same view or unit; for a blind worker the row names
+its task (`agent.blind_task_id`) and `work` gives that task's `thread_root`, both written
+once and never changed. No task's state is read. The scope of a calling agent is built by
+that same function from the row its credential resolved to. No principal is made for the recipient: a principal still comes
 only from a credential.
 
 | Who | Project channel and its threads | Intent channel and its threads |
@@ -515,16 +536,20 @@ only from a credential.
 | Worker | — | its intent's: read, post |
 | **Blind worker** | — | **its blind task's thread only**: read, post |
 
-- A blind worker is a worker holding a blind review not yet delivered. **An agent holds at
-  most one undelivered blind review**; `task assign` and `task start` refuse a second. So
-  its scope is one thread: the replies under `task.thread_root` of that task, and that root.
-- A message elsewhere that @s it is `not_accepted` (not visible during a blind review), and
-  its author sees that. A delivery from outside the thread already accepted but still
-  unwritten when the review was assigned ends `not_issued` with Resend (pending the user's answer).
+- **A blind worker is a worker made for one blind review** (`task assign --new`,
+  [permissions.md](permissions.md) T6a): its row names that task from its first write and
+  never another. Its scope is one thread, **for its whole life**: the replies under
+  `task.thread_root` of that task, and that root. Before it starts the review, while it does
+  it, and after it delivered: read and post there, to the teamlead or to nobody. After the
+  delivery it stays to answer questions about its review in that thread, until the teamlead
+  closes it.
+- A message elsewhere that @s it is `not_accepted`, `not_visible`, and its author sees that.
+  Nothing from elsewhere can be waiting for it or accepted for it: it did not exist before
+  its task was given to it.
 - In its thread a system message shows the record's own text; a card that refers to an
   object outside the thread shows the id and no more. An attachment is readable when its
   message is.
-- After it delivers it is an ordinary worker. The scope is built anew at every call.
+- The scope is built anew at every call, from the row; for one agent it is always the same.
 
 ## 6. What is in a task's thread
 
@@ -561,12 +586,12 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A line's handoff | The intent channel | The manager |
 | **An intent's handoff** | **The intent channel** | The manager |
 | A merge request | The intent channel | The manager |
-| A merge request given its turn; one sent back | The intent channel | The teamlead |
+| A merge request given its turn; one sent back (written by `merge turn` and `merge return`, which are not in the command line in this version) | The intent channel | The teamlead |
 | A merge's result (merged, or failed and why) | The intent channel | The manager |
 | A gate waiting | The task's thread | The user |
-| An approval waiting | The agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
+| An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
 | An approval settled; a classifier's refusal | The same place | None |
-| An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel | The teamlead; for a teamlead, the manager; for a manager, the user |
+| An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 

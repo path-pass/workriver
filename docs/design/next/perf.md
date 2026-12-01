@@ -157,3 +157,16 @@ A segment re-runs the items of the paths it changed. A blocking tier missed fail
 segment. An aim missed is recorded as "to improve" with how far and in which layer (the
 call, the transport, the drawing). A tier is not met by removing a feature or shrinking the
 data set.
+
+**Known ceilings for the N4/N5 performance pass.** Recheck both on real data.
+
+- **N4, the unqueued tail of the merge queue.** Reading one page walks the requests of the
+  intents it passes over (about 27,000 SQLite VM steps at 2,000 requests). An index on
+  either synced table alone cannot say which requests have no merge row. If this becomes
+  too costly, the store can run an owner's derive step inside an apply, and merges can then
+  keep a local table of unqueued requests that the page can seek.
+- **N5, late message bodies.** When the orderer's stream arrives before the writer's, each
+  hand-over searches the remaining late bodies for the lowest `pos`. Draining 250, 500 and
+  1,000 took about 1.1, 4.4 and 17.4 million SQLite VM steps respectively. To avoid reading
+  that suffix at each receipt, chat could record late bodies by `pos` as the search passes
+  them, seek the first, and drop each entry when its receipt is written.

@@ -93,6 +93,25 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 15. **A panic inside a unit** rolls its transaction back and turns the guard off, so the
     lock it poisoned guards a consistent store; `Sqlite` takes the lock back and goes on.
 
+16. **Derived local tables** (not in the design). An owner may register local, unsynced
+    tables of the newest schema version as derived (`Schema::with_derived`): each holds only
+    what that owner computed from synced rows, so emptying it loses nothing but the time to
+    compute it again. The store empties every derived table inside the transaction of every
+    whole-content apply (`apply_whole`, `apply_whole_verified`, whichever stream it
+    replaces), after the copy's rows are in and before the verification; a refused or rolled
+    back replacement leaves them as they were. Increments and local writes leave them to
+    their owner, who keeps them true under those. Each must exist when the store opens; none
+    may be a synced table or one of the store's own, and none may have a trigger (the store
+    must be sure its delete empties it): both checked when the store opens, and, when it
+    migrates, inside the newest version's transaction, so a step that left one out commits
+    nothing (the version, the packets and the progress stay as they were). A second
+    `with_derived` adds to the first; a table registered twice is refused. The commit's
+    table list does not name them: they are nobody's notice. What an owner may then rely on, between two whole
+    contents: rows arrive only by local writes and increments; an increment of a stream
+    continues that stream's history (a copy of another history comes whole). A schema step
+    that rewrites a table a derived table was computed from must empty that derived table
+    in the same step (the store does not know which it reads).
+
 ## Two choices kept
 
 - **Building a whole content** copies one owner's rows into an in-memory scratch copy with
@@ -115,6 +134,10 @@ to 3.4). Where the text could be read more than one way, this is how the code re
   table, or either; a row in the other kind of stream is refused."
 - data.md 5.2: "Only full changesets are taken: an update carries the old value of each
   column it changes; an increment holds at least one change."
+- data.md 5.4: "A whole-content apply also empties every table its owner registered as
+  derived (local, computed from synced rows), in the same transaction." And as promises
+  others lean on: a replacement is one transaction; an increment only continues the
+  stream's history, so a copy of another history arrives whole.
 - data.md 5.4: "A stream that has never had a packet has no watermark; its whole content is
   empty. Rows without a watermark are refused; a watermark's seq is at least 1."
 - data.md 5.5: "`sync` re-bases the page machine's own P at every start of the page

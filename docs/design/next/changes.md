@@ -128,9 +128,9 @@ After review, each port method takes the owner's witness. Chat reads waiting mes
 The delivery and resend rules are in [chat.md](chat.md) sections 3.2 and 4.
 
 - **Resend more than once.** Each message can be resent once. The resend can itself be
-  resent if it qualifies (pending the user's answer).
+  resent if it qualifies (decided so by the user, 2026-12-02).
 - **Resend of a message the user did not write.** Only the user's own messages qualify
-  (pending the user's answer).
+  (decided so by the user, 2026-12-02).
 
 **Added after, the three reviews of work and merges (architecture, robustness, code).** The
 text was silent, or said two things, where the slice was built. No decision of the user
@@ -160,17 +160,11 @@ the product records and shows and enforces nothing).
 The follow-up review clarified launch and close recovery, the intent row, blind reviews and
 queue ties, and added seven N1 acceptance cases. The `commit_link` table is not in N1.
 
-**Open, for the user** (two readings fit the text and the page would differ):
+**Were open, for the user; both answered on 2026-12-02** (below):
 
-- **Moving a request within the queue.** `queue_no` is the order of the `merge queue` calls
-  and there is no command to change it; the manager departs from it by giving turns in
-  another order, which is recorded. The other reading: a command that moves a queued
-  request. Recommended: none now (pending the user's answer).
-- **How a review round is counted** (R §5.4 "counted and shown"): per reviewed task (the
-  reviews that name the same task, in order), or per line (each new candidate commit of the
-  line is a round, however many reviewers). Recommended: per line, by distinct
-  `reviewed_sha` in order, since several reviewers of one commit are one round
-  (pending the user's answer).
+- **Moving a request within the queue.** Not needed: the user never asked for a queue, and
+  `merge queue`, `merge turn` and `merge return` are not in this version's command line.
+- **How a review round is counted.** It is not counted: «去掉，自己数一下就知道的东西».
 
 **Added after, the three reviews of the agents module (architecture, robustness, code),
 and what the rounds on work, merges and the wiring owed.** The reviews' P1 findings come
@@ -203,22 +197,79 @@ generation, turn).
 | Several messages' beginnings | `full`, one message whole | `beginnings`: by id, the scope checked for each message, the ones not readable or not here left out | chat.md §4 |
 | `access` and `projects` | Unsaid | `access` reads `projects` for the page machine; every command of `work` and `merges` needs a `hub` row | code.md §4.3 |
 
-**After review of the agents text:** runtime.md §12 and its restatements clarify prompt writes and retries, reconnect and close notices, the one-daemon premise and liveness. The three recommended readings below now apply pending the user's answer.
+**After review of the agents text:** runtime.md §12 and its restatements clarify prompt writes and retries, reconnect and close notices, the one-daemon premise and liveness. The three questions below were answered by the user on 2026-12-02.
 
 - **A manager whose launch failed** (a model the harness refuses). The earlier text left a
   teamlead whose last start failed to `intent start-again` and said nothing about a
   manager; the build tried again at every run. Either the same as a teamlead: it stays `stopped`
   with the reason until `project start-again` (the row then keeps the try it failed at); or
-  it is tried again when the page service starts. Recommended: the first.
+  it is tried again when the page service starts. Recommended: the first. **Decided: the
+  first** («a吧»).
 - **A delivery accepted, not yet written, whose recipient was given a blind review
-  meanwhile.** Either it runs to its end as accepted (the blind worker is given a message
-  from outside its thread, once); or it ends `not_issued` ("it did not reach the agent",
-  with Resend, which is then refused as not visible). Recommended: `not_issued`; the blind
-  boundary has no exception.
-- **An idle worker with a task assigned and not started.** The table of reminders has no
-  row for it. Written as: no reminder (the assignment's own delivery shows). The other
-  reading: the reminder of a `doing` task, in that task's thread. Recommended: none
-  (pending the user's answer).
+  meanwhile.** **Gone**: a blind review's worker is made new for it, so nothing accepted
+  earlier can be waiting for it (below).
+- **An idle worker with a task assigned and not started.** The table of reminders had no
+  row for it and the text said: no reminder. **Decided: the other reading**, it is reminded
+  in that task's thread as for a task it is doing («b 我觉得b逻辑上更简单»).
+
+Chat's hand-over bounds, their lifetime under replacement, the input counter and the answering side are recorded in data.md §§5.4, 6.1, 6.3, chat.md §§3–4 and code.md §§4.2, 5. The two measured ceilings are in perf.md §6 and the emergency hand-over case in R §9.2.
+
+**Added after, the user's decisions of 2026-12-02.** One changes the model (78: a blind
+review gets a worker made for it); the others are answers to what was pending. The user's
+words are in R §3.4.
+
+*Decision 78, blind.* «task assign的时候假如是盲审强制创建新的worker呢»; «可以»; «不对；盲审以后
+改成"指派时强制新建 worker"现在做；sandbox现在不做».
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| What "blind" is | A state of a worker: it was a blind worker while it held an undelivered blind review, and an ordinary worker again after delivering | An attribute of the agent's row, `agent.blind_task_id`, written when the row is made and never changed. A blind worker is one for its whole life | data.md §6.2 `agent`; R §3.3 door 38, §2 |
+| The principal `blind worker` | Bound from the agent's row and a search for an undelivered blind task | Bound from the row alone | permissions.md §2 |
+| Assigning a blind review | `task assign` to an existing worker, with limits (a worker, never the teamlead, no other undelivered blind review) | `task assign TASK --new NAME --harness H [--model M] [--dir D]`: one unit makes the worker (a claim, spawned by X25 like any other) and gives it the task. The worker needs an installed harness and a free name; the review must be unassigned (82). The plain form refuses a blind review, and refuses a blind worker for any task | permissions.md T5, T6, T6a, T14; runtime.md §9, §11; code.md §4.3; R §5.4 |
+| Why a form of `task assign` and not of `agent start` | — | The smaller change: the task already says it is blind, so the command that resolves the task picks the form; `agent start` keeps "assigns no task" and gets no option that marks an agent; no agent can be made blind without its task | runtime.md §11; R §11 item 6 |
+| Its scope | One thread until it delivered, then its intent's | One thread for its whole life; after delivering it stays for questions there until the teamlead closes it | chat.md §5; permissions.md T19, R8, R18; runtime.md §7 |
+| `task start`, `task deliver`, annotate | "Its task", with "the blind limit as T6" on a start | Its one blind task, under the task state required by each operation | permissions.md T8–T10 |
+| A message that @s it elsewhere | `not_visible`, "during its review", "@ it later" | `not_visible`, always: "it sees only its review's thread"; written there instead | inputs.md §1.2; chat.md §3.2, §5 |
+| The recipient's scope at a hand-over | Asked at acceptance and again before the prompt is written, on every retry | Asked at acceptance only: an agent's scope does not change in its life | chat.md §3.2; runtime.md §12.5; permissions.md X8; R door 20 |
+| Reminders and quota for it | Unsaid | The same two cases as any worker; after delivering, the teamlead is told it is kept for questions and can be closed. A quota notice goes to its review's thread | runtime.md §6 |
+| The page (direction) | Unsaid | A blind worker is marked, with its review; a blind review names its worker | R §8 |
+| N1's acceptance | The teamlead and a blind review; "an agent that became blind in between" | Item 13a, the worker made for a review, before and after delivery; items 10 and 17 reworded | R §9.1; permissions.md §8 |
+| The cost | — | A new agent per blind review, held until closed | R §10 item 18 |
+
+Removed, not kept as dead text:
+
+- permissions.md §2: "a worker that holds an undelivered blind review (at most one)"; `scope_of` reading "any undelivered blind task".
+- permissions.md T6: "the agent is a worker, never the teamlead, and holds no other undelivered blind review"; T8: "the blind limit as T6".
+- permissions.md §8: "an agent given a blind review while holding ordinary tasks; the same agent after delivering".
+- chat.md §5: "a worker holding a blind review not yet delivered"; "an agent holds at most one undelivered blind review; `task assign` and `task start` refuse a second"; "after it delivers it is an ordinary worker"; the delivery accepted and unwritten when the review was assigned.
+- chat.md §3.2: "accepting asks the scope again" as a second asking (it is the one check now).
+- runtime.md §12.5 and code.md §2: the recipient's scope in the checks before a write; the bullet on a blind review assigned between acceptance and the write.
+- R §5.4: "until delivered"; "at most one undelivered blind review"; the paragraph on the teamlead as a blind review's agent (the plain assign now refuses every agent). R §9.1 item 17: "an agent that became blind in between". R §12: the question of the unwritten delivery.
+
+*Later, no design.* The user: «现在intent里的sandbox agent也可以用同样的机制，sandbox是切断网络等隔离
+起来绝对防止信息外发». A sandbox agent can later be made by the same mechanism (an agent made
+for a purpose, with fixed properties in its row). Noted in R §9.2; nothing else.
+
+*The other decisions.*
+
+| # | What | Before | Now | Where |
+|---|---|---|---|---|
+| 71 | Resend | Once per message and only the user's own, both "pending" | The same, decided; the marks are gone. The resend may be resent in turn | inputs.md §1.4; chat.md §4; permissions.md W31; R §9.1 item 27 |
+| 76 | A manager whose launch failed | Stays stopped until `project start-again`, "pending" | The same, decided | permissions.md X10, X12; runtime.md §7 |
+| 75 | Review rounds | "Counted and shown", how was open | Not counted. The review tasks and the commit each reviewed are the record | R §5.4 |
+| 74 | Merges | `merge queue`, `merge turn`, `merge return` in the command line and the guides; the page showed the queue's order and "without a turn" | The three are not in the command line, its help or the built-in guides; what is built stays behind the local API; authorization unchanged; request, withdraw, done, failed stay; the briefs name no order and no turn; the page shows neither. The question of moving a request within the queue is gone | R §5.6, §7.1, §8, §9.1 item 12; permissions.md W19–W21, R9; runtime.md §6, §7, §11; code.md §4.3; chat.md §7 |
+| 72, 73 | Dependencies | Unsaid in these files | A dependency before hand-written code, when it is needed, its licence and maintenance are fine and it does not notably add size or memory; reported by whoever adds it, judged by the manager | code.md §4.1, §5 row 17 |
+| 72 | Ids | Three hand-written UUIDv7 generators | The `uuid` crate, one function. Ids made after a restart during a clock step-back can still sort before earlier ones; nothing rests on id order | data.md §3 |
+| 79 | An idle worker with a task assigned and not started | No reminder, "pending" | Reminded in that task's thread, as for a task being done: «b 我觉得b逻辑上更简单». Two cases for a worker: it has a task; it has none | runtime.md §6; data.md §6.2 `reminder` |
+| 80 | Close while starting. «启动中系统知道？ui上启动中不让按关闭不就行了» | A close ended the launch claim | A pending manager or teamlead start, or an agent still starting: Close is disabled and a close request gives the reason to wait until it starts. Nothing voids the pending start | R door 18, §9.1 item 25; inputs.md §2.4; data.md §6.2; permissions.md W29, T16, X11; code.md §2 |
+| 81 | Supersede. «系统机制不变 底层是新的id 但是人类识别用的ixx的id保持一致 怎么样»; «任务编号本身系统id也是独立的吧，那新的intent里从头开始更好理解吧» | The new intent had its own display number | The successor has its own id, keeps the display number and starts task numbers at 1. One sidebar entry groups the abandoned earlier attempts under the present intent. A split has a new number | R §5.1, §7.2, §9.1 item 14; data.md §6; permissions.md W15–W16 |
+| 82 | Change a blind reviewer. «这种情况task drop掉 然后新建task的流程是不是更简单？» | Reassignment was open | The task keeps its one worker. To change reviewers the teamlead drops it and makes a new review with its own worker and thread | R §5.4, §9.1 item 13a; permissions.md T6a, T8–T10; runtime.md §11 |
+
+After review: the idle reminder tells the teamlead whether the blind review was delivered
+or dropped. An approval for a blind worker goes to its review's thread even after delivery.
+The teamlead guide assigns a blind review when it can start. Item 13a covers a failed
+launch, close before delivery, drop, retry after a crash and both sides of the task–worker
+link. Permissions §2 names the read of the task by id that supplies the thread root.
 
 # Revision 3.3
 
@@ -259,7 +310,7 @@ with its permission audit and its notes on the case cells; and the user's decisi
 |---|---|---|---|
 | 1 | A stopped switch keeps existing receipts and identifies the old target | The stopped page machine gives one final watermark for its project stream (whole if its packets are gone) **and its own stream**. A clean stop drains the managers; a killed one may leave receipts `accepted`. Every existing receipt is kept; only outstanding rows go on, by the ordinary rules. A message to the old manager by name is never given to the new one; "closed" is said from the old machine's own stream | sync.md §5.1; inputs.md §4.10; permissions.md P6 |
 | 2 | An ended request is not proof the answer had no effect | Three facts stored apart: `not_issued` (definitely); `unconfirmed` + `request_ended` (possibly issued, the request ended; the row claims nothing); `no_echo` / `agent_gone`. A possibly issued answer is issued again only when the earlier write cannot have a second effect. Evidence is matched by action id, or by being the only action issued for that exact target; a stop is `stopped` only so. A final uncertain receipt may be promoted to `confirmed`, and X7 allows exactly that. A vanished input: `input_lost`, no dispatch, **no lookup** | inputs.md §1.2, §1.3, §1.4, §2.3; runtime.md §2; permissions.md §7.1, X6, X7 |
-| 3 | A close invalidates a launch under way; a restart is ordered after the close | An accepted close sets a row that is still `starting` to `closed`, so the launch's completion fails; the close's receipt is `confirmed` only after the spawned process is accounted for; the tuple is checked again at dispatch and record. `closed_try` records the start counter at the close; only a newer start request by the user clears a human fence. A manager's fence is also in P (`project.manager_closed_try`), so it survives a switch; X12 honours it. A stop of the page service closes managers as `workriver`, not as the user | inputs.md §2.4; data.md §6.1, §6.2; permissions.md X1, X11, X12, X24 |
+| 3 | A close invalidates a launch under way (replaced by decision 80 above); a restart is ordered after the close | An accepted close sets a row that is still `starting` to `closed`, so the launch's completion fails; the close's receipt is `confirmed` only after the spawned process is accounted for; the tuple is checked again at dispatch and record. `closed_try` records the start counter at the close; only a newer start request by the user clears a human fence. A manager's fence is also in P (`project.manager_closed_try`), so it survives a switch; X12 honours it. A stop of the page service closes managers as `workriver`, not as the user | inputs.md §2.4; data.md §6.1, §6.2; permissions.md X1, X11, X12, X24 |
 | 4 | The remembered higher page machine governs start-up and the release of effects | `workriver serve` first compares what is applied with what is remembered (number and machine); a mismatch means "does not serve", after a restart and after a failed replacement too. The gate is bound to the present authenticated session and its last reported head, cleared on an error or a change of identity; settlement is a transaction of its own, then acceptance. A message written in P passes the same gate whichever reaction hands it over; only what depends on P waits during a backlog | sync.md §5.1, §5.2; inputs.md §1.6; code.md §2; data.md §6.3; permissions.md X5, X8, X20 |
 | 5 | The whole content and equal numbers at the authority boundary | A disagreement is never a reason to send, or to accept, an ordinary whole content: the same `seq` with another `id` is refused, except the user's repair and P from a higher page machine. What a peer announces and what is applied must agree, or the apply rolls back. A third machine that sees two holders of one number refuses both. `--keep` is allowed only on a machine that saw the dispute; it takes the next number with `how = keep`. A machine's own stream is never rewritten. One operator is assumed for a switch | sync.md §1, §3, §4, §5; data.md §5.3, §5.4, §6.1; permissions.md L4, P3, P4, X15, X21 |
 | 6 | Complete the default-deny inventory | See section 2 below | permissions.md |
@@ -326,7 +377,7 @@ a rule, not N1's tests: N1's own are R §9.1.
 |---|---|---|---|---|
 | **P1-1** deliveries have several writers | A delivery is handled and receipted by the side its recipient lives on: the manager's in P, a teamlead's or worker's in its machine's stream; the user has none. A message has one recipient with its side fixed when written; only a delivery from that side is read; a void is all or nothing | data.md §2; chat.md §2, §3.2; inputs.md §1.1, §1.5 | `p1_1_one_message_two_sides_each_side_writes_its_own_delivery`, `p1_1_the_two_directions_are_the_same_mechanism`, `p1_1_emergency_the_old_receipt_is_in_the_voided_tail_and_nothing_collides` | **Made the handover half unnecessary**: no cut during a running handover, so no rule for a delivery accepted but not issued at it. What remains is the general rule for a delivery whose agent is not there (inputs.md 4.10) |
 | **P1-2** an action id does not prove an effect | The sidecar keeps `accepted`, `possibly_issued` (before the write), `done`. A possibly issued id is issued again only when the harness deduplicates, the effect is idempotent on its exact target, or the target still waits. One answer in flight per request. Evidence from the target overrides the receipt. Final reasons instead of a silent state; Resend only for final eligible deliveries, checked in the transaction | inputs.md §1.3, §1.4, §2.3; runtime.md §2 | `p1_2_a_kill_of_the_daemon_at_each_boundary_one_receipt_one_effect`, `p1_2_a_sidecar_fault_at_each_point_never_a_second_effect`, `p1_2_control_issuing_a_possibly_issued_prompt_again_is_a_second_execution`, `p1_2_evidence_from_the_target_confirms_what_the_reply_lost`, `p1_2_control_without_serialization_two_answers_are_in_flight_for_one_request` | Not affected. (The review's "reconcile receipts after an emergency" is reduced to one lookup, R §11.5) |
-| **P1-3** target of close and sweep | A stop and a close name the generation; a close for a newer one is refused (`agent_restarted`); a sweep carries its captured, non-empty list; there is no "all". An accepted close is a fence: recovery leaves the agent alone, a launch under way loses and its process is ended, the check is repeated at dispatch and at record. What the user closed only the user starts again | inputs.md §2.4; data.md §3, §6.2 (`closed_by`, `closed_generation`, the `starting` row as the claim) | `p1_3_an_input_must_name_its_exact_target`, `p1_3_a_close_for_a_generation_does_not_close_the_next_one`, `p1_3_an_accepted_close_wins_over_recovery_until_the_user_starts_it_again`, `p1_3_a_sweep_run_again_after_a_crash_touches_only_what_was_named`. The launch that returns after a close is **beyond the prototype** (its review's probe failed); it is R §9.1 item 25 | Not affected |
+| **P1-3** target of close and sweep | A stop and a close name the generation; a close for a newer one is refused (`agent_restarted`); a sweep carries its captured, non-empty list; there is no "all". An accepted close is a fence: recovery leaves the agent alone, under this revision a launch under way lost (replaced by decision 80), the check is repeated at dispatch and at record. What the user closed only the user starts again | inputs.md §2.4; data.md §3, §6.2 (`closed_by`, `closed_generation`, the `starting` row as the claim) | `p1_3_an_input_must_name_its_exact_target`, `p1_3_a_close_for_a_generation_does_not_close_the_next_one`, `p1_3_an_accepted_close_wins_over_recovery_until_the_user_starts_it_again`, `p1_3_a_sweep_run_again_after_a_crash_touches_only_what_was_named`. The launch that returns after a close is **beyond the prototype** (its review's probe failed); item 25 now tests the refusal under decision 80 | Not affected |
 | **P1-4** no shared release gate | One predicate, "project state is current": the connection from the highest-numbered page machine is open, P's apply is not stopped, this copy of P is based and not waiting to be replaced, and P's progress equals the head reported **last**; on the page machine: it is serving and its number is the highest seen. It holds back accepting an input and starting a team from a delegation, nothing else. Settled means the team's row is `stopped`. An intent gone from P stops its team | inputs.md §1.6; code.md §2; sync.md §3 | `p1_4_after_a_restart_no_input_is_taken_and_no_team_started_from_an_old_delegation`, `p1_4_a_failed_apply_closes_the_gate_while_the_connection_stays_up`, `p1_4_control_the_literal_gate_hands_a_message_into_an_abandoned_intent`, `p1_4_an_intent_that_is_gone_after_p_was_replaced_stops_its_team` | **Made part unnecessary**: no rule for what an old page machine may still accept while it hands over. A page machine that sees a higher number simply stops serving |
 | **P1-5** pruning removes the proof | No proof is carried. A number goes up each time a machine takes the role; a machine accepts project data only from the highest number it has seen; a lower one stops serving and takes P whole; equal ones stop and ask the user. A retry below the retained floor is passed over; a whole content below the receiver's progress is refused, except P from a higher number | sync.md §5; data.md §5.3, §5.4, §6.1 (`hub.n`), §6.3 (`seen_hub_n`) | sync.rs `emergency_activation_voids_the_tail_and_the_old_page_machine_returns`, `two_emergency_activations_are_two_lineages`; store.rs `a_retry_below_the_retained_floor_is_passed_over_and_changes_nothing`, `a_stale_whole_content_and_ones_own_stream_are_refused` | **Replaced most of it.** The prototype's chain of `hub` rows with `(prev_seq, prev_id)` and its four-case comparison, and the review's set-aside state and equal-height checks, are not needed: one number does it. N1 tests the number (R §9.1 items 28–30), not the prototype's lineage |
 | **P1-6** the permission surface | A complete inventory: every command and route, read, sidecar notice, peer call and reaction with its action, canonical target, who may, scope and state. Default deny for everyone. Resolve, then authorize, inside the operation's transaction. A credential serves one purpose | permissions.md (new); R §6 | The prototype only stubbed it: `p1_6_reads_the_flows_need_and_ids_that_carry_no_right`, `p1_6_the_service_actions_have_their_own_principals`. The inventory is this correction's; every row is a test case of N1 (R §9.1 item 31) | Removed the handover rows; added P5 (pull P from a stopped page machine) |

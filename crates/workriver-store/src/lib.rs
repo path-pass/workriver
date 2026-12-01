@@ -46,7 +46,7 @@ pub use apply::Applied;
 pub use error::{ChangeFault, ConflictKind, EnvelopeFault, Error, Result, SchemaFault, fault};
 pub use local::{Commit, Mark, Packet, Progress};
 pub use read::ReadHandle;
-pub use registry::{Schema, Streams, Table, Version};
+pub use registry::{Part, Schema, Step, Streams, Table, Version};
 pub use sqlite::{Sqlite, Unit, View};
 pub use store::Store;
 pub use stream::{MachineId, Stream};

@@ -73,6 +73,12 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 ## 3. Ids and display numbers
 
 - Primary keys are UUIDv7, as text, made by the writing machine. **[one-way]**
+  **They are made by the `uuid` crate** (`Uuid::now_v7()`, lower-case hyphenated text), in
+  one function that every module calls; the three hand-written generators (the store's, the
+  chat adapter's, the binary's) go. The crate orders the ids one process makes by their
+  creation, also when the clock steps back while it runs. What remains: across a restart
+  of the daemon during a step-back, an id made after can sort before one made earlier.
+  Nothing rests on it: no order that matters is taken from ids (below).
 - The command line and the API take full ids only. No prefixes, no `i12#7`.
 - Display numbers are how the page shows things, nothing else. **[two-way]**
 - A message stores ids where it refers to an agent or a task ([chat.md](chat.md) section 2).
@@ -232,6 +238,12 @@ increment.
   changeset; deletes its rows whose `owner` is that stream; applies (conflict aborts and
   everything rolls back, the other owners' rows untouched); deletes its packets of that
   stream; sets `stream_progress` to the watermark and `base_schema` to the present schema.
+- In that same transaction, after the copy's rows are in and before verification, the store
+  empties every local table its owner registered as derived from synced rows (6.3), whichever
+  stream is replaced. A rollback restores the derived rows too. The store checks that each
+  registered table exists and has no trigger, both at open and in the migration that reaches
+  the newest version. A schema step that rewrites a source table empties its derived tables
+  in that step.
 - A stream that has never had a packet has no watermark and no rows. Rows without a
   watermark are refused, as is a watermark with `seq` below 1. A whole content without a
   watermark is older than any packet. When accepted, it empties the copy and removes its
@@ -245,6 +257,10 @@ increment.
 - It serves: a new machine; a machine offline past the retention limit; every stream once
   after an upgrade (5.5); the project stream after the page machine changed and increments
   do not line up.
+
+Owners rely on two properties. A replacement is one transaction. An increment only
+continues its stream's history, so a copy of another history comes whole. N5 keeps both
+properties when sending and applying in chunks, or states which guarantee changes.
 
 ### 5.5 Schema changes
 
@@ -285,6 +301,8 @@ the writer-made id; a table whose key is something else says so. `+u` marks a ta
 ([sync.md](sync.md) section 5). **[one-way]**: the number.
 
 **`counter`** — key: `name`, `owner`. One row, `name = 'ord'`, `next` INTEGER.
+The counter moves in the input's own transaction. Within the same copy of P, an input
+that arrives has an `ord` above every input already here.
 
 **`machine`** `+u` — `name`; `state`: `active` / `removed`.
 
@@ -316,7 +334,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 
 | A repository's source | Which machine can work in it | Its place on a machine |
 |---|---|---|
-| A remote URL | Any registered machine | `<data>/repos/<project id>/<repository name>/`, fixed: **the base clone, used only to fetch, never worked in**. The teamlead itself clones and fetches there, makes worktrees beside it (below), works in them, **merges its line into the trunk when it has the turn, pushes**, and removes the worktrees |
+| A remote URL | Any registered machine | `<data>/repos/<project id>/<repository name>/`, fixed: **the base clone, used only to fetch, never worked in**. The teamlead itself clones and fetches there, makes worktrees beside it (below), works in them, **merges its line into the trunk when the manager or the user says so, pushes**, and removes the worktrees |
 | A local path | That machine only | **The base is that path itself.** The teamlead makes worktrees of it, in the same worktrees place as for a remote (below), and merges there. Which machine is the page machine does not matter |
 
 **The layout of the fixed place on a machine**, for one project:
@@ -355,7 +373,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 
 | Column | |
 |---|---|
-| `project_id`, `no` INTEGER | |
+| `project_id`, `no` INTEGER | Display number, unique within the project among intents that have no successor. A successor takes the number of the intent it supersedes. A split gets a new number |
 | `title`, `goal` | |
 | `state` | `draft` / `delegated` / `done` / `abandoned` |
 | `rank` INTEGER | Order within the project |
@@ -402,12 +420,12 @@ in; empty, with the next three, for a line that produces no code), `branch?`, `b
 
 | Column | |
 |---|---|
-| `intent_id`, `no`, `line_id?` | |
+| `intent_id`, `no`, `line_id?` | Task numbers start at 1 in each intent, including one that supersedes another |
 | `kind` | `implement` / `review` / `gate` / `research` |
 | `title`, `text` | |
 | `state` | `todo` / `doing` / `delivered` / `dropped`; a gate: `todo` / `waiting` / `answered` / `dropped` |
-| `agent_id?` | An `agent` row of the same machine; empty for a gate |
-| `blind` INTEGER | Set when the task is made and fixed thereafter |
+| `agent_id?` | An `agent` row of the same machine; empty for a gate. A blind review's: set once, to the worker made for it (`agent.blind_task_id` is this task), and kept after close or drop |
+| `blind` INTEGER | Set when the task is made and fixed thereafter. It decides which form of `task assign` the task takes ([permissions.md](permissions.md) T6, T6a) |
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
 | `reviews?`, `reviewed_sha?` | A review: which task, which commit |
 | `cause?` | The finding that led to it |
@@ -449,6 +467,7 @@ request on a machine; the page reads the one written by the request's own machin
 |---|---|
 | `project_id`, `intent_id?` | A manager has no intent |
 | `role` | `manager` / `teamlead` / `worker` |
+| `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new generation, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |
 | `name`, `harness`, `model?`, `dir` | What it was started with |
 | `runs_model?`, `runs_version?` | What the harness of the present generation reports it really runs; emptied when a new generation is claimed |
 | `session?` | The harness's own session id; kept across generations, since a launch resumes it |
@@ -461,8 +480,8 @@ request on a machine; the page reads the one written by the request's own machin
 | `close_outcome?` | JSON, the outcome of the close of `closed_generation` and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Emptied when a close is accepted; a close is accounted for when it is set |
 
 A start writes the row as `starting` with its new generation **before** anything is spawned:
-that row is the launch's claim. A close that is accepted while it is `starting` sets it
-`closed`, which ends the claim ([inputs.md](inputs.md) section 2.4). A new generation is
+that row is the launch's claim. A user's or teamlead's close while it is `starting` is refused with the
+reason. The claim stands ([inputs.md](inputs.md) section 2.4). A new generation is
 claimed only when the present one is known dead or its close is accounted for, so the row
 never owes anything for a generation it has left ([runtime.md](runtime.md) section 12.4).
 
@@ -480,7 +499,8 @@ Written by the daemon at every start, on "detect again", and when a start fails 
 harness is missing. No polling.
 
 **`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`, `owner`. The subject is
-the task for a reminder about a task that is `doing`, the agent for the others
+the task for a reminder about a task its agent has (`todo` and assigned, or `doing`), the
+agent for the others
 ([runtime.md](runtime.md) section 6).
 
 **`attachment`** — `sha256`, `name`, `mime`, `size`, `held_by`, and the message it was
@@ -496,6 +516,12 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `token` | [runtime.md](runtime.md) section 4 |
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
+| `chat_settled` | Chat's SQLite adapter records how far it may skip machine-stream messages for a recipient code in a channel on the answering side. It tracks arrival here, message time and id, the orderer's `pos`, and which arrivals those searches still cover. A message passed is settled (it has the receipt of the side it names), names another side for the role, or is still found by another search. |
+| `chat_settled_input` | For a recipient code, its lookup scope (all channels for an agent id, a project for a manager, an intent for a teamlead) and answering side, the `ord` through which every input is settled or names another side for the role. |
+
+Chat registers both tables as derived. They decide nothing about delivery. Any whole-content
+apply empties both (5.4), and the next lookup can answer from the records alone
+([chat.md](chat.md) section 3.2).
 
 An agent's output and its sidecar's record of actions are in none of these: they are a file
 of that agent ([runtime.md](runtime.md) section 3).

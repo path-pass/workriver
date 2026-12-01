@@ -29,6 +29,7 @@ use workriver_unit::{Backend, Fault, FaultKind, Side};
 pub use inventory::{Action, AgentRef, PeerFacts, Row, Scope, Section, TaskRef, Target, authorize, rows};
 /// An agent's role, as its row says: chat's, one type for both.
 pub use workriver_chat::Role;
+use workriver_chat::{AuthorTurn, Turn};
 pub use store::{AccessChanged, AccessStore, Bound, Standing, Token};
 
 use crate::ids::{self, AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
@@ -362,6 +363,9 @@ pub struct Connection {
 pub struct Caller<'a, B: Backend> {
     who: Calling,
     facts: Option<&'a dyn Facts<B>>,
+    /// The turn of the caller's agent this call was made in, when the entry knows it for
+    /// certain.
+    turn: Option<Turn>,
 }
 
 #[derive(Clone)]
@@ -372,18 +376,36 @@ enum Calling {
 
 impl<B: Backend> Clone for Caller<'_, B> {
     fn clone(&self) -> Self {
-        Caller { who: self.who.clone(), facts: self.facts }
+        Caller { who: self.who.clone(), facts: self.facts, turn: self.turn.clone() }
     }
 }
 
 impl<'a, B: Backend> Caller<'a, B> {
     pub fn new(credential: Credential, connection: Connection, facts: &'a dyn Facts<B>) -> Caller<'a, B> {
-        Caller { who: Calling::Credential(credential, connection), facts: Some(facts) }
+        Caller { who: Calling::Credential(credential, connection), facts: Some(facts), turn: None }
+    }
+
+    /// The same caller, known for certain to call in `turn` of its agent (chat.md 3.2 and
+    /// 4): what it posts, a record's message included, carries that turn. The entry says it
+    /// only when it is certain (N2); otherwise a call has none.
+    pub fn in_turn(mut self, turn: Turn) -> Caller<'a, B> {
+        self.turn = Some(turn);
+        self
+    }
+
+    /// The turn of this call for chat, against the principal it bound to: none when the entry
+    /// said none; a turn of another agent, or of another generation, is refused.
+    pub fn turn(&self, p: &Principal<'_>) -> Result<AuthorTurn, Error> {
+        match (&self.turn, p.agent()) {
+            (None, _) => Ok(AuthorTurn(None)),
+            (Some(t), Some(a)) if t.agent == a.id && t.generation == a.generation => Ok(AuthorTurn(Some(t.clone()))),
+            (Some(t), _) => Err(Error::NotAllowed(format!("turn {} of agent {} generation {} is not the caller's", t.n, t.agent, t.generation))),
+        }
     }
 
     /// The caller of reactions (code.md section 2 rule 5). Never through the entry.
     pub fn workriver() -> Caller<'a, B> {
-        Caller { who: Calling::Workriver, facts: None }
+        Caller { who: Calling::Workriver, facts: None, turn: None }
     }
 
     /// The principal, bound to the records as `view` holds them, its facts read through

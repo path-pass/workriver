@@ -83,9 +83,9 @@ SQLite adapter uses read-only connections.
 | | The approvals of an agent that closed or changed generation | Marks them gone |
 | `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
 | `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it accepted and unissued. No close accepted for it; its team not `stopped` | Hands one message over, under the checks of [runtime.md](runtime.md) section 12.5. Messages written in P are taken in `ord` across agents |
-| | An accepted delivery still unwritten, including after `busy`: at a turn's end or idle, at daemon start or sidecar connect, or at its deadline | Checks the fence, team and scope again before giving it under the same rules |
+| | An accepted delivery still unwritten, including after `busy`: at a turn's end or idle, at daemon start or sidecar connect, or at its deadline | Checks the fence and the team again before giving it under the same rules (the scope was checked at acceptance and does not change) |
 | | An agent row `starting` for a generation with no spawn of this daemon under way and no live sidecar of that generation. Its team, if any, is not `stopped` | Spawns the claimed launch of a teamlead, worker or manager. At daemon start N2 must account for a spawn before the crash: identify it by its marker or claim a new generation |
-| | A spawn that returned | Completes the launch only if the row is still `starting` for that generation (a close sets it `closed`); else ends the process and accounts for it. A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
+| | A spawn that returned | Completes the launch only if the row is still `starting` for that generation. If already completed for that generation, leaves it alone. If the generation has since been closed or replaced, ends the process and accounts for it (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
 | | A close accepted for an agent's present generation, with no outcome yet | Closes that generation and records the outcome; a spawn of it that returns is ended first |
 | | A manager or teamlead whose row is `stopped` (known dead; never `lost`) and for which no close is accepted | Recovers it unless its last launch failed; X10 leaves that to start-again |
 | | An agent recorded as running, at the daemon's start and when its connection is lost | Asks liveness: `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2) |
@@ -175,13 +175,24 @@ the other layers; a module otherwise. Each says what state it owns and who may c
    The sidecar's output file, one SQLite file per agent, is `workriver-sidecar`'s own state
    behind that crate's writer and reader: [runtime.md](runtime.md) section 3.)
 
+**A dependency before hand-written code** (the user's decision of 2026-12-02:
+«依赖有必要的话就加，依赖许可证和维护没问题就行，不加的情况是指显著影响体积或内存使用等»,
+«在满足基准的情况下 有依赖就不要尽量手写»). Where a maintained crate does what is needed,
+it is used and the same thing is not written by hand. The conditions: it is needed; its
+licence and its maintenance are fine; it does not notably add to the binary's size or to
+memory. Whoever adds one says which, its licence, how it is maintained and why it is
+needed; the manager decides, without asking the user each time. It is a rule of working, not a one-way
+door; the review checks it (section 5 row 17). The first use: the
+`uuid` crate for ids (MIT or Apache-2.0), in place of three hand-written generators
+([data.md](data.md) section 3).
+
 ### 4.2 Crates
 
 | Crate | Why a crate | State it owns | Outward | Called by |
 |---|---|---|---|---|
-| `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a table's shape; `write(stream, f)` giving a `WriteTx`; a read handle; what each commit changed; build and apply an increment or a whole content; trim packets. **And the SQLite backend** over these: `Sqlite`, its unit, its view and its `on_commit` hook (section 4.5 item 3) | **Only** the `sqlite` submodules of the owners and of `workriver-chat`, `sync`, and `node` (section 4.5) |
+| `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a synced table's shape and, through `Schema::with_derived`, the local tables every whole-content apply empties; `write(stream, f)` giving a `WriteTx`; a read handle; what each commit changed; build and apply an increment or a whole content; trim packets. **And the SQLite backend** over these: `Sqlite`, its unit, its view and its `on_commit` hook (section 4.5 item 3) | **Only** the `sqlite` submodules of the owners and of `workriver-chat`, `sync`, and `node` (section 4.5) |
 | `workriver-unit` | Every owner's port and every backend must name the same unit of work, and a backend must not need another backend's crate | None | `Backend` with its `Unit` and `View`, `Side`, `Fault` (section 4.5); and the ids two crates name, one type each: `MachineId`, `AgentId`, `MessageId`, `ProjectId`, `IntentId` (parsed, never a bare string, so the chat crate and the binary need no conversion between them). No row, no query | Every owner's port and logic; every backend and adapter |
-| `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its four tables | [chat.md](chat.md) section 4, generic over the backend; its module `sqlite` is the adapter | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
+| `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its four synced tables and the two local tables its SQLite adapter derives ([data.md](data.md) section 6.3) | [chat.md](chat.md) section 4, generic over the backend; its module `sqlite` gives `node` the derived table names through `sqlite::derived()` | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
 | `workriver-sidecar` | Another process with one protocol; it must not know the main database | The instance directory, the output file, the harness child | The protocol's types; the `host` entry; a read-only reader of an output file | The binary's `host` entry; `agents` |
 | `workriver-scan` | It exists and is independent | None | As today | The page's code view |
 
@@ -194,10 +205,10 @@ binary depends on all five.
 
 | Module | State it owns | Outward | Called by |
 |---|---|---|---|
-| `access` | `token` | Token → principal; `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and `Routing`; the one function that says what a blind worker may reach | The entry; every module's write and read |
+| `access` | `token` | Token → principal (a blind worker from `agent.blind_task_id`, never from a task's state); `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and `Routing`; the one function that says what a blind worker may reach | The entry; every module's write and read |
 | `projects` | `hub`, `machine`, `project`, `repository`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is); `access` (the page machine, for a chat scope's `hub`) |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
-| `merges` | `merge_request`, `merge`, `merge_result` | Request, withdraw, result (the team's); queue, turn, return (the manager's); what a merge request shows | The entry; `work` (a team's finish) |
+| `merges` | `merge_request`, `merge`, `merge_result` | Request, withdraw, result (the team's); queue, turn, return (the manager's; built, and not in the command line in this version); what a merge request shows | The entry; `work` (a team's finish) |
 | `inputs` | `counter` (the inputs' `ord`), `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; dispatch and reconcile; settle an approval from the runtime's events; a stop's and a close's receipt, the teamlead's local ones included (the fence itself is `agents`': its columns, written through `agents`' function in the accepting unit) | The entry; its own reactions; `agents` |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
 | `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children; whose turn it is to work on each agent ([runtime.md](runtime.md) section 12.1) | Start, resume; the fence and carrying a close out; dispatching a stop; hand a message over; an agent's facts for `work` (state, the fence, whether its close is accounted for); read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
@@ -205,7 +216,7 @@ binary depends on all five.
 | `link` | The ssh children | Open the connection to a machine; open a fetch channel | `sync`; the entry's fetches |
 | `metrics` | Its own sample files | Sampling, alerts, history | The entry |
 | `http` | The listening port; sign-in sessions; the change stream's subscribers | The routes; the static page | — |
-| `cli` | None | The command tree; calls the local API; prints | — |
+| `cli` | None | The command tree; calls the local API; prints. **`merge queue`, `merge turn` and `merge return` are not in the tree, in its help or in the embedded guides in this version** (the user's decision of 2026-12-02): their code in `cli` is commented out, not removed, and the local API routes stay | — |
 | `node` | None | Assembly only: opens the store, wires the modules, starts them | `main` |
 
 - `cli` speaks only through the local API (the `host`, `node`, `link` and `fetch` entries
@@ -214,6 +225,11 @@ binary depends on all five.
 - A route handler does three things: takes the parameters, calls one module function, turns
   the result into an answer.
 - `brief` is a module of its own so that no domain module grows into "everything else".
+- **`task assign --new`** ([permissions.md](permissions.md) T6a) is one function of `work`
+  that writes two owners' rows in one unit: it calls `agents`' claim of a worker, the same
+  one `agent start` calls, given the task the worker is made for, and then writes the
+  task's agent and its message. `agents` writes `blind_task_id` with the row and has no
+  function that changes it.
 - `access` reads `projects` for the page machine when it builds a chat scope, and every
   command of `work` and `merges` builds one. So each of them needs a `hub` row here, also
   one that posts nothing; without it the command is refused ("no page machine is on record
@@ -224,7 +240,8 @@ binary depends on all five.
   the test targets turn on.
 - Each module that owns tables has the shape `mod.rs` (the outward functions and rules,
   generic over the backend), `store.rs` (its port and its change notice) and `sqlite.rs`
-  (the port implemented for the SQLite backend); section 4.5. `sync` has no port: it is the
+  (the port implemented for the SQLite backend); section 4.5. `work` and `merges` add
+  `posts.rs`: their `Posts` written through the chat crate. `sync` has no port: it is the
   SQLite backend's own. `link` has no port either, and is no backend's: it is the transport
   between machines, which the entry's fetches use whatever the database is. `node` is the
   one place that names a backend, and hands it to the modules.
@@ -550,7 +567,7 @@ Every implementation task's review goes through this. It looks at ownership and 
 | # | Check |
 |---|---|
 | 1 | Each mutable state has exactly one owner (section 4); other code goes through its functions. One port per owner; no port serves two |
-| 2 | State that can be read from the database is not kept a second time in memory |
+| 2 | State that can be read from the database is not kept a second time in memory. A derived table in the database belongs to the same owner, behind its port. It is local, registered as derived and listed in [data.md](data.md) section 6.3. It decides nothing and is written in the unit that writes the record it follows. A stated invariant holds under increments and local writes. Emptying it costs only time. Measurements show why an index or a different query cannot meet the same bound |
 | 3 | No structure that holds everything: a structure's fields belong to one state. The present `App` with 51 fields is the counter-example |
 | 4 | To wait for something, subscribe to it. A timer is a deadline that something owns, never a way to look again |
 | 5 | A lock where single ownership with a channel will not do, with the state it guards named; never held across an await |
@@ -561,7 +578,8 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 10 | A reaction reads present state and is safe to run again; nothing is triggered by a row arriving as history |
 | 11 | No limit, cut or budget against a runaway agent. No workflow rule made a product rule (recorded and shown only). Idle reminders are not workflow |
 | 12 | No two mechanisms side by side; nothing for the old system's data; no switch kept for later |
-| 13 | A task's `agent_id` is a row of `agent` |
+| 13 | A task's `agent_id` is a row of `agent`. A blind review's is a worker made for it; no code reads a task's state to decide what an agent may reach |
 | 14 | Behaviour is tested through the real entry: one case per row of the permission inventory; a kill at each boundary (before commit, after commit, after the external write, before the record) leaves a correct state after restart. **Tests of an external effect count the effects on the stand-in, not the action ids.** No test that greps the source for names |
 | 15 | UI text through the i18n dictionaries; three languages in step |
 | 16 | The storage boundary (section 4.5). An owner's logic names no backend and nothing a backend is made of; a second backend could be added beside SQLite without editing this code or a port's signature. A port's signature is in its owner's terms: nothing of items 4 and 5 in it (no stream, packet, watermark or `owner`; who is responsible is a `Side` or a named field), and no general query (no SQL fragment, no filter built by the caller, no row type shared by two owners). A closure uses only the unit or view it was given and has no effect outside it. A watcher only hands on the notice, after commit and outside the lock. No port method is `async`. A method that leans on the backend says so in a `Needs:` line. A port's methods can be called and implemented only inside its owner (4.5 item 2). Check that a generic caller outside the owner with the public bound cannot compile a call with a witness, including from a sibling module in the binary. No backend written as a stand-in for tests |
+| 17 | Dependencies (section 4.1). Nothing is written by hand that a maintained crate with a fine licence does without notably adding size or memory; each new dependency is named in the delivery with its licence, its maintenance and why it is needed. Ids come from the `uuid` crate, through one function |

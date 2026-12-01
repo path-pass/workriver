@@ -1378,7 +1378,7 @@ where
                 continue;
             }
             let Some(m) = self.f.message(&id) else { continue };
-            let Some(rc) = m.receipt.filter(|rc| !rc.in_progress()) else { continue };
+            let Some(rc) = m.receipt.filter(|rc| !in_progress(&rc)) else { continue };
             b.ended.insert(id.clone());
             if !matches!(rc.reason, Some(workriver_chat::Reason::NotIssued | workriver_chat::Reason::AgentGone)) {
                 continue;
@@ -1461,7 +1461,7 @@ where
             let fit = |r: &Agent| r.state.running() && !r.fenced() && self.f.team_of(r).is_some_and(|t| t.state != TeamState::Stopped);
             match (&m.receipt, row) {
                 (None, Some(r)) if fit(r) => b.violate(SETTLES, format!("message {id} to {} was never taken up though it is {:?}", r.id, r.state)),
-                (Some(rc), _) if rc.in_progress() => {}
+                (Some(rc), _) if in_progress(&rc) => {}
                 (Some(rc), Some(r)) if matches!(rc.reason, Some(workriver_chat::Reason::NotIssued | workriver_chat::Reason::AgentGone)) => {
                     let gone = rc.target.as_ref().is_none_or(|(_, g)| *g != r.generation) || !fit(r);
                     if !gone {
@@ -1612,3 +1612,8 @@ fn the_invariants_hold_under_random_interleavings() {
 
 #[allow(dead_code)]
 fn unused(_: Place) {}
+
+/// `accepted`, or `unconfirmed` with no reason: chat.md 3.2's "in progress".
+fn in_progress(rc: &workriver_chat::Receipt) -> bool {
+    rc.progress == workriver_chat::Progress::Accepted || (rc.progress == workriver_chat::Progress::Unconfirmed && rc.reason.is_none())
+}

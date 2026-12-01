@@ -34,7 +34,7 @@ impl ActionId {
 
     /// A delivery: its key, `(message, recipient)`.
     pub fn delivery(key: &DeliveryKey) -> ActionId {
-        ActionId(format!("prompt:{}/{}", key.message, key.recipient.code()))
+        ActionId(format!("prompt:{}/{}", key.message, recipient_code(&key.recipient)))
     }
 
     /// An order on an agent or on processes: the user's `agent_order`'s id, or the one made
@@ -46,7 +46,7 @@ impl ActionId {
     /// The delivery this action is, if it is one.
     pub fn delivery_key(&self) -> Option<DeliveryKey> {
         let (message, recipient) = self.0.strip_prefix("prompt:")?.split_once('/')?;
-        Some(DeliveryKey { message: MessageId::parse(message).ok()?, recipient: Recipient::from_code(recipient)? })
+        Some(DeliveryKey { message: MessageId::parse(message).ok()?, recipient: recipient_from_code(recipient)? })
     }
 
     pub fn as_str(&self) -> &str {
@@ -303,4 +303,24 @@ pub trait Runtime: Send + Sync {
     fn asked_sweep(&self, action: &ActionId) -> Result<ActionState, Fail>;
     /// Whether that generation is alive, known dead, or not known (runtime.md 12.2).
     fn live(&self, agent: &AgentId, generation: u32) -> Liveness;
+}
+
+/// A recipient as an action id writes it: `human`, `agent:<id>`, `manager`, `teamlead`, the
+/// way chat stores it.
+pub(crate) fn recipient_code(r: &Recipient) -> String {
+    match r {
+        Recipient::Human => "human".into(),
+        Recipient::Agent(id) => format!("agent:{id}"),
+        Recipient::Manager => "manager".into(),
+        Recipient::Teamlead => "teamlead".into(),
+    }
+}
+
+fn recipient_from_code(code: &str) -> Option<Recipient> {
+    Some(match code {
+        "human" => Recipient::Human,
+        "manager" => Recipient::Manager,
+        "teamlead" => Recipient::Teamlead,
+        _ => Recipient::Agent(AgentId::parse(code.strip_prefix("agent:")?).ok()?),
+    })
 }

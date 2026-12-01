@@ -4,8 +4,8 @@
 //! crate's; `access` keeps the rules: section 5's table, who may reach whom, the owner of a
 //! channel. Chat filters with the scope and looks up nothing but `team_of`.
 
-use workriver_chat::{self as wc, AuthorTurn, Chat, ChatStore, Refusal};
-pub use workriver_chat::{Channel, Hub, Place, Places, Recipient, Routing, Scope};
+use workriver_chat::{self as wc, Chat, ChatStore, Refusal};
+pub use workriver_chat::{AuthorTurn, Channel, Hub, Place, Places, Recipient, Routing, Scope, Turn};
 use workriver_unit::Side;
 
 use super::inventory::AgentRef;
@@ -81,22 +81,30 @@ pub fn scope_of<B: ProjectsStore>(b: &B, view: &B::View<'_>, agent: &AgentRef, b
     Ok(Scope { who, read: places.clone(), post: places, hub: hub(b, view)? })
 }
 
-/// Whether `places` holds `place` (or, with `message`, that stored message of it), the
-/// intent channel's project being `project` as `work`'s `team_of` says (a project channel's
-/// is its own). The rule chat applies, for `authorize`, which has the place's project in the
-/// target.
+/// Whether `places` holds `place` (or, with `message`, that stored message of it), for
+/// `authorize`, which has the place's project in the target: the intent channel's project
+/// as `work`'s `team_of` says. Section 5's rule is chat's own, [`Places::holds`], the one
+/// function both apply; this only reads the channel's project from the target, and a
+/// project channel named with another project than its own is of no known project.
 pub fn holds(places: &Places, project: Option<&ProjectId>, place: &Place, message: Option<&MessageId>) -> bool {
     let of = match &place.channel {
         Channel::Project(q) if project.is_none_or(|p| p == q) => Some(q),
         Channel::Project(_) => None,
         Channel::Intent(_) => project,
     };
-    match places {
-        Places::All => true,
-        Places::Project(p) => of == Some(p),
-        Places::Intent(i) => place.channel == Channel::Intent(i.clone()),
-        Places::Thread { intent, root } => place.channel == Channel::Intent(intent.clone()) && (place.root.as_ref() == Some(root) || message == Some(root)),
-    }
+    places.holds(of, place, message)
+}
+
+/// Who posts a record's message, as the command that writes the record knows it in its
+/// unit: the author's scope; its turn, when the entry knows it for certain (chat.md 4), and
+/// none for workriver's own posts; and the side the unit was opened for, said where it was
+/// opened. A post in a unit of the page machine's side takes an `ord`, one of a machine's
+/// none (chat.md 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Poster {
+    pub scope: Scope,
+    pub turn: AuthorTurn,
+    pub side: Side,
 }
 
 /// What the caller resolved of a place, in the same transaction, for routing a post there.

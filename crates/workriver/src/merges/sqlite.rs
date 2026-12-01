@@ -205,7 +205,7 @@ const REQUESTS_PAGE: &str = "SELECT id, owner, line_id, intent_id, repository_id
      WHERE intent_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3";
 
 /// A page of an intent's requests with no `merge` row, after a request.
-// ponytail: walks the intent's queued requests between the position and the next unqueued one (about 27,000 VM steps at 2,000); upgrade path: an owner's derive step run by the store inside an apply, keeping a local index of unqueued requests to seek.
+// ponytail: walks past queued requests in this intent until the limit or the intent's end (about 27,000 VM steps at 2,000); upgrade path: an owner's derive step run by the store inside an apply, keeping a local index of unqueued requests to seek.
 const UNQUEUED_PAGE: &str = "SELECT r.id, r.owner, r.line_id, r.intent_id, r.repository_id, r.branch, r.head_sha, r.state FROM merge_request r
      WHERE r.intent_id = ?1 AND r.id > ?2 AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id)
      ORDER BY r.id LIMIT ?3";
@@ -216,13 +216,6 @@ const QUEUED_PAGE: &str = "SELECT r.id, r.owner, r.line_id, r.intent_id, r.repos
      FROM merge m JOIN merge_request r ON r.id = m.request_id
      WHERE m.project_id = ?1 AND (m.queue_no, m.request_id) > (?2, ?3)
      ORDER BY m.queue_no, m.request_id LIMIT ?4";
-
-/// The first request with no `merge` row of each intent, none when it has none (left out in
-/// Rust: a `WHERE` on the alias would run the subquery a second time).
-// ponytail: walks each intent's queued requests up to its first unqueued one; upgrade path as at UNQUEUED_PAGE.
-const FIRST_UNQUEUED: &str = "SELECT j.value, (SELECT r.id FROM merge_request r WHERE r.intent_id = j.value
-            AND NOT EXISTS (SELECT 1 FROM merge m WHERE m.request_id = r.id) ORDER BY r.id LIMIT 1)
-     FROM json_each(?1) j";
 
 /// The results of requests, each its own machine's.
 const RESULTS_OF: &str = "SELECT x.request_id, x.owner, x.repository_id, x.request_sha, x.outcome, x.merged_sha, x.how, x.note, x.with_turn
@@ -348,12 +341,6 @@ impl Port for Sqlite {
         requests(view, UNQUEUED_PAGE, params![intent.as_str(), after.map_or(LOW.1, |a| a.as_str()), limit])
     }
 
-    fn first_unqueued(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<(IntentId, MergeRequestId)>, Fault> {
-        let mut st = view.conn().prepare_cached(FIRST_UNQUEUED).map_err(fault)?;
-        let rows = st.query_map([json(intents)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
-        rows.into_iter().filter_map(|(i, r)| r.map(|r| Ok((id("merge_request", &i, IntentId::parse)?, id("merge_request", &r, MergeRequestId::parse)?)))).collect()
-    }
-
     fn merges_of(&self, _: Own, view: &View<'_>, requests: &[MergeRequestId]) -> Result<Vec<Merge>, Fault> {
         let mut st = view
             .conn()
@@ -413,7 +400,6 @@ mod tests {
             ("unqueued_page", UNQUEUED_PAGE, vec![&"i", &"a", &10]),
             ("requests_page", REQUESTS_PAGE, vec![&"i", &"a", &10]),
             ("queued_page", QUEUED_PAGE, vec![&"p", &3, &"a", &10]),
-            ("first_unqueued", FIRST_UNQUEUED, vec![&one]),
             ("results_of", RESULTS_OF, vec![&one]),
         ];
         for (name, sql, args) in cases {

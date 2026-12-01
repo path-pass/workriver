@@ -46,7 +46,7 @@ pub enum Role {
 }
 
 impl Role {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Role::Manager => "manager",
             Role::Teamlead => "teamlead",
@@ -73,7 +73,7 @@ pub enum Author {
 }
 
 impl Who {
-    pub fn author(&self) -> Author {
+    pub(crate) fn author(&self) -> Author {
         match self {
             Who::Human => Author::Human,
             Who::Agent { id, .. } => Author::Agent(id.clone()),
@@ -93,6 +93,23 @@ pub enum Places {
     Intent(IntentId),
     /// A blind worker: one thread, its root and its replies.
     Thread { intent: IntentId, root: MessageId },
+}
+
+impl Places {
+    /// Section 5's rule, the one function chat filters with and `access` authorizes with:
+    /// whether these places hold `place`, or, with `message`, that stored message of it (a
+    /// blind worker's thread holds its root as well as its replies). `project` is the
+    /// project of the place's channel: a project channel's own, an intent channel's as
+    /// `team_of` answers; none when it is not known, and then a manager's places hold
+    /// nothing there.
+    pub fn holds(&self, project: Option<&ProjectId>, place: &Place, message: Option<&MessageId>) -> bool {
+        match self {
+            Places::All => true,
+            Places::Project(p) => project == Some(p),
+            Places::Intent(i) => place.channel == Channel::Intent(i.clone()),
+            Places::Thread { intent, root } => place.channel == Channel::Intent(intent.clone()) && (place.root.as_ref() == Some(root) || message == Some(root)),
+        }
+    }
 }
 
 /// The page machine: its number and its machine (chat.md 3.3). A number alone is not enough.
@@ -125,10 +142,10 @@ impl Scope {
 /// (the channel's ordering machine). None only before the first delegation; after the intent
 /// ends or is abandoned it still answers. `node` supplies it; `work` answers it.
 ///
-/// A boxed function and not a `fn` pointer: Rust does not coerce a function to a pointer
-/// type whose argument is the backend's view (a higher-ranked associated type), so `node`
-/// could not pass `work`'s function as one.
-pub type TeamOf<B> = Box<dyn Fn(&B, &<B as Backend>::View<'_>, &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault> + Send + Sync>;
+/// A function and not a closure, as chat.md 4 says: it holds no state, so its answer is the
+/// one the records give in the view of the call. A generic `work` function is passed with its
+/// backend named (`team_of::<Sqlite>`).
+pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault>;
 
 /// A message's one recipient (chat.md section 2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -143,7 +160,7 @@ pub enum Recipient {
 
 impl Recipient {
     /// As stored: `human`, `agent:<id>`, `manager`, `teamlead`.
-    pub fn code(&self) -> String {
+    pub(crate) fn code(&self) -> String {
         match self {
             Recipient::Human => "human".into(),
             Recipient::Agent(id) => format!("agent:{id}"),
@@ -152,7 +169,7 @@ impl Recipient {
         }
     }
 
-    pub fn from_code(code: &str) -> Option<Recipient> {
+    pub(crate) fn from_code(code: &str) -> Option<Recipient> {
         Some(match code {
             "human" => Recipient::Human,
             "manager" => Recipient::Manager,
@@ -246,12 +263,12 @@ pub enum Reason {
 
 impl Reason {
     /// Whether the code goes with `unconfirmed` (else with `not_accepted`).
-    pub fn is_unconfirmed(self) -> bool {
+    pub(crate) fn is_unconfirmed(self) -> bool {
         matches!(self, Reason::NotIssued | Reason::NoEcho | Reason::AgentGone | Reason::InputLost)
     }
 
     /// A refusal for which the side found nobody to accept for (chat.md 3.2).
-    pub fn names_no_agent(self) -> bool {
+    pub(crate) fn names_no_agent(self) -> bool {
         matches!(self, Reason::NoTarget | Reason::IntentAbandoned | Reason::Voided)
     }
 }
@@ -271,7 +288,7 @@ pub struct Receipt {
 
 impl Receipt {
     /// `accepted`, or `unconfirmed` with no reason (chat.md 3.2).
-    pub fn in_progress(&self) -> bool {
+    pub(crate) fn in_progress(&self) -> bool {
         self.progress == Progress::Accepted || (self.progress == Progress::Unconfirmed && self.reason.is_none())
     }
 }
@@ -433,6 +450,8 @@ pub enum Refusal {
     NotResendable(&'static str),
     /// The delivery does not fit the agent, role, generation, receipt or reason given.
     Delivery(&'static str),
+    /// More ids than one read takes.
+    TooMany,
 }
 
 impl fmt::Display for Refusal {
@@ -448,6 +467,7 @@ impl fmt::Display for Refusal {
             Refusal::NotTheUser => f.write_str("only the user has this"),
             Refusal::OtherPageMachine => f.write_str("read under another page machine: reload"),
             Refusal::NotVoidable => f.write_str("not an input of the user that can still be voided"),
+            Refusal::TooMany => f.write_str("more ids than one read takes"),
         }
     }
 }
