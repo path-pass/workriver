@@ -826,3 +826,21 @@ fn a_damaged_close_row_gives_no_clean_close() {
     let empty = workriver_sidecar::file::Row { body: json!({"outcome": {}}), ..damaged };
     assert!(matches!(workriver_sidecar::core::notice::notice_of(&empty), Some(ToDaemon::Closed { .. })));
 }
+
+#[test]
+fn a_delta_keeps_its_text_and_no_frame_and_any_other_line_its_bytes() {
+    let mut r = Rig::new(1);
+    r.up();
+    let delta = json!({"t": "delta", "text": "piece"});
+    r.harness(delta.clone());
+    // A line that is not UTF-8, and gives no event of its own kind: kept as it came.
+    let odd: Vec<u8> = vec![b'{', 0xff, 0xfe, b'x', b'}'];
+    r.step(Input::Line(odd.clone()));
+    r.step(Input::Timer(workriver_sidecar::core::Timer::Flush));
+    let all = rows_of(&r, true);
+    let d = all.iter().find(|x| x.kind == "delta").unwrap();
+    assert_eq!((d.body["text"].as_str(), &d.raw), (Some("piece"), &None));
+    assert!(!all.iter().any(|x| x.raw.as_deref() == Some(delta.to_string().as_bytes())), "a delta's line is in a raw");
+    assert_eq!(all.iter().filter(|x| x.raw.as_deref() == Some(&odd[..])).count(), 1, "the odd line, byte for byte");
+    assert!(workriver_sidecar::core::keeps_raw("message") && !workriver_sidecar::core::keeps_raw("delta"));
+}

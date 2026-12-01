@@ -682,7 +682,13 @@ impl History {
                     self.line(json!({"t": "item", "turn": t}));
                 }
             }
-            12 => self.line(json!({"t": "say", "text": "hello"})),
+            12 => {
+                if self.rng.bool() {
+                    self.line(json!({"t": "say", "text": "hello"}))
+                } else {
+                    self.line(json!({"t": "delta", "text": "he"}))
+                }
+            }
             13 => {
                 self.h.quota = !self.h.quota;
                 self.line(json!({"t": if self.h.quota { "quota" } else { "quota_back" }}));
@@ -856,12 +862,14 @@ impl History {
                 _ => {}
             }
         }
-        // One frame, one row: every line the harness said is the `raw` of exactly one row of
-        // this generation, in order, and no row holds anything else (4.1, decision 98).
+        // One frame, one row: every line the harness said, but a streamed delta's, is the
+        // `raw` of exactly one row of this generation, byte for byte and in order, and no
+        // row holds anything else; a delta's line is in no `raw` (4.1, decisions 98, 99).
+        let kept: Vec<&Vec<u8>> = self.lines.iter().filter(|l| serde_json::from_slice::<Value>(l).map(|v| v["t"] != "delta").unwrap_or(true)).collect();
         let raws: Vec<Vec<u8>> = all_rows_raw(&self.r).into_iter().filter(|r| r.generation == self.generation).filter_map(|r| r.raw).collect();
         let committed = raws.len();
-        if committed > self.lines.len() || raws[..] != self.lines[..committed] {
-            self.violate("raw", &format!("the rows hold {committed} frames that are not the harness's {} lines, in order", self.lines.len()));
+        if committed > kept.len() || raws.iter().zip(&kept).any(|(a, b)| a != *b) {
+            self.violate("raw", &format!("the rows hold {committed} frames that are not the harness's {} kept lines, in order", kept.len()));
         }
         // No notice of an earlier generation is ever sent.
         if self.r.sent.iter().filter_map(ToDaemon::seq).any(|s| s <= self.before) {

@@ -16,7 +16,7 @@ pub mod fake {
     //! `nothing {turn}`; `item {turn}`; `request {req, turn?, kind, options}`; `strange {req,
     //! method}` (a request of a kind the adapter does not know); `proved {req}`;
     //! `resolved {req}`; `withdrawn {req}`; `say {text}`; `quota {until?}`; `quota_back`;
-    //! `compacted`; `mixed` (two facts of one line: `compacted`, then output); `tool {item, phase,
+    //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output); `tool {item, phase,
     //! title, pid?}` (a command's item).
 
     use std::path::PathBuf;
@@ -119,6 +119,8 @@ pub mod fake {
                 "resolved" => Fact::Resolved { id: id() },
                 "withdrawn" => Fact::Withdrawn { id: id() },
                 "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "text": s("text")}) }),
+                // A streamed piece of a message's text.
+                "delta" => Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": s("text")}) }),
                 // A command's item, with the process the harness gives for it (4.3, 97).
                 "tool" => Fact::Output(Event { kind: "tool".into(), body: json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")}) }),
                 "quota" => Fact::Quota { until: o("until") },

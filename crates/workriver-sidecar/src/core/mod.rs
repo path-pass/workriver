@@ -43,12 +43,11 @@ pub const EXIT_UNAUTHORIZED: i32 = 77;
 /// ([`Input::Drained`]): a replay advances by the connection's pace, not all at once.
 pub const WINDOW: usize = 256;
 
-/// Whether a row of `kind` keeps the frame it came from in `raw` (4.1, decision 98).
-/// **OPEN 12** (with the user): whether `delta` rows are exempt. Until the answer, every
-/// frame is kept; this is the one place to change.
+/// Whether a row of `kind` keeps the frame it came from in `raw` (4.1, decisions 98 and
+/// 99): every frame but a streamed delta's, which keeps its mapped text only (the completed
+/// item's frame holds the whole). The one place this is decided.
 pub fn keeps_raw(kind: &str) -> bool {
-    let _ = kind;
-    true
+    kind != "delta"
 }
 
 /// One input (4.4).

@@ -95,6 +95,11 @@ fn fake_harness() -> i32 {
                         say(json!({"t": "started", "turn": t}));
                         say(json!({"t": "echo", "id": id, "turn": t}));
                         say(json!({"t": "tool", "item": "c1", "phase": "started", "title": "itself", "pid": std::process::id()}));
+                        // A command that is already gone when its row is written.
+                        let mut gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+                        let pid = gone.id();
+                        gone.wait().unwrap();
+                        say(json!({"t": "tool", "item": "c2", "phase": "completed", "title": "gone", "pid": pid}));
                         say(json!({"t": "ended", "turn": t, "how": "completed"}));
                     }
                     "closein" => {
@@ -685,7 +690,11 @@ fn a_tool_row_holds_its_process_as_the_loop_read_it() {
     let harness = i.harness_pid().unwrap();
     kill(&mut child, libc::SIGTERM);
     exits(&mut child, WAIT).unwrap();
-    let tool = i.rows().into_iter().find(|r| r.kind == "tool").expect("a tool row");
+    let rows = i.rows();
+    let tool = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == "c1").expect("a tool row");
+    // A process already gone: its pid alone.
+    let gone = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == "c2").expect("the gone one's row");
+    assert!(gone.body["pid"].is_u64() && gone.body.get("start").is_none() && gone.body.get("sid").is_none(), "{}", gone.body);
     assert_eq!(tool.body["pid"].as_u64(), Some(u64::from(harness)));
     let start = workriver_sidecar::launch::HarnessFile::read(&i.dir).unwrap().start.unwrap();
     assert_eq!(tool.body["start"].as_u64(), Some(start), "the same reading as harness.json's");
