@@ -1709,6 +1709,40 @@ fn a_receipt_in_progress_of_an_agent_whose_close_is_accounted_for_is_settled_aft
 }
 
 #[test]
+fn what_a_dead_generation_left_is_settled_while_the_next_one_is_bound() {
+    // A delivery published to generation 1 and never read: its harness dies; the pass
+    // recovers the teamlead as generation 2, which binds before generation 1's connection
+    // end arrives (that end then changes nothing). Generation 1's receipt is still settled
+    // from its file, by a pass, while generation 2 is bound.
+    let r = Rig::new();
+    let c = r.crew("c");
+    user_post(&r, &c.intent, workriver_chat::Recipient::Teamlead);
+    r.changed();
+    r.daemon();
+    let receipt = || r.messages(&channel(&c.intent)).into_iter().find(|m| m.recipient == Some(workriver_chat::Recipient::Teamlead)).and_then(|m| m.receipt).unwrap();
+    assert_eq!(receipt().progress, Progress::Accepted, "published, not read");
+    assert!(r.rt.harness_dies(&c.lead, 1));
+    // Its notices, up to `stopped`; its connection's end and its exit wait (the last two).
+    while r.rt.pending(&c.lead, 1).0 > 2 {
+        assert!(r.deliver(&c.lead, 1));
+    }
+    r.daemon();
+    assert_eq!(r.row(&c.lead).state, AgentState::Stopped);
+    // The pass recovers it; generation 2 says hello and is bound.
+    r.changed();
+    r.daemon();
+    assert_eq!(r.row(&c.lead).generation, 2);
+    while r.step(&c.lead, 2) {
+        r.daemon();
+    }
+    assert_eq!(r.bound(&c.lead).map(|(_, g)| g), Some(2));
+    // Generation 1's end arrives late, and a commit's pass follows.
+    while r.deliver(&c.lead, 1) {}
+    r.run();
+    assert_eq!(receipt().reason, Some(Reason::NotIssued));
+}
+
+#[test]
 fn hand_over_passes_that_overlap_accept_inputs_in_ord() {
     // One pass reads A1, B2, A3; another takes up A1 (voided) before the first goes on. The
     // first must not accept A3 in A1's place before B2.

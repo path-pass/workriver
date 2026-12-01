@@ -390,7 +390,9 @@ impl Consumer {
         }
         let g = a.generation;
         if self.bound(id).is_some_and(|(_, bg)| bg == g) {
-            return self.dispatch(ag, id, false);
+            // What an earlier generation, known dead, left is settled from its file too.
+            self.dispatch(ag, id, false)?;
+            return self.settle_gone(ag, id);
         }
         if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
             if a.fenced() {
