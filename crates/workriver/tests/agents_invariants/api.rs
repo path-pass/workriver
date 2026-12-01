@@ -8,9 +8,10 @@ pub(super) fn ag<'a>(f: &'a Fix, rt: &'a StandIn) -> Agents<'a, Sqlite> {
     Agents { b: f.n.b, here: &f.here, data: f.n.dir.path(), runtime: rt, chat: f.n.chat, others: f.n.stand }
 }
 
-/// A consumer begun as at the daemon's start.
-pub(super) fn begin(ag: &Agents<'_, Sqlite>) -> Result<(Consumer, Handled), Error> {
-    Consumer::begin(ag)
+/// A consumer begun as at the daemon's start, examining at most `page` waiting inputs in one
+/// pass.
+pub(super) fn begin(ag: &Agents<'_, Sqlite>, page: u32) -> Result<(Consumer, Handled), Error> {
+    Consumer::begin_paged(ag, page)
 }
 
 

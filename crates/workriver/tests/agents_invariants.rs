@@ -20,7 +20,9 @@
 //! violation, so one class can hide another).
 //!
 //! A third of the seeds are focused: each kind of step, harness event and fault is weighted
-//! by a random square, so that long chains of a few kinds come up.
+//! by a random square, so that long chains of a few kinds come up. Most seeds lower the
+//! number of waiting inputs one pass examines ([`Timings::page`]) to a few, so that walks
+//! stop at a page and go on after other events, as 200 inputs would make them do.
 
 mod node;
 
@@ -65,6 +67,7 @@ const STOP_TRUE: &str = "I23 a stop is answered `already_ended` only when it int
 const ONE_SPAWN: &str = "I19 a generation is spawned at most once, whatever the order of the first events for its agent";
 const CLAIMS_SPAWNED: &str = "I20 an agent claimed while the daemon runs is spawned by the next pass, named by nobody";
 const OWN_CONN: &str = "I24 a request is published to its own agent's connection and to no other";
+const RECIPIENT_ORDER: &str = "I25 for one recipient, inputs written in P are accepted in `ord`, across pages of the walk and across changes of who may take them: one is never accepted while an earlier one for the same recipient still waits";
 const INBOX: &str = "I18 a sidecar writes to its harness only what was published to it on the connection it holds: its inbox is that binding's";
 
 // --- a small generator ---
@@ -348,6 +351,8 @@ struct Run<'a> {
     closed_starting: HashMap<(AgentId, u32), usize>,
     /// The tasks the teamleads made, by intent: what a review can review.
     made: Vec<(IntentId, workriver::ids::TaskId)>,
+    /// How many waiting inputs one pass examines at most, for this seed.
+    page: u32,
 }
 
 /// The kinds of step and their weights in an ordinary seed.
@@ -477,6 +482,7 @@ impl<'a> Run<'a> {
             _ => None,
         };
         let before: HashMap<AgentId, Agent> = self.f.all().into_iter().map(|a| (a.id.clone(), a)).collect();
+        let waited = self.waiting();
         let effects = self.rt.effects().len();
         let mut consumer = std::mem::take(&mut self.d.consumer);
         let h = consumer.handle(&self.ag(), e);
@@ -486,6 +492,7 @@ impl<'a> Run<'a> {
         for f in &h.failures {
             self.book.violate(REACTION_FAILS, format!("{label}: {f}"));
         }
+        self.recipient_order(&waited, &h.accepted, &label);
         // A spawn is the consumer's, from the row it read: `starting` for that generation and
         // fenced by nobody, or the next one, claimed in this handling (by its pass's reactions,
         // or in place of a spawn known dead; I16 judges the claim).
@@ -573,6 +580,36 @@ impl<'a> Run<'a> {
         self.publications = all.len();
     }
 
+    /// The inputs written in P that wait now, each with its `ord` and the agent of this
+    /// machine it is for, as `agents` resolves them.
+    fn waiting(&self) -> HashMap<DeliveryKey, (workriver_chat::Ord, AgentId)> {
+        let ag = self.ag();
+        let all = self.f.n.b.read(|v| ag.waiting_inputs(v));
+        all.unwrap_or_default().into_iter().map(|w| (w.key, (w.ord, w.agent))).collect()
+    }
+
+    /// I25: each acceptance of a handling, against what waited when it began. An earlier input
+    /// for the same recipient that waited then must not wait still, nor be accepted after it.
+    fn recipient_order(&mut self, waited: &HashMap<DeliveryKey, (workriver_chat::Ord, AgentId)>, accepted: &[(AgentId, DeliveryKey)], label: &str) {
+        if accepted.is_empty() {
+            return;
+        }
+        let still = self.waiting();
+        for (i, (to, key)) in accepted.iter().enumerate() {
+            let Some((ord, _)) = waited.get(key) else { continue };
+            for (earlier, (e_ord, e_to)) in waited {
+                if e_to != to || e_ord >= ord {
+                    continue;
+                }
+                let after = accepted[i + 1..].iter().any(|(_, k)| k == earlier);
+                if still.contains_key(earlier) || after {
+                    let then = if after { "accepted after it" } else { "still waits" };
+                    self.book.violate(RECIPIENT_ORDER, format!("{key:?} (ord {ord:?}) was accepted for {to} while {earlier:?} (ord {e_ord:?}) for it waited, and {then}; in {label}"));
+                }
+            }
+        }
+    }
+
     /// The agent a request is for, from its own row.
     fn whose(&self, action: &ActionId) -> Option<AgentId> {
         if let Some(key) = action.delivery_key() {
@@ -619,7 +656,7 @@ impl<'a> Run<'a> {
             self.rt.daemon_gone();
         }
         self.d = Daemon::default();
-        match api::begin(&self.ag()) {
+        match api::begin(&self.ag(), self.page) {
             Ok((consumer, h)) => {
                 self.d.consumer = consumer;
                 self.after(&h);
@@ -834,11 +871,18 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// A commit, and its "rows changed" handled now: the pass's acceptances, in the order
-    /// they committed.
+    /// A commit, and its "rows changed" handled now, and the walk's next pages after it with
+    /// nothing between: the acceptances, in the order they committed.
     fn pass_now(&mut self) -> Vec<(AgentId, DeliveryKey)> {
         self.committed();
-        self.handle(Source::Changed).map(|h| h.accepted).unwrap_or_default()
+        let mut out = Vec::new();
+        while let Some(h) = self.handle(Source::Changed) {
+            out.extend(h.accepted);
+            if !h.walk_on {
+                break;
+            }
+        }
+        out
     }
 
     /// The workers among `rows`: mostly those a delivery is in progress for, when there are.
@@ -946,12 +990,16 @@ impl<'a> Run<'a> {
                     Some(w) if self.rng.chance(50) => Recipient::Agent(w.id.clone()),
                     _ => Recipient::Teamlead,
                 };
-                self.probes += 1;
-                let r = f.user_post(&i, to.clone(), &format!("a word from the user ({})", self.probes));
-                if let Ok(m) = &r {
-                    self.posted.push(m.clone());
+                // Now and then several at once, so that more wait than a page holds.
+                let n = if self.rng.chance(30) { 2 + self.rng.below(5) } else { 1 };
+                for _ in 0..n {
+                    self.probes += 1;
+                    let r = f.user_post(&i, to.clone(), &format!("a word from the user ({})", self.probes));
+                    if let Ok(m) = &r {
+                        self.posted.push(m.clone());
+                    }
+                    self.note(format!("the user writes to {to:?} in {i}: {r:?}"));
                 }
-                self.note(format!("the user writes to {to:?} in {i}: {r:?}"));
                 self.kick();
             }
             // The teamlead gives a worker a task.
@@ -1569,6 +1617,12 @@ fn seeds() -> std::ops::Range<u64> {
     }
 }
 
+/// The page of a seed: mostly a few inputs, sometimes the module's own.
+fn page(seed: u64) -> u32 {
+    let mut r = Rng(seed ^ 0x9a6e);
+    [1, 2, 3, 4, 1, 2, MOST_PER_PAGE][r.below(7)]
+}
+
 fn steps() -> usize {
     std::env::var("AGENTS_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(260)
 }
@@ -1606,6 +1660,7 @@ fn one(seed: u64) -> Vec<String> {
         closed_starting: HashMap::new(),
         fault_w: focus(seed, 0xfa17, &FAULTS),
         made: Vec::new(),
+        page: page(seed),
     };
     // Half the seeds play a harness that deduplicates prompts by their id.
     if seed.is_multiple_of(2) {

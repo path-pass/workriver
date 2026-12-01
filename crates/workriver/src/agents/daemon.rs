@@ -45,11 +45,13 @@ pub struct Timings {
     pub pass_again: Duration,
     /// The first pause before a consumer is begun again; it doubles while it keeps failing.
     pub begin_again: Duration,
+    /// How many waiting inputs one pass examines at most ([`MOST_PER_PAGE`]).
+    pub page: u32,
 }
 
 impl Default for Timings {
     fn default() -> Timings {
-        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200) }
+        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200), page: MOST_PER_PAGE }
     }
 }
 
@@ -286,7 +288,7 @@ where
             if shared.lock().stop {
                 return;
             }
-            match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents))) {
+            match catch_unwind(AssertUnwindSafe(|| Consumer::begin_paged(&agents, t.page))) {
                 Ok(Ok((c, h))) => {
                     consumer = Some(c);
                     shared.begun.fetch_add(1, Ordering::SeqCst);
@@ -336,4 +338,20 @@ fn rest(shared: &Shared, pause: &mut Duration) {
         drop(shared.ready.wait_timeout(s, *pause).unwrap_or_else(PoisonError::into_inner));
     }
     *pause = (*pause * 2).min(MOST_PAUSE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_failed_pass_and_a_commit_during_it_leave_one_rows_changed() {
+        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0)};
+        let daemon=Daemon{shared:Arc::new(shared), thread:None};
+        daemon.changed(); assert_eq!(daemon.shared.next(),Some(Event::Changed));
+        daemon.changed();
+        let t=Timings{pass_again:Duration::ZERO,..Timings::default()};
+        daemon.shared.after(Handled{pass_again:true,..Handled::default()},&t);
+        assert_eq!(daemon.shared.next(),Some(Event::Changed));
+        assert_eq!(daemon.shared.lock().events.len(),0,"another rows-changed is already queued");
+    }
 }

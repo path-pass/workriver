@@ -986,7 +986,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         let mut out = Vec::new();
         let mut after = None;
         loop {
-            let (inputs, next) = self.b.read(|view| self.waiting_page(view, after))?;
+            let (inputs, next) = self.b.read(|view| self.waiting_page(view, after, MOST_PER_PAGE))?;
             out.extend(self.hand_inputs(&inputs));
             match next {
                 Some(n) => after = Some(n),
@@ -1001,11 +1001,12 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     }
 
     /// X8 as the consumer's pass runs it (runtime.md 12.1 item 4): one page of the waiting
-    /// inputs after `after`, in `ord`, one accepting unit each; when no more remain, each idle
+    /// inputs after `after`, at most `page` of them (chat.md 4, `waiting`'s `limit`: at most
+    /// [`MOST_PER_PAGE`]), in `ord`, one accepting unit each; when no more remain, each idle
     /// agent's own next messages. Returns the acceptances in the order they committed and
     /// where the walk goes on, if inputs remain (the pass gives the queue a turn first).
-    pub fn walk(&self, after: Option<workriver_chat::Ord>) -> Result<Walked, Error> {
-        let (inputs, next) = self.b.read(|view| self.waiting_page(view, after))?;
+    pub fn walk(&self, after: Option<workriver_chat::Ord>, page: u32) -> Result<Walked, Error> {
+        let (inputs, next) = self.b.read(|view| self.waiting_page(view, after, page))?;
         let mut accepted = Vec::new();
         for (agent, r) in self.hand_inputs(&inputs) {
             if let Ok(Handed::Accepted(key)) = r {
@@ -1026,18 +1027,19 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     /// The inputs waiting on every side this machine answers for, after `after`, merged by
     /// `ord`: at most one page, each with the agent of this machine it is for (one for no
     /// agent here is passed over); and, when more remain, the `ord` the walk goes on after.
-    fn waiting_page(&self, view: &B::View<'_>, after: Option<workriver_chat::Ord>) -> Result<(Vec<Waiting>, Option<workriver_chat::Ord>), Error> {
+    fn waiting_page(&self, view: &B::View<'_>, after: Option<workriver_chat::Ord>, limit: u32) -> Result<(Vec<Waiting>, Option<workriver_chat::Ord>), Error> {
+        let limit = clamp(limit);
         let open = self.inputs(view)?;
         let mut page: Vec<workriver_chat::Pending> = Vec::new();
         let mut full = false;
         for side in self.sides(view)? {
-            let one = self.chat.waiting(view, &side, open, after, MOST_PER_PAGE)?;
-            full |= one.len() >= MOST_PER_PAGE as usize;
+            let one = self.chat.waiting(view, &side, open, after, limit)?;
+            full |= one.len() >= limit as usize;
             page.extend(one.into_iter().filter(|p| p.ord.is_some()));
         }
         page.sort_by_key(|p| p.ord);
-        if page.len() > MOST_PER_PAGE as usize {
-            page.truncate(MOST_PER_PAGE as usize);
+        if page.len() > limit as usize {
+            page.truncate(limit as usize);
             full = true;
         }
         let next = if full { page.last().and_then(|p| p.ord) } else { None };
@@ -1055,7 +1057,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         let mut all = Vec::new();
         let mut after = None;
         loop {
-            let (page, next) = self.waiting_page(view, after)?;
+            let (page, next) = self.waiting_page(view, after, MOST_PER_PAGE)?;
             all.extend(page);
             match next {
                 Some(n) => after = Some(n),

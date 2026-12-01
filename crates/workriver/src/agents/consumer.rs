@@ -66,7 +66,7 @@ enum Owed {
 }
 
 /// The daemon's one consumer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Consumer {
     agents: HashMap<AgentId, Entry>,
     /// Which agent and generation each bound connection is: only the consumer writes it.
@@ -76,6 +76,14 @@ pub struct Consumer {
     unsure: HashSet<(AgentId, u32)>,
     /// Where X8's walk of waiting inputs goes on in the next pass (runtime.md 12.1 item 4).
     walk: Option<workriver_chat::Ord>,
+    /// How many waiting inputs one pass examines at most (chat.md 4, `waiting`'s `limit`).
+    page: u32,
+}
+
+impl Default for Consumer {
+    fn default() -> Consumer {
+        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), walk: None, page: MOST_PER_PAGE }
+    }
 }
 
 impl Consumer {
@@ -88,8 +96,17 @@ impl Consumer {
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
     {
+        Consumer::begin_paged(ag, MOST_PER_PAGE)
+    }
+
+    /// As [`Consumer::begin`], examining at most `page` waiting inputs in one pass (clamped to
+    /// 1..=[`MOST_PER_PAGE`]; [`Timings::page`]).
+    pub fn begin_paged<B>(ag: &Agents<'_, B>, page: u32) -> Result<(Consumer, Handled), Error>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+    {
         let rows = ag.b.read(|view| Ok::<_, Error>(ag.b.in_states(O, view, ag.me(), &AgentState::ALL)?))?;
-        let mut c = Consumer { unsure: rows.iter().filter(|a| a.state == AgentState::Starting).map(|a| (a.id.clone(), a.generation)).collect(), ..Consumer::default() };
+        let mut c = Consumer { unsure: rows.iter().filter(|a| a.state == AgentState::Starting).map(|a| (a.id.clone(), a.generation)).collect(), page, ..Consumer::default() };
         let mut out = Handled::default();
         for a in rows.iter().filter(|a| !a.accounted()) {
             let r = c.observe(ag, &a.id, &mut out);
@@ -353,7 +370,7 @@ impl Consumer {
             ("start the managers", targets(ag.start_managers(), out)),
             ("stop the managers", targets(ag.stop_managers(false), out)),
         ];
-        match ag.walk(self.walk) {
+        match ag.walk(self.walk, self.page) {
             Ok(w) => {
                 self.walk = w.next;
                 out.walk_on |= w.next.is_some();

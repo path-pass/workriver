@@ -2046,3 +2046,183 @@ fn user_post(r: &Rig, intent: &IntentId, to: workriver_chat::Recipient) {
     })
     .unwrap();
 }
+
+// --- the fix round after the review of the one-consumer rebuild: its probes, each the
+// smallest history of one finding ---
+
+#[test]
+fn a_child_s_exit_whose_launch_failure_could_not_be_written_fails_the_launch_at_its_deadline() {
+    let r = Rig::new();
+    let c = r.crew("early death");
+    let w = r.ag().start_worker(&c.tl, &c.intent, &new_worker("w", "claude", None)).unwrap();
+    r.changed(); r.daemon();
+    assert!(r.rt.exit_early(&w, 1));
+    assert!(r.deliver(&w, 1));
+    let raw = r.w.n.raw();
+    raw.execute_batch("CREATE TRIGGER review_fail BEFORE UPDATE ON agent WHEN new.state='stopped' BEGIN SELECT RAISE(ABORT,'transient write fault'); END;").unwrap();
+    let h = r.handle().unwrap();
+    assert!(h.deadlines.contains(&w) && !h.failures.is_empty(), "{h:?}");
+    raw.execute_batch("DROP TRIGGER review_fail;").unwrap();
+    for _ in 0..3 { assert!(r.deadline(&w)); r.daemon(); r.run(); }
+    assert_eq!((r.row(&w).state, r.row(&w).start_error.as_deref()), (AgentState::Stopped, Some("the sidecar exited before its harness came up")));
+}
+
+#[test]
+fn a_close_read_at_reconnect_keeps_the_interrupt_an_earlier_life_wrote() {
+    let r = Rig::new();
+    let c = r.crew("stop"); let w = r.worker(&c, "w");
+    r.rt.own_turn(&w, 1); r.run();
+    let Stopping::Accepted(action) = r.ag().stop_turn(&c.tl, &w, 1, 1).unwrap() else { panic!() };
+    r.rt.fail_next(Fault::DieAfterWrite);
+    r.run();
+    assert_eq!(r.rt.count(|e| matches!(e, Effect::Interrupt{action:a, ..} if a == &action)), 1);
+    assert_eq!(r.user_close(&w, 1), CloseAccepted::Fenced);
+    assert!(r.rt.revive(&w, 1)); r.run();
+    assert_eq!(r.row(&w).state, AgentState::Closed);
+    let orders=r.w.n.orders();
+    assert_eq!(orders.iter().find(|(a,..)| a==&action).unwrap().2.as_deref(), Some("Done(Interrupted { turn: 1 })"));
+}
+
+#[test]
+fn a_dead_generation_s_close_names_each_process_once() {
+    let r = Rig::new(); let c=r.crew("close"); let w=r.worker(&c,"w");
+    let p=Process{pid:93,start:"leftover".into(), marker:format!("{w}/1")};
+    r.rt.leave(p, false); r.user_close(&w,1);
+    r.rt.fail_next(Fault::DieAfterOutcome); r.run();
+    let v: serde_json::Value=serde_json::from_str(&r.close_outcome(&w,1).unwrap()).unwrap();
+    assert_eq!(v["unverifiable"].as_array().unwrap().len(), 1, "{v}");
+}
+
+#[test]
+fn an_agent_that_becomes_idle_between_pages_gets_its_oldest_input_first() {
+    use workriver_chat::Recipient::Agent as ToAgent;
+    let r = Rig::new(); let c=r.crew("order");
+    let a=r.worker(&c,"older"); let b=r.worker(&c,"later");
+    r.rt.own_turn(&a,1); r.run(); assert_eq!(r.row(&a).state,AgentState::Working);
+    for _ in 0..agents::MOST_PER_PAGE {user_post(&r,&c.intent,ToAgent(a.clone()));}
+    user_post(&r,&c.intent,ToAgent(b.clone()));
+    let inputs=r.w.n.b.read(|v| r.ag().waiting_inputs(v)).unwrap();
+    let (first_a,only_b)=(inputs[0].key.clone(),inputs.last().unwrap().key.clone());
+    r.rt.end_turn(&a,1,Ended::Finished,Posts::Unknown).unwrap();
+    r.changed(); while r.deliver(&a,1) {}
+    let h=r.handle().unwrap(); assert!(h.walk_on && h.accepted.is_empty(),"{h:?}");
+    let mut accepted=Vec::new();
+    while let Some(h)=r.handle(){accepted.extend(h.accepted);}
+    assert_eq!(r.row(&a).state,AgentState::Idle);
+    // Each recipient's first acceptance is its oldest waiting input (chat.md 3, hand-over per
+    // agent). Across the two agents the walk passed over the older one while it was busy:
+    // the text revisits it in the walk's next round, not on its becoming idle.
+    let of=|w:&AgentId| accepted.iter().find(|(x,_)| x==w).map(|(_,k)| k.clone());
+    assert_eq!((of(&a),of(&b)),(Some(first_a),Some(only_b)),"{accepted:?}");
+}
+
+#[test]
+fn a_chat_only_commit_wakes_the_real_consumer() {
+    let l=Real::new(Timings::default()); l.quiet();
+    let c=l.r.crew_live(&l,"chat"); l.quiet();
+    let before=l.d.passes();
+    user_post(l.r, &c.intent, workriver_chat::Recipient::Teamlead);
+    l.quiet();
+    assert!(l.d.passes()>before, "no pass after a chat-only commit");
+    assert_eq!(l.r.rt.prompts_of(&c.lead).len(),1);
+}
+
+#[test]
+fn a_recipient_busy_while_a_page_passed_gets_its_oldest_input_first() {
+    use workriver_chat::Recipient::Agent as ToAgent;
+    let r=Rig::new(); let c=r.crew("order"); let a=r.worker(&c,"w");
+    r.rt.own_turn(&a,1); r.run();
+    for _ in 0..=agents::MOST_PER_PAGE {user_post(&r,&c.intent,ToAgent(a.clone()));}
+    let inputs=r.w.n.b.read(|v| r.ag().waiting_inputs(v)).unwrap();
+    assert_eq!(inputs.len(),201);
+    r.rt.end_turn(&a,1,Ended::Finished,Posts::Unknown).unwrap();
+    r.changed(); while r.deliver(&a,1) {}
+    let h=r.handle().unwrap(); assert!(h.walk_on && h.accepted.is_empty());
+    let mut accepted=Vec::new();
+    while let Some(h)=r.handle(){accepted.extend(h.accepted.into_iter().map(|(_,key)|key));}
+    assert_eq!(accepted.len(),1);
+    let index=inputs.iter().position(|w|w.key==accepted[0]).unwrap()+1;
+    assert_eq!(index,1,"index of first message accepted");
+}
+
+#[test]
+fn a_damaged_row_of_a_closed_agent_stops_no_pass_for_the_others() {
+    let r=Rig::new(); let c=r.crew("history"); let old=r.worker(&c,"old");
+    r.user_close(&old,1); r.run(); assert!(r.row(&old).accounted());
+    r.w.n.raw().execute("UPDATE agent SET state_since='malformed' WHERE id=?1",[old.as_str()]).unwrap();
+    let w=r.ag().start_worker(&c.tl,&c.intent,&new_worker("healthy","claude",None)).unwrap();
+    r.changed(); let h=r.handle().unwrap();
+    assert_eq!(r.spawns_of(&w),1,"unrelated closed row blocked pass: {h:?}");
+}
+
+#[test]
+fn a_missing_harness_whose_failure_could_not_be_written_fails_the_launch_at_its_deadline() {
+    let r=Rig::new(); let c=r.crew("missing"); r.rt.missing("codex");
+    let w=r.ag().start_worker(&c.tl,&c.intent,&new_worker("w","codex",None)).unwrap();
+    let raw=r.w.n.raw();
+    raw.execute_batch("CREATE TRIGGER review_fail BEFORE UPDATE ON agent WHEN new.state='stopped' BEGIN SELECT RAISE(ABORT,'temporary'); END;").unwrap();
+    r.changed(); let h=r.handle().unwrap(); assert!(h.deadlines.contains(&w),"{h:?}");
+    raw.execute_batch("DROP TRIGGER review_fail;").unwrap();
+    for _ in 0..3 { assert!(r.deadline(&w)); r.daemon(); r.run(); }
+    assert_eq!((r.row(&w).state,r.row(&w).start_error.as_deref()),(AgentState::Stopped,Some("the harness is not installed on this machine")));
+}
+
+#[test]
+fn a_failed_acceptance_is_reported_and_tried_again() {
+    let r=Rig::new(); let c=r.crew("x8"); let w=r.worker(&c,"w");
+    user_post(&r,&c.intent,workriver_chat::Recipient::Agent(w.clone()));
+    let raw=r.w.n.raw();
+    raw.execute_batch("CREATE TRIGGER review_fail BEFORE INSERT ON chat_delivery BEGIN SELECT RAISE(ABORT,'temporary receipt failure'); END;").unwrap();
+    r.changed(); let h=r.handle().unwrap();
+    assert!(h.accepted.is_empty());
+    raw.execute_batch("DROP TRIGGER review_fail;").unwrap();
+    assert!(h.pass_again || h.walk_on || h.deadlines.contains(&w),"pass did not arrange a retry: {h:?}");
+}
+
+#[test]
+fn closed_workers_leave_the_consumer_s_memory() {
+    let r=Rig::new(); let c=r.crew("memory"); let mut ids=Vec::new();
+    for n in 0..12 {
+        let w=r.worker(&c,&format!("worker{n}"));
+        r.user_close(&w,1); r.run(); assert!(r.row(&w).accounted());
+        assert!(r.bound(&w).is_none()); ids.push(w);
+    }
+    let state=format!("{:?}",r.d.borrow().consumer);
+    let kept=ids.iter().filter(|id|state.contains(id.as_str())).count();
+    assert_eq!(kept,0,"closed workers left in the consumer after disconnect and exit");
+}
+
+#[test]
+fn a_sweep_of_a_reused_pid_answers_unverifiable() {
+    let r=Rig::new();
+    let old=Process{pid:10,start:"old".into(),marker:"worker/1".into()};
+    r.rt.leave(Process{start:"new".into(),..old.clone()},true);
+    r.ag().dispatch_sweep(&ActionId::order("s"), &[old]).unwrap();
+    let swept=r.rt.take_swept();
+    assert_eq!(r.rt.count(|e|matches!(e,Effect::Signal{..})),0);
+    assert_eq!(swept[0].outcome[0].1,ProcessOutcome::Unverifiable);
+}
+
+#[test]
+fn a_panic_as_the_consumer_begins_hangs_up_its_connections() {
+    let r: &'static Rig = Box::leak(Box::new(Rig::new()));
+    let m=r.w.manager.id.clone();
+    r.rt.daemon_gone();
+    assert!(r.rt.connect(&m, r.row(&m).generation));
+    let g=r.row(&m).generation;
+    let conn=r.rt.conn(&m,g).unwrap();
+    let got=r.rt.send(&m,g).unwrap();
+    let Out::Hello{token, hello, ..}=got else {panic!("expected a hello")};
+    let event=r.frame(&token,conn,Frame::Hello(hello)).unwrap();
+    r.w.n.stand.panic_once.store(true,std::sync::atomic::Ordering::SeqCst);
+    let ag=Agents{b:r.w.n.b,here:&r.w.here,data:r.w.n.dir.path(),runtime:r.rt,chat:r.w.n.chat,others:r.w.n.stand};
+    let d=agents::Daemon::start_with(ag,Timings{begin_again:Duration::from_millis(50),..Timings::default()});
+    assert!(d.try_tell(event).is_ok());
+    for _ in 0..500 {
+        if d.begun()>0 {break}
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(d.begun(),1);
+    assert!(!r.w.n.stand.panic_once.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(r.rt.conn(&m,g).is_none(),"pre-panic connection survived the reset");
+}
