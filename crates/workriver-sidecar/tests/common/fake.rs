@@ -10,7 +10,7 @@
 //! `nothing {turn}`; `item {turn}`; `request {req, turn?, kind, options}`; `strange {req,
 //! method}` (a request of a kind the adapter does not know); `proved {req}`;
 //! `resolved {req}`; `withdrawn {req}`; `say {text}`; `quota {until?}`; `quota_back`;
-//! `compacted`.
+//! `compacted`; `mixed` (two facts of one line: `compacted`, then output).
 
 use std::path::PathBuf;
 
@@ -115,6 +115,8 @@ impl Adapter for Fake {
             "quota" => Fact::Quota { until: o("until") },
             "quota_back" => Fact::QuotaBack,
             "compacted" => Fact::Compacted,
+            // Two facts of one line: a row with a notice, then output.
+            "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": "x"}) })],
             _ => Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }),
         }]
     }
