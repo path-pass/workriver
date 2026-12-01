@@ -1,0 +1,321 @@
+//! What a test of the sidecar, this crate's or the daemon's (N2.2: N1's invariants test with
+//! the real core and the fake harness in the stand-in's place), needs: the fake harness's
+//! adapter, a rig that drives the real core one input at a time over a real output file,
+//! and requests as the daemon writes them. Built only with the `testing` feature.
+
+pub mod fake {
+    //! The fake harness's protocol and its test adapter (sidecar.md 14.1: "a test program that
+    //! speaks a ten-line protocol through a test adapter, so the core is tested with no Codex at
+    //! all"). One JSON object per line, its type in `t`.
+    //!
+    //! To the harness: `begin`; `prompt {id, text}`; `stop {turn}`; `answer {req, payload}`;
+    //! `error {req}` (a refusal of a request the adapter does not know).
+    //!
+    //! From the harness: `up {session, model, version}`; `fail {reason}`; `started {turn}`;
+    //! `ended {turn, how}`; `echo {id, turn}`; `refused {id, error}`; `interrupted {turn}`;
+    //! `nothing {turn}`; `item {turn}`; `request {req, turn?, kind, options}`; `strange {req,
+    //! method}` (a request of a kind the adapter does not know); `proved {req}`;
+    //! `resolved {req}`; `withdrawn {req}`; `say {text}`; `quota {until?}`; `quota_back`;
+    //! `compacted`; `mixed` (two facts of one line: `compacted`, then output); `tool {item, phase,
+    //! title, pid?}` (a command's item).
+
+    use std::path::PathBuf;
+
+    use serde_json::{Value, json};
+    use crate::adapter::{Adapter, Asked, Command, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Span, Wrote};
+    use crate::launch::Launch;
+
+    fn line(v: Value) -> Vec<u8> {
+        let mut b = v.to_string().into_bytes();
+        b.push(b'\n');
+        b
+    }
+
+    /// The test adapter of the fake harness.
+    #[derive(Default)]
+    pub struct Fake {
+        /// The program to start, when not `harness_path`.
+        pub program: Option<PathBuf>,
+    }
+
+    impl Adapter for Fake {
+        fn command(&self, launch: &Launch) -> Command {
+            Command { program: self.program.clone().unwrap_or_else(|| launch.harness_path.clone()), args: vec!["--fake-harness".into()], remove: vec!["FAKE_SESSION".into()] }
+        }
+
+        fn begin(&mut self, out: &mut Out) {
+            out.write(line(json!({"t": "begin"})));
+        }
+
+        fn prompt(&mut self, action: &str, text: &str, out: &mut Out) {
+            out.write(line(json!({"t": "prompt", "id": action, "text": text})));
+        }
+
+        fn stop(&mut self, span: &Span, out: &mut Out) -> Wrote {
+            match &span.harness_turn {
+                Some(h) => {
+                    out.write(line(json!({"t": "stop", "turn": h})));
+                    Wrote::Yes
+                }
+                None => Wrote::No,
+            }
+        }
+
+        fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) {
+            out.write(line(json!({"t": "answer", "req": request.id, "payload": payload})));
+        }
+
+        fn read(&mut self, bytes: &[u8], out: &mut Out) -> Vec<Fact> {
+            let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
+                return vec![Fact::Output(Event { kind: "other".into(), body: json!({"native": String::from_utf8_lossy(bytes)}) })];
+            };
+            let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let o = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+            let id = || v.get("req").cloned().unwrap_or(Value::Null);
+            vec![match v.get("t").and_then(Value::as_str).unwrap_or_default() {
+                "up" => Fact::Up { session: s("session"), model: o("model"), version: o("version") },
+                "fail" => Fact::Failed { reason: s("reason") },
+                "started" => Fact::TurnStarted { turn: s("turn") },
+                "ended" => Fact::TurnEnded {
+                    turn: s("turn"),
+                    how: match s("how").as_str() {
+                        "interrupted" => HarnessEnd::Interrupted,
+                        "failed" => HarnessEnd::Failed,
+                        _ => HarnessEnd::Completed,
+                    },
+                    usage: v.get("usage").cloned(),
+                },
+                "echo" => Fact::Echo { action: s("id"), turn: s("turn") },
+                "refused" => Fact::Refused { action: s("id"), error: s("error") },
+                "interrupted" => Fact::Interrupted { turn: s("turn") },
+                "nothing" => Fact::NothingToInterrupt { turn: s("turn") },
+                "item" => Fact::ItemStarted { turn: s("turn") },
+                "request" => Fact::Request(Box::new(Asked {
+                    id: id(),
+                    turn: o("turn"),
+                    kind: s("kind"),
+                    item: None,
+                    summary: s("summary"),
+                    why: None,
+                    why_kind: None,
+                    source: None,
+                    options: v
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .map(|l| l.iter().filter_map(Value::as_str).map(|i| Offer { id: i.into(), label: None, payload: json!(i) }).collect())
+                        .unwrap_or_default(),
+                    form: v.get("form").cloned(),
+                    native: v.clone(),
+                })),
+                "strange" => {
+                    // A request of a kind this adapter does not know: refused at once (5.5).
+                    out.write(line(json!({"t": "error", "req": id()})));
+                    return vec![
+                        Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }),
+                        Fact::Notice { text: format!("the agent asked for something workriver cannot show: {}", s("method")), level: "warning".into(), show: true },
+                    ];
+                }
+                "proved" => Fact::Proved { id: id() },
+                "resolved" => Fact::Resolved { id: id() },
+                "withdrawn" => Fact::Withdrawn { id: id() },
+                "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "text": s("text")}) }),
+                // A command's item, with the process the harness gives for it (4.3, 97).
+                "tool" => Fact::Output(Event { kind: "tool".into(), body: json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")}) }),
+                "quota" => Fact::Quota { until: o("until") },
+                "quota_back" => Fact::QuotaBack,
+                "compacted" => Fact::Compacted,
+                // Two facts of one line: a row with a notice, then output.
+                "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": "x"}) })],
+                _ => Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }),
+            }]
+        }
+
+        fn timer(&mut self, _: u32, _: &mut Out) -> Vec<Fact> {
+            Vec::new()
+        }
+
+        fn limits(&self) -> Limits {
+            Limits::default()
+        }
+    }
+}
+
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use crate::core::{Core, Effect, Input};
+use crate::file::{Loaded, Writer};
+use crate::launch::Launch;
+use crate::protocol::{FromDaemon, How, Request, ToDaemon, What};
+
+pub const AGENT: &str = "a7";
+
+/// A `launch.json` for the fake harness at `harness`, connecting to `daemon`.
+pub fn launch(generation: u32, harness: &Path, daemon: &str, dir: &Path) -> Launch {
+    Launch {
+        protocol: 1,
+        agent: AGENT.into(),
+        generation,
+        role: "worker".into(),
+        name: "w1".into(),
+        harness: "fake".into(),
+        harness_path: harness.to_path_buf(),
+        model: None,
+        dir: dir.to_path_buf(),
+        approvals: "ask".into(),
+        resume: None,
+        daemon: daemon.into(),
+        home: dir.to_path_buf(),
+        port: 1,
+        path: "/usr/bin:/bin".into(),
+        marker: format!("{AGENT}/{generation}/000000000000"),
+    }
+}
+
+pub fn prompt(id: &str, generation: u32, text: &str) -> Request {
+    Request { action: id.into(), generation, what: What::Prompt { text: text.into() } }
+}
+
+pub fn stop(id: &str, generation: u32, turn: u32) -> Request {
+    Request { action: id.into(), generation, what: What::Stop { turn } }
+}
+
+pub fn close(generation: u32) -> Request {
+    Request { action: format!("close:{AGENT}/{generation}"), generation, what: What::Close }
+}
+
+pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Request {
+    Request { action: id.into(), generation, what: What::Answer { request, answer: json!({"option": option}) } }
+}
+
+/// The real core over a real file, with the fake adapter. The test is the loop: it gives one
+/// input, and the rig performs the commits on the file and keeps what was sent and written.
+pub struct Rig {
+    pub core: Core,
+    pub writer: Writer,
+    pub path: PathBuf,
+    _dir: Option<tempfile::TempDir>,
+    /// Every frame sent, in order.
+    pub sent: Vec<ToDaemon>,
+    /// Every write to the harness, parsed, with the action it carried.
+    pub written: Vec<(Value, Option<String>)>,
+    /// Every effect, in order.
+    pub effects: Vec<Effect>,
+    pub exited: Option<i32>,
+    pub generation: u32,
+    /// The connection takes every frame at once: after each input the rig says
+    /// [`Input::Drained`] while frames were sent. Off, the test says it.
+    pub drains: bool,
+    clock: u64,
+}
+
+impl Rig {
+    pub fn new(generation: u32) -> Rig {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.sqlite");
+        let mut r = Rig::on(&path, generation);
+        r._dir = Some(dir);
+        r
+    }
+
+    /// A rig on the file at `path`, which may hold earlier generations.
+    pub fn on(path: &Path, generation: u32) -> Rig {
+        let (writer, loaded): (Writer, Loaded) = Writer::open(path, generation).unwrap();
+        let l = launch(generation, Path::new("/nonexistent"), "ws://127.0.0.1:1/api/sidecar", path.parent().unwrap());
+        Rig {
+            core: Core::new(l, Box::new(fake::Fake::default()), loaded),
+            writer,
+            path: path.to_path_buf(),
+            _dir: None,
+            sent: Vec::new(),
+            written: Vec::new(),
+            effects: Vec::new(),
+            exited: None,
+            generation,
+            drains: true,
+            clock: 0,
+        }
+    }
+
+    pub fn step(&mut self, input: Input) -> Vec<Effect> {
+        let mut effects = self.one(input);
+        let mut n = 0;
+        while self.drains && n < 1000 && effects.iter().any(|e| matches!(e, Effect::Send(_))) && self.exited.is_none() {
+            n += 1;
+            let more = self.one(Input::Drained);
+            if !more.iter().any(|e| matches!(e, Effect::Send(_))) {
+                effects.extend(more);
+                break;
+            }
+            effects.extend(more);
+        }
+        effects
+    }
+
+    fn one(&mut self, input: Input) -> Vec<Effect> {
+        self.clock += 1;
+        let at = format!("2026-12-01T00:00:{:02}.{:03}Z", (self.clock / 1000) % 60, self.clock % 1000);
+        let effects = self.core.step(&at, input);
+        for e in &effects {
+            match e {
+                Effect::Commit(tx) => self.writer.commit(tx).expect("every transaction the core makes commits"),
+                Effect::Send(f) => self.sent.push(f.clone()),
+                Effect::Write { bytes, action } => self.written.push((serde_json::from_slice(bytes).unwrap(), action.clone())),
+                Effect::Exit(s) => self.exited = Some(*s),
+                _ => {}
+            }
+        }
+        self.effects.extend(effects.iter().cloned());
+        effects
+    }
+
+    pub fn frame(&mut self, f: FromDaemon) -> Vec<Effect> {
+        self.step(Input::Frame(f))
+    }
+
+    pub fn owed(&mut self, requests: Vec<Request>) -> Vec<Effect> {
+        self.frame(FromDaemon::Owed { requests })
+    }
+
+    pub fn ask(&mut self, request: Request) -> Vec<Effect> {
+        self.frame(FromDaemon::Ask { request })
+    }
+
+    pub fn harness(&mut self, v: Value) -> Vec<Effect> {
+        self.step(Input::Line(v.to_string().into_bytes()))
+    }
+
+    /// Connected, `hello`, the first `owed` (empty), `events {after: 0}`, the harness started
+    /// and up.
+    pub fn up(&mut self) {
+        self.step(Input::Connected);
+        self.owed(vec![]);
+        self.frame(FromDaemon::Events { after: 0 });
+        self.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+        self.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
+    }
+
+    /// The outcomes sent for `action`, in order.
+    pub fn outcomes(&self, action: &str) -> Vec<How> {
+        self.sent.iter().filter_map(|f| match f {
+            ToDaemon::Outcome { action: a, how, again: false, .. } if a == action => Some(*how),
+            _ => None,
+        }).collect()
+    }
+
+    /// The prompts written to the harness for `action`.
+    pub fn prompt_writes(&self, action: &str) -> usize {
+        self.written.iter().filter(|(v, _)| v["t"] == "prompt" && v["id"] == action).count()
+    }
+
+    pub fn turn_ends(&self) -> Vec<ToDaemon> {
+        self.sent.iter().filter(|f| matches!(f, ToDaemon::TurnEnded { .. })).cloned().collect()
+    }
+
+    pub fn clear(&mut self) {
+        self.sent.clear();
+        self.written.clear();
+        self.effects.clear();
+    }
+}

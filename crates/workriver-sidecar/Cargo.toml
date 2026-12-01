@@ -22,6 +22,8 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 humantime = "2"
 # `setsid`, `flock`, `waitid` with WNOWAIT, signals to the harness's group.
 libc = "0.2"
+# The `testing` module's rig makes its files in a temporary directory.
+tempfile = { version = "3", optional = true }
 
 # The harness's process group as the system lists it (sidecar.md 13: carried).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -30,7 +32,14 @@ libproc = "0.15.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 procfs = { version = "0.18.0", default-features = false }
 
+[features]
+# The fake harness's adapter and the rig over the real core (src/testing.rs), for this
+# crate's tests and the daemon's (N2.2).
+testing = ["dep:tempfile"]
+
 [dev-dependencies]
+# This crate's own tests use its `testing` module.
+workriver-sidecar = { path = ".", features = ["testing"] }
 tempfile = "3"
 # The seeded generator of the core's randomized test.
 fastrand = "2.5.0"

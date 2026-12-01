@@ -29,6 +29,8 @@ pub enum Got {
 enum Cmd {
     Send(String),
     Close,
+    /// The endpoint ends: its listener and its connections.
+    Stop,
 }
 
 pub struct Daemon {
@@ -36,8 +38,18 @@ pub struct Daemon {
     pub token: String,
     got: mpsc::Receiver<Got>,
     cmd: UnboundedSender<Cmd>,
+    thread: Option<std::thread::JoinHandle<()>>,
     /// Everything seen so far, in order.
     pub log: Vec<Got>,
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.cmd.send(Cmd::Stop);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 impl Daemon {
@@ -46,27 +58,43 @@ impl Daemon {
         let (cmd, mut cmd_rx) = unbounded_channel::<Cmd>();
         let (addr_tx, addr_rx) = mpsc::channel();
         let want = format!("Bearer {token}");
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                 addr_tx.send(listener.local_addr().unwrap()).unwrap();
                 let current: Arc<Mutex<Option<UnboundedSender<Message>>>> = Arc::default();
                 let c = current.clone();
+                let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
                 tokio::spawn(async move {
+                    let mut stop = Some(stop_tx);
                     while let Some(cmd) = cmd_rx.recv().await {
                         let out = c.lock().unwrap().clone();
+                        let m = match cmd {
+                            Cmd::Send(t) => Message::text(t),
+                            Cmd::Close => Message::Close(None),
+                            Cmd::Stop => {
+                                if let Some(out) = out {
+                                    let _ = out.send(Message::Close(None));
+                                }
+                                if let Some(s) = stop.take() {
+                                    let _ = s.send(());
+                                }
+                                return;
+                            }
+                        };
                         if let Some(out) = out {
-                            let _ = out.send(match cmd {
-                                Cmd::Send(t) => Message::text(t),
-                                Cmd::Close => Message::Close(None),
-                            });
+                            let _ = out.send(m);
                         }
                     }
                 });
                 let mut n = 0u64;
                 loop {
-                    let Ok((stream, _)) = listener.accept().await else { return };
+                    let accepted = tokio::select! {
+                        a = listener.accept() => a,
+                        _ = &mut stop_rx => return,
+                    };
+                    let Ok((stream, _)) = accepted else { return };
                     n += 1;
                     let conn = n;
                     let want = want.clone();
@@ -124,11 +152,13 @@ impl Daemon {
             });
         });
         let addr = addr_rx.recv().unwrap();
-        Daemon { url: format!("ws://{addr}/api/sidecar"), token: token.into(), got, cmd, log: Vec::new() }
+        Daemon { url: format!("ws://{addr}/api/sidecar"), token: token.into(), got, cmd, thread: Some(thread), log: Vec::new() }
     }
 
     /// Waits until something seen matches `pred`, at most `within`; returns it.
     pub fn wait(&mut self, within: Duration, pred: impl Fn(&Got) -> bool) -> Option<Got> {
+        // What already came is looked at first, a wait of no time included.
+        self.drain();
         if let Some(g) = self.log.iter().find(|g| pred(g)) {
             return Some(g.clone());
         }

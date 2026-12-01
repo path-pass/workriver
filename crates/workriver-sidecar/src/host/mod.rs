@@ -68,6 +68,8 @@ pub(crate) enum Ev {
 pub(crate) enum Ws {
     Up(UnboundedSender<Message>),
     Text(String),
+    /// The writer has sent everything handed to it.
+    Drained,
     Down,
     Unauthorized,
 }
@@ -79,7 +81,7 @@ pub type Make<'a> = &'a dyn Fn(&Launch) -> Result<Box<dyn Adapter>, String>;
 pub fn run(dir: &Path, make: Make) -> i32 {
     let log = |s: &str| eprintln!("sidecar {}: {s}", dir.display());
     // The lock before anything else (2.3).
-    let lock = match lock::take(dir) {
+    let lock = match lock::take(dir, || log("the instance lock is held: trying again")) {
         Ok(l) => l,
         Err(lock::Refused::Held) => {
             log("the instance lock is held by another process");
@@ -206,8 +208,7 @@ impl Host {
                 self.flush().await;
                 return status;
             }
-            let now = Instant::now();
-            let next = self.timers.iter().map(|(t, _)| *t).chain(self.reconnect_at).chain(self.ending.as_ref().map(|e| Instant::from_std(e.next_due(now.into_std())))).min();
+            let next = self.timers.iter().map(|(t, _)| *t).chain(self.reconnect_at).chain(self.ending.as_ref().map(|e| Instant::from_std(e.next_due()))).min();
             let sleep = tokio::time::sleep_until(next.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600)));
             tokio::select! {
                 ev = self.rx.recv() => if let Some(ev) = ev { self.event(ev) },
@@ -234,17 +235,27 @@ impl Host {
                 let e = self.ending.get_or_insert_with(|| Ending::new(std::time::Instant::now(), Duration::ZERO));
                 e.leader_exited(status);
             }
-            Ev::InputFailed(e) => self.log(&format!("a write to the harness failed: {e}")),
+            Ev::InputFailed(e) => {
+                self.log(&e);
+                self.inputs.push_back(Input::InputBroken { reason: e });
+            }
             Ev::Ws(conn, ws) if conn == self.conn => match ws {
                 Ws::Up(out) => {
                     self.ws = Some(out);
                     self.retry = RECONNECT_FIRST;
                     self.inputs.push_back(Input::Connected);
                 }
-                Ws::Text(t) => match FromDaemon::decode(&t) {
-                    Decoded::Known(f) => self.inputs.push_back(Input::Frame(f)),
-                    Decoded::Unknown { method, .. } => self.log(&format!("a frame this version does not know ignored: {method:?}")),
-                },
+                Ws::Text(t) => {
+                    let (decoded, dropped) = FromDaemon::decode_counting(&t);
+                    if dropped > 0 {
+                        self.log(&format!("{dropped} request(s) of an owed set this version cannot read were left out"));
+                    }
+                    match decoded {
+                        Decoded::Known(f) => self.inputs.push_back(Input::Frame(f)),
+                        Decoded::Unknown { method, .. } => self.log(&format!("a frame this version does not know ignored: {method:?}")),
+                    }
+                }
+                Ws::Drained => self.inputs.push_back(Input::Drained),
                 Ws::Down => {
                     self.ws = None;
                     self.inputs.push_back(Input::Disconnected);
@@ -269,7 +280,7 @@ impl Host {
             self.reconnect_at = None;
             self.connect();
         }
-        if self.ending.is_some() {
+        if self.ending.as_ref().is_some_and(|e| e.next_due() <= now.into_std()) {
             self.tick_ending(now);
         }
     }
@@ -309,7 +320,8 @@ impl Host {
 
     fn perform(&mut self, e: Effect) {
         match e {
-            Effect::Commit(tx) => {
+            Effect::Commit(mut tx) => {
+                processes_of_tools(&mut tx);
                 let step = self.step_of(&tx);
                 if let Some(s) = step {
                     self.point(&format!("before:{s}"));
@@ -326,11 +338,16 @@ impl Host {
             }
             Effect::Write { bytes, action } => {
                 let watched = action.is_some() && action == self.target && self.fail.as_deref() == Some("after:write");
-                if let Some(h) = &self.harness {
-                    h.write(bytes, watched);
-                }
+                let written = match &self.harness {
+                    Some(h) => h.write(bytes, watched),
+                    None => false,
+                };
                 if watched {
-                    self.point("after:write");
+                    if written {
+                        self.point("after:write");
+                    } else {
+                        self.log("fail point after:write not reached: the write failed");
+                    }
                 }
             }
             Effect::Send(frame) => {
@@ -394,10 +411,13 @@ impl Host {
                 Act::Finish(f) => {
                     let marker = self.launch.marker.clone();
                     let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.clone() };
+                    // A group that could not be listed at the end: what was seen and not known
+                    // gone cannot be told, so it is unverifiable, never "ended".
+                    let (alive, unverifiable) = if f.unlisted { (Vec::new(), f.alive.clone()) } else { (f.alive.clone(), Vec::new()) };
                     let mut group = CloseOutcome {
-                        alive: f.alive.iter().map(|m| proc_of(*m, crate::process::start(*m))).collect(),
+                        alive: alive.iter().map(|m| proc_of(*m, crate::process::start(*m))).collect(),
                         ended: f.ended.iter().map(|m| proc_of(*m, None)).collect(),
-                        unverifiable: Vec::new(),
+                        unverifiable: unverifiable.iter().map(|m| proc_of(*m, crate::process::start(*m))).collect(),
                     };
                     if f.leader.is_some() {
                         let _ = h.child.wait();
@@ -444,12 +464,22 @@ impl Host {
             let (mut sink, mut source) = stream.split();
             let (out, mut outgoing) = unbounded_channel::<Message>();
             let _ = tx.send(Ev::Ws(conn, Ws::Up(out)));
+            let drained = tx.clone();
             let writer = tokio::spawn(async move {
                 let mut ping = tokio::time::interval_at(Instant::now() + PING, PING);
                 loop {
                     tokio::select! {
                         m = outgoing.recv() => match m {
-                            Some(m) => if sink.send(m).await.is_err() { return },
+                            Some(m) => {
+                                if sink.send(m).await.is_err() {
+                                    return;
+                                }
+                                // The core hands over at most a window of frames; it hears
+                                // when they are all sent (P2-9's backpressure).
+                                if outgoing.is_empty() {
+                                    let _ = drained.send(Ev::Ws(conn, Ws::Drained));
+                                }
+                            }
                             None => { let _ = sink.close().await; return }
                         },
                         _ = ping.tick() => if sink.send(Message::Ping(Default::default())).await.is_err() { return },
@@ -484,4 +514,18 @@ impl Host {
 fn jitter(d: Duration) -> Duration {
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.subsec_nanos()).unwrap_or(0) as u64;
     Duration::from_nanos(n % (d.as_nanos() as u64 / 4 + 1))
+}
+
+/// A command's process in a `tool` row (4.3, decision 97): the adapter gives `pid`; its start
+/// time and session are read here, when the row is written, from the system (the core reads
+/// none). Absent when the process is already gone or cannot be read.
+fn processes_of_tools(tx: &mut Tx) {
+    for r in tx.rows.iter_mut().filter(|r| r.kind == "tool") {
+        let Some(pid) = r.body.get("pid").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok()) else { continue };
+        let Some(start) = crate::process::start(pid) else { continue };
+        r.body["start"] = serde_json::json!(start);
+        if let Some(sid) = crate::process::session(pid) {
+            r.body["sid"] = serde_json::json!(sid);
+        }
+    }
 }

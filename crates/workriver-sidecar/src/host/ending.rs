@@ -2,6 +2,11 @@
 //! moment after the input was closed, KILL a moment after that, all within the forced end.
 //! A machine of its own, with the time and the process table given to it, so a test can run
 //! it on a clock of its own; the loop performs what it returns.
+//!
+//! **Its deadlines are absolute** ([`Ending::next_due`]): they are set when the end begins
+//! and when it signals, and do not move however much the harness writes meanwhile. A group
+//! that cannot be listed is not taken for an empty one: the end goes on to its deadline and
+//! then says so ([`Finished::unlisted`]).
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -33,7 +38,8 @@ pub struct Finished {
     pub ended: Vec<u32>,
     /// Members still there.
     pub alive: Vec<u32>,
-    /// The group could not be listed when it was last looked at.
+    /// The group could not be listed when it was last looked at: what is in `alive` was
+    /// seen before and is not known to be gone.
     pub unlisted: bool,
 }
 
@@ -46,27 +52,41 @@ pub struct Ending {
     killed: bool,
     leader: Option<String>,
     seen: Vec<u32>,
+    /// The next look at the group.
+    next_look: Instant,
+    /// The last listing; none when it failed.
+    last: Option<Vec<u32>>,
 }
 
 impl Ending {
     /// An end begun at `now`; TERM is due `term_after` later at the latest.
     pub fn new(now: Instant, term_after: Duration) -> Ending {
-        Ending { since: now, term_at: now + term_after, kill_at: None, termed: false, killed: false, leader: None, seen: Vec::new() }
+        Ending { since: now, term_at: now + term_after, kill_at: None, termed: false, killed: false, leader: None, seen: Vec::new(), next_look: now, last: Some(Vec::new()) }
     }
 
-    /// The leader exited (held unreaped), with how.
+    /// The leader exited (held unreaped), with how. It is looked at again at once.
     pub fn leader_exited(&mut self, status: String) {
         self.leader = Some(status);
+        self.next_look = self.since.min(self.next_look);
     }
 
-    /// When the loop must call [`Ending::tick`] next, at the latest.
-    pub fn next_due(&self, now: Instant) -> Instant {
-        now + TICK
+    /// When the loop must call [`Ending::tick`] next, at the latest: an absolute time, the
+    /// same however often it is asked.
+    pub fn next_due(&self) -> Instant {
+        let mut due = self.next_look.min(self.since + CLOSE_ALL);
+        if !self.termed {
+            due = due.min(self.term_at);
+        }
+        if let Some(k) = self.kill_at.filter(|_| !self.killed) {
+            due = due.min(k);
+        }
+        due
     }
 
     /// One look at the group (`leader`'s), with its members as the system lists them now.
     pub fn tick(&mut self, now: Instant, leader: u32, members: io::Result<Vec<u32>>, stdout_closed: bool) -> Vec<Act> {
         let mut acts = Vec::new();
+        self.next_look = now + TICK;
         if !self.termed && (self.leader.is_some() || now >= self.term_at) {
             self.termed = true;
             self.kill_at = Some(now + CLOSE_KILL);
@@ -76,22 +96,24 @@ impl Ending {
             self.killed = true;
             acts.push(Act::Signal(libc::SIGKILL));
         }
-        let members: Vec<u32> = members.unwrap_or_default().into_iter().filter(|m| !(*m == leader && self.leader.is_some())).collect();
-        for m in &members {
-            if !self.seen.contains(m) {
-                self.seen.push(*m);
+        // A listing that fails is not an empty group: the last one stands, marked unknown.
+        self.last = members.ok().map(|m| m.into_iter().filter(|m| !(*m == leader && self.leader.is_some())).collect());
+        if let Some(members) = &self.last {
+            for m in members {
+                if !self.seen.contains(m) {
+                    self.seen.push(*m);
+                }
             }
         }
-        let done = self.leader.is_some() && members.is_empty() && stdout_closed;
+        let done = self.leader.is_some() && self.last.as_ref().is_some_and(Vec::is_empty) && stdout_closed;
         if !done && now < self.since + CLOSE_ALL {
             return acts;
         }
-        let mut f = Finished { leader: self.leader.clone(), ..Finished::default() };
+        let mut f = Finished { leader: self.leader.clone(), unlisted: self.last.is_none(), ..Finished::default() };
         for m in self.seen.iter().filter(|m| **m != leader) {
-            if members.contains(m) {
-                f.alive.push(*m);
-            } else {
-                f.ended.push(*m);
+            match &self.last {
+                Some(members) if !members.contains(m) => f.ended.push(*m),
+                _ => f.alive.push(*m),
             }
         }
         acts.push(Act::Finish(f));

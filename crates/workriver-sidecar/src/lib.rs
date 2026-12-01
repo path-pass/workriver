@@ -10,6 +10,8 @@
 //!   spans, the notices in `seq` order of this generation.
 //! - [`adapter`]: the interface a harness's adapter implements (section 10).
 //! - [`host`]: the loop around the core, the process `workriver host` runs (2.3 to 2.8).
+//! - `testing` (feature `testing`): the fake harness's adapter and a rig over the real core,
+//!   for this crate's tests and the daemon's.
 //!
 //! It depends on no crate of workriver's and knows nothing of the main database.
 
@@ -19,4 +21,6 @@ pub mod file;
 pub mod host;
 pub mod launch;
 pub mod protocol;
-mod process;
+pub mod process;
+#[cfg(feature = "testing")]
+pub mod testing;

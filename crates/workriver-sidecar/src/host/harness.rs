@@ -8,13 +8,12 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Stdio};
 
-use serde_json::json;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::Ev;
 use super::input::Pipe;
 use crate::adapter::Command;
-use crate::launch::{AGENT_TOKEN, HOME, Launch, MARKER, PORT, SIDECAR_TOKEN, TOKEN, USER};
+use crate::launch::{AGENT_TOKEN, HARNESS_FILE, HOME, HarnessFile, Launch, MARKER, PORT, SIDECAR_TOKEN, TOKEN, USER};
 use crate::process;
 
 /// A line of the harness longer than this is not read as a frame (3.1's bound on a frame).
@@ -28,12 +27,14 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Queues bytes for the harness's input; with `ack`, waits until they are written.
-    pub fn write(&self, bytes: Vec<u8>, ack: bool) {
+    /// Queues bytes for the harness's input; with `ack`, waits until they are written, and
+    /// says whether they were.
+    pub fn write(&self, bytes: Vec<u8>, ack: bool) -> bool {
         if ack {
-            self.input.write_acked(bytes);
+            self.input.write_acked(bytes)
         } else {
             self.input.write(bytes);
+            true
         }
     }
 
@@ -43,19 +44,19 @@ impl Harness {
     }
 }
 
-fn save(dir: &Path, value: serde_json::Value) -> std::io::Result<()> {
-    let tmp = dir.join("harness.json.tmp");
+fn save(dir: &Path, value: &HarnessFile) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{HARNESS_FILE}.tmp"));
     let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(value.to_string().as_bytes())?;
+    f.write_all(&serde_json::to_vec(value)?)?;
     f.sync_all()?;
-    std::fs::rename(&tmp, dir.join("harness.json"))?;
+    std::fs::rename(&tmp, dir.join(HARNESS_FILE))?;
     std::fs::File::open(dir)?.sync_all()
 }
 
 /// Starts the harness. `harness.json` says "a harness of this generation is being started"
 /// before, and names the process right after (2.4).
 pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, ev: UnboundedSender<Ev>) -> Result<Harness, String> {
-    save(dir, json!({"generation": launch.generation})).map_err(|e| format!("cannot write harness.json: {e}"))?;
+    save(dir, &HarnessFile { generation: launch.generation, ..HarnessFile::default() }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
     let own = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let path = match own {
         Some(d) => format!("{}:{}", d.display(), launch.path),
@@ -85,10 +86,10 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     let mut child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", command.program.display()))?;
     let pid = child.id();
     let start = process::start(pid).unwrap_or(0);
-    if let Err(e) = save(dir, json!({"generation": launch.generation, "pid": pid, "start": start, "pgid": pid, "sid": pid})) {
+    if let Err(e) = save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start: Some(start), pgid: Some(pid), sid: Some(pid) }) {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(format!("cannot write harness.json: {e}"));
+        return Err(format!("cannot write {HARNESS_FILE}: {e}"));
     }
 
     let stdout = child.stdout.take().expect("piped");

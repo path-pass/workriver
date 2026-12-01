@@ -14,7 +14,7 @@ mod common;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
-use std::io::Read;
+use std::io::Read as _;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde_json::{Value, json};
 use workriver_sidecar::core::{Effect, Input, Timer};
-use workriver_sidecar::file::{Page, Reader, Row, Step};
+use workriver_sidecar::file::{Item, Page, Read as Query, Reader, Row, Step};
 use workriver_sidecar::host::ending::{Act, CLOSE_ALL, CLOSE_TERM, Ending, TICK};
 use workriver_sidecar::host::input::Pipe;
 use workriver_sidecar::protocol::{CloseOutcome, Done, FromDaemon, How, Process, Request, ToDaemon, What};
@@ -130,6 +130,11 @@ struct History {
     /// The harness turns the stops written in each span named.
     stop_turn: HashMap<String, Vec<String>>,
     outcomes_seen: usize,
+    told_broken: bool,
+    /// Every line the harness said, in order: each is in one row's `raw`.
+    lines: Vec<Vec<u8>>,
+    /// Frames with a `seq` handed to the connection since it last said it took them.
+    unacked: usize,
 }
 
 impl History {
@@ -147,7 +152,9 @@ impl History {
             1
         };
         let before = Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0);
-        let r = Rig::on(&path, generation);
+        let mut r = Rig::on(&path, generation);
+        // Half the histories play the connection's pace themselves.
+        r.drains = rng.bool();
         let h = Harness {
             ignores_term: rng.u8(..4) == 0,
             exits_on_eof: rng.u8(..4) != 0,
@@ -185,6 +192,9 @@ impl History {
             possibly: HashSet::new(),
             stop_turn: HashMap::new(),
             outcomes_seen: 0,
+            told_broken: false,
+            lines: Vec::new(),
+            unacked: 0,
         }
     }
 
@@ -203,8 +213,18 @@ impl History {
 
     fn input(&mut self, i: Input) {
         let flush = matches!(i, Input::Timer(Timer::Flush));
+        if matches!(i, Input::Drained | Input::Connected) {
+            self.unacked = 0;
+        }
         let from = self.r.effects.len();
         self.r.step(i);
+        // The connection is handed at most a window of frames before it says it took them.
+        if !self.r.drains {
+            self.unacked += self.r.effects[from..].iter().filter(|e| matches!(e, Effect::Send(f) if f.seq().is_some())).count();
+            if self.unacked > workriver_sidecar::core::WINDOW {
+                self.violate("window", &format!("{} frames handed to the connection before it took any", self.unacked));
+            }
+        }
         // Output alone is committed by the flush timer (or at the end), not line by line.
         let fresh = &self.r.effects[from..];
         let exiting = fresh.iter().any(|e| matches!(e, Effect::Exit(_)));
@@ -228,7 +248,9 @@ impl History {
         }
         let t = v["t"].as_str().unwrap_or_default().to_owned();
         self.h.said.push((t.clone(), v.clone()));
-        self.input(Input::Line(v.to_string().into_bytes()));
+        let line = v.to_string().into_bytes();
+        self.lines.push(line.clone());
+        self.input(Input::Line(line));
         if t == "quota_back" {
             self.check_quota_back();
         }
@@ -281,7 +303,7 @@ impl History {
 
     /// When the loop next wakes for itself: the core's timers and the end of the group.
     fn wake(&self) -> Option<Instant> {
-        self.timers.values().copied().chain(self.ending.as_ref().map(|(e, _)| e.next_due(self.now))).min()
+        self.timers.values().copied().chain(self.ending.as_ref().map(|(e, _)| e.next_due())).min()
     }
 
     /// The next outside event comes `d` from now: what the loop does for itself before it.
@@ -298,16 +320,21 @@ impl History {
                 self.timers.remove(&t);
                 self.input(Input::Timer(t));
             }
-            if self.ending.is_some() {
+            if self.ending.as_ref().is_some_and(|(e, _)| e.next_due() <= self.now) {
                 self.tick_group();
             }
         }
         self.now = self.now.max(until);
+        // A write the harness's input could not take is told to the core, as the loop does.
+        if self.pipe_failed.load(Ordering::SeqCst) && !self.told_broken && self.r.exited.is_none() {
+            self.told_broken = true;
+            self.input(Input::InputBroken { reason: "a write failed".into() });
+        }
     }
 
     fn members(&mut self) -> std::io::Result<Vec<u32>> {
         self.looks += 1;
-        if self.h.lookup_fails && self.looks % 2 == 0 {
+        if self.h.lookup_fails && self.looks.is_multiple_of(2) {
             return Err(std::io::Error::other("cannot list"));
         }
         let mut m = Vec::new();
@@ -484,10 +511,11 @@ impl History {
                 self.h.closed_its_input = true;
                 self.h.rd = None;
             }
-            32..=49 => {
+            32..=45 => {
                 let n = self.rng.usize(1..4);
                 self.read_input(n);
             }
+            46..=49 if self.connected => self.input(Input::Drained),
             _ => self.harness_step(),
         }
         if self.ending.is_some() {
@@ -610,8 +638,16 @@ impl History {
                 self.line(json!({"t": "request", "req": id, "turn": turn, "kind": "command", "options": ["accept", "decline"]}));
             }
             9 => {
-                if !self.h.requests.is_empty() {
-                    let i = self.rng.usize(..self.h.requests.len());
+                // A request ends by its answer, or after its turn ended (5.5's premise: nothing
+                // else ends one while its turn goes on).
+                let can: Vec<usize> = (0..self.h.requests.len())
+                    .filter(|i| {
+                        let (id, turn) = &self.h.requests[*i];
+                        self.h.answered.contains_key(id) || turn.is_none() || *turn != self.h.running
+                    })
+                    .collect();
+                if !can.is_empty() {
+                    let i = can[self.rng.usize(..can.len())];
                     let (id, _) = self.h.requests.remove(i);
                     self.line(json!({"t": "resolved", "req": id}));
                 }
@@ -723,6 +759,17 @@ impl History {
     /// have a notice (by the test's own reading of 4.3), above max(after, floor) and up to
     /// the file's head, in order, each saying what its row says (3.5).
     fn end_connection(&mut self) {
+        if self.after.is_none() {
+            return;
+        }
+        // The connection takes what it was handed, until nothing more comes.
+        for _ in 0..10_000 {
+            let before = self.r.sent.len();
+            self.input(Input::Drained);
+            if self.r.sent.len() == before || self.r.exited.is_some() {
+                break;
+            }
+        }
         let Some(after) = self.after.take() else { return };
         let rows = all_rows(&self.r);
         let head = rows.last().map(|r| r.seq).unwrap_or(0);
@@ -791,6 +838,13 @@ impl History {
                 }
                 _ => {}
             }
+        }
+        // One frame, one row: every line the harness said is the `raw` of exactly one row of
+        // this generation, in order, and no row holds anything else (4.1, decision 98).
+        let raws: Vec<Vec<u8>> = all_rows_raw(&self.r).into_iter().filter(|r| r.generation == self.generation).filter_map(|r| r.raw).collect();
+        let committed = raws.len();
+        if committed > self.lines.len() || raws[..] != self.lines[..committed] {
+            self.violate("raw", &format!("the rows hold {committed} frames that are not the harness's {} lines, in order", self.lines.len()));
         }
         // No notice of an earlier generation is ever sent.
         if self.r.sent.iter().filter_map(ToDaemon::seq).any(|s| s <= self.before) {
@@ -950,14 +1004,26 @@ fn shape(f: &Value) -> Value {
 }
 
 fn all_rows(r: &Rig) -> Vec<Row> {
+    rows_of(r, false)
+}
+
+/// Every row, the `frame` rows and the frames included.
+fn all_rows_raw(r: &Rig) -> Vec<Row> {
+    rows_of(r, true)
+}
+
+fn rows_of(r: &Rig, raw: bool) -> Vec<Row> {
     let reader = Reader::open(&r.path).unwrap();
     let mut out = Vec::new();
     let mut after = 0;
     loop {
-        let page = reader.page(Page::After(after), 500).unwrap();
+        let page = reader.read(&Query { raw, ..Query::page(Page::After(after), 500) }).unwrap();
         let Some(last) = page.last() else { break };
-        after = last.seq;
-        out.extend(page);
+        after = last.seq();
+        out.extend(page.into_iter().map(|i| match i {
+            Item::Row(r) => r,
+            Item::Large { .. } => panic!("a row too large for a page in a test"),
+        }));
     }
     out
 }

@@ -38,13 +38,15 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
             how: de::<TurnHow>(b, "how")?,
             by_action: s(b, "by_action"),
             stopped_by: s(b, "stopped_by"),
-            posts: de::<Posts>(b, "posts").unwrap_or(Posts::Unknown),
+            posts: de::<Posts>(b, "posts")?,
         },
         "request" => ToDaemon::PendingAdded(Added { seq, pending: pending_of(row)? }),
         "settled" => ToDaemon::PendingSettled { seq, request: b.get("request")?.as_u64()?, how: de::<Settled>(b, "how")? },
         "notice" if b.get("show").and_then(Value::as_bool) == Some(true) => ToDaemon::Notice { seq, text: s(b, "text")?, level: s(b, "level")? },
         "compacted" => ToDaemon::Compacted { seq },
-        "closed" => ToDaemon::Closed { seq, outcome: de::<CloseOutcome>(b, "outcome").unwrap_or_default() },
+        // A body that cannot be read gives no notice: never a clean close made of a damaged
+        // one (the empty lists and an unreadable list differ).
+        "closed" => ToDaemon::Closed { seq, outcome: de::<CloseOutcome>(b, "outcome")? },
         _ => return None,
     })
 }

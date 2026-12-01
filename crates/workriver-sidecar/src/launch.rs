@@ -47,9 +47,38 @@ pub struct Launch {
     pub marker: String,
 }
 
+/// The instance directory's files, by name **[one-way]** (11).
+pub const LAUNCH_FILE: &str = "launch.json";
+pub const HARNESS_FILE: &str = "harness.json";
+pub const LOCK_FILE: &str = "lock";
+pub const OUTPUT_FILE: &str = "output.sqlite";
+
 impl Launch {
     pub fn read(dir: &Path) -> Result<Launch, String> {
-        let bytes = std::fs::read(dir.join("launch.json")).map_err(|e| format!("cannot read launch.json: {e}"))?;
-        serde_json::from_slice(&bytes).map_err(|e| format!("cannot read launch.json: {e}"))
+        let bytes = std::fs::read(dir.join(LAUNCH_FILE)).map_err(|e| format!("cannot read {LAUNCH_FILE}: {e}"))?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("cannot read {LAUNCH_FILE}: {e}"))
+    }
+}
+
+/// `harness.json` (2.4, D3 **[one-way]**): with `generation` alone, "a harness of this
+/// generation is being started"; then also the process. `start` is
+/// [`crate::process::start`]'s, and is compared only through it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HarnessFile {
+    pub generation: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pgid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sid: Option<u32>,
+}
+
+impl HarnessFile {
+    /// The file in `dir`; none if it is not there or cannot be read.
+    pub fn read(dir: &Path) -> Option<HarnessFile> {
+        serde_json::from_slice(&std::fs::read(dir.join(HARNESS_FILE)).ok()?).ok()
     }
 }

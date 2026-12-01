@@ -1,5 +1,11 @@
-//! The harness's processes as the system describes them: carried from the hosted runtime's
-//! close (sidecar.md 13: the `WNOWAIT` hold, the group's members, the signals).
+//! Processes as the system describes them: carried from the hosted runtime's close
+//! (sidecar.md 13: the `WNOWAIT` hold, the group's members, the signals).
+//!
+//! **A process's start** ([`start`]) is what `harness.json`'s `start` and a `tool` row's
+//! `start` hold **[one-way]**: an integer in the system's own measure, microseconds since
+//! the epoch on macOS, since boot on Linux. It means something only when compared with
+//! another read by this same function on the same machine: the daemon's `observe` reads
+//! it so, never otherwise (2.6, D3).
 
 use std::io;
 
@@ -24,6 +30,14 @@ pub fn start(pid: u32) -> Option<u64> {
     }
     let s = p.stat().ok()?;
     Some(s.starttime * 1_000_000 / procfs::ticks_per_second())
+}
+
+/// The session of process `pid` (`getsid`); none if it is not there or cannot be read.
+pub fn session(pid: u32) -> Option<u32> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    // SAFETY: getsid takes a pid and touches no memory.
+    let sid = unsafe { libc::getsid(pid) };
+    u32::try_from(sid).ok().filter(|s| *s > 0)
 }
 
 /// The members of process group `group`.

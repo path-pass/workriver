@@ -1,5 +1,12 @@
 //! What the core does with each fact an adapter reads (sidecar.md 4.4, 4.5, 5.2 to 5.5, 8.2),
 //! in workriver's terms: no harness is known here.
+//!
+//! **For N2.4 (its named first step, sidecar.md 5.5):** which evidence proves an answer is
+//! the adapter's, by kind and option; the core should keep only `Proved`, `Resolved`,
+//! `Withdrawn` and the harness's death. Until then the core still takes "`resolved`, then
+//! the request's turn goes on" (an item of it, or its end `completed` or `failed`, after the
+//! `resolved`) as proof, for every kind; a turn that ended before the `resolved` proves
+//! nothing.
 
 use serde_json::{Value, json};
 
@@ -72,6 +79,11 @@ impl Core {
             }
             Fact::QuotaBack => {
                 if self.quota.take().is_some() {
+                    // The daemon saw the quota used up: the state is said again even if it
+                    // is the one the sidecar last wrote (8.2).
+                    if !self.under_way() {
+                        self.state = None;
+                    }
                     self.update_state();
                     self.try_held();
                 }
@@ -138,18 +150,15 @@ impl Core {
                 }
             }
         }
-        // The answers written to requests of that harness turn (5.5).
+        // The answers written to requests of that harness turn (5.5): the turn going on after
+        // `resolved` proves one; an interrupted end leaves it in doubt. An end before the
+        // `resolved` proves nothing: the request stays open until its `resolved`.
         let of_turn: Vec<u64> = self.open.iter().filter(|(_, o)| o.answer.is_some() && o.harness_turn.as_deref() == Some(h)).map(|(s, _)| *s).collect();
         for seq in of_turn {
             match how {
                 HarnessEnd::Interrupted => self.withdrawn(seq),
-                HarnessEnd::Completed | HarnessEnd::Failed => {
-                    if self.open[&seq].resolved {
-                        self.answered(seq);
-                    } else {
-                        self.open.get_mut(&seq).expect("open").went_on = true;
-                    }
-                }
+                HarnessEnd::Completed | HarnessEnd::Failed if self.open[&seq].resolved => self.answered(seq),
+                HarnessEnd::Completed | HarnessEnd::Failed => {}
             }
         }
         self.settled_something();
@@ -194,10 +203,11 @@ impl Core {
     }
 
     fn interrupt_reply(&mut self, h: &str, interrupted: bool) {
-        let Some(span) = self.span.as_mut() else { return };
-        if span.interrupt.is_none() {
-            return;
-        }
+        // A reply settles only the interrupt written for that harness turn, in the open span:
+        // a late reply to an older one changes nothing (5.2).
+        let Some(span) = self.span.as_mut().filter(|s| s.interrupt.is_some() && s.interrupt_turn.as_deref() == Some(h)) else {
+            return self.log(format!("a reply to an interrupt of {h}, which is not the open span's"));
+        };
         let turn = span.turn;
         let waiting = std::mem::take(&mut span.waiting);
         let how = if interrupted { How::Done(Done::Interrupted { turn }) } else { How::Done(Done::AlreadyEnded) };
@@ -210,7 +220,6 @@ impl Core {
             // Nothing of the span's prompt was there to interrupt (4.4).
             self.outcome(&p, How::InDoubt(Doubt::NoEcho));
         }
-        let _ = h;
         self.settled_something();
     }
 
@@ -236,12 +245,15 @@ impl Core {
         // The request's id in workriver is its event's `seq` (5.5, D7).
         body["request"] = json!(self.seq + 1);
         let seq = self.row("request", body);
+        if self.closing.is_some() {
+            // A request that comes while the close is under way is recorded and is gone at
+            // once: nothing will answer it, and nothing is written to the harness (6.1).
+            self.row("settled", json!({"request": seq, "how": Settled::Gone}));
+            return;
+        }
         let row = self.tx.rows.last().expect("the request's row").clone();
         let pending = super::pending_of(&row).expect("a request row reads back");
-        self.open.insert(
-            seq,
-            Open { harness_id: asked.id, kind: asked.kind, harness_turn: asked.turn, options: asked.options, pending, answer: None, resolved: false, went_on: false },
-        );
+        self.open.insert(seq, Open { harness_id: asked.id, kind: asked.kind, harness_turn: asked.turn, options: asked.options, pending, answer: None, resolved: false });
         self.update_state();
         if self.refused == Some(Then::AfterTurn) {
             // A request opens while it waits to close after the turn: it closes at once (3.2).
@@ -257,14 +269,14 @@ impl Core {
         let Some(seq) = self.open_by(id) else { return };
         let o = self.open.get_mut(&seq).expect("open");
         o.resolved = true;
-        let (answer, went_on, h) = (o.answer.clone(), o.went_on, o.harness_turn.clone());
+        let (answer, h) = (o.answer.clone(), o.harness_turn.clone());
         match answer {
             // No answer written: the request ended (5.5).
             None => self.settle(seq, Settled::Withdrawn),
-            Some(_) if went_on => self.answered(seq),
             // The turn may still go on and prove it.
             Some(_) if h.is_some() && self.running == h => {}
-            // Resolved with no harness turn left to go on: nothing can prove it.
+            // Resolved with no turn of it left to go on (it ended, or there was none):
+            // nothing can prove the answer any more.
             Some(_) => self.withdrawn(seq),
         }
         self.settled_something();

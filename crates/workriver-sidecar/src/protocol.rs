@@ -325,8 +325,9 @@ enum KnownWhat {
 }
 
 impl What {
-    /// The action record's `kind` column for it (4.1): `prompt`, `stop`, `answer`, `close`;
-    /// for an unsupported one, the key it came with, else `unknown`.
+    /// The action record's `kind` column for it (4.1): `prompt`, `stop`, `answer`, `close`.
+    /// An unsupported one is never one of these four, so that its record can never be read
+    /// as theirs: `unsupported:<the key it came with>`, else `unsupported`.
     pub fn kind(&self) -> String {
         match self {
             What::Prompt { .. } => "prompt".into(),
@@ -334,9 +335,9 @@ impl What {
             What::Answer { .. } => "answer".into(),
             What::Close => "close".into(),
             What::Unsupported(v) => match v {
-                Value::String(s) => s.clone(),
-                Value::Object(m) if m.len() == 1 => m.keys().next().cloned().unwrap_or_default(),
-                _ => "unknown".into(),
+                Value::String(s) => format!("unsupported:{s}"),
+                Value::Object(m) if m.len() == 1 => format!("unsupported:{}", m.keys().next().cloned().unwrap_or_default()),
+                _ => "unsupported".into(),
             },
         }
     }
@@ -412,20 +413,45 @@ impl FromDaemon {
         frame(self)
     }
 
-    /// What the sidecar reads. A request of `owed` whose `action` or `generation` cannot be
-    /// read is left out of the set and named in `Decoded::Known`'s companion log by the
-    /// caller; an unknown method decodes as `Unknown`.
+    /// What the sidecar reads; an unknown method decodes as `Unknown`.
     pub fn decode(text: &str) -> Decoded<FromDaemon> {
+        FromDaemon::decode_counting(text).0
+    }
+
+    /// As [`FromDaemon::decode`], with how many requests of an `owed` could not be read
+    /// (no `action` or `generation` this version can read): they are left out of the set,
+    /// so that one does not hide the rest, and the caller logs them (3.2).
+    ///
+    /// `refused` is read leniently: whatever its `reason` and `speaks` are, the frame is a
+    /// refusal, and a `then` that is not exactly `after_turn` or `stay` is `close` (3.2,
+    /// D10): a refusal this version cannot read whole is still carried out.
+    pub fn decode_counting(text: &str) -> (Decoded<FromDaemon>, usize) {
         let Ok(mut v) = serde_json::from_str::<Value>(text) else {
-            return Decoded::Unknown { method: None, seq: None };
+            return (Decoded::Unknown { method: None, seq: None }, 0);
         };
-        // Requests one by one, so that one this version cannot read does not hide the rest.
-        if v.get("method").and_then(Value::as_str) == Some("owed")
-            && let Some(list) = v.pointer_mut("/params/requests").and_then(Value::as_array_mut)
-        {
-            list.retain(|r| serde_json::from_value::<Request>(r.clone()).is_ok());
+        let mut dropped = 0;
+        match v.get("method").and_then(Value::as_str) {
+            Some("owed") => {
+                if let Some(list) = v.pointer_mut("/params/requests").and_then(Value::as_array_mut) {
+                    let before = list.len();
+                    list.retain(|r| serde_json::from_value::<Request>(r.clone()).is_ok());
+                    dropped = before - list.len();
+                }
+            }
+            Some("refused") => {
+                let p = v.get("params").cloned().unwrap_or(Value::Null);
+                let reason = match p.get("reason") {
+                    Some(Value::String(r)) => r.clone(),
+                    Some(other) => other.to_string(),
+                    None => String::new(),
+                };
+                let speaks = p.get("speaks").and_then(|s| serde_json::from_value::<Vec<u32>>(s.clone()).ok());
+                let then = p.get("then").and_then(Value::as_str).map(str::to_owned);
+                return (Decoded::Known(FromDaemon::Refused { reason, speaks, then }), 0);
+            }
+            _ => {}
         }
-        decode_value(v)
+        (decode_value(v), dropped)
     }
 
     /// For a `refused`: what to do next.

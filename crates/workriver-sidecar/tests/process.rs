@@ -30,21 +30,37 @@ const WAIT: Duration = Duration::from_secs(10);
 
 // ---- the roles this binary plays --------------------------------------------------------
 
-/// The fake harness: the protocol of `common::fake`, played by a script per prompt's text:
+/// The fake harness: the protocol of `testing::fake`, played by a script per prompt's text:
 /// `quick` (a turn that ends at once), `hold` (a turn that runs until stopped), `slow` (one
-/// that ends after 300 ms), `refuse` (an error reply).
+/// that ends after 300 ms), `refuse` (an error reply), `deafen` (a turn that ends, then it
+/// reads nothing for 2 s), `chatty` (it ignores TERM, keeps talking every 5 ms and outlives
+/// its input), `tool` (a command's item with its own process), `closein` (it closes its own
+/// input and lives on). With `FAKE_LOG` it appends every line it reads, whole or cut short,
+/// to that file: what the harness itself received.
 fn fake_harness() -> i32 {
     let stdin = std::io::stdin();
-    let mut out = std::io::stdout();
-    let mut say = |v: Value| {
-        let _ = writeln!(out, "{v}");
-        let _ = out.flush();
+    let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    let say = |v: Value| {
+        let mut o = out.lock().unwrap();
+        let _ = writeln!(o, "{v}");
+        let _ = o.flush();
     };
+    let log = std::env::var("FAKE_LOG").ok().map(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap());
     let mut n = 0;
     let mut running: Option<String> = None;
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+    let mut outlive = false;
+    let mut reader = stdin.lock();
+    loop {
+        let mut raw = Vec::new();
+        if reader.read_until(b'\n', &mut raw).unwrap_or(0) == 0 {
+            break;
+        }
+        let whole = raw.last() == Some(&b'\n');
+        if let Some(mut l) = log.as_ref() {
+            let head = String::from_utf8_lossy(&raw[..raw.len().min(60)]).into_owned();
+            let _ = writeln!(l, "{} {} {}", if whole { "whole" } else { "cut" }, raw.len(), head.replace('\n', " "));
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
         match v["t"].as_str().unwrap_or_default() {
             "begin" => say(json!({"t": "up", "session": format!("s{}", std::process::id()), "model": "fake-1", "version": "0.1"})),
             "prompt" => {
@@ -53,6 +69,43 @@ fn fake_harness() -> i32 {
                 let id = v["id"].clone();
                 match v["text"].as_str().unwrap_or_default() {
                     "refuse" => say(json!({"t": "refused", "id": id, "error": "no"})),
+                    "deafen" => {
+                        say(json!({"t": "started", "turn": t}));
+                        say(json!({"t": "echo", "id": id, "turn": t}));
+                        say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                    "chatty" => {
+                        // SAFETY: sets this process's disposition of one signal.
+                        unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+                        say(json!({"t": "started", "turn": t}));
+                        say(json!({"t": "echo", "id": id, "turn": t}));
+                        let out = out.clone();
+                        std::thread::spawn(move || loop {
+                            {
+                                let mut o = out.lock().unwrap();
+                                let _ = writeln!(o, "{}", json!({"t": "say", "text": "still here"}));
+                                let _ = o.flush();
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                        });
+                        outlive = true;
+                    }
+                    "tool" => {
+                        say(json!({"t": "started", "turn": t}));
+                        say(json!({"t": "echo", "id": id, "turn": t}));
+                        say(json!({"t": "tool", "item": "c1", "phase": "started", "title": "itself", "pid": std::process::id()}));
+                        say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                    }
+                    "closein" => {
+                        say(json!({"t": "started", "turn": t}));
+                        say(json!({"t": "echo", "id": id, "turn": t}));
+                        say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                        // SAFETY: closes this process's own standard input.
+                        unsafe { libc::close(0) };
+                        std::thread::sleep(Duration::from_secs(30));
+                        return 0;
+                    }
                     text => {
                         say(json!({"t": "started", "turn": t}));
                         say(json!({"t": "echo", "id": id, "turn": t}));
@@ -84,6 +137,9 @@ fn fake_harness() -> i32 {
             _ => {}
         }
     }
+    if outlive {
+        std::thread::sleep(Duration::from_secs(60));
+    }
     0
 }
 
@@ -92,18 +148,32 @@ fn host(dir: &Path) -> i32 {
     workriver_sidecar::host::run(dir, &|_| Ok(Box::new(fake::Fake { program: Some(me.clone()) })))
 }
 
-/// Commits transactions of rows to `path` without end, to be killed in the middle of one.
-fn writer(path: &Path) -> i32 {
+/// Opens `path` as the sidecar does, commits one transaction of 200 rows, then inserts 200
+/// more inside a transaction, says so by making `barrier`, and waits there to be killed.
+fn writer(path: &Path, barrier: &Path) -> i32 {
     let (mut w, loaded) = Writer::open(path, 1).unwrap();
     let mut seq = loaded.head;
-    loop {
-        let rows = (0..200)
+    let mut rows = |n: usize| {
+        (0..n)
             .map(|_| {
                 seq += 1;
-                Row { seq, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({"text": "x".repeat(2000)}) }
+                Row { seq, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({"text": "x".repeat(2000)}), raw: None }
             })
-            .collect();
-        w.commit(&Tx { rows, actions: vec![] }).unwrap();
+            .collect::<Vec<_>>()
+    };
+    w.commit(&Tx { rows: rows(200), actions: vec![] }).unwrap();
+    drop(w);
+    // The same pragmas as the writer, and a transaction left open in the middle.
+    let c = rusqlite::Connection::open(path).unwrap();
+    c.pragma_update(None, "journal_mode", "WAL").unwrap();
+    c.pragma_update(None, "synchronous", "FULL").unwrap();
+    c.execute_batch("BEGIN IMMEDIATE").unwrap();
+    for r in rows(200) {
+        c.execute("INSERT INTO event(seq, generation, turn, kind, at, body) VALUES (?1, 1, 0, 'delta', 't', ?2)", rusqlite::params![r.seq as i64, r.body.to_string()]).unwrap();
+    }
+    std::fs::write(barrier, b"in the transaction").unwrap();
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -138,7 +208,15 @@ impl Instance {
     fn spawn_with(&self, token: &str, fail: Option<&str>) -> Child {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("sidecar.log")).unwrap();
         let mut c = Command::new(std::env::current_exe().unwrap());
-        c.arg("--host").arg(&self.dir).env(SIDECAR_TOKEN, token).env(AGENT_TOKEN, "agent-token").env_remove(workriver_sidecar::host::FAIL).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
+        c.arg("--host")
+            .arg(&self.dir)
+            .env(SIDECAR_TOKEN, token)
+            .env(AGENT_TOKEN, "agent-token")
+            .env("FAKE_LOG", self.dir.join("harness.log"))
+            .env_remove(workriver_sidecar::host::FAIL)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log);
         if let Some(f) = fail {
             c.env(workriver_sidecar::host::FAIL, f);
         }
@@ -152,7 +230,23 @@ impl Instance {
     }
 
     fn rows(&self) -> Vec<Row> {
-        Reader::open(&self.file()).unwrap().page(Page::After(0), 500).unwrap()
+        Reader::open(&self.file()).unwrap().page(Page::After(0), 500).unwrap().into_iter().filter_map(|i| i.row().cloned()).collect()
+    }
+
+    /// What the harness itself received: one entry a line, whole or cut short, with its size.
+    fn received(&self) -> Vec<(bool, usize, String)> {
+        std::fs::read_to_string(self.dir.join("harness.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| {
+                let mut p = l.splitn(3, ' ');
+                (p.next() == Some("whole"), p.next().unwrap().parse().unwrap(), p.next().unwrap_or_default().to_owned())
+            })
+            .collect()
+    }
+
+    fn prompts_received(&self) -> usize {
+        self.received().iter().filter(|(whole, _, head)| *whole && head.contains("\"t\":\"prompt\"")).count()
     }
 }
 
@@ -236,6 +330,9 @@ fn a_kill_at_each_step_leaves_the_record_of_that_step() {
         assert_eq!(Reader::recorded_at(&i.file(), "prompt:m1/human"), want, "{point}");
         let pid = i.harness_pid().expect("harness.json names the harness");
         assert!(gone_soon(pid), "{point}: the harness outlived its sidecar");
+        // What the harness itself received: nothing before the write, the prompt from it on.
+        let written = matches!(point, "after:write" | "before:done" | "after:done");
+        assert_eq!(i.prompts_received(), usize::from(written), "{point}: {:?}", i.received());
     }
 }
 
@@ -251,7 +348,8 @@ fn a_request_published_twice_is_written_once() {
     d.send(&FromDaemon::Owed { requests: vec![prompt("prompt:m1/human", 1, "quick")] });
     assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    // The harness's own count, after the turn it answered.
+    assert_eq!(i.prompts_received(), 1, "{:?}", i.received());
     assert_eq!(i.rows().iter().filter(|r| r.kind == "prompt").count(), 1);
     kill(&mut child, libc::SIGTERM);
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
@@ -398,7 +496,12 @@ fn the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar() {
         let i = Instance::new(1, &d.url);
         let f = hold(&i.dir);
         let mut child = i.spawn(None);
-        std::thread::sleep(Duration::from_millis(400));
+        // The sidecar's first try found the lock held: it says so before it tries again.
+        let until = Instant::now() + WAIT;
+        while !std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap_or_default().contains("the instance lock is held") {
+            assert!(Instant::now() < until, "the sidecar never tried the lock");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "connected before it held the lock");
         drop(f);
         bind(&mut d, vec![]);
@@ -460,23 +563,21 @@ fn a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one() {
     }
 }
 
-/// The file opened read-only after its writer was killed (SIGKILL) in the middle of its
-/// writes; a reader that holds no transaction open lets the writer's successor go on.
+/// The file opened read-only after its writer was killed (SIGKILL) inside a transaction
+/// (the writer says when it is there); a reader that holds no transaction open lets the
+/// writer's successor go on.
 fn the_file_is_read_after_its_writer_is_killed_mid_write() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("output.sqlite");
     for round in 0..3 {
-        let mut child = Command::new(std::env::current_exe().unwrap()).arg("--writer").arg(&path).stdout(Stdio::null()).spawn().unwrap();
-        let until = Instant::now() + WAIT;
+        let barrier = tmp.path().join(format!("barrier{round}"));
         let before = Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0);
-        loop {
-            if Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0) > before + 1000 {
-                break;
-            }
-            assert!(Instant::now() < until, "the writer wrote nothing");
+        let mut child = Command::new(std::env::current_exe().unwrap()).arg("--writer").arg(&path).arg(&barrier).stdout(Stdio::null()).spawn().unwrap();
+        let until = Instant::now() + WAIT;
+        while !barrier.exists() {
+            assert!(Instant::now() < until, "the writer never reached its transaction");
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Killed while it writes: it never stops writing.
         kill(&mut child, libc::SIGKILL);
         child.wait().unwrap();
         let reader = Reader::open(&path).expect("opened read-only after the kill");
@@ -485,26 +586,136 @@ fn the_file_is_read_after_its_writer_is_killed_mid_write() {
         loop {
             let page = reader.page(Page::After(after), 500).unwrap();
             let Some(last) = page.last() else { break };
-            after = last.seq;
-            seqs.extend(page.iter().map(|r| r.seq));
+            after = last.seq();
+            seqs.extend(page.iter().map(|r| r.seq()));
         }
         let head = reader.head().unwrap();
+        // The committed transaction whole, the one cut by the kill not at all.
+        assert_eq!(head, before + 200, "round {round}");
         assert_eq!(seqs.len() as u64, head, "round {round}: the committed rows, whole");
-        assert_eq!(head % 200, 0, "round {round}: a transaction torn");
         assert!(seqs.windows(2).all(|w| w[0] + 1 == w[1]));
         assert_eq!(reader.recorded("x"), RecordRead::AbsentInReadableFile);
         // The reader stays open; a writer opens the file again, commits, and checkpoints.
         let (mut w, loaded) = Writer::open(&path, 1).unwrap();
         assert_eq!(loaded.head, head);
-        w.commit(&Tx { rows: vec![Row { seq: head + 1, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({}) }], actions: vec![] }).unwrap();
+        w.commit(&Tx { rows: vec![Row { seq: head + 1, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({}), raw: None }], actions: vec![] }).unwrap();
         let busy: i64 = rusqlite::Connection::open(&path).unwrap().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)).unwrap();
         assert_eq!(busy, 0, "round {round}: a reader held a transaction");
         assert_eq!(reader.head().unwrap(), head + 1);
-        // Back to whole transactions of 200 for the next round.
         drop(w);
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("DELETE FROM event WHERE seq = ?1", [head as i64 + 1]).unwrap();
+        rusqlite::Connection::open(&path).unwrap().execute("DELETE FROM event WHERE seq = ?1", [head as i64 + 1]).unwrap();
     }
+}
+
+/// A close is a fence at the harness itself: what was not in its pipe when the close was
+/// read never reaches it, a write blocked on the full pipe included.
+fn nothing_reaches_the_harness_after_its_close_was_read() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    // The harness ends a turn and then reads nothing for 2 s.
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "deafen") });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the first turn's end");
+    // A prompt larger than any pipe: its write blocks; then the close.
+    let big = "b".repeat(400_000);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, &big) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Working, turn: 2, .. })).expect("the large prompt written");
+    d.send(&FromDaemon::Ask { request: close(1) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    assert_eq!(outcome(&mut d, "prompt:m2/human"), How::InDoubt(workriver_sidecar::protocol::Doubt::Gone));
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    // The harness woke after the close: it never received the large prompt whole.
+    std::thread::sleep(Duration::from_millis(2500));
+    let got = i.received();
+    assert!(!got.iter().any(|(whole, size, _)| *whole && *size > 300_000), "{got:?}");
+}
+
+/// The forced end of a close fires by its deadline whatever the harness does: here it
+/// ignores TERM, outlives its input and writes a line every 5 ms.
+fn a_close_ends_by_its_deadline_whatever_the_harness_does() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "chatty") });
+    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    let harness = i.harness_pid().unwrap();
+    let asked = Instant::now();
+    d.send(&FromDaemon::Ask { request: close(1) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    let took = asked.elapsed();
+    assert!(took < workriver_sidecar::host::CLOSE_ALL + Duration::from_secs(1), "the close took {took:?}");
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    assert!(gone_soon(harness), "the harness that ignored TERM outlived the forced end");
+}
+
+/// A harness that closes its own input: the next write fails, and the sidecar ends it and
+/// says so, the request it wrote in doubt.
+fn a_harness_that_closes_its_input_is_ended() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "closein") });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
+    std::thread::sleep(Duration::from_millis(100));
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, "quick") });
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })) {
+        Some(ToDaemon::Stopped { reason: Some(r), .. }) => assert!(r.contains("input"), "{r}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(outcome(&mut d, "prompt:m2/human"), How::InDoubt(workriver_sidecar::protocol::Doubt::Gone));
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+}
+
+/// A command's process in its `tool` row (4.3, decision 97): the adapter gives `pid`; the
+/// loop reads its start and its session when it writes the row; no frame says it.
+fn a_tool_row_holds_its_process_as_the_loop_read_it() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "tool") });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
+    let harness = i.harness_pid().unwrap();
+    kill(&mut child, libc::SIGTERM);
+    exits(&mut child, WAIT).unwrap();
+    let tool = i.rows().into_iter().find(|r| r.kind == "tool").expect("a tool row");
+    assert_eq!(tool.body["pid"].as_u64(), Some(u64::from(harness)));
+    let start = workriver_sidecar::launch::HarnessFile::read(&i.dir).unwrap().start.unwrap();
+    assert_eq!(tool.body["start"].as_u64(), Some(start), "the same reading as harness.json's");
+    assert_eq!(tool.body["sid"].as_u64(), Some(u64::from(harness)), "the harness leads its session");
+    assert!(!d.frames().iter().any(|f| f.encode().contains("\"sid\"")));
+}
+
+/// A refusal this version cannot read whole is carried out as `close` (3.2, D10).
+fn a_refusal_it_cannot_read_whole_closes_the_real_sidecar() {
+    let fixture = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames/unknown/from_daemon_refused_then_object.json")).unwrap();
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send_text(&fixture);
+    d.close();
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    assert!(i.rows().iter().any(|r| r.kind == "closed"));
+    d.drain();
+    assert_eq!(d.connections(), 1, "it connected again");
+}
+
+/// A test daemon that is dropped stops listening, and its thread ends.
+fn a_dropped_test_daemon_listens_no_more() {
+    let d = Daemon::start(TOKEN);
+    let addr = d.url.trim_start_matches("ws://").trim_end_matches("/api/sidecar").to_owned();
+    assert!(std::net::TcpStream::connect(&addr).is_ok());
+    drop(d);
+    assert!(std::net::TcpStream::connect(&addr).is_err(), "still listening after the drop");
 }
 
 // ---- the runner -------------------------------------------------------------------------
@@ -514,7 +725,7 @@ fn main() {
     match args.get(1).map(String::as_str) {
         Some("--fake-harness") => std::process::exit(fake_harness()),
         Some("--host") => std::process::exit(host(Path::new(&args[2]))),
-        Some("--writer") => std::process::exit(writer(Path::new(&args[2]))),
+        Some("--writer") => std::process::exit(writer(Path::new(&args[2]), Path::new(&args[3]))),
         _ => {}
     }
     let tests: Vec<(&str, fn())> = vec![
@@ -528,6 +739,12 @@ fn main() {
         ("the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar", the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar),
         ("a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one", a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one),
         ("the_file_is_read_after_its_writer_is_killed_mid_write", the_file_is_read_after_its_writer_is_killed_mid_write),
+        ("nothing_reaches_the_harness_after_its_close_was_read", nothing_reaches_the_harness_after_its_close_was_read),
+        ("a_close_ends_by_its_deadline_whatever_the_harness_does", a_close_ends_by_its_deadline_whatever_the_harness_does),
+        ("a_harness_that_closes_its_input_is_ended", a_harness_that_closes_its_input_is_ended),
+        ("a_tool_row_holds_its_process_as_the_loop_read_it", a_tool_row_holds_its_process_as_the_loop_read_it),
+        ("a_refusal_it_cannot_read_whole_closes_the_real_sidecar", a_refusal_it_cannot_read_whole_closes_the_real_sidecar),
+        ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
     ];
     // libtest's own flags are accepted and ignored; any other argument filters by name.
     let filters: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();

@@ -71,7 +71,7 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
     assert_eq!(f.then(), Some(Then::Close));
     let Decoded::Known(FromDaemon::Ask { request }) = FromDaemon::decode(&fixture("unknown", "from_daemon_unknown_what")) else { panic!() };
     assert!(matches!(request.what, What::Unsupported(_)));
-    assert_eq!(request.what.kind(), "rewind");
+    assert_eq!(request.what.kind(), "unsupported:rewind");
 
     // Through the core: both end "not written: not supported", recorded and reported.
     let mut r = Rig::new(2);
@@ -85,7 +85,25 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
         Decoded::Unknown { .. } => FromDaemon::Owed { requests: vec![] },
     });
     assert_eq!(r.outcomes("order:o8"), vec![How::NotWritten(Unwritten::NotSupported)]);
-    assert_eq!(r.outcomes("order:o9"), vec![How::NotWritten(Unwritten::NotSupported)]);
+    // An answer to a request that is not open has ended, whatever its shape (5.5).
+    assert_eq!(r.outcomes("order:o9"), vec![How::NotWritten(Unwritten::RequestEnded)]);
+}
+
+#[test]
+fn a_refusal_this_version_cannot_read_whole_is_still_a_refusal_read_as_close() {
+    for name in ["from_daemon_refused_then_object", "from_daemon_refused_speaks_unreadable"] {
+        let Decoded::Known(f) = FromDaemon::decode(&fixture("unknown", name)) else { panic!("{name}") };
+        assert!(matches!(f, FromDaemon::Refused { .. }), "{name}");
+        assert_eq!(f.then(), Some(Then::Close), "{name}");
+    }
+}
+
+#[test]
+fn the_requests_of_an_owed_set_that_cannot_be_read_are_counted() {
+    let (decoded, dropped) = FromDaemon::decode_counting(&fixture("unknown", "from_daemon_owed_unreadable_request"));
+    assert_eq!(dropped, 2);
+    let Decoded::Known(FromDaemon::Owed { requests }) = decoded else { panic!() };
+    assert_eq!(requests.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(), vec!["order:o11"]);
 }
 
 #[test]

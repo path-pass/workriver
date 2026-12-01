@@ -2480,6 +2480,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "workriver-sidecar",
 ]
 
 [[package]]
