@@ -653,7 +653,9 @@ at a later one**: no step of the daemon spans two units of work with a wait betw
      first seen. Other passes make no fresh observation. `recorded` reads a local
      file of a generation known dead.
    - Whatever signals processes and waits for them (a sweep) is started, and its
-     completion is an event. A deadline is a timer that puts an event in the queue.
+     completion is an event. The orphaned harness in [sidecar.md](sidecar.md) section 6.5
+     is the one case where the observation sends a signal in this handling without
+     waiting for exit. A deadline is a timer that puts an event in the queue.
 
    If N2 finds one of these slow on a real machine (a spawn from a slow disk), that call
    is handed to another thread and its result comes back as an event; the consumer then
@@ -756,8 +758,9 @@ After a restart an owed close starts its sweep again under the same action id. T
 machine's action record keeps this one effect.
 
 For the callers in this table, `not known` leaves the generation, tokens and receipts as
-they are and signals no process. A new page machine settling the previous manager's
-delivery follows [inputs.md](inputs.md) section 4.10. N2 must say how the user can reach
+they are. Only when the sidecar is certainly gone may the observation signal its
+rechecked harness ([sidecar.md](sidecar.md) section 6.5). A new page machine settling
+the previous manager's delivery follows [inputs.md](inputs.md) section 4.10. N2 must say how the user can reach
 `dead` when a hung sidecar holds its lock, including a live child that never sends its
 first `hello`. In N1 a silent child leaves the row `starting`. **A user's or teamlead's
 close of a row `starting` is accepted and waits as a row** (the user's decision 86, which
@@ -981,7 +984,7 @@ pub trait Runtime: Send + Sync {
     /// Includes connections that have yet to bind.
     fn hang_up_all(&self);
     /// What this machine shows of a generation with no connection: `Dead` or `NotKnown`
-    /// (12.2). A local observation.
+    /// (12.2). May signal the recorded harness after its sidecar is gone (sidecar.md 6.5).
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// The action record of a generation known dead, read from its file (12.2).
     fn recorded(&self, agent: &AgentId, generation: u32, action: &ActionId) -> RecordRead;
