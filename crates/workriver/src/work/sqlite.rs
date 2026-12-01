@@ -8,7 +8,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
+use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::Model;
 
@@ -506,6 +506,7 @@ const LOW: (i64, &str) = (i64::MIN, "");
 /// id, after a place.
 const INTENTS_PAGE: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no
      FROM intent WHERE project_id = ?1 AND (rank, no, id) > (?2, ?3, ?4) AND ranked_no <= ?5
+       AND (?7 OR NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id))
      ORDER BY rank, no, id LIMIT ?6";
 
 /// A page of an intent's lines.
@@ -543,10 +544,6 @@ const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM t
 const IMPLEMENTATIONS_PAGE: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
      FROM task WHERE line_id = ?1 AND kind = 'implement' AND (no, id) > (?2, ?3) ORDER BY no, id LIMIT ?4";
-
-/// Review rounds of lines: distinct reviewed commits of delivered reviews.
-const REVIEW_ROUNDS: &str = "SELECT t.line_id, count(DISTINCT t.reviewed_sha) FROM json_each(?1) j JOIN task t ON t.line_id = j.value
-     WHERE t.kind = 'review' AND t.state = 'delivered' AND t.reviewed_sha IS NOT NULL GROUP BY t.line_id ORDER BY t.line_id";
 
 fn single(r: &Row<'_>) -> SqlResult<(String,)> {
     Ok((r.get(0)?,))
@@ -932,9 +929,13 @@ impl Port for Sqlite {
         all(view, NOTES_PAGE, params![task.as_str(), after.map_or(LOW.1, |a| a.as_str()), limit], five, note)
     }
 
-    fn intents_page(&self, _: Own, view: &View<'_>, project: &ProjectId, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault> {
+    fn intents_page(&self, _: Own, view: &View<'_>, list: IntentList<'_>, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault> {
         let (rank, no, id) = after.map_or((LOW.0, LOW.0, LOW.1), |(r, n, i)| (r, n, i.as_str()));
-        all(view, INTENTS_PAGE, params![project.as_str(), rank, no, id, epoch, limit], intent_row, intent)
+        let (project, all_attempts) = match list {
+            IntentList::Current(project) => (project, false),
+            IntentList::All(project) => (project, true),
+        };
+        all(view, INTENTS_PAGE, params![project.as_str(), rank, no, id, epoch, limit, all_attempts], intent_row, intent)
     }
 
     fn lines_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<(i64, &LineId)>, limit: u32) -> Result<Vec<Line>, Fault> {
@@ -944,10 +945,6 @@ impl Port for Sqlite {
 
     fn lines_here(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<LineId>, Fault> {
         all(view, "SELECT l.id FROM json_each(?1) j JOIN line l ON l.id = j.value ORDER BY l.id", [json(lines)], single, |r| id("line", &r.0, LineId::parse))
-    }
-
-    fn review_rounds(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, i64)>, Fault> {
-        all(view, REVIEW_ROUNDS, [json(lines)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)), |(l, n)| Ok((id("task", &l, LineId::parse)?, n)))
     }
 
     fn reviews_of(&self, _: Own, view: &View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault> {
@@ -1052,9 +1049,8 @@ mod tests {
         let cases: Vec<(&str, &str, Args<'_>)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#]),
             ("finding_counts", FINDING_COUNTS, vec![&one]),
-            ("review_rounds", REVIEW_ROUNDS, vec![&one]),
             ("implementations_page", IMPLEMENTATIONS_PAGE, vec![&"a", &low, &none, &10]),
-            ("intents_page", INTENTS_PAGE, vec![&"p", &low, &low, &none, &5, &10]),
+            ("intents_page", INTENTS_PAGE, vec![&"p", &low, &low, &none, &5, &10, &false]),
             ("lines_page", LINES_PAGE, vec![&"i", &low, &none, &10]),
             ("tasks_page", TASKS_PAGE, vec![&"i", &3, &"t", &10]),
             ("findings_page", FINDINGS_PAGE, vec![&"t", &3, &"f", &10]),

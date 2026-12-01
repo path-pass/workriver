@@ -22,6 +22,12 @@ pub enum IntentState {
     Abandoned,
 }
 
+/// R4 lists one attempt per display number. Merge requests can belong to any attempt.
+pub enum IntentList<'a> {
+    Current(&'a ProjectId),
+    All(&'a ProjectId),
+}
+
 /// Who raised an intent's `start_try` last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartBy {
@@ -245,7 +251,7 @@ pub trait Port: Backend {
     /// A page of a project's intents by rank, then number, then id, of those whose `ranked`
     /// is not above `epoch`: after the place `after` (rank, number, id) in that order, from
     /// the first when none; at most `limit`.
-    fn intents_page(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault>;
+    fn intents_page(&self, own: Own, view: &Self::View<'_>, list: IntentList<'_>, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault>;
     /// The highest `ranked` of every intent here.
     /// Needs: serial with every other taker of a number (the project's side writes alone).
     fn last_ranked(&self, own: Own, view: &Self::View<'_>) -> Result<Option<i64>, Fault>;
@@ -286,10 +292,6 @@ pub trait Port: Backend {
     /// Whether a line in `repository` is open, of any machine whose rows are here.
     /// Needs: read in a unit, no line of this machine opens before it commits.
     fn open_line_in(&self, own: Own, view: &Self::View<'_>, repository: &RepositoryId) -> Result<bool, Fault>;
-    /// How many review rounds each of `lines` had: its delivered reviews' distinct reviewed
-    /// commits. Lines with none are left out.
-    fn review_rounds(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, i64)>, Fault>;
-
     fn insert_task(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
     /// Writes every field of a task that is here but its intent, number, kind, blindness and
     /// thread.

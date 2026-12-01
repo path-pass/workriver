@@ -304,7 +304,7 @@ fn r6_an_intents_lines() {
         let reference = || keyed(&w, "SELECT id, no, id FROM line WHERE intent_id = ?1", &[&i.as_str()]);
         let read = |at: Option<&work::LineAt>, limit| w.n.b.read(|v| work::lines(w.n.b, v, &t.tl, &t.intent, at, limit)).unwrap();
         let cursor = |(no, id): &work::LineAt| by_no(*no, id);
-        reading(&mut rng, &format!("R6 seed {seed}"), None, None, &reference, &read, &|l: &work::LineView| l.line.id.to_string(), &cursor, &mut write);
+        reading(&mut rng, &format!("R6 seed {seed}"), None, None, &reference, &read, &|l: &work::Line| l.id.to_string(), &cursor, &mut write);
     }
 }
 
