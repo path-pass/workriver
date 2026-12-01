@@ -157,16 +157,18 @@ pub(super) fn remind_pass(ag: &Agents<'_, Sqlite>, now: SystemTime) -> Result<()
     ag.remind(now).map(drop)
 }
 
-pub(super) fn stop_turn(ag: &Agents<'_, Sqlite>, tl: &Calling, id: &AgentId, generation: u32, turn: u32) -> Result<(), Error> {
-    ag.stop_turn(tl, id, generation, turn).map(drop)
+/// T15; what it came to, as it says it.
+pub(super) fn stop_turn(ag: &Agents<'_, Sqlite>, tl: &Calling, id: &AgentId, generation: u32, turn: u32) -> Result<String, Error> {
+    ag.stop_turn(tl, id, generation, turn).map(|s| format!("{s:?}"))
 }
 
 pub(super) fn notice(ag: &Agents<'_, Sqlite>, c: &Calling, a: &AgentId, _: u32, n: &Notice) -> Result<Recorded, Error> {
     ag.notice(c, a, n)
 }
 
-/// The user's close as `inputs` will accept it; X24 follows from the row.
-pub(super) fn user_close(f: &Fix, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
+/// The user's close as `inputs` will accept it; X24 follows from the row. It runs in a thread
+/// of its own (`Run::user_closes`): a mechanism that orders it against a prompt may make it wait.
+pub(super) fn user_close(_: &Agents<'_, Sqlite>, f: &Fix, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
     let me = f.n.me.clone();
     f.n.b.write(&Side::Machine(me.clone()), |u| agents::accept_close(f.n.b, u, &me, id, generation, By::Human))
 }
