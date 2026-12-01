@@ -102,9 +102,12 @@ shows*.
 
 1. **Accept**, in one transaction: check that the target is exactly what the input names and
    still what the user saw; write the receipt `accepted`, or `not_accepted` with a code.
-2. **Act**, outside any transaction, carrying the **action id** (the input's id; for a
-   message the message's id and recipient) and the exact target.
-3. **Confirm or not.**
+2. **Act**: for a gate, in step 1's transaction. For what is asked of an agent, the
+   accepted receipt is the request: it is published to the agent's sidecar with the
+   **action id** (the input's id; for a message the message's id and recipient) and the
+   exact target, and the handler waits for nothing
+   ([runtime.md](runtime.md) section 12.1). A sweep is carried out by the machine's daemon.
+3. **Confirm or not**: the sidecar's outcome, as a notice.
 4. **Record**, in one transaction: `confirmed` with the result, or `unconfirmed`.
 
 A gate answer has no external effect: steps 1 and 4 are one transaction.
@@ -134,14 +137,14 @@ A gate answer has no external effect: steps 1 and 4 are one transaction.
 ### 1.4 Reconciling
 
 `unconfirmed` with no reason is not left for the user. The side reconciles it against facts,
-at once and again whenever the sidecar reconnects or the daemon starts. Nothing is redone
-before reconciling. **While the sidecar cannot be reached the receipt stays "in progress"**;
+whenever the sidecar connects: what is owed is published again and the sidecar answers
+from its action record. Nothing is redone before that. **While the sidecar cannot be reached the receipt stays "in progress"**;
 it becomes final when the sidecar answers or is known dead. "Alive", "gone" and "not known"
 are the three answers of [runtime.md](runtime.md) section 12.2; not known decides nothing.
 
 | Kind | The facts | Outcome |
 |---|---|---|
-| Message | The sidecar's state for the action id; the echo; a turn's end that names the action | `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written now, **if the write step still allows it and the sidecar sees no running turn or open request; after `busy` it stays `accepted` and is retried on turn end, idle, reconnect or deadline** ([runtime.md](runtime.md) section 12.5). Only `accepted` and the agent gone → `not_issued`. `possibly_issued`, harness alive, no evidence → `no_echo` (issued again only if the harness deduplicates). `possibly_issued`, sidecar and agent gone → `agent_gone` |
+| Message | The sidecar's state for the action id; the echo; a turn's end that names the action | `done` → `confirmed`, `handed`. Only `accepted` and the same generation alive → written now, **if the sidecar has read no close and sees no running turn or open request; after `busy` it stays `accepted`, and the sidecar keeps it and writes it when the agent is free** ([runtime.md](runtime.md) section 12.5). Only `accepted` and the agent gone → `not_issued`. `possibly_issued`, harness alive, no evidence → `no_echo` (issued again only if the harness deduplicates). `possibly_issued`, sidecar and agent gone → `agent_gone` |
 | Approval answer | The sidecar's state; whether that request is still open | `done` → `confirmed`. Only `accepted`: written now if the request is open; `not_issued` if it has ended. `possibly_issued` and the request open → issued again **only under the last condition of 1.3**; else it stays in progress until the request settles. `possibly_issued` and the request ended → `request_ended` |
 | Stop turn | Whether that turn is still running; how it ended; which action the end names | Still running → sent again. Ended, and **the turn's end names this order, or this order was the only stop issued for that exact turn** → `confirmed`, `stopped`. Ended otherwise → `confirmed`, `already_ended` |
 | Close | The sidecar's record; whether that generation's process is there | A recorded outcome is kept. Gone → `confirmed`, `closed`. There → sent again. What could not be ended → `confirmed`, `failed`, with it |
@@ -293,8 +296,14 @@ The user may stop any agent's current turn and close any agent. Closing leftover
 is the user's alone. A teamlead does the first two to its own workers with a local command:
 the same handler, the same exact target, the same sidecar record, and a receipt of its own
 (below) so the action is durable and can be reconciled without an input row. **That receipt
-is written `accepted` in the command's own unit, with the fence for a close, before
-anything is sent**; its `order_id` is the action id ([runtime.md](runtime.md) section 12.6).
+is written `accepted` in the command's own unit, with the fence for a close, and the
+command answers from it at once**; its `order_id` is the action id
+([runtime.md](runtime.md) section 12.6).
+
+**A stop and a close wait behind nothing.** The agent's sidecar acts on each when it reads
+it, also in the middle of a turn and before a prompt it holds; after a close it writes
+nothing more ([runtime.md](runtime.md) section 12.1). With no sidecar connected the receipt
+stays "in progress" and a close is not immediate.
 
 **`agent_order`** (P)
 
@@ -312,7 +321,7 @@ the `agent_order`'s id) or `local` (a teamlead's command; `order_id` is made for
 
 | Kind | Accepted when | Otherwise |
 |---|---|---|
-| `stop` | The agent exists on this machine | `no_target`. (A turn that is not the current one, or an older generation: accepted, and the result is `already_ended`) |
+| `stop` | The agent exists on this machine | `no_target`. (An older generation, or one known dead or closed: `confirmed`, `already_ended`, at acceptance. A turn that is not the running one: accepted, and the sidecar says `already_ended`) |
 | `close` | The agent exists on this machine, **is that generation** (including if already closed), and has no start pending | `agent_starting` (1.2); `no_target`; `agent_restarted` when it has moved to a newer generation: the user never saw that one, and a stale close never changes it |
 | `sweep` | Always; it acts only on the processes it names | Each is checked again at the signal |
 
@@ -334,8 +343,8 @@ From then on:
 - A spawn that returns after the close is ended and **accounted for before the close's
   receipt is `confirmed`**: its outcome is held until that process is known ended, or is
   listed as left.
-- The same tuple (agent, generation) is checked again when the close is dispatched and when
-  it is recorded.
+- The same tuple (agent, generation) is carried by the published close and checked again
+  when its outcome is recorded.
 - **What the user closed, only the user starts again**, and only by a start request of the
   user newer than the close: `intent.human_try` above `closed_try` (for a manager,
   `project.start_try` above `manager_closed_try`). A start request saved before the close
