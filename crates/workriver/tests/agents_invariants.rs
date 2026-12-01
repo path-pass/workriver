@@ -216,6 +216,11 @@ impl Fix {
         page.messages.into_iter().rev().find(|m| m.text == "Assigned to you.").map(|m| m.id)
     }
 
+    /// Whether `a` holds a blind review (its scope is that review's thread).
+    fn blind(&self, a: &Agent) -> bool {
+        self.n.b.read(|v| work::blind_task(self.n.b, v, &a.id)).unwrap().is_some()
+    }
+
     /// Every delivery in progress, on both sides.
     fn in_progress(&self) -> Vec<workriver_chat::InProgress> {
         let n = &self.n;
@@ -1021,7 +1026,8 @@ impl<'a> Run<'a> {
         let mut ready: Vec<Agent> = f
             .all()
             .into_iter()
-            .filter(|a| a.intent.is_some() && a.state == AgentState::Idle && !a.fenced() && f.team_of(a).is_some_and(|t| t.state != TeamState::Stopped) && !busy.contains(&a.id) && !f.waiting_for(a))
+            // A blind worker reads its review's thread only: a post in the channel is not for it.
+            .filter(|a| a.intent.is_some() && a.state == AgentState::Idle && !a.fenced() && f.team_of(a).is_some_and(|t| t.state != TeamState::Stopped) && !busy.contains(&a.id) && !f.waiting_for(a) && !f.blind(a))
             .collect();
         if ready.len() < 2 {
             return;
@@ -1053,7 +1059,17 @@ impl<'a> Run<'a> {
         let got: Vec<MessageId> = self.pass_now().into_iter().map(|(_, k)| k.message).filter(|m| posts.iter().any(|p| &p.0 == m)).collect();
         self.note(format!("probe: order expected {expected:?}, got {got:?}"));
         if got != expected {
-            self.book.violate(ORDER, format!("the pass accepted {got:?}; the text orders {expected:?}"));
+            // What became of each one expected and not taken, and its recipient as it is now.
+            let missed: Vec<String> = expected
+                .iter()
+                .filter(|m| !got.contains(m))
+                .map(|m| {
+                    let to = posts.iter().find(|p| &p.0 == m).map(|p| p.1.clone());
+                    let row = to.as_ref().and_then(|a| f.row(a)).map(|r| (r.role, r.generation, r.state, r.fenced()));
+                    format!("{m:?}: receipt {:?}, recipient {to:?} {row:?}", f.message(m).and_then(|x| x.receipt))
+                })
+                .collect();
+            self.book.violate(ORDER, format!("the pass accepted {got:?}; the text orders {expected:?}; {missed:?}"));
         }
         self.committed();
     }
