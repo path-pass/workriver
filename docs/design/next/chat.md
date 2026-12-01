@@ -587,9 +587,9 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A merge request given its turn; one sent back (written by `merge turn` and `merge return`, which are not in the command line in this version) | The intent channel | The teamlead |
 | A merge's result (merged, or failed and why) | The intent channel | The manager |
 | A gate waiting | The task's thread | The user |
-| An approval waiting | The agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
+| An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
 | An approval settled; a classifier's refusal | The same place | None |
-| An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel | The teamlead; for a teamlead, the manager; for a manager, the user |
+| An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 

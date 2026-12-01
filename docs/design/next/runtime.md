@@ -214,10 +214,9 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   the teamlead is told. A task assigned and not started is reminded exactly as one being
   done.
 - **A blind worker** falls under the same two cases. With its review assigned or under way:
-  the first row, in its thread, which is the task's. After it delivered it has no task: the
-  third row tells the teamlead, in the intent's channel, which the blind worker does not
-  read; the message says that it delivered a blind review and is kept for questions about
-  it, to be closed when none remains.
+  the first row, in the review's thread. Otherwise the third row tells the teamlead in the
+  intent's channel what the task records. Delivered: keep the worker for questions and
+  close it when none remain. Dropped: its review was dropped; close the worker.
 - Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
   is pending) or `waiting_quota`; **nor when a close is accepted for it, or its team is
   `stopped`**.
@@ -249,10 +248,10 @@ no automatic new worker, no "wake at reset".
    `workriver brief`.
 
 - A manager and a teamlead are recovered by workriver. A worker is not: its teamlead sees it
-  `stopped` and decides (`agent resume`, or a new worker and `task assign`).
+  `stopped` and decides whether to resume it or replace it. For a different blind reviewer, the teamlead
+  drops the task and makes a new blind review (§11).
 - **Closed is not recovered.** An accepted close is a fence for that agent
-  ([inputs.md](inputs.md) section 2.4): recovery leaves it alone, and a launch under way
-  loses. **A manager or teamlead the user closed stays closed until the user starts it
+  ([inputs.md](inputs.md) section 2.4): recovery leaves it alone. A close request before the start settles is refused. **A manager or teamlead the user closed stays closed until the user starts it
   again**; the manager may not restart a teamlead the user closed. One that died by itself
   is recovered as before. While a teamlead is closed its intent shows it, and its workers
   may finish and deliver what they hold. A finished or stopped team's agents are not
@@ -262,8 +261,8 @@ no automatic new worker, no "wake at reset".
   `<data>/repos/<project id>/<repository name>/` on every machine, used only to fetch and
   never worked in; the teamlead makes its worktrees in
   `<data>/repos/<project id>/<repository name>.worktrees/`, works in them, and merges its
-  line into that repository's trunk there when it has the turn. For a repository with a
-  local path the base is that path itself, on that machine only, and the worktrees go in the
+  line into that repository's trunk there when the manager or the user says so. For a repository
+  with a local path the base is that path itself, on that machine only, and the worktrees go in the
   same `<repository name>.worktrees/` place.
   **A manager has no code**: it works in `<data>/projects/<project id>/`, an empty
   directory, on whichever machine is the page machine.
@@ -340,7 +339,7 @@ Kept from revision 2, with the review's narrowing (P2-7):
 
 - **There is no per-intent range of worker models and no refusal by range.**
 - **`agent start` refuses only a harness that machine does not have**, and lists what it
-  has. `task assign --new` starts its worker under the same rule and no other. The model is passed to the harness; the harness's own error is returned as it is.
+  has. `task assign --new` uses the same harness check. The model is passed to the harness; the harness's own error is returned as it is.
 - The product starts what is named and shows what each agent really runs (`agent.runs_model`,
   `runs_version`). It does not judge the pairing of implementer and reviewer.
 - A task records at delivery what its agent was started with and what the harness reported
@@ -408,7 +407,10 @@ workriver serve [--emergency | --keep]                                       # t
   agent starts are not workers: no task can be given to them and they have no token.
 - **A blind review is assigned by making a new worker for it** (the user's decision of
   2026-12-02: «task assign的时候假如是盲审强制创建新的worker呢»). `task assign TASK AGENT`
-  refuses a blind review; `task assign TASK --new NAME --harness H` refuses any other task.
+  refuses a blind review; `task assign TASK --new NAME --harness H` requires an unassigned
+  blind review. The S7 teamlead guide says to run it when the review can start: it
+  launches the worker at once, even if a predecessor has yet to deliver.
+  To change reviewers, drop the task, make a new blind review and assign its new worker.
   In one unit it writes the worker's row, with the task it was made for, the task's agent
   and the "assigned to you" message; the daemon spawns the claim like any other. That worker
   is the task's for its whole life: it sees that task's thread only, takes no other task,

@@ -159,7 +159,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 15 | Progress and result are two columns; **after `accepted` never `not_accepted`; a fixed set of reason codes; five states on the page** | [inputs.md](inputs.md) §1.2 | 3.1 |
 | 16 | Accept, act, confirm, record. **The sidecar marks `possibly_issued` before it writes; such an id is issued again only when the earlier write cannot have a second effect: the harness deduplicates, the effect is idempotent on its exact target, or the harness takes one answer per request and that request is still open. One answer in flight per request. Evidence matched to a receipt confirms it; a final uncertain receipt can only be promoted** | [inputs.md](inputs.md) §1.3, §1.4, §2.3; [runtime.md](runtime.md) §2 | 3.1 |
 | 17 | **One predicate, "project state is current", holds back accepting an input and starting a team from a delegation, and nothing else.** Inputs are then accepted in `ord`; settled means the team's row is `stopped`; history triggers nothing | [inputs.md](inputs.md) §1.6 | 3.1 |
-| 18 | **A close is a fence from its acceptance; a launch writes its row first and loses to a close; what the user closed only the user starts again** | [inputs.md](inputs.md) §2.4 | 3.1 |
+| 18 | **A close is a fence from its acceptance; a launch writes its row before spawning, and a close request is refused while a start is pending; what the user closed only the user starts again** | [inputs.md](inputs.md) §2.4 | 3.1 |
 | 19 | The shape of chat: two kinds of channel; **a thread is a message's optional root, flat; at most one recipient per message, with its side fixed when written; a role recipient resolved at acceptance; a delivery accepted without a turn and bound to the turn the runtime returns; a post's turn recorded only when certain** | [chat.md](chat.md) §1–3 | 3.1 |
 | 20 | Chat's interface and that only it reaches its tables; **the caller passes the recipient and its side; the recipient's scope is checked at acceptance** | [chat.md](chat.md) §4, §5 | 3.1 |
 | 21 | **Every notice is one message with an @; nothing has a route of its own** | [chat.md](chat.md) §7 | 3.1 |
@@ -179,8 +179,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 35 | **Who writes what of a merge: the request and the result are the team's machine's rows (the team merges); the order and the turn are the page machine's (the manager coordinates). The request names an exact candidate commit; the result records the resulting one. The page machine needs no checkout** | [data.md](data.md) §2, §6; this file §5.6 | 3.3 |
 | 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case); the rows are the project stream's. A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine. The merge queue is the project's, across repositories** | [data.md](data.md) §2, §6.1, §6.2; this file §5.6 | 3.4 |
 | 37 | **Storage is behind ports (decisions 67, 70). An owner's logic depends on its own port, in its own terms, and may not see: `rusqlite`, SQL, a table, the store; a stream, a packet, a watermark, `owner`; the exchange between machines (`sync`); the name of a backend. Two backends can stand in one codebase: a second is added without editing an owner's rules or a port's signature. A port says who is responsible for a record, as a side or a named field; no generic database layer. Inside it, costly to change once built on: a unit's closure may be run again and has no effect outside the unit; ports are synchronous; the SQLite backend's types live in the store crate** | [code.md](code.md) §4.1, §4.5 | 3.4 |
-
-| 38 | **What an agent is made for is a fixed attribute of its row, written when the row is made and never changed. A blind review's worker carries its task (`agent.blind_task_id`); the principal and the chat scope are read from the row. No principal and no scope is worked out from a task's state, so neither changes during an agent's life** (decision 78) | [data.md](data.md) §6.2 `agent`; [permissions.md](permissions.md) §2, T6a; [chat.md](chat.md) §5 | 3.4 |
+| 38 | **What an agent is made for is a fixed attribute of its row, written when the row is made and never changed. A blind review's worker carries its task (`agent.blind_task_id`); the row identifies the principal, and the named task supplies the thread. No principal and no scope is worked out from a task's state, so neither changes during an agent's life** (decision 78) | [data.md](data.md) §6.2 `agent`; [permissions.md](permissions.md) §2, T6a; [chat.md](chat.md) §5 | 3.4 |
 
 **Gone with decision 53** (they were asked for by round 3 and the prototype's review, and
 are not needed under the new way to change the page machine): a chain of handover records
@@ -222,7 +221,10 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 76 | «a吧» | A manager whose launch failed stays stopped with the reason until the user starts the project again; the page service's start does not try again | [permissions.md](permissions.md) X10, X12; [runtime.md](runtime.md) §7 |
 | 77, 78 | «task assign的时候假如是盲审强制创建新的worker呢»; «可以»; «不对；盲审以后改成"指派时强制新建 worker"现在做；sandbox现在不做» | Assigning a blind review makes a new worker for it, in one step. That worker is the task's for its whole life: its thread only, no other task; after delivering it stays for questions until the teamlead closes it. Done now | section 5.4; [permissions.md](permissions.md) §2, T6, T6a; [chat.md](chat.md) §5; [data.md](data.md) §6.2 `agent` |
 | 77 | «现在intent里的sandbox agent也可以用同样的机制，sandbox是切断网络等隔离起来绝对防止信息外发» | Later, not now and not designed: a sandbox agent by the same mechanism (section 9.2) | section 9.2 |
-| — | «b 我觉得b逻辑上更简单» | An idle worker with a task assigned and not started is reminded in that task's thread, as for a task it is doing. Two cases only: a worker that has a task; a worker that has none | [runtime.md](runtime.md) §6 |
+| 79 | «b 我觉得b逻辑上更简单» | An idle worker with a task assigned and not started is reminded in that task's thread, as for a task it is doing. Two cases only: a worker that has a task; a worker that has none | [runtime.md](runtime.md) §6 |
+| 80 | «启动中系统知道？ui上启动中不让按关闭不就行了» | While a manager or teamlead has a start request pending, or an agent is starting, Close is disabled. A close request is refused with the reason: “It is starting. Close it once it has started.” The pending start stands | [inputs.md](inputs.md) §2.4; [permissions.md](permissions.md) W29, T16, X11 |
+| 81 | «系统机制不变 底层是新的id 但是人类识别用的ixx的id保持一致 怎么样»; «任务编号本身系统id也是独立的吧，那新的intent里从头开始更好理解吧» | Superseding makes a new intent with the same display number. Task numbers start again at 1. The page groups earlier attempts under the present one. A split gets a new number | sections 5.1, 7.2; [data.md](data.md) §6; [permissions.md](permissions.md) W15–W16 |
+| 82 | «这种情况task drop掉 然后新建task的流程是不是更简单？» | A blind review is assigned once. To change reviewers, drop the task and make a new blind review with its own thread and a new worker | section 5.4; [permissions.md](permissions.md) T6a |
 
 ## 4. Architecture
 
@@ -273,7 +275,7 @@ flowchart TB
   syncH <== "the same" ==> nodeC
   nodeH -- "other channels, on demand: attachments, output, diffs" --> nodeB
   tlB -- "git push" --> remote[(git remote)]
-  tlB -- "git fetch, merge when it has the turn" --> remote
+  tlB -- "git fetch, merge when the manager or the user says so" --> remote
 ```
 
 | Line | Means |
@@ -299,7 +301,8 @@ stateDiagram-v2
 ```
 
 - Superseding is one transaction on the page machine: the old intent `abandoned`, the new
-  one made with `supersedes`.
+  one made with a new id and `supersedes` naming the old id. The new intent keeps the old
+  display number. Its task numbers start at 1. A split gets its own display number.
 - **`intent done`** — the manager or the user, on the page machine. Refused unless all hold,
   as synced here: the team row written by the machine the intent is delegated to is `finished`; its
   `handoff_message_id` names a message that is here, in this intent's channel, with its
@@ -467,10 +470,11 @@ stateDiagram-v2
 - **A blind review is assigned by making a new worker for it** (decision 78).
   `task assign TASK --new NAME --harness H [--model M]` does not pick an agent: the teamlead
   names the harness and the model, and one transaction writes the new worker's row, with the
-  task it is made for, the task's agent, and the "assigned to you" message. It refuses only
-  what any worker's start refuses: a harness this machine lacks, a name in use. The plain
-  `task assign` refuses a blind review, whoever is named, the teamlead included, and the
-  teamlead cannot start one.
+  task it is made for, the task's agent, and the "assigned to you" message. The harness must
+  be installed and the name free. The review keeps its worker even after close. To change
+  reviewers, drop the task and make a new blind review with its own thread and worker.
+  The plain `task assign` refuses a blind review, whoever is named, the teamlead included,
+  and the teamlead cannot start one.
   **That worker is the task's for its whole life**: it reaches its own task and that task's
   thread and nothing else, before the delivery and after; no other task can be given to it.
   After it delivers it stays, to answer questions about its review in that thread, until the
@@ -479,7 +483,7 @@ stateDiagram-v2
   can be on its way to it; an existing worker's context already holds other work, so only a
   new one is blind in fact; and the rules of a worker that turns blind and back are gone
   (section 3.3).
-- A task's agent is changed only while the task is `todo` or `doing`: on a delivered task
+- An ordinary task's agent is changed only while the task is `todo` or `doing`: on a delivered task
   it says who delivered.
 - There is no limit on reviews and no count of rounds (decision 75): the review tasks and
   the commit each one reviewed are the record.
@@ -585,7 +589,7 @@ sending back that crossed a result changes nothing.
 - **Not enforced, as before; these are the project's rules**: whether only one request has
   the turn at a time; whether the user is asked before a turn is given; whether the team
   waits for CI before or after; whether a team merges without a turn (**a `merge done` without a turn is recorded
-  and shown as such, not refused**). The product records the queue, who has the turn,
+  as such**). The product records the queue, who has the turn,
   and each result; in this version it shows the requests and the results only.
 - **The product refuses no merge request for lack of review.** The request shows, as they
   are: the review tasks **of this line** whose `reviewed_sha` is this commit; findings of
@@ -660,12 +664,14 @@ ordinary approval.
 ### 7.2 Other flows
 
 - **Offline and back**: [inputs.md](inputs.md) sections 4.3 and 4.4.
-- **Supersede**: one transaction abandons X and makes Y; Y's brief has what had synced of X;
+- **Supersede**: one transaction abandons X and makes Y with a new id and X's display number.
+  The sidebar has one entry for that number: Y, with X inside it as an abandoned earlier
+  attempt. Y's tasks start from 1. Its brief has what had synced of X;
   when X's machine returns, project-level state is settled first, so X's team stops before
   any of its waiting inputs is looked at, and those are then "not accepted: the intent is
   abandoned".
-- **Split**: the product records `split_from` and nothing more. That the old team should let
-  go of the part before the new team starts is how the mechanism is used, written in the
+- **Split**: the new intent gets a new display number and names its source in `split_from`. That the old
+  team should let go of the part before the new team starts is how the mechanism is used, written in the
   manager's guide as a consequence of the commands, not checked.
 - **Stuck**: a worker stopped or idle → the idle reminders and the teamlead; a teamlead
   that died → recovered by workriver; one the user closed → stays closed until the user
@@ -693,7 +699,8 @@ ordinary approval.
 - **Merges**: the requests and their results. No order of a queue and no mark of a turn in
   this version (section 5.6).
 - **An agent**: its live output, its state, what it really runs, "stop turn" (no question
-  asked) and "close" (asked once).
+  asked) and "close" (asked once). While a start is pending, Close is disabled with the
+  reason in [inputs.md](inputs.md) §2.4.
 - **Machine page**: machines and their versions (one that differs from the page machine's is
   marked and not synced); connection and sync state; each project's approval mode there; per harness
   the executable, its version, the last version that passed the behaviour test, "not tested"
@@ -861,7 +868,25 @@ crate exports the SQLite backend; each port method that leans on the backend has
     the plain `task assign` of another task to it is refused; resumed after its process
     died it is still a blind worker; `team finish` is refused until it is closed; the next
     blind review's `task assign --new` makes another agent.
-14. Superseding is one packet.
+    Check these paths too:
+
+    - Fail the launch. The worker is `stopped` with the reason, the task still names it
+      and “assigned to you” waits. Run `agent resume`: that worker gets the message and still
+      reads only its review and thread.
+    - After launch, close the worker before delivery. The task keeps the closed worker.
+      T6a with a free name is refused and spawns nothing. Drop the task, make a new blind
+      review and assign it: a new thread, a new worker and exactly one new spawn.
+    - Drop a review while its worker is live. Reads still have the same scope; T8, T9 and
+      T10 refuse the dropped task. The teamlead's reminder says to close the worker.
+    - Kill the daemon after T6a commits. Restart and repeat the same command: “name in use”.
+      Count one worker row and one spawn in all. A retry with a fresh name also spawns nothing.
+    - On every path that writes either column, check both directions. An assigned blind
+      review names the worker whose `blind_task_id` is that review. Every worker with
+      `blind_task_id` is that task's `agent_id` and no other task's agent.
+
+14. Superseding is one packet: the old intent is abandoned and its successor has a new id
+    and the same display number. Its first task is numbered 1. One sidebar entry shows
+    both attempts. A split from the present intent gets its own number.
 
 **Chat** [api]
 
@@ -923,8 +948,10 @@ crate exports the SQLite backend; each port method that leans on the backend has
 25. Exact targets: a stop without a turn, a close without a generation, an empty sweep are
     refused when written; a close for G does not close G+1 (the control: without the
     generation it does); an accepted close keeps recovery away, also after its input was
-    lost; **a close accepted while the row is `starting` sets it `closed`, and the spawn
-    that returns is ended and accounted for before the close is `confirmed`**; a start
+    lost; with a manager's or teamlead's start recorded but still pending, Close is disabled
+    and a user's close is refused with the reason. Try a user's and a teamlead's close of
+    a blind worker while its row is `starting`: both give the same reason, leave no close
+    fence and let the launch settle. A close can then be accepted. A start
     request saved before the close does not restart the agent, a newer one by the user does;
     a manager the user closed is not started by a restart of the page service or by a
     switch to another machine; `agent resume` on a finished or stopped team is refused; what
@@ -1066,7 +1093,7 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
    ended with a merge request still waiting could never merge it. So `team finish` has one
    more condition: every merge request of the intent has a result or is withdrawn (5.2).
    This is mechanism, like the other conditions of a finish, not a rule about workflow.
-1b. **A `merge done` without a turn is recorded and shown as such, not refused.** This was my
+1b. **A `merge done` without a turn is recorded as such.** This was my
    reading of "not enforced" in revision 3.3; the manager relayed it and the user did not
    object, so it stands as the rule.
 1c. **Decision 57 asks what a local-path repository means for delegating.** The product
@@ -1120,19 +1147,11 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
 
 ## 12. Open questions for the user
 
-- **OPEN: a blind review that already has a worker is assigned again** (its worker died,
-  ran out of quota, or the teamlead wants another model). Decision 78 does not say.
-  (a) `task assign --new` makes a new worker all the same; the earlier one is no longer the
-  task's agent, stays confined to the thread, and the teamlead closes it. Until then two
-  blind workers can read one thread. (b) It is refused until the earlier worker is closed,
-  so a blind review never has two live workers; the teamlead closes first and waits for the
-  close. Recommended: (a), one rule fewer, and the thread is the task's in any case. The
-  text is written as (a) (pending the user's answer).
-
 Answered on 2026-12-02 (section 3.4) and gone from here: how often a message may be resent
 and whose; a manager whose launch failed; how a review round is counted (it is not);
 moving a request within the queue (there is no queue in this version's command line); an
-idle worker with a task assigned and not started (it is reminded). The question of a
+idle worker with a task assigned and not started (it is reminded); changing reviewers on
+a blind task (drop it and make a new review). The question of a
 delivery accepted but still unwritten when its recipient was given a blind review cannot
 arise any more.
 
