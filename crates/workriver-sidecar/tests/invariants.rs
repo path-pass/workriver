@@ -136,6 +136,12 @@ struct History {
     ending: Option<End>,
     /// The looks at the group come late in this history (a loop busy elsewhere).
     late: bool,
+    /// A history aimed at the close's fence: its prompts are large, its harness reads
+    /// little, a close tends to come while a large write is under way with a prefix of it in
+    /// the pipe, and the harness reads right after the file first says a close is under way.
+    focus: bool,
+    /// The fence was taken at the effect just performed.
+    fenced_now: bool,
     looks: u64,
     last_look_failed: bool,
     /// What the pipe had written at the moment the file first said a close was under way (or
@@ -215,6 +221,7 @@ impl History {
             ..Harness::default()
         };
         let late = rng.u8(..3) == 0;
+        let focus = rng.u8(..3) == 0;
         History {
             _dir: dir,
             rng,
@@ -231,6 +238,8 @@ impl History {
             pipe_failed: Arc::new(AtomicBool::new(false)),
             ending: None,
             late,
+            focus,
+            fenced_now: false,
             looks: 0,
             last_look_failed: false,
             fence: None,
@@ -315,8 +324,11 @@ impl History {
                 sent = true;
                 self.on_sent(f);
             }
-            // The harness is a process of its own: it may read at any moment.
-            if self.pipe.is_some() && self.rng.u8(..3) == 0 {
+            // The harness is a process of its own: it may read at any moment; in a history aimed
+            // at the fence, always right after the file first says a close is under way.
+            let barrier = std::mem::take(&mut self.fenced_now) && self.focus;
+            let odds = if self.focus { 30 } else { 3 };
+            if self.pipe.is_some() && (barrier || self.rng.u8(..odds) == 0) {
                 self.read_input(1);
             }
         }
@@ -390,6 +402,7 @@ impl History {
                 // Durable now. The first word of a close in the file is the fence.
                 if self.fence.is_none() && says_close(tx) {
                     self.fence_now();
+                    self.fenced_now = true;
                 }
             }
             Effect::Write { bytes, .. } => {
@@ -601,7 +614,7 @@ impl History {
         let id = self.next_id;
         let req = match self.rng.u8(..20) {
             0..=9 => {
-                let text = if self.rng.bool() { "p".repeat(self.rng.usize(70_000..200_000)) } else { "p".into() };
+                let text = if self.focus || self.rng.bool() { "p".repeat(self.rng.usize(70_000..200_000)) } else { "p".into() };
                 prompt(&format!("prompt:m{id}/human"), g, &text)
             }
             10..=13 => {
@@ -689,7 +702,11 @@ impl History {
                 }
             }
             5..=24 if self.connected && self.events_sent => {
-                let req = if !self.asked.is_empty() && self.rng.u8(..5) == 0 { self.asked[self.rng.usize(..self.asked.len())].clone() } else { self.new_request() };
+                // Aimed at the fence: a close while a large write is under way.
+                let pending = self.h.issued.iter().any(|w| w.len() > 65_536);
+                let req = if self.focus && pending && self.rng.u8(..3) == 0 {
+                    close(self.generation)
+                } else if !self.asked.is_empty() && self.rng.u8(..5) == 0 { self.asked[self.rng.usize(..self.asked.len())].clone() } else { self.new_request() };
                 self.input(Input::Frame(FromDaemon::Ask { request: req }));
             }
             25..=27 if self.connected => {
@@ -708,7 +725,7 @@ impl History {
                 self.h.closed_its_input = true;
                 self.h.rd = None;
             }
-            32..=45 => {
+            32..=45 if !self.focus || self.rng.u8(..4) == 0 => {
                 let n = self.rng.usize(1..4);
                 self.read_input(n);
             }
