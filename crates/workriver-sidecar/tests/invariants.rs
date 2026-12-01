@@ -75,6 +75,8 @@ struct Harness {
     quota: bool,
     /// The answers it has read: request → the index in `said` at that moment.
     answered: HashMap<u64, usize>,
+    /// The requests an answer was written to (read or not yet).
+    answer_written: HashSet<u64>,
     /// Everything it said, in order: (what, the line).
     said: Vec<(String, Value)>,
     /// The turns it reported interrupted (by a reply or by their end).
@@ -279,6 +281,12 @@ impl History {
                     self.line(json!({"t": "up", "session": "s", "model": "m", "version": "v"}));
                 }
                 Effect::Write { bytes, .. } => {
+                    if let Ok(v) = serde_json::from_slice::<Value>(&bytes)
+                        && v["t"] == "answer"
+                        && let Some(id) = v["req"].as_u64()
+                    {
+                        self.h.answer_written.insert(id);
+                    }
                     if let Some(p) = &self.pipe {
                         if self.h.closed_its_input {
                             self.h.written_after_closing = true;
@@ -566,6 +574,13 @@ impl History {
         self.h.rd = Some(rd);
     }
 
+    /// An answered request of a turn that ends interrupted is over for the sidecar, whether
+    /// or not `resolved` follows (5.5, row 4): the harness counts it so too.
+    fn answered_requests_end(&mut self, turn: &str) {
+        let written = self.h.answer_written.clone();
+        self.h.requests.retain(|(id, t)| !(t.as_deref() == Some(turn) && written.contains(id)));
+    }
+
     fn new_turn(&mut self) -> String {
         self.h.turns += 1;
         let t = format!("h{}", self.h.turns);
@@ -608,6 +623,7 @@ impl History {
                     }
                     if how == "interrupted" {
                         self.h.interrupted.insert(t.clone());
+                        self.answered_requests_end(&t);
                     }
                     self.line(json!({"t": "ended", "turn": t, "how": how}));
                 }
@@ -620,6 +636,7 @@ impl History {
                         self.h.interrupted.insert(t.clone());
                         self.line(json!({"t": "interrupted", "turn": t}));
                         self.h.running = None;
+                        self.answered_requests_end(&t);
                         self.line(json!({"t": "ended", "turn": t, "how": "interrupted"}));
                     } else {
                         let reply = if self.rng.bool() { "interrupted" } else { "nothing" };
