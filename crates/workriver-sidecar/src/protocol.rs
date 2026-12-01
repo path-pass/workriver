@@ -130,6 +130,15 @@ pub struct CloseOutcome {
     pub unverifiable: Vec<Process>,
 }
 
+impl CloseOutcome {
+    /// A close's outcome as the file records it: every close writes the three lists, so one
+    /// that lacks any of them is damaged and reads as nothing, never as an empty list (a
+    /// clean close made of a damaged one). The frames keep their defaults.
+    pub fn from_record(v: &Value) -> Option<CloseOutcome> {
+        ["ended", "alive", "unverifiable"].iter().all(|k| v.get(k).is_some_and(Value::is_array)).then(|| serde_json::from_value(v.clone()).ok()).flatten()
+    }
+}
+
 /// One option of a request, as a notice carries it: a known option by its `id` alone, the
 /// page writes its text; `label` only for one the adapter has no id for (3.3, 5.5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

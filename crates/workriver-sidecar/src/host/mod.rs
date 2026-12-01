@@ -38,7 +38,10 @@ pub const EXIT_LAUNCH: i32 = 78;
 pub const EXIT_FILE: i32 = 74;
 
 /// The fail point's variable: `before:accepted`, `after:accepted`, `after:possibly_issued`,
-/// `after:write`, `before:done`, `after:done`, each for the first prompt the sidecar reads.
+/// `after:write`, `before:done`, `after:done`, each for the first prompt the sidecar reads;
+/// or `pause:close`, which holds the loop right after the first commit that holds a close's
+/// row, until a file `resume` is in the instance directory (at most 60 s), so a test can see
+/// what reaches the harness in that moment.
 pub const FAIL: &str = "WORKRIVER_SIDECAR_FAIL";
 
 /// One frame: at most this (3.1).
@@ -150,6 +153,7 @@ pub fn run(dir: &Path, make: Make) -> i32 {
         stdout_closed: false,
         ending: None,
         inputs: VecDeque::new(),
+        began: std::time::Instant::now(),
         exit: None,
     };
     let status = rt.block_on(host.run());
@@ -180,6 +184,9 @@ struct Host {
     stdout_closed: bool,
     ending: Option<Ending>,
     inputs: VecDeque<Input>,
+    /// When the input being handled was taken: a close's forced end counts from it, so the
+    /// commits before the end are within it (6.1).
+    began: std::time::Instant,
     exit: Option<i32>,
 }
 
@@ -286,6 +293,7 @@ impl Host {
     }
 
     fn feed(&mut self, input: Input) {
+        self.began = std::time::Instant::now();
         let effects = self.core.step(&now_text(), input);
         for e in effects {
             self.perform(e);
@@ -335,6 +343,13 @@ impl Host {
                 if let Some(s) = step {
                     self.point(&format!("after:{s}"));
                 }
+                if self.fail.as_deref() == Some("pause:close") && tx.actions.iter().any(|a| a.kind == "close") {
+                    let resume = self.dir.join("resume");
+                    let until = std::time::Instant::now() + Duration::from_secs(60);
+                    while !resume.exists() && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
             }
             Effect::Write { bytes, action } => {
                 let watched = action.is_some() && action == self.target && self.fail.as_deref() == Some("after:write");
@@ -367,13 +382,19 @@ impl Host {
                 }
                 Err(reason) => self.inputs.push_back(Input::SpawnFailed { reason }),
             },
+            Effect::Fence => {
+                // Before the close's row is committed: when it is durable, nothing more can
+                // reach the harness (6.1 step 1).
+                if let Some(h) = &mut self.harness {
+                    h.fence();
+                }
+            }
             Effect::EndHarness => {
                 if let Some(h) = &mut self.harness {
                     h.close_input();
                 }
-                match &mut self.ending {
-                    Some(_) => {}
-                    None => self.ending = Some(Ending::new(std::time::Instant::now(), CLOSE_TERM)),
+                if self.ending.is_none() {
+                    self.ending = Some(Ending::new(self.began, CLOSE_TERM));
                 }
             }
             Effect::Reconnect(r) => {
@@ -396,12 +417,13 @@ impl Host {
     fn tick_ending(&mut self, now: Instant) {
         let Some(h) = &mut self.harness else {
             // Nothing was started: nothing to end.
-            self.ending = None;
-            self.inputs.push_back(Input::Ended { reason: None, group: CloseOutcome::default() });
+            let left = self.ending.take().map(|e| e.deadline().saturating_duration_since(now.into_std())).unwrap_or(CLOSE_ALL);
+            self.inputs.push_back(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left });
             return;
         };
         let pid = h.pid;
         let e = self.ending.as_mut().expect("ending");
+        let left = e.deadline().saturating_duration_since(now.into_std());
         let acts = e.tick(now.into_std(), pid, crate::process::members(pid), self.stdout_closed);
         for act in acts {
             match act {
@@ -415,7 +437,7 @@ impl Host {
                         self.harness = None;
                     }
                     self.ending = None;
-                    self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group });
+                    self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted: f.unlisted, left });
                     return;
                 }
             }
@@ -453,7 +475,10 @@ impl Host {
             let (out, mut outgoing) = unbounded_channel::<Message>();
             let _ = tx.send(Ev::Ws(conn, Ws::Up(out)));
             let drained = tx.clone();
+            // Dropped when the writer ends, whatever ends it: the connection is then down.
+            let (writer_alive, mut writer_gone) = tokio::sync::oneshot::channel::<()>();
             let writer = tokio::spawn(async move {
+                let _alive = writer_alive;
                 let mut ping = tokio::time::interval_at(Instant::now() + PING, PING);
                 loop {
                     tokio::select! {
@@ -475,12 +500,16 @@ impl Host {
                 }
             });
             loop {
-                match tokio::time::timeout(SILENCE, source.next()).await {
-                    Ok(Some(Ok(Message::Text(t)))) => {
-                        let _ = tx.send(Ev::Ws(conn, Ws::Text(t.to_string())));
-                    }
-                    Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
-                    Ok(Some(Ok(_))) => {}
+                tokio::select! {
+                    next = tokio::time::timeout(SILENCE, source.next()) => match next {
+                        Ok(Some(Ok(Message::Text(t)))) => {
+                            let _ = tx.send(Ev::Ws(conn, Ws::Text(t.to_string())));
+                        }
+                        Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
+                        Ok(Some(Ok(_))) => {}
+                    },
+                    // The writer failed, or ended: nothing more can be sent on it.
+                    _ = &mut writer_gone => break,
                 }
             }
             writer.abort();
@@ -488,13 +517,23 @@ impl Host {
         });
     }
 
-    /// Before exiting: what was sent reaches the daemon if it can, within a moment.
+    /// Before exiting: the core has seen the writer send every notice up to the head (it
+    /// exits on the writer's `Drained`, or at its time). The connection is closed, and its end
+    /// is waited for, within a moment.
     async fn flush(&mut self) {
-        if let Some(ws) = self.ws.take() {
-            let _ = ws.send(Message::Close(None));
-            drop(ws);
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        let Some(ws) = self.ws.take() else { return };
+        let _ = ws.send(Message::Close(None));
+        drop(ws);
+        let conn = self.conn;
+        let rx = &mut self.rx;
+        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+            while let Some(ev) = rx.recv().await {
+                if matches!(ev, Ev::Ws(c, Ws::Down) if c == conn) {
+                    return;
+                }
+            }
+        })
+        .await;
     }
 }
 

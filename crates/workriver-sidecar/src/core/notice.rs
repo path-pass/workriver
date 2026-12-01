@@ -46,7 +46,7 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
         "compacted" => ToDaemon::Compacted { seq },
         // A body that cannot be read gives no notice: never a clean close made of a damaged
         // one (the empty lists and an unreadable list differ).
-        "closed" => ToDaemon::Closed { seq, outcome: de::<CloseOutcome>(b, "outcome")? },
+        "closed" => ToDaemon::Closed { seq, outcome: CloseOutcome::from_record(b.get("outcome")?)? },
         _ => return None,
     })
 }

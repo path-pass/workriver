@@ -196,7 +196,7 @@ impl History {
             let mut old = Rig::on(&path, 1);
             old.up();
             old.owed(vec![prompt("prompt:old/human", 1, "x")]);
-            old.step(Input::Ended { reason: Some("gone".into()), group: CloseOutcome::default() });
+            old.step(Input::Ended { reason: Some("gone".into()), group: CloseOutcome::default(), unlisted: false, left: CLOSE_ALL });
             2
         } else {
             1
@@ -379,7 +379,7 @@ impl History {
                 self.started_harness = true;
                 let (rd, wr) = os_pipe();
                 let failed = self.pipe_failed.clone();
-                self.pipe = Some(Pipe::new(wr, Box::new(move |_| failed.store(true, Ordering::SeqCst))));
+                self.pipe = Some(Pipe::new(wr, Box::new(move |_| failed.store(true, Ordering::SeqCst))).unwrap());
                 self.h.rd = Some(rd);
                 self.h.leader = true;
                 self.h.up = true;
@@ -409,9 +409,15 @@ impl History {
                     p.write(bytes.clone());
                 }
             }
-            Effect::EndHarness => {
+            Effect::Fence => {
                 if let Some(p) = &mut self.pipe {
                     p.close();
+                    self.pipe_closed = true;
+                }
+            }
+            Effect::EndHarness => {
+                if let Some(p) = &mut self.pipe {
+                    p.end();
                     self.pipe_closed = true;
                 }
                 if self.fence.is_none() {
@@ -504,6 +510,7 @@ impl History {
         if self.now >= deadline {
             end.past += 1;
         }
+        let left = end.e.deadline().saturating_duration_since(self.now);
         let acts = end.e.tick(self.now, LEADER, members, self.h.stdout_closed);
         let mut finished = None;
         for a in acts {
@@ -556,11 +563,11 @@ impl History {
         if f.leader.is_some() {
             // The loop lets go of a harness whose leader it reaped: its input with it.
             if let Some(p) = &mut self.pipe {
-                p.close();
+                p.end();
                 self.pipe_closed = true;
             }
         }
-        self.input(Input::Ended { reason: f.leader, group });
+        self.input(Input::Ended { reason: f.leader, group, unlisted: f.unlisted, left });
         // A group that could not be listed at the end is never recorded as a clean end with
         // nothing to say so.
         if clean && self.last_look_failed {

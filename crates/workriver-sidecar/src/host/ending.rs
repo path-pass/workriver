@@ -4,9 +4,13 @@
 //! it on a clock of its own; the loop performs what it returns.
 //!
 //! **Its deadlines are absolute** ([`Ending::next_due`]): they are set when the end begins
-//! and when it signals, and do not move however much the harness writes meanwhile. A group
-//! that cannot be listed is not taken for an empty one: the end goes on to its deadline and
-//! then says so ([`Finished::unlisted`]).
+//! and when it signals, and do not move however much the harness writes meanwhile. The end
+//! begins when the close was taken, not when its group is first looked at, so the commits
+//! before it count. **A look that comes late does what is overdue**: TERM and then KILL are
+//! given at the first look at or after their time, KILL no later than the deadline itself,
+//! and a KILL given at a look past the deadline gets one look more before the end finishes.
+//! A group that cannot be listed is not taken for an empty one: the end goes on to its
+//! deadline and then says so ([`Finished::unlisted`]).
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -61,9 +65,15 @@ pub struct Ending {
 }
 
 impl Ending {
-    /// An end begun at `now`; TERM is due `term_after` later at the latest.
-    pub fn new(now: Instant, term_after: Duration) -> Ending {
-        Ending { since: now, term_at: now + term_after, kill_at: None, termed: false, killed: false, leader: None, seen: Vec::new(), next_look: now, last: Some(Vec::new()) }
+    /// An end begun at `since` (when the close was taken, or the leader's exit seen); TERM is
+    /// due `term_after` later at the latest.
+    pub fn new(since: Instant, term_after: Duration) -> Ending {
+        Ending { since, term_at: since + term_after, kill_at: None, termed: false, killed: false, leader: None, seen: Vec::new(), next_look: since, last: Some(Vec::new()) }
+    }
+
+    /// The forced end's deadline: [`CLOSE_ALL`] after the end began.
+    pub fn deadline(&self) -> Instant {
+        self.since + CLOSE_ALL
     }
 
     /// The leader exited (held unreaped), with how. It is looked at again at once.
@@ -88,14 +98,17 @@ impl Ending {
     /// One look at the group (`leader`'s), with its members as the system lists them now.
     pub fn tick(&mut self, now: Instant, leader: u32, members: io::Result<Vec<u32>>, stdout_closed: bool) -> Vec<Act> {
         let mut acts = Vec::new();
+        let deadline = self.deadline();
         self.next_look = now + TICK;
-        if !self.termed && (self.leader.is_some() || now >= self.term_at) {
+        if !self.termed && (self.leader.is_some() || now >= self.term_at || now >= deadline) {
             self.termed = true;
-            self.kill_at = Some(now + CLOSE_KILL);
+            self.kill_at = Some((now + CLOSE_KILL).min(deadline));
             acts.push(Act::Signal(libc::SIGTERM));
         }
+        let mut killed_now = false;
         if self.termed && !self.killed && self.kill_at.is_some_and(|k| now >= k) {
             self.killed = true;
+            killed_now = true;
             acts.push(Act::Signal(libc::SIGKILL));
         }
         // A listing that fails is not an empty group: the last one stands, marked unknown.
@@ -108,7 +121,9 @@ impl Ending {
             }
         }
         let done = self.leader.is_some() && self.last.as_ref().is_some_and(Vec::is_empty) && stdout_closed;
-        if !done && now < self.since + CLOSE_ALL {
+        // Past the deadline the end finishes; a KILL given at this very look first gets the
+        // next one, so that what it ended is seen gone.
+        if !done && (now < deadline || killed_now) {
             return acts;
         }
         let mut f = Finished { leader: self.leader.clone(), unlisted: self.last.is_none(), ..Finished::default() };

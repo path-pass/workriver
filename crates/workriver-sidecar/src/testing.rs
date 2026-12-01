@@ -90,9 +90,9 @@ pub mod fake {
             match (delta, self.held.take()) {
                 (Some(piece), None) => {
                     self.held = Some(piece);
-                    Vec::new()
+                    vec![Fact::Streamed]
                 }
-                (Some(piece), Some(first)) => vec![joined(first + &piece)],
+                (Some(piece), Some(first)) => vec![Fact::Streamed, joined(first + &piece)],
                 (None, held) => held.map(joined).into_iter().chain(self.read_line(bytes, out)).collect(),
             }
         }
@@ -162,7 +162,7 @@ pub mod fake {
                 "withdrawn" => Fact::Withdrawn { id: id() },
                 "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "text": s("text")}) }),
                 // A streamed piece of a message's text.
-                "delta" => Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": s("text")}) }),
+                "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": s("text")}) })],
                 // A command's item, with the process the harness gives for it (4.3, 97).
                 "tool" => Fact::Output(Event { kind: "tool".into(), body: json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")}) }),
                 "quota" => Fact::Quota { until: o("until") },

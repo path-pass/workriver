@@ -94,6 +94,8 @@ impl Core {
             Fact::Compacted => {
                 self.row("compacted", json!({}));
             }
+            // The line is a streamed delta: it keeps no frame (4.1, decision 99).
+            Fact::Streamed => self.raw = None,
         }
     }
 
@@ -126,7 +128,9 @@ impl Core {
         if self.span.is_none() {
             self.begin_span();
         }
-        let turn = self.span.as_ref().expect("span").turn;
+        let span = self.span.as_mut().expect("span");
+        span.latest = Some(h.to_owned());
+        let turn = span.turn;
         self.harness_turns.insert(h.to_owned(), turn);
         self.running = Some(h.to_owned());
     }
@@ -139,14 +143,21 @@ impl Core {
             return self.log(format!("the end of a harness turn never seen: {h}"));
         };
         if let Some(span) = self.span.as_mut().filter(|s| s.turn == span_turn) {
-            span.last = Some(how);
-            span.usage = usage;
-            // A stop written for this span is settled by its turn's end (4.4).
-            let waiting = std::mem::take(&mut span.waiting);
-            for w in waiting {
-                if self.outcome_of(&w).is_none() {
-                    let o = if how == HarnessEnd::Interrupted { How::Done(Done::Interrupted { turn: span_turn }) } else { How::Done(Done::AlreadyEnded) };
-                    self.outcome(&w, o);
+            // Only the end of the span's latest harness turn says how the span's last turn
+            // ended; an earlier one's end, said again, does not.
+            if span.latest.as_deref().is_none_or(|l| l == h) {
+                span.last = Some(how);
+                span.usage = usage;
+            }
+            // A stop written for this span is settled by the end of the harness turn its
+            // interrupt named (4.4), never by another turn's of the same span.
+            if span.interrupt_turn.as_deref().is_none_or(|t| t == h) {
+                let waiting = std::mem::take(&mut span.waiting);
+                for w in waiting {
+                    if self.outcome_of(&w).is_none() {
+                        let o = if how == HarnessEnd::Interrupted { How::Done(Done::Interrupted { turn: span_turn }) } else { How::Done(Done::AlreadyEnded) };
+                        self.outcome(&w, o);
+                    }
                 }
             }
         }

@@ -38,9 +38,14 @@ impl Harness {
         }
     }
 
-    /// Closes the harness's input (6.1 step 4).
-    pub fn close_input(&mut self) {
+    /// The fence (6.1 step 1): nothing more is written to the harness; its input stays open.
+    pub fn fence(&mut self) {
         self.input.close();
+    }
+
+    /// Closes the harness's input (6.1 step 4), the fence first.
+    pub fn close_input(&mut self) {
+        self.input.end();
     }
 }
 
@@ -96,9 +101,18 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     let stderr = child.stderr.take().expect("piped");
     let stdin = child.stdin.take().expect("piped");
     let failed = ev.clone();
-    let input = Pipe::new(stdin, Box::new(move |e| {
+    let input = match Pipe::new(stdin, Box::new(move |e| {
         let _ = failed.send(Ev::InputFailed(e));
-    }));
+    })) {
+        Ok(p) => p,
+        Err(e) => {
+            // A harness whose input cannot be set up is not started: it is ended and reaped
+            // here, and the start failed.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("cannot set up the harness's input: {e}"));
+        }
+    };
     let out = ev.clone();
     std::thread::spawn(move || {
         lines(stdout, |line| {
@@ -119,16 +133,24 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     Ok(Harness { child, pid, start, input })
 }
 
-/// Each line of `r`, without its newline; a line over [`LINE`] is skipped whole.
-fn lines(r: impl Read, mut each: impl FnMut(Vec<u8>)) {
+/// Each line of `r`, without its newline. A line longer than [`LINE`] is cut there (4.1):
+/// its first [`LINE`] bytes are given as the line, once, and the rest of it up to the next
+/// newline is skipped without being kept.
+fn lines(r: impl Read, each: impl FnMut(Vec<u8>)) {
+    lines_within(r, LINE, each)
+}
+
+fn lines_within(r: impl Read, bound: usize, mut each: impl FnMut(Vec<u8>)) {
     let mut r = BufReader::new(r);
     loop {
         let mut line = Vec::new();
-        match (&mut r).take(LINE as u64 + 1).read_until(b'\n', &mut line) {
+        match (&mut r).take(bound as u64 + 1).read_until(b'\n', &mut line) {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
-        if line.last() != Some(&b'\n') && line.len() > LINE {
+        if line.last() != Some(&b'\n') && line.len() > bound {
+            line.truncate(bound);
+            each(line);
             // Skip the rest of a line that is too long, without keeping it.
             loop {
                 let Ok(buf) = r.fill_buf() else { return };
@@ -152,5 +174,29 @@ fn lines(r: impl Read, mut each: impl FnMut(Vec<u8>)) {
             line.pop();
         }
         each(line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lines_within;
+
+    fn cut(input: &[u8], bound: usize) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        lines_within(input, bound, |l| out.push(l));
+        out
+    }
+
+    #[test]
+    fn a_line_up_to_the_bound_is_whole_and_a_longer_one_keeps_its_head_once() {
+        // Below, at and one over the bound, then a short line: the long one gives its head.
+        assert_eq!(cut(b"abc\nok\n", 4), vec![b"abc".to_vec(), b"ok".to_vec()]);
+        assert_eq!(cut(b"abcd\nok\n", 4), vec![b"abcd".to_vec(), b"ok".to_vec()]);
+        assert_eq!(cut(b"abcde\nok\n", 4), vec![b"abcd".to_vec(), b"ok".to_vec()]);
+        assert_eq!(cut(b"abcdefghij\nok\n", 4), vec![b"abcd".to_vec(), b"ok".to_vec()]);
+        // At the end of the output, with no newline: the same, and nothing after it.
+        assert_eq!(cut(b"ok\nabcde", 4), vec![b"ok".to_vec(), b"abcd".to_vec()]);
+        assert_eq!(cut(b"ok\nabcd", 4), vec![b"ok".to_vec(), b"abcd".to_vec()]);
+        assert_eq!(cut(b"ok\nabc", 4), vec![b"ok".to_vec(), b"abc".to_vec()]);
     }
 }

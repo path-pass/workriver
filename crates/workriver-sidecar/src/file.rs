@@ -390,6 +390,9 @@ const MAX_SEQ: u64 = i64::MAX as u64;
 /// for it.
 pub struct Reader {
     conn: Connection,
+    /// The file has `event.raw`: a format-1 file written before it was added (decision 98)
+    /// has not, until a writer of this version opens it; read-only, its frames are none.
+    raw: bool,
 }
 
 impl Reader {
@@ -399,7 +402,10 @@ impl Reader {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         match format_of(&conn)? {
-            Some(f) if f == FORMAT => Ok(Reader { conn }),
+            Some(f) if f == FORMAT => {
+                let raw = conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('event') WHERE name = 'raw')", [], |r| r.get(0))?;
+                Ok(Reader { conn, raw })
+            }
             other => Err(rusqlite::Error::InvalidColumnType(0, format!("format {other:?}"), rusqlite::types::Type::Text)),
         }
     }
@@ -447,7 +453,7 @@ impl Reader {
             return RecordRead::Found(Recorded::Done(how));
         }
         if a.kind == "close" && a.state == Step::Done
-            && let Ok(outcome) = serde_json::from_value::<CloseOutcome>(o.clone())
+            && let Some(outcome) = CloseOutcome::from_record(o)
         {
             return RecordRead::Found(Recorded::Closed(outcome));
         }
@@ -464,17 +470,20 @@ impl Reader {
     /// [`Item::Large`], so the page stays within it and the reader can go on.
     pub fn read(&self, q: &Read) -> rusqlite::Result<Vec<Item>> {
         let limit = q.limit.clamp(1, PAGE_ROWS) as i64;
+        // Positions beyond the largest `seq` SQLite holds: after one, nothing; before one,
+        // every row.
         let (cmp, order, at) = match q.from {
             Page::After(s) if s >= MAX_SEQ => return Ok(Vec::new()),
             Page::After(s) => (">", "ASC", s as i64),
-            Page::Before(s) => ("<", "DESC", s.min(MAX_SEQ) as i64),
+            Page::Before(s) if s > MAX_SEQ => ("<=", "DESC", i64::MAX),
+            Page::Before(s) => ("<", "DESC", s as i64),
             Page::End => ("<=", "DESC", i64::MAX),
         };
-        let raw_len = if q.raw { "COALESCE(length(CAST(raw AS BLOB)), 0)" } else { "0" };
+        let (raw_len, raw_col) = if q.raw && self.raw { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
         let sql = format!(
             "SELECT seq, generation, turn, kind, at, length(CAST(body AS BLOB)), {raw_len},
                     CASE WHEN length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN body END,
-                    CASE WHEN ?4 AND length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN raw END
+                    CASE WHEN ?4 AND length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN {raw_col} END
              FROM event
              WHERE seq {cmp} ?1 AND (?5 IS NULL OR turn = ?5) AND (?6 IS NULL OR kind = ?6) AND (?4 OR kind <> '{FRAME}')
              ORDER BY seq {order} LIMIT ?2"
@@ -512,14 +521,18 @@ impl Reader {
     }
 
     /// A piece of a row's body or frame: at most `len` bytes from `offset`, as stored.
+    /// A position beyond any row's, an offset beyond SQLite's range or a frame the file has
+    /// no column for gives nothing.
     pub fn part(&self, seq: u64, part: Part, offset: usize, len: usize) -> rusqlite::Result<Vec<u8>> {
         let col = match part {
             Part::Body => "body",
-            Part::Raw => "raw",
+            Part::Raw if self.raw => "raw",
+            Part::Raw => return Ok(Vec::new()),
         };
+        let (Ok(seq), Some(from)) = (i64::try_from(seq), i64::try_from(offset).ok().and_then(|o| o.checked_add(1))) else { return Ok(Vec::new()) };
         let len = len.min(PAGE_BYTES) as i64;
         self.conn
-            .query_row(&format!("SELECT substr(CAST({col} AS BLOB), ?2, ?3) FROM event WHERE seq = ?1"), params![seq.min(MAX_SEQ) as i64, offset as i64 + 1, len], |r| {
+            .query_row(&format!("SELECT substr(CAST({col} AS BLOB), ?2, ?3) FROM event WHERE seq = ?1"), params![seq, from, len], |r| {
                 Ok(match r.get_ref(0)? {
                     ValueRef::Blob(b) | ValueRef::Text(b) => b.to_vec(),
                     _ => Vec::new(),

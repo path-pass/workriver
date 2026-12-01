@@ -160,6 +160,10 @@ pub enum Fact {
     /// A notice event; `show`: the user must see it (a `notice` frame).
     Notice { text: String, level: String, show: bool },
     Compacted,
+    /// The line is a streamed delta (4.1, decision 99): it keeps no frame, whether its piece is
+    /// given now as a `delta` row or joined with a later one's. An adapter says it of every
+    /// delta line; a line it is not said of keeps its frame (a `delta` row never takes it).
+    Streamed,
 }
 
 /// One harness's adapter (section 10).

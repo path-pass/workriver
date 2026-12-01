@@ -230,7 +230,7 @@ fn a_new_generation_loads_no_earlier_request_body() {
             r.harness(json!({"t": "echo", "id": id, "turn": format!("h{i}")}));
             r.harness(json!({"t": "ended", "turn": format!("h{i}"), "how": "completed"}));
         }
-        r.step(Input::Ended { reason: None, group: Default::default() });
+        r.step(Input::Ended { reason: None, group: Default::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
     }
     let (_, loaded) = Writer::open(&path, 2).unwrap();
     assert_eq!(loaded.actions.len(), 32);
@@ -244,4 +244,62 @@ fn a_new_generation_loads_no_earlier_request_body() {
     let (_, loaded) = Writer::open(&path, 2).unwrap();
     let held = loaded.actions.iter().find(|a| a.id == "prompt:held/human").unwrap();
     assert_eq!(held.target, Some(json!({"prompt": {"text": "keep me"}})));
+}
+
+#[test]
+fn an_older_format_1_file_without_frames_is_read_before_any_writer_opens_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '1');
+             CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
+             CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
+             INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'message', 't', '{\"text\":\"hi\"}');",
+        )
+        .unwrap();
+    }
+    let r = Reader::open(&path).unwrap();
+    assert_eq!(rows(r.page(Page::After(0), 10).unwrap()).len(), 1);
+    let with_frames = rows(r.read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap());
+    assert_eq!(with_frames.iter().map(|x| x.raw.clone()).collect::<Vec<_>>(), vec![None]);
+    assert!(r.part(1, Part::Raw, 0, 10).unwrap().is_empty());
+    assert_eq!(r.part(1, Part::Body, 0, 6).unwrap(), b"{\"text".to_vec());
+    // Read-only: the file is as it was.
+    let has_raw: bool = rusqlite::Connection::open(&path).unwrap().query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('event') WHERE name = 'raw')", [], |x| x.get(0)).unwrap();
+    assert!(!has_raw);
+}
+
+#[test]
+fn positions_beyond_the_signed_range_neither_alias_nor_omit_a_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let (mut w, _) = Writer::open(&path, 1).unwrap();
+    let top = i64::MAX as u64;
+    w.commit(&Tx { rows: vec![row(1, "message", json!({"n": 1})), row(2, "message", json!({"n": 2})), row(top, "message", json!({"n": 3}))], actions: vec![] }).unwrap();
+    let r = Reader::open(&path).unwrap();
+    assert_eq!(r.page(Page::Before(u64::MAX), 2).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![2, top]);
+    assert_eq!(r.page(Page::Before(top), 5).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![1, 2]);
+    assert_eq!(r.page(Page::After(top - 1), 5).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![top]);
+    assert_eq!(r.part(top, Part::Body, 0, 2).unwrap(), b"{\"".to_vec());
+    assert!(r.part(u64::MAX, Part::Body, 0, 2).unwrap().is_empty());
+    assert!(r.part(top + 1, Part::Body, 0, 2).unwrap().is_empty());
+    assert!(r.part(1, Part::Body, usize::MAX, 2).unwrap().is_empty());
+    assert!(r.part(1, Part::Body, i64::MAX as usize, 2).unwrap().is_empty());
+}
+
+#[test]
+fn a_recorded_close_that_lacks_its_lists_is_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let (mut w, _) = Writer::open(&path, 1).unwrap();
+    for (id, outcome) in [("close:a/1", json!({})), ("close:b/1", json!({"other": true})), ("close:c/1", json!({"ended": [], "alive": [], "unverifiable": []}))] {
+        let a = Action { id: id.into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state: Step::Done, outcome: Some(outcome), seq: Some(1), at: "t".into() };
+        w.commit(&Tx { rows: vec![], actions: vec![a] }).unwrap();
+    }
+    let r = Reader::open(&path).unwrap();
+    assert_eq!(r.recorded("close:a/1"), RecordRead::Unreadable);
+    assert_eq!(r.recorded("close:b/1"), RecordRead::Unreadable);
+    assert!(matches!(r.recorded("close:c/1"), RecordRead::Found(Recorded::Closed(_))));
 }

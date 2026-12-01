@@ -73,8 +73,10 @@ pub enum Input {
     /// The connection took every frame handed to it so far.
     Drained,
     /// The harness's processes are gone, or what is left of them at the forced end: its
-    /// leader exited (and was reaped) and its group was signalled (2.8, 6.1).
-    Ended { reason: Option<String>, group: CloseOutcome },
+    /// leader exited (and was reaped) and its group was signalled (2.8, 6.1). `unlisted`: the
+    /// group could not be listed when the end finished. `left`: what is left of the forced
+    /// end's time, which is all an exit may still wait (2.8 step 4).
+    Ended { reason: Option<String>, group: CloseOutcome, unlisted: bool, left: Duration },
     Timer(Timer),
     /// TERM, INT or HUP: a close by hand (2.5).
     Signal,
@@ -114,7 +116,13 @@ pub enum Effect {
     Send(ToDaemon),
     SetTimer(Timer, Duration),
     StartHarness(Command),
-    /// Close the harness's input and end its group (6.1 step 4); [`Input::Ended`] follows.
+    /// The fence (6.1 step 1): nothing more is written to the harness. What is queued for it
+    /// and a write under way are dropped, and its input stays open. **It is performed before
+    /// anything of a close is committed**, the close's own row included, so no write can be
+    /// completing while the file already says the close was read.
+    Fence,
+    /// Close the harness's input and end its group (6.1 step 4), the fence first if it was not
+    /// performed yet; [`Input::Ended`] follows.
     EndHarness,
     Reconnect(Retry),
     Exit(i32),
@@ -168,7 +176,8 @@ struct SpanState {
     interrupt_turn: Option<String>,
     /// The stops of this span still without an outcome.
     waiting: Vec<String>,
-    /// How its last harness turn ended.
+    /// The latest harness turn that ran in it, and how it ended.
+    latest: Option<String>,
     last: Option<crate::adapter::HarnessEnd>,
     usage: Option<Value>,
 }
@@ -186,7 +195,7 @@ struct SpanEnd {
 enum Link {
     Down,
     /// `cursor`: none until `events` arrives; then the `seq` of the last notice sent.
-    Up { cursor: Option<u64>, deferred: Vec<ToDaemon> },
+    Up { cursor: Option<u64> },
 }
 
 /// Why the core closes (6.1).
@@ -221,8 +230,13 @@ pub struct Core {
     notices: Vec<(u64, ToDaemon)>,
     /// The harness's line being handled: it goes into the first row it gives (4.1).
     raw: Option<Vec<u8>>,
-    /// Frames handed to the connection since it last said it took them.
+    /// Frames handed to the connection since it last said it took them, every kind counted.
     unacked: usize,
+    /// Frames that answer the daemon and are no row's notice (`busy`, an outcome given
+    /// again), waiting for room in the window: one per action, the latest.
+    replies: Vec<ToDaemon>,
+    /// `head` is due when there is room.
+    head_due: bool,
 
     actions: HashMap<String, Act>,
     /// Prompts read and not written: the queue (4.4).
@@ -252,8 +266,13 @@ pub struct Core {
     link: Link,
     refused: Option<Then>,
     closing: Option<Closing>,
-    /// An exit that waits for `events`, so that its last notices are sent.
+    /// An exit that waits for the connection to take every notice up to the head.
     exit_pending: Option<i32>,
+    /// What is left of the forced end's time when the harness's end finished: all an exit
+    /// may wait (2.8 step 4).
+    budget: Option<Duration>,
+    /// The fence was performed.
+    fenced: bool,
     /// An `owed` is being read: a close in it is completed after the rest of its set.
     in_owed: bool,
     /// The `closed` row, once written.
@@ -283,6 +302,8 @@ impl Core {
             notices: Vec::new(),
             raw: None,
             unacked: 0,
+            replies: Vec::new(),
+            head_due: false,
             actions: HashMap::new(),
             held: VecDeque::new(),
             prompt_out: None,
@@ -305,6 +326,8 @@ impl Core {
             refused: None,
             closing: None,
             exit_pending: None,
+            budget: None,
+            fenced: false,
             in_owed: false,
             closed_row: None,
             exited: false,
@@ -363,9 +386,18 @@ impl Core {
             Input::Drained => {
                 self.unacked = 0;
                 self.pump();
+                if self.exit_pending.is_some() && self.caught_up() {
+                    self.exit_now();
+                }
             }
-            Input::Ended { reason, group } => {
+            Input::Ended { reason, group, unlisted, left } => {
                 self.harness = Harness::Gone;
+                self.budget = Some(left);
+                if unlisted {
+                    // The outcome's lists cannot say it: what the group held at the end is not
+                    // known, and the user is told so beside the outcome.
+                    self.row("notice", json!({"text": "the harness's process group could not be listed when its end finished: whether anything of it is still running is not known", "level": "warning", "show": true}));
+                }
                 let reason = self.stop_reason.clone().or(reason);
                 self.gone(reason, group);
             }
@@ -408,8 +440,10 @@ impl Core {
     fn make_row(&mut self, kind: &str, body: Value) -> Row {
         self.seq += 1;
         self.first.get_or_insert(self.seq);
-        // One frame, one row: the first row a line gives holds it (4.1).
-        let raw = self.raw.take().filter(|_| keeps_raw(kind));
+        // One frame, one row: the first row a line gives that keeps a frame holds it (4.1). A
+        // delta row never takes it: a line the adapter said is a streamed delta has none left,
+        // and a line that is not one keeps it for its own row, or a `frame` row.
+        let raw = if keeps_raw(kind) { self.raw.take() } else { None };
         Row { seq: self.seq, generation: self.launch.generation, turn: self.turn, kind: kind.to_owned(), at: self.at.clone(), body, raw }
     }
 
@@ -420,6 +454,8 @@ impl Core {
         if outcome.is_some() {
             a.outcome = outcome;
             a.seq = seq;
+            // A request with its outcome needs its body no more: the file keeps it.
+            a.target = None;
         }
         let a = a.clone();
         // A row first written in this transaction keeps its request; else only its state.
@@ -505,35 +541,71 @@ impl Core {
 
     // ---- the connection -----------------------------------------------------------------
 
-    fn send(&mut self, frame: ToDaemon) {
-        match &mut self.link {
-            Link::Down => {}
-            // Before `events` it sends nothing but `hello` (3.5).
-            Link::Up { cursor: None, deferred } => deferred.push(frame),
-            Link::Up { cursor: Some(_), .. } => {
-                self.unacked += 1;
-                self.effects.push(Effect::Send(frame));
-            }
+    /// A frame that answers the daemon and is no row's notice (`busy`, an outcome given again):
+    /// it waits for room in the connection's window as a notice does, one per action (the
+    /// latest), and [`Core::pump`] sends it. Before `events` nothing but `hello` is sent (3.5).
+    fn reply(&mut self, frame: ToDaemon) {
+        if matches!(self.link, Link::Down) {
+            return;
         }
+        let key = reply_key(&frame);
+        self.replies.retain(|r| reply_key(r) != key);
+        self.replies.push(frame);
+        self.pump();
     }
 
-    /// Sends, in `seq` order, the notices of committed rows above the cursor, as many as the
-    /// connection's window has room for; [`Input::Drained`] makes room again.
+    /// Hands the connection what its window has room for: every frame counts, whatever it is.
+    /// First the replies, each checked as it is sent (an outcome given again only at or below
+    /// the cursor, 3.5; `busy` only for a prompt still held), then `head`, then, in `seq`
+    /// order, the notices of committed rows above the cursor. [`Input::Drained`] makes room
+    /// again.
     fn pump(&mut self) {
-        let Link::Up { cursor: Some(cursor), .. } = self.link else { return };
+        let Link::Up { cursor: Some(cursor) } = self.link else { return };
+        let mut room = WINDOW.saturating_sub(self.unacked);
+        while room > 0 && !self.replies.is_empty() {
+            let f = self.replies.remove(0);
+            let current = match &f {
+                ToDaemon::Outcome { seq, .. } => *seq <= cursor,
+                ToDaemon::Busy { action } => self.held.contains(action),
+                _ => true,
+            };
+            if current {
+                room -= 1;
+                self.unacked += 1;
+                self.effects.push(Effect::Send(f));
+            }
+        }
+        if room > 0 && self.head_due {
+            self.head_due = false;
+            if self.committed > self.head_sent {
+                self.head_sent = self.committed;
+                room -= 1;
+                self.unacked += 1;
+                self.effects.push(Effect::Send(ToDaemon::Head { head: self.committed }));
+            }
+        }
         let from = self.notices.partition_point(|(s, _)| *s <= cursor);
-        let upto = self.notices.partition_point(|(s, _)| *s <= self.committed).min(from + WINDOW.saturating_sub(self.unacked));
+        let upto = self.notices.partition_point(|(s, _)| *s <= self.committed).min(from + room);
         if from >= upto {
             return;
         }
         self.unacked += upto - from;
         let frames: Vec<ToDaemon> = self.notices[from..upto].iter().map(|(_, n)| n.clone()).collect();
-        self.link = Link::Up { cursor: Some(self.notices[upto - 1].0), deferred: Vec::new() };
+        self.link = Link::Up { cursor: Some(self.notices[upto - 1].0) };
         self.effects.extend(frames.into_iter().map(Effect::Send));
     }
 
+    /// The connection took every frame handed to it, and every notice up to the head was
+    /// handed to it.
+    fn caught_up(&self) -> bool {
+        let Link::Up { cursor: Some(c) } = self.link else { return false };
+        self.unacked == 0 && self.notices.partition_point(|(s, _)| *s <= c) == self.notices.partition_point(|(s, _)| *s <= self.committed)
+    }
+
     fn connected(&mut self) {
-        self.link = Link::Up { cursor: None, deferred: Vec::new() };
+        self.link = Link::Up { cursor: None };
+        self.replies.clear();
+        self.head_due = false;
         self.unacked = 1;
         let up = self.harness == Harness::Up;
         let hello = Hello {
@@ -555,6 +627,7 @@ impl Core {
 
     fn disconnected(&mut self) {
         self.link = Link::Down;
+        self.replies.clear();
         if self.exit_pending.is_some() {
             return self.exit_now();
         }
@@ -659,23 +732,14 @@ impl Core {
             None => self.committed,
         };
         let cursor = after.max(floor);
-        let deferred = match std::mem::replace(&mut self.link, Link::Up { cursor: Some(cursor), deferred: Vec::new() }) {
-            Link::Up { deferred, .. } => deferred,
-            Link::Down => Vec::new(),
-        };
-        for f in deferred {
-            // An outcome given again only when its row is at or below the cursor: above it,
-            // the cursor brings it in its turn (3.5).
-            if let ToDaemon::Outcome { seq, again: true, .. } = &f
-                && *seq > cursor
-            {
-                continue;
-            }
-            self.unacked += 1;
-            self.effects.push(Effect::Send(f));
+        if matches!(self.link, Link::Down) {
+            return;
         }
+        self.link = Link::Up { cursor: Some(cursor) };
         self.pump();
-        self.exit_now();
+        if self.exit_pending.is_some() && self.caught_up() {
+            self.exit_now();
+        }
     }
 
     // ---- requests -----------------------------------------------------------------------
@@ -689,12 +753,17 @@ impl Core {
                 if a.kind != "close"
                     && let Ok(how) = serde_json::from_value::<How>(o.clone())
                 {
-                    self.send(ToDaemon::Outcome { seq, action: r.action.clone(), how, again: true });
+                    self.reply(ToDaemon::Outcome { seq, action: r.action.clone(), how, again: true });
                 }
             } else if self.held.contains(&r.action) {
-                self.send(ToDaemon::Busy { action: r.action.clone() });
+                self.reply(ToDaemon::Busy { action: r.action.clone() });
             }
             return;
+        }
+        if r.what == What::Close {
+            // Before the close's row: nothing of a close is durable while a write may still be
+            // completing (6.1 step 1).
+            self.fence();
         }
         self.accept(&r);
         let id = r.action.clone();
@@ -705,7 +774,7 @@ impl Core {
                 self.held.push_back(id.clone());
                 self.try_held();
                 if self.held.contains(&id) {
-                    self.send(ToDaemon::Busy { action: id });
+                    self.reply(ToDaemon::Busy { action: id });
                 }
             }
             What::Stop { turn } => self.stop(&id, turn),
@@ -939,6 +1008,8 @@ impl Core {
             return;
         }
         self.closing = Some(Closing { action: action.clone() });
+        // The fence comes before anything of the close is committed (6.1 step 1).
+        self.fence();
         if let Some(id) = &action {
             // A close is idempotent on its generation: its row is `possibly_issued` (6.1
             // step 1); from here nothing is written to the harness.
@@ -986,20 +1057,33 @@ impl Core {
         self.exit(0);
     }
 
+    /// The fence (6.1 step 1), once, for a harness that may have a pipe: from here nothing
+    /// is written to it.
+    fn fence(&mut self) {
+        if !self.fenced && matches!(self.harness, Harness::Starting | Harness::Up) {
+            self.fenced = true;
+            self.effects.push(Effect::Fence);
+        }
+    }
+
+    /// Exits once what was written is reported: with a connection, when it has taken every
+    /// notice up to the head, the last (`closed` or `stopped`) included. Nothing but `hello`
+    /// goes before `events` (3.5), and the daemon sends it right after the first `owed`, so
+    /// that is waited for too. The wait is within what is left of the forced end (2.8 step 4;
+    /// [`EXIT_WAIT`] when no harness was ended); with nothing left, or no connection, it
+    /// exits at once and the daemon reads the file.
     fn exit(&mut self, status: i32) {
         self.flush();
-        if matches!(self.link, Link::Up { cursor: None, .. }) {
-            // Nothing but `hello` goes before `events` (3.5), and the daemon sends it right
-            // after the first `owed`: wait for it, so that `closed` or `stopped` is reported
-            // and not only written.
-            if self.exit_pending.is_none() {
-                self.exit_pending = Some(status);
-                self.effects.push(Effect::SetTimer(Timer::Exit, EXIT_WAIT));
-            }
+        let wait = self.budget.unwrap_or(EXIT_WAIT);
+        if matches!(self.link, Link::Down) || self.caught_up() || wait.is_zero() {
+            self.exited = true;
+            self.effects.push(Effect::Exit(status));
             return;
         }
-        self.exited = true;
-        self.effects.push(Effect::Exit(status));
+        if self.exit_pending.is_none() {
+            self.exit_pending = Some(status);
+            self.effects.push(Effect::SetTimer(Timer::Exit, wait));
+        }
     }
 
     fn exit_now(&mut self) {
@@ -1017,10 +1101,9 @@ impl Core {
             }
             Timer::Head => {
                 self.head_set = false;
-                if matches!(self.link, Link::Up { cursor: Some(_), .. }) && self.committed > self.head_sent {
-                    self.head_sent = self.committed;
-                    self.unacked += 1;
-                    self.effects.push(Effect::Send(ToDaemon::Head { head: self.committed }));
+                if matches!(self.link, Link::Up { cursor: Some(_) }) && self.committed > self.head_sent {
+                    self.head_due = true;
+                    self.pump();
                 }
             }
             Timer::Exit => self.exit_now(),
@@ -1033,6 +1116,24 @@ impl Core {
                 }
             }
         }
+    }
+}
+
+/// Which reply a later one of the same action replaces.
+fn reply_key(f: &ToDaemon) -> (u8, &str) {
+    match f {
+        ToDaemon::Busy { action } => (0, action),
+        ToDaemon::Outcome { action, .. } => (1, action),
+        _ => (2, ""),
+    }
+}
+
+impl Core {
+    /// The bytes of request bodies the core holds in memory (a held prompt's text), for a test
+    /// that a request with its outcome holds none.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn held_bodies(&self) -> usize {
+        self.actions.values().filter_map(|a| a.target.as_ref()).map(|t| t.to_string().len()).sum()
     }
 }
 

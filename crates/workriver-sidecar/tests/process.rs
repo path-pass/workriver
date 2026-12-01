@@ -32,8 +32,9 @@ const WAIT: Duration = Duration::from_secs(10);
 
 /// The fake harness: the protocol of `testing::fake`, played by a script per prompt's text:
 /// `quick` (a turn that ends at once), `hold` (a turn that runs until stopped), `slow` (one
-/// that ends after 300 ms), `refuse` (an error reply), `deafen` (a turn that ends, then it
-/// reads nothing for 2 s), `chatty` (it ignores TERM, keeps talking every 5 ms and outlives
+/// that ends after 300 ms), `refuse` (an error reply), `gate` (a turn that ends, then it
+/// reads nothing until the file `FAKE_GATE` holds a close's row, and logs how much then
+/// reaches it), `chatty` (it ignores TERM, keeps talking every 5 ms and outlives
 /// its input), `tool` (a command's item with its own process), `closein` (it closes its own
 /// input and lives on). With `FAKE_LOG` it appends every line it reads, whole or cut short,
 /// to that file: what the harness itself received.
@@ -69,12 +70,6 @@ fn fake_harness() -> i32 {
                 let id = v["id"].clone();
                 match v["text"].as_str().unwrap_or_default() {
                     "refuse" => say(json!({"t": "refused", "id": id, "error": "no"})),
-                    "deafen" => {
-                        say(json!({"t": "started", "turn": t}));
-                        say(json!({"t": "echo", "id": id, "turn": t}));
-                        say(json!({"t": "ended", "turn": t, "how": "completed"}));
-                        std::thread::sleep(Duration::from_secs(2));
-                    }
                     "chatty" => {
                         // SAFETY: sets this process's disposition of one signal.
                         unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
@@ -101,6 +96,53 @@ fn fake_harness() -> i32 {
                         gone.wait().unwrap();
                         say(json!({"t": "tool", "item": "c2", "phase": "completed", "title": "gone", "pid": pid}));
                         say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                    }
+                    "gate" => {
+                        say(json!({"t": "started", "turn": t}));
+                        say(json!({"t": "echo", "id": id, "turn": t}));
+                        say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                        // It reads nothing until the file says a close was read; then it takes
+                        // whatever reaches it until nothing more comes for 200 ms, and logs
+                        // how much that was.
+                        let db = std::env::var("FAKE_GATE").unwrap();
+                        let until = Instant::now() + Duration::from_secs(60);
+                        while Instant::now() < until {
+                            let seen = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                                .and_then(|c| c.query_row("SELECT COUNT(*) FROM action WHERE kind = 'close'", [], |r| r.get::<_, i64>(0)))
+                                .unwrap_or(0);
+                            if seen > 0 {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        // SAFETY: changes the flags of this process's own standard input.
+                        let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
+                        unsafe { libc::fcntl(0, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+                        let mut got = 0;
+                        loop {
+                            match reader.fill_buf() {
+                                Ok([]) => break,
+                                Ok(b) => {
+                                    let k = b.len();
+                                    got += k;
+                                    reader.consume(k);
+                                }
+                                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                    let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+                                    // SAFETY: one valid pollfd.
+                                    if unsafe { libc::poll(&mut p, 1, 200) } <= 0 {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        // SAFETY: as above.
+                        unsafe { libc::fcntl(0, libc::F_SETFL, flags) };
+                        if let Some(mut l) = log.as_ref() {
+                            let _ = writeln!(l, "cut {got} drained");
+                        }
                     }
                     "closein" => {
                         say(json!({"t": "started", "turn": t}));
@@ -218,6 +260,7 @@ impl Instance {
             .env(SIDECAR_TOKEN, token)
             .env(AGENT_TOKEN, "agent-token")
             .env("FAKE_LOG", self.dir.join("harness.log"))
+            .env("FAKE_GATE", self.file())
             .env_remove(workriver_sidecar::host::FAIL)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -549,7 +592,7 @@ fn a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one() {
     {
         let mut r = Rig::on(&i.file(), 1);
         r.up();
-        r.step(workriver_sidecar::core::Input::Ended { reason: Some("gone".into()), group: Default::default() });
+        r.step(workriver_sidecar::core::Input::Ended { reason: Some("gone".into()), group: Default::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
     }
     let head = Reader::open(&i.file()).unwrap().head().unwrap();
     let mut child = i.spawn(None);
@@ -612,27 +655,38 @@ fn the_file_is_read_after_its_writer_is_killed_mid_write() {
     }
 }
 
-/// A close is a fence at the harness itself: what was not in its pipe when the close was
-/// read never reaches it, a write blocked on the full pipe included.
+/// A close is a fence at the harness itself: nothing that was not in its pipe when the file
+/// first said the close was read reaches it, a write blocked on the full pipe included. The
+/// sidecar is held right after that commit (`pause:close`); the harness, which read nothing
+/// until the close was in the file, takes whatever reaches it in that moment.
 fn nothing_reaches_the_harness_after_its_close_was_read() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
-    let mut child = i.spawn(None);
+    let mut child = i.spawn(Some("pause:close"));
     bind(&mut d, vec![]);
     up(&mut d);
-    // The harness ends a turn and then reads nothing for 2 s.
-    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "deafen") });
+    // The harness ends a turn and then reads nothing until the close is in the file.
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "gate") });
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the first turn's end");
     // A prompt larger than any pipe: its write blocks; then the close.
     let big = "b".repeat(400_000);
     d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, &big) });
     d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Working, turn: 2, .. })).expect("the large prompt written");
     d.send(&FromDaemon::Ask { request: close(1) });
+    let until = Instant::now() + WAIT;
+    let drained = loop {
+        if let Some((_, n, _)) = i.received().into_iter().find(|(_, _, head)| head == "drained") {
+            break n;
+        }
+        assert!(Instant::now() < until, "the harness never saw the close in the file");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(drained < 400_000, "the harness took {drained} bytes after the close was in the file");
+    std::fs::write(i.dir.join("resume"), b"").unwrap();
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(outcome(&mut d, "prompt:m2/human"), How::InDoubt(workriver_sidecar::protocol::Doubt::Gone));
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
-    // The harness woke after the close: it never received the large prompt whole.
-    std::thread::sleep(Duration::from_millis(2500));
+    // It never received the large prompt whole.
     let got = i.received();
     assert!(!got.iter().any(|(whole, size, _)| *whole && *size > 300_000), "{got:?}");
 }
