@@ -9,6 +9,11 @@ The main document is [README.md](README.md). Each section says its status.
 - **DIRECTION** (N2 for the sidecar and recovery, N3 for Claude): everything else. It is
   detailed and reviewed on its own before that segment starts. It says what revision 2 said
   where that is still right, and is not expanded here.
+- **N2's detail is [sidecar.md](sidecar.md)**: the process, the frames and their bounds,
+  the event position, the sidecar's file and action record, the Codex adapter, close and
+  sweep, N2's slices and its one-way doors. Wherever this file says "N2 sets it", "N2
+  says" or "to settle in N2", the answer is there; where a direction section here and
+  that file differ, that file holds (its section 13 lists each difference).
 
 Claude is hosted by **a Rust sidecar that speaks the local `claude`'s two-way JSON stream**.
 "Measured" below means the N0 probe (real subscription, `claude` 2.1.329 / 330 / 332) and
@@ -189,16 +194,41 @@ Measured:
   group, inside one deadline.
 - **Before each signal the sweep checks again**: the process's start time, account and
   marker. The N0 probes did not; the product must.
-- **An environment that cannot be read is "unverifiable", never "no marker".** macOS does
-  not show the environment of its own binaries (`/bin/sleep`, `/bin/sh`). A close's outcome
-  lists three kinds: ended, alive, unverifiable. Unverifiable processes are not signalled.
+- **An environment that cannot be read is never "no marker".** macOS does not show the
+  environment of its own binaries (`/bin/sleep`, `/bin/sh`). A close's outcome lists three
+  kinds: ended, alive, unverifiable.
+- **What ties a process to an agent decides whether it may be ended without a readable
+  marker** (the user's decision 93, «不正常退出按进程树我能理解» / «进程树可以»; it replaces "a
+  process whose marker cannot be read is listed and not ended" for the first case):
+  - **At a close**, the harness is first let exit in its normal way (how it is asked is
+    each adapter's; for Codex its input is closed; the forced end of decision 87 bounds
+    it). What is still there after that and is tied
+    to the agent **by the process tree read while the harness lived, or by its session**,
+    is ended with the rest, each after its pid and start time are checked again, marker
+    readable or not.
+  - **At a crash** the tree is gone. Only a marker ties a process then, and one whose
+    marker cannot be read is not signalled.
+  "Unverifiable" is what could not be checked again before a signal, and is not signalled.
+- **A second marker where the harness gives one** (the user's decision 96): a variable of
+  the harness's own that names the session (Codex: `CODEX_THREAD_ID`). A process counts
+  as the agent's when it carries workriver's marker for this start or that variable
+  equal to `agent.session` with no readable marker of ours for another start. An extra clue only, with its limits in
+  [sidecar.md](sidecar.md) section 6.2.
+- **At a crash, also the session of each command process the dead generation recorded**
+  (the user's decision 97): the output keeps a command's process id, start time and
+  session, and the sweep takes what is in those sessions, checked again before a signal
+  ([sidecar.md](sidecar.md) sections 4.3, 6.4). Nothing is listed by working directory;
+  for what is still out of reach the page says it can be ended by hand or by restarting
+  the machine.
 - A process that cleared its environment is not found. That is the stated limit.
-- Ending leftover processes is the user's alone.
+- Ending leftover processes is the user's alone, with two exceptions the user decided: a
+  recorded harness whose sidecar is certainly gone (decision 88), and what a dead
+  generation left, ended before its agent is recovered (decision 94; section 7).
 
-To settle in N2/N3 (round 2's P2-7): only a process that an independent observation ties to
-this launch, with an unreadable marker, is listed as that agent's "unverifiable"; for the
-rest the page reports what the scan cannot see. The platform calls really used
-(`KERN_PROCARGS2`, `/proc/<pid>/environ`) are verified one by one.
+Settled in N2 ([sidecar.md](sidecar.md) sections 6.1 to 6.4; round 2's P2-7 asked for an
+independent observation that ties a process to its launch: it is the tree and the
+session). For the rest the page reports what the scan cannot see. The platform calls
+really used (`KERN_PROCARGS2`, `/proc/<pid>/environ`) are verified one by one.
 
 ## 6. Idle reminders and quota (direction, N2; the table is fixed)
 
@@ -225,7 +255,8 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   intent's channel what the task records. Delivered: keep the worker for questions and
   close it when none remain. Dropped: its review was dropped; close the worker.
 - Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
-  is pending) or `waiting_quota`; **nor when a close is accepted for it, or its team is
+  is pending; the card of a denial by Codex's automatic review counts for at most its 1
+  minute, [sidecar.md](sidecar.md) section 5.5) or `waiting_quota`; **nor when a close is accepted for it, or its team is
   `stopped`**.
 - One row in `reminder` per reminder sent (`subject_id`, `kind`, `stage`, `idle_since`), so
   none is sent twice for one idle period. The subject is the task for the first row of the
@@ -246,7 +277,11 @@ a message goes into the task's thread to the teamlead (an agent with no task: th
 channel; a blind worker: always its review's thread; the teamlead itself: to the manager, in the same place; a manager: the project
 channel, to the user). A later notice that gives the time fills `quota_until` and posts
 nothing more (section 12.3). No automatic switch of model,
-no automatic new worker, no "wake at reset".
+no automatic new worker, no "wake at reset": **workriver sends no prompt of its own** (the
+user's decision 89). The agent leaves `waiting_quota` by itself when its harness says the
+account may be used again: it is `idle` again and waiting messages are delivered by the
+ordinary rule. The message whose turn hit the limit is not sent again
+([sidecar.md](sidecar.md) section 8.2).
 
 ## 7. Recovery (direction, N2)
 
@@ -254,12 +289,19 @@ no automatic new worker, no "wake at reset".
 2. If that fails, a new session whose first prompt is the mechanism guide and the output of
    `workriver brief`.
 
+Before the new generation starts, what the dead one left running is ended: by its
+marker, by the second marker where the harness gives one, and by the sessions of its
+recorded command processes (the user's decisions 94, 96, 97). When it is up, the agent
+is told by one system message in its place that it was restarted and that what it had
+left running was ended where workriver could find it (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has both.
+
 - A manager and a teamlead are recovered by workriver. A worker is not: its teamlead sees it
   `stopped` and decides whether to resume it or replace it. For a different blind reviewer, the teamlead
   drops the task and makes a new blind review (§11).
 - **Closed is not recovered.** An accepted close is a fence for that agent
-  ([inputs.md](inputs.md) section 2.4): recovery leaves it alone. A close request before the start settles is refused. **A manager or teamlead the user closed stays closed until the user starts it
-  again**; the manager may not restart a teamlead the user closed. One that died by itself
+  ([inputs.md](inputs.md) section 2.4): recovery leaves it alone. A close asked while the agent is starting is accepted and waits as a row (the user's decision 86): the sidecar finds it first in what is owed and closes at once; a start is not called back. **A manager or teamlead the user closed stays closed until the user starts it
+  again**, and so does one whose processes the user ended because it did not answer (the
+  user's decision 95: its line shows a start button); the manager may not restart a teamlead the user closed. One that died by itself
   is recovered as before. While a teamlead is closed its intent shows it, and its workers
   may finish and deliver what they hold. A finished or stopped team's agents are not
   started again.
@@ -648,7 +690,9 @@ at a later one**: no step of the daemon spans two units of work with a wait betw
      first seen. Other passes make no fresh observation. `recorded` reads a local
      file of a generation known dead.
    - Whatever signals processes and waits for them (a sweep) is started, and its
-     completion is an event. A deadline is a timer that puts an event in the queue.
+     completion is an event. The orphaned harness in [sidecar.md](sidecar.md) section 6.5
+     is the one case where the observation sends a signal in this handling without
+     waiting for exit. A deadline is a timer that puts an event in the queue.
 
    If N2 finds one of these slow on a real machine (a spawn from a slow disk), that call
    is handed to another thread and its result comes back as an event; the consumer then
@@ -751,13 +795,21 @@ After a restart an owed close starts its sweep again under the same action id. T
 machine's action record keeps this one effect.
 
 For the callers in this table, `not known` leaves the generation, tokens and receipts as
-they are and signals no process. A new page machine settling the previous manager's
-delivery follows [inputs.md](inputs.md) section 4.10. N2 must say how the user can reach
+they are. Only when the sidecar is certainly gone may the observation signal its
+rechecked harness ([sidecar.md](sidecar.md) section 6.5). A new page machine settling
+the previous manager's delivery follows [inputs.md](inputs.md) section 4.10. N2 must say how the user can reach
 `dead` when a hung sidecar holds its lock, including a live child that never sends its
-first `hello`. In N1 a silent child leaves the row `starting`: Close stays disabled and a
-user's or teamlead's close is refused (`agent_starting`, decision 80). Silence alone neither
-fails the launch nor permits a second claim. N2 must let this launch end so the row cannot
-stay `starting` forever. The deadline or machine observation that permits it is open.
+first `hello`. In N1 a silent child leaves the row `starting`. **A user's or teamlead's
+close of a row `starting` is accepted and waits as a row** (the user's decision 86, which
+replaces decision 80: there is no refusal `agent_starting`, and the page does not disable
+Close). It is the fence; at the sidecar's `hello` it is first in `owed`, and the sidecar
+closes at once and writes no prompt; nothing calls a start back. Silence alone neither
+fails the launch nor permits a second claim. N2 lets this launch end so the row cannot
+stay `starting` forever: the launch deadline, at which the consumer ends the child it
+holds, and the user's sweep where it holds none ([sidecar.md](sidecar.md) sections 2.6
+and 2.7). A close that waits on a sidecar that never connects is settled when that
+deadline fails the launch: the generation is then known dead and the close follows the
+"dead" column above.
 
 `alive` is not asked: it is the binding the consumer holds. `dead` and `not known` are
 what the consumer observes on its machine while it handles one event: the observation and
@@ -791,7 +843,7 @@ sidecar reports their outcomes again. Then, per kind:
 
 | # | Notice | May change | Must match, besides 7.1 | Never |
 |---|---|---|---|---|
-| S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. X19 reconciles the reported `pending` set. A row `starting` stays so and gets `owed`, close first. Every running row (`idle`, `working`, `blocked`, `waiting_quota`, `lost`) takes the reported state and turn as S2 allows | The protocol's version | Moves a row `stopped`: a generation known dead is left only by a new one. Such a `hello` is refused and logged |
+| S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. X19 reconciles the reported `pending` set. A row `starting` stays so and gets `owed`, close first. Every running row (`idle`, `working`, `blocked`, `waiting_quota`, `lost`) takes the reported state and turn as S2 allows; from N2, a `hello` that says the quota is used up, for a `quota` notice already applied, leaves or makes the row `waiting_quota` and posts nothing ([sidecar.md](sidecar.md) section 8.2) | The protocol's version | Moves a row `stopped`: a generation known dead is left only by a new one. Such a `hello` is refused and logged |
 | S2 | First `state` reporting the harness up after `owed`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that generation, no close owed | Completes a fenced launch |
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked`, `waiting_quota` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked`, `waiting_quota` or `lost`, with no close accepted for the generation. With one accepted, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
@@ -915,7 +967,7 @@ for anything asked earlier of that agent.
 | Operation | The row, written in the command's or reaction's own unit | The command answers | Then |
 |---|---|---|---|
 | A teamlead's `agent stop` (T15) | An `order_receipt` with `origin = local`, `accepted`, the target as named (agent, generation, turn); its `order_id` is made there and is the action id. A generation the row has left, one known dead, or one whose close is accounted for: `confirmed`, `already_ended`, in the same unit, and nothing is owed | The order's id and the receipt as written | Published. Whether that turn runs is the sidecar's to say: `stopped` on a turn's end that names the order, else `already_ended` |
-| A teamlead's `agent close` (T16) | The same receipt for the close, **and the fence**, in one unit. Refused in that unit while the row is `starting`, or for a generation the row has left | The order's id and the receipt as written | Published; a connected sidecar closes at once. The `closed` notice records the outcome and confirms every receipt of that close |
+| A teamlead's `agent close` (T16) | The same receipt for the close, **and the fence**, in one unit. Accepted for a row `starting` too, where it waits for the sidecar's `hello` or the launch's failure (decision 86). Refused in that unit for a generation the row has left | The order's id and the receipt as written | Published; a connected sidecar closes at once. The `closed` notice records the outcome and confirms every receipt of that close |
 | workriver's own close (X2, X3, X12) | The fence, with `closed_by` `workriver`. No receipt: nobody asked. The outcome is `agent.close_outcome` | — | The same |
 | The user's stop or close | Its `agent_order` in P ([inputs.md](inputs.md) section 2.4): the page answers from it. On the agent's machine X5 accepts it in one unit: the `order_receipt`, and the fence for a close | The page shows "not delivered" until the receipt is there, then "in progress" | The same |
 | The user's sweep | Its `agent_order` and `order_receipt`. It names processes, not an agent, and is the machine's daemon's own | As above | 12.2 |
@@ -969,7 +1021,7 @@ pub trait Runtime: Send + Sync {
     /// Includes connections that have yet to bind.
     fn hang_up_all(&self);
     /// What this machine shows of a generation with no connection: `Dead` or `NotKnown`
-    /// (12.2). A local observation.
+    /// (12.2). May signal the recorded harness after its sidecar is gone (sidecar.md 6.5).
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// The action record of a generation known dead, read from its file (12.2).
     fn recorded(&self, agent: &AgentId, generation: u32, action: &ActionId) -> RecordRead;

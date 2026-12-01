@@ -83,7 +83,6 @@ shows*.
 | `no_target` | `not_accepted` | No such gate, request or agent on this side | "it is not there" | did not take effect | Nothing |
 | `agent_closed` | `not_accepted` | The agent named is closed | "the agent is closed" | did not take effect | @ someone else |
 | `agent_restarted` | `not_accepted` | The input names a generation the agent has left | "the agent restarted since; look at it as it is now" | did not take effect | Acts again if still wanted |
-| `agent_starting` | `not_accepted` | The named generation is starting, or a start request for the target manager or teamlead is pending | “It is starting. Close it once it has started.” | did not take effect | Waits for the launch to settle |
 | `intent_abandoned` | `not_accepted` | The intent is abandoned, or gone from P; the team is stopped | "the intent is abandoned" | did not take effect | Nothing |
 | `voided` | `not_accepted` | `void_at` is set | "voided" | did not take effect | Nothing |
 | `already_answered` | `not_accepted` | The gate has its answer; the request was answered; or another answer to it is in flight | "answered by another answer" | did not take effect | Nothing |
@@ -291,7 +290,48 @@ fits; `void_at` is empty; **and no other answer to that request is in flight**.
 - **A request opened by a turn that was already running when its team finished is still a
   request**: it is opened, shown and answered as any other, and blocks `intent done` until
   it settles. A notice of a new request for a generation that is closed is dropped.
-- No timeout. workriver never answers for the user. An agent never answers for another.
+- No timeout, with the one exception below (a `denied` request). workriver never answers
+  for the user. An agent never answers for another.
+- **Two kinds that are not an approval of an operation use this same request, answer and
+  receipt** ([sidecar.md](sidecar.md) section 5.5; the user's decisions 91, 92 and 100).
+  A **`question`**: the model asks the user; `shape` is `form` and the answer is
+  `answer`; it has no rule of its own. A **`denied`**: an automatic review denied an
+  action and the user may approve one retry; `shape` is `options` with the one option
+  `approve_retry`. It goes the same path as every approval and has one rule of its own,
+  a time limit:
+  - A `denied` request waits for nobody: its agent is not `blocked` by it and goes on.
+  - **It is `pending` for at most its time limit** (1 minute in the first version; the
+    sidecar's constant and the sidecar's timer, counted from the request's own time).
+    Unanswered at the limit, the sidecar settles it and reports it as it reports a
+    request the harness withdrew: `settled`, `withdrawn`. Nothing is written to the
+    harness, no answer row is written for the user, and no code is added. That row, a
+    `denied` request settled `withdrawn` with no answer, is the record "declined"; the
+    page says "not approved in time: recorded as declined". This side has no clock on
+    it: while the sidecar cannot be heard, the request stays `pending` here as any
+    request of a `lost` agent does.
+  - **While it is `pending` it is a pending approval in every rule that reads one, with
+    no exception by kind**: it is under "needs you" and posted to the user; its agent
+    gets no idle reminder ([runtime.md](runtime.md) section 6); `team finish` is refused;
+    a finished team's teamlead is not closed ([permissions.md](permissions.md) X3);
+    `intent done` is refused ([README.md](README.md) 9.1 items 9 and 11). Each lasts at
+    most the limit and ends without anybody's click.
+  - An answer after the limit is refused like any answer to a request that ended:
+    `not_accepted`, `request_ended`; one accepted here and read by the sidecar after the
+    limit ends `unconfirmed`, `not_issued`. An answer the sidecar wrote before the limit
+    is not cut off by it.
+  - Its `confirmed`, `accepted_by_harness` means "the approval was submitted". **The card
+    does not show what came of the retry** (a stated limit of decision 92, whose words
+    were that it would): no field ties a later command to the click, so the retry, if
+    the agent makes one, is a new command in its output and nothing on the card.
+  - **The page's sentences for a `denied` card are chosen by the request's `kind`** (the
+    i18n dictionaries only): "took effect" would read as "the retry ran", and
+    `request_ended`'s "the agent restarted and the request ended with it" is not what an
+    error reply to the approval is. The states of 1.2 are unchanged: `confirmed` is
+    "took effect" and `unconfirmed` with `request_ended` is "did not take effect"; only
+    the words beside them differ. sidecar.md 5.5 has the table.
+
+  Every cell of section 4 holds for both kinds as written; the limit is one more way a
+  request ends `withdrawn`.
 
 ### 2.4 Operation on an agent
 
@@ -325,13 +365,18 @@ the `agent_order`'s id) or `local` (a teamlead's command; `order_id` is made for
 | Kind | Accepted when | Otherwise |
 |---|---|---|
 | `stop` | The agent exists on this machine | `no_target`. (An older generation, or one known dead or whose close is accounted for: `confirmed`, `already_ended`, at acceptance. A turn that is not the running one: accepted, and the sidecar says `already_ended`) |
-| `close` | The agent exists on this machine, **is that generation** (including if already closed), and has no start pending | `agent_starting` (1.2); `no_target`; `agent_restarted` when it has moved to a newer generation: the user never saw that one, and a stale close never changes it |
+| `close` | The agent exists on this machine and **is that generation** (including if already closed, and **including while it is `starting`**) | `no_target`; `agent_restarted` when it has moved to a newer generation: the user never saw that one, and a stale close never changes it |
 | `sweep` | Always; it acts only on the processes it names | Each is checked again at the signal |
 
-While a recorded start of a manager or teamlead awaits execution, or an agent's row is
-`starting`, the page disables Close and gives the reason in 1.2. The page machine refuses
-the order on that check (W29). The target machine checks again at acceptance, including
-for a teamlead's close of a worker (T16). A refusal leaves the start in place.
+**A close of an agent that is starting is accepted and waits as a row** (the user's
+decision 86, replacing decision 80: the code `agent_starting` is gone and the page does
+not disable Close), for the user's close (W29) and a teamlead's close of a worker (T16)
+alike. The fence is set at acceptance. The sidecar gets the close first in what is owed
+at its `hello` and closes at once, writing no prompt; one that never connects has its
+close settled when the launch deadline fails the launch
+([sidecar.md](sidecar.md) section 2.7). A close names an existing generation. A launch already
+under way runs to its outcome. A start request saved before the user's close does not
+count, by the fence rule below.
 
 **A close is a fence, from the moment it is accepted.** In the accepting transaction:
 

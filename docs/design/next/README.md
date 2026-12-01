@@ -27,6 +27,7 @@ round 3 > revision 3.
 | [chat.md](chat.md) | Channels and threads, the one recipient, delivery, the interface, who reads and posts | **Fixed** (its section 9: direction) |
 | [permissions.md](permissions.md) | The permission inventory: every way in, one row each | **Fixed** (new in 3.1) |
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, the action record, models, commands **fixed** |
+| [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and action record, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
@@ -139,6 +140,9 @@ exchange, the mechanics of changing the page machine, upgrade. Each is detailed 
 starts. What these files say about them is revision 2 where it still holds, corrected by the
 decisions, and not expanded.
 
+N2 has its detail: [sidecar.md](sidecar.md). It has eleven one-way doors of its own, listed
+in its section 11 and not repeated in the table below, and changes none of the table's.
+
 ### 3.3 The one-way doors
 
 A one-way door is a decision later segments build on and could not undo without changing
@@ -163,7 +167,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 15 | Progress and result are two columns; **after `accepted` never `not_accepted`; a fixed set of reason codes; five states on the page** | [inputs.md](inputs.md) §1.2 | 3.1 |
 | 16 | Accept, act, confirm, record. **The sidecar marks `possibly_issued` before it writes; such an id is issued again only when the earlier write cannot have a second effect: the harness deduplicates, the effect is idempotent on its exact target, or the harness takes one answer per request and that request is still open. One answer in flight per request. Evidence matched to a receipt confirms it; a final uncertain receipt can only be promoted** | [inputs.md](inputs.md) §1.3, §1.4, §2.3; [runtime.md](runtime.md) §2 | 3.1 |
 | 17 | **One predicate, "project state is current", holds back accepting an input and starting a team from a delegation, and nothing else.** Inputs are then accepted in `ord`; settled means the team's row is `stopped`; history triggers nothing | [inputs.md](inputs.md) §1.6 | 3.1 |
-| 18 | **A close is a fence from its acceptance; a launch writes its row before spawning, and a close request is refused while a start is pending; what the user closed only the user starts again** | [inputs.md](inputs.md) §2.4 | 3.1 |
+| 18 | **A close is a fence from its acceptance; a launch writes its row before spawning, and a close asked while an agent is starting is accepted and waits as a row (decision 86); what the user closed only the user starts again**. An unbound agent is observed again on child exit or lock release, with the two file and process checks in §2.6 | [inputs.md](inputs.md) §2.4, [sidecar.md](sidecar.md) §2.6 | 3.1 |
 | 19 | The shape of chat: two kinds of channel; **a thread is a message's optional root, flat; at most one recipient per message, with its side fixed when written; a role recipient resolved at acceptance; a delivery accepted without a turn and bound to the turn the runtime returns; a post's turn recorded only when certain** | [chat.md](chat.md) §1–3 | 3.1 |
 | 20 | Chat's interface and that only it reaches its tables; **the caller passes the recipient and its side; the recipient's scope is checked at acceptance** | [chat.md](chat.md) §4, §5 | 3.1 |
 | 21 | **Every notice is one message with an @; nothing has a route of its own** | [chat.md](chat.md) §7 | 3.1 |
@@ -212,7 +216,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02
+### 3.4 The user's decisions of 2026-12-02, and decisions 86 to 100 of 2026-12-01
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -226,10 +230,25 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 77, 78 | «task assign的时候假如是盲审强制创建新的worker呢»; «可以»; «不对；盲审以后改成"指派时强制新建 worker"现在做；sandbox现在不做» | Assigning a blind review makes a new worker for it, in one step. That worker is the task's for its whole life: its thread only, no other task; after delivering it stays for questions until the teamlead closes it. Done now | section 5.4; [permissions.md](permissions.md) §2, T6, T6a; [chat.md](chat.md) §5; [data.md](data.md) §6.2 `agent` |
 | 77 | «现在intent里的sandbox agent也可以用同样的机制，sandbox是切断网络等隔离起来绝对防止信息外发» | Later, not now and not designed: a sandbox agent by the same mechanism (section 9.2) | section 9.2 |
 | 79 | «b 我觉得b逻辑上更简单» | An idle worker with a task assigned and not started is reminded in that task's thread, as for a task it is doing. Two cases only: a worker that has a task; a worker that has none | [runtime.md](runtime.md) §6 |
-| 80 | «启动中系统知道？ui上启动中不让按关闭不就行了» | While a manager or teamlead has a start request pending, or an agent is starting, Close is disabled. A close request is refused with the reason: “It is starting. Close it once it has started.” The pending start stands | [inputs.md](inputs.md) §2.4; [permissions.md](permissions.md) W29, T16, X11 |
+| 80 | «启动中系统知道？ui上启动中不让按关闭不就行了» | **Replaced by decision 86 below.** It was: While a manager or teamlead has a start request pending, or an agent is starting, Close is disabled. A close request is refused with the reason: “It is starting. Close it once it has started.” The pending start stands | [inputs.md](inputs.md) §2.4; [permissions.md](permissions.md) W29, T16, X11 |
 | 81 | «系统机制不变 底层是新的id 但是人类识别用的ixx的id保持一致 怎么样»; «任务编号本身系统id也是独立的吧，那新的intent里从头开始更好理解吧» | Superseding makes a new intent with the same display number. Task numbers start again at 1. The page groups earlier attempts under the present one. A split gets a new number | sections 5.1, 7.2; [data.md](data.md) §6; [permissions.md](permissions.md) W15–W16 |
 | 83 | «直接改成加队列吧 队列的实现用什么»; «等等 我的理解是这个队列是sidecar用的 sidecar读取然后安排agent 所以读取到关闭 能瞬间关闭 理解一致吗»; «准确说是个订阅模型？sidecar订阅主进程 ，然后自己内部queue？» | Work on one agent is ordered by a queue, and the queue is the sidecar's. What is asked of an agent is a row; the sidecar subscribes to what is owed and orders and carries it out, so a close it reads takes effect at once; the outcome comes back as a notice. The daemon never calls a sidecar and waits, and applies each sidecar's notices in order (by its one consumer, decision 85) | [runtime.md](runtime.md) §2, §12; [code.md](code.md) §2, §5 rows 4, 5; [permissions.md](permissions.md) X6–X8, X18, X23, X25; [inputs.md](inputs.md) §1.3, §2.4 |
 | 85 | «我原来的image是主进程只有一个pub 所有的事件都进去（或者分topi），sidecar订阅 是自己的事件就进自己的queue处理 ，不是的就丢弃？»; «回来就是一反向的，sidecar—》主进程的queue的意思？»; «两个方向在主进程里是2个queue还是1个». The sketch: in the main process a box "event 分发" fed from outside, with a line to each sidecar; each sidecar has its own queue before its agent; arrows from the sidecars back to a box "接收用 queue" in the main process, which feeds "单一消费者" | In the daemon, out: one dispatch, no queue; it reads what is owed from rows and sends it to that agent's sidecar only (not to all for each to discard: a blind worker's sidecar must not receive another agent's content). In: one queue for the whole daemon and one consumer, which alone writes what is so, binds, publishes and spawns. No task per agent. The dispatch needs no list of recipients: the agent is on the request's row, and the connection is the consumer's map | [runtime.md](runtime.md) §12.1 item 4, §12.7, §12.8; [code.md](code.md) §2, §4.3, §5 row 5; [permissions.md](permissions.md) X6, X8, X18, X25 |
+| 86 (2026-12-01) | Recorded on the intent, replacing decision 80 | A close asked while an agent is starting is accepted and waits as a row: no refusal, and the page does not disable Close. At its `hello` the sidecar finds the close first in what is owed and closes at once, writing no prompt. There is no way to call a start back. A sidecar that never connects: the close is settled when the launch deadline fails the launch | [inputs.md](inputs.md) §2.4; [permissions.md](permissions.md) W29, T16; [runtime.md](runtime.md) §12.2, §12.6; [sidecar.md](sidecar.md) §2.7 |
+| 87 (2026-12-01) | «一定要按时间来定吗？» | Time limits, first version: events first. Two deadlines only: one launch deadline that covers the launch up to the harness being up (the sidecar has no limit of its own on the harness's start), and a short forced end at a close, a few seconds. No deadline for a prompt written and not confirmed: it is settled by an event (the harness's confirmation, the turn's end, the sidecar's or the harness's death, the user's stop or close) and the page shows how long it has been in progress. The other times the user sees (`lost` after silence, observing again, the quota check) take the design's values and are replaced by an event wherever one exists | [sidecar.md](sidecar.md) §2.7, §4.4, §6.1, §14.5 |
+| 88 (2026-12-01) | Recorded on the intent | A sidecar that holds its lock and does not answer is ended by the user's sweep alone, never by the daemon. A harness that lives on after its sidecar is certainly gone is ended by the daemon itself: that one process, after its pid and start time are checked again | [sidecar.md](sidecar.md) §2.6, §2.7, §6.5 |
+| 89 (2026-12-01) | Recorded on the intent, confirmed after questions | An agent leaves `waiting_quota` by itself when its harness says the account may be used again: it is `idle` again and waiting messages are delivered by the ordinary rule. workriver sends no prompt of its own. Stated limit: the message whose turn hit the limit is not sent again | [sidecar.md](sidecar.md) §8.2; [runtime.md](runtime.md) §6 |
+| 90 (2026-12-01) | Recorded on the intent | A restarted agent is told so by one system message in its place | [sidecar.md](sidecar.md) §9; [runtime.md](runtime.md) §7 |
+| 91 (2026-12-01) | «不能转化成UI元素吗»; «先按拒绝做吧» | A model's question to the user is a card answered on the page; one marked secret is refused. An MCP server's form is refused for now | [sidecar.md](sidecar.md) §5.5; [inputs.md](inputs.md) §2.3 |
+| 92 (2026-12-01) | Recorded on the intent | Codex keeps `ask` and `auto`. Under `auto` a denial by the automatic review is a card with one action, "approve one retry": it records consent only, the original command stays declined, a retry is reviewed again. A review that timed out is a notice. Stated limit: the card does not show what came of the retry | [sidecar.md](sidecar.md) §5.1, §5.5; [inputs.md](inputs.md) §2.3 |
+| 93 (2026-12-01) | «不正常退出按进程树我能理解»; «进程树可以» | At a close the harness is first asked to exit the normal way; what is still there and is tied to the agent by the process tree read while the harness lived, or by its session, is ended, marker readable or not, each after its pid and start time are checked again. A crash goes by the marker | [sidecar.md](sidecar.md) §6.1, §6.4; [runtime.md](runtime.md) §5 |
+| 94 (2026-12-01) | Recorded on the intent | When a dead agent is recovered, what its previous start left is ended before the new start, and the restart message says so | [sidecar.md](sidecar.md) §6.4, §9; [runtime.md](runtime.md) §7 |
+| 95 (2026-12-01) | «死掉的时候显示个重启按钮不就行了» | After the user force-ends an agent that does not answer, it stays ended and its line shows a start button; it is not started again by itself. A manager or a teamlead that really crashed is still recovered | [sidecar.md](sidecar.md) §6.4; [runtime.md](runtime.md) §7 |
+| 96 (2026-12-01) | «CODEX_THREAD_ID 这个环境变量呢»; «加上» | For Codex, `CODEX_THREAD_ID` equal to the agent's session is a second marker: an extra clue, within its stated limits | [sidecar.md](sidecar.md) §6.1 to §6.3, §10; [runtime.md](runtime.md) §5 |
+| 97 (2026-12-01) | «codex的事件不是记录在sqllite里吗？»; «那就做办法1 办法二那个不要» | The recorded `tool` event keeps the command's process; a crash sweep also takes the session of each recorded command process. Nothing is listed by working directory; the page says what is left can be ended by hand or by restarting the machine | [sidecar.md](sidecar.md) §4.3, §6.3, §6.4 |
+| 98 (2026-12-01) | «sqllite不要删字段 返回的全部都保存下来» | The sidecar's file keeps what the harness returns whole: each frame as received, beside the mapped fields | [sidecar.md](sidecar.md) §4.1, §4.3, §7 |
+| 99 (2026-12-01) | «我要的就是完整的输出 结果上是完整的原始帧就可以» | What is kept whole is the complete output: the completed item's frame. A streamed delta keeps its mapped text and no raw frame | [sidecar.md](sidecar.md) §4.1, §7 |
+| 100 (2026-12-01) | «他也应该走审批一条路吧 只不过是带有时限的审批 不然还得造一条单独的路径？»; «加个timeout 过期就自动作为拒绝记录» | The card of a denial goes the same path as every approval, with a time limit: unanswered at the limit it is settled as declined by the sidecar, and nothing is sent to the harness. **1 minute** in the first version, adjustable in one place. While it is open it is a pending approval like any other, so "needs you", no idle reminder for its agent, and the refusals of `team finish`, of closing a finished team's teamlead and of `intent done` last at most that minute. It never holds its agent | [sidecar.md](sidecar.md) §4.5, §5.5, §14.5; [inputs.md](inputs.md) §2.3 |
 | 82 | «这种情况task drop掉 然后新建task的流程是不是更简单？» | A blind review is assigned once. To change reviewers, drop the task and make a new blind review with its own thread and a new worker | section 5.4; [permissions.md](permissions.md) T6a |
 
 ## 4. Architecture
@@ -705,8 +724,8 @@ ordinary approval.
 - **Merges**: the requests and their results. No order of a queue and no mark of a turn in
   this version (section 5.6).
 - **An agent**: its live output, its state, what it really runs, "stop turn" (no question
-  asked) and "close" (asked once). While a start is pending, Close is disabled with the
-  reason in [inputs.md](inputs.md) §2.4.
+  asked) and "close" (asked once). Close is not disabled while the agent is starting: the
+  close waits ([inputs.md](inputs.md) §2.4).
 - **Machine page**: machines and their versions (one that differs from the page machine's is
   marked and not synced); connection and sync state; each project's approval mode there; per harness
   the executable, its version, the last version that passed the behaviour test, "not tested"
@@ -820,7 +839,8 @@ crate exports the SQLite backend; each port method that leans on the backend has
    the project's, or that machine's for the project when set.
 9. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
    a handoff; a merge request on an open line; `team finish` with a waiting gate, an open
-   task, a pending approval, a live worker, a launch under way, a merge request with no
+   task, a pending approval (the card of a denial under `auto` is one for at most its 1
+   minute, decision 100), a live worker, a launch under way, a merge request with no
    result and not withdrawn; no command accepts an
    existing message's id as a handoff.
 10. The fence: after `team finish`, `agent start`, `task add`, `task assign`, `task start`,
@@ -838,7 +858,8 @@ crate exports the SQLite backend; each port method that leans on the backend has
     Find a gate ready to wait, then abandon its intent before X17 writes. The gate stays
     `todo` and no message asks the user to answer it.
 11. `intent done`: refused before the team is finished; before the handoff's message and
-    order row are here; while an agent is not closed; while an approval is pending.
+    order row are here; while an agent is not closed; while an approval is pending (the
+    card of a denial: for at most its 1 minute, decision 100).
 12. Merging. Who writes what: the request and the result are in the team's machine's
     stream, the order and the turn in P (asserted on the packets). **`merge queue`, `merge
     turn` and `merge return` are entered through the local API in every case here: the
@@ -966,10 +987,10 @@ crate exports the SQLite backend; each port method that leans on the backend has
 25. Exact targets: a stop without a turn, a close without a generation, an empty sweep are
     refused when written; a close for G does not close G+1 (the control: without the
     generation it does); an accepted close keeps recovery away, also after its input was
-    lost; with a manager's or teamlead's start recorded but still pending, Close is disabled
-    and a user's close is refused with the reason. Try a user's and a teamlead's close of
-    a blind worker while its row is `starting`: both give the same reason, leave no close
-    fence and let the launch settle. A close can then be accepted. A start
+    lost. Try a user's and a teamlead's close of a blind worker while its row is
+    `starting` (decision 86): both are accepted and set the fence; the sidecar gets the
+    close first in what is owed, starts no harness and writes no prompt; with a sidecar
+    that never connects the close is settled when the launch fails. A start
     request saved before the close does not restart the agent, a newer one by the user does;
     a manager the user closed is not started by a restart of the page service or by a
     switch to another machine; `agent resume` on a finished or stopped team is refused; what
@@ -1027,7 +1048,7 @@ Each gets its own detailed design and review before it starts.
 
 | Segment | Builds | Its acceptance will at least cover |
 |---|---|---|
-| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | The protocol's language-neutral tests; **per real harness, which branch of the action rule it gives** (an echo that names the action; deduplication by id; whether a restarted sidecar learns how a request or a turn ended; a certain turn for a post); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a daemon restart that stops no agent and applies no event twice; the close fence against a real spawn; leftovers in three kinds, checked again before a signal |
+| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | [sidecar.md](sidecar.md) section 14 has the slices and which of these each makes real. The protocol's language-neutral tests; **per real harness, which branch of the action rule it gives** (an echo that names the action; deduplication by id; whether a restarted sidecar learns how a request or a turn ended; a certain turn for a post); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a daemon restart that stops no agent and applies no event twice; the close fence against a real spawn; leftovers in three kinds, checked again before a signal |
 | N3 | The Claude adapter, the behaviour test, PATH | The same per-harness answers for Claude; what N0 did not test; the classifier's two forms; no MCP configuration in the arguments |
 | N4 | The page | Every user action; the five states; threads; first, the 10,000-message channel with `react-virtuoso`; its performance items |
 | N5 | The connection, the exchange, fetching, registering machines | Send and apply a whole content in chunks to bring a new machine up to date. Measure peak memory on both sides as the stream grows. Check that local writes can proceed without a long wait. Refuse an absurd frame length. Verify P across a push whose announced `hub` row arrives last, and one where it never arrives ([sync.md](sync.md) §5.2). Three machines; version mismatch stops sync only; each kind of stop shows what it is; the abnormal disconnects; one connection for notices and data under load; pairing against a wrong target; real git for a merge; its performance items |
@@ -1172,6 +1193,16 @@ idle worker with a task assigned and not started (it is reminded); changing revi
 a blind task (drop it and make a new review). The question of a
 delivery accepted but still unwritten when its recipient was given a blind review cannot
 arise any more.
+
+N2's choices for the user are answered by decisions 87 to 100 (the time limits; who ends a
+process that stands in the way; leaving `waiting_quota`; the message to a restarted agent;
+a model's question and an MCP server's form; what `ask` and `auto` mean for Codex and the
+one retry after a denial; processes at a close, at a recovery and after the user's sweep;
+Codex's own variable as a second marker; a command's recorded process at a crash sweep;
+the harness's frames kept whole, a streamed delta's excepted; the 1 minute after which an
+unanswered card of a denial is settled as declined). [sidecar.md](sidecar.md) section 14.4 lists each
+with where it is written. One is left there: what an upgrade that changes the sidecar
+protocol does to running agents (not to be decided now).
 
 Revision 3.2's question (a project with a local path when the page machine is
 elsewhere) is gone with decision 56: the team merges on its own machine.

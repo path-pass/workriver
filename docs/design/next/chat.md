@@ -229,7 +229,8 @@ read.
   - `ended` in every other case: the turn ended, and nothing is claimed about an answer.
   If the receipt is `confirmed` and its message is gone, a matching turn's end takes
   `handed` to `ended`: there is no place left in which to check for an answer.
-  A turn the harness started by itself settles nothing.
+  A turn whose end names no delivery settles none. This includes a span that ends with
+  its prompt still in doubt ([sidecar.md](sidecar.md) section 4.5).
 - `ended` may later become `answered`, when a post that certainly belongs to that turn
   arrives. It never becomes `not_answered`. `ended` is a fact about the turn, not a fourth
   degree of certainty of the receipt: the receipt is `confirmed`.
