@@ -89,7 +89,7 @@ shows*.
 | `already_answered` | `not_accepted` | The gate has its answer; the request was answered; or another answer to it is in flight | "answered by another answer" | did not take effect | Nothing |
 | `not_waiting` | `not_accepted` | The gate is dropped or not waiting yet | "the gate is not waiting" | did not take effect | Nothing |
 | `misfit` | `not_accepted` | The option is not offered, or the answer does not fit the form | "the answer does not fit the request" | did not take effect | Answers again |
-| `not_visible` | `not_accepted` | The recipient may not read that place now (a blind review) | "not visible to it during its review" | did not take effect | @ it later |
+| `not_visible` | `not_accepted` | The recipient may not read that place: a blind worker, @-ed outside its review's thread | "not visible to it: it sees only its review's thread" | did not take effect | Writes it in that thread, or to someone else |
 | `request_ended` | `not_accepted` | Before acceptance the request was withdrawn by the harness, or its agent restarted or closed | "the harness withdrew the request" / "the agent restarted and the request ended with it" | did not take effect | Nothing; a new card appears if still needed |
 | `not_issued` | `unconfirmed` | After acceptance: **it is known that nothing was given to the harness** | "it did not reach the agent" | did not take effect | Writes it again if still wanted |
 | `request_ended` | `unconfirmed` | After acceptance: **possibly given**; the request it answered has ended (the agent restarted). The stored row claims nothing about whether the old write was taken | "the agent restarted and the request ended with it" | **did not take effect** (it is that old request's disposition) | Nothing; a new card appears if still needed |
@@ -163,8 +163,9 @@ side reads its own receipts in progress, and each says whether its input is stil
 a message: [chat.md](chat.md) section 4, `in_progress`).
 
 **Resend** is offered only for a final `no_echo`, `agent_gone` or `not_issued` delivery.
-Only the user's own messages qualify (pending the user's answer). Each may be resent once
-(pending the user's answer), and the new message may in turn qualify. The server checks
+Only the user's own messages qualify: an agent's and the system's have no resend. Each may
+be resent once, and the new message, the user's too, may in turn qualify (the user's decision
+of 2026-12-02). The server checks
 the author, the receipt and the absence of a resend in the transaction that writes it.
 A resend is a new message (`resend_of`), a new possible effect, and says so. It has the original's place,
 text and recipient: an agent named stays that agent, a role is resolved anew when the new

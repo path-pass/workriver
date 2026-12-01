@@ -73,6 +73,12 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 ## 3. Ids and display numbers
 
 - Primary keys are UUIDv7, as text, made by the writing machine. **[one-way]**
+  **They are made by the `uuid` crate** (`Uuid::now_v7()`, lower-case hyphenated text), in
+  one function that every module calls; the three hand-written generators (the store's, the
+  chat adapter's, the binary's) go. The crate orders the ids one process makes by their
+  creation, also when the clock steps back while it runs. What remains: across a restart
+  of the daemon during a step-back, an id made after can sort before one made earlier.
+  Nothing rests on it: no order that matters is taken from ids (below).
 - The command line and the API take full ids only. No prefixes, no `i12#7`.
 - Display numbers are how the page shows things, nothing else. **[two-way]**
 - A message stores ids where it refers to an agent or a task ([chat.md](chat.md) section 2).
@@ -418,8 +424,8 @@ in; empty, with the next three, for a line that produces no code), `branch?`, `b
 | `kind` | `implement` / `review` / `gate` / `research` |
 | `title`, `text` | |
 | `state` | `todo` / `doing` / `delivered` / `dropped`; a gate: `todo` / `waiting` / `answered` / `dropped` |
-| `agent_id?` | An `agent` row of the same machine; empty for a gate |
-| `blind` INTEGER | Set when the task is made and fixed thereafter |
+| `agent_id?` | An `agent` row of the same machine; empty for a gate. A blind review's: only a worker made for it (`agent.blind_task_id` is this task) |
+| `blind` INTEGER | Set when the task is made and fixed thereafter. It decides which form of `task assign` the task takes ([permissions.md](permissions.md) T6, T6a) |
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
 | `reviews?`, `reviewed_sha?` | A review: which task, which commit |
 | `cause?` | The finding that led to it |
@@ -461,6 +467,7 @@ request on a machine; the page reads the one written by the request's own machin
 |---|---|
 | `project_id`, `intent_id?` | A manager has no intent |
 | `role` | `manager` / `teamlead` / `worker` |
+| `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new generation, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: its principal and its chat scope are read from it, and no other task can be assigned to it |
 | `name`, `harness`, `model?`, `dir` | What it was started with |
 | `runs_model?`, `runs_version?` | What the harness of the present generation reports it really runs; emptied when a new generation is claimed |
 | `session?` | The harness's own session id; kept across generations, since a launch resumes it |
@@ -492,7 +499,8 @@ Written by the daemon at every start, on "detect again", and when a start fails 
 harness is missing. No polling.
 
 **`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`, `owner`. The subject is
-the task for a reminder about a task that is `doing`, the agent for the others
+the task for a reminder about a task its agent has (`todo` and assigned, or `doing`), the
+agent for the others
 ([runtime.md](runtime.md) section 6).
 
 **`attachment`** — `sha256`, `name`, `mime`, `size`, `held_by`, and the message it was

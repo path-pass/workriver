@@ -162,8 +162,10 @@ read.
 | `progress`, `reason?`, `result?` | [inputs.md](inputs.md) section 1.2. Result: `handed`; after that turn ended: `answered`, `not_answered`, or `ended` |
 
 - The action id of a delivery is `(message_id, recipient)`.
-- **Accepting asks the scope again**: a message written when the recipient could read its
-  place and accepted when it cannot is `not_accepted`, `not_visible`. A void seen at
+- **Accepting checks the recipient's scope**: a message in a place its recipient may not
+  read (a blind worker @-ed outside its thread) is `not_accepted`, `not_visible`. An agent's
+  scope is the same for its whole life (section 5), so this is asked once, here, and no
+  later step asks it again. A void seen at
   acceptance comes first: `not_accepted`, `voided`.
 - **An accepted delivery never moves.** A receipt is written once per action id. A new acceptance
   lets the runtime prompt. A repeat returns `Already` with the existing receipt and writes nothing. Whoever the
@@ -414,8 +416,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   port's write holds this: it refuses a message that breaks either half, on every backend.
 - **`resend`** is the user's. The delivery must be final with reason `no_echo`, `agent_gone`
   or `not_issued` ([inputs.md](inputs.md) section 1.4). Only the user's own messages can
-  be resent (pending the user's answer). Each message may be resent once
-  (pending the user's answer). In the unit that writes the resend, chat checks the author and
+  be resent: an agent's and the system's have no resend. Each message may be resent once
+  (the user's decision of 2026-12-02). In the unit that writes the resend, chat checks the author and
   receipt and refuses if a message already has `resend_of` equal to this one's id. A
   resend is itself eligible under the same rules. Chat writes a new message in the same place with the
   same text and `resend_of` set, which nothing else sets. The recipient is the original's as
@@ -517,10 +519,11 @@ user's alone and its notices carry nothing to filter (section 4).
 
 **The scope of an agent that is not the caller.** `next_for` and `accept` need the
 recipient's scope, and the runtime that calls them acts as workriver and holds no
-credential of that agent. `access` builds a scope from the agent's row and its undelivered
-blind task, if any (`scope_of`), which the runtime reads from `agents` and `work` in the
-same view or unit; the scope of a calling agent is built by that same function from the row
-its credential resolved to. No principal is made for the recipient: a principal still comes
+credential of that agent. `access` builds a scope from the agent's row (`scope_of`), which
+the runtime reads from `agents` in the same view or unit; for a blind worker the row names
+its task (`agent.blind_task_id`) and `work` gives that task's `thread_root`, both written
+once and never changed. No task's state is read. The scope of a calling agent is built by
+that same function from the row its credential resolved to. No principal is made for the recipient: a principal still comes
 only from a credential.
 
 | Who | Project channel and its threads | Intent channel and its threads |
@@ -531,16 +534,20 @@ only from a credential.
 | Worker | — | its intent's: read, post |
 | **Blind worker** | — | **its blind task's thread only**: read, post |
 
-- A blind worker is a worker holding a blind review not yet delivered. **An agent holds at
-  most one undelivered blind review**; `task assign` and `task start` refuse a second. So
-  its scope is one thread: the replies under `task.thread_root` of that task, and that root.
-- A message elsewhere that @s it is `not_accepted` (not visible during a blind review), and
-  its author sees that. A delivery from outside the thread already accepted but still
-  unwritten when the review was assigned ends `not_issued` with Resend (pending the user's answer).
+- **A blind worker is a worker made for one blind review** (`task assign --new`,
+  [permissions.md](permissions.md) T6a): its row names that task from its first write and
+  never another. Its scope is one thread, **for its whole life**: the replies under
+  `task.thread_root` of that task, and that root. Before it starts the review, while it does
+  it, and after it delivered: read and post there, to the teamlead or to nobody. After the
+  delivery it stays to answer questions about its review in that thread, until the teamlead
+  closes it.
+- A message elsewhere that @s it is `not_accepted`, `not_visible`, and its author sees that.
+  Nothing from elsewhere can be waiting for it or accepted for it: it did not exist before
+  its task was given to it.
 - In its thread a system message shows the record's own text; a card that refers to an
   object outside the thread shows the id and no more. An attachment is readable when its
   message is.
-- After it delivers it is an ordinary worker. The scope is built anew at every call.
+- The scope is built anew at every call, from the row; for one agent it is always the same.
 
 ## 6. What is in a task's thread
 
@@ -577,7 +584,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A line's handoff | The intent channel | The manager |
 | **An intent's handoff** | **The intent channel** | The manager |
 | A merge request | The intent channel | The manager |
-| A merge request given its turn; one sent back | The intent channel | The teamlead |
+| A merge request given its turn; one sent back (written by `merge turn` and `merge return`, which are not in the command line in this version) | The intent channel | The teamlead |
 | A merge's result (merged, or failed and why) | The intent channel | The manager |
 | A gate waiting | The task's thread | The user |
 | An approval waiting | The agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |

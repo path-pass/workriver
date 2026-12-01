@@ -202,15 +202,22 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 
 | Situation | First threshold | Still idle at the second |
 |---|---|---|
-| A task is `doing` and its agent has been idle without delivering. **Each such task**: an agent with two gets one for each | A message in the task's thread to that agent | The same thread, to the teamlead (the task is the teamlead's own: the intent channel, to the manager) |
+| An idle agent has a task: one that names it and is `todo` (assigned, not started) or `doing`. **Each such task**: an agent with two gets one for each | A message in the task's thread to that agent | The same thread, to the teamlead (the task is the teamlead's own: the intent channel, to the manager) |
 | A teamlead is idle and its team is `working` | A message in the intent channel to it | The same channel, to the manager |
 | A worker is idle with no task: none that is `todo` or `doing` names it | A message in the intent channel to the teamlead: close it, idle agents hold memory | — |
 
 - Every reminder is an ordinary message with its one recipient; there is no other route.
 - **What a reminder looks at**: the agent's row is `idle`, and has been since `state_since`;
-  the tasks that name the agent, by state; its team's state. A worker with a task assigned
-  and not started fits no row of the table and gets no reminder: the assignment is a message
-  of its own, with its own delivery state (pending the user's answer).
+  the tasks that name the agent, by state; its team's state. **For a worker there are two
+  cases and no third** (the user's decision of 2026-12-02, «b 我觉得b逻辑上更简单»): it has a
+  task, assigned or being done, and is reminded in that task's thread; or it has none, and
+  the teamlead is told. A task assigned and not started is reminded exactly as one being
+  done.
+- **A blind worker** falls under the same two cases. With its review assigned or under way:
+  the first row, in its thread, which is the task's. After it delivered it has no task: the
+  third row tells the teamlead, in the intent's channel, which the blind worker does not
+  read; the message says that it delivered a blind review and is kept for questions about
+  it, to be closed when none remains.
 - Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
   is pending) or `waiting_quota`; **nor when a close is accepted for it, or its team is
   `stopped`**.
@@ -224,13 +231,13 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 - **The present "merge" reminder is dropped.** It tells the manager that a unit has been
   ready to merge for 24 hours with no merge seen, or looks squash-merged, and asks it to
   record that. That is the merge workflow and its bookkeeping, not a resource. In the new
-  model the team records a merge when it has merged, and a request left `queued` is
+  model the team records a merge when it has merged, and a request with no result is
   plain on the page.
 
 **Quota exhausted**: the product records and shows, nothing else. The agent's state becomes
 `waiting_quota` with `quota_until`; the machine's `machine_harness` row gets the quota state;
 a message goes into the task's thread to the teamlead (an agent with no task: the intent
-channel; the teamlead itself: to the manager, in the same place; a manager: the project
+channel; a blind worker: always its review's thread; the teamlead itself: to the manager, in the same place; a manager: the project
 channel, to the user). A later notice that gives the time fills `quota_until` and posts
 nothing more (section 12.3). No automatic switch of model,
 no automatic new worker, no "wake at reset".
@@ -276,13 +283,13 @@ no automatic new worker, no "wake at reset".
 
   | Role | Holds |
   |---|---|
-  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests: which are queued, which has the turn (then it merges: fetch the trunk, merge the candidate commit, push, record the result), which were sent back and why**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
-  | Manager | Each intent's state, its machine and whether that is online; **the project's merge queue across its repositories: every request, its repository, its candidate commit, which has the turn, each result** (it coordinates the order and never merges); each repository's source and machine; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
+  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the channel: fetch the trunk, merge the candidate commit, push, record the result; the order, the turn and a sending back are not in a brief in this version)**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
+  | Manager | Each intent's state, its machine and whether that is online; **the project's merge requests across its repositories: every request, its intent, its repository, its candidate commit, each result** (it sees the whole across intents, tells each teamlead in its channel to wait or to merge now, and never merges; the queue's order and the turn are not in a brief in this version); each repository's source and machine; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
   | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
-  | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after |
+  | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after. The same before its delivery and after |
 - A manager whose launch failed stays `stopped` with the reason. Its row keeps the
   project's start try for that launch. Only a newer `project start-again` retries it,
-  including across a page service restart (pending the user's answer).
+  including across a page service restart (the user's decision of 2026-12-02).
 - The managers stop with the page service and normally start with it. Before it stops, the
   service sends each manager one message under X8 to note what is unfinished as `todo`.
   The stop goes on when that turn ends or the user says not to wait. There is no reply protocol.
@@ -329,11 +336,11 @@ Kept from revision 2, with the review's narrowing (P2-7):
 |---|---|---|
 | The manager's harness and model | `project.manager_harness`, `manager_model` | The user |
 | An intent's teamlead harness and model | `intent.lead_harness`, `lead_model` | Default from the project; the manager or the user, when the intent is made or delegated |
-| A worker's harness and model | `agent start --harness --model` | **The teamlead's free choice among the harnesses installed on its machine** |
+| A worker's harness and model | `agent start --harness --model`; a blind review's worker: `task assign --new --harness --model` | **The teamlead's free choice among the harnesses installed on its machine** |
 
 - **There is no per-intent range of worker models and no refusal by range.**
 - **`agent start` refuses only a harness that machine does not have**, and lists what it
-  has. The model is passed to the harness; the harness's own error is returned as it is.
+  has. `task assign --new` starts its worker under the same rule and no other. The model is passed to the harness; the harness's own error is returned as it is.
 - The product starts what is named and shows what each agent really runs (`agent.runs_model`,
   `runs_version`). It does not judge the pairing of implementer and reviewer.
 - A task records at delivery what its agent was started with and what the harness reported
@@ -380,11 +387,11 @@ workriver machine add | route | remove                                       # t
 workriver intent add | edit | rank | delegate --machine M | start-again | abandon | supersede | split | done   # the manager, the user
 workriver team finish --handoff-file F                                       # the teamlead
 workriver line add [--repository R] | edit | close --handoff-file F | reopen | drop   # the teamlead
-workriver task add | edit | assign | start | deliver --note … | drop | show | list
+workriver task add | edit | assign TASK AGENT | start | deliver --note … | drop | show | list
+workriver task assign TASK --new NAME --harness H [--model M] [--dir D]      # the teamlead, for a blind review: makes its worker
 workriver finding decide ID accept|reject|defer --note …                     # the teamlead
 workriver merge request LINE --branch B --sha S | withdraw ID                # the teamlead
 workriver merge done ID --sha S --how H | failed ID --note …                 # the teamlead, after merging
-workriver merge queue ID | turn ID | return ID --note …                      # the manager: the order, never the merge
 workriver agent start NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
 workriver agent status | read | stop --generation G --turn N | close --generation G | resume | list
 workriver note …     workriver todo …
@@ -396,9 +403,28 @@ workriver serve [--emergency | --keep]                                       # t
   place of the message that started its turn when the daemon knows that for certain; else it
   is refused and the agent names the place. Every operation and who may run it is a row of
   [permissions.md](permissions.md).
-- **A worker has one origin**: a teamlead's `workriver agent start`. A harness's own
-  sub-agents and processes an agent starts are not workers: no task can be given to them and
-  they have no token.
+- **A worker comes only from its teamlead's command**: `workriver agent start`, or, for a
+  blind review, `workriver task assign --new`. A harness's own sub-agents and processes an
+  agent starts are not workers: no task can be given to them and they have no token.
+- **A blind review is assigned by making a new worker for it** (the user's decision of
+  2026-12-02: «task assign的时候假如是盲审强制创建新的worker呢»). `task assign TASK AGENT`
+  refuses a blind review; `task assign TASK --new NAME --harness H` refuses any other task.
+  In one unit it writes the worker's row, with the task it was made for, the task's agent
+  and the "assigned to you" message; the daemon spawns the claim like any other. That worker
+  is the task's for its whole life: it sees that task's thread only, takes no other task,
+  and after delivering stays to answer questions there until the teamlead closes it with
+  `agent close`. The next blind review gets another worker. **It is a form of `task assign`
+  and not of `agent start`** because it is the smaller change: the task says it is blind, so
+  the command that resolves the task picks the form with nothing new to say; `agent start`
+  keeps "assigns no task" and needs no option that marks an agent, and no agent can be made
+  blind without the task it is for.
+- **Three commands of `merges` are not in this command line**: `merge queue`, `merge turn`
+  and `merge return` (the user's decision of 2026-12-02: «根本不告诉agent有这3个»). They are
+  absent from the command tree, from its help and from the built-in guides. What they do is
+  built and stays behind the local API with its rows and their authorization
+  ([permissions.md](permissions.md) W19–W21). In this version a teamlead that is ready says
+  so to the manager or the user in the channel (`merge request` writes that message), the
+  manager looks at the whole across intents and answers in the channel: wait, or merge now.
 - There is no command to prompt an agent: @ it in a thread or a channel.
 - A teamlead is started by the daemon when the delegation arrives. A manager is started by
   the page machine's daemon with the page service and stopped with it: one per open project,
@@ -592,8 +618,9 @@ The daemon and the sidecar each check whether a prompt may be written
 1. **In the accepting unit, from the daemon's row**: the agent is `idle`, of its present
    generation, with no close accepted, its team (if it has one) not `stopped`; and chat's
    own checks (no other delivery in progress for it, the scope). Before writing a prompt
-   known to be unwritten, the step checks the generation, idle state, fence, team and
-   recipient's scope again, including on every retry.
+   known to be unwritten, the step checks the generation, idle state, fence and team
+   again, including on every retry. The recipient's scope is not asked again: it cannot
+   have changed since the acceptance ([chat.md](chat.md) section 5).
 2. **At the sidecar, at the write**: the sidecar consults the action record first. A
    `done` id gets its recorded outcome. A `possibly_issued` id follows the rule below
    before any check for `busy`. For an id only `accepted`, a running turn, any open request
@@ -607,9 +634,6 @@ The daemon and the sidecar each check whether a prompt may be written
   [inputs.md](inputs.md) section 1.4 requires both checks above.
 - A delivery accepted before a close was accepted, and not yet written, is not written. When
   the close is accounted for it ends `not_issued`.
-- If a blind review assignment puts the message outside the recipient's thread after
-  acceptance and before the write, the delivery ends `not_issued` with Resend
-  (pending the user's answer).
 - `possibly_issued`: the daemon sends the same command again and **the sidecar** applies
   [inputs.md](inputs.md) section 1.3. It writes again only if its harness deduplicates by
   that id; otherwise it answers `possibly_issued` and the daemon ends the receipt

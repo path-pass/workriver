@@ -128,9 +128,9 @@ After review, each port method takes the owner's witness. Chat reads waiting mes
 The delivery and resend rules are in [chat.md](chat.md) sections 3.2 and 4.
 
 - **Resend more than once.** Each message can be resent once. The resend can itself be
-  resent if it qualifies (pending the user's answer).
+  resent if it qualifies (decided so by the user, 2026-12-02).
 - **Resend of a message the user did not write.** Only the user's own messages qualify
-  (pending the user's answer).
+  (decided so by the user, 2026-12-02).
 
 **Added after, the three reviews of work and merges (architecture, robustness, code).** The
 text was silent, or said two things, where the slice was built. No decision of the user
@@ -160,17 +160,11 @@ the product records and shows and enforces nothing).
 The follow-up review clarified launch and close recovery, the intent row, blind reviews and
 queue ties, and added seven N1 acceptance cases. The `commit_link` table is not in N1.
 
-**Open, for the user** (two readings fit the text and the page would differ):
+**Were open, for the user; both answered on 2026-12-02** (below):
 
-- **Moving a request within the queue.** `queue_no` is the order of the `merge queue` calls
-  and there is no command to change it; the manager departs from it by giving turns in
-  another order, which is recorded. The other reading: a command that moves a queued
-  request. Recommended: none now (pending the user's answer).
-- **How a review round is counted** (R §5.4 "counted and shown"): per reviewed task (the
-  reviews that name the same task, in order), or per line (each new candidate commit of the
-  line is a round, however many reviewers). Recommended: per line, by distinct
-  `reviewed_sha` in order, since several reviewers of one commit are one round
-  (pending the user's answer).
+- **Moving a request within the queue.** Not needed: the user never asked for a queue, and
+  `merge queue`, `merge turn` and `merge return` are not in this version's command line.
+- **How a review round is counted.** It is not counted: «去掉，自己数一下就知道的东西».
 
 **Added after, the three reviews of the agents module (architecture, robustness, code),
 and what the rounds on work, merges and the wiring owed.** The reviews' P1 findings come
@@ -203,24 +197,73 @@ generation, turn).
 | Several messages' beginnings | `full`, one message whole | `beginnings`: by id, the scope checked for each message, the ones not readable or not here left out | chat.md §4 |
 | `access` and `projects` | Unsaid | `access` reads `projects` for the page machine; every command of `work` and `merges` needs a `hub` row | code.md §4.3 |
 
-**After review of the agents text:** runtime.md §12 and its restatements clarify prompt writes and retries, reconnect and close notices, the one-daemon premise and liveness. The three recommended readings below now apply pending the user's answer.
+**After review of the agents text:** runtime.md §12 and its restatements clarify prompt writes and retries, reconnect and close notices, the one-daemon premise and liveness. The three questions below were answered by the user on 2026-12-02.
 
 - **A manager whose launch failed** (a model the harness refuses). The earlier text left a
   teamlead whose last start failed to `intent start-again` and said nothing about a
   manager; the build tried again at every run. Either the same as a teamlead: it stays `stopped`
   with the reason until `project start-again` (the row then keeps the try it failed at); or
-  it is tried again when the page service starts. Recommended: the first.
+  it is tried again when the page service starts. Recommended: the first. **Decided: the
+  first** («a吧»).
 - **A delivery accepted, not yet written, whose recipient was given a blind review
-  meanwhile.** Either it runs to its end as accepted (the blind worker is given a message
-  from outside its thread, once); or it ends `not_issued` ("it did not reach the agent",
-  with Resend, which is then refused as not visible). Recommended: `not_issued`; the blind
-  boundary has no exception.
-- **An idle worker with a task assigned and not started.** The table of reminders has no
-  row for it. Written as: no reminder (the assignment's own delivery shows). The other
-  reading: the reminder of a `doing` task, in that task's thread. Recommended: none
-  (pending the user's answer).
+  meanwhile.** **Gone**: a blind review's worker is made new for it, so nothing accepted
+  earlier can be waiting for it (below).
+- **An idle worker with a task assigned and not started.** The table of reminders had no
+  row for it and the text said: no reminder. **Decided: the other reading**, it is reminded
+  in that task's thread as for a task it is doing («b 我觉得b逻辑上更简单»).
 
 Chat's hand-over bounds, their lifetime under replacement, the input counter and the answering side are recorded in data.md §§5.4, 6.1, 6.3, chat.md §§3–4 and code.md §§4.2, 5. The two measured ceilings are in perf.md §6 and the emergency hand-over case in R §9.2.
+
+**Added after, the user's decisions of 2026-12-02.** One changes the model (78: a blind
+review gets a worker made for it); the others are answers to what was pending. The user's
+words are in R §3.4.
+
+*Decision 78, blind.* «task assign的时候假如是盲审强制创建新的worker呢»; «可以»; «不对；盲审以后
+改成"指派时强制新建 worker"现在做；sandbox现在不做».
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| What "blind" is | A state of a worker: it was a blind worker while it held an undelivered blind review, and an ordinary worker again after delivering | An attribute of the agent's row, `agent.blind_task_id`, written when the row is made and never changed. A blind worker is one for its whole life | data.md §6.2 `agent`; R §3.3 door 38, §2 |
+| The principal `blind worker` | Bound from the agent's row and a search for an undelivered blind task | Bound from the row alone | permissions.md §2 |
+| Assigning a blind review | `task assign` to an existing worker, with limits (a worker, never the teamlead, no other undelivered blind review) | `task assign TASK --new NAME --harness H [--model M] [--dir D]`: one unit makes the worker (a claim, spawned by X25 like any other) and gives it the task. It refuses what a worker's start refuses and nothing else. The plain form refuses a blind review, and refuses a blind worker for any task | permissions.md T5, T6, T6a, T14; runtime.md §9, §11; code.md §4.3; R §5.4 |
+| Why a form of `task assign` and not of `agent start` | — | The smaller change: the task already says it is blind, so the command that resolves the task picks the form; `agent start` keeps "assigns no task" and gets no option that marks an agent; no agent can be made blind without its task | runtime.md §11; R §11 item 6 |
+| Its scope | One thread until it delivered, then its intent's | One thread for its whole life; after delivering it stays for questions there until the teamlead closes it | chat.md §5; permissions.md T19, R8, R18; runtime.md §7 |
+| `task start`, `task deliver`, annotate | "Its task", with "the blind limit as T6" on a start | Its blind task, while it is that task's agent; no limit to state | permissions.md T8–T10 |
+| A message that @s it elsewhere | `not_visible`, "during its review", "@ it later" | `not_visible`, always: "it sees only its review's thread"; written there instead | inputs.md §1.2; chat.md §3.2, §5 |
+| The recipient's scope at a hand-over | Asked at acceptance and again before the prompt is written, on every retry | Asked at acceptance only: an agent's scope does not change in its life | chat.md §3.2; runtime.md §12.5; permissions.md X8; R door 20 |
+| Reminders and quota for it | Unsaid | The same two cases as any worker; after delivering, the teamlead is told it is kept for questions and can be closed. A quota notice goes to its review's thread | runtime.md §6 |
+| The page (direction) | Unsaid | A blind worker is marked, with its review; a blind review names its worker | R §8 |
+| N1's acceptance | The teamlead and a blind review; "an agent that became blind in between" | Item 13a, the worker made for a review, before and after delivery; items 10 and 17 reworded | R §9.1; permissions.md §8 |
+| The cost | — | A new agent per blind review, held until closed | R §10 item 18 |
+
+Removed, not kept as dead text:
+
+- permissions.md §2: "a worker that holds an undelivered blind review (at most one)"; `scope_of` reading "any undelivered blind task".
+- permissions.md T6: "the agent is a worker, never the teamlead, and holds no other undelivered blind review"; T8: "the blind limit as T6".
+- permissions.md §8: "an agent given a blind review while holding ordinary tasks; the same agent after delivering".
+- chat.md §5: "a worker holding a blind review not yet delivered"; "an agent holds at most one undelivered blind review; `task assign` and `task start` refuse a second"; "after it delivers it is an ordinary worker"; the delivery accepted and unwritten when the review was assigned.
+- chat.md §3.2: "accepting asks the scope again" as a second asking (it is the one check now).
+- runtime.md §12.5 and code.md §2: the recipient's scope in the checks before a write; the bullet on a blind review assigned between acceptance and the write.
+- R §5.4: "until delivered"; "at most one undelivered blind review"; the paragraph on the teamlead as a blind review's agent (the plain assign now refuses every agent). R §9.1 item 17: "an agent that became blind in between". R §12: the question of the unwritten delivery.
+
+Left open for the user (R §12): a blind review that already has a worker and is assigned
+again. Written as: a new worker all the same; the earlier one is the teamlead's to close.
+
+*Later, no design.* The user: «现在intent里的sandbox agent也可以用同样的机制，sandbox是切断网络等隔离
+起来绝对防止信息外发». A sandbox agent can later be made by the same mechanism (an agent made
+for a purpose, with fixed properties in its row). Noted in R §9.2; nothing else.
+
+*The other decisions.*
+
+| # | What | Before | Now | Where |
+|---|---|---|---|---|
+| 71 | Resend | Once per message and only the user's own, both "pending" | The same, decided; the marks are gone. The resend may be resent in turn | inputs.md §1.4; chat.md §4; permissions.md W31; R §9.1 item 27 |
+| 76 | A manager whose launch failed | Stays stopped until `project start-again`, "pending" | The same, decided | permissions.md X10, X12; runtime.md §7 |
+| 75 | Review rounds | "Counted and shown", how was open | Not counted. The review tasks and the commit each reviewed are the record | R §5.4 |
+| 74 | Merges | `merge queue`, `merge turn`, `merge return` in the command line and the guides; the page showed the queue's order and "without a turn" | The three are not in the command line, its help or the built-in guides; what is built stays behind the local API; authorization unchanged; request, withdraw, done, failed stay; the briefs name no order and no turn; the page shows neither. The question of moving a request within the queue is gone | R §5.6, §7.1, §8, §9.1 item 12; permissions.md W19–W21, R9; runtime.md §6, §7, §11; code.md §4.3; chat.md §7 |
+| 72, 73 | Dependencies | Unsaid in these files | A dependency before hand-written code, when it is needed, its licence and maintenance are fine and it does not notably add size or memory; reported by whoever adds it, judged by the manager | code.md §4.1, §5 row 17 |
+| 72 | Ids | Three hand-written UUIDv7 generators | The `uuid` crate, one function. Ids made after a restart during a clock step-back can still sort before earlier ones; nothing rests on id order | data.md §3 |
+| — | An idle worker with a task assigned and not started | No reminder, "pending" | Reminded in that task's thread, as for a task being done: «b 我觉得b逻辑上更简单». Two cases for a worker: it has a task; it has none | runtime.md §6; data.md §6.2 `reminder` |
 
 # Revision 3.3
 
