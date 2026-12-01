@@ -353,10 +353,48 @@ runtime.md left to N2, changes no decision of the user, and adds to the N1 seam 
 | A failed resume | "A new session whose first prompt is the mechanism guide and the brief" | The guide is the session's instructions; nothing is prompted that is not a row; a restarted agent is told by an ordinary message (open for the user) | sidecar.md §5.1, §9 |
 | The present `runtime/acp/` | "Material" as a whole | Per file: carried, rewritten, or gone | sidecar.md §13 |
 
-Open for the user (sidecar.md §14.4): the four time limits; a sidecar whose daemon stays
-away; who may end a sidecar that does not answer; running agents at an upgrade that
-changes the protocol; what `ask` and `auto` mean for Codex; how an agent leaves
-`waiting_quota`; the message to a restarted agent.
+Open for the user after that first text: seven choices. The revision below replaces the
+list.
+
+**Added after: N2's design revised for its two reviews and two decisions of the user.**
+The architecture review (1 P1, 10 P2, 11 P3) and the evidence check against the real
+Codex 0.172.0 (1 P1, 2 P2, 1 P3), every finding applied; and the user's decisions 86 and
+87. No other decision of the user is changed; the N1 seam gets additions only.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| **Decision 86** (replaces 80): a close while the agent is starting | Refused (`agent_starting`), Close disabled | Accepted, waits as a row, is the fence; the sidecar finds it first in what is owed and closes at once; a sidecar that never connects: settled when the launch deadline fails the launch. The code `agent_starting` is gone | inputs.md §1.2, §2.4; permissions.md W29, T16; runtime.md §7, §12.2, §12.6; sidecar.md §2.7; R §3.3 door 18, §3.4, §8, §9.1 item 25 |
+| **Decision 87**: time limits | Four limits, open | Events first. One launch deadline up to the harness being up (the sidecar's own limit on the harness's start is gone); a short forced end at a close (5 s in all); no limit for a prompt or a stop written and not confirmed (settled by the confirmation, an error, the turn's end, a death, the user's stop or close; the page shows for how long). The other times are first-version values, each replaced by an event where one exists | sidecar.md §2.4, §2.7, §4.4, §6.1, §14.5; R §3.4 |
+| What a new generation is sent (review P1-1) | "Everything above the position", and a new generation's position is 0 while the file spans generations | A sidecar sends only its own generation's rows | sidecar.md §3.5, D9; data.md §6.3 |
+| What an older binary does with what it does not know (P2-1) | Fields and methods only | A table for both sides: an unknown request ends "not written: not supported"; an unknown notice with a `seq` moves the position | sidecar.md §3.2, D10 |
+| A sidecar refused for its version (P2-2) | Closes itself; the other ways an open choice | The refusal says what to do (`then`: `close`, `after_turn`, `stay`; `close` when absent); a version-1 sidecar does all three. The choice stays open without being a one-way door | sidecar.md §3.2, §3.4, D10, OPEN 4 |
+| Names (P2-3) | "Variable and file names" two-way as a whole | Listed one by one; one-way wherever two versions meet | sidecar.md §11, D2, D11 |
+| The instance lock (P2-4, P3-7) | Tried once | Retried for 2 s; `observe` answers `NotKnown` without looking while the runtime has a spawn under way or holds the child | sidecar.md §2.2, §2.3, §2.6 |
+| Waiting for quota across a reconnect (P2-5) | Lost: `hello` could not say it | `hello.quota`; the sidecar holds prompts meanwhile; `quota` is reported before the turn's end | sidecar.md §3.3, §4.4, §8.2; runtime.md §12.3 S1 |
+| A close that cannot be immediate (P2-6) | "One case" | Two, each with what the page shows and the way out; `harness.json` is written before the harness is started | sidecar.md §2.4, §2.6 |
+| A server request the adapter does not know (P2-7) | An event and a notice; the turn hangs | Refused at once with an error, and a notice | sidecar.md §5.5 |
+| The sidecar's core (P2-9) | Unsaid | A function of one input, so N1's invariants test can step the real one | sidecar.md §4.4, §14.1 |
+| Observing an unbound agent again | A deadline, 1 s to 60 s | An event: the child's exit, or the instance lock coming free | sidecar.md §2.6 |
+| The position's edges (P3-2) | Unsaid | A refused notice moves it; a unit that fails every time is shown; a file that was replaced is shown | sidecar.md §3.5 |
+| A dead generation's waiting delivery and stop (P3-3) | Unsaid | By the rules that stand; the suffix is not read | sidecar.md §4.2 |
+| Durability (P3-4), the port (P3-5), a `starting` row after a restart (P3-6) | Unsaid | The limit on macOS; the port is not changed while agents run; the launch deadline is set again | sidecar.md §4.1, §2.2, §2.7 |
+| A stop; an option's text (P3-9) | "Interrupt if a harness turn runs"; labels made by the adapter | The adapter ends what is under way in the span; a known option travels as its id and the page writes its text. A list of what N3 must answer | sidecar.md §3.3, §4.5, §5.2, §10 |
+| A turn (follows from decision 87) | Began at the harness's word | Begins at the sidecar's write of a prompt, so an unconfirmed prompt is inside a turn the user can stop | sidecar.md §4.5 |
+| **What proves an approval answer** (evidence P1) | `serverRequest/resolved` before the turn's end | That order proves nothing (measured). Proof is an effect matched to the request: the item in the state only that answer gives, or the turn going on uninterrupted after the resolution. An interrupted turn leaves the answer "cannot be confirmed". No 5 s rule: a request ends at its `resolved` | sidecar.md §5.5 |
+| The guide on a resumed thread (evidence P2-1) | Developer instructions on both calls | Delivered only at a start (measured); for a resumed thread with another guide, the head of the first prompt written | sidecar.md §5.1 |
+| The quota is back (evidence P2-2) | The windows no longer used up | Only `ordinaryUsageAllowed: true` from a read; the reset time schedules the read | sidecar.md §8.2 |
+| Token usage (evidence P3-1) | "With the turn's end" | From `thread/tokenUsage/updated` | sidecar.md §5.4 |
+| The slices (P3-10) | | N2.5 and N2.6 after N2.4; N2.1 has a test daemon endpoint; `setsid` and a double fork are N2.3's; N2.0's list is what the evidence check left | sidecar.md §14.1 |
+
+Open for the user now (sidecar.md §14.4, in the order to ask): running agents at an
+upgrade that changes the protocol (4); who ends a process that stands in the way (3);
+`ask` and `auto` for Codex (5); leaving `waiting_quota` (6); the message to a restarted
+agent (7); same-session processes at a close whose environment cannot be read (8);
+processes of the previous generation at a recovery (9); after the user's sweep of an
+agent that does not answer (10). None holds up N2.1.
+
+**For the code already built in N1**: decision 86 takes out the refusal `agent_starting`
+and the disabled Close.
 
 # Revision 3.3
 
