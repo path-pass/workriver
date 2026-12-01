@@ -1022,3 +1022,16 @@ fn a_group_that_could_not_be_listed_is_said_so_beside_the_close() {
     assert!(rows[..closed].iter().any(|x| x.kind == "notice" && x.body["show"] == true && x.body["level"] == "warning"), "{rows:?}");
     assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::Notice { .. })));
 }
+
+#[test]
+fn a_request_read_while_the_exit_waits_for_the_connection_gets_its_outcome() {
+    let mut r = replay_of(300);
+    // The harness dies; `stopped` is written and the exit waits for the connection.
+    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(4) });
+    assert_eq!(r.exited, None);
+    r.ask(prompt("prompt:m1/human", 1, "late"));
+    r.ask(close(1));
+    let rd = Reader::open(&r.path).unwrap();
+    assert_eq!(rd.recorded("prompt:m1/human"), RecordRead::Found(Recorded::Done(How::NotWritten(Unwritten::HarnessGone))));
+    assert!(matches!(rd.recorded("close:a7/1"), RecordRead::Found(Recorded::Closed(_))), "{:?}", rd.recorded("close:a7/1"));
+}

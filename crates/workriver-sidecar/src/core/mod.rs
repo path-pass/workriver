@@ -770,6 +770,9 @@ impl Core {
         match r.what {
             What::Unsupported(_) => self.outcome(&id, How::NotWritten(Unwritten::NotSupported)),
             What::Prompt { .. } if self.closing.is_some() => self.outcome(&id, How::NotWritten(Unwritten::Closed)),
+            // The harness is gone (2.8; the exit may still wait for the connection): nothing
+            // will write it.
+            What::Prompt { .. } if self.harness == Harness::Gone => self.outcome(&id, How::NotWritten(Unwritten::HarnessGone)),
             What::Prompt { .. } => {
                 self.held.push_back(id.clone());
                 self.try_held();
@@ -1030,7 +1033,9 @@ impl Core {
     /// With no harness to end, a close is carried out on nothing: steps 1, 2 and 7 (6.1).
     /// While an `owed` is read, after the rest of its set.
     fn close_on_nothing(&mut self) {
-        if self.in_owed || self.closing.is_none() || !matches!(self.harness, Harness::NotStarted | Harness::Gone) || self.exit_pending.is_some() || self.exited {
+        // Once: a close read after `stopped`, while the exit waits for the connection, is still
+        // carried out on nothing and gets its outcome.
+        if self.in_owed || self.closing.is_none() || !matches!(self.harness, Harness::NotStarted | Harness::Gone) || self.closed_row.is_some() || self.exited {
             return;
         }
         self.closed(CloseOutcome::default());
