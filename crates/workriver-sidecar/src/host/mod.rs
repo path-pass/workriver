@@ -8,7 +8,9 @@
 //! step of the first prompt's record (4.2), so the order of the steps can be tested with
 //! the real process killed.
 
+pub mod ending;
 mod harness;
+pub mod input;
 pub mod lock;
 
 use std::collections::VecDeque;
@@ -49,13 +51,8 @@ pub const SILENCE: Duration = Duration::from_secs(45);
 pub const RECONNECT_FIRST: Duration = Duration::from_millis(250);
 pub const RECONNECT_MOST: Duration = Duration::from_secs(5);
 pub const RECONNECT_SLOW: Duration = Duration::from_secs(60);
-/// A close's forced end (6.1, decision 87): 5 s in all; TERM at the leader's exit or 1 s
-/// after the input was closed, KILL 2 s after that.
-pub const CLOSE_ALL: Duration = Duration::from_secs(5);
-pub const CLOSE_TERM: Duration = Duration::from_secs(1);
-pub const CLOSE_KILL: Duration = Duration::from_secs(2);
-/// How often the group is looked at while it is ended.
-const ENDING_TICK: Duration = Duration::from_millis(50);
+pub use ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM};
+use ending::{Act, Ending};
 
 /// What the threads and tasks hand to the loop.
 pub(crate) enum Ev {
@@ -63,6 +60,8 @@ pub(crate) enum Ev {
     Stderr(String),
     StdoutClosed,
     LeaderExited(String),
+    /// A write to the harness's input failed.
+    InputFailed(String),
     Ws(u64, Ws),
 }
 
@@ -156,16 +155,6 @@ pub fn run(dir: &Path, make: Make) -> i32 {
     status
 }
 
-struct Ending {
-    since: Instant,
-    term_at: Instant,
-    kill_at: Option<Instant>,
-    termed: bool,
-    killed: bool,
-    leader: Option<String>,
-    seen: Vec<u32>,
-}
-
 struct Host {
     dir: PathBuf,
     launch: Launch,
@@ -217,7 +206,8 @@ impl Host {
                 self.flush().await;
                 return status;
             }
-            let next = self.timers.iter().map(|(t, _)| *t).chain(self.reconnect_at).chain(self.ending.as_ref().map(|_| Instant::now() + ENDING_TICK)).min();
+            let now = Instant::now();
+            let next = self.timers.iter().map(|(t, _)| *t).chain(self.reconnect_at).chain(self.ending.as_ref().map(|e| Instant::from_std(e.next_due(now.into_std())))).min();
             let sleep = tokio::time::sleep_until(next.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600)));
             tokio::select! {
                 ev = self.rx.recv() => if let Some(ev) = ev { self.event(ev) },
@@ -241,9 +231,10 @@ impl Host {
             Ev::LeaderExited(status) => {
                 // The harness died (2.8) or a close's end reached it: its group is
                 // signalled while the leader is held unreaped.
-                let e = self.ending.get_or_insert_with(|| Ending::new(Instant::now(), Duration::ZERO));
-                e.leader = Some(status);
+                let e = self.ending.get_or_insert_with(|| Ending::new(std::time::Instant::now(), Duration::ZERO));
+                e.leader_exited(status);
             }
+            Ev::InputFailed(e) => self.log(&format!("a write to the harness failed: {e}")),
             Ev::Ws(conn, ws) if conn == self.conn => match ws {
                 Ws::Up(out) => {
                     self.ws = Some(out);
@@ -365,7 +356,7 @@ impl Host {
                 }
                 match &mut self.ending {
                     Some(_) => {}
-                    None => self.ending = Some(Ending::new(Instant::now(), CLOSE_TERM)),
+                    None => self.ending = Some(Ending::new(std::time::Instant::now(), CLOSE_TERM)),
                 }
             }
             Effect::Reconnect(r) => {
@@ -392,47 +383,35 @@ impl Host {
             self.inputs.push_back(Input::Ended { reason: None, group: CloseOutcome::default() });
             return;
         };
-        let e = self.ending.as_mut().expect("ending");
         let pid = h.pid;
-        if !e.termed && (e.leader.is_some() || now >= e.term_at) {
-            e.termed = true;
-            e.kill_at = Some(now + CLOSE_KILL);
-            let _ = crate::process::signal_group(pid, libc::SIGTERM);
-        }
-        if e.termed && !e.killed && e.kill_at.is_some_and(|k| now >= k) {
-            e.killed = true;
-            let _ = crate::process::signal_group(pid, libc::SIGKILL);
-        }
-        let members: Vec<u32> = crate::process::members(pid).unwrap_or_default().into_iter().filter(|m| !(*m == pid && e.leader.is_some())).collect();
-        for m in &members {
-            if !e.seen.contains(m) {
-                e.seen.push(*m);
+        let e = self.ending.as_mut().expect("ending");
+        let acts = e.tick(now.into_std(), pid, crate::process::members(pid), self.stdout_closed);
+        for act in acts {
+            match act {
+                Act::Signal(sig) => {
+                    let _ = crate::process::signal_group(pid, sig);
+                }
+                Act::Finish(f) => {
+                    let marker = self.launch.marker.clone();
+                    let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.clone() };
+                    let mut group = CloseOutcome {
+                        alive: f.alive.iter().map(|m| proc_of(*m, crate::process::start(*m))).collect(),
+                        ended: f.ended.iter().map(|m| proc_of(*m, None)).collect(),
+                        unverifiable: Vec::new(),
+                    };
+                    if f.leader.is_some() {
+                        let _ = h.child.wait();
+                        group.ended.insert(0, proc_of(pid, Some(h.start)));
+                        self.harness = None;
+                    } else {
+                        group.alive.insert(0, proc_of(pid, Some(h.start)));
+                    }
+                    self.ending = None;
+                    self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group });
+                    return;
+                }
             }
         }
-        let done = e.leader.is_some() && members.is_empty() && self.stdout_closed;
-        if !done && now < e.since + CLOSE_ALL {
-            return;
-        }
-        let marker = self.launch.marker.clone();
-        let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.clone() };
-        let mut group = CloseOutcome::default();
-        for m in e.seen.iter().filter(|m| **m != pid) {
-            if members.contains(m) {
-                group.alive.push(proc_of(*m, crate::process::start(*m)));
-            } else {
-                group.ended.push(proc_of(*m, None));
-            }
-        }
-        let reason = e.leader.clone();
-        if reason.is_some() {
-            let _ = h.child.wait();
-            group.ended.insert(0, proc_of(pid, Some(h.start)));
-            self.harness = None;
-        } else {
-            group.alive.insert(0, proc_of(pid, Some(h.start)));
-        }
-        self.ending = None;
-        self.inputs.push_back(Input::Ended { reason: reason.map(|r| format!("the harness {r}")), group });
     }
 
     fn connect(&mut self) {
@@ -498,12 +477,6 @@ impl Host {
             drop(ws);
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-    }
-}
-
-impl Ending {
-    fn new(now: Instant, term_after: Duration) -> Ending {
-        Ending { since: now, term_at: now + term_after, kill_at: None, termed: false, killed: false, leader: None, seen: Vec::new() }
     }
 }
 

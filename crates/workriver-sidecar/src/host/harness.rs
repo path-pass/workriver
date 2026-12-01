@@ -7,12 +7,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Stdio};
-use std::sync::mpsc;
 
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::Ev;
+use super::input::Pipe;
 use crate::adapter::Command;
 use crate::launch::{AGENT_TOKEN, HOME, Launch, MARKER, PORT, SIDECAR_TOKEN, TOKEN, USER};
 use crate::process;
@@ -20,33 +20,26 @@ use crate::process;
 /// A line of the harness longer than this is not read as a frame (3.1's bound on a frame).
 pub const LINE: usize = 64 * 1024 * 1024;
 
-/// One write to the harness's input; `ack` is told when it is written (for a fail point).
-type Queued = (Vec<u8>, Option<mpsc::SyncSender<()>>);
-
 pub struct Harness {
     pub child: Child,
     pub pid: u32,
     pub start: u64,
-    input: Option<mpsc::Sender<Queued>>,
+    input: Pipe,
 }
 
 impl Harness {
     /// Queues bytes for the harness's input; with `ack`, waits until they are written.
     pub fn write(&self, bytes: Vec<u8>, ack: bool) {
-        let Some(input) = &self.input else { return };
         if ack {
-            let (tx, rx) = mpsc::sync_channel(1);
-            if input.send((bytes, Some(tx))).is_ok() {
-                let _ = rx.recv();
-            }
+            self.input.write_acked(bytes);
         } else {
-            let _ = input.send((bytes, None));
+            self.input.write(bytes);
         }
     }
 
     /// Closes the harness's input (6.1 step 4).
     pub fn close_input(&mut self) {
-        self.input = None;
+        self.input.close();
     }
 }
 
@@ -100,20 +93,11 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
 
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
-    let mut stdin = child.stdin.take().expect("piped");
-    let (input, writes) = mpsc::channel::<Queued>();
-    std::thread::spawn(move || {
-        // The input closes when the sender is dropped (6.1 step 4) or the harness is gone.
-        for (bytes, ack) in writes {
-            let ok = stdin.write_all(&bytes).and_then(|_| stdin.flush()).is_ok();
-            if let Some(ack) = ack {
-                let _ = ack.send(());
-            }
-            if !ok {
-                break;
-            }
-        }
-    });
+    let stdin = child.stdin.take().expect("piped");
+    let failed = ev.clone();
+    let input = Pipe::new(stdin, Box::new(move |e| {
+        let _ = failed.send(Ev::InputFailed(e));
+    }));
     let out = ev.clone();
     std::thread::spawn(move || {
         lines(stdout, |line| {
@@ -131,7 +115,7 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
         let status = process::wait_held(pid).unwrap_or_else(|e| format!("its exit cannot be read: {e}"));
         let _ = ev.send(Ev::LeaderExited(status));
     });
-    Ok(Harness { child, pid, start, input: Some(input) })
+    Ok(Harness { child, pid, start, input })
 }
 
 /// Each line of `r`, without its newline; a line over [`LINE`] is skipped whole.
