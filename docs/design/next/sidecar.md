@@ -1542,7 +1542,9 @@ sequenceDiagram
   `starting` is no exception: its close is accepted too (decision 86). This is for the
   user's own force-end only: **a manager or a teamlead that really crashed is recovered
   as before** (X10). An agent of any kind can be ended this way; a worker is never
-  started again by workriver in either case (its teamlead resumes it).
+  started again by workriver in either case, and after a force-end by nobody: it is
+  closed, and `agent resume` takes only a worker `stopped` with no close accepted
+  (permissions.md T17). Its teamlead can start another worker for the task.
 
 ### 6.5 The one process the daemon ends by itself (decision 88)
 

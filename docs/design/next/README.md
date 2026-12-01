@@ -29,7 +29,7 @@ round 3 > revision 3.
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, the action record, models, commands **fixed** |
 | [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and action record, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
-| [page.md](page.md) | N4 in detail: the page's map, every user action and its five states, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation; seven choices open for the user (its section 21) |
+| [page.md](page.md) | N4 in detail: the page's map, every user action and its five states, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation, second draft on the user's layout; nine choices open for the user (its section 20) |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
 | [changes.md](changes.md) | Revisions 3.4, 3.3, 3.2, 3.1, and revision 3's ledger | |
@@ -709,12 +709,14 @@ ordinary approval.
 
 [page.md](page.md) has N4's detail; this section is its summary.
 
-- **Sidebar**: project → intent. Intents under way only; ended ones behind "ended". An
-  intent's row: display number, title, its machine, its state (5.2). "Needs you" stands out,
-  sorts first, carries the unread count.
-- **Middle**: a project shows its channel and its intents in rank order. An intent shows the
-  workflow (a lane per line, tasks as nodes, gates and merge requests on the lane) over its
-  channel.
+- **Three columns** (the user's decision 101 of 2026-12-02, with its correction): left,
+  projects and their intents (the one place the intents are listed) and "machines";
+  middle, the work (an intent's flow drawn top to bottom, its code, its agents; a
+  project's merges, to-dos and manager; the machines); right, the conversation. One thing
+  is shown in one place only.
+- **Left**: project → intent. Intents under way only; ended ones behind "ended". An
+  intent's row: display number, title, its machine, its state (5.2). "Needs you" stands out
+  and carries the unread count.
 - **In a channel**: messages, each with its optional thread; cards for delivery, handoff,
   gate, approval, merge; the five states of [inputs.md](inputs.md) section 1.2; long
   messages as summaries. The input box picks at most one recipient.
@@ -732,7 +734,7 @@ ordinary approval.
 - **Machine page**: machines and their versions (one that differs from the page machine's is
   marked and not synced); connection and sync state; each project's approval mode there; per harness
   the executable, its version, the last version that passed the behaviour test, "not tested"
-  or the failure; quota as last seen; load; "detect again"; leftover processes in three kinds; output files' sizes with a warning
+  or the failure; quota as last seen; load; "detect again"; leftover processes, and for each one ended its outcome in three kinds (ended, still alive, could not be checked); output files' sizes with a warning
   above about 10 GB; the page machine number and which machine holds it.
 - Every object's id can be copied.
 

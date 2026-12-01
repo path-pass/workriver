@@ -1,50 +1,73 @@
 # next, revision 3.4: N4 in detail — the page
 
-**Status: a design for confirmation. No implementation.** The main document is
-[README.md](README.md). This file makes the page of N4 concrete: where every user action
-lives, what the user sees in each of the five states, the cards, an agent's line and its
-output, the machines, "needs you", what the page asks of the local API, how the page meets
-[perf.md](perf.md), and what N4 does not do. It changes no fixed rule of the other files.
-Where they leave the page's behaviour undecided, it says so in section 21 (OPEN, for the
-user) or section 20 (reading questions, for the manager), and does not decide.
+**Status: second draft, on the user's layout of 2026-12-02. A design for confirmation. No
+implementation.** The main document is [README.md](README.md). This file makes the page of
+N4 concrete: where every user action lives, what the user sees in each of the five states,
+the cards, an agent's line and its output, the machines, "needs you", what the page asks of
+the local API, how the page meets [perf.md](perf.md), and what N4 does not do. It changes
+no fixed rule of the other files. Where they leave the page's behaviour undecided, it says
+so in section 20 (OPEN, for the user) or section 19 (reading questions, for the manager),
+and does not decide.
 
-Inputs, in order of precedence where they disagree: the user's decisions (README 3.4) >
-the fixed files ([inputs.md](inputs.md), [chat.md](chat.md) sections 1 to 8,
-[permissions.md](permissions.md), [data.md](data.md)) > [sidecar.md](sidecar.md) and
-[runtime.md](runtime.md) > README section 8 (direction) > this file.
+Inputs, in order of precedence where they disagree: the user's decisions (README 3.4, and
+decision 101 below) > the fixed files ([inputs.md](inputs.md), [chat.md](chat.md) sections
+1 to 8, [permissions.md](permissions.md), [data.md](data.md)) > [sidecar.md](sidecar.md)
+and [runtime.md](runtime.md) > README section 8 (direction) > this file.
 
 Screens to look at: [page-mock/index.html](page-mock/index.html), a static picture of the
 design (plain HTML and CSS, no script, made-up data, Chinese UI text, light and dark). It
-shows the recommendation of every OPEN question; nothing in it is decided by being drawn.
+draws the recommendation of every OPEN question; nothing in it is decided by being drawn.
 
 Marks: **[one-way]** a choice later work builds on and could not undo without changing a
-contract (section 19 collects them); **[two-way]** a name, a number, a placement; **OPEN
-n** a question for the user (section 21).
+contract (section 17 collects them); **[two-way]** a name, a number, a placement; **OPEN
+n** a question for the user (section 20).
+
+## 0. What changed from the first draft
+
+**Decision 101** (the user, 2026-12-02, on the first mock): «不懂 怎么乱七八糟的 同样的信息放的到处都是，
+比如项目视图 左边也有intent 右边也有 线程视图中间有对话右边又有», then «3栏；页面中间切换flow或者代码
+flow改成竖过来的；右边栏对话，机器等等；左边栏intent project 按这个看看». The page has three
+columns. **Left**: projects and intents, for going somewhere; the only place the intents
+are listed. **Middle**: the work, switched between the flow (drawn top to bottom) and the
+code. **Right**: the conversation. **One thing is shown in one place only.** "Look at it
+this way": a layout to look at, not yet final; what the user did not say is proposed here
+and asked in section 20.
+
+**The user's correction, added to decision 101**: the machines page goes in the **middle**
+(it is wide: the harness table, load, processes), reached from the left column's
+"machines" entry, not in the right column. The right column stays the conversation, and
+what else it holds is asked (OPEN 5).
+
+What that changed: the whole map (sections 3 to 7); the intents' list exists on the left
+only, with its actions on its rows; a task has no detail panel of its own (its facts head
+its thread, section 7.1); the first draft's OPEN 1 and 2 are answered by the user's layout;
+its OPEN 4 (sound) and 7 (look) are kept as today by the manager (section 18); its OPEN 6
+is gone (a closed worker cannot be started again by anyone, section 5.3). The review's
+findings of the first draft are fixed where each belongs; section 19 lists what the API
+slice must add to fixed interfaces.
 
 ## 1. In one page
 
-- **Three columns** (OPEN 1): the sidebar (projects → intents), the main column (a project
-  or an intent: its channel), and a side panel that opens beside it for what is looked at
-  now and then (a thread, a task, an agent and its output). On a narrow screen one column
-  at a time.
-- **A project** shows its channel, with its intents in rank order beside it, its merge
-  requests and its to-dos.
-- **An intent** shows its header (number, title, state, machine), its workflow as a strip
-  that folds (OPEN 2), and its channel.
-- **Everything the user says is a message in a channel or a thread**, to at most one
-  recipient. Every input (a message, a gate answer, an approval answer, an operation on an
-  agent) shows one of five states, always in the same words, beside the thing itself.
-- **Cards** are system messages drawn as cards: a gate, an approval, a model's question, a
-  denial with "approve one retry", a delivery, a handoff, a merge request and its result.
-  A card that needs the user is also under "needs you".
-- **An agent** is a line wherever agents are listed: its name, role, state in words, what
-  it really runs, and its two actions, "stop turn" and "close". Its output opens in the side
-  panel: messages, tool calls with their diffs, requests, the turn's end.
-- **The machines page** shows each machine, its harnesses, its processes and leftovers,
-  its output files and who holds the page machine role.
-- **The present page's look is kept** (OPEN 7): the dark sidebar, the river colours, the
-  system font, the sizes and radii of [presentation.md](../ui/presentation.md). What is
-  shown changes: no workspace, no unit, no terminal.
+- **Three columns** (decision 101). Left: projects, their intents, and "machines". Middle:
+  the work of what is picked on the left, or the machines. Right: the conversation of what
+  is picked (and "needs you", OPEN 5).
+- **An intent** picked: the middle shows its **flow** (its lines and tasks, top to bottom),
+  its **code** (a line's change against its base) or its **agents** (their lines and one
+  agent's output) (OPEN 2, 3); the right shows its channel.
+- **A project** picked: the middle shows what belongs to the project and is listed nowhere
+  else: its merge requests, its to-dos, its manager (OPEN 4); the right shows the project
+  channel.
+- **"Machines"** picked on the left: the middle shows the machines (section 7); the right
+  keeps the conversation that was open.
+- **A click on a task** in the flow opens the task's thread in the right column (OPEN 1);
+  the thread's head holds the task's facts.
+- **Everything the user says is a message**, to at most one recipient. Every input (a
+  message, a gate answer, an approval answer, an operation on an agent) shows one of five
+  states, always in the same words, beside the thing itself.
+- **Cards** are system messages drawn as cards, in the conversation: a gate, an approval, a
+  model's question, a denial with "approve one retry", a delivery, a finding, a handoff.
+- **The look is today's** (section 18): the dark left column, the river colours, the
+  system font, the sizes and radii of [presentation.md](../ui/presentation.md).
 
 ## 2. The present page: kept, changed, dropped
 
@@ -55,790 +78,864 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 
 | Present | In N4 | Why |
 |---|---|---|
-| `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** as they are. One role changes meaning: orange (`--hold`, "an agent waits in its terminal") becomes "cannot be confirmed: look at it" (section 6.2) | No terminal; one colour for "the user should look" that is not violet's "the user must act" |
-| `ui/primitives/` (shadcn on Radix: button, dialog, popover, select, tabs, tooltip, collapsible, sheet, …), `ui/Icon`, `ui/Tip`, `ui/CopyButton`, `ui/DraftField` | **Kept** | Material |
+| `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). One role changes meaning: orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed or cannot complete" | No terminal |
+| `ui/primitives/` (shadcn on Radix), `ui/Icon`, `ui/Tip`, `ui/CopyButton`, `ui/DraftField` | **Kept** | Material |
 | `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram | Messages are Markdown |
 | `attachments/` (Thumbs, Viewer) | **Kept**, reading through R16 | A file belongs to its message |
 | `i18n/` with English, Chinese, Japanese | **Kept**, all three in step (CLAUDE.md) | Rule |
-| `lib/` (`useResize`, `storage`, `text-drafts`) | **Kept** | The side panel's width; drafts survive a reload |
+| `lib/` (`useResize`, `storage`, `text-drafts`) | **Kept** | Column widths; drafts survive a reload |
 | `session/` (sign-in) | **Kept** | Signing in is not a row (permissions.md rule 10) |
-| `api/http.ts`, the page-load performance log (`api/initial-requests.ts`, `page-load-paths.txt`) | **Kept and re-pointed** to the new calls (perf.md section 5) | The mechanism stays |
-| `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Changed** into `chat/`: a channel and a thread, windowed with `react-virtuoso` (chat.md section 9), the @ picker in the existing `popover` | One mechanism for all conversation |
-| `work/` (the graph's nodes and layout, a task's detail, findings, the gate's form, evidence) | **Changed** into `intents/`: lanes per line instead of a unit's graph; a gate's form kept | The model is project → intent → line → task |
-| `planning/Rail.tsx` | **Changed** into `projects/` (the sidebar): project → intent; no workspace, no unit, no roadmap column of its own (a draft intent is in the list) | No workspace, no unit |
-| `attention/` (Needs you, the notice sound) | **Changed**: gates, approvals and cards, messages to the user (OPEN 3); the sound stays only if OPEN 4 says so | New sources |
-| `agents/Agents.tsx`, `agents/Mark.tsx` | **Changed**: the line of section 7, the agent's mark kept | New states |
-| `machines/Machines.tsx`, `Settings.tsx` | **Changed**: section 9's machine page; settings keep theme and language | New content |
-| `code/` (FileDiff, diff2html) | **Kept** for a line's or a commit's diff (R17) and a tool call's diff | |
-| `code/CodeLayer.tsx` (the file tree of a unit's code) | **Not in N4** | No unit; R17 gives a diff, not a tree |
-| `agents/TerminalView.tsx`, `agents/Gate.tsx` (an agent's terminal screen), `@xterm/xterm` | **Dropped** | No terminal |
-| `workspace/`, `planning/Seat`, `StartManager`, `Templates`, `Sort`, `Merge`, `Close`, `IntentHistory`, `attention/Backlog`, `commands/Run`, `dashboard/` | **Dropped** | No workspace, no seat, no template, no roadmap merge, no command run as the user, no dashboard in the model |
+| `api/http.ts`, the page-load performance log | **Kept and re-pointed** to the new calls (perf.md section 5) | The mechanism stays |
+| `code/` (CodeLayer: the file tree beside the diff, "only show changed", the filter; FileDiff with diff2html) | **Kept as the middle's code view** (section 5.2), fed by R17 per line; the whole repository's tree (the switch "only show changed" off) is not in N4 | The user asked for code in the middle; R17 gives a diff, not a tree |
+| `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Changed** into `chat/`: the right column's conversation, windowed with `react-virtuoso` (chat.md section 9), the @ picker in the existing `popover` | One mechanism for all conversation |
+| `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: a flow drawn top to bottom, lines as columns; the task's facts head its thread | Decision 101 |
+| `planning/Rail.tsx` | **Changed** into `projects/` (the left column): project → intent, and "machines"; the intents' actions on their rows | No workspace, no unit |
+| `attention/` (Needs you, the sound) | **Changed** (section 7.4); the sound kept as today (section 18) | New sources |
+| `agents/Agents.tsx`, `agents/Mark.tsx` | **Changed**: the middle's agents view (section 5.3); the mark kept | New states |
+| `machines/Machines.tsx`, `Settings.tsx` | **Changed**: the middle's machines (section 6.2); settings keep theme, language, sound | New content |
+| `agents/TerminalView.tsx`, `agents/Gate.tsx`, `@xterm/xterm` | **Dropped** | No terminal |
+| `workspace/`, `planning/Seat`, `StartManager`, `Templates`, `Sort`, `Merge`, `Close`, `IntentHistory`, `attention/Backlog`, `commands/Run`, `dashboard/` | **Dropped** | No workspace, seat, template, roadmap merge, command run as the user, or dashboard |
 | `mock/demo.json` | **Replaced** by sample data of the new model | Sample data is content |
 
 ## 3. The page's map
 
-### 3.1 Columns
+### 3.1 Columns (decision 101 and its correction)
 
 | Column | Holds | Width |
 |---|---|---|
-| Sidebar | Product name; "needs you" with its count; projects, each with its intents (section 4); "machines"; settings | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
-| Main | A project (section 5) or an intent (section 6), or "needs you" (section 8), or the machines page (section 9) | The rest |
-| Side panel | One of: a thread (section 6.4), a task (section 6.5), an agent and its output (section 7). Opened by a click, closed by Esc or its ×. Its width is dragged and remembered | 360 to 720 px, 440 by default |
+| Left | The product name; projects, each with its intents (section 4); "machines"; settings at the bottom | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
+| Middle | What the left has picked: an intent's flow, code or agents (section 5); a project's merges, to-dos and manager (section 6.1); the machines (section 6.2) | The rest |
+| Right | The conversation of the project or intent picked (section 7.1); and, proposed, "needs you" as a second choice on top with its count (OPEN 5) | 340 to 640 px, 420 by default, dragged and remembered |
 
-Below 1100 px the side panel covers the main column instead of standing beside it; below
-720 px one column at a time (section 15). **This is OPEN 1.**
+The middle's switch is remembered per browser, not per intent: switching intents keeps
+"code" if "code" was on. Picking "machines" on the left leaves the right column on the
+conversation it had.
 
-### 3.2 Addresses **[one-way]**
+### 3.2 One thing, one place
 
-An address names the object by its id, so a link survives a supersede (the new intent has
-a new id) and names exactly what was looked at. Display numbers are only shown.
+The rule of decision 101, made checkable: **each thing has one place where it is shown
+whole; anywhere else it appears only as a one-line reference that links to that place**
+(its name or number as a chip, a node, one line of a notice). A reference never carries
+the thing's actions or its details.
+
+| Thing | Its one place | References elsewhere |
+|---|---|---|
+| A project, an intent: name, number, state, machine, its actions | Its row on the left | The middle's and right's titles name it in one line |
+| An intent's goal and delegation note | The top of its flow | — |
+| A task: its facts (kind, line, state, agent, dependencies, started with and ran, evidence) | The head of its thread (right) | Its node in the flow |
+| A task's delivery note, findings, gate, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you" |
+| A line: repository, branch, state, merge requests and their results | Its column head and foot in the flow (middle) | The code view's line picker names it |
+| A project's merge requests across its intents | The project's merges (middle) | The line's column foot in the flow; the request's notice in the channel (one line, a link) |
+| An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears |
+| A message | Its place in a channel or a thread (right) | A row of "needs you" (first line) |
+| A machine | Its card in the machines (middle) | Its name on an intent's row |
+
+### 3.3 Addresses **[one-way]**
+
+An address names objects by id, so a link survives a supersede (the new intent has a new
+id) and names exactly what was looked at. Display numbers are only shown.
 
 | Address | Shows |
 |---|---|
 | `/` | The last place the user was on, else the first project |
-| `/p/<project id>` | A project |
+| `/p/<project id>` | A project: middle as last used, right its channel |
 | `/p/<project id>/i/<intent id>` | An intent |
-| `…?thread=<message id>` | That thread open in the side panel |
-| `…?task=<task id>` | That task open in the side panel |
-| `…?agent=<agent id>` | That agent and its output in the side panel |
-| `…#m-<message id>` | The channel scrolled to that message (a jump, section 6.3) |
-| `/needs` | "needs you" |
-| `/machines`, `/machines/<machine id>` | The machines page |
+| `…?view=flow\|code\|agents` | The middle's choice |
+| `…?agent=<agent id>` | The middle's agents view with that agent's output |
+| `…?thread=<message id>` | The right column on that thread |
+| `…#m-<message id>` | The conversation at that message (needs the anchored read of section 14.1) |
+| `…?right=needs` | The right column on "needs you" (OPEN 5) |
+| `/machines`, `/machines/<machine id>` | The machines in the middle, that machine's card open |
 
 An address of an intent that was superseded shows that attempt, marked "earlier attempt,
 abandoned", with a link to the present one. An address of something the reader may not
 see, or that is not here, shows "not here" and nothing of it (an id carries no right,
 permissions.md rule 4).
 
-## 4. The sidebar (R1)
+## 4. The left column (R1)
 
-- At the top: "needs you" with its count (the violet mark), section 8.
-- Each open project is a section: its title, a quiet line with its manager's state (the
-  crown, then working, idle, starting, stopped with why, closed), and its intents.
-- **An intent's row** (README section 8): display number in mono, title cut to one line,
-  then one quiet line: its machine and its state in words, from README 5.2's table, the
-  first that holds. "Needs you" stands out: the row is violet, sorts first within its
-  project, and carries the unread count. An abandoned intent with agents still to close
-  shows "closing N agents" until N is zero.
-- Order: within a project, "needs you" first, then by rank. Drafts are in the list (their
-  state says "draft").
+The one place the intents are listed (decision 101).
+
+- **Each open project** is a section: its title; one quiet line with its manager's state
+  (the crown, then working, idle, starting, stopped, closed); its intents. A click on the
+  title picks the project.
+- **An intent's row**: display number in mono, title cut to one line, then one quiet line:
+  its machine and its state in words (README 5.2's table, the first that holds). "Needs
+  you" (README 5.2: a gate waiting, an approval pending, an unread message to the user)
+  stands out in violet and carries the unread count. An abandoned intent with agents still
+  to close shows "closing N agents" until N is zero.
+- **Order**: within a project by rank. Drag a row, or Alt+↑/↓ on it, to rank (W11). Drafts
+  are in the list.
+- **The picked row** opens to two more lines: its teamlead's name (a chip that opens the
+  agents view) and its row menu "⋯": edit title, goal and delegation note (W9; the note is
+  `brief`), the teamlead's harness and model (W10, draft only), delegate to a machine (W12,
+  draft only: a select of the registered, active machines), start again (W13), abandon
+  (W14, draft or delegated), supersede (W15, draft or delegated), split (W16, delegated),
+  mark done (W17). Each is offered only in the state its row allows (section 10); a
+  refused one shows the refusal's words in the dialog. Where the state itself calls for
+  one (start failed, teamlead closed, stuck with the teamlead stopped, finished with the
+  manager), that action is also a button on the row's state line.
+- **"+ intent"** under each project (W8: title, goal, the teamlead's harness and model).
 - **Ended intents** (done, abandoned) are behind "ended (N)" at the end of the project,
   folded, read in pages.
-- **A superseded number is one row**: the present attempt. Its earlier attempts are inside
-  it: a small "earlier attempts (1)" under the row when it is open, each "earlier attempt,
-  abandoned" with a link (decision 81). A split has its own number and row.
-- At the bottom: "machines" (a dot: amber when a machine is offline or its versions
-  differ, otherwise none) and "settings".
-- The sidebar is windowed (perf.md 3.2) and has search by number and title over the
-  intents it holds (a filter of what is loaded; there is no message search, chat.md
-  section 8).
+- **A superseded number is one row**: the present attempt. Its earlier attempts are under
+  it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
+  own number and row.
+- A project's own actions are in its title's menu "⋯": settings (W2 to W5: title, the
+  manager's and the teamlead's default harness and model, ask or auto, repositories,
+  per-machine approval mode, archive), start the manager again (W6, also a button on the
+  manager's line when it is stopped or closed).
+- **At the bottom**: "machines" (the correction to decision 101; a dot in amber when a
+  machine is offline or its version differs, otherwise none), "+ project" (W1), settings
+  (theme, language, sound).
+- Windowed (perf.md 3.2), with a filter by number and title over what it holds (no
+  message search, chat.md section 8). ⌘K opens it as "go to".
 
-## 5. A project
+## 5. The middle: an intent
 
-The main column of a project: its header, then two parts side by side on a wide screen,
-stacked on a narrow one.
+A switch at the top: **flow | code | agents** (OPEN 3 proposes "agents"; decision 101 names
+flow and code). The middle's title line names the intent in one line (a reference) and
+holds the switch.
 
-- **Header**: title, its manager's line (section 7), "settings" (W2, W3, W4, W5),
-  "copy id".
-- **The project channel** (left, wider): the channel of section 6.3; its owner is the
-  manager, so the input box says "to the manager" when nothing is picked.
-- **Beside it, a tabbed panel**: "intents", "merges", "to-dos".
-  - **Intents**: in rank order, each row as in the sidebar plus its goal's first line.
-    Drag a row, or Alt+↑/↓ on it, to rank (W11). "New intent" (W8): title, goal, the
-    teamlead's harness and model (W10). A row's menu: edit (W9), delegate to a machine
-    (W12, draft only: a select of the registered, active machines), start again (W13),
-    abandon (W14), supersede (W15), split (W16), done (W17). Each is offered only in the
-    state its row allows; a refused one shows the refusal's words in the dialog.
-  - **Merges**: the project's merge requests across its repositories, newest first, in
-    pages: each with its repository, intent, branch, candidate commit, the reviews of that
-    commit, the findings by state, and its result (section 6.6). **No order of a queue and
-    no mark of a turn** (decision 74).
-  - **To-dos** (R21): open first, each with "done" (W18), and "add" (W18).
-- **Project settings** (a dialog): title; the manager's harness and model; the teamlead's
-  default harness and model; the approval mode, ask or auto (W2); the repositories, each
-  with name, source and its machine for a local path (W3: add, edit the source, remove; the
-  name is not changed after); a per-machine approval mode (W4); "archive" (W5, asked once).
-- **The manager stopped**: its line says why (`start_error`) and offers "start again"
-  (W6). After a failed launch it stays so until the user starts it (decision 76).
+### 5.1 Flow (decision 101: drawn vertically)
 
-## 6. An intent
+- **At the top**: the intent's goal and its delegation note, folded to two lines with
+  "more" (their one place).
+- **Lines are columns side by side; tasks run down each column** in dependency order, the
+  first task at the top (OPEN 6). A column's head: the line's number and title, its
+  repository and branch (or "no repository"), its state. A column's foot: its merge
+  requests, each a small node with its result ("merged a91e3b4", "failed", "withdrawn",
+  "requested"), linking to the project's merges. A task with no line is in a column "no
+  line".
+  - **One line**: one column, centred, as wide as a node needs; the space beside it stays
+    empty.
+  - **Several lines**: columns of a fixed width (180 px) side by side; when they do not fit
+    (8 lines at the default widths: about 4 fit) the flow scrolls sideways, the column
+    heads stay at the top while it scrolls down, and a quiet bar at the bottom shows where
+    one is among the columns.
+  - A dependency across lines is a line drawn between columns, through the gap between
+    rows, as today's river rule says.
+- **Nodes** keep today's shapes and colours: square corners for implementing, a pill for a
+  review, a double frame for a gate; water for done, amber for under way, violet for
+  waiting for the user; the agent's mark on a node with an agent; a blind review says
+  "blind". A node shows its number and title and nothing else.
+- **A click on a node** picks it (the violet ring) and opens its thread in the right
+  column (OPEN 1). The node and the thread stay in step: picking another node moves the
+  thread.
+- **Counts by state** in one line above the columns ("2 doing · 1 gate waiting · 5
+  delivered"), from the intent read itself (section 14.1), not from the paged tasks.
+- The large intent (120 lines, 1,500 tasks): the column heads and the counts are drawn
+  first and take a click; the nodes are laid out off the main thread and a placeholder
+  stands in each column until then (perf.md items 2 and 16, section 15).
 
-### 6.1 Header
+### 5.2 Code (OPEN 2)
 
-Number and title (the title edits in place, W9); the state in words (README 5.2) with its
-reason where it has one (`team.fail_reason`, "closed by you"); its machine with that
-machine's connection (online, offline since 14:02, versions differ); the teamlead's line
-(section 7); the menu of section 5's intent row; "copy id". A superseding intent says
-"supersedes an earlier attempt" with a link; a split says "split from #12".
+The present code view, reused for a line:
 
-Actions that depend on the state, offered in the header where they apply:
+- **A line picker** at the top: the intent's lines that name a repository, each "line 2
+  sync-ui · app · feat/offline-ui". A line with no repository is not in the picker; an
+  intent with none says "no line of this intent produces code".
+- **What is shown**: the line's change against its base (`base...head`, as today's unit
+  change), or one commit of the line (a commit picker: "the whole line" or each commit,
+  newest first). The file tree of changed files on the left ("only show changed" always
+  on: the whole repository's tree is not readable in N4), the diff on the right, as
+  today: the tree toggles, is filtered, sticks while the diff scrolls.
+- **Read when shown** (R17), never on a change notice by itself: a "newer commits"
+  line appears when the line's head moved, and reads on a click.
+- A manager never reads code (R17); the user does.
 
-| The state shown | Offered |
-|---|---|
-| Draft | "delegate to a machine" (W12); the teamlead's model (W10) |
-| Start failed | the reason, "start again" (W13) |
-| Teamlead closed | by whom; "start again" (W13; when the user closed it, only the user) |
-| Stuck | the reason; "start again" only when the teamlead is `stopped` (W13) |
-| Finished, with the manager | "mark done" (W17) |
-| Delegated, any | "abandon" (W14), "supersede" (W15), "split" (W16), in the menu |
+### 5.3 Agents (OPEN 3)
 
-### 6.2 The workflow strip
+The intent's agents, and one agent's output beside its line.
 
-Under the header, a strip that folds (OPEN 2), its height dragged and remembered per
-intent; folded, it is one line: lines open, tasks by state ("3 doing · 1 gate waiting ·
-12 delivered").
+**The list** (R12), on the left part of the middle: the teamlead first, then the workers by
+name; each a line: the agent's mark, its name, its role (teamlead, worker, blind worker),
+its state in words, and its actions. On hover or focus: its harness, the model asked and
+what it really runs (`runs_model`, `runs_version`; "not reported"), its generation, since
+when. "copy id". A click shows its output beside the list.
 
-- **A lane per line**, each with its repository and branch, its state (open, closed,
-  dropped) and, at its end, its merge requests with their results. Tasks are nodes along
-  the lane in dependency order (the present shapes: square for implementing, a pill for a
-  review, a double frame for a gate; the river colours for state). A task with no line sits
-  on a lane "no line".
-- A click on a node opens the task in the side panel (section 6.5). A gate waiting is
-  violet and also under "needs you".
-- The large intent (120 lines, 1,500 tasks) is laid out off the main thread; a placeholder
-  shows until then (perf.md item 16).
+**The line's state, the first row that holds** (data.md `agent.state`; sidecar.md 2.6,
+2.7, 6.1, 6.4):
 
-### 6.3 The channel
+| # | Situation | The line says | Colour | Actions for the user |
+|---|---|---|---|---|
+| 1 | A close accepted that cannot complete: the sidecar does not answer (no binding for 45 s while its lock is held) | "closing: it cannot complete: its sidecar does not answer" | orange | "end its processes" |
+| 2 | A close accepted that cannot complete: the sidecar is gone and its harness still runs | "closing: it cannot complete: its harness process is still running" | orange | "end its processes" |
+| 3 | A close accepted that cannot complete: `starting` found after a daemon restart, past the launch deadline, no child of this daemon | "closing: it cannot complete: it did not come up" | orange | "end its processes" |
+| 4 | A close accepted, its outcome owed (also while the row already says `closed`) | "closing…"; while `starting`: "closing…: it closes as soon as it has started" | amber | none |
+| 5 | `closed`, its close `failed` with processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | "end these processes" (only those it can name) |
+| 6 | `closed` | "closed by you / by its teamlead / by workriver" | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`**. A worker: none, and nobody else can either: "it stays closed" |
+| 7 | `starting` | "starting" | amber | close |
+| 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
+| 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |
+| 10 | `lost` | "not heard from since 14:02" | orange | close |
+| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end) | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13, the team working). A worker: no button; "its teamlead can resume or replace it". close |
+| 12 | `waiting_quota` | "waiting for quota until 18:00" / "…, last seen 17:12" | neutral | close |
+| 13 | `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |
+| 14 | `working` | "working, turn 7" | amber | stop turn; close |
+| 15 | `idle` | "idle since 14:02" | neutral | close |
 
-The main part of a project's or an intent's view. One list, newest at the bottom.
+Rows 1 to 3 and 8 and 9 are observations of the runtime of **this machine** only: an agent
+on another machine shows rows 10 or 4 (section 16, N5). Under any row, a recovered
+generation with leftovers of the run before adds "N processes of its previous run are
+still running", counted from the recorded outcome of the sweep before the recovery
+(`alive` and `unverifiable`), never from a scan; the live list is read when the agent's
+output view opens.
 
-- **Messages** are windowed (`react-virtuoso` 4.18.24, chat.md section 9) and read in
-  pages of 50 (perf.md 3.1). Scrolling up reads the page before; a jump (to an unread
-  message, to a message from "needs you") reads around it and then both ways.
-- **A message**: the author's mark and name (an agent: its name and role; the user: "you";
-  the system: no mark, a quieter line), its time, its recipient as a chip when it has one
-  ("→ teamlead", "→ worker-3", "→ you"), its text as Markdown, its attachments, its state
-  line (section 6.7) and "reply in thread" with the number of replies.
-- **A long message** (over 4 KB) shows its beginning, at most 12 lines or 1,200
-  characters, and "show all", which reads it whole (perf.md 3.4).
-- **A system message** is drawn as a card by its record (section 10): a task made (the
-  root of the task's thread), a delivery, a handoff, a gate, an approval, a merge request
-  and its result, an agent stopped, closed, restarted or waiting for quota, a reminder, an
-  intent abandoned or superseded.
-- **The unplaced tail**: what the user wrote in an intent channel that the team's machine
-  has not placed yet stays at the end, in the order written, with "not placed yet: B
-  offline" (chat.md 3.1).
-- **New messages** arrive at the bottom. If the user is at the bottom the list follows; if
-  not, a "N new" button at the bottom jumps down.
-- **The input box** at the bottom (section 6.8).
-- **An intent channel before delegation** has no input box: "the channel opens when the
-  intent is delegated" (chat.md 3.1). An ended intent's channel is read only.
+- **Close while starting** (decision 86): Close is not disabled. A launch that then fails
+  settles the close: "closed".
+- **Stop turn** asks nothing. It names the turn the line showed. A stop that found nothing
+  to stop says "nothing to stop: the turn had ended".
+- **Close** asks once. For a manager or a teamlead: "Close it? Its turn is stopped and its
+  processes are ended. It stays closed until you start it again." For a worker: "Close
+  worker-3? Its turn is stopped and its processes are ended. It stays closed: nobody can
+  start it again. Its teamlead can start another worker for the task." (permissions.md
+  T17: a worker is resumed only when it is `stopped` with no close accepted.)
+- **End its processes** (decision 95): offered only on rows 1 to 3. It lists the processes
+  the read found (pid, started, command, how tied) and asks once; it is a sweep (W30) of
+  those that carry a marker. What stays after it: the agent is `closed` and stays so; row
+  6 applies.
+- **Processes without a readable marker** (sidecar.md 6.1 step 7: after decision 93 the
+  ordinary case on macOS, the tool shell): listed with "workriver cannot end this one: end
+  it by hand (pid 48230)", and not part of any sweep. The button counts only those it can
+  name ("end these 2"); when none carries a marker there is no button, only the sentence.
+- **An operation's state**: the line shows the user's own stop or close that is not
+  final, and the last final one, with its five states and "void" while not delivered
+  (section 9; read with the agent, section 14.1).
+- **A blind worker** is marked "blind" with "made for review #7"; after its delivery:
+  "delivered; kept for questions until its teamlead closes it".
 
-### 6.4 A thread
+**The output** (R13), beside the list, for the agent picked:
 
-Opens in the side panel: the root at the top, its replies flat under it, windowed and read
-in pages as a channel, its own input box. A task's thread has the task's title and state
-at the top and "open the task". The input box in a thread sends to the channel's owner by
-default (the teamlead in an intent's channel).
-
-### 6.5 A task
-
-Opens in the side panel: number, kind, title, state, its line, its agent's line (section 7),
-what it was started with and what the harness reported it ran ("not reported" when
-nothing), its dependencies, its text, the delivery note **whole** (perf.md 3.4), evidence,
-findings with their state and decision, for a review the commit it reviewed, the line's
-diff ("show the diff", R17, read when asked), and its thread below. A gate shows its form
-(section 10.2). A blind review names the worker made for it, and after the delivery says
-"delivered; kept for questions until its teamlead closes it" (README section 8).
-
-### 6.6 Merge requests
-
-A merge request is a card in the intent channel and an entry under the project's "merges".
-It shows, as recorded (README 5.6): repository, branch, the candidate commit, the line's
-review tasks whose `reviewed_sha` is that commit ("no review of this commit" when none),
-the line's findings by state (open, accepted and not handled, rejected, deferred), what the
-implementation and each review were started with and ran, and its result: "merged
-<commit> (fast-forward / merge commit / other)" or "failed: <note>", or "withdrawn".
-"Reviews not available" when the line is not in this copy, never "no review". **Never an
-order, a place in a queue, "your turn", "sent back" or "without a turn"** (decision 74).
-The user has no merge action on the page (W19 to W21 are not offered, the same as the
-command line).
-
-### 6.7 A message's state line
-
-Under the user's own message, one short line in a quiet colour, the words of section 11.
-Under an agent's or the system's message, the delivery state only to someone it names
-("→ worker-3: delivered"). A message with no recipient has no state line.
-
-### 6.8 The input box
-
-- A text area (Markdown; Enter sends, Shift+Enter is a new line), "attach" (W32), and
-  the recipient picker: "@" in the text or the chip before the box opens the existing
-  popover with the people of this place: the user is not in it; the manager, the teamlead,
-  the workers of the intent, each with their state. **One recipient at most**; picking a
-  second replaces the first. With none picked the chip says who gets it: "to the manager"
-  (project channel), "to the teamlead" (an intent channel or its threads) (chat.md 2).
-- A recipient that cannot take it is shown in the picker, greyed, with why: "closed",
-  "not visible to it: it sees only its review's thread" for a blind worker outside its
-  thread. Picking it is still allowed only where the rules allow the post (W22); the
-  refusal then shows the reason.
-- The draft is kept across a reload (`text-drafts`), per place.
-- Sending draws the message at once as "not delivered" (perf.md item 6).
-
-## 7. Agents
-
-### 7.1 An agent's line
-
-Wherever agents are listed (the project's manager, an intent's teamlead and workers, a
-task's agent, the side panel): the agent's mark (as today), its name, its role (manager,
-teamlead, worker, blind worker), its state in words, and on hover or focus its harness,
-model asked and what it really runs (`runs_model`, `runs_version`; "not reported"), its
-generation, since when it is in its state. A click opens it in the side panel. "copy id".
-
-**The states and what the line says** (data.md `agent.state` and sidecar.md 2.6, 2.7):
-
-| State, or situation | The line | Colour | Actions |
-|---|---|---|---|
-| `starting` | "starting" | amber | close |
-| `starting`, found after a daemon restart and past the launch deadline with no child of this daemon | "starting: it did not come up", with its processes | orange | close; after an accepted close, "end its processes" |
-| `idle` | "idle since 14:02" | neutral | close |
-| `working` | "working, turn 7" | amber | stop turn; close |
-| `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |
-| `waiting_quota` | "waiting for quota until 18:00" / "waiting for quota, last seen 17:12" (no time given, or passed) | neutral | close |
-| `lost` | "not heard from since 14:02" | orange | close |
-| `lost`, no binding for 45 s while its lock is held (sidecar.md 2.6 case 1) | "its sidecar does not answer", with its processes | orange | close; after an accepted close, "end its processes" |
-| `lost`, the sidecar gone and its harness still running (case 2) | "its sidecar is gone; its harness process is still running" | orange | close; after an accepted close, "end its processes" |
-| `stopped` | "stopped: <why>" (`start_error`, or the harness's end) | neutral | a manager: "start again" (W6); a teamlead: "start again" (W13); a worker: none for the user (OPEN 6); close |
-| A close accepted, its outcome owed | "closing…" (also while the row already says `closed`) | amber | none |
-| `closed` | "closed by you / by the teamlead / by workriver" | neutral | a manager or teamlead the user closed: "start again" (W6 / W13); a teamlead closed by others: "start again" (W13) |
-| `closed`, the close `failed` with processes alive | "closed; 2 processes are still running" with the list | orange | "end these processes" (W30) |
-| A recovered generation with leftovers of the run before | "3 processes of its previous run are still running" under its state | orange | "end these processes" (W30) |
-
-- **Close while starting** (decision 86): Close is not disabled. After the user confirms,
-  the line says "closing…: it closes as soon as it has started", and the receipt's state
-  shows beside it (section 11). A launch that then fails settles the close: "closed".
-- **Stop turn** asks nothing (README section 8). It names the turn the line showed. A
-  stop that found nothing to stop says "nothing to stop: the turn had ended".
-- **Close** asks once: "Close worker-3? Its turn is stopped and its processes are ended.
-  Only you or its teamlead can start it again." (a manager or teamlead the user closed is
-  started again only by the user). Then the line shows the receipt.
-- **End its processes** (decision 95, sidecar.md 6.4): offered only beside an accepted
-  close that cannot complete. It lists the processes the read found (pid, started, command,
-  how it is tied) and asks once. It is a sweep (W30) with that list. **What stays after
-  it**: the agent is `closed` and stays so; its line shows "start again" for a manager or
-  a teamlead, as for any agent the user closed; it is not recovered by itself.
-- **A blind worker** is marked "blind" wherever it is listed, with "made for review #7";
-  after its delivery: "delivered; kept for questions until its teamlead closes it".
-
-### 7.2 An agent's place and output (R12, R13)
-
-The side panel's agent view:
-
-- **Top**: the line of 7.1 with its actions; its task (a link) or "no task"; its place
-  (the thread or channel it posts in); "copy id".
-- **Its processes** (R19, read when the view opens and by "read again", never polled):
-  pid, started, command name, how found (marker, second marker); and "N processes of its
-  previous run are still running" when there are.
-- **Its output**, below, windowed, read from the end in pages (at most 500 rows or 4 MiB,
-  sidecar.md 7), older pages on scrolling up, new rows live while the view is open (the
-  `head` notice; perf.md item 14):
+- At its top: the agent's task (a link to its thread) or "no task"; and, read when the
+  view opens and by "read again" (never polled), its processes: pid, started, command, how
+  found (marker, second marker) — this machine only.
+- Windowed, read from the end in pages (at most 500 rows or 4 MiB, sidecar.md 7), older on
+  scrolling up, new rows live while the view is open (the `head` notice; perf.md item 14):
 
   | Row kind | Drawn as |
   |---|---|
-  | `prompt` | "prompt" with its text folded to its first lines, and the message it came from (a link) |
-  | `message`, `delta` | The agent's text as Markdown; deltas of one item joined into one block that grows |
+  | `prompt` | "prompt", its text folded to its first lines, and the message it came from (a link) |
+  | `message`, `delta` | The agent's text as Markdown; deltas of one item joined into one growing block |
   | `reasoning` | "thinking", folded |
-  | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; the command and cwd; the output folded to 12 lines with "show all"; a file change's diff drawn by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command shows "running for 1 min 20 s" |
-  | `request`, `settled` | A small card: the request's kind and summary, its state, a link to the card in its thread |
-  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)", the turn's usage when given, and the turn's aggregate diff when given ("show the turn's diff") |
+  | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; the command and cwd; the output folded to 12 lines with "show all"; a file change's diff by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command: "running for 1 min 20 s" |
+  | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation |
+  | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)", the usage when given, and "the turn's diff" when given |
   | `quota` | "quota used up until 18:00" |
-  | `notice` | A quiet line, a warning in amber where `level` says so |
+  | `notice` | A quiet line; amber where `level` says so |
   | `compacted` | "the harness compacted its context" |
-  | `stopped`, `closed`, `launch`, `state` | A quiet line each ("started codex 0.172.0, session resumed") |
-  | `other` | "a frame workriver has no kind for", folded, its content as text |
+  | `stopped`, `closed`, `launch`, `state` | One quiet line each |
+  | `other` | "a frame workriver has no kind for", folded, as text |
   | `frame` | Not drawn |
 
-- **"The harness's own frame"** on a row (decision 98): reads that row's `raw` and shows it
-  as text, folded. A delta row has none (decision 99).
-- **Find in the output** is not in N4 (section 18).
+- "The harness's own frame" on a row (decision 98) reads that row's `raw` and shows it as
+  text; a delta row has none (decision 99).
 
-## 8. Needs you
+## 6. The middle: a project, and the machines
 
-In the sidebar's top row with its count, and a view of its own (`/needs`). Its sources and
-what each row offers:
+### 6.1 A project (OPEN 4)
 
-| Group | A row is | A click | The row offers |
+A switch at the top: **merges | to-dos | manager**. Nothing here lists the intents.
+
+- **Merges** (R9): the project's merge requests across its repositories, **grouped by
+  intent in the intents' rank, and within an intent as its team made them** (the order the
+  merges port reads, README 5.6's "not in the order yet"; nothing is queued in this
+  version, so every request is in that tail). Within a page, a group's open requests (no
+  result, not withdrawn) come first. Each request: repository, line, branch, the candidate
+  commit, the line's review tasks whose `reviewed_sha` is that commit ("no review of this
+  commit" when none; "reviews not available" when the line is not in this copy), the
+  line's findings by state, what the implementation and each review were started with and
+  ran, and its result: "merged <commit> (fast-forward / merge commit / other)", "failed:
+  <note>", "withdrawn". **The read never returns `queue_no`, the `merge` row's state or
+  `with_turn` to the page** (decision 74). A page of this read costs in proportion to the
+  requests of the intents it passes over (the accepted ceiling, perf.md 6, code.md 4.6).
+  The user has no merge action (W19 to W21 are not offered).
+- **To-dos** (R21): open first, each with "done" (W18), and "add" (W18).
+- **Manager**: the manager's line (section 5.3's table) and its output, as for an agent of
+  an intent. After a failed launch it stays stopped with the reason until the user starts
+  it (decision 76).
+- A project with no intent: "no intents yet: tell the manager what you want in the
+  conversation, or add one on the left".
+
+### 6.2 The machines (the correction to decision 101)
+
+Reached from "machines" at the bottom of the left column. The whole middle's width.
+
+- **On top**: "page machine: desk-mini, number 4" (the `hub` row in force), and "two
+  machines claim number 4" in orange when this machine saw a dispute. The emergency and
+  `--keep` are the command line's (L3, L4): one line says so. "+ machine" (W7: its name;
+  how this machine reaches it is the command line's, `machine route`, L1; pairing is N5's).
+- **One card per machine**, the page machine first: name, "this machine" / "page machine",
+  version (marked "differs from the page machine's: not synced"), connection (online;
+  offline since; last sync); "detect again" (W33), "remove" (W7, asked once), "copy id".
+  The card of this machine is open; others are folded. Opened:
+  - **its harnesses**, a table: executable and version; the last version that passed the
+    behaviour test, "not tested", or the failure; quota as last seen; "run the behaviour
+    test" (W34, asked once: it uses real quota);
+  - each project's approval mode there when it differs (W4);
+  - **its streams' sync state** with the last error; "send it whole again" (W35) **only
+    on a stream stopped by a failed check**, never on one stopped because versions differ
+    (an exchange needs equal versions);
+  - **load** (R20): read when the card opens and every 15 s while it is open and visible
+    ([two-way]);
+  - **processes, this machine only** (R19), read when the card opens and by "read again",
+    never polled, in two groups: agents' processes (by agent; "found by the second
+    marker" where so) and leftovers (whose marker names an agent that is not there, a
+    generation its row has left, or a generation stopped or closed); select one or all,
+    "end" (W30, asked once with the list), then each "ended", "still running" or "could
+    not be checked: not signalled". This machine's sweeps that are not final show with
+    their five states. Under the list, always, the one plain sentence (decision 97,
+    sidecar.md 6.3): "A process whose environment the system does not show is not listed
+    here. Anything else an agent left running can be ended by hand or by restarting the
+    machine.";
+  - **output files, this machine only**: each agent's size (with `-wal`), the total, a
+    warning above 10 GiB;
+  - **another machine**: processes and output files say "not read from here" (never an
+    empty list): no peer call fetches them in N4 (section 16).
+
+## 7. The right column
+
+The conversation (decision 101), and, proposed, "needs you" as a second choice on top
+(OPEN 5).
+
+### 7.1 Conversation
+
+The channel of what the left has picked: the project channel (its owner the manager) or
+the intent's channel (its owner the teamlead). While the machines are in the middle, the
+conversation stays the one that was open.
+
+- **A thread replaces the channel** in this column, with "← #14 channel" at the top (OPEN
+  1): one conversation is visible at a time. Opening: "reply in thread" on a message, a
+  task's node in the flow, a row of "needs you", an address.
+- **A task's thread** starts with the task's facts: number, kind, title, state, its line,
+  its agent (a chip), its dependencies, what it was started with and what the harness
+  reported it ran ("not reported"), its evidence. Then the root (the task made), and the
+  replies: the worker's questions, the delivery card (its note **expanded whole** by
+  default here: perf.md 3.4's "a task's detail shows delivery notes whole" is met in the
+  thread), the findings' cards, the gate's card, the approvals' cards. A blind review's
+  head names the worker made for it.
+- **Messages** are windowed (`react-virtuoso` 4.18.24) and read in pages of 50 (perf.md
+  3.1). Scrolling up reads the page before. A jump (from "needs you", an address) needs a
+  read anchored at a message (section 14.1).
+- **A message**: the author's mark and name (an agent: name and role; the user: "you"; the
+  system: no mark, a quieter line), its time, its recipient as a chip ("→ teamlead", "→
+  you"), its text as Markdown, its attachments, its state line, "reply in thread" with the
+  reply count.
+- **A long message** (over 4 KB): its beginning, at most 12 lines or 1,200 characters, and
+  "show all" (perf.md 3.4).
+- **System messages** are cards (section 8). A notice of a record whose one place is
+  elsewhere is one line with a link: "line 1 asks to merge a91e3b4 → merges".
+- **The unplaced tail**: every post of the user in an intent channel is unplaced until the
+  team's machine places it; it stands at the end, in the order written, marked "not placed
+  yet", and "…: desk-mini offline" only while that machine is offline (chat.md 3.1).
+- **New messages** arrive at the bottom; at the bottom the list follows; otherwise "N new"
+  jumps down.
+- **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
+  "attach" (W32); the recipient picker ("@" or the chip before the box, the existing
+  popover): the manager, the teamlead, the intent's workers, each with its state; one at
+  most; with none the chip says who gets it ("to the manager" / "to the teamlead"). A
+  recipient that cannot take it is greyed with why ("closed"; for a blind worker outside
+  its thread "not visible to it: it sees only its review's thread"). The draft is kept per
+  place across a reload. Sending draws the message at once as "not delivered" (perf.md
+  item 6).
+- **An intent channel before delegation** has no input box: "the channel opens when the
+  intent is delegated". An ended intent's channel is read only.
+
+**What counts as read** (W24; OPEN 8). The read position is one `upto` per place (chat.md
+3.3), and moving it marks every earlier message to the user there as read. So the page
+moves `upto` only up to the last message to the user **below which every message to the
+user in that place has been on screen** (the page knows them from the unread list of
+section 14.1); an unseen one keeps the position behind it. "Mark read" on a row of "needs
+you" marks that place up to that message and says so: "marks this and every earlier
+message to you in this place as read".
+
+### 7.2 Needs you (where: OPEN 5; what: OPEN 7)
+
+Proposed as the right column's second choice, its label carrying the violet count: gates +
+approvals + unread messages to the user. Its rows lead into the conversation, which is
+why it sits beside it. The groups:
+
+| Group | A row | Read from | A click |
 |---|---|---|---|
-| Gates | A gate `waiting`: its title, intent, line, since when | Opens the task in the side panel | The gate's form (pass, fail with text) |
-| Approvals | An approval `pending`, any kind: command, file, permissions, question, denied; its agent, intent, since when; a denied card's time left | Opens its thread in the side panel at the card | The card itself (section 10) |
-| Messages to you | A message to the user, unread: its first line, author, place | Opens its place at the message | "mark read" |
-| **Problems only you can resolve** (OPEN 3) | A manager stopped after a failed launch; an agent whose sidecar does not answer; a close that left processes running; a message that cannot be confirmed; leftovers on a machine | Opens the agent, the message or the machine | The action named in section 7 or 11 |
+| Gates | A gate `waiting`: title, intent, line, since when; "pass" / "fail…" on the row | `task` (the waiting-gate index) | The task's thread in the conversation |
+| Approvals | An approval `pending` of any kind (command, file, permissions, question, denied): agent, intent, since when; a denied card's time left | `approval` (the pending index) | Its thread at the card |
+| Messages to you | A message to the user, unread: first line, author, place; "mark read" | Chat's unread list (section 14.1) | Its place at the message |
+| **Problems only you can resolve** (OPEN 7) | A manager stopped after a failed launch; an agent whose close cannot complete (5.3 rows 1 to 3, this machine); a close that left processes running; your message that cannot be confirmed | `agent.start_error`; this machine's runtime observation; `agent.close_outcome` with `alive`; a final `no_echo` / `agent_gone` delivery of the user's | The agent (middle), or the message |
 
-- Rows sort by group, then oldest first. The violet count (in the sidebar and the tab's
-  title) is gates + approvals + unread messages. Problems (OPEN 3), if listed, have a
-  quiet count of their own and do not add to the violet one.
-- A row leaves the list when its source settles: the gate answered, the approval settled
-  (a denied card also by its time limit), the message read.
-- Sound and a desktop notification on a new row: OPEN 4.
+- Leftover processes on a machine are **not** a row: the process read is made when asked,
+  never polled (sidecar.md 6.3), so nothing knows of them until the machine's card is
+  read. What a close or a recovery left is already here (a close that left processes
+  running) and on the agent's line.
+- The problems group, if kept, has a quiet count of its own, does not add to the violet
+  one, and changes no intent's state on the left: README 5.2's "needs you" stays gates,
+  approvals and unread messages.
+- Rows sort by group, then oldest first. A row leaves when its source settles.
+- Sound and a desktop notification on a new row: as today (section 18).
 
-## 9. The machines page
+## 8. Cards
 
-`/machines`: one card per machine (R3), the page machine first.
+A card is a system message drawn by its record, in its place in the conversation (chat.md
+7). Answering on the card, or on its row in "needs you", is the same input. Every card has
+"copy id".
 
-- **Header of the page**: "page machine: <name>, number 4" (the `hub` row in force) and,
-  when this machine has seen a dispute, "two machines claim number 4" in orange. The
-  emergency and `--keep` are the command line's (L3, L4), not the page's: the page says
-  so in one line under the header.
-- **A machine's card**: name; "this machine" or "page machine"; its version, marked "differs
-  from the page machine's: not synced" when it does; its connection (online; offline since;
-  the last sync) and each stream's sync state with the last error (`sync_state`); "detect
-  again" (W33); "remove" (W7, asked once); "copy id".
-- **Its harnesses**, one row each: the executable and its version; the last version that
-  passed the behaviour test, "not tested", or the failure's summary; the quota as last seen
-  ("used up until 18:00", "last seen 17:12"); "run the behaviour test" (W34; it uses real
-  quota, said in its confirm).
-- **Each project's approval mode there**, when it differs from the project's (W4).
-- **Load** (R20): CPU, memory, the agents' memory; read when the card opens and every 15 s
-  while it is visible ([two-way]).
-- **Processes** (R19), read when the card opens and by "read again", never polled
-  (sidecar.md 6.3), in two groups:
-  - **Agents' processes**: grouped by agent (the agent's line, then pid, started, command,
-    "found by the second marker" where so).
-  - **Leftovers**: whose marker names an agent that is not there, a generation its row has
-    left, or a generation that is stopped or closed; each with pid, started, command, the
-    agent and generation it names, how it was found. Select one or all, "end" (W30, asked
-    once, with the list). Each then shows ended, still alive, or could not be checked.
-  - Under the list, one plain sentence, always (decision 97, sidecar.md 6.3): "A process
-    whose environment the system does not show is not listed here. Anything else an agent
-    left running can be ended by hand or by restarting the machine."
-- **Output files**: each agent's file size (with its `-wal`), the total, and a warning
-  above 10 GiB (sidecar.md 7). Nothing is deleted from the page.
-- **Add a machine** (W7) at the end: its name. How this machine reaches it is the command
-  line's (`machine route`, L1), and the pairing itself is N5's (section 18).
-- **Repair** (W35): on a stream whose sync stopped, "send it whole again", asked once. The
-  exchange it starts is N5's (section 18).
-
-## 10. Cards
-
-A card is a system message drawn by its record. It stands in its place (chat.md 7) and, if
-the user must act, under "needs you". **Answering on the card in either place is the same
-input.** Every card shows its id ("copy id") and, once answered, the answer's state line
-(section 11).
-
-### 10.1 Records that are only shown
+### 8.1 Records that are only shown
 
 | Record | The card |
 |---|---|
-| A task made (a thread's root) | "#12 implement: <title>", its line, its agent or "not assigned", the task's state now |
-| A delivery | "#12 delivered by worker-3", the note's beginning (whole in the task), for a review the findings' count and the commit |
-| A finding | Its level, text, state and the teamlead's decision |
-| A line's handoff, the team's handoff | "Line 2 closed" / "The team finished": the handoff text, its beginning in the channel, whole on "show all" |
-| A merge request, a result | Section 6.6 |
-| An agent stopped, closed, restarted, waiting for quota | One line; for closed with processes left, the list |
+| A task made (a thread's root) | "#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in the thread's head |
+| A delivery | "#12 delivered by worker-3", the note (whole in a task's thread, its beginning elsewhere), for a review the commit and the findings' count |
+| A finding | Its level, text, state, the teamlead's decision |
+| A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
+| A merge request, its result | One line with a link to the project's merges (section 6.1) |
+| An agent stopped, closed, restarted, waiting for quota | One line; a link to the agent |
 | A reminder | One line, to whom |
-| An intent abandoned or superseded | One line, with the link to the successor |
+| An intent abandoned or superseded | One line, a link to the successor |
 
-### 10.2 A gate (W26)
+### 8.2 A gate (W26)
 
 The gate's title and text; "pass" and "fail" (fail needs a reason). The answer carries
-text only (inputs.md 2.2); a file goes into the thread as a message. After an answer: the
-answer, and its state line. A gate
-whose predecessor was dropped says so ("its predecessor was dropped; its teamlead deals
-with it") and is still answerable.
+text only (inputs.md 2.2); a file goes into the thread as a message. **Every answer written
+for the gate is listed, oldest first, each with its state line** (inputs.md 4.12: a second
+answer is "answered by another answer"). The buttons stay while the gate waits. A gate
+answered whose answer row is not here (a voided tail, inputs.md 4.11) shows the task's
+result and "the answer is not here". A gate whose predecessor was dropped says so and is
+still answerable.
 
-### 10.3 An approval (W27): command, file, permissions
+### 8.3 An approval (W27): command, file, permissions
 
-- **Head**: "worker-3 asks to run a command" / "to change a file" / "for permissions",
-  its intent and task, since when, and "waiting for you" in violet.
-- **Body**: the summary (the command and its cwd; the file and its diff, drawn, or as raw
-  text when the renderer cannot draw it; the permissions asked); the reason when given
-  (`why`); "show the whole request" reads it (R11) and shows it as text.
-- **Options**: exactly those the harness offered, in its order, each a button with the
-  page's own words for workriver's id (accept, accept for this session, decline, cancel,
-  amend the exec policy, amend the network rule, grant for this turn, grant for this
-  session, deny), and for an id `other:<n>` the harness's own label as it came. The
-  payload of an amendment is shown under its button as it came.
-- **After a click**: the buttons are replaced by the chosen answer and its state line. The
-  card stays open ("in progress") until the answer is confirmed; then "answered: accept"
-  and the card closes (folds to one line). An answer that did not take effect shows its
-  reason; the card reopens its buttons when the request is still pending.
+- **Head**: "worker-3 asks to run a command" / "to change a file" / "for permissions", its
+  intent and task, since when, "waiting for you" in violet.
+- **Body**: the summary (the command and cwd; the file and its diff, drawn, or as raw text
+  when it cannot be drawn; the permissions asked); the reason when given; "show the whole
+  request" (R11, as text).
+- **Options**: exactly those the harness offered, in its order, with the page's words for
+  workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
+  amend the network rule, grant for this turn, grant for this session, deny); an
+  `other:<n>` with the harness's own label. An amendment's payload under its button, as it
+  came.
+- **Every answer written is listed**, oldest first, each with its state line. While one is
+  in progress the buttons are hidden; a second answer is refused "answered by another
+  answer". Confirmed: "answered: accept", and the card folds to one line. Not taken while
+  the request is pending: the buttons come back.
 - **Settled without the user** ("the harness withdrew the request", "the agent restarted
   and the request ended with it"): one line, folded.
 
-### 10.4 A model's question (W27, kind `question`)
+### 8.4 A model's question (W27, kind `question`)
 
 - A flat form (sidecar.md 5.5): each question its header, its text, its choices as radio
-  buttons (one answer) and, when `other` is allowed, a text field "another answer".
-  "Send" once all are answered.
-- After sending: the answers, and the state line. Until N2.4 shows which frames establish
-  that an answer was taken, the state stays "in progress" and ends where the rules end it
-  (section 20, note 3).
-- **A question marked secret is refused** by the adapter and has no card: the agent's
-  place gets a notice "the agent asked for something workriver cannot show: a secret
-  question", and nothing appears under "needs you" (decision 91).
-- An MCP server's form is refused the same way, with its own notice.
+  buttons and, when `other` is allowed, a field "another answer". "Send" once all are
+  answered.
+- **After sending**: the answers, and the state line. Until N2.4 shows which frames prove an
+  answer was taken, the core settles such an answer `unconfirmed`, `request_ended` when
+  Codex resolves the request, the normal course. The state stays "did not take effect"
+  (fixed), and **its sentence is chosen by the request's kind**, as for a `denied` card:
+  "sent; the request has ended; workriver cannot tell whether the model took your answer:
+  look at the agent's output". N2.4 replaces it by a confirmation when it can prove one.
+- **A question marked secret** is refused by the adapter and has no card: a notice in the
+  agent's place, "the agent asked for something workriver cannot show: a secret question";
+  nothing in "needs you" (decision 91). An MCP server's form: the same, with its notice.
 
-### 10.5 A denial by the automatic review: "approve one retry" (W27, kind `denied`)
+### 8.5 A denial by the automatic review: "approve one retry" (W27, kind `denied`)
 
 - **Head**: "Codex's automatic review denied a command", the agent, since when.
-- **Body**: the command, its cwd, the reviewer's rationale ("no reason given" when empty).
-  One sentence: "Approving lets the agent try once more. The original command stays
-  declined; a retry is reviewed again and may be denied again."
-- **One button**: "approve one retry", and the time left: "ends in 0:42", counting down to
-  `expires`. The page's countdown is for display only: the sidecar's timer decides
-  (sidecar.md 5.5).
-- **After the click**: "submitted…" (in progress), then "retry approval submitted; the
-  agent sees it at its next step; the retry is reviewed again". **"Submitted" means
-  Codex took the consent and nothing more**: it is not "it ran". The card does not show
-  what came of the retry; the retry, if any, is a new command in the agent's output
-  (decision 92's stated limit).
-- **Expired unanswered**: "not approved in time: recorded as declined", folded, and it
-  leaves "needs you". The button is gone; a click that crossed the limit shows "this offer
-  had ended; nothing was sent".
+- **Body**: the command, its cwd, the reviewer's rationale ("no reason given"). One
+  sentence: "Approving lets the agent try once more. The original command stays declined;
+  a retry is reviewed again and may be denied again."
+- **One button**, "approve one retry", and "ends in 0:42", counting down to `expires`. For
+  display only: the sidecar's timer decides.
+- **At zero, still pending** (the agent's machine not heard): "time is up; waiting for the
+  agent's machine"; the button stays; a click is refused by the rules that stand ("this
+  offer had ended; nothing was sent").
+- **After the click**: "submitting…", then "retry approval submitted; the agent sees it at
+  its next step; the retry is reviewed again". **No "took effect" on this card** (inputs.md
+  2.3): its state is drawn in water with that sentence alone. What came of the retry is not
+  shown; a retry is a new command in the agent's output (decision 92's stated limit).
+- **Expired unanswered**: "not approved in time: recorded as declined", folded; it leaves
+  "needs you".
 - **An error reply**: "Codex did not take the approval; nothing was recorded".
-- The card holds nothing: the agent's line does not say "waiting for you" for it.
+- It holds nothing: the agent's line does not say "waiting for you" for it.
 - **A review that timed out** (90 s) is a notice in the agent's place, no card.
 
-## 11. The five states, for every input
+## 9. The five states, for every input
 
-What the page shows is one of five (inputs.md 1.2), computed by the service from the input
-and its receipt (R24) and drawn the same everywhere: under the message, on the card, on the
-agent's line, in the machines page's list.
+One of five (inputs.md 1.2), computed by the service (R24) and drawn the same everywhere:
+under the message, on the card, on the agent's line, in a machine's sweeps.
 
-| State | Look | Words (English; the Chinese is in the mock) |
+| State | Look | Words |
 |---|---|---|
 | Not delivered | Neutral, a hollow dot | "not delivered", with why when known: "<machine> offline", "busy" |
-| In progress | Amber, a moving dot (still under "reduce motion"), and how long: "in progress, 3 min" | "in progress" |
+| In progress | Amber, a moving dot (still under "reduce motion"), and how long | "in progress, 3 min" |
 | Took effect | Water | The result's words, by kind (below) |
-| Did not take effect | Neutral, the reason | "did not take effect: <reason>" |
-| Cannot be confirmed | Orange, the reason, and what to do | "cannot be confirmed: <reason>", Resend where allowed |
-
-**The result's words, by kind**
+| Did not take effect | Neutral | "did not take effect: <reason>" |
+| Cannot be confirmed | Orange | "cannot be confirmed: <reason>", Resend where allowed |
 
 | Kind | Took effect |
 |---|---|
 | Message | "delivered" while that turn runs; then nothing (`answered`, `ended`); "read, not answered" (`not_answered`) |
 | Gate answer | "answered: pass" / "answered: fail" |
-| Approval answer | "answered: <option>"; a denied card: "retry approval submitted…" (10.5) |
-| Stop turn | "stopped" / "nothing to stop: the turn had ended" |
-| Close | "closed" / "closed; N processes are still running", with the list and "end these processes" |
+| Approval answer | "answered: <option>". A `denied` card: its own sentence only (8.5) |
+| Stop turn (the user's) | "stopped" / "nothing to stop: the turn had ended" |
+| Close (the user's) | "closed" / "closed; N processes are still running" (5.3 row 5) |
 | Sweep | Per process: "ended" / "still running" / "could not be checked: not signalled" |
 
-**The reasons** (inputs.md 1.2), one sentence each from the dictionaries:
+A teamlead's own stop or close (T15, T16) has a local receipt and no input: it is not drawn
+as an input. What it leaves is the message in the agent's place ("worker-3 stopped by its
+teamlead") and the agent's line.
 
 | Code | Words |
 |---|---|
 | `no_target` | "it is not there" |
-| `agent_closed` | "the agent is closed" (and "write to someone else") |
+| `agent_closed` | "the agent is closed" ("write to someone else") |
 | `agent_restarted` | "the agent restarted since; look at it as it is now" |
 | `intent_abandoned` | "the intent is abandoned" |
-| `voided` | "voided" (the message struck through) |
+| `voided` | "voided" (struck through) |
 | `already_answered` | "answered by another answer" |
 | `not_waiting` | "the gate is not waiting" |
-| `misfit` | "the answer does not fit the request" (the card's buttons come back) |
+| `misfit` | "the answer does not fit the request" (the buttons come back) |
 | `not_visible` | "not visible to it: it sees only its review's thread" |
 | `request_ended` (not accepted) | "the harness withdrew the request" / "the agent restarted and the request ended with it" |
 | `not_issued` | "it did not reach the agent" |
-| `request_ended` (unconfirmed) | "the agent restarted and the request ended with it" |
-| `no_echo` | "could not confirm" (and "look at the agent's output") |
-| `agent_gone` | "could not confirm: the agent went away" (and "look at the recovered agent's output") |
+| `request_ended` (unconfirmed) | "the agent restarted and the request ended with it"; a `question`: 8.4's sentence; a `denied`: 8.5's |
+| `no_echo` | "could not confirm" ("look at the agent's output") |
+| `agent_gone` | "could not confirm: the agent went away" ("look at the recovered agent's output") |
 
-A `denied` card's sentences are chosen by its kind (inputs.md 2.3, sidecar.md 5.5's table).
+**Void** (W25; inputs.md 1.5): offered only while "not delivered", on the message, the
+answer or the operation. Then "void requested" until the receipt: "voided" (struck
+through), or "void came too late: it was already taken up" and its own state.
 
-**Void** (W25; inputs.md 1.5). Offered only while the input is "not delivered": a quiet
-"void" on the message, the answer or the operation. After the click: "void requested"
-until the receipt says which: "voided" (struck through) or "void came too late: it was
-already taken up", then its own state.
+**Resend** (W31; decision 71): on the user's own message whose delivery ended "cannot be
+confirmed" (`no_echo`, `agent_gone`) or "it did not reach the agent" (`not_issued`), not
+resent yet. Asks once: "This sends the same text again as a new message. If the first one
+did reach the agent, it gets it twice." The new message stands under the original with
+"resent from 14:02" and its own state; the original says "resent". A resend may in turn be
+resent. An agent's or the system's message never shows it.
 
-**Resend** (W31; decision 71). Offered on the user's own message whose delivery ended
-"cannot be confirmed" (`no_echo`, `agent_gone`) or "did not take effect: it did not reach
-the agent" (`not_issued`), and that has not been resent. The button says "resend", and the
-confirm says "This sends the same text again as a new message. If the first one did reach
-the agent, it gets it twice." The new message is drawn under the original with
-"resent from 14:02" (a link) and its own state; the original keeps its state and says
-"resent". The resend may in turn be resent when it qualifies. An agent's or the system's
-message never shows it.
-
-## 12. Every user action
+## 10. Every user action
 
 Every user row of [permissions.md](permissions.md) and every input of
-[inputs.md](inputs.md). "Asks" is a confirm before it is sent. "States" says whether the
-five states of section 11 apply (the four kinds of input) or the refusal is shown in place
-(a write that is not an input: its answer comes back at once).
+[inputs.md](inputs.md). "States": the five states of section 9 apply (an input), or the
+answer comes back at once and a refusal shows in place.
 
-| Row | Action | Where on the page | Asks | States |
+| Row | Action | Where | Asks | States |
 |---|---|---|---|---|
-| W1 | Add a project | Sidebar, "+ project" (title, the first repository, the manager's harness) | — | In place |
-| W2 | Edit a project | Project settings | — | In place |
-| W3 | Add, edit, remove a repository | Project settings, repositories | remove: once | In place; "a line is open in it" as the refusal |
-| W4 | A project's approval mode on a machine | Project settings; the machines page | — | In place |
-| W5 | Archive a project | Project settings | once | In place |
-| W6 | Start the manager again | The manager's line, when stopped or closed | — | In place; then the line's state |
-| W7 | Register, remove a machine | Machines page | remove: once | In place |
-| W8 | New intent | Project, "intents" tab; sidebar "+" on a project | — | In place |
-| W9 | Edit an intent | Intent header (title in place; goal and note in a dialog) | — | In place |
-| W10 | The teamlead's harness and model | Intent header, draft only | — | In place |
-| W11 | Rank | Drag or Alt+↑/↓ in the project's intents | — | In place |
-| W12 | Delegate | Intent header, draft: pick a machine | once ("the channel opens; the team starts there") | In place |
-| W13 | Start the team again | Intent header and the teamlead's line, in the states README 5.2 allows | — | In place |
-| W14 | Abandon | Intent menu | once | In place |
-| W15 | Supersede | Intent menu: the new title, goal, machine | once | In place |
-| W16 | Split | Intent menu: the new intent's title and goal | — | In place |
-| W17 | Mark done | Intent header, "finished, with the manager" | — | In place; the refusal names the condition not met |
-| W18 | Add a to-do, mark done | Project, "to-dos" tab | — | In place |
+| W1 | Add a project | Left, "+ project" | — | In place |
+| W2 | Edit a project | Left, the project's "⋯" → settings | — | In place |
+| W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
+| W4 | A project's approval mode on a machine | Project settings; a machine's card (middle) | — | In place |
+| W5 | Archive | Project settings | once | In place |
+| W6 | Start the manager again | The manager's line (project middle, manager), the project's "⋯" | — | In place, then the line |
+| W7 | Register, remove a machine | Machines (middle) | remove: once | In place |
+| W8 | New intent | Left, "+ intent" | — | In place |
+| W9 | Edit title, goal, delegation note (`brief`) | The intent's row "⋯" | — | In place |
+| W10 | The teamlead's harness and model | The intent's row "⋯", draft only | — | In place |
+| W11 | Rank | Drag or Alt+↑/↓ on the left | — | In place |
+| W12 | Delegate | The intent's row "⋯", draft only | once | In place |
+| W13 | Start the team again | The intent's row (state line and "⋯"); the teamlead's line | — | In place |
+| W14 | Abandon | The intent's row "⋯", draft or delegated | once | In place |
+| W15 | Supersede | The intent's row "⋯", draft or delegated | once | In place |
+| W16 | Split | The intent's row "⋯", delegated | — | In place |
+| W17 | Mark done | The intent's row, "finished, with the manager" | — | In place; the refusal names the condition not met |
+| W18 | To-dos | Project middle, to-dos | — | In place |
 | W19–W21 | Queue, turn, return | **Not on the page** (decision 74) | | |
-| W22 | Post | Any input box | — | **Five states** (message) |
-| W24 | Mark read | Automatic (OPEN 5) and "mark read" in "needs you" | — | — |
-| W25 | Void | On an input that is "not delivered" | — | "void requested", then the receipt |
-| W26 | Answer a gate | The gate's card; the task; "needs you" | fail: a reason is required | **Five states** (gate answer) |
-| W27 | Answer an approval, a question, a denied card | The card; "needs you" | — | **Five states** (approval answer) |
-| W28 | Stop a turn | An agent's line, while working or blocked | — | **Five states** (operation) |
-| W29 | Close an agent | An agent's line, in every state but closing and closed | once | **Five states** (operation) |
-| W30 | End processes | Machines page leftovers; an agent's "end its processes" and "end these processes" | once, with the list | **Five states**, per process |
-| W31 | Resend | Under the user's message, when eligible | once | A new message, five states |
+| W22 | Post | The conversation's input box | — | **Five states** |
+| W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
+| W25 | Void | On an input "not delivered" | — | "void requested", then the receipt |
+| W26 | Answer a gate | Its card; its row in needs you | fail: a reason | **Five states** |
+| W27 | Answer an approval, a question, a denied card | Its card; its row in needs you | — | **Five states** |
+| W28 | Stop a turn | The agent's line (middle, agents) | — | **Five states** |
+| W29 | Close an agent | The agent's line, in rows 7 to 15 | once | **Five states** |
+| W30 | End processes | This machine's leftovers (middle, machines); "end its processes" (rows 1 to 3); "end these processes" (row 5, and a previous run's) | once, with the list | **Five states**, per process |
+| W31 | Resend | Under the user's message, when eligible | once | A new message |
 | W32 | Attach | The input box | — | With its message |
-| W33 | Detect again | Machines page, a machine | — | In place; the harness rows change |
-| W34 | Behaviour test | Machines page, a harness | once ("uses real quota") | In place; then its result |
-| W35 | Repair a stream | Machines page, a stopped stream | once | In place; the exchange is N5's |
-| L1–L5 | Route, serve, emergency, keep, detect here | **Command line only**; the page shows the result (who holds the role, the dispute) | | |
-| R1–R24 | The reads | Sections 4 to 9 | | |
+| W33 | Detect again | A machine's card | — | In place |
+| W34 | Behaviour test | A harness on a machine's card | once | In place, then its result |
+| W35 | Repair a stream | A stream stopped by a failed check, on a machine's card | once | In place; the exchange is N5's |
+| L1–L5 | Route, serve, emergency, keep, detect here | **Command line only**; the page shows who holds the role and a dispute | | |
 
-The user's rows that agents also have (W8 to W18) are the same actions; the page never
-offers what the inventory does not give the user: T-rows (a teamlead's `task assign`,
-`agent start`, `agent resume`, `finding decide`, `merge request` …) are not on the page.
-The user asks the teamlead in its channel.
+The page never offers what the inventory does not give the user: the T-rows (a teamlead's
+`task assign`, `agent start`, `agent resume`, `finding decide`, `merge request` …) are not
+on the page. The user asks the teamlead in its channel.
 
-## 13. Empty, loading, offline, error
+## 11. Empty, loading, offline, error
 
 | Situation | What the page shows |
 |---|---|
-| No project | The main column: "Add your first project" with the form of W1 and the command line beside it (`workriver project add …`, copyable) |
-| A project with no intent | Its channel (the manager is there) and "no intents yet: tell the manager what you want, or add one" |
-| A channel with no message | "No messages yet" under the input box's place |
-| An intent not delegated | Section 6.3 |
-| Loading a view | The frame of the view at once (header, the input box) and a quiet placeholder where the list will be; never a spinner over the whole page. A list keeps what it shows while it reads again |
-| Loading a page of history | A thin line at the top of the list; the anchor holds (perf.md item 11) |
-| The workflow strip of a large intent | Its lanes' names and a placeholder until laid out (perf.md item 16) |
-| The service cannot be reached (the change stream dropped) | A bar at the top: "connection to workriver lost; trying again" and the time of the last change seen. The page keeps what it shows, input boxes stay usable and keep their drafts, sending is held with "not sent yet" until back. Then every open view reads again |
-| The page machine changed under the page (a read refused: another number or machine) | "The page machine changed; reloading", then the page reloads (chat.md 3.3) |
-| This machine is not serving (its page service stopped, or it saw a higher page machine) | The page cannot load; the sign-in page says "this machine does not serve the page now: page machine is <name>" when known |
-| A machine offline | Its intents' rows say "offline since 14:02" (README 5.2), its inputs "not delivered: <machine> offline" |
-| A refusal of a write | In place, in the dialog or under the control, in the service's words from the dictionaries; the reason code is kept for a bug report ("copy details") |
-| An error of a read | In place of what it would have filled: "could not read: <words>" and "try again". Never an empty list in its place, never a zero (a failed read is never replaced by a value) |
-| Not here | An address or a link to an object not here: "not here" (section 3.2) |
+| No project | Middle: "Add your first project", the form of W1 and the command line beside it, copyable. Right: one line "pick a project" |
+| A project with no intent | Section 6.1 |
+| An intent not delegated | Middle: its flow is empty, "delegate it to a machine to start" with the row's action; right: section 7.1 |
+| An intent with no lines yet | Flow: "the teamlead has made no line yet" |
+| Loading a view | The view's frame at once (title line, switch, input box), a quiet placeholder where the list will be; never a spinner over the page. A list keeps what it shows while it reads again |
+| Loading a page of history | A thin line at the top of the list; the anchor holds |
+| The service cannot be reached | A bar across the top: "connection to workriver lost; trying again", the time of the last change seen. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again |
+| The page machine changed under the page (a read refused) | "The page machine changed; reloading", then a reload (chat.md 3.3) |
+| This machine does not serve now | The sign-in page: "this machine does not serve the page now: page machine is <name>" when known |
+| A machine offline | Its intents' rows "offline since 14:02"; its inputs "not delivered: <machine> offline" |
+| A refusal of a write | In place, in the service's words from the dictionaries; the code kept for "copy details" |
+| A failed read | In its place: "could not read: <words>" and "try again"; never an empty list or a zero in its place |
+| Not here | "not here" (section 3.3) |
 
-## 14. The page's text
+## 12. The page's text
 
-- Every string goes through the dictionaries in `i18n/`: English, Chinese, Japanese, in
-  step. No literal in a component.
-- **Words chosen by kind**: an option's text by its workriver id (sidecar.md 3.3); a
-  `denied` card's outcome sentences by the request's kind (inputs.md 2.3); a reason by its
-  code.
-- **What is not translated**: the harness's own words (an option `other:<n>`'s label, a
-  `notice`, a rationale, a raw frame), a command, a path, an id, a commit. They show as they
-  came, in mono where they are code.
-- Times: relative under a day ("3 min", "14:02"), then the date; the full time on hover.
-- Layout holds in all three languages: English labels are longer, Chinese and Japanese
-  denser (DESIGN.md).
+- Every string through the dictionaries in `i18n/`: English, Chinese, Japanese, in step.
+- **Words chosen by kind**: an option's text by its workriver id; a `denied` and a
+  `question` card's sentences by the request's kind; a reason by its code.
+- **Not translated**: the harness's own words (an `other:<n>` label, a `notice`, a
+  rationale, a raw frame), commands, paths, ids, commits; in mono where they are code.
+- Times: relative under a day, then the date; the full time on hover.
+- Layout holds in all three languages (DESIGN.md).
 
-## 15. Keyboard, narrow width, accessibility
-
-**Keyboard**
+## 13. Keyboard, narrow width, accessibility
 
 | Key | Does |
 |---|---|
 | ⌘K / Ctrl+K | Go to: projects and intents by number and title |
-| ⌘B / Ctrl+B | Fold the sidebar |
-| G then N / G then M | Needs you / machines |
-| Alt+↑ / Alt+↓ | In the sidebar: the previous / next intent; on a ranked row: move it |
-| Esc | Close the side panel, a popover, a dialog |
-| ↑ in an empty input box | Scroll the list up one page |
+| ⌘B / Ctrl+B | Fold the left column |
+| ⌘\ / Ctrl+\ | Fold the right column |
+| 1 / 2 / 3 (outside a text field) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager) |
+| G then M | The machines in the middle |
+| G then C / G then N | The right column: conversation / needs you (OPEN 5) |
+| Alt+↑ / Alt+↓ | On the left: the previous / next intent; on a picked row: move it |
+| Esc | Back from a thread; close a popover or a dialog |
 | Enter / Shift+Enter | Send / new line |
-| J / K in a list | Next / previous message; R opens its thread |
+| J / K in a list | Next / previous message or node; R opens its thread |
 
-Focus is visible (the violet ring, presentation.md). Every action is a button with a
-name; the state line is text, not only a colour; the moving dot of "in progress" is still
-under "reduce motion". A card's buttons are reached by Tab in the harness's order.
+Focus is visible (the violet ring). Every action is a named button; a state line is text,
+not only colour; the moving dot is still under "reduce motion". A card's buttons are
+reached by Tab in the harness's order.
 
-**Narrow width**
+**Narrow width** (OPEN 9)
 
 | Width | Layout |
 |---|---|
-| ≥ 1100 px | Three columns |
-| 720 to 1100 px | Two columns; the side panel covers the main column, with a back arrow |
-| < 720 px | One column. The top bar: the menu (the sidebar as a sheet), the place's name, "needs you" with its count. The side panel is a full screen with a back arrow. The workflow strip is folded by default. Cards' buttons wrap whole |
+| ≥ 1280 px | Three columns |
+| 960 to 1280 px | The left column folds to a strip (it opens over the middle); middle and right side by side |
+| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column, machines included), "work" (the middle), "conversation" (the right column, its label carrying the needs-you count). The conversation is shown first. A task's node opens its thread in "conversation"; a link in the conversation to an agent opens "work" |
 
-## 16. What the page asks of the local API
+## 14. What the page asks of the local API
 
 The API is not built yet. This is its requirement list, for the slice that builds the
-local API and for N4. Every read is authorized as its R-row; every write as its W-row.
+local API and for N4. Every read is authorized as its R-row, every write as its W-row.
 **Every read and mark-read of chat carries the page machine the page was loaded under,
-number and machine** (chat.md 3.3) **[one-way]**; a refusal makes the page reload.
+number and machine** (chat.md 3.3) **[one-way]**; a refusal makes the page reload. Where a
+call needs something the ports or the fixed interfaces do not have, it says so: those are
+**requirements for the API slice to design and have reviewed** (section 19), not designs
+of this file.
 
-### 16.1 Reads
+### 14.1 Reads
 
-| Call | R-row | Returns | Bound |
-|---|---|---|---|
-| `GET /api/session` | — | The user, the page machine (number, machine, name), this machine, versions | — |
-| `GET /api/sidebar` | R1, R15 | Open projects with their manager's line; each project's intents under way (draft, delegated) in rank order, each with number, title, machine, the state of README 5.2 computed, needs-you count, unread count; the count of ended intents; "needs you"'s total | Intents under way read through `intent(project_id, rank)`; paged by 4.6 at 200 |
-| `GET /api/projects/{id}/intents?state=ended&after=` | R4 | Ended intents, paged | 50 |
-| `GET /api/projects/{id}` | R2, R2a | The project, its repositories, its manager's line | — |
-| `GET /api/projects/{id}/todos?after=` | R21 | To-dos, open first | 50 |
-| `GET /api/projects/{id}/merges?after=` | R9 | The project's merge requests, newest first, each as section 6.6 shows it. **No order and no turn in the answer** (decision 74) | 50 |
-| `GET /api/intents/{id}` | R4, R5, R6 | The intent row, its team row (by its machine), its lines with their merge requests and results, the teamlead's line, the earlier attempts (supersede) | Lines: all (120 in the large intent) |
-| `GET /api/intents/{id}/tasks?after=` | R7 | Tasks for the workflow: id, number, line, kind, state, agent, blind, dependencies, title | 500 a page; the strip draws when all pages are in |
-| `GET /api/tasks/{id}` | R7, R8 | The task as section 6.5 shows it; the delivery note whole; evidence; findings | Findings paged at 200 |
-| `GET /api/chat?place=&before=&after=&around=&limit=&hub=` | R14 | A page of messages (chat.md 4 `read`), each with its author, recipient, a long text's beginning, attachments' rows, its record (for a card: the record's fields the card needs), its reply count, and **its delivery state as one of the five, with the reason, the resend's eligibility and `resend_of`, and the void request** | 50 by default, clamped 1..200; a cursor both ways; a page says which are unplaced and whether more remain |
-| `GET /api/messages/{id}` | R14 | One message whole (`full`) | — |
-| `GET /api/messages?ids=` | R14 | Beginnings (chat.md `beginnings`), for the delivery notes of a page of tasks | 200 ids |
-| `GET /api/unread` | R15 | Per channel and thread, the count | — |
-| `GET /api/needs?after=` | R1, R10, R15, R24 | "needs you" (section 8), its groups | 100 a page |
-| `GET /api/inputs/{id}` | R24 | A gate answer, an approval answer or an operation with its receipt as the five states | — |
-| `GET /api/approvals/{id}` | R10 | The approval row and its answers' receipts; options with their ids and labels, or the form; `expires` | — |
-| `GET /api/approvals/{id}/request` | R11 | The whole request as text | One request |
-| `GET /api/agents?project=&intent=` | R12 | Agent lines, with the situations of 7.1 computed (closing, sidecar not answering, harness still running, previous run's leftovers count) | Live agents: all (200 at most in the year set); closed ones paged at 50 |
-| `GET /api/agents/{id}` | R12 | One agent's line | — |
-| `GET /api/agents/{id}/output?after=&before=&end&raw=` | R13 | A page of output rows (mapped columns), the `seq` read up to; `raw` only on request, for one row or a page | 500 rows or 4 MiB (sidecar.md 7) |
-| `GET /api/lines/{id}/diff?commit=` | R17 | The diff, in the line's repository | One diff; large ones paged by file |
-| `GET /api/attachments/{id}` | R16 | Row and bytes | — |
-| `GET /api/machines` | R3 | Machines, versions, connection, sync state, harness rows, quota, output file sizes, the page machine and a dispute | — |
-| `GET /api/machines/{id}/processes` | R19 | Agents' processes and leftovers (section 9), read when asked | One machine |
-| `GET /api/machines/{id}/load` | R20 | Samples | The last hour |
+| Call | R-row | Returns | Bound | Served by |
+|---|---|---|---|---|
+| `GET /api/session` | — | The user, the page machine (number, machine, name), this machine, versions | — | Exists in kind |
+| `GET /api/sidebar` | R1, R15 | Open projects with their manager's line; each project's intents under way (draft, delegated) in rank order: number, title, machine, README 5.2's state, needs-you flag, unread count; ended counts; whether a machine is offline or differs | Paged by code.md 4.6 at 200 | `intent(project_id, rank)`; unread from `chat_order`'s mention index |
+| `GET /api/projects/{id}/intents?state=ended&after=` | R4 | Ended intents | 50 | `intent` |
+| `GET /api/projects/{id}` | R2, R2a | The project, its repositories | — | `projects` |
+| `GET /api/projects/{id}/todos?after=` | R21 | To-dos, open first | 50 | `todo` |
+| `GET /api/projects/{id}/merges?after=` | R9 | Section 6.1's merges, by intent rank then request id; never `queue_no`, `merge.state`, `with_turn` | 50 | The merges port's unqueued tail (its ceiling, perf.md 6) |
+| `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
+| `GET /api/intents/{id}/tasks?after=` | R7 | Tasks for the flow: id, number, line, kind, state, agent, blind, dependencies, title | 500 a page | `work` |
+| `GET /api/tasks/{id}` | R7, R8 | A thread's head: the task's facts, its evidence; a gate's answers with their five states | — | `work`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
+| `GET /api/chat?place=&before=&limit=&hub=` | R14 | A page back from the newest or from a cursor (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery state as one of five, the reason, resend eligibility, `resend_of`, the void request**, and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1) |
+| `GET /api/chat?place=&around=<message id>` | R14 | A page around a message, with cursors to older and to newer; for the jump and `#m-…` | 50 | **Requirement** (19, item 1) |
+| `GET /api/chat?place=&after=<cursor>` | R14 | A page forward from a cursor: catching up after a hidden tab, scrolling down after a jump | 50 | **Requirement** (19, item 1) |
+| `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
+| `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
+| `GET /api/unread?place=&after=` | R15 | The user's unread messages in a place (rows, not counts), for "needs you" and for 7.1's read rule | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
+| `GET /api/needs?after=` | R1, R10, R15, R24 | Section 7.2's groups | 100 | Gates, approvals: their indexes; messages: the line above; problems: the rows named in 7.2 |
+| `GET /api/inputs/{id}` | R24 | One input with its receipt as five states | — | `inputs` |
+| `GET /api/approvals/{id}` | R10 | The approval, its answers' receipts, options or form, `expires` | — | `inputs` |
+| `GET /api/approvals/{id}/request` | R11 | The whole request as text | One | P8 for another machine (N5) |
+| `GET /api/agents?project=&intent=` | R12 | Agent lines with section 5.3's situation (rows 1–3, 8, 9 for this machine's agents only); **the user's stops and closes that are not final, and the last final one, each as five states with its void request**; the previous run's leftovers count from the recorded sweep outcome | Live: all (200 at most); closed: 50 | `agents`; orders: **requirement**, `agent_order` by agent (a named read of `inputs`) |
+| `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
+| `GET /api/agents/{id}/output?after=&before=&end&raw=` | R13 | A page of output rows, the `seq` read up to; `raw` on request | 500 rows or 4 MiB | `agents`; another machine: P8 (N5) |
+| `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens | One agent | `agents`, this machine only |
+| `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits | Large ones paged by file | P11 on the team's machine; on one machine the same function locally. **Requirement**: the commits' list of a line |
+| `GET /api/attachments/{id}` | R16 | Row and bytes | — | P7 for another machine (N5) |
+| `GET /api/machines` | R3 | Machines, versions, connection, sync state, harness rows, quota, the page machine and a dispute; output file sizes **for this machine** | — | `projects`, `sync`, `agents` |
+| `GET /api/machines/{id}/processes` | R19 | This machine's agents' processes and leftovers, and its sweeps that are not final with their five states | This machine | `agents`; sweeps: **requirement**, `agent_order` by machine |
+| `GET /api/machines/{id}/load` | R20 | Samples | The last hour | P12 |
 
-### 16.2 Writes
+### 14.2 Writes
 
-One `POST` per W-row of section 12, each taking the exact target the user saw:
-a stop the agent, generation and turn; a close the agent and generation; a sweep the list
-(pid, start time, marker) as shown; an approval answer the request and the option id or
-the form's answer; a gate answer the gate and pass or fail with text; a post its place, at
-most one recipient and the page's draft id (so a retry after a lost answer does not post
-twice) **[one-way]**; a resend the original's id; a void the input's id. Each answers at
-once with the row written (an input: its id and "not delivered") or the refusal with its
-reason code.
+One `POST` per W-row of section 10, each taking the exact target the user saw: a stop the
+agent, generation and turn; a close the agent and generation; a sweep the list (pid, start
+time, marker) as shown, only entries with a marker; an approval answer the request and the
+option id or the form's answer; a gate answer pass or fail with text; a post its place, at
+most one recipient, and the page's draft id **[one-way]**; a resend the original's id; a
+void the input's id. Each answers at once with the row written or the refusal with its
+code.
 
-### 16.3 Pushed and read
+### 14.3 Pushed and read
 
 - **One change stream** (`GET /api/changes`, server-sent events; R22): a notice says what
-  kind of record changed, with the ids the page needs to know whether its views are
-  concerned (a project, an intent, an agent, a place). The user's page only. The page then
-  reads; the stream carries no content.
-- **Per view, at most one read in flight**; notices that come during a read make one more
-  read after it. A hidden tab reads nothing and reads once when shown.
-- **An agent's output head** comes on the same stream, only for agents whose output view
-  is open (the page tells the service which; at most one notice per 200 ms per agent,
-  sidecar.md 3.3).
-- **Read when asked, never polled**: processes (R19), the whole request (R11), a diff,
-  a long message, `raw`.
-- **Read on a timer, while visible**: load, every 15 s on the machines page ([two-way]).
-- **Counted on the page only**: the denied card's countdown (from `expires`), "in progress,
-  3 min", relative times. They decide nothing.
+  kind of record changed; the page then reads; the stream carries no content.
+- **What the notices carry today**: each owner's notice is a set of flags (chat: messages,
+  deliveries, read positions; work; merges; projects), made from the store's commit report,
+  which names tables, not rows. With that, item 15 holds for chat (the open place's newest
+  page is one seek) and **not for work**: any task's change re-reads the open intent's
+  tasks and the left column. **Requirement** (19, item 2): notices carry a bounded set of
+  scope ids in each owner's terms (chat: the channel; work and merges: the intent; agents:
+  the agent), and "everything" past the bound or for a whole content.
+- **Per view, at most one read in flight**; notices during a read make one more read after
+  it. A hidden tab reads nothing and reads once when shown (forward from its cursor, 14.1).
+- **An agent's output head**: on the same stream, only for the agent whose output is open
+  (the page says which), at most one per 200 ms (sidecar.md 3.3).
+- **Read when asked, never polled**: processes, the whole request, a diff, a long message,
+  `raw`.
+- **Read on a timer while visible**: load, every 15 s on an open machine card ([two-way]).
+- **Counted on the page only**: the denied card's countdown, "in progress, 3 min",
+  relative times. They decide nothing.
 
-## 17. Performance (perf.md section 2, N4's items)
+## 15. Performance (perf.md section 2, N4's items)
 
 | Item | Tier (aim / blocking) | How it is met |
 |---|---|---|
-| 1 Click, typing, @ completion, expand | 100 / 200 ms | No re-render of a list on typing (the box is its own component); the @ picker filters the agents already loaded; expand reads only a long message's rest |
-| 2 Switch to an intent (also the large one) | 200 / 500 ms | Three reads at once: the intent, the last page of its channel, the first page of tasks. The header and channel are usable before the strip is laid out |
-| 3 Open a channel (the long one) | 200 / 500 ms | The last 50 by the covering index; windowed. The spike met the blocking tier at 297 ms p95 and missed the aim: instrument the list's mount and bottom alignment first (its recommendation), then try drawing the first page without waiting for the library's settle |
-| 4 Open a task thread (the long one) | 200 / 500 ms | As item 3 |
-| 5 Open a task's detail | 200 / 500 ms | One read; the diff and long notes read when asked |
-| 6 Own message shown "not delivered" | 100 / 200 ms | Drawn from the page's draft at send, replaced by the written row by its draft id |
-| 7 "Not delivered" → delivered, one machine | 100 / 300 ms | The change stream's notice for that place; the read of the newest page only |
+| 1 Click, typing, @ completion, expand | 100 / 200 ms | The input box is its own component; the @ picker filters the agents already loaded; expand reads only a long message's rest |
+| 2 Switch to an intent (also the large one) | 200 / 500 ms | Two reads at once: the intent (with its lines and the counts by state) and the last page of its channel. **At 500 ms the title line, the column heads with their names and the counts by state are drawn and take a click, and the channel's last screen is usable**; the nodes are item 16's (placeholder until laid out). If item 2's "task list" is read as the nodes, it conflicts with item 16's 1.5 s: section 19, item 3 |
+| 3 Open a channel (the long one) | 200 / 500 ms | The last 50 by the covering index; windowed. The spike met the blocking tier at 297 ms p95 and missed the aim: instrument the list's mount and bottom alignment first, as it recommends |
+| 4 Open a task thread (the long one) | 200 / 500 ms | As item 3, plus the thread head's one read |
+| 5 Open a task's detail | 200 / 500 ms | A task's detail is its thread's head: one read beside item 4's |
+| 6 Own message shown "not delivered" | 100 / 200 ms | Drawn from the draft at send, replaced by the written row by its draft id |
+| 7 "Not delivered" → delivered, one machine | 100 / 300 ms | The chat notice; the newest page of the open place |
 | 9 Someone's message shown, one machine | 300 ms / 1 s | The same; the list appends without moving the reader |
 | 11 Paging up 50 | 300 ms / 1 s | `firstItemIndex` lowered by the page's count in one update (the spike: 33 ms, no displacement) |
-| 12 Scrolling 10 s | No dropped frame / ≥ 30 fps, no frame over 100 ms | Windowed lists everywhere (channel, thread, output, sidebar, tasks, merges); Markdown rendered only for drawn rows; images sized before they load |
-| 13 First open to usable | 2.5 / 5 s | The sidebar and the current view's reads first; Mermaid, diff2html, the graph library and the layout loaded when first needed; no work on open over 50 ms |
-| 14 Agent output, written → shown (one machine) | 500 ms / 2 s | The `head` notice, then a read after the last `seq`; deltas join into the growing block |
-| 15 Partial refresh | as 9 | Notices name the intent or place; only that view reads. The script counts the requests |
-| 16 Workflow first layout, large intent | 1 / 1.5 s | Laid out in a Web Worker (`@antv/layout`'s dagre); a placeholder until then; no long task on the main thread |
-| 20 (page half) 200 messages a second | items 6, 7, 9 hold | Coalesced notices; one read per view in flight |
-| Many things changing at once (60 intents, 20 changes a second) | items 1, 2, 3, 12 hold | The sidebar re-reads once per burst, not per notice; rows keyed so only changed rows draw |
+| 12 Scrolling 10 s | No dropped frame / ≥ 30 fps, no frame over 100 ms | Windowed lists everywhere (left column, conversation, output, flow columns, merges); Markdown only for drawn rows; images sized before they load |
+| 13 First open to usable | 2.5 / 5 s | The left column and the current view's reads first; Mermaid, diff2html, the layout library loaded when first needed; no task on open over 50 ms |
+| 14 Agent output, one machine | 500 ms / 2 s | The `head` notice, then a read after the last `seq` |
+| 15 Partial refresh | as 9 | Chat: met with today's notices. Work: needs 14.3's scope ids |
+| 16 Flow's first layout, large intent | 1 / 1.5 s | Laid out in a Web Worker (`@antv/layout`'s dagre, columns fixed by line); a placeholder per column until then |
+| 20 (page half) | items 6, 7, 9 hold | Coalesced notices; one read per view in flight |
+| Many things changing at once | items 1, 2, 3, 12 hold | The left column re-reads once per burst; rows keyed so only changed rows draw. For work, as item 15 |
 
 Measured as perf.md section 5 says: Playwright scripts under `frontend/web/perf/`, marks
 only with `?perf=1`.
 
-## 18. What is not in N4
+## 16. What is not in N4
 
-- Across machines for real: fetching another machine's output, attachments and diffs
-  (P7, P8, P11), pairing a machine, repair's exchange (N5). The page shows those states
-  from what is recorded; N5 makes them happen.
-- Changing the page machine from the page (it is `workriver serve`, L2 to L4).
-- Search of messages, reactions, editing, deleting, direct messages, presence, push
-  notifications to a phone, several devices, pins (chat.md 8).
-- Find within an agent's output.
-- The code layer's file tree (the present `CodeLayer`): a line's and a commit's diff only.
+- **Another machine's** processes, output file sizes and the sidecar situations (5.3 rows
+  1 to 3, 8, 9): no peer call fetches them; the page says "not read from here". They need
+  **new peer rows in permissions.md 7.2**, for the manager to plan with N5.
+- Fetching another machine's output, attachments, diffs and an approval's whole request
+  (P7, P8, P11), pairing, repair's exchange (N5). The page shows their states from what is
+  recorded.
+- Changing the page machine from the page (L2 to L4).
+- Search of messages, reactions, editing, deleting, direct messages, presence, push to a
+  phone, several devices, pins (chat.md 8). Find within an agent's output.
+- The whole repository's tree in the code view.
 - A merge queue's order, a turn, sending back (decision 74).
-- Running a command as the user, a terminal, seating anything.
-- A desktop or iOS shell.
-- Answering an MCP server's form (refused, decision 91).
-- A sandbox agent (README 9.2, later).
+- Running a command as the user, a terminal, seating anything. A desktop or iOS shell.
+- Answering an MCP server's form (decision 91). A sandbox agent (README 9.2).
 
-## 19. One-way choices in this file
+## 17. One-way choices in this file
 
 | # | Choice | Why it is costly to change |
 |---|---|---|
-| P1 | Addresses name objects by id (3.2) | Links get shared and kept |
-| P2 | Every chat read and mark-read carries the page machine (number and machine) | chat.md 3.3; a page loaded under another is refused |
-| P3 | The service computes the five states, the reasons and the resend's eligibility; the page never works them out from rows | One place for the rules; the page shows what R24 returns |
-| P4 | Every write names the exact target the user saw (generation, turn, request, process list) | inputs.md 2.4; a stale click must never act on what the user did not see |
-| P5 | A post carries the page's draft id, and the service writes one message per draft id | A retry after a lost answer must not post twice |
-| P6 | The change stream carries ids and kinds, never content; the page reads | Scope stays in the reads (chat.md 4 `subscribe`) |
+| P1 | Addresses name objects by id (3.3) | Links get shared and kept |
+| P2 | Every chat read and mark-read carries the page machine (number and machine) | chat.md 3.3 |
+| P3 | The service computes the five states, the reasons and the resend's eligibility; the page never works them out from rows | One place for the rules |
+| P4 | Every write names the exact target the user saw | inputs.md 2.4 |
+| P5 | A post carries the page's draft id; one message per draft id | A retry after a lost answer must not post twice |
+| P6 | The change stream carries kinds and ids, never content | Scope stays in the reads |
 
-Everything else here is two-way: layout, words, colours, numbers, the library that windows
-lists.
+The layout, words, colours and numbers are two-way.
 
-## 20. Reading questions, for the manager
+## 18. Kept as today (the manager's decision, not asked)
 
-Not the user's to decide: places where the merged text is unclear for the page, with the
-reading this file takes.
+The first draft asked these; both are two-way and recommend today's behaviour, so N4 does
+it and the user can say otherwise:
 
-1. **"Leftover processes in three kinds"** (README 8, N2's acceptance). sidecar.md 6.3 has
-   two groups (an agent's processes, leftovers) and marks "found by the second marker";
-   a close's outcome has three lists (ended, alive, unverifiable). This file shows the two
-   groups with the mark, and the close's alive and unverifiable on the agent. If "three
-   kinds" means something else, say what.
-2. **The change notice's content.** chat.md 4 says a chat notice "says only which kind of
-   chat record changed". Item 15 wants only that view's requests. This file asks the
-   notice to carry the place (it is the user's page alone, so nothing is filtered). If
-   that is a change to chat.md 4's text, it is small and needs the designer's word.
-3. **A question card's answer.** sidecar.md 5.5: "cannot be confirmed until N2.4 verifies
-   which frames establish that the answer was taken". The page shows "in progress" until
-   the receipt ends; there is no approval reason code that shows "cannot be confirmed",
-   so the five states hold as they are.
-4. **The user's reach to a worker.** No user row starts or resumes a worker (T17 is the
-   teamlead's). Decision 95 says a force-ended agent's line shows a start button; for a
-   worker this file shows none. OPEN 6 asks the user.
-5. **The slice that builds the local API**: section 16 is its list. Nothing of it exists.
+- **Sound and desktop notification**: off by default; a switch in settings; on, a new row
+  in "needs you" sounds and shows a notification while the page is open.
+- **The look**: the dark left column, the river colours, the system font, presentation.md.
 
-## 21. OPEN, for the user
+## 19. Reading questions and requirements, for the manager
 
-In asking order. Each has a recommendation; the mock draws it.
+Not the user's to decide.
 
-1. **The page's columns.**
-   (a) Three columns: the sidebar, the channel, and a side panel for a thread, a task or
-   an agent's output, which opens beside the channel. **Recommended**: the conversation
-   stays in view while you look at a task or an agent.
-   (b) Two columns: a thread or an agent replaces the channel, with a back arrow.
-   Simpler, less on screen.
-2. **Where an intent's workflow goes.**
-   (a) A strip above the intent's channel that folds, its height dragged. **Recommended**:
-   the state of the work stays in sight; folded it is one line.
-   (b) A tab beside the channel ("channel" | "workflow"). More room for each, one at a
-   time.
-3. **What "needs you" lists.**
+1. **Chat reads the page needs that chat.md 4 (fixed, one-way) does not have.** All are
+   additive and served by the indexes that exist (`chat_order`'s place index, its mention
+   index, its key for a message's `pos`), with no new table: (a) `read` anchored at a
+   message id, with cursors to older and to newer, saying what it does when the anchor is
+   in the unplaced tail; (b) a forward page from a cursor; (c) a paged list of the user's
+   unread messages in a place; (d) reply counts for a page's roots. To be added to chat.md
+   4 and reviewed before the API slice builds them.
+2. **Notices with scope ids** (14.3). Today's notices are flags from a commit report that
+   names tables. Carrying ids changes the store's hook (code.md 4.5, `on_commit`: it would
+   report changed keys per table, or let an adapter read them from the changeset it has),
+   every owner's notice type, the coalescing subscription (one pending set, not one flag),
+   and what an apply and a whole-content replacement report. It fits code.md's rule "a
+   notice may say more than changed, never less". Decide it with the API slice's design, as
+   a change to code.md 4.5 and chat.md 4.
+3. **perf.md item 2's "task list" for the large intent**: this file reads it as the lines'
+   names and the counts by state (15). If it means the nodes, it conflicts with item 16's
+   1.5 s.
+4. **Named reads to add when their tables are built**: `agent_order` by agent and by
+   machine (orders not final, for the agent's line and a machine's sweeps); `gate_answer`
+   by task; a count of tasks by state per intent; a line's commits for the code view.
+5. **New peer rows** (16): another machine's processes, output sizes and sidecar
+   situations, for N5.
+6. **sidecar.md 6.4** said a force-ended worker is resumed by its teamlead; corrected in
+   this round: a closed worker is started again by nobody (T17).
+7. **README 8's "leftover processes in three kinds"**: rewritten in this round as
+   "leftover processes, and for each one ended its outcome in three kinds (ended, still
+   alive, could not be checked)", runtime.md section 5's meaning. README 8's sidebar and
+   middle paragraphs now point to this file's layout.
+
+## 20. OPEN, for the user
+
+In asking order. Each has a recommendation; the mock draws it. The user's layout
+(decision 101 and its correction) is the frame of all of them.
+
+1. **Where a thread opens.**
+   (a) In the right column, in place of the channel, with "← channel" at the top: one
+   conversation visible at a time. **Recommended**: it follows your "right column: the
+   conversation" and nothing is shown twice.
+   (b) In the right column under the channel, the column split in two.
+   (c) In the middle, in place of the flow.
+2. **What "code" shows.**
+   (a) One line at a time (a line picker): its change against its base, or one commit of
+   it; the changed files as a tree beside the diff, as today's code view. A line with no
+   repository is not offered. **Recommended**: today's view, reused; it is what the
+   records can give.
+   (b) The same, and the whole repository's tree around the changes (needs a new read of
+   the repository on the team's machine; not in N4).
+3. **Where an agent's output goes.**
+   (a) In the middle, a third choice "agents" beside flow and code: the intent's agents as
+   lines, and one agent's output beside them. **Recommended**: output is work (commands,
+   diffs) and needs the middle's width.
+   (b) In the right column, a choice beside the conversation.
+4. **What the middle shows for a project** (a project has no single flow).
+   (a) What is the project's and listed nowhere else: its merge requests across intents,
+   its to-dos, its manager and its output. **Recommended**: nothing repeats the left.
+   (b) Its intents' flows side by side, small. Repeats the left's list.
+   (c) Nothing; a project is its conversation.
+5. **What the right column holds besides the conversation.**
+   (a) "Needs you" as a second choice on top, with its count; its rows open the
+   conversation at the card or message. **Recommended**: what needs you is answered in the
+   conversation, and the two sit side by side in one column.
+   (b) Nothing: the right column is only the conversation; "needs you" is in the middle,
+   reached from the left column's top like the machines.
+6. **How the flow stands with several lines.**
+   (a) Lines as columns side by side, tasks running down; one line is one centred column;
+   with 8 lines about 4 fit and the flow scrolls sideways with the heads kept in view.
+   **Recommended**: the lines can be compared at a glance.
+   (b) Lines one after another, each a block of tasks running down; with 8 lines a long
+   page. Reads well for one line, poorly for many.
+7. **What "needs you" lists.**
    (a) Only what README says needs you: gates waiting, approvals and cards pending,
    messages to you not read.
-   (b) Those, and a quieter group of problems only you can resolve: a manager stopped
-   after a failed launch, an agent whose sidecar does not answer, a close that left
-   processes running, a message that cannot be confirmed, leftovers on a machine.
-   **Recommended**: each of these waits for you and nobody else, and today's page lists
-   stuck agents the same way.
-4. **Sound and desktop notification.**
-   (a) As today: off by default; a switch in settings; on, a new row in "needs you"
-   sounds and shows a notification while the page is open. **Recommended**.
-   (b) None in this version.
-5. **When a message counts as read.**
-   (a) When it has been on screen while the tab is visible. **Recommended**: what you saw
-   is read, what you did not is not.
-   (b) When you open its channel or thread, whether you scrolled to it or not.
-   (c) Only by "mark read".
-6. **A worker you force-ended or closed.** You have no command that starts a worker; its
-   teamlead resumes it.
-   (a) Its line shows no start button, and says "its teamlead can resume it".
-   **Recommended**: no new right for the user, and the teamlead decides about its
-   workers, as everywhere else.
-   (b) Give you "resume" on a worker (a new permission row, like the teamlead's).
-7. **The look.**
-   (a) Keep today's: the dark sidebar, the river colours, the system font.
-   **Recommended**: you know it, and its colour rules carry over.
-   (b) A new look, designed for this page.
+   (b) Those, and a quieter group "problems only you can resolve": a manager stopped after
+   a failed launch, an agent whose close cannot complete, a close that left processes
+   running, your message that cannot be confirmed. It changes no intent's state on the
+   left. **Recommended**: each waits for you and nobody else.
+8. **When a message counts as read.** One read position per place: marking a message read
+   marks every earlier one there too.
+   (a) The page moves it only up to the last message to you below which every message to
+   you has been on screen; one you have not seen keeps it back. **Recommended**: nothing
+   is marked read that you did not see.
+   (b) Opening a place marks everything in it read.
+   (c) Only "mark read" does.
+9. **Narrow width** (below 960 px, one column at a time).
+   (a) A bar at the bottom with "projects", "work", "conversation" (with the needs-you
+   count); the conversation shown first. **Recommended**: on a small screen you mostly
+   read and answer.
+   (b) The same bar, with the work shown first.
