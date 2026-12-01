@@ -481,8 +481,9 @@ request on a machine; the page reads the one written by the request's own machin
 | `close_outcome?` | JSON, the outcome of the close of `closed_generation` and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Emptied when a close is accepted; a close is accounted for when it is set |
 
 A start writes the row as `starting` with its new generation **before** anything is spawned:
-that row is the launch's claim. A user's or teamlead's close while it is `starting` is refused with the
-reason. The claim stands ([inputs.md](inputs.md) section 2.4). A new generation is
+that row is the launch's claim. A user's or teamlead's close while it is `starting` is
+accepted and waits as a row. It comes first at hello, before any prompt. If the launch
+fails at its deadline, the close settles ([inputs.md](inputs.md) section 2.4). A new generation is
 claimed only when the present one is known dead or its close is accounted for, so the row
 never owes anything for a generation it has left ([runtime.md](runtime.md) section 12.4).
 

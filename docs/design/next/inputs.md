@@ -333,9 +333,9 @@ not disable Close), for the user's close (W29) and a teamlead's close of a worke
 alike. The fence is set at acceptance. The sidecar gets the close first in what is owed
 at its `hello` and closes at once, writing no prompt; one that never connects has its
 close settled when the launch deadline fails the launch
-([sidecar.md](sidecar.md) section 2.7). Nothing calls a start back: a start of a manager
-or teamlead that is recorded and not yet carried out stands, and a close names a
-generation that exists.
+([sidecar.md](sidecar.md) section 2.7). A close names an existing generation. A launch already
+under way runs to its outcome. A start request saved before the user's close does not
+count, by the fence rule below.
 
 **A close is a fence, from the moment it is accepted.** In the accepting transaction:
 
