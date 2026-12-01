@@ -1,0 +1,26 @@
+{
+  "jsonrpc": "2.0",
+  "method": "owed",
+  "params": {
+    "requests": [
+      {
+        "generation": 2,
+        "what": "close"
+      },
+      {
+        "action": "close:a7/2",
+        "generation": "two",
+        "what": "close"
+      },
+      {
+        "action": "order:o11",
+        "generation": 2,
+        "what": {
+          "stop": {
+            "turn": 1
+          }
+        }
+      }
+    ]
+  }
+}

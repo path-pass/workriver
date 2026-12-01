@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "method": "hello",
+  "params": {
+    "protocol": 1,
+    "agent": "a7",
+    "generation": 2,
+    "harness": "codex",
+    "turn": 0,
+    "pending": [],
+    "head": 41
+  }
+}

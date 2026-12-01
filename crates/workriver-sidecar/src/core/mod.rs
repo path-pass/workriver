@@ -1,0 +1,1178 @@
+//! The core (sidecar.md 4.4): **a function of one input.** It is called with one input (a
+//! frame of the daemon, a line of the harness, a timer, the harness's end, a connection made
+//! or lost) and returns what follows, in order: the transactions to commit to the file, the
+//! bytes to write to the harness, the frames to send, the timers to set, the harness to start
+//! or end, the reconnect to make, the exit. It reads no clock and no socket: the loop gives
+//! it the time of each input and performs what it returns, in that order. So a test drives
+//! the real core one step at a time, in any order it chooses.
+//!
+//! What it owns: the action record (4.2), the queue of one held prompt (4.4), turns as spans
+//! (4.5), the requests of the harness that are open, and the cursor of what it has sent
+//! (3.5).
+
+mod facts;
+pub mod notice;
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::adapter::{Adapter, Command, Limits, Offer, Out};
+use crate::file::{Action, FRAME, Loaded, Row, Step, Tx};
+use crate::launch::Launch;
+use crate::protocol::{
+    CloseOutcome, Doubt, Done, FromDaemon, Hello, How, Live, Pending, Posts, PROTOCOL, QuotaMark, Request, Then, ToDaemon, TurnHow, Unwritten, What,
+};
+
+use notice::{notice_of, pending_of};
+
+/// Output rows are committed at most this often (4.3).
+pub const FLUSH: Duration = Duration::from_millis(100);
+/// `head` is sent at most this often (3.3).
+pub const HEAD: Duration = Duration::from_millis(200);
+/// An exit on a connection that has not yet had its `events` waits for it this long at most,
+/// so that what was written is reported (the forced end of a close, 6.1).
+pub const EXIT_WAIT: Duration = Duration::from_secs(5);
+
+/// The exit status of a sidecar whose connection was refused for good with no harness
+/// started (2.5): it holds nothing.
+pub const EXIT_UNAUTHORIZED: i32 = 77;
+
+/// At most this many frames are handed to the connection before it says it took them
+/// ([`Input::Drained`]): a replay advances by the connection's pace, not all at once.
+pub const WINDOW: usize = 256;
+
+/// Whether a row of `kind` keeps the frame it came from in `raw` (4.1, decisions 98 and
+/// 99): every frame but a streamed delta's, which keeps its mapped text only (the completed
+/// item's frame holds the whole). The one place this is decided.
+pub fn keeps_raw(kind: &str) -> bool {
+    kind != "delta"
+}
+
+/// One input (4.4).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    /// A connection to the daemon is made: the core says `hello`.
+    Connected,
+    /// The connection is lost.
+    Disconnected,
+    /// The connection was refused for good at its upgrade (HTTP 401, 2.5).
+    Unauthorized,
+    Frame(FromDaemon),
+    /// One line of the harness's output, without its newline.
+    Line(Vec<u8>),
+    /// One line of the harness's errors: a `notice` event (2.4).
+    Stderr(String),
+    /// The harness was started: what `harness.json` records of it.
+    Spawned { pid: u32, start: u64, pgid: u32, sid: u32 },
+    /// The harness could not be started; `group`: what its failed start ended of its group,
+    /// and what it left, when it was already running (2.8).
+    SpawnFailed { reason: String, group: CloseOutcome },
+    /// A write to the harness's input failed: its input is unusable.
+    InputBroken { reason: String },
+    /// The connection has sent the first `taken` frames handed to it since it was made,
+    /// `hello` included. It names what it acknowledges, so an acknowledgment that comes late
+    /// releases only its own frames, never ones handed after it.
+    Drained { taken: u64 },
+    /// The harness's processes are gone, or what is left of them at the forced end: its
+    /// leader exited (and was reaped) and its group was signalled (2.8, 6.1). `unlisted`: the
+    /// group could not be listed when the end finished. `left`: what is left of the forced
+    /// end's time, which is all an exit may still wait (2.8 step 4).
+    Ended { reason: Option<String>, group: CloseOutcome, unlisted: bool, left: Duration },
+    Timer(Timer),
+    /// TERM, INT or HUP: a close by hand (2.5).
+    Signal,
+}
+
+/// The core's timers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Timer {
+    /// Commit the batched output rows.
+    Flush,
+    /// Send `head` if the file grew.
+    Head,
+    /// One the adapter asked for.
+    Adapter(u32),
+    /// The longest an exit waits for `events` ([`EXIT_WAIT`]).
+    Exit,
+}
+
+/// When the loop connects again after a lost connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retry {
+    /// 250 ms doubling to 5 s, with jitter, without limit (2.5).
+    Soon,
+    /// Every 60 s (2.5: a token ended with a harness running; `refused` with `stay`).
+    Slowly,
+    /// Not again (`refused` with `close` or `after_turn`).
+    Never,
+}
+
+/// What follows from an input, in the order it must be performed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// One transaction, durable before anything after it is performed.
+    Commit(Tx),
+    /// Bytes to the harness's input; `action` is the request they carry, if any.
+    Write { bytes: Vec<u8>, action: Option<String> },
+    Send(ToDaemon),
+    SetTimer(Timer, Duration),
+    StartHarness(Command),
+    /// The fence (6.1 step 1): nothing more is written to the harness. What is queued for it
+    /// and a write under way are dropped, and its input stays open. **It is performed before
+    /// anything of a close is committed**, the close's own row included, so no write can be
+    /// completing while the file already says the close was read.
+    Fence,
+    /// Close the harness's input and end its group (6.1 step 4), the fence first if it was not
+    /// performed yet; [`Input::Ended`] follows.
+    EndHarness,
+    Reconnect(Retry),
+    Exit(i32),
+    Log(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Harness {
+    NotStarted,
+    Starting,
+    Up,
+    /// Being ended: [`Input::Ended`] comes.
+    Ending,
+    Gone,
+}
+
+/// An action as the core keeps it.
+#[derive(Clone, Debug)]
+struct Act {
+    generation: u32,
+    kind: String,
+    /// The request as asked, while it may still be needed (a prompt not yet written).
+    target: Option<Value>,
+    state: Step,
+    outcome: Option<Value>,
+    seq: Option<u64>,
+}
+
+/// A request of the harness that is open.
+#[derive(Clone, Debug)]
+struct Open {
+    harness_id: Value,
+    kind: String,
+    harness_turn: Option<String>,
+    options: Vec<Offer>,
+    pending: Pending,
+    /// The answer written to it, if one was.
+    answer: Option<String>,
+    /// `resolved` was read.
+    resolved: bool,
+}
+
+/// The running span (4.5).
+#[derive(Clone, Debug, Default)]
+struct SpanState {
+    turn: u32,
+    /// The prompt the harness confirmed in it: the span's `by_action`.
+    by_action: Option<String>,
+    /// The stop whose interrupt this sidecar wrote for it, and the harness turn it named.
+    interrupt: Option<String>,
+    interrupt_turn: Option<String>,
+    /// The stops of this span still without an outcome.
+    waiting: Vec<String>,
+    /// The latest harness turn that ran in it, and how it ended.
+    latest: Option<String>,
+    last: Option<crate::adapter::HarnessEnd>,
+    usage: Option<Value>,
+}
+
+/// A span's end as it was reported, for a confirmation that comes after it (4.5).
+#[derive(Clone, Debug)]
+struct SpanEnd {
+    how: TurnHow,
+    stopped_by: Option<String>,
+    usage: Option<Value>,
+}
+
+/// The connection, as the core sees it.
+#[derive(Clone, Debug)]
+enum Link {
+    Down,
+    /// `cursor`: none until `events` arrives; then the `seq` of the last notice sent.
+    Up { cursor: Option<u64> },
+}
+
+/// Why the core closes (6.1).
+#[derive(Clone, Debug)]
+struct Closing {
+    /// The close's action, when the daemon asked for it; none for a close by hand or a
+    /// refusal.
+    action: Option<String>,
+}
+
+pub struct Core {
+    launch: Launch,
+    adapter: Box<dyn Adapter>,
+    limits: Limits,
+    /// The time of the input being handled.
+    at: String,
+    effects: Vec<Effect>,
+
+    /// The last `seq` given to a row, committed or batched.
+    seq: u64,
+    /// The last `seq` committed.
+    committed: u64,
+    /// This generation's first row.
+    first: Option<u64>,
+    /// Output rows not yet committed (4.3).
+    batched: Vec<Row>,
+    tx: Tx,
+    flush_set: bool,
+    head_set: bool,
+    head_sent: u64,
+    /// This generation's rows that have a notice, in `seq` order.
+    notices: Vec<(u64, ToDaemon)>,
+    /// The harness's line being handled: it goes into the first row it gives (4.1).
+    raw: Option<Vec<u8>>,
+    /// Frames handed to the present connection, every kind counted (`hello` included), and how
+    /// many of them it said it sent: the window is the difference.
+    handed: u64,
+    taken: u64,
+    /// Frames that answer the daemon and are no row's notice (`busy`, an outcome given
+    /// again), waiting for room in the window: one per action, the latest.
+    replies: Vec<ToDaemon>,
+    /// `head` is due when there is room.
+    head_due: bool,
+
+    actions: HashMap<String, Act>,
+    /// Prompts read and not written: the queue (4.4).
+    held: VecDeque<String>,
+    /// The prompt written and without its outcome.
+    prompt_out: Option<String>,
+    open: BTreeMap<u64, Open>,
+
+    harness: Harness,
+    spawned: Option<(u32, u64, u32, u32)>,
+    session: Option<String>,
+    model: Option<String>,
+    version: Option<String>,
+    stop_reason: Option<String>,
+    got_owed: bool,
+
+    turn: u32,
+    span: Option<SpanState>,
+    /// The harness turn that runs.
+    running: Option<String>,
+    /// Each harness turn seen, and the span it is in.
+    harness_turns: HashMap<String, u32>,
+    ended: HashMap<u32, SpanEnd>,
+    state: Option<Live>,
+    quota: Option<QuotaMark>,
+
+    link: Link,
+    refused: Option<Then>,
+    closing: Option<Closing>,
+    /// An exit that waits for the connection to take every notice up to the head.
+    exit_pending: Option<i32>,
+    /// What is left of the forced end's time when the harness's end finished: all an exit
+    /// may wait (2.8 step 4).
+    budget: Option<Duration>,
+    /// The fence was performed.
+    fenced: bool,
+    /// An `owed` is being read: a close in it is completed after the rest of its set.
+    in_owed: bool,
+    /// The `closed` row, once written.
+    closed_row: Option<(u64, CloseOutcome)>,
+    exited: bool,
+}
+
+impl Core {
+    /// The core of `launch`'s generation over what its file holds.
+    pub fn new(launch: Launch, adapter: Box<dyn Adapter>, loaded: Loaded) -> Core {
+        let limits = adapter.limits();
+        let generation = launch.generation;
+        let mut core = Core {
+            launch,
+            adapter,
+            limits,
+            at: String::new(),
+            effects: Vec::new(),
+            seq: loaded.head,
+            committed: loaded.head,
+            first: loaded.first,
+            batched: Vec::new(),
+            tx: Tx::default(),
+            flush_set: false,
+            head_set: false,
+            head_sent: loaded.head,
+            notices: Vec::new(),
+            raw: None,
+            handed: 0,
+            taken: 0,
+            replies: Vec::new(),
+            head_due: false,
+            actions: HashMap::new(),
+            held: VecDeque::new(),
+            prompt_out: None,
+            open: BTreeMap::new(),
+            harness: Harness::NotStarted,
+            spawned: None,
+            session: None,
+            model: None,
+            version: None,
+            stop_reason: None,
+            got_owed: false,
+            turn: 0,
+            span: None,
+            running: None,
+            harness_turns: HashMap::new(),
+            ended: HashMap::new(),
+            state: None,
+            quota: None,
+            link: Link::Down,
+            refused: None,
+            closing: None,
+            exit_pending: None,
+            budget: None,
+            fenced: false,
+            in_owed: false,
+            closed_row: None,
+            exited: false,
+        };
+        for a in loaded.actions {
+            core.actions.insert(a.id, Act { generation: a.generation, kind: a.kind, target: a.target, state: a.state, outcome: a.outcome, seq: a.seq });
+        }
+        for r in loaded.rows.iter().filter(|r| r.generation == generation) {
+            core.turn = core.turn.max(r.turn);
+            if let Some(n) = notice_of(r) {
+                core.notices.push((r.seq, n));
+            }
+        }
+        core
+    }
+
+    /// Handles one input at time `at` (RFC 3339) and returns what follows, in order.
+    pub fn step(&mut self, at: &str, input: Input) -> Vec<Effect> {
+        if self.exited {
+            return Vec::new();
+        }
+        self.at = at.to_owned();
+        match input {
+            Input::Connected => self.connected(),
+            Input::Disconnected => self.disconnected(),
+            Input::Unauthorized => self.unauthorized(),
+            Input::Frame(f) => self.frame(f),
+            Input::Line(line) => {
+                let mut out = Out::default();
+                let facts = self.adapter.read(&line, &mut out);
+                self.raw = Some(line);
+                self.out(out, None);
+                for f in facts {
+                    self.fact(f);
+                }
+                // A frame the adapter made no event of is kept in a row of its own (4.1).
+                if self.raw.is_some() {
+                    self.batch(FRAME, json!({}));
+                }
+                self.raw = None;
+            }
+            Input::Stderr(text) => self.batch("notice", json!({"text": text, "level": "stderr"})),
+            Input::Spawned { pid, start, pgid, sid } => {
+                self.spawned = Some((pid, start, pgid, sid));
+                if self.harness == Harness::Starting {
+                    let mut out = Out::default();
+                    self.adapter.begin(&mut out);
+                    self.out(out, None);
+                }
+            }
+            Input::SpawnFailed { reason, group } => {
+                self.harness = Harness::Gone;
+                self.gone(Some(reason), group);
+            }
+            Input::InputBroken { reason } => self.fact(crate::adapter::Fact::Failed { reason: format!("the harness's input is broken: {reason}") }),
+            Input::Drained { taken } => {
+                self.taken = self.taken.max(taken.min(self.handed));
+                self.pump();
+                if self.exit_pending.is_some() && self.caught_up() {
+                    self.exit_now();
+                }
+            }
+            Input::Ended { reason, group, unlisted, left } => {
+                // The output's end: what the adapter still holds is given first.
+                self.adapter_flush();
+                self.harness = Harness::Gone;
+                self.budget = Some(left);
+                if unlisted {
+                    // The outcome's lists cannot say it: what the group held at the end is not
+                    // known, and the user is told so beside the outcome.
+                    self.row("notice", json!({"text": "the harness's process group could not be listed when its end finished: whether anything of it is still running is not known", "level": "warning", "show": true}));
+                }
+                let reason = self.stop_reason.clone().or(reason);
+                self.gone(reason, group);
+            }
+            Input::Timer(t) => self.timer(t),
+            Input::Signal => self.close(None),
+        }
+        self.commit();
+        std::mem::take(&mut self.effects)
+    }
+
+    // ---- the record and the file --------------------------------------------------------
+
+    fn log(&mut self, text: String) {
+        self.effects.push(Effect::Log(text));
+    }
+
+    /// A row committed with the next transaction; its notice, if it has one, follows the
+    /// commit. Returns its `seq`.
+    fn row(&mut self, kind: &str, body: Value) -> u64 {
+        let row = self.make_row(kind, body);
+        let seq = row.seq;
+        if let Some(n) = notice_of(&row) {
+            self.notices.push((seq, n));
+        }
+        self.tx.rows.push(row);
+        seq
+    }
+
+    /// An output row with no notice, committed within [`FLUSH`].
+    fn batch(&mut self, kind: &str, body: Value) {
+        let row = self.make_row(kind, body);
+        debug_assert!(notice_of(&row).is_none(), "a batched row has no notice");
+        self.batched.push(row);
+        self.flush_soon();
+    }
+
+    fn flush_soon(&mut self) {
+        if !self.flush_set {
+            self.flush_set = true;
+            self.effects.push(Effect::SetTimer(Timer::Flush, FLUSH));
+        }
+    }
+
+    /// What the adapter still holds of the output, as facts (4.1: no piece is lost).
+    fn adapter_flush(&mut self) {
+        let mut out = Out::default();
+        let facts = self.adapter.flush(&mut out);
+        self.out(out, None);
+        for f in facts {
+            self.fact(f);
+        }
+    }
+
+    fn make_row(&mut self, kind: &str, body: Value) -> Row {
+        self.seq += 1;
+        self.first.get_or_insert(self.seq);
+        // One frame, one row: the first row a line gives that keeps a frame holds it (4.1). A
+        // delta row never takes it: a line the adapter said is a streamed delta has none left,
+        // and a line that is not one keeps it for its own row, or a `frame` row.
+        let raw = if keeps_raw(kind) { self.raw.take() } else { None };
+        Row { seq: self.seq, generation: self.launch.generation, turn: self.turn, kind: kind.to_owned(), at: self.at.clone(), body, raw }
+    }
+
+    /// Brings `id`'s action to `state`, with its outcome and the outcome's row.
+    fn set_action(&mut self, id: &str, state: Step, outcome: Option<Value>, seq: Option<u64>) {
+        let Some(a) = self.actions.get_mut(id) else { return };
+        a.state = state;
+        if outcome.is_some() {
+            a.outcome = outcome;
+            a.seq = seq;
+            // A request with its outcome needs its body no more: the file keeps it.
+            a.target = None;
+        }
+        let a = a.clone();
+        // A row first written in this transaction keeps its request; else only its state.
+        let target = self.tx.actions.iter().find(|x| x.id == id).and_then(|x| x.target.clone());
+        self.tx.actions.retain(|x| x.id != id);
+        self.tx.actions.push(Action { id: id.to_owned(), generation: a.generation, kind: a.kind, target, state: a.state, outcome: a.outcome, seq: a.seq, at: self.at.clone() });
+    }
+
+    /// Step 1: the request is read, its row `accepted`, committed before anything is decided.
+    fn accept(&mut self, r: &Request) {
+        let target = serde_json::to_value(&r.what).unwrap_or(Value::Null);
+        let kind = r.what.kind();
+        // Only a prompt needs its request again (its text, when it is written).
+        let keep = matches!(r.what, What::Prompt { .. }).then(|| target.clone());
+        self.actions.insert(r.action.clone(), Act { generation: r.generation, kind: kind.clone(), target: keep, state: Step::Accepted, outcome: None, seq: None });
+        self.tx.actions.retain(|x| x.id != r.action);
+        self.tx.actions.push(Action { id: r.action.clone(), generation: r.generation, kind, target: Some(target), state: Step::Accepted, outcome: None, seq: None, at: self.at.clone() });
+        self.commit();
+    }
+
+    /// Commits the transaction under way, with the batched output rows before it, in `seq`
+    /// order. Output rows alone wait for [`Core::flush`]: they are committed at most every
+    /// [`FLUSH`] (4.3). Then sends the notices the cursor has reached.
+    fn commit(&mut self) {
+        if self.tx.is_empty() {
+            return;
+        }
+        self.flush();
+    }
+
+    /// Commits whatever is pending, output rows alone included.
+    fn flush(&mut self) {
+        if self.batched.is_empty() && self.tx.is_empty() {
+            return;
+        }
+        let mut tx = std::mem::take(&mut self.tx);
+        let mut rows = std::mem::take(&mut self.batched);
+        rows.append(&mut tx.rows);
+        rows.sort_by_key(|r| r.seq);
+        tx.rows = rows;
+        if let Some(last) = tx.rows.last() {
+            self.committed = self.committed.max(last.seq);
+        }
+        self.effects.push(Effect::Commit(tx));
+        self.pump();
+        if !self.head_set {
+            self.head_set = true;
+            self.effects.push(Effect::SetTimer(Timer::Head, HEAD));
+        }
+    }
+
+    /// One outcome of `id`, as a row, its notice, and the record.
+    fn outcome(&mut self, id: &str, how: How) {
+        let promotion = self.outcome_of(id).is_some();
+        let seq = self.row("outcome", json!({"action": id, "how": how}));
+        let step = match how {
+            How::Done(_) => Step::Done,
+            How::NotWritten(_) => Step::Accepted,
+            How::InDoubt(_) => Step::PossiblyIssued,
+        };
+        let step = if promotion { Step::Done } else { step };
+        self.set_action(id, step, Some(serde_json::to_value(how).unwrap_or(Value::Null)), Some(seq));
+    }
+
+    fn outcome_of(&self, id: &str) -> Option<How> {
+        self.actions.get(id).and_then(|a| a.outcome.clone()).and_then(|o| serde_json::from_value(o).ok())
+    }
+
+    fn out(&mut self, out: Out, action: Option<&str>) {
+        for (which, after) in out.timers {
+            self.effects.push(Effect::SetTimer(Timer::Adapter(which), after));
+        }
+        if (self.closing.is_some() || matches!(self.harness, Harness::Ending | Harness::Gone)) && !out.writes.is_empty() {
+            // After a close was read nothing is written to the harness (6.1 step 1); nor to a
+            // harness that is being ended or is gone.
+            self.log(format!("{} write(s) of the adapter dropped: the harness is closing or gone", out.writes.len()));
+            return;
+        }
+        for bytes in out.writes {
+            self.effects.push(Effect::Write { bytes, action: action.map(str::to_owned) });
+        }
+    }
+
+    // ---- the connection -----------------------------------------------------------------
+
+    /// A frame that answers the daemon and is no row's notice (`busy`, an outcome given again):
+    /// it waits for room in the connection's window as a notice does, one per action (the
+    /// latest), and [`Core::pump`] sends it. Before `events` nothing but `hello` is sent (3.5).
+    fn reply(&mut self, frame: ToDaemon) {
+        if matches!(self.link, Link::Down) {
+            return;
+        }
+        let key = reply_key(&frame);
+        self.replies.retain(|r| reply_key(r) != key);
+        self.replies.push(frame);
+        self.pump();
+    }
+
+    /// Hands the connection what its window has room for: every frame counts, whatever it is.
+    /// First the replies, each checked as it is sent (an outcome given again only at or below
+    /// the cursor, 3.5; `busy` only for a prompt still held), then `head`, then, in `seq`
+    /// order, the notices of committed rows above the cursor. [`Input::Drained`] makes room
+    /// again.
+    fn pump(&mut self) {
+        let Link::Up { cursor: Some(cursor) } = self.link else { return };
+        let mut room = WINDOW.saturating_sub(self.unacked());
+        while room > 0 && !self.replies.is_empty() {
+            let f = self.replies.remove(0);
+            let current = match &f {
+                ToDaemon::Outcome { seq, .. } => *seq <= cursor,
+                ToDaemon::Busy { action } => self.held.contains(action),
+                _ => true,
+            };
+            if current {
+                room -= 1;
+                self.handed += 1;
+                self.effects.push(Effect::Send(f));
+            }
+        }
+        if room > 0 && self.head_due {
+            self.head_due = false;
+            if self.committed > self.head_sent {
+                self.head_sent = self.committed;
+                room -= 1;
+                self.handed += 1;
+                self.effects.push(Effect::Send(ToDaemon::Head { head: self.committed }));
+            }
+        }
+        let from = self.notices.partition_point(|(s, _)| *s <= cursor);
+        let upto = self.notices.partition_point(|(s, _)| *s <= self.committed).min(from + room);
+        if from >= upto {
+            return;
+        }
+        self.handed += (upto - from) as u64;
+        let frames: Vec<ToDaemon> = self.notices[from..upto].iter().map(|(_, n)| n.clone()).collect();
+        self.link = Link::Up { cursor: Some(self.notices[upto - 1].0) };
+        self.effects.extend(frames.into_iter().map(Effect::Send));
+    }
+
+    /// Frames handed to the connection that it has not said it sent.
+    fn unacked(&self) -> usize {
+        (self.handed - self.taken) as usize
+    }
+
+    /// The connection sent every frame handed to it, and every notice up to the head was
+    /// handed to it.
+    fn caught_up(&self) -> bool {
+        let Link::Up { cursor: Some(c) } = self.link else { return false };
+        self.unacked() == 0 && self.notices.partition_point(|(s, _)| *s <= c) == self.notices.partition_point(|(s, _)| *s <= self.committed)
+    }
+
+    fn connected(&mut self) {
+        self.link = Link::Up { cursor: None };
+        self.replies.clear();
+        self.head_due = false;
+        self.handed = 1;
+        self.taken = 0;
+        let up = self.harness == Harness::Up;
+        let hello = Hello {
+            protocol: PROTOCOL,
+            agent: self.launch.agent.clone(),
+            generation: self.launch.generation,
+            harness: self.launch.harness.clone(),
+            state: if up { self.state } else { None },
+            turn: self.turn,
+            session: self.session.clone(),
+            runs_model: self.model.clone(),
+            runs_version: self.version.clone(),
+            pending: self.open.values().map(|o| o.pending.clone()).collect(),
+            head: self.committed,
+            quota: self.quota.clone(),
+        };
+        self.effects.push(Effect::Send(ToDaemon::Hello(hello)));
+    }
+
+    fn disconnected(&mut self) {
+        self.link = Link::Down;
+        self.replies.clear();
+        if self.exit_pending.is_some() {
+            return self.exit_now();
+        }
+        let retry = match self.refused {
+            Some(Then::Stay) => Retry::Slowly,
+            Some(_) => Retry::Never,
+            None => Retry::Soon,
+        };
+        self.effects.push(Effect::Reconnect(retry));
+    }
+
+    fn unauthorized(&mut self) {
+        self.link = Link::Down;
+        if self.harness == Harness::NotStarted {
+            // A sidecar that has started no harness exits at once: it holds nothing (2.5).
+            self.exit(EXIT_UNAUTHORIZED);
+        } else {
+            // A process of a generation the row has left: it stays, under its marker, until
+            // the user's sweep (2.5).
+            self.effects.push(Effect::Reconnect(Retry::Slowly));
+        }
+    }
+
+    fn frame(&mut self, f: FromDaemon) {
+        match f {
+            FromDaemon::Owed { requests } => self.owed(requests),
+            FromDaemon::Ask { request } => {
+                if let Some(r) = self.mine(request) {
+                    self.handle(r);
+                }
+            }
+            FromDaemon::Events { after } => self.events(after),
+            FromDaemon::Refused { reason, then, .. } => {
+                let then = Then::read(then.as_deref());
+                self.log(format!("refused by the daemon ({reason}); then {then:?}"));
+                self.refused = Some(then);
+                match then {
+                    Then::Close => self.close(None),
+                    Then::AfterTurn => {
+                        if !self.open.is_empty() || !self.under_way() {
+                            self.close(None);
+                        }
+                    }
+                    Then::Stay => {}
+                }
+            }
+        }
+    }
+
+    /// A request of another generation is dropped and logged (3.4).
+    fn mine(&mut self, r: Request) -> Option<Request> {
+        if r.generation == self.launch.generation {
+            Some(r)
+        } else {
+            self.log(format!("request {} of generation {} dropped: this is generation {}", r.action, r.generation, self.launch.generation));
+            None
+        }
+    }
+
+    fn owed(&mut self, requests: Vec<Request>) {
+        if self.refused == Some(Then::Stay) {
+            self.refused = None;
+        }
+        let requests: Vec<Request> = requests.into_iter().filter_map(|r| self.mine(r)).collect();
+        // A fresh `owed` replaces the set: a held request that is absent was ended by the
+        // daemon (4.4).
+        let ids: HashSet<&str> = requests.iter().map(|r| r.action.as_str()).collect();
+        let gone: Vec<String> = self.held.iter().filter(|h| !ids.contains(h.as_str())).cloned().collect();
+        for id in gone {
+            self.held.retain(|h| *h != id);
+            self.set_action(&id, Step::Accepted, Some(serde_json::to_value(How::NotWritten(Unwritten::Withdrawn)).unwrap_or(Value::Null)), None);
+        }
+        self.commit();
+        // A close in it goes before any other request of the set (runtime.md 12.1 item 2).
+        let (closes, rest): (Vec<Request>, Vec<Request>) = requests.into_iter().partition(|r| r.what == What::Close);
+        // The other requests of the set are unfinished requests of the close: each gets its
+        // outcome before `closed` (6.1 step 2).
+        self.in_owed = true;
+        for r in closes.into_iter().chain(rest) {
+            self.handle(r);
+        }
+        self.in_owed = false;
+        self.close_on_nothing();
+        // What it holds may be written now (a refusal it waited under was lifted).
+        self.try_held();
+        if !self.got_owed {
+            self.got_owed = true;
+            // It starts no harness before it has read its first `owed` (2.3).
+            if self.closing.is_none() && self.harness == Harness::NotStarted {
+                self.harness = Harness::Starting;
+                let command = self.adapter.command(&self.launch);
+                self.effects.push(Effect::StartHarness(command));
+            }
+        }
+    }
+
+    fn events(&mut self, after: u64) {
+        // The greater of `after` and the `seq` just before this generation's first row
+        // (the head if it has none yet): never a row of an earlier generation (3.5).
+        let floor = match self.first {
+            Some(f) => f - 1,
+            None => self.committed,
+        };
+        let cursor = after.max(floor);
+        if matches!(self.link, Link::Down) {
+            return;
+        }
+        self.link = Link::Up { cursor: Some(cursor) };
+        self.pump();
+        if self.exit_pending.is_some() && self.caught_up() {
+            self.exit_now();
+        }
+    }
+
+    // ---- requests -----------------------------------------------------------------------
+
+    fn handle(&mut self, r: Request) {
+        if let Some(a) = self.actions.get(&r.action).cloned() {
+            // A request it has a row for is never written again (4.4).
+            if a.generation != self.launch.generation {
+                self.log(format!("request {} has a row of generation {}: nothing is done", r.action, a.generation));
+            } else if let (Some(o), Some(seq)) = (&a.outcome, a.seq) {
+                if a.kind != "close"
+                    && let Ok(how) = serde_json::from_value::<How>(o.clone())
+                {
+                    self.reply(ToDaemon::Outcome { seq, action: r.action.clone(), how, again: true });
+                }
+            } else if self.held.contains(&r.action) {
+                self.reply(ToDaemon::Busy { action: r.action.clone() });
+            }
+            return;
+        }
+        if r.what == What::Close {
+            // Before the close's row: nothing of a close is durable while a write may still be
+            // completing (6.1 step 1).
+            self.fence();
+        }
+        self.accept(&r);
+        let id = r.action.clone();
+        match r.what {
+            What::Unsupported(_) => self.outcome(&id, How::NotWritten(Unwritten::NotSupported)),
+            What::Prompt { .. } if self.closing.is_some() => self.outcome(&id, How::NotWritten(Unwritten::Closed)),
+            // The harness is gone (2.8; the exit may still wait for the connection): nothing
+            // will write it.
+            What::Prompt { .. } if self.harness == Harness::Gone => self.outcome(&id, How::NotWritten(Unwritten::HarnessGone)),
+            What::Prompt { .. } => {
+                self.held.push_back(id.clone());
+                self.try_held();
+                if self.held.contains(&id) {
+                    self.reply(ToDaemon::Busy { action: id });
+                }
+            }
+            What::Stop { turn } => self.stop(&id, turn),
+            What::Answer { request, answer } => self.answer(&id, request, &answer),
+            What::Close => self.close(Some(id)),
+        }
+    }
+
+    /// Nothing is under way: no harness turn runs, no request is open, no prompt is written
+    /// and without its outcome (4.5).
+    fn under_way(&self) -> bool {
+        self.running.is_some() || !self.open.is_empty() || self.prompt_out.is_some()
+    }
+
+    fn can_write(&self) -> bool {
+        self.harness == Harness::Up && !self.under_way() && self.quota.is_none() && self.closing.is_none() && self.refused.is_none()
+    }
+
+    /// Writes the held prompt when it may be (4.4).
+    fn try_held(&mut self) {
+        while self.can_write() {
+            let Some(id) = self.held.pop_front() else { return };
+            self.write_prompt(&id);
+        }
+    }
+
+    fn write_prompt(&mut self, id: &str) {
+        let text = self.actions.get_mut(id).and_then(|a| a.target.take()).and_then(|t| t.pointer("/prompt/text").and_then(Value::as_str).map(str::to_owned)).unwrap_or_default();
+        // A span begins at the write (4.5).
+        self.begin_span();
+        self.prompt_out = Some(id.to_owned());
+        self.row("prompt", json!({"action": id, "text": text}));
+        self.update_state();
+        // Step 2: `possibly_issued`, durable before the first byte is written (4.2).
+        self.set_action(id, Step::PossiblyIssued, None, None);
+        self.commit();
+        let mut out = Out::default();
+        self.adapter.prompt(id, &text, &mut out);
+        self.out(out, Some(id));
+    }
+
+    fn stop(&mut self, id: &str, turn: u32) {
+        if self.closing.is_some() || self.harness != Harness::Up {
+            return self.outcome(id, How::Done(Done::AlreadyEnded));
+        }
+        let Some(span) = self.span.clone().filter(|s| s.turn == turn) else {
+            return self.outcome(id, How::Done(Done::AlreadyEnded));
+        };
+        if let Some(first) = &span.interrupt {
+            // A second stop of a span whose interrupt was written: no second write, the same
+            // outcome (5.2).
+            match self.outcome_of(first) {
+                Some(how) => self.outcome(id, how),
+                None => self.span.as_mut().expect("span").waiting.push(id.to_owned()),
+            }
+            return;
+        }
+        let mut out = Out::default();
+        let wrote = self.adapter.stop(&crate::adapter::Span { turn, harness_turn: self.running.clone() }, &mut out);
+        if wrote == crate::adapter::Wrote::Yes && !out.writes.is_empty() {
+            let running = self.running.clone();
+            let s = self.span.as_mut().expect("span");
+            s.interrupt = Some(id.to_owned());
+            s.interrupt_turn = running;
+            s.waiting.push(id.to_owned());
+            self.set_action(id, Step::PossiblyIssued, None, None);
+            self.commit();
+            self.out(out, Some(id));
+        } else {
+            self.out(out, None);
+            self.outcome(id, How::Done(Done::AlreadyEnded));
+            // The user stopped the span and nothing of its prompt was there to interrupt:
+            // its confirmation can no longer come (4.4).
+            if let Some(p) = self.prompt_out.take() {
+                self.outcome(&p, How::InDoubt(Doubt::NoEcho));
+            }
+            self.settled_something();
+        }
+    }
+
+    fn answer(&mut self, id: &str, request: u64, answer: &Value) {
+        if self.closing.is_some() {
+            return self.outcome(id, How::NotWritten(Unwritten::Closed));
+        }
+        if self.harness != Harness::Up {
+            return self.outcome(id, How::NotWritten(Unwritten::HarnessGone));
+        }
+        // The request decides first: one that is not open has ended, whatever the answer's
+        // shape (5.5).
+        let Some(open) = self.open.get(&request).cloned() else {
+            return self.outcome(id, How::NotWritten(Unwritten::RequestEnded));
+        };
+        if open.answer.is_some() {
+            // An answer is already written to it: nothing of this one is given.
+            return self.outcome(id, How::NotWritten(Unwritten::RequestEnded));
+        }
+        // A request with a form takes its answer whole, unparsed: the core reads nothing of
+        // it. A request with options takes `{"option": <id>}`; any other shape is one this
+        // version cannot read (3.2).
+        let form = open.pending.form.is_some();
+        let option = answer.get("option").and_then(Value::as_str);
+        if !form && option.is_none() {
+            return self.outcome(id, How::NotWritten(Unwritten::NotSupported));
+        }
+        let payload = if form {
+            answer.clone()
+        } else {
+            match open.options.iter().find(|x| Some(x.id.as_str()) == option) {
+                Some(offer) => offer.payload.clone(),
+                // An option the request does not offer.
+                None => return self.outcome(id, How::NotWritten(Unwritten::NotSupported)),
+            }
+        };
+        self.open.get_mut(&request).expect("open").answer = Some(id.to_owned());
+        self.set_action(id, Step::PossiblyIssued, None, None);
+        self.commit();
+        let mut out = Out::default();
+        self.adapter.answer(&crate::adapter::HarnessRequest { id: open.harness_id.clone(), kind: open.kind.clone() }, &payload, &mut out);
+        self.out(out, Some(id));
+    }
+
+    // ---- spans and state ----------------------------------------------------------------
+
+    fn begin_span(&mut self) {
+        self.turn += 1;
+        self.span = Some(SpanState { turn: self.turn, ..SpanState::default() });
+        self.row("turn", json!({"phase": "started"}));
+    }
+
+    /// `blocked` while a request is open; else `working` while anything is under way; else
+    /// `idle`, which is not written while the quota is used up (4.5).
+    fn update_state(&mut self) {
+        if self.harness != Harness::Up {
+            return;
+        }
+        let want = if !self.open.is_empty() {
+            Live::Blocked
+        } else if self.under_way() {
+            Live::Working
+        } else {
+            Live::Idle
+        };
+        if want == Live::Idle && self.quota.is_some() {
+            return;
+        }
+        if self.state != Some(want) {
+            self.state = Some(want);
+            self.row("state", json!({"state": want}));
+        }
+    }
+
+    /// After anything that may leave nothing under way: the span's end, the state, the held
+    /// prompt.
+    fn settled_something(&mut self) {
+        self.end_span();
+        self.update_state();
+        self.try_held();
+        if self.refused == Some(Then::AfterTurn) && self.closing.is_none() && !self.under_way() {
+            self.close(None);
+        }
+    }
+
+    fn end_span(&mut self) {
+        if self.under_way() {
+            return;
+        }
+        let Some(span) = self.span.take() else { return };
+        for w in span.waiting.iter().filter(|w| self.outcome_of(w).is_none()).cloned().collect::<Vec<_>>() {
+            self.outcome(&w, How::Done(Done::AlreadyEnded));
+        }
+        let how = if span.last == Some(crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
+        let stopped_by = if how == TurnHow::Interrupted { span.interrupt.clone() } else { None };
+        let end = SpanEnd { how, stopped_by, usage: span.usage.clone() };
+        self.report_end(span.turn, &end, span.by_action.clone());
+        self.ended.insert(span.turn, end);
+    }
+
+    fn report_end(&mut self, turn: u32, end: &SpanEnd, by_action: Option<String>) {
+        let posts = if self.limits.posts_certain { Posts::Complete } else { Posts::Unknown };
+        let saved = self.turn;
+        self.turn = turn;
+        self.row("turn", json!({"phase": "ended", "how": end.how, "by_action": by_action, "stopped_by": end.stopped_by, "usage": end.usage, "posts": posts}));
+        self.turn = saved;
+    }
+
+    // ---- close and death ----------------------------------------------------------------
+
+    /// Every unfinished request gets its outcome (runtime.md 12.3, 12.5; 2.8, 6.1 step 2).
+    fn settle_all(&mut self, unwritten: Unwritten, doubt: Doubt) {
+        for id in std::mem::take(&mut self.held) {
+            self.outcome(&id, How::NotWritten(unwritten));
+        }
+        if let Some(p) = self.prompt_out.take() {
+            self.outcome(&p, How::InDoubt(doubt));
+        }
+        if let Some(span) = self.span.as_mut() {
+            let waiting = std::mem::take(&mut span.waiting);
+            for w in waiting {
+                if self.outcome_of(&w).is_none() {
+                    self.outcome(&w, How::Done(Done::AlreadyEnded));
+                }
+            }
+        }
+        for (seq, o) in std::mem::take(&mut self.open) {
+            if let Some(a) = &o.answer
+                && self.outcome_of(a).is_none()
+            {
+                self.outcome(a, How::InDoubt(doubt));
+            }
+            self.row("settled", json!({"request": seq, "how": crate::protocol::Settled::Gone}));
+        }
+        self.running = None;
+        self.commit();
+    }
+
+    /// A close: by the daemon (`action`), by hand or by a refusal (6.1).
+    fn close(&mut self, action: Option<String>) {
+        if let Some(c) = &mut self.closing {
+            // A close asked while one by hand or by a refusal is under way: it is that close,
+            // and gets its outcome (one close per generation).
+            if let Some(id) = action
+                && c.action.is_none()
+            {
+                c.action = Some(id.clone());
+                match self.closed_row.clone() {
+                    Some((seq, outcome)) => self.set_action(&id, Step::Done, Some(serde_json::to_value(&outcome).unwrap_or(Value::Null)), Some(seq)),
+                    None => self.set_action(&id, Step::PossiblyIssued, None, None),
+                }
+                self.commit();
+            }
+            return;
+        }
+        self.closing = Some(Closing { action: action.clone() });
+        // The fence comes before anything of the close is committed (6.1 step 1).
+        self.fence();
+        if let Some(id) = &action {
+            // A close is idempotent on its generation: its row is `possibly_issued` (6.1
+            // step 1); from here nothing is written to the harness.
+            self.set_action(id, Step::PossiblyIssued, None, None);
+            self.commit();
+        }
+        self.settle_all(Unwritten::Closed, Doubt::Gone);
+        match self.harness {
+            Harness::NotStarted | Harness::Gone => self.close_on_nothing(),
+            Harness::Starting | Harness::Up => {
+                self.harness = Harness::Ending;
+                self.effects.push(Effect::EndHarness);
+            }
+            Harness::Ending => {}
+        }
+    }
+
+    /// With no harness to end, a close is carried out on nothing: steps 1, 2 and 7 (6.1).
+    /// While an `owed` is read, after the rest of its set.
+    fn close_on_nothing(&mut self) {
+        // Once: a close read after `stopped`, while the exit waits for the connection, is still
+        // carried out on nothing and gets its outcome.
+        if self.in_owed || self.closing.is_none() || !matches!(self.harness, Harness::NotStarted | Harness::Gone) || self.closed_row.is_some() || self.exited {
+            return;
+        }
+        self.closed(CloseOutcome::default());
+    }
+
+    fn closed(&mut self, outcome: CloseOutcome) {
+        let seq = self.row("closed", json!({"outcome": outcome}));
+        self.closed_row = Some((seq, outcome.clone()));
+        if let Some(Some(id)) = self.closing.as_ref().map(|c| c.action.clone()) {
+            self.set_action(&id, Step::Done, Some(serde_json::to_value(&outcome).unwrap_or(Value::Null)), Some(seq));
+        }
+        self.commit();
+        self.exit(0);
+    }
+
+    /// The harness is gone (2.8), or never started.
+    fn gone(&mut self, reason: Option<String>, group: CloseOutcome) {
+        if self.closing.is_some() {
+            return self.closed(group);
+        }
+        self.settle_all(Unwritten::HarnessGone, Doubt::Gone);
+        self.row("stopped", json!({"reason": reason, "group": group}));
+        self.commit();
+        self.exit(0);
+    }
+
+    /// The fence (6.1 step 1), once, for a harness that may have a pipe: from here nothing
+    /// is written to it.
+    fn fence(&mut self) {
+        if !self.fenced && matches!(self.harness, Harness::Starting | Harness::Up) {
+            self.fenced = true;
+            self.effects.push(Effect::Fence);
+        }
+    }
+
+    /// Exits once what was written is reported: with a connection, when it has taken every
+    /// notice up to the head, the last (`closed` or `stopped`) included. Nothing but `hello`
+    /// goes before `events` (3.5), and the daemon sends it right after the first `owed`, so
+    /// that is waited for too. The wait is within what is left of the forced end (2.8 step 4;
+    /// [`EXIT_WAIT`] when no harness was ended); with nothing left, or no connection, it
+    /// exits at once and the daemon reads the file.
+    fn exit(&mut self, status: i32) {
+        self.flush();
+        let wait = self.budget.unwrap_or(EXIT_WAIT);
+        if matches!(self.link, Link::Down) || self.caught_up() || wait.is_zero() {
+            self.exited = true;
+            self.effects.push(Effect::Exit(status));
+            return;
+        }
+        if self.exit_pending.is_none() {
+            self.exit_pending = Some(status);
+            self.effects.push(Effect::SetTimer(Timer::Exit, wait));
+        }
+    }
+
+    fn exit_now(&mut self) {
+        if let Some(status) = self.exit_pending.take() {
+            self.exited = true;
+            self.effects.push(Effect::Exit(status));
+        }
+    }
+
+    fn timer(&mut self, t: Timer) {
+        match t {
+            Timer::Flush => {
+                self.flush_set = false;
+                self.adapter_flush();
+                self.flush();
+            }
+            Timer::Head => {
+                self.head_set = false;
+                if matches!(self.link, Link::Up { cursor: Some(_) }) && self.committed > self.head_sent {
+                    self.head_due = true;
+                    self.pump();
+                }
+            }
+            Timer::Exit => self.exit_now(),
+            Timer::Adapter(which) => {
+                let mut out = Out::default();
+                let facts = self.adapter.timer(which, &mut out);
+                self.out(out, None);
+                for f in facts {
+                    self.fact(f);
+                }
+            }
+        }
+    }
+}
+
+/// Which reply a later one of the same action replaces.
+fn reply_key(f: &ToDaemon) -> (u8, &str) {
+    match f {
+        ToDaemon::Busy { action } => (0, action),
+        ToDaemon::Outcome { action, .. } => (1, action),
+        _ => (2, ""),
+    }
+}
+
+impl Core {
+    /// The bytes of request bodies the core holds in memory (a held prompt's text), for a test
+    /// that a request with its outcome holds none.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn held_bodies(&self) -> usize {
+        self.actions.values().filter_map(|a| a.target.as_ref()).map(|t| t.to_string().len()).sum()
+    }
+}
+
+impl std::fmt::Debug for Core {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Core").field("agent", &self.launch.agent).field("generation", &self.launch.generation).field("turn", &self.turn).finish_non_exhaustive()
+    }
+}

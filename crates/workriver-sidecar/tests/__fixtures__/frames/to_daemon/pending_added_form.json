@@ -1,0 +1,26 @@
+{
+  "jsonrpc": "2.0",
+  "method": "pending_added",
+  "params": {
+    "seq": 63,
+    "request": 63,
+    "turn": 3,
+    "kind": "question",
+    "summary": "Which branch?",
+    "form": {
+      "title": "Which branch?",
+      "fields": [
+        {
+          "name": "branch",
+          "type": "string",
+          "x-later": {
+            "anything": [
+              1,
+              2
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

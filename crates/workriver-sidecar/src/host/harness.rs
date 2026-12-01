@@ -1,0 +1,261 @@
+//! The harness process (sidecar.md 2.4): started in `dir` as the leader of a new session and
+//! process group, with pipes for its input, output and errors. Threads read its output and
+//! errors line by line and wait for its exit without reaping it; the loop gets each as one
+//! input.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, Stdio};
+
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::Ev;
+use super::ending::{self, CLOSE_ALL, Finished, TICK};
+use super::input::Pipe;
+use crate::adapter::Command;
+use crate::protocol::CloseOutcome;
+use crate::launch::{AGENT_TOKEN, HARNESS_FILE, HOME, HarnessFile, Launch, MARKER, PORT, SIDECAR_TOKEN, TOKEN, USER};
+use crate::process;
+
+/// A line of the harness longer than this is not read as a frame (3.1's bound on a frame).
+pub const LINE: usize = 64 * 1024 * 1024;
+
+pub struct Harness {
+    pub child: Child,
+    pub pid: u32,
+    pub start: u64,
+    input: Pipe,
+}
+
+impl Harness {
+    /// Queues bytes for the harness's input; with `ack`, waits until they are written, and
+    /// says whether they were.
+    pub fn write(&self, bytes: Vec<u8>, ack: bool) -> bool {
+        if ack {
+            self.input.write_acked(bytes)
+        } else {
+            self.input.write(bytes);
+            true
+        }
+    }
+
+    /// The fence (6.1 step 1): nothing more is written to the harness; its input stays open.
+    pub fn fence(&mut self) {
+        self.input.close();
+    }
+
+    /// Closes the harness's input (6.1 step 4), the fence first.
+    pub fn close_input(&mut self) {
+        self.input.end();
+    }
+}
+
+fn save(dir: &Path, value: &HarnessFile) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{HARNESS_FILE}.tmp"));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(&serde_json::to_vec(value)?)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, dir.join(HARNESS_FILE))?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// Starts the harness. `harness.json` says "a harness of this generation is being started"
+/// before, and names the process right after (2.4). `fail`: the fail point (host::FAIL);
+/// `start:output`, `start:errors` or `start:exit` makes that helper's start fail, once a file
+/// `member` is in `dir` (the test's harness writes it when it has started a process of its
+/// group), so the failure comes with the harness's group already more than its leader.
+pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Harness, (String, CloseOutcome)> {
+    save(dir, &HarnessFile { generation: launch.generation, ..HarnessFile::default() }).map_err(|e| (format!("cannot write {HARNESS_FILE}: {e}"), CloseOutcome::default()))?;
+    let own = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let path = match own {
+        Some(d) => format!("{}:{}", d.display(), launch.path),
+        None => launch.path.clone(),
+    };
+    let mut cmd = std::process::Command::new(&command.program);
+    cmd.args(&command.args)
+        .current_dir(&launch.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("PATH", path)
+        .env(TOKEN, agent_token)
+        .env(MARKER, &launch.marker)
+        .env(HOME, &launch.home)
+        .env(PORT, launch.port.to_string())
+        .env_remove(USER)
+        .env_remove(SIDECAR_TOKEN)
+        .env_remove(AGENT_TOKEN);
+    for v in &command.remove {
+        cmd.env_remove(v);
+    }
+    // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
+    unsafe {
+        cmd.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
+    let mut child = cmd.spawn().map_err(|e| (format!("cannot start {}: {e}", command.program.display()), CloseOutcome::default()))?;
+    let pid = child.id();
+    let start = process::start(pid).unwrap_or(0);
+    match ready(&mut child, dir, launch, ev, fail) {
+        Ok(input) => Ok(Harness { child, pid, start, input }),
+        // Until everything the harness needs exists, a failure ends it here, as an end does
+        // (2.8), and the start failed: a harness whose pipes nobody reads, or whose exit
+        // nobody waits for, is never left behind, nor anything of its group.
+        Err(reason) => Err((reason, end_group(&mut child, start, &launch.marker))),
+    }
+}
+
+/// What a running harness needs before it counts as started: `harness.json` naming it, its
+/// input, and the threads that read its output and errors and wait for its exit.
+fn ready(child: &mut Child, dir: &Path, launch: &Launch, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Pipe, String> {
+    let pid = child.id();
+    let start = process::start(pid).unwrap_or(0);
+    save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start: Some(start), pgid: Some(pid), sid: Some(pid) }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
+    let stdout = child.stdout.take().expect("piped");
+    let stderr = child.stderr.take().expect("piped");
+    let stdin = child.stdin.take().expect("piped");
+    let failed = ev.clone();
+    let input = Pipe::new(stdin, Box::new(move |e| {
+        let _ = failed.send(Ev::InputFailed(e));
+    }))
+    .map_err(|e| format!("cannot set up the harness's input: {e}"))?;
+    let helper = |name: &str, f: Box<dyn FnOnce() + Send>| {
+        if fail == Some(format!("start:{name}").as_str()) {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !dir.join("member").exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            return Err(format!("cannot start the harness's {name} reader: fail point"));
+        }
+        std::thread::Builder::new().name(name.into()).spawn(f).map(drop).map_err(|e| format!("cannot start the harness's {name} reader: {e}"))
+    };
+    let out = ev.clone();
+    helper(
+        "output",
+        Box::new(move || {
+            lines(stdout, |line| {
+                let _ = out.send(Ev::Line(line));
+            });
+            let _ = out.send(Ev::StdoutClosed);
+        }),
+    )?;
+    let err = ev.clone();
+    helper(
+        "errors",
+        Box::new(move || {
+            lines(stderr, |line| {
+                let _ = err.send(Ev::Stderr(String::from_utf8_lossy(&line).into_owned()));
+            });
+        }),
+    )?;
+    helper(
+        "exit",
+        Box::new(move || {
+            let status = process::wait_held(pid).unwrap_or_else(|e| format!("its exit cannot be read: {e}"));
+            let _ = ev.send(Ev::LeaderExited(status));
+        }),
+    )?;
+    Ok(input)
+}
+
+/// Ends the group of a harness whose start failed, while its leader is held unreaped (no
+/// group is signalled after its leader is reaped, 2.8): what the group holds is listed, it is
+/// sent KILL (nothing of it was ever up), it is looked at until it is empty or the forced
+/// end's time is up, and then the leader is reaped. The outcome is what an end reports, by
+/// the same conversion: what was seen and is gone, what is still there, a group that could
+/// not be listed.
+fn end_group(child: &mut Child, start: u64, marker: &str) -> CloseOutcome {
+    let pid = child.id();
+    let others = |m: io::Result<Vec<u32>>| m.ok().map(|m| m.into_iter().filter(|x| *x != pid).collect::<Vec<_>>());
+    let mut last = others(process::members(pid));
+    let mut seen = last.clone().unwrap_or_default();
+    let _ = process::signal_group(pid, libc::SIGKILL);
+    let until = std::time::Instant::now() + CLOSE_ALL;
+    loop {
+        last = others(process::members(pid));
+        for m in last.iter().flatten() {
+            if !seen.contains(m) {
+                seen.push(*m);
+            }
+        }
+        if last.as_ref().is_some_and(Vec::is_empty) || std::time::Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(TICK);
+    }
+    let leader = match child.wait() {
+        Ok(s) => format!("{s}"),
+        Err(e) => format!("its exit cannot be read: {e}"),
+    };
+    let (ended, alive) = seen.into_iter().partition(|m| last.as_ref().is_some_and(|l| !l.contains(m)));
+    let f = Finished { leader: Some(leader), ended, alive, unlisted: last.is_none() };
+    ending::outcome(&f, pid, start, marker, &process::start)
+}
+
+/// Each line of `r`, without its newline. A line longer than [`LINE`] is cut there (4.1):
+/// its first [`LINE`] bytes are given as the line, once, and the rest of it up to the next
+/// newline is skipped without being kept.
+fn lines(r: impl Read, each: impl FnMut(Vec<u8>)) {
+    lines_within(r, LINE, each)
+}
+
+fn lines_within(r: impl Read, bound: usize, mut each: impl FnMut(Vec<u8>)) {
+    let mut r = BufReader::new(r);
+    loop {
+        let mut line = Vec::new();
+        match (&mut r).take(bound as u64 + 1).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        if line.last() != Some(&b'\n') && line.len() > bound {
+            line.truncate(bound);
+            each(line);
+            // Skip the rest of a line that is too long, without keeping it.
+            loop {
+                let Ok(buf) = r.fill_buf() else { return };
+                if buf.is_empty() {
+                    return;
+                }
+                match buf.iter().position(|b| *b == b'\n') {
+                    Some(i) => {
+                        r.consume(i + 1);
+                        break;
+                    }
+                    None => {
+                        let n = buf.len();
+                        r.consume(n);
+                    }
+                }
+            }
+            continue;
+        }
+        if line.last() == Some(&b'\n') {
+            line.pop();
+        }
+        each(line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lines_within;
+
+    fn cut(input: &[u8], bound: usize) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        lines_within(input, bound, |l| out.push(l));
+        out
+    }
+
+    #[test]
+    fn a_line_up_to_the_bound_is_whole_and_a_longer_one_keeps_its_head_once() {
+        // Below, at and one over the bound, then a short line: the long one gives its head.
+        assert_eq!(cut(b"abc\nok\n", 4), vec![b"abc".to_vec(), b"ok".to_vec()]);
+        assert_eq!(cut(b"abcd\nok\n", 4), vec![b"abcd".to_vec(), b"ok".to_vec()]);
+        assert_eq!(cut(b"abcde\nok\n", 4), vec![b"abcd".to_vec(), b"ok".to_vec()]);
+        assert_eq!(cut(b"abcdefghij\nok\n", 4), vec![b"abcd".to_vec(), b"ok".to_vec()]);
+        // At the end of the output, with no newline: the same, and nothing after it.
+        assert_eq!(cut(b"ok\nabcde", 4), vec![b"ok".to_vec(), b"abcd".to_vec()]);
+        assert_eq!(cut(b"ok\nabcd", 4), vec![b"ok".to_vec(), b"abcd".to_vec()]);
+        assert_eq!(cut(b"ok\nabc", 4), vec![b"ok".to_vec(), b"abc".to_vec()]);
+    }
+}

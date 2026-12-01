@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "method": "ask",
+  "params": {
+    "request": {
+      "action": "order:o3",
+      "generation": 2,
+      "what": {
+        "stop": {
+          "turn": 1
+        }
+      }
+    }
+  }
+}

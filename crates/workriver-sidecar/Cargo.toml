@@ -1,0 +1,51 @@
+[package]
+name = "workriver-sidecar"
+description = "The sidecar of one agent's generation: its harness, its output file and action record, its queue, and its WebSocket protocol with the daemon (docs/design/next/sidecar.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# The output file (sidecar.md 4.1). The same version and features as workriver-store, so
+# the workspace builds one SQLite.
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+# The loop around the core: the WebSocket, timers and signals on one thread.
+tokio = { version = "1.54.1", features = ["rt", "net", "sync", "signal", "time", "macros"] }
+# The sidecar's WebSocket client (sidecar.md 14.3): the version axum 0.8's `ws` builds on,
+# so one copy serves both sides. Its default features carry no TLS.
+tokio-tungstenite = "0.29.0"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+# Event rows' `at` (RFC 3339).
+humantime = "2"
+# `setsid`, `flock`, `waitid` with WNOWAIT, signals to the harness's group.
+libc = "0.2"
+# The `testing` module's rig makes its files in a temporary directory.
+tempfile = { version = "3", optional = true }
+
+# The harness's process group as the system lists it (sidecar.md 13: carried).
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.15.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+procfs = { version = "0.18.0", default-features = false }
+
+[features]
+# The fake harness's adapter and the rig over the real core (src/testing.rs), for this
+# crate's tests and the daemon's (N2.2).
+testing = ["dep:tempfile"]
+
+[dev-dependencies]
+# This crate's own tests use its `testing` module.
+workriver-sidecar = { path = ".", features = ["testing"] }
+tempfile = "3"
+# The seeded generator of the core's randomized test.
+fastrand = "2.5.0"
+
+# The process tests re-execute their own binary as the fake harness and as the sidecar, so
+# they need a main of their own: libtest would write to the fake harness's output.
+[[test]]
+name = "process"
+harness = false

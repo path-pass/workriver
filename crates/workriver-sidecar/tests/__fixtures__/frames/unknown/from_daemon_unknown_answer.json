@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "method": "ask",
+  "params": {
+    "request": {
+      "action": "order:o9",
+      "generation": 2,
+      "what": {
+        "answer": {
+          "request": 57,
+          "answer": {
+            "freeform": "yes"
+          }
+        }
+      }
+    }
+  }
+}
