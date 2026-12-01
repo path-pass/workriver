@@ -481,8 +481,9 @@ request on a machine; the page reads the one written by the request's own machin
 | `close_outcome?` | JSON, the outcome of the close of `closed_generation` and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Emptied when a close is accepted; a close is accounted for when it is set |
 
 A start writes the row as `starting` with its new generation **before** anything is spawned:
-that row is the launch's claim. A user's or teamlead's close while it is `starting` is refused with the
-reason. The claim stands ([inputs.md](inputs.md) section 2.4). A new generation is
+that row is the launch's claim. A user's or teamlead's close while it is `starting` is
+accepted and waits as a row. It comes first at hello, before any prompt. If the launch
+fails at its deadline, the close settles ([inputs.md](inputs.md) section 2.4). A new generation is
 claimed only when the present one is known dead or its close is accounted for, so the row
 never owes anything for a generation it has left ([runtime.md](runtime.md) section 12.4).
 
@@ -517,6 +518,7 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `token` | [runtime.md](runtime.md) section 4 |
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
+| `agent_position` | `agents`' own, from N2: per agent (`agent_id`), the `generation` and the `seq` of the last sidecar notice applied, written in the last unit that notice needs. A notice at or below it is not applied again, and a new binding asks the sidecar for what follows it ([sidecar.md](sidecar.md) section 3.5). A new generation starts at 0, while the sidecar's file and its `seq` run on across generations: a sidecar sends only the rows of its own generation, so a position of 0 never brings an earlier generation's `stopped` or `closed` |
 | `chat_settled` | Chat's SQLite adapter records how far it may skip machine-stream messages for a recipient code in a channel on the answering side. It tracks arrival here, message time and id, the orderer's `pos`, and which arrivals those searches still cover. A message passed is settled (it has the receipt of the side it names), names another side for the role, or is still found by another search. |
 | `chat_settled_input` | For a recipient code, its lookup scope (all channels for an agent id, a project for a manager, an intent for a teamlead) and answering side, the `ord` through which every input is settled or names another side for the role. |
 
