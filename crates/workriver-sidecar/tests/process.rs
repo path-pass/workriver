@@ -150,7 +150,7 @@ fn fake_harness() -> i32 {
 
 fn host(dir: &Path) -> i32 {
     let me = std::env::current_exe().unwrap();
-    workriver_sidecar::host::run(dir, &|_| Ok(Box::new(fake::Fake { program: Some(me.clone()) })))
+    workriver_sidecar::host::run(dir, &|_| Ok(Box::new(fake::Fake::at(me.clone()))))
 }
 
 /// Opens `path` as the sidecar does, commits one transaction of 200 rows, then inserts 200

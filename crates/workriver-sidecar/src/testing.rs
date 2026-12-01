@@ -36,6 +36,22 @@ pub mod fake {
     pub struct Fake {
         /// The program to start, when not `harness_path`.
         pub program: Option<PathBuf>,
+        /// Joins the pieces of two delta lines into one `delta` row (decision 99 allows it):
+        /// the first piece is held and gives nothing; the next delta line gives both; any
+        /// other line gives the held piece first, then its own.
+        pub join: bool,
+        held: Option<String>,
+    }
+
+    impl Fake {
+        pub fn joining() -> Fake {
+            Fake { join: true, ..Fake::default() }
+        }
+
+        /// The adapter of the fake harness at `program`.
+        pub fn at(program: PathBuf) -> Fake {
+            Fake { program: Some(program), ..Fake::default() }
+        }
     }
 
     impl Adapter for Fake {
@@ -66,6 +82,32 @@ pub mod fake {
         }
 
         fn read(&mut self, bytes: &[u8], out: &mut Out) -> Vec<Fact> {
+            if !self.join {
+                return self.read_line(bytes, out);
+            }
+            let delta = serde_json::from_slice::<Value>(bytes).ok().filter(|v| v["t"] == "delta").map(|v| v["text"].as_str().unwrap_or_default().to_owned());
+            let joined = |text: String| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) });
+            match (delta, self.held.take()) {
+                (Some(piece), None) => {
+                    self.held = Some(piece);
+                    Vec::new()
+                }
+                (Some(piece), Some(first)) => vec![joined(first + &piece)],
+                (None, held) => held.map(joined).into_iter().chain(self.read_line(bytes, out)).collect(),
+            }
+        }
+
+        fn timer(&mut self, _: u32, _: &mut Out) -> Vec<Fact> {
+            Vec::new()
+        }
+
+        fn limits(&self) -> Limits {
+            Limits::default()
+        }
+    }
+
+    impl Fake {
+        fn read_line(&mut self, bytes: &[u8], out: &mut Out) -> Vec<Fact> {
             let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
                 return vec![Fact::Output(Event { kind: "other".into(), body: json!({"native": String::from_utf8_lossy(bytes)}) })];
             };
@@ -130,14 +172,6 @@ pub mod fake {
                 "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": "x"}) })],
                 _ => Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }),
             }]
-        }
-
-        fn timer(&mut self, _: u32, _: &mut Out) -> Vec<Fact> {
-            Vec::new()
-        }
-
-        fn limits(&self) -> Limits {
-            Limits::default()
         }
     }
 }
@@ -223,10 +257,15 @@ impl Rig {
 
     /// A rig on the file at `path`, which may hold earlier generations.
     pub fn on(path: &Path, generation: u32) -> Rig {
+        Rig::with(path, generation, fake::Fake::default())
+    }
+
+    /// The same, with this fake adapter.
+    pub fn with(path: &Path, generation: u32, adapter: fake::Fake) -> Rig {
         let (writer, loaded): (Writer, Loaded) = Writer::open(path, generation).unwrap();
         let l = launch(generation, Path::new("/nonexistent"), "ws://127.0.0.1:1/api/sidecar", path.parent().unwrap());
         Rig {
-            core: Core::new(l, Box::new(fake::Fake::default()), loaded),
+            core: Core::new(l, Box::new(adapter), loaded),
             writer,
             path: path.to_path_buf(),
             _dir: None,
