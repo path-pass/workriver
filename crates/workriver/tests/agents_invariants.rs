@@ -28,6 +28,7 @@
 mod node;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use node::world::model;
@@ -69,7 +70,7 @@ const STOP_TRUE: &str = "I23 a stop is answered `already_ended` only when it int
 const ONE_SPAWN: &str = "I19 a generation is spawned at most once, whatever the order of the first events for its agent";
 const CLAIMS_SPAWNED: &str = "I20 an agent claimed while the daemon runs is spawned by the next pass, named by nobody";
 const OWN_CONN: &str = "I24 a request is published to its own agent's connection and to no other";
-const RECIPIENT_ORDER: &str = "I25 for one recipient, inputs written in P are accepted in `ord`, across pages of the walk and across changes of who may take them: one is never accepted while an earlier one for the same recipient still waits";
+const RECIPIENT_ORDER: &str = "I25 for one recipient, no input is accepted while one that chat's hand-over order puts before it waits, judged at the acceptance's commit (inputs written in P first, by ord; across pages, changes of who may take them, and writers that commit between two units)";
 const INBOX: &str = "I18 a sidecar writes to its harness only what was published to it on the connection it holds: its inbox is that binding's";
 
 // --- a small generator ---
@@ -169,21 +170,7 @@ impl Fix {
 
     /// The user posts in the intent's channel to `to`.
     fn user_post(&self, intent: &IntentId, to: Recipient, text: &str) -> Result<MessageId, Error> {
-        let n = &self.n;
-        let place = Place::main(Channel::Intent(intent.clone()));
-        n.b.write(&Side::Project, |u| {
-            let view = Sqlite::view(u);
-            let p = self.user.principal(view)?;
-            let by = access_chat::scope(n.b, view, &p)?;
-            let team = work::team_of(n.b, view, intent)?;
-            let named = match &to {
-                Recipient::Agent(id) => agents::agent(n.b, view, id)?.map(|a| agents::reference(&a)),
-                _ => None,
-            };
-            let mut routing: Routing = access_chat::routing(&by, &place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
-            routing.ord = Some(n.stand.next_ord(u)?);
-            Ok::<_, Error>(n.chat.post(u, &by, place.clone(), text, routing, AuthorTurn(None), None)?)
-        })
+        post_as(self.n.b, self.n.chat, self.n.stand, &self.user, intent, to, text)
     }
 
     /// Whether chat has a message waiting for `a`, as chat orders them.
@@ -237,6 +224,69 @@ impl Fix {
     fn manager(&self) -> Option<Agent> {
         self.all().into_iter().find(|a| a.role == Role::Manager)
     }
+}
+
+/// `user` posts in the intent's channel to `to`, in a unit of its own.
+fn post_as(b: &'static Sqlite, chat: &'static workriver_chat::Chat<Sqlite>, stand: &'static node::stand::Stand, user: &Calling, intent: &IntentId, to: Recipient, text: &str) -> Result<MessageId, Error> {
+    let place = Place::main(Channel::Intent(intent.clone()));
+    b.write(&Side::Project, |u| {
+        let view = Sqlite::view(u);
+        let p = user.principal(view)?;
+        let by = access_chat::scope(b, view, &p)?;
+        let team = work::team_of(b, view, intent)?;
+        let named = match &to {
+            Recipient::Agent(id) => agents::agent(b, view, id)?.map(|a| agents::reference(&a)),
+            _ => None,
+        };
+        let mut routing: Routing = access_chat::routing(&by, &place, Some(&to), &PlaceFacts { team }, named.as_ref())?;
+        routing.ord = Some(stand.next_ord(u)?);
+        Ok::<_, Error>(chat.post(u, &by, place.clone(), text, routing, AuthorTurn(None), None)?)
+    })
+}
+
+/// The newest receipt's row number: receipts are written in this order.
+fn last_receipt(b: &Sqlite) -> i64 {
+    b.read(|v| v.conn().query_row("SELECT coalesce(max(rowid), 0) FROM chat_delivery", [], |r| r.get(0)).map_err(workriver_store::fault)).unwrap()
+}
+
+/// The row number of a message's receipt, if it has one.
+fn receipt_of(b: &Sqlite, m: &MessageId) -> Option<i64> {
+    b.read(|v| v.conn().query_row("SELECT max(rowid) FROM chat_delivery WHERE message_id = ?1", [m.as_str()], |r| r.get(0)).map_err(workriver_store::fault)).unwrap()
+}
+
+/// Another writer between two units (`Sqlite::before_unit`): while the consumer handles an
+/// event, at a unit boundary chosen at random, the user posts an input to one of `targets`
+/// (an agent that may take it: by name, or a teamlead by its role). What it posted is kept,
+/// with the newest receipt's row number just after, for I25.
+struct Between {
+    armed: bool,
+    rng: Rng,
+    /// The chance, in percent, at each unit boundary; at most two posts in one handling.
+    chance: u64,
+    fired: usize,
+    targets: Vec<(IntentId, Recipient, AgentId)>,
+    posted: Vec<(MessageId, AgentId, i64)>,
+    n: usize,
+}
+
+fn between(h: &Mutex<Between>, b: &'static Sqlite, chat: &'static workriver_chat::Chat<Sqlite>, stand: &'static node::stand::Stand, secret: &str) {
+    let (intent, to, agent, n) = {
+        let mut s = h.lock().unwrap();
+        let chance = s.chance;
+        if !s.armed || s.fired >= 2 || s.targets.is_empty() || !s.rng.chance(chance) {
+            return;
+        }
+        let len = s.targets.len();
+        let i = s.rng.below(len);
+        let (intent, to, agent) = s.targets[i].clone();
+        s.fired += 1;
+        s.n += 1;
+        (intent, to, agent, s.n)
+    };
+    let user = Caller::new(access::authenticate(b, secret).unwrap(), Connection::default(), stand);
+    let Ok(m) = post_as(b, chat, stand, &user, &intent, to, &format!("between two units ({n})")) else { return };
+    let at = last_receipt(b);
+    h.lock().unwrap().posted.push((m, agent, at));
 }
 
 fn det(name: &str) -> Detected {
@@ -364,6 +414,8 @@ struct Run<'a> {
     page: u32,
     /// Whether the last event handled was a pass.
     passed: bool,
+    /// The writer between two units, armed while the consumer handles an event.
+    between: Arc<Mutex<Between>>,
 }
 
 /// The kinds of step and their weights in an ordinary seed.
@@ -495,16 +547,19 @@ impl<'a> Run<'a> {
         let before: HashMap<AgentId, Agent> = self.f.all().into_iter().map(|a| (a.id.clone(), a)).collect();
         let waited = self.waiting();
         let effects = self.rt.effects().len();
+        let at = last_receipt(self.f.n.b);
+        self.arm(&before);
         let mut consumer = std::mem::take(&mut self.d.consumer);
         let h = consumer.handle(&self.ag(), e);
         self.d.consumer = consumer;
+        let posted = self.disarm();
         self.after(&h, pass);
         self.passed = pass;
         self.note(format!("handle {}: {h:?}", label.chars().take(120).collect::<String>()));
         for f in &h.failures {
             self.book.violate(REACTION_FAILS, format!("{label}: {f}"));
         }
-        self.recipient_order(&waited, &h.accepted, &label);
+        self.recipient_order(&waited, at, &posted, &h.accepted, &label);
         // A spawn is the consumer's, from the row it read: `starting` for that generation and
         // fenced by nobody, or the next one, claimed in this handling (by its pass's reactions,
         // or in place of a spawn known dead; I16 judges the claim).
@@ -597,23 +652,69 @@ impl<'a> Run<'a> {
         all.unwrap_or_default().into_iter().map(|w| (w.key, (w.ord, w.agent))).collect()
     }
 
-    /// I25: each acceptance of a handling, against what waited when it began. An earlier input
-    /// for the same recipient that waited then must not wait still, nor be accepted after it.
-    fn recipient_order(&mut self, waited: &HashMap<DeliveryKey, (workriver_chat::Ord, AgentId)>, accepted: &[(AgentId, DeliveryKey)], label: &str) {
+    /// The writer between two units is armed for one handling, with the agents that may take
+    /// an input now (not fenced, not closed, of a team that runs).
+    fn arm(&mut self, rows: &HashMap<AgentId, Agent>) {
+        let mut targets = Vec::new();
+        for a in rows.values() {
+            let Some(i) = a.intent.clone() else { continue };
+            if a.fenced() || a.state == AgentState::Closed || self.f.stopped(a) || self.f.blind(a) {
+                continue;
+            }
+            let to = if a.role == Role::Teamlead { Recipient::Teamlead } else { Recipient::Agent(a.id.clone()) };
+            targets.push((i, to, a.id.clone()));
+        }
+        targets.sort_by(|x, y| x.2.cmp(&y.2));
+        let mut s = self.between.lock().unwrap();
+        s.targets = targets;
+        s.fired = 0;
+        s.armed = true;
+    }
+
+    /// What the writer between two units posted in this handling; each is owed a delivery.
+    fn disarm(&mut self) -> Vec<(MessageId, AgentId, i64)> {
+        let posted = {
+            let mut s = self.between.lock().unwrap();
+            s.armed = false;
+            std::mem::take(&mut s.posted)
+        };
+        for (m, a, _) in &posted {
+            self.note(format!("between two units the user wrote {m:?} to {a}"));
+            self.posted.push(m.clone());
+            self.count("between two units");
+        }
+        posted
+    }
+
+    /// I25: each acceptance of a handling, judged at its commit. What waited when the
+    /// handling began, and each input another writer committed between two units of it, is
+    /// held against every acceptance whose receipt was written after it: an input for the same
+    /// recipient that chat's hand-over order puts first (written in P, with a lower `ord`, or
+    /// before a message of a machine stream) must not wait still, nor be receipted after it.
+    fn recipient_order(&mut self, waited: &HashMap<DeliveryKey, (workriver_chat::Ord, AgentId)>, at: i64, posted: &[(MessageId, AgentId, i64)], accepted: &[(AgentId, DeliveryKey)], label: &str) {
         if accepted.is_empty() {
             return;
         }
+        let b = self.f.n.b;
         let still = self.waiting();
-        for (i, (to, key)) in accepted.iter().enumerate() {
-            let Some((ord, _)) = waited.get(key) else { continue };
-            for (earlier, (e_ord, e_to)) in waited {
-                if e_to != to || e_ord >= ord {
+        let ord_of = |m: &MessageId| self.f.message(m).and_then(|x| x.ord);
+        let mut known: Vec<(MessageId, Option<workriver_chat::Ord>, AgentId, i64)> = waited.iter().map(|(k, (o, a))| (k.message.clone(), Some(*o), a.clone(), at)).collect();
+        known.extend(posted.iter().map(|(m, a, since)| (m.clone(), ord_of(m), a.clone(), *since)));
+        for (to, key) in accepted {
+            let Some(r_k) = receipt_of(b, &key.message) else { continue };
+            let k_ord = ord_of(&key.message);
+            for (e, e_ord, e_to, since) in &known {
+                if e_to != to || e == &key.message || *since >= r_k || e_ord.is_none() {
                     continue;
                 }
-                let after = accepted[i + 1..].iter().any(|(_, k)| k == earlier);
-                if still.contains_key(earlier) || after {
-                    let then = if after { "accepted after it" } else { "still waits" };
-                    self.book.violate(RECIPIENT_ORDER, format!("{key:?} (ord {ord:?}) was accepted for {to} while {earlier:?} (ord {e_ord:?}) for it waited, and {then}; in {label}"));
+                if k_ord.is_some_and(|k| *e_ord >= Some(k)) {
+                    continue;
+                }
+                let r_e = receipt_of(b, e);
+                let waits = still.keys().any(|w| &w.message == e);
+                if waits || r_e.is_some_and(|r| r > r_k) {
+                    let then = if waits { "still waits" } else { "was receipted after it" };
+                    self.book.violate(RECIPIENT_ORDER, format!("{key:?} (ord {k_ord:?}) was accepted for {to} while {e:?} (ord {e_ord:?}) for it waited, and {then}; in {label}"));
                 }
             }
         }
@@ -1676,6 +1777,14 @@ fn steps() -> usize {
 fn one(seed: u64) -> Vec<String> {
     let f = Fix::new();
     let rt = StandIn::new();
+    // Most seeds have another writer commit between two units now and then.
+    let between_state = Arc::new(Mutex::new(Between { armed: false, rng: Rng(seed ^ 0xb7ee), chance: [0, 1, 3, 6][Rng(seed ^ 0x51).below(4)], fired: 0, targets: Vec::new(), posted: Vec::new(), n: 0 }));
+    {
+        let h = Arc::clone(&between_state);
+        let (b, chat, stand) = (f.n.b, f.n.chat, f.n.stand);
+        let secret = workriver::access::standing(b, &f.n.me, workriver::access::Standing::User).unwrap().expose().to_string();
+        b.before_unit(move || between(&h, b, chat, stand, &secret));
+    }
     let mut run = Run {
         f: &f,
         rt: &rt,
@@ -1708,6 +1817,7 @@ fn one(seed: u64) -> Vec<String> {
         made: Vec::new(),
         page: page(seed),
         passed: false,
+        between: Arc::clone(&between_state),
     };
     // Half the seeds play a harness that deduplicates prompts by their id.
     if seed.is_multiple_of(2) {
