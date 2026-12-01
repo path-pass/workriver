@@ -173,8 +173,7 @@ read.
   issue the action for the agent and live generation the receipt names, under
   [inputs.md](inputs.md) section 1.4. If the sidecar never received the action id (the
   daemon stopped after the commit), it counts as only `accepted` there.
-- **One delivery in progress per agent.** In progress is `accepted`, or `unconfirmed` with
-  no reason. While an agent has one, no other message is offered for it and none is
+- **One delivery in progress per agent.** An `accepted` receipt is in progress. While an agent has one, no other message is offered for it and none is
   accepted for it: the acceptance writes nothing and answers "later", and the message stays
   without a receipt. The check is made in the accepting transaction, which the backend
   keeps serial with every other acceptance for that agent.
@@ -199,16 +198,13 @@ read.
   and the messages written in a machine stream go on in their own order: a held input never
   stands in front of a team's own message. The caller says which it is, from the one
   predicate; chat does not compute it.
-- **Handed on, not confirmed.** When the prompt was handed on and no confirmation came, the
-  receipt becomes `unconfirmed` with no reason, and reconciling ends it: `confirmed`, or a
-  reason, which is final.
 - **What may still change a receipt** ([inputs.md](inputs.md) sections 1.2 and 1.4). A
   confirmation, or a turn's end that names the delivery, for the agent and generation the
   receipt names:
 
   | The receipt is | It becomes |
   |---|---|
-  | `accepted`; `unconfirmed` with no reason | `confirmed`, bound to that turn |
+  | `accepted` | `confirmed`, bound to that turn |
   | `unconfirmed`, `no_echo` or `agent_gone` (final) | `confirmed`, bound to that turn: the one promotion of a final receipt |
   | `confirmed` for that turn | No change, except the result's own steps below |
   | `confirmed` for another turn | No change; the confirmation is refused |
@@ -218,7 +214,8 @@ read.
   nothing.
 - **A receipt outlives its message.** When P was replaced and the message of a delivery in
   progress is no longer here, the receipt is still found (by its key, on its side) and is
-  ended `input_lost`; nothing else is done with it ([inputs.md](inputs.md) section 1.4).
+  ended `input_lost`. A fresh `owed` withdraws it from the sidecar's queue
+  ([inputs.md](inputs.md) section 1.4).
   The functions that follow an acceptance do not need the message to be here.
 - **After a restart the side finds its deliveries in progress again** by asking chat for
   them (section 4, `in_progress`), not by remembering their keys.
@@ -339,7 +336,6 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, inputs: Inputs) -> Result<Option<Pending>>;
     pub fn accept(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, target: Option<Target<'_>>,
                   outcome: Accept, inputs: Inputs) -> Result<Taken>;
-    pub fn reconciling(&self, tx: &mut B::Unit<'_>, d: DeliveryKey) -> Result<()>;
     pub fn confirm(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, turn: Turn, outcome: Confirm) -> Result<()>;
     pub fn end_unconfirmed(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, reason: Reason) -> Result<()>;
     pub fn turn_ended(&self, tx: &mut B::Unit<'_>, turn: Turn, by: Option<DeliveryKey>,
@@ -456,8 +452,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   Needs: serial with every other `accept` for the same agent.
 - **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
   returned. `Confirm` has one value, `handed`.
-- `reconciling` moves `accepted` to `unconfirmed` with no reason and leaves every other
-  receipt unchanged. `end_unconfirmed` gives a receipt in progress its final reason.
+- `end_unconfirmed` gives a receipt in progress its final reason.
   Chat refuses a `Reason` outside the codes for that kind of message receipt
   ([inputs.md](inputs.md) sections 1.2 and 1.4), both for `Accept::NotAccepted` and for
   `end_unconfirmed`. `confirm`, `end_unconfirmed` and `turn_ended`
@@ -507,7 +502,7 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
 | Command line, for a post that names no place | `answer_place` | 3.2 |
-| Agent runtime | `waiting`, `next_for`, `accept`, `reconciling`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress` | Hand a message to an idle agent; reconcile what is in progress |
+| Agent runtime | `waiting`, `next_for`, `accept`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress` | Hand a message to an idle agent; reconcile what is in progress |
 | `node` | `new` with `work`'s `team_of`; its reaction calls `order_arrived` | Assemble; place what another stream wrote |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and `Routing` | Section 5 |
 

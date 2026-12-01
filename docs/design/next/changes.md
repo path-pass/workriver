@@ -271,6 +271,34 @@ The teamlead guide assigns a blind review when it can start. Item 13a covers a f
 launch, close before delivery, drop, retry after a crash and both sides of the task–worker
 link. Permissions §2 names the read of the task by id that supplies the thread root.
 
+*Decision 83, the queue is the sidecar's.* «直接改成加队列吧 队列的实现用什么»; «等等 我的理解是这个队列是
+sidecar用的 sidecar读取然后安排agent 所以读取到关闭 能瞬间关闭 理解一致吗»; «准确说是个订阅模型？sidecar订阅
+主进程 ，然后自己内部queue？». Three reviews of the built `agents` module found the same class
+of fault each time: something read in one unit and carried out in a later step, with another
+path changing the agent between them.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| What serializes work on one agent | "One step at a time per agent" in the daemon, a lock or a queue; a step took the agent's turn, read, called the runtime, recorded | The sidecar holds the one queue of its agent. The daemon has no step that spans two units | runtime.md §12.1 |
+| How the daemon reaches a sidecar | A call that returns within a bound, three endings; `asked {action}` | A subscription: `owed` after each `hello`, `ask` for each new request, read from rows; nothing is waited for. `outcome` and `busy` as notices | runtime.md §2, §12.1, §12.8; inputs.md §1.3 |
+| A close or a stop | Waited for the step under way; checked again before a prompt was written | Acted on when the sidecar reads it, also in the middle of a turn or of a prompt's write; after a close nothing is written. A prompt accepted before a close may be written if read before it; the close ends that turn | runtime.md §12.1, §12.5; inputs.md §2.4 |
+| A busy agent | `busy`; the daemon retried at a turn's end, an idle, a reconnect, a deadline | `busy`, and the sidecar keeps the prompt and writes it when free; the daemon does not retry | runtime.md §12.5; permissions.md X8 |
+| Who writes an agent's row | Any step, each checking that the row was still what it had read | What is asked (the claim, the fence): the asking unit. What is so: one task per agent, from its sidecar's notices in order and from what it observes | runtime.md §12.1 item 4, §12.3; permissions.md X18; code.md §4.3, §5 rows 4, 5 |
+| The row marked `working` when a prompt was decided | Written before the call, taken back if no turn started | Gone: only a notice writes `working` | runtime.md §12.1 |
+| What a call left in doubt | Asked again at start, at connect, at a deadline per agent | Gone: a request with no outcome is owed and is published again at `hello`. The one deadline left is for observing a `lost` agent again | runtime.md §12.1, §12.2 |
+| A command's answer | For a stop or close: the receipt as written; other paths waited for the agent's turn | Every command answers at once from its row | runtime.md §12.6 |
+| The spawn | A runtime call with its own action states; a spawn that returned late | The claim row; the daemon's task starts the sidecar child; its first `hello` gets `owed`; the first report that the harness is up completes the launch, and a spawn error, `state stopped` or the present child's earlier exit fails it | runtime.md §12.1 item 5; permissions.md X11, X25 |
+| Order across agents | The hand-over pass, with a step per agent | Acceptances commit in `ord` across agents, one unit each; two sidecars' writes are not ordered with each other | code.md §2; permissions.md X8 |
+| A stop naming a turn that is not running | Decided by the daemon from its row | An older or dead generation: the daemon, at acceptance. Otherwise the sidecar says | runtime.md §12.6; inputs.md §2.4 |
+| Restart | The daemon's | Both sides, one table | runtime.md §12.7 |
+| N1's runtime interface and stand-in | Call and return; the stand-in answered calls | Publish requests, receive notices; the stand-in plays the sidecar with its queue; tests step both sides | runtime.md §12.8; R §9.1 |
+
+The subscription review specifies close-first publication, withdrawal by a fresh `owed`, and reconnect after a notice could not be applied. A receipt stays `accepted` while confirmation is pending; harness death settles outstanding requests. N1 also checks order, claims and the manager's try (runtime.md §12; inputs.md §1.4; data.md §6.2).
+
+Left to N2 by this: the frames and version; the event position and `events {after}`; the
+bounds of a connection; how a hung sidecar holding its lock is resolved, including a
+silent child before its first `hello` while a close is refused.
+
 # Revision 3.3
 
 One thing: the user's decision 56. **The manager only coordinates; the team merges.** "The
