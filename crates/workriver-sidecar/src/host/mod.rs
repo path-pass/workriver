@@ -41,7 +41,10 @@ pub const EXIT_FILE: i32 = 74;
 /// `after:write`, `before:done`, `after:done`, each for the first prompt the sidecar reads;
 /// or `pause:close`, which holds the loop right after the first commit that holds a close's
 /// row, until a file `resume` is in the instance directory (at most 60 s), so a test can see
-/// what reaches the harness in that moment.
+/// what reaches the harness in that moment; or `early:drained`, with which the connection's
+/// writer, before it sends the frame of `closed`, acknowledges what it sent before it (an
+/// older count, as a writer whose queue emptied a moment earlier would) and sends that frame
+/// 1.6 s later.
 pub const FAIL: &str = "WORKRIVER_SIDECAR_FAIL";
 
 /// One frame: at most this (3.1).
@@ -71,8 +74,8 @@ pub(crate) enum Ev {
 pub(crate) enum Ws {
     Up(UnboundedSender<Message>),
     Text(String),
-    /// The writer has sent everything handed to it.
-    Drained,
+    /// The writer has sent everything handed to it: this many frames on this connection.
+    Drained(u64),
     Down,
     Unauthorized,
 }
@@ -262,7 +265,7 @@ impl Host {
                         Decoded::Unknown { method, .. } => self.log(&format!("a frame this version does not know ignored: {method:?}")),
                     }
                 }
-                Ws::Drained => self.inputs.push_back(Input::Drained),
+                Ws::Drained(taken) => self.inputs.push_back(Input::Drained { taken }),
                 Ws::Down => {
                     self.ws = None;
                     self.inputs.push_back(Input::Disconnected);
@@ -450,6 +453,7 @@ impl Host {
         let tx = self.tx.clone();
         let url = self.launch.daemon.clone();
         let token = self.sidecar_token.clone();
+        let early = self.fail.as_deref() == Some("early:drained");
         tokio::spawn(async move {
             let ws = async {
                 let mut req = url.into_client_request()?;
@@ -480,17 +484,25 @@ impl Host {
             let writer = tokio::spawn(async move {
                 let _alive = writer_alive;
                 let mut ping = tokio::time::interval_at(Instant::now() + PING, PING);
+                // The frames of the core sent on this connection.
+                let mut sent: u64 = 0;
                 loop {
                     tokio::select! {
                         m = outgoing.recv() => match m {
                             Some(m) => {
+                                if early && matches!(&m, Message::Text(t) if t.contains("\"method\":\"closed\"")) {
+                                    let _ = drained.send(Ev::Ws(conn, Ws::Drained(sent)));
+                                    tokio::time::sleep(Duration::from_millis(1600)).await;
+                                }
                                 if sink.send(m).await.is_err() {
                                     return;
                                 }
-                                // The core hands over at most a window of frames; it hears
-                                // when they are all sent (P2-9's backpressure).
+                                sent += 1;
+                                // The core hands over at most a window of frames; it hears how
+                                // many are sent when the queue is empty, by their count, so a
+                                // late word releases only what it names.
                                 if outgoing.is_empty() {
-                                    let _ = drained.send(Ev::Ws(conn, Ws::Drained));
+                                    let _ = drained.send(Ev::Ws(conn, Ws::Drained(sent)));
                                 }
                             }
                             None => { let _ = sink.close().await; return }

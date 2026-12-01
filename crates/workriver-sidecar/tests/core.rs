@@ -728,7 +728,7 @@ fn a_replay_advances_by_the_connections_window() {
     let mut more = 0;
     for _ in 0..10 {
         let before = r.sent.len();
-        r.step(Input::Drained);
+        r.drain();
         more += r.sent.len() - before;
     }
     assert!(more > 0);
@@ -903,7 +903,7 @@ fn an_exit_waits_until_the_connection_took_every_notice_up_to_closed() {
         if r.exited.is_some() {
             break;
         }
-        r.step(Input::Drained);
+        r.drain();
     }
     assert_eq!(r.exited, Some(0));
     let seqs: Vec<u64> = r.sent.iter().filter_map(ToDaemon::seq).collect();
@@ -946,7 +946,7 @@ fn replies_count_toward_the_window_and_an_outcome_given_again_waits_for_the_curs
     assert!(handed <= workriver_sidecar::core::WINDOW, "{handed} frames before the connection took any");
     assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Outcome { again: true, .. })));
     for _ in 0..5 {
-        r.step(Input::Drained);
+        r.drain();
     }
     // The replay brought the outcome in its turn, once.
     let outcomes: Vec<_> = r.sent.iter().filter(|f| matches!(f, ToDaemon::Outcome { action, .. } if action == "prompt:m1/human")).collect();
@@ -1034,4 +1034,28 @@ fn a_request_read_while_the_exit_waits_for_the_connection_gets_its_outcome() {
     let rd = Reader::open(&r.path).unwrap();
     assert_eq!(rd.recorded("prompt:m1/human"), RecordRead::Found(Recorded::Done(How::NotWritten(Unwritten::HarnessGone))));
     assert!(matches!(rd.recorded("close:a7/1"), RecordRead::Found(Recorded::Closed(_))), "{:?}", rd.recorded("close:a7/1"));
+}
+
+#[test]
+fn a_late_acknowledgment_releases_only_the_frames_it_names() {
+    let mut r = replay_of(600);
+    assert_eq!(r.handed, workriver_sidecar::core::WINDOW as u64);
+    // A word for the first 100 frames only: 100 more are handed, the window never exceeded.
+    r.step(Input::Drained { taken: 100 });
+    assert_eq!(r.handed, 100 + workriver_sidecar::core::WINDOW as u64);
+    r.ask(close(1));
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(4) });
+    for _ in 0..10 {
+        if r.sent.iter().any(|f| matches!(f, ToDaemon::Closed { .. })) {
+            break;
+        }
+        r.drain();
+    }
+    assert!(matches!(r.sent.last(), Some(ToDaemon::Closed { .. })), "{:?}", r.sent.last());
+    // The writer's word for everything but `closed`, coming late: the sidecar does not exit.
+    r.step(Input::Drained { taken: r.handed - 1 });
+    assert_eq!(r.exited, None, "it exited before the connection sent closed");
+    // A count above what was handed releases no more than was handed.
+    r.step(Input::Drained { taken: r.handed + 50 });
+    assert_eq!(r.exited, Some(0));
 }

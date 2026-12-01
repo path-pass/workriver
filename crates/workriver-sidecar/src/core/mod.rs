@@ -70,8 +70,10 @@ pub enum Input {
     SpawnFailed { reason: String },
     /// A write to the harness's input failed: its input is unusable.
     InputBroken { reason: String },
-    /// The connection took every frame handed to it so far.
-    Drained,
+    /// The connection has sent the first `taken` frames handed to it since it was made,
+    /// `hello` included. It names what it acknowledges, so an acknowledgment that comes late
+    /// releases only its own frames, never ones handed after it.
+    Drained { taken: u64 },
     /// The harness's processes are gone, or what is left of them at the forced end: its
     /// leader exited (and was reaped) and its group was signalled (2.8, 6.1). `unlisted`: the
     /// group could not be listed when the end finished. `left`: what is left of the forced
@@ -230,8 +232,10 @@ pub struct Core {
     notices: Vec<(u64, ToDaemon)>,
     /// The harness's line being handled: it goes into the first row it gives (4.1).
     raw: Option<Vec<u8>>,
-    /// Frames handed to the connection since it last said it took them, every kind counted.
-    unacked: usize,
+    /// Frames handed to the present connection, every kind counted (`hello` included), and how
+    /// many of them it said it sent: the window is the difference.
+    handed: u64,
+    taken: u64,
     /// Frames that answer the daemon and are no row's notice (`busy`, an outcome given
     /// again), waiting for room in the window: one per action, the latest.
     replies: Vec<ToDaemon>,
@@ -301,7 +305,8 @@ impl Core {
             head_sent: loaded.head,
             notices: Vec::new(),
             raw: None,
-            unacked: 0,
+            handed: 0,
+            taken: 0,
             replies: Vec::new(),
             head_due: false,
             actions: HashMap::new(),
@@ -383,8 +388,8 @@ impl Core {
                 self.gone(Some(reason), CloseOutcome::default());
             }
             Input::InputBroken { reason } => self.fact(crate::adapter::Fact::Failed { reason: format!("the harness's input is broken: {reason}") }),
-            Input::Drained => {
-                self.unacked = 0;
+            Input::Drained { taken } => {
+                self.taken = self.taken.max(taken.min(self.handed));
                 self.pump();
                 if self.exit_pending.is_some() && self.caught_up() {
                     self.exit_now();
@@ -561,7 +566,7 @@ impl Core {
     /// again.
     fn pump(&mut self) {
         let Link::Up { cursor: Some(cursor) } = self.link else { return };
-        let mut room = WINDOW.saturating_sub(self.unacked);
+        let mut room = WINDOW.saturating_sub(self.unacked());
         while room > 0 && !self.replies.is_empty() {
             let f = self.replies.remove(0);
             let current = match &f {
@@ -571,7 +576,7 @@ impl Core {
             };
             if current {
                 room -= 1;
-                self.unacked += 1;
+                self.handed += 1;
                 self.effects.push(Effect::Send(f));
             }
         }
@@ -580,7 +585,7 @@ impl Core {
             if self.committed > self.head_sent {
                 self.head_sent = self.committed;
                 room -= 1;
-                self.unacked += 1;
+                self.handed += 1;
                 self.effects.push(Effect::Send(ToDaemon::Head { head: self.committed }));
             }
         }
@@ -589,24 +594,30 @@ impl Core {
         if from >= upto {
             return;
         }
-        self.unacked += upto - from;
+        self.handed += (upto - from) as u64;
         let frames: Vec<ToDaemon> = self.notices[from..upto].iter().map(|(_, n)| n.clone()).collect();
         self.link = Link::Up { cursor: Some(self.notices[upto - 1].0) };
         self.effects.extend(frames.into_iter().map(Effect::Send));
     }
 
-    /// The connection took every frame handed to it, and every notice up to the head was
+    /// Frames handed to the connection that it has not said it sent.
+    fn unacked(&self) -> usize {
+        (self.handed - self.taken) as usize
+    }
+
+    /// The connection sent every frame handed to it, and every notice up to the head was
     /// handed to it.
     fn caught_up(&self) -> bool {
         let Link::Up { cursor: Some(c) } = self.link else { return false };
-        self.unacked == 0 && self.notices.partition_point(|(s, _)| *s <= c) == self.notices.partition_point(|(s, _)| *s <= self.committed)
+        self.unacked() == 0 && self.notices.partition_point(|(s, _)| *s <= c) == self.notices.partition_point(|(s, _)| *s <= self.committed)
     }
 
     fn connected(&mut self) {
         self.link = Link::Up { cursor: None };
         self.replies.clear();
         self.head_due = false;
-        self.unacked = 1;
+        self.handed = 1;
+        self.taken = 0;
         let up = self.harness == Harness::Up;
         let hello = Hello {
             protocol: PROTOCOL,

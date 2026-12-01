@@ -831,6 +831,20 @@ fn a_dropped_test_daemon_listens_no_more() {
     assert!(std::net::TcpStream::connect(&addr).is_err(), "still listening after the drop");
 }
 
+/// The connection's writer acknowledges what it sent before `closed` while `closed` itself
+/// is not yet sent (`early:drained`: then it sends it 1.6 s later). The sidecar exits only
+/// once `closed` is sent, and the daemon receives it.
+fn closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(Some("early:drained"));
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: close(1) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed reached the daemon");
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+}
+
 /// A test that fails ends nothing by itself: what it started (the sidecar, and through it the
 /// harness) is ended and reaped as its guard is dropped.
 fn a_failing_test_leaves_no_process_behind() {
@@ -884,6 +898,7 @@ fn main() {
         ("a_refusal_it_cannot_read_whole_closes_the_real_sidecar", a_refusal_it_cannot_read_whole_closes_the_real_sidecar),
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
+        ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
     ];
     // libtest's own flags are accepted and ignored; any other argument filters by name.
     let filters: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();

@@ -243,6 +243,9 @@ pub struct Rig {
     /// The connection takes every frame at once: after each input the rig says
     /// [`Input::Drained`] while frames were sent. Off, the test says it.
     pub drains: bool,
+    /// Frames handed to the present connection (`hello` included): what [`Rig::drained`]
+    /// acknowledges.
+    pub handed: u64,
     clock: u64,
 }
 
@@ -275,6 +278,7 @@ impl Rig {
             exited: None,
             generation,
             drains: true,
+            handed: 0,
             clock: 0,
         }
     }
@@ -284,7 +288,7 @@ impl Rig {
         let mut n = 0;
         while self.drains && n < 1000 && effects.iter().any(|e| matches!(e, Effect::Send(_))) && self.exited.is_none() {
             n += 1;
-            let more = self.one(Input::Drained);
+            let more = self.one(self.drained());
             if !more.iter().any(|e| matches!(e, Effect::Send(_))) {
                 effects.extend(more);
                 break;
@@ -306,6 +310,9 @@ impl Rig {
     /// is the loop performs each effect with [`Rig::perform`], in order, and does its own part
     /// between two of them.
     pub fn feed(&mut self, input: Input) -> Vec<Effect> {
+        if input == Input::Connected {
+            self.handed = 0;
+        }
         self.clock += 1;
         let at = format!("2026-12-01T00:00:{:02}.{:03}Z", (self.clock / 1000) % 60, self.clock % 1000);
         let effects = self.core.step(&at, input);
@@ -318,11 +325,25 @@ impl Rig {
     pub fn perform(&mut self, e: &Effect) {
         match e {
             Effect::Commit(tx) => self.writer.commit(tx).expect("every transaction the core makes commits"),
-            Effect::Send(f) => self.sent.push(f.clone()),
+            Effect::Send(f) => {
+                self.handed += 1;
+                self.sent.push(f.clone());
+            }
             Effect::Write { bytes, action } => self.written.push((serde_json::from_slice(bytes).unwrap(), action.clone())),
             Effect::Exit(s) => self.exited = Some(*s),
             _ => {}
         }
+    }
+
+    /// The connection's word that it sent every frame handed to it so far.
+    pub fn drained(&self) -> Input {
+        Input::Drained { taken: self.handed }
+    }
+
+    /// Gives [`Rig::drained`].
+    pub fn drain(&mut self) -> Vec<Effect> {
+        let d = self.drained();
+        self.step(d)
     }
 
     pub fn frame(&mut self, f: FromDaemon) -> Vec<Effect> {

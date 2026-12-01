@@ -178,8 +178,11 @@ struct History {
     deltas: String,
     /// Nothing the core was given is still waiting to be committed.
     durable: bool,
-    /// Frames handed to the connection since it last said it took them.
-    unacked: usize,
+    /// Frames handed to the present connection (`hello` included), how many of them it said
+    /// it sent, and an earlier count it may still say (a writer whose queue emptied then).
+    handed: u64,
+    taken: u64,
+    early: Option<u64>,
 }
 
 /// Whether a committed transaction says a close is under way (6.1 steps 1 and 2).
@@ -264,7 +267,9 @@ impl History {
             held_piece: None,
             deltas: String::new(),
             durable: true,
-            unacked: 0,
+            handed: 0,
+            taken: 0,
+            early: None,
         }
     }
 
@@ -289,7 +294,8 @@ impl History {
             let Some(i) = next.take() else { return };
             let sent = self.one(i);
             if self.r.drains && sent && self.r.exited.is_none() {
-                next = Some(Input::Drained);
+                self.taken = self.handed;
+                next = Some(drained(self.handed));
             }
         }
     }
@@ -298,8 +304,8 @@ impl History {
     /// the loop does; between two of them the harness may read. Whether a frame was sent.
     fn one(&mut self, i: Input) -> bool {
         let flush = matches!(i, Input::Timer(Timer::Flush));
-        if matches!(i, Input::Drained | Input::Connected) {
-            self.unacked = 0;
+        if i == Input::Connected {
+            (self.handed, self.taken, self.early) = (0, 0, None);
         }
         let effects = self.r.feed(i);
         // Output alone is committed by the flush timer (or at the end), not line by line.
@@ -335,11 +341,26 @@ impl History {
         if flush {
             self.durable = true;
         }
+        // A sidecar that exits on its connection before its close's time is up has been told
+        // that every frame it handed was sent, its last notice included.
+        if exiting && self.connected && self.events_sent && !self.budget.is_some_and(|b| self.now >= b) && self.taken < self.handed {
+            self.violate("taken", &format!("it exited when the connection had said {} of the {} frames it was handed were sent", self.taken, self.handed));
+        }
         if exiting && self.exit_at.is_none() {
             self.exit_at = Some(self.now);
             self.durable = true;
         }
         sent
+    }
+
+    /// The connection says it sent the first `taken` frames handed to it.
+    fn drain(&mut self, taken: u64) {
+        self.taken = self.taken.max(taken);
+        self.input(drained(taken));
+    }
+
+    fn drain_all(&mut self) {
+        self.drain(self.handed);
     }
 
     fn line(&mut self, v: Value) {
@@ -729,7 +750,15 @@ impl History {
                 let n = self.rng.usize(1..4);
                 self.read_input(n);
             }
-            46..=49 if self.connected => self.input(Input::Drained),
+            46..=49 if self.connected => {
+                // The connection's word: what it sent, or an earlier count it says late.
+                if self.early.is_none() && self.rng.bool() {
+                    self.early = Some(self.handed);
+                } else {
+                    let taken = self.early.take().unwrap_or(self.handed);
+                    self.drain(taken);
+                }
+            }
             50 if self.connected && self.events_sent && !self.asked.is_empty() && self.rng.u8(..3) == 0 => {
                 // The daemon publishes again what it knows, many at once.
                 for _ in 0..self.rng.usize(50..300) {
@@ -989,9 +1018,10 @@ impl History {
     /// Every frame handed to the connection counts toward its window, whatever it is; an
     /// outcome given again is at or below what the connection already carried (3.5).
     fn on_sent(&mut self, f: &ToDaemon) {
-        self.unacked += 1;
-        if !self.r.drains && self.unacked > workriver_sidecar::core::WINDOW {
-            self.violate("window", &format!("{} frames handed to the connection before it took any", self.unacked));
+        self.handed += 1;
+        let unacked = self.handed - self.taken;
+        if !self.r.drains && unacked > workriver_sidecar::core::WINDOW as u64 {
+            self.violate("window", &format!("{unacked} frames handed to the connection beyond what it said it sent"));
         }
         if let ToDaemon::Outcome { seq, again: true, .. } = f
             && self.cursor.is_some_and(|c| *seq > c)
@@ -1046,7 +1076,7 @@ impl History {
                 break;
             }
             let before = self.r.sent.len();
-            self.input(Input::Drained);
+            self.drain_all();
             if self.r.sent.len() == before {
                 break;
             }
@@ -1226,7 +1256,7 @@ impl History {
                 self.read_input(8);
                 self.advance(Duration::from_millis(20));
                 if self.r.exited.is_none() {
-                    self.input(Input::Drained);
+                    self.drain_all();
                 }
                 self.check();
             }
@@ -1317,6 +1347,11 @@ fn shape(f: &Value) -> Value {
         "pending_settled" => json!({"method": method, "seq": p["seq"], "request": p["request"], "how": p["how"]}),
         _ => json!({"method": method, "seq": p["seq"]}),
     }
+}
+
+/// The connection's acknowledgment of the first `taken` frames handed to it.
+fn drained(taken: u64) -> Input {
+    Input::Drained { taken }
 }
 
 fn all_rows(r: &Rig) -> Vec<Row> {
