@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "method": "state",
+  "params": {
+    "seq": 81,
+    "state": "dreaming",
+    "turn": 2
+  }
+}

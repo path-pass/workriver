@@ -1,0 +1,600 @@
+//! The loop around the core: the process `workriver host --dir <dir>` runs (sidecar.md 2.3
+//! to 2.8). One thread takes the next of a frame from the daemon, a line from the harness, a
+//! timer, the harness's end, a signal, and hands it to the core as one input; then it
+//! performs what the core returns, in order. Threads only read pipes and wait for the
+//! harness's exit; the WebSocket's reader and writer are tasks of the same thread.
+//!
+//! A fail point named in the environment ([`FAIL`]) kills this process (SIGKILL) at one
+//! step of the first prompt's record (4.2), so the order of the steps can be tested with
+//! the real process killed.
+
+pub mod ending;
+mod harness;
+pub mod input;
+pub mod lock;
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+use crate::adapter::Adapter;
+use crate::core::{Core, Effect, Input, Retry, Timer};
+use crate::file::{Step, Tx, Writer};
+use crate::launch::{AGENT_TOKEN, Launch, SIDECAR_TOKEN};
+use crate::protocol::{CloseOutcome, Decoded, FromDaemon};
+
+/// Exit status: the instance lock was not taken (2.3).
+pub const EXIT_LOCKED: i32 = 75;
+/// Exit status: `launch.json` or the directory cannot be read.
+pub const EXIT_LAUNCH: i32 = 78;
+/// Exit status: the output file cannot be opened or written.
+pub const EXIT_FILE: i32 = 74;
+/// Exit status: the file records a close of this sidecar's own generation: a second sidecar
+/// of a generation that is over (section 1, rule 1). Nothing was started or written.
+pub const EXIT_SECOND: i32 = 76;
+
+/// The fail point's variable: `before:accepted`, `after:accepted`, `after:possibly_issued`,
+/// `after:write`, `before:done`, `after:done`, each for the first prompt the sidecar reads;
+/// or `pause:close`, which holds the loop right after the first commit that holds a close's
+/// row, until a file `resume` is in the instance directory (at most 60 s), so a test can see
+/// what reaches the harness in that moment; or `early:drained`, with which the connection's
+/// writer, before it sends the frame of `closed`, acknowledges what it sent before it (an
+/// older count, as a writer whose queue emptied a moment earlier would) and sends that frame
+/// 1.6 s later; or `start:output`, `start:errors`, `start:exit`: that helper thread of the
+/// harness's start fails (harness::start).
+pub const FAIL: &str = "WORKRIVER_SIDECAR_FAIL";
+
+/// One frame: at most this (3.1).
+pub const FRAME: usize = 64 * 1024 * 1024;
+/// Ping, by both sides (3.1).
+pub const PING: Duration = Duration::from_secs(15);
+/// Nothing received for this long: the side closes the connection (3.1).
+pub const SILENCE: Duration = Duration::from_secs(45);
+/// Reconnect: 250 ms doubling to 5 s (3.1); a refused or ended one every 60 s (2.5).
+pub const RECONNECT_FIRST: Duration = Duration::from_millis(250);
+pub const RECONNECT_MOST: Duration = Duration::from_secs(5);
+pub const RECONNECT_SLOW: Duration = Duration::from_secs(60);
+pub use ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM};
+use ending::{Act, Ending};
+
+/// What the threads and tasks hand to the loop.
+pub(crate) enum Ev {
+    Line(Vec<u8>),
+    Stderr(String),
+    StdoutClosed,
+    LeaderExited(String),
+    /// A write to the harness's input failed.
+    InputFailed(String),
+    Ws(u64, Ws),
+}
+
+pub(crate) enum Ws {
+    Up(UnboundedSender<Message>),
+    Text(String),
+    /// The writer has sent everything handed to it: this many frames on this connection.
+    Drained(u64),
+    Down,
+    Unauthorized,
+}
+
+/// Makes the adapter of a launch's harness.
+pub type Make<'a> = &'a dyn Fn(&Launch) -> Result<Box<dyn Adapter>, String>;
+
+/// Runs the sidecar of the instance directory `dir` and returns its exit status.
+pub fn run(dir: &Path, make: Make) -> i32 {
+    let log = |s: &str| eprintln!("sidecar {}: {s}", dir.display());
+    // The lock before anything else (2.3).
+    let lock = match lock::take(dir, || log("the instance lock is held: trying again")) {
+        Ok(l) => l,
+        Err(lock::Refused::Held) => {
+            log("the instance lock is held by another process");
+            return EXIT_LOCKED;
+        }
+        Err(lock::Refused::Directory(e)) => {
+            log(&e);
+            return EXIT_LAUNCH;
+        }
+    };
+    let launch = match Launch::read(dir) {
+        Ok(l) => l,
+        Err(e) => {
+            log(&e);
+            return EXIT_LAUNCH;
+        }
+    };
+    let sidecar_token = std::env::var(SIDECAR_TOKEN).unwrap_or_default();
+    let agent_token = std::env::var(AGENT_TOKEN).unwrap_or_default();
+    // SAFETY: no other thread runs yet; nothing reads the environment concurrently.
+    unsafe {
+        std::env::remove_var(SIDECAR_TOKEN);
+        std::env::remove_var(AGENT_TOKEN);
+    }
+    let (writer, loaded) = match Writer::open(&dir.join("output.sqlite"), launch.generation) {
+        Ok(w) => w,
+        Err(e) => {
+            // A file it cannot open for writing: there is no row to report `stopped` with.
+            log(&e.to_string());
+            return EXIT_FILE;
+        }
+    };
+    // "One sidecar process per generation, and never a second. [...] A sidecar that dies is a
+    // dead generation; recovery is a new generation that resumes the session." (section 1,
+    // rule 1.) A close of this generation in the file, in any state, was read by a sidecar of
+    // it before: the generation is over. This one starts no harness, connects to no daemon and
+    // writes nothing; the daemon finds the generation dead and goes on as for any dead one.
+    if loaded.actions.iter().any(|a| a.generation == launch.generation && a.kind == "close") {
+        log(&format!("the file records a close of generation {}: a second sidecar of it starts nothing", launch.generation));
+        return EXIT_SECOND;
+    }
+    let adapter = match make(&launch) {
+        Ok(a) => a,
+        Err(e) => {
+            log(&e);
+            return EXIT_LAUNCH;
+        }
+    };
+    let core = Core::new(launch.clone(), adapter, loaded);
+    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            log(&format!("cannot start the loop: {e}"));
+            return EXIT_LAUNCH;
+        }
+    };
+    let (tx, rx) = unbounded_channel();
+    let host = Host {
+        dir: dir.to_path_buf(),
+        launch,
+        core,
+        writer,
+        sidecar_token,
+        agent_token,
+        fail: std::env::var(FAIL).ok(),
+        target: None,
+        tx,
+        rx,
+        conn: 0,
+        ws: None,
+        retry: RECONNECT_FIRST,
+        reconnect_at: Some(Instant::now()),
+        timers: Vec::new(),
+        harness: None,
+        stdout_closed: false,
+        ending: None,
+        inputs: VecDeque::new(),
+        began: std::time::Instant::now(),
+        shutdown_by: None,
+        exit: None,
+    };
+    let status = rt.block_on(host.run());
+    drop(lock);
+    status
+}
+
+struct Host {
+    dir: PathBuf,
+    launch: Launch,
+    core: Core,
+    writer: Writer,
+    sidecar_token: String,
+    agent_token: String,
+    fail: Option<String>,
+    /// The first prompt read: the fail point's action.
+    target: Option<String>,
+    tx: UnboundedSender<Ev>,
+    rx: UnboundedReceiver<Ev>,
+    /// The present connection's number; events of an earlier one are dropped.
+    conn: u64,
+    ws: Option<UnboundedSender<Message>>,
+    retry: Duration,
+    reconnect_at: Option<Instant>,
+    timers: Vec<(Instant, Timer)>,
+    harness: Option<harness::Harness>,
+    /// The harness's output reached its end: its last lines are read.
+    stdout_closed: bool,
+    ending: Option<Ending>,
+    inputs: VecDeque<Input>,
+    /// When the input being handled was taken: a close's forced end counts from it, so the
+    /// commits before the end are within it (6.1).
+    began: std::time::Instant,
+    /// The one deadline of the forced end (6.1, 2.8): set when the sidecar first enters its
+    /// shutdown (the fence, the harness's end, its leader's exit, or an exit that waits), and
+    /// what every later wait of the shutdown is held to, the replay's and the connection's
+    /// close included.
+    shutdown_by: Option<Instant>,
+    exit: Option<i32>,
+}
+
+fn now_text() -> String {
+    humantime::format_rfc3339_millis(std::time::SystemTime::now()).to_string()
+}
+
+impl Host {
+    async fn run(mut self) -> i32 {
+        use tokio::signal::unix::{SignalKind, signal};
+        let (mut term, mut int, mut hup) = match (signal(SignalKind::terminate()), signal(SignalKind::interrupt()), signal(SignalKind::hangup())) {
+            (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+            _ => {
+                self.log("cannot listen for signals");
+                return EXIT_LAUNCH;
+            }
+        };
+        loop {
+            while let Some(input) = self.inputs.pop_front() {
+                self.feed(input);
+                if self.exit.is_some() {
+                    break;
+                }
+            }
+            if let Some(status) = self.exit {
+                self.flush().await;
+                return status;
+            }
+            let next = self.timers.iter().map(|(t, _)| *t).chain(self.reconnect_at).chain(self.ending.as_ref().map(|e| Instant::from_std(e.next_due()))).min();
+            let sleep = tokio::time::sleep_until(next.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600)));
+            tokio::select! {
+                ev = self.rx.recv() => if let Some(ev) = ev { self.event(ev) },
+                _ = sleep => self.due(),
+                _ = term.recv() => self.inputs.push_back(Input::Signal),
+                _ = int.recv() => self.inputs.push_back(Input::Signal),
+                _ = hup.recv() => self.inputs.push_back(Input::Signal),
+            }
+        }
+    }
+
+    fn log(&self, s: &str) {
+        eprintln!("sidecar {}/{}: {s}", self.launch.agent, self.launch.generation);
+    }
+
+    fn event(&mut self, ev: Ev) {
+        match ev {
+            Ev::Line(l) => self.inputs.push_back(Input::Line(l)),
+            Ev::Stderr(s) => self.inputs.push_back(Input::Stderr(s)),
+            Ev::StdoutClosed => self.stdout_closed = true,
+            Ev::LeaderExited(status) => {
+                // The harness died (2.8) or a close's end reached it: its group is
+                // signalled while the leader is held unreaped.
+                self.shutdown_by.get_or_insert(Instant::now() + CLOSE_ALL);
+                let e = self.ending.get_or_insert_with(|| Ending::new(std::time::Instant::now(), Duration::ZERO));
+                e.leader_exited(status);
+            }
+            Ev::InputFailed(e) => {
+                self.log(&e);
+                self.inputs.push_back(Input::InputBroken { reason: e });
+            }
+            Ev::Ws(conn, ws) if conn == self.conn => match ws {
+                Ws::Up(out) => {
+                    self.ws = Some(out);
+                    self.retry = RECONNECT_FIRST;
+                    self.inputs.push_back(Input::Connected);
+                }
+                Ws::Text(t) => {
+                    let (decoded, dropped) = FromDaemon::decode_counting(&t);
+                    if dropped > 0 {
+                        self.log(&format!("{dropped} request(s) of an owed set this version cannot read were left out"));
+                    }
+                    match decoded {
+                        Decoded::Known(f) => self.inputs.push_back(Input::Frame(f)),
+                        Decoded::Unknown { method, .. } => self.log(&format!("a frame this version does not know ignored: {method:?}")),
+                    }
+                }
+                Ws::Drained(taken) => self.inputs.push_back(Input::Drained { taken }),
+                Ws::Down => {
+                    self.ws = None;
+                    self.inputs.push_back(Input::Disconnected);
+                }
+                Ws::Unauthorized => {
+                    self.ws = None;
+                    self.inputs.push_back(Input::Unauthorized);
+                }
+            },
+            Ev::Ws(..) => {}
+        }
+    }
+
+    fn due(&mut self) {
+        let now = Instant::now();
+        let (due, rest): (Vec<_>, Vec<_>) = self.timers.drain(..).partition(|(t, _)| *t <= now);
+        self.timers = rest;
+        for (_, t) in due {
+            self.inputs.push_back(Input::Timer(t));
+        }
+        if self.reconnect_at.is_some_and(|t| t <= now) {
+            self.reconnect_at = None;
+            self.connect();
+        }
+        if self.ending.as_ref().is_some_and(|e| e.next_due() <= now.into_std()) {
+            self.tick_ending(now);
+        }
+    }
+
+    fn feed(&mut self, input: Input) {
+        self.began = std::time::Instant::now();
+        let effects = self.core.step(&now_text(), input);
+        for e in effects {
+            self.perform(e);
+            if self.exit.is_some() {
+                return;
+            }
+        }
+    }
+
+    fn point(&self, at: &str) {
+        if self.fail.as_deref() == Some(at) {
+            self.log(&format!("fail point {at}: killed"));
+            // SAFETY: signals this very process.
+            unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+        }
+    }
+
+    /// The fail point a transaction of the target's record reaches.
+    fn step_of(&mut self, tx: &Tx) -> Option<&'static str> {
+        if self.target.is_none() {
+            self.target = tx.actions.iter().find(|a| a.kind == "prompt").map(|a| a.id.clone());
+        }
+        let target = self.target.as_deref()?;
+        let a = tx.actions.iter().find(|a| a.id == target)?;
+        Some(match (a.state, &a.outcome) {
+            (Step::Accepted, None) => "accepted",
+            (Step::PossiblyIssued, None) => "possibly_issued",
+            (Step::Done, _) => "done",
+            _ => return None,
+        })
+    }
+
+    fn perform(&mut self, e: Effect) {
+        match e {
+            Effect::Commit(mut tx) => {
+                processes_of_tools(&mut tx);
+                let step = self.step_of(&tx);
+                if let Some(s) = step {
+                    self.point(&format!("before:{s}"));
+                }
+                if let Err(e) = self.writer.commit(&tx) {
+                    // Nothing after it may be performed: what was to be durable is not.
+                    self.log(&format!("a commit failed, the sidecar ends: {e}"));
+                    self.exit = Some(EXIT_FILE);
+                    return;
+                }
+                if let Some(s) = step {
+                    self.point(&format!("after:{s}"));
+                }
+                if self.fail.as_deref() == Some("pause:close") && tx.actions.iter().any(|a| a.kind == "close") {
+                    let resume = self.dir.join("resume");
+                    let until = std::time::Instant::now() + Duration::from_secs(60);
+                    while !resume.exists() && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+            }
+            Effect::Write { bytes, action } => {
+                let watched = action.is_some() && action == self.target && self.fail.as_deref() == Some("after:write");
+                let written = match &self.harness {
+                    Some(h) => h.write(bytes, watched),
+                    None => false,
+                };
+                if watched {
+                    if written {
+                        self.point("after:write");
+                    } else {
+                        self.log("fail point after:write not reached: the write failed");
+                    }
+                }
+            }
+            Effect::Send(frame) => {
+                if let Some(ws) = &self.ws {
+                    let _ = ws.send(Message::text(frame.encode()));
+                }
+            }
+            Effect::SetTimer(t, after) => {
+                let mut at = Instant::now() + after;
+                if t == Timer::Exit {
+                    // An exit's wait is part of the shutdown's one deadline, whenever it began.
+                    let by = *self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
+                    at = at.min(by);
+                }
+                self.timers.retain(|(_, x)| *x != t);
+                self.timers.push((at, t));
+            }
+            Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.agent_token, self.tx.clone(), self.fail.as_deref()) {
+                Ok(h) => {
+                    let (pid, start) = (h.pid, h.start);
+                    self.harness = Some(h);
+                    self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid });
+                }
+                Err((reason, group)) => self.inputs.push_back(Input::SpawnFailed { reason, group }),
+            },
+            Effect::Fence => {
+                self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
+                // Before the close's row is committed: when it is durable, nothing more can
+                // reach the harness (6.1 step 1).
+                if let Some(h) = &mut self.harness {
+                    h.fence();
+                }
+            }
+            Effect::EndHarness => {
+                self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
+                if let Some(h) = &mut self.harness {
+                    h.close_input();
+                }
+                if self.ending.is_none() {
+                    self.ending = Some(Ending::new(self.began, CLOSE_TERM));
+                }
+            }
+            Effect::Reconnect(r) => {
+                self.reconnect_at = match r {
+                    Retry::Soon => {
+                        let wait = self.retry + jitter(self.retry);
+                        self.retry = (self.retry * 2).min(RECONNECT_MOST);
+                        Some(Instant::now() + wait)
+                    }
+                    Retry::Slowly => Some(Instant::now() + RECONNECT_SLOW),
+                    Retry::Never => None,
+                };
+            }
+            Effect::Exit(status) => self.exit = Some(status),
+            Effect::Log(s) => self.log(&s),
+        }
+    }
+
+    /// The group of an ending harness: TERM, then KILL, then the leader reaped (2.8, 6.1).
+    fn tick_ending(&mut self, now: Instant) {
+        let Some(h) = &mut self.harness else {
+            // Nothing was started: nothing to end.
+            let left = self.ending.take().map(|e| e.deadline().saturating_duration_since(now.into_std())).unwrap_or(CLOSE_ALL);
+            self.inputs.push_back(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left });
+            return;
+        };
+        let pid = h.pid;
+        let e = self.ending.as_mut().expect("ending");
+        let left = e.deadline().saturating_duration_since(now.into_std());
+        let acts = e.tick(now.into_std(), pid, crate::process::members(pid), self.stdout_closed);
+        for act in acts {
+            match act {
+                Act::Signal(sig) => {
+                    let _ = crate::process::signal_group(pid, sig);
+                }
+                Act::Finish(f) => {
+                    let group = ending::outcome(&f, pid, h.start, &self.launch.marker, &crate::process::start);
+                    if f.leader.is_some() {
+                        let _ = h.child.wait();
+                        self.harness = None;
+                    }
+                    self.ending = None;
+                    self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted: f.unlisted, left });
+                    return;
+                }
+            }
+        }
+    }
+
+    fn connect(&mut self) {
+        self.conn += 1;
+        let conn = self.conn;
+        let tx = self.tx.clone();
+        let url = self.launch.daemon.clone();
+        let token = self.sidecar_token.clone();
+        let early = self.fail.as_deref() == Some("early:drained");
+        tokio::spawn(async move {
+            let ws = async {
+                let mut req = url.into_client_request()?;
+                req.headers_mut().insert(
+                    "authorization",
+                    format!("Bearer {token}").parse().map_err(|_| WsError::Url(tokio_tungstenite::tungstenite::error::UrlError::UnableToConnect("the token is not a header value".into())))?,
+                );
+                let config = WebSocketConfig::default().max_message_size(Some(FRAME)).max_frame_size(Some(FRAME));
+                tokio_tungstenite::connect_async_with_config(req, Some(config), false).await
+            };
+            let stream = match ws.await {
+                Ok((s, _)) => s,
+                Err(WsError::Http(r)) if r.status() == 401 => {
+                    let _ = tx.send(Ev::Ws(conn, Ws::Unauthorized));
+                    return;
+                }
+                Err(_) => {
+                    let _ = tx.send(Ev::Ws(conn, Ws::Down));
+                    return;
+                }
+            };
+            let (mut sink, mut source) = stream.split();
+            let (out, mut outgoing) = unbounded_channel::<Message>();
+            let _ = tx.send(Ev::Ws(conn, Ws::Up(out)));
+            let drained = tx.clone();
+            // Dropped when the writer ends, whatever ends it: the connection is then down.
+            let (writer_alive, mut writer_gone) = tokio::sync::oneshot::channel::<()>();
+            let writer = tokio::spawn(async move {
+                let _alive = writer_alive;
+                let mut ping = tokio::time::interval_at(Instant::now() + PING, PING);
+                // The frames of the core sent on this connection.
+                let mut sent: u64 = 0;
+                loop {
+                    tokio::select! {
+                        m = outgoing.recv() => match m {
+                            Some(m) => {
+                                if early && matches!(&m, Message::Text(t) if t.contains("\"method\":\"closed\"")) {
+                                    let _ = drained.send(Ev::Ws(conn, Ws::Drained(sent)));
+                                    tokio::time::sleep(Duration::from_millis(1600)).await;
+                                }
+                                if sink.send(m).await.is_err() {
+                                    return;
+                                }
+                                sent += 1;
+                                // The core hands over at most a window of frames; it hears how
+                                // many are sent when the queue is empty, by their count, so a
+                                // late word releases only what it names.
+                                if outgoing.is_empty() {
+                                    let _ = drained.send(Ev::Ws(conn, Ws::Drained(sent)));
+                                }
+                            }
+                            None => { let _ = sink.close().await; return }
+                        },
+                        _ = ping.tick() => if sink.send(Message::Ping(Default::default())).await.is_err() { return },
+                    }
+                }
+            });
+            loop {
+                tokio::select! {
+                    next = tokio::time::timeout(SILENCE, source.next()) => match next {
+                        Ok(Some(Ok(Message::Text(t)))) => {
+                            let _ = tx.send(Ev::Ws(conn, Ws::Text(t.to_string())));
+                        }
+                        Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
+                        Ok(Some(Ok(_))) => {}
+                    },
+                    // The writer failed, or ended: nothing more can be sent on it.
+                    _ = &mut writer_gone => break,
+                }
+            }
+            writer.abort();
+            let _ = tx.send(Ev::Ws(conn, Ws::Down));
+        });
+    }
+
+    /// Before exiting: the core has seen the writer send every notice up to the head (it
+    /// exits on the writer's `Drained`, or at its time). The connection is closed, and its end
+    /// is waited for, within a moment.
+    async fn flush(&mut self) {
+        let Some(ws) = self.ws.take() else { return };
+        let _ = ws.send(Message::Close(None));
+        drop(ws);
+        let conn = self.conn;
+        let rx = &mut self.rx;
+        // Within a moment, and within the shutdown's deadline.
+        let until = self.shutdown_by.map_or(Instant::now() + Duration::from_secs(1), |by| by.min(Instant::now() + Duration::from_secs(1)));
+        let _ = tokio::time::timeout_at(until, async {
+            while let Some(ev) = rx.recv().await {
+                if matches!(ev, Ev::Ws(c, Ws::Down) if c == conn) {
+                    return;
+                }
+            }
+        })
+        .await;
+    }
+}
+
+/// Up to a quarter of `d`, from the clock's nanoseconds: enough to spread reconnects.
+fn jitter(d: Duration) -> Duration {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.subsec_nanos()).unwrap_or(0) as u64;
+    Duration::from_nanos(n % (d.as_nanos() as u64 / 4 + 1))
+}
+
+/// A command's process in a `tool` row (4.3, decision 97): the adapter gives `pid`; its start
+/// time and session are read here, when the row is written, from the system (the core reads
+/// none). Absent when the process is already gone or cannot be read.
+fn processes_of_tools(tx: &mut Tx) {
+    for r in tx.rows.iter_mut().filter(|r| r.kind == "tool") {
+        let Some(pid) = r.body.get("pid").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok()) else { continue };
+        let Some(start) = crate::process::start(pid) else { continue };
+        r.body["start"] = serde_json::json!(start);
+        if let Some(sid) = crate::process::session(pid) {
+            r.body["sid"] = serde_json::json!(sid);
+        }
+    }
+}

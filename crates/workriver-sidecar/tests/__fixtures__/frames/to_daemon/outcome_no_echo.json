@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "outcome",
+  "params": {
+    "seq": 55,
+    "action": "prompt:m14/human",
+    "how": {
+      "in_doubt": "no_echo"
+    }
+  }
+}

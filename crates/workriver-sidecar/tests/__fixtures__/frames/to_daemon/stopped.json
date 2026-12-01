@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "method": "stopped",
+  "params": {
+    "seq": 70,
+    "reason": "the harness exited with status 1"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "method": "state",
+  "params": {
+    "seq": 43,
+    "state": "idle",
+    "turn": 0,
+    "session": "019a-thread",
+    "runs_model": "gpt-5.5",
+    "runs_version": "0.172.0"
+  }
+}

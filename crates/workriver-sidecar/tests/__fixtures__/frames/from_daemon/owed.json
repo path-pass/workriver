@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "method": "owed",
+  "params": {
+    "requests": [
+      {
+        "action": "close:a7/2",
+        "generation": 2,
+        "what": "close"
+      },
+      {
+        "action": "prompt:m12/manager",
+        "generation": 2,
+        "what": {
+          "prompt": {
+            "text": "Please run the tests."
+          }
+        }
+      }
+    ]
+  }
+}

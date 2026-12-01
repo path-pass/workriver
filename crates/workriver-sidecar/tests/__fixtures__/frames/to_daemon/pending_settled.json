@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "method": "pending_settled",
+  "params": {
+    "seq": 59,
+    "request": 57,
+    "how": "answered"
+  }
+}

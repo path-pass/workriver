@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "method": "turn_ended",
+  "params": {
+    "seq": 56,
+    "turn": 1,
+    "how": "interrupted",
+    "by_action": "prompt:m12/manager",
+    "stopped_by": "order:o3",
+    "posts": "unknown"
+  }
+}

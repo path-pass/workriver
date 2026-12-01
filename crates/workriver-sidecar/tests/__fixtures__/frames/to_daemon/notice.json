@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "method": "notice",
+  "params": {
+    "seq": 61,
+    "text": "the agent asked for something workriver cannot show: item/tool/call",
+    "level": "warning"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "ask",
+  "params": {
+    "request": {
+      "action": "close:a7/2",
+      "generation": 2,
+      "what": "close"
+    }
+  }
+}

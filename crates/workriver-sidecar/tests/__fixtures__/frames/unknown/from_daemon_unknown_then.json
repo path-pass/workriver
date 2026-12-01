@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "method": "refused",
+  "params": {
+    "reason": "protocol",
+    "then": "wait_for_me"
+  }
+}
