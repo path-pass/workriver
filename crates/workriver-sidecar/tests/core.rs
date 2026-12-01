@@ -1059,3 +1059,22 @@ fn a_late_acknowledgment_releases_only_the_frames_it_names() {
     r.step(Input::Drained { taken: r.handed + 50 });
     assert_eq!(r.exited, Some(0));
 }
+
+#[test]
+fn a_piece_the_adapter_holds_is_given_out_at_the_flush_and_at_the_end() {
+    for end in ["flush", "end"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = Rig::with(&dir.path().join("output.sqlite"), 1, fake::Fake::joining());
+        r.up();
+        // One piece, which a joining adapter holds for the next.
+        r.harness(json!({"t": "delta", "text": "last piece"}));
+        if end == "flush" {
+            r.step(Input::Timer(workriver_sidecar::core::Timer::Flush));
+        } else {
+            r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(4) });
+        }
+        let text: String = rows_of(&r, true).iter().filter(|x| x.kind == "delta").map(|x| x.body["text"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(text, "last piece", "{end}");
+        assert!(rows_of(&r, true).iter().all(|x| x.kind != "delta" || x.raw.is_none()));
+    }
+}

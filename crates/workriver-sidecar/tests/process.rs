@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use common::daemon::{Daemon, Got};
 use common::*;
 use serde_json::{Value, json};
-use workriver_sidecar::file::{Page, Reader, RecordRead, Recorded, Row, Tx, Writer};
+use workriver_sidecar::file::{Action, Page, Reader, RecordRead, Recorded, Row, Step, Tx, Writer};
 use workriver_sidecar::launch::{AGENT_TOKEN, SIDECAR_TOKEN};
 use workriver_sidecar::protocol::{Done, FromDaemon, How, Live, ToDaemon, TurnHow};
 
@@ -301,8 +301,10 @@ impl Instance {
 /// A process a test started, ended and reaped when it is dropped, whether the test passed or
 /// failed: a sidecar whose test failed would otherwise go on without a daemon (2.5: it
 /// reconnects without limit) and keep its harness. For a sidecar (`dir`), the harness that
-/// `harness.json` names is ended first, its group with it, if it is still that process (pid
-/// and start time); then the sidecar. Each is waited for, within a bound.
+/// `harness.json` names is ended first, its group with it, only if it is still that process
+/// (pid and start time) and a child of this very sidecar: another sidecar of the same
+/// directory (the lock's owner, when this one was refused) keeps its own. Then the sidecar.
+/// Each is waited for, within a bound.
 struct Started {
     child: Child,
     dir: Option<PathBuf>,
@@ -331,7 +333,7 @@ impl Drop for Started {
     fn drop(&mut self) {
         let harness = self.dir.as_ref().and_then(|d| std::fs::read(d.join("harness.json")).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| {
             let (pid, start) = (u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?);
-            (workriver_sidecar::process::start(pid) == Some(start)).then_some(pid)
+            (workriver_sidecar::process::start(pid) == Some(start) && parent(pid) == Some(self.child.id())).then_some(pid)
         });
         if let Some(pid) = harness {
             // SAFETY: signals the group the harness leads, checked to be that harness just now.
@@ -346,6 +348,12 @@ impl Drop for Started {
             }
         }
     }
+}
+
+/// The parent of process `pid`, as `ps` reads it.
+fn parent(pid: u32) -> Option<u32> {
+    let out = Command::new("ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
 fn exits(child: &mut Child, within: Duration) -> Option<ExitStatus> {
@@ -626,9 +634,13 @@ fn the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar() {
         let mut first = i.spawn(None);
         bind(&mut d, vec![]);
         up(&mut d);
+        let harness = i.harness_pid().expect("the owner's harness");
         let mut second = i.spawn(None);
         assert_eq!(exits(&mut second, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED));
         assert_eq!(d.connections(), 1);
+        // The refused one is let go while the owner runs: the owner's harness is not its.
+        drop(second);
+        assert!(alive(harness), "the refused sidecar's guard ended the owner's harness");
         kill(&mut first, libc::SIGTERM);
         assert_eq!(exits(&mut first, WAIT).and_then(|s| s.code()), Some(0));
     }
@@ -845,6 +857,54 @@ fn closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first() {
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
 }
 
+/// A sidecar started on a generation whose file already records that generation's close,
+/// in any of its states: one sidecar per generation, and never a second (section 1). It
+/// starts no harness, connects to no daemon, writes nothing, and exits with its own status.
+fn a_second_sidecar_of_a_closed_generation_starts_nothing() {
+    for state in [Step::Accepted, Step::PossiblyIssued, Step::Done] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        {
+            let (mut w, _) = Writer::open(&i.file(), 1).unwrap();
+            let outcome = (state == Step::Done).then(|| json!({"ended": [], "alive": [], "unverifiable": []}));
+            let close = Action { id: "close:a7/1".into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state, outcome, seq: None, at: "t".into() };
+            w.commit(&Tx { rows: vec![], actions: vec![close] }).unwrap();
+        }
+        let before = Reader::open(&i.file()).unwrap().recorded("close:a7/1");
+        let mut child = i.spawn(None);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_SECOND), "{state:?}");
+        assert!(!i.dir.join("harness.json").exists(), "{state:?}: a harness was started");
+        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "{state:?}: it connected");
+        let r = Reader::open(&i.file()).unwrap();
+        assert_eq!(r.head().unwrap(), 0, "{state:?}: it wrote a row");
+        assert_eq!(r.recorded("close:a7/1"), before);
+    }
+}
+
+/// A shutdown has one deadline (6.1, 2.8 step 4). A close in the first owed, with no harness:
+/// the sidecar is held 2 s at the commit of the close's row and the daemon sends no `events`;
+/// it still exits within the forced end counted from when it read the close.
+fn a_shutdown_ends_by_one_deadline_whatever_holds_it() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(Some("pause:close"));
+    hello(&mut d);
+    let read = Instant::now();
+    d.send(&FromDaemon::Owed { requests: vec![close(1)] });
+    // The hold: the close's row is in the file, the loop waits for `resume`.
+    let until = Instant::now() + WAIT;
+    while Reader::recorded_at(&i.file(), "close:a7/1") == RecordRead::AbsentInReadableFile || !i.file().exists() {
+        assert!(Instant::now() < until, "the close was never recorded");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    std::fs::write(i.dir.join("resume"), b"").unwrap();
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    let took = read.elapsed();
+    assert!(took < workriver_sidecar::host::CLOSE_ALL + Duration::from_millis(700), "it exited {took:?} after it read the close");
+    assert!(matches!(Reader::recorded_at(&i.file(), "close:a7/1"), RecordRead::Found(Recorded::Closed(_))));
+}
+
 /// A test that fails ends nothing by itself: what it started (the sidecar, and through it the
 /// harness) is ended and reaped as its guard is dropped.
 fn a_failing_test_leaves_no_process_behind() {
@@ -898,6 +958,8 @@ fn main() {
         ("a_refusal_it_cannot_read_whole_closes_the_real_sidecar", a_refusal_it_cannot_read_whole_closes_the_real_sidecar),
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
+        ("a_shutdown_ends_by_one_deadline_whatever_holds_it", a_shutdown_ends_by_one_deadline_whatever_holds_it),
+        ("a_second_sidecar_of_a_closed_generation_starts_nothing", a_second_sidecar_of_a_closed_generation_starts_nothing),
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
     ];
     // libtest's own flags are accepted and ignored; any other argument filters by name.

@@ -101,6 +101,10 @@ pub mod fake {
             Vec::new()
         }
 
+        fn flush(&mut self, _: &mut Out) -> Vec<Fact> {
+            self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) })).into_iter().collect()
+        }
+
         fn limits(&self) -> Limits {
             Limits::default()
         }

@@ -184,5 +184,12 @@ pub trait Adapter {
     fn read(&mut self, line: &[u8], out: &mut Out) -> Vec<Fact>;
     /// A timer the adapter asked for (the quota reads of 8.2).
     fn timer(&mut self, which: u32, out: &mut Out) -> Vec<Fact>;
+    /// What the adapter still holds of the output it was given (a delta piece it would join
+    /// with the next, 4.1), given now: at the core's flush timer after a streamed line, and
+    /// at the harness's end, so no piece is lost to the end of the output.
+    fn flush(&mut self, out: &mut Out) -> Vec<Fact> {
+        let _ = out;
+        Vec::new()
+    }
     fn limits(&self) -> Limits;
 }

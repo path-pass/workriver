@@ -94,8 +94,12 @@ impl Core {
             Fact::Compacted => {
                 self.row("compacted", json!({}));
             }
-            // The line is a streamed delta: it keeps no frame (4.1, decision 99).
-            Fact::Streamed => self.raw = None,
+            // The line is a streamed delta: it keeps no frame (4.1, decision 99). The adapter
+            // may hold its piece: the flush timer gives it out.
+            Fact::Streamed => {
+                self.raw = None;
+                self.flush_soon();
+            }
         }
     }
 

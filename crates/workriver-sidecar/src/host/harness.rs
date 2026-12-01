@@ -88,49 +88,64 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     unsafe {
         cmd.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
     }
-    let mut child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", command.program.display()))?;
+    let child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", command.program.display()))?;
+    // Until everything the harness needs exists, a failure ends and reaps it here, and the
+    // start failed: a harness whose pipes nobody reads, or whose exit nobody waits for, is
+    // never left behind.
+    let mut started = Starting(Some(child));
+    let child = started.0.as_mut().expect("the child");
     let pid = child.id();
     let start = process::start(pid).unwrap_or(0);
-    if let Err(e) = save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start: Some(start), pgid: Some(pid), sid: Some(pid) }) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(format!("cannot write {HARNESS_FILE}: {e}"));
-    }
-
+    save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start: Some(start), pgid: Some(pid), sid: Some(pid) }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
     let stdin = child.stdin.take().expect("piped");
     let failed = ev.clone();
-    let input = match Pipe::new(stdin, Box::new(move |e| {
+    let input = Pipe::new(stdin, Box::new(move |e| {
         let _ = failed.send(Ev::InputFailed(e));
-    })) {
-        Ok(p) => p,
-        Err(e) => {
-            // A harness whose input cannot be set up is not started: it is ended and reaped
-            // here, and the start failed.
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("cannot set up the harness's input: {e}"));
-        }
-    };
+    }))
+    .map_err(|e| format!("cannot set up the harness's input: {e}"))?;
+    let helper = |name: &str, f: Box<dyn FnOnce() + Send>| std::thread::Builder::new().name(name.into()).spawn(f).map(drop).map_err(|e| format!("cannot start the harness's {name} reader: {e}"));
     let out = ev.clone();
-    std::thread::spawn(move || {
-        lines(stdout, |line| {
-            let _ = out.send(Ev::Line(line));
-        });
-        let _ = out.send(Ev::StdoutClosed);
-    });
+    helper(
+        "output",
+        Box::new(move || {
+            lines(stdout, |line| {
+                let _ = out.send(Ev::Line(line));
+            });
+            let _ = out.send(Ev::StdoutClosed);
+        }),
+    )?;
     let err = ev.clone();
-    std::thread::spawn(move || {
-        lines(stderr, |line| {
-            let _ = err.send(Ev::Stderr(String::from_utf8_lossy(&line).into_owned()));
-        });
-    });
-    std::thread::spawn(move || {
-        let status = process::wait_held(pid).unwrap_or_else(|e| format!("its exit cannot be read: {e}"));
-        let _ = ev.send(Ev::LeaderExited(status));
-    });
+    helper(
+        "errors",
+        Box::new(move || {
+            lines(stderr, |line| {
+                let _ = err.send(Ev::Stderr(String::from_utf8_lossy(&line).into_owned()));
+            });
+        }),
+    )?;
+    helper(
+        "exit",
+        Box::new(move || {
+            let status = process::wait_held(pid).unwrap_or_else(|e| format!("its exit cannot be read: {e}"));
+            let _ = ev.send(Ev::LeaderExited(status));
+        }),
+    )?;
+    let child = started.0.take().expect("the child");
     Ok(Harness { child, pid, start, input })
+}
+
+/// A harness being started: ended and reaped if it is dropped before its start completes.
+struct Starting(Option<Child>);
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        if let Some(c) = &mut self.0 {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
 }
 
 /// Each line of `r`, without its newline. A line longer than [`LINE`] is cut there (4.1):

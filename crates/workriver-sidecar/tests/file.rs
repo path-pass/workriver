@@ -303,3 +303,27 @@ fn a_recorded_close_that_lacks_its_lists_is_unreadable() {
     assert_eq!(r.recorded("close:b/1"), RecordRead::Unreadable);
     assert!(matches!(r.recorded("close:c/1"), RecordRead::Found(Recorded::Closed(_))));
 }
+
+#[test]
+fn a_reader_open_before_a_writer_adds_frames_sees_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '1');
+             CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
+             CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
+             INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'message', 't', '{}');",
+        )
+        .unwrap();
+    }
+    let r = Reader::open(&path).unwrap();
+    assert!(r.part(1, Part::Raw, 0, 10).unwrap().is_empty());
+    // A writer of this version opens the file and writes a frame.
+    let (mut w, _) = Writer::open(&path, 2).unwrap();
+    w.commit(&Tx { rows: vec![Row { raw: Some(b"{\"x\":1}".to_vec()), ..row(2, "frame", json!({})) }], actions: vec![] }).unwrap();
+    let got = rows(r.read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap());
+    assert_eq!(got.iter().map(|x| x.raw.clone()).collect::<Vec<_>>(), vec![None, Some(b"{\"x\":1}".to_vec())]);
+    assert_eq!(r.part(2, Part::Raw, 0, 10).unwrap(), b"{\"x\":1}".to_vec());
+}

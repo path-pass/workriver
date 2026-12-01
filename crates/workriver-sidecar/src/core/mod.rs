@@ -396,6 +396,8 @@ impl Core {
                 }
             }
             Input::Ended { reason, group, unlisted, left } => {
+                // The output's end: what the adapter still holds is given first.
+                self.adapter_flush();
                 self.harness = Harness::Gone;
                 self.budget = Some(left);
                 if unlisted {
@@ -436,9 +438,23 @@ impl Core {
         let row = self.make_row(kind, body);
         debug_assert!(notice_of(&row).is_none(), "a batched row has no notice");
         self.batched.push(row);
+        self.flush_soon();
+    }
+
+    fn flush_soon(&mut self) {
         if !self.flush_set {
             self.flush_set = true;
             self.effects.push(Effect::SetTimer(Timer::Flush, FLUSH));
+        }
+    }
+
+    /// What the adapter still holds of the output, as facts (4.1: no piece is lost).
+    fn adapter_flush(&mut self) {
+        let mut out = Out::default();
+        let facts = self.adapter.flush(&mut out);
+        self.out(out, None);
+        for f in facts {
+            self.fact(f);
         }
     }
 
@@ -1113,6 +1129,7 @@ impl Core {
         match t {
             Timer::Flush => {
                 self.flush_set = false;
+                self.adapter_flush();
                 self.flush();
             }
             Timer::Head => {

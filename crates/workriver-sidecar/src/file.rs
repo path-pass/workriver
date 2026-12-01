@@ -391,8 +391,9 @@ const MAX_SEQ: u64 = i64::MAX as u64;
 pub struct Reader {
     conn: Connection,
     /// The file has `event.raw`: a format-1 file written before it was added (decision 98)
-    /// has not, until a writer of this version opens it; read-only, its frames are none.
-    raw: bool,
+    /// has not, until a writer of this version opens it; read-only, its frames are none. Read
+    /// again while it is not there, so a writer's migration is seen by a reader already open.
+    raw: std::cell::Cell<bool>,
 }
 
 impl Reader {
@@ -403,11 +404,20 @@ impl Reader {
         conn.busy_timeout(Duration::from_secs(5))?;
         match format_of(&conn)? {
             Some(f) if f == FORMAT => {
-                let raw = conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('event') WHERE name = 'raw')", [], |r| r.get(0))?;
-                Ok(Reader { conn, raw })
+                let r = Reader { conn, raw: std::cell::Cell::new(false) };
+                r.has_raw()?;
+                Ok(r)
             }
             other => Err(rusqlite::Error::InvalidColumnType(0, format!("format {other:?}"), rusqlite::types::Type::Text)),
         }
+    }
+
+    /// Whether the file has `event.raw` now; once it has, it always will.
+    fn has_raw(&self) -> rusqlite::Result<bool> {
+        if !self.raw.get() {
+            self.raw.set(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('event') WHERE name = 'raw')", [], |r| r.get(0))?);
+        }
+        Ok(self.raw.get())
     }
 
     /// The record of `action` in the file at `path` (4.2), whatever its generation.
@@ -479,7 +489,7 @@ impl Reader {
             Page::Before(s) => ("<", "DESC", s as i64),
             Page::End => ("<=", "DESC", i64::MAX),
         };
-        let (raw_len, raw_col) = if q.raw && self.raw { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
+        let (raw_len, raw_col) = if q.raw && self.has_raw()? { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
         let sql = format!(
             "SELECT seq, generation, turn, kind, at, length(CAST(body AS BLOB)), {raw_len},
                     CASE WHEN length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN body END,
@@ -526,7 +536,7 @@ impl Reader {
     pub fn part(&self, seq: u64, part: Part, offset: usize, len: usize) -> rusqlite::Result<Vec<u8>> {
         let col = match part {
             Part::Body => "body",
-            Part::Raw if self.raw => "raw",
+            Part::Raw if self.has_raw()? => "raw",
             Part::Raw => return Ok(Vec::new()),
         };
         let (Ok(seq), Some(from)) = (i64::try_from(seq), i64::try_from(offset).ok().and_then(|o| o.checked_add(1))) else { return Ok(Vec::new()) };

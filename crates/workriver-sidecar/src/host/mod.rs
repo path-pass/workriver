@@ -36,6 +36,9 @@ pub const EXIT_LOCKED: i32 = 75;
 pub const EXIT_LAUNCH: i32 = 78;
 /// Exit status: the output file cannot be opened or written.
 pub const EXIT_FILE: i32 = 74;
+/// Exit status: the file records a close of this sidecar's own generation: a second sidecar
+/// of a generation that is over (section 1, rule 1). Nothing was started or written.
+pub const EXIT_SECOND: i32 = 76;
 
 /// The fail point's variable: `before:accepted`, `after:accepted`, `after:possibly_issued`,
 /// `after:write`, `before:done`, `after:done`, each for the first prompt the sidecar reads;
@@ -120,6 +123,15 @@ pub fn run(dir: &Path, make: Make) -> i32 {
             return EXIT_FILE;
         }
     };
+    // "One sidecar process per generation, and never a second. [...] A sidecar that dies is a
+    // dead generation; recovery is a new generation that resumes the session." (section 1,
+    // rule 1.) A close of this generation in the file, in any state, was read by a sidecar of
+    // it before: the generation is over. This one starts no harness, connects to no daemon and
+    // writes nothing; the daemon finds the generation dead and goes on as for any dead one.
+    if loaded.actions.iter().any(|a| a.generation == launch.generation && a.kind == "close") {
+        log(&format!("the file records a close of generation {}: a second sidecar of it starts nothing", launch.generation));
+        return EXIT_SECOND;
+    }
     let adapter = match make(&launch) {
         Ok(a) => a,
         Err(e) => {
@@ -157,6 +169,7 @@ pub fn run(dir: &Path, make: Make) -> i32 {
         ending: None,
         inputs: VecDeque::new(),
         began: std::time::Instant::now(),
+        shutdown_by: None,
         exit: None,
     };
     let status = rt.block_on(host.run());
@@ -190,6 +203,11 @@ struct Host {
     /// When the input being handled was taken: a close's forced end counts from it, so the
     /// commits before the end are within it (6.1).
     began: std::time::Instant,
+    /// The one deadline of the forced end (6.1, 2.8): set when the sidecar first enters its
+    /// shutdown (the fence, the harness's end, its leader's exit, or an exit that waits), and
+    /// what every later wait of the shutdown is held to, the replay's and the connection's
+    /// close included.
+    shutdown_by: Option<Instant>,
     exit: Option<i32>,
 }
 
@@ -242,6 +260,7 @@ impl Host {
             Ev::LeaderExited(status) => {
                 // The harness died (2.8) or a close's end reached it: its group is
                 // signalled while the leader is held unreaped.
+                self.shutdown_by.get_or_insert(Instant::now() + CLOSE_ALL);
                 let e = self.ending.get_or_insert_with(|| Ending::new(std::time::Instant::now(), Duration::ZERO));
                 e.leader_exited(status);
             }
@@ -374,8 +393,14 @@ impl Host {
                 }
             }
             Effect::SetTimer(t, after) => {
+                let mut at = Instant::now() + after;
+                if t == Timer::Exit {
+                    // An exit's wait is part of the shutdown's one deadline, whenever it began.
+                    let by = *self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
+                    at = at.min(by);
+                }
                 self.timers.retain(|(_, x)| *x != t);
-                self.timers.push((Instant::now() + after, t));
+                self.timers.push((at, t));
             }
             Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.agent_token, self.tx.clone()) {
                 Ok(h) => {
@@ -386,6 +411,7 @@ impl Host {
                 Err(reason) => self.inputs.push_back(Input::SpawnFailed { reason }),
             },
             Effect::Fence => {
+                self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
                 // Before the close's row is committed: when it is durable, nothing more can
                 // reach the harness (6.1 step 1).
                 if let Some(h) = &mut self.harness {
@@ -393,6 +419,7 @@ impl Host {
                 }
             }
             Effect::EndHarness => {
+                self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
                 if let Some(h) = &mut self.harness {
                     h.close_input();
                 }
@@ -538,7 +565,9 @@ impl Host {
         drop(ws);
         let conn = self.conn;
         let rx = &mut self.rx;
-        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        // Within a moment, and within the shutdown's deadline.
+        let until = self.shutdown_by.map_or(Instant::now() + Duration::from_secs(1), |by| by.min(Instant::now() + Duration::from_secs(1)));
+        let _ = tokio::time::timeout_at(until, async {
             while let Some(ev) = rx.recv().await {
                 if matches!(ev, Ev::Ws(c, Ws::Down) if c == conn) {
                     return;

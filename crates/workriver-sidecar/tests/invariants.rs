@@ -171,10 +171,10 @@ struct History {
     told_broken: bool,
     /// Every line the harness said and the core was given, in order.
     lines: Vec<Vec<u8>>,
-    /// The adapter joins delta pieces: the piece it holds, by the test's own reading.
+    /// The adapter joins delta pieces (it may hold one until the next line or its flush).
     join: bool,
-    held_piece: Option<String>,
-    /// The text of the delta pieces the adapter has given out, in order.
+    /// The text of every delta piece the harness sent, in order: what the delta rows say once
+    /// nothing waits, whatever the adapter joined.
     deltas: String,
     /// Nothing the core was given is still waiting to be committed.
     durable: bool,
@@ -264,7 +264,6 @@ impl History {
             told_broken: false,
             lines: Vec::new(),
             join,
-            held_piece: None,
             deltas: String::new(),
             durable: true,
             handed: 0,
@@ -371,28 +370,11 @@ impl History {
         self.h.said.push((t.clone(), v.clone()));
         let line = v.to_string().into_bytes();
         self.lines.push(line.clone());
-        // The delta text the adapter gives out, by the test's own reading of the fake.
-        let piece = match t.as_str() {
-            "delta" => Some(v["text"].as_str().unwrap_or_default().to_owned()),
-            "mixed" => {
-                self.deltas.push('x');
-                None
-            }
-            _ => None,
-        };
-        match (piece, self.join) {
-            (Some(p), false) => self.deltas.push_str(&p),
-            (Some(p), true) => match self.held_piece.take() {
-                None => self.held_piece = Some(p),
-                Some(first) => self.deltas.push_str(&(first + &p)),
-            },
-            (None, _) => {
-                if let Some(first) = self.held_piece.take() {
-                    // Given out before the line's own rows ("mixed" pushed its own already).
-                    let at = if t == "mixed" { self.deltas.len() - 1 } else { self.deltas.len() };
-                    self.deltas.insert_str(at, &first);
-                }
-            }
+        // Every piece the harness sent, by the test's own reading of the fake.
+        match t.as_str() {
+            "delta" => self.deltas.push_str(v["text"].as_str().unwrap_or_default()),
+            "mixed" => self.deltas.push('x'),
+            _ => {}
         }
         self.durable = false;
         self.input(Input::Line(line));
@@ -1183,7 +1165,7 @@ impl History {
         }
         let text: String = mine.iter().filter(|r| r.kind == "delta").map(|r| r.body["text"].as_str().unwrap_or_default()).collect();
         if self.durable && text != self.deltas {
-            self.violate("raw", &format!("the delta rows say {text:?} where the adapter gave out {:?}", self.deltas));
+            self.violate("raw", &format!("the delta rows say {text:?} where the harness sent {:?} (joining: {})", self.deltas, self.join));
         }
         // No notice of an earlier generation is ever sent.
         if self.r.sent.iter().filter_map(ToDaemon::seq).any(|s| s <= self.before) {
