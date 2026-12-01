@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "refused",
+  "params": {
+    "reason": "protocol",
+    "speaks": [
+      2
+    ],
+    "then": "after_turn"
+  }
+}

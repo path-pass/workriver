@@ -1,0 +1,41 @@
+{
+  "jsonrpc": "2.0",
+  "method": "hello",
+  "params": {
+    "protocol": 1,
+    "agent": "a7",
+    "generation": 2,
+    "harness": "codex",
+    "state": "blocked",
+    "turn": 3,
+    "session": "019a-thread",
+    "runs_model": "gpt-5.5",
+    "runs_version": "0.172.0",
+    "pending": [
+      {
+        "request": 57,
+        "turn": 3,
+        "kind": "command",
+        "summary": "cargo test",
+        "why": "outside the sandbox",
+        "options": [
+          {
+            "id": "accept"
+          },
+          {
+            "id": "decline"
+          },
+          {
+            "id": "other:1",
+            "label": "Always allow cargo"
+          }
+        ]
+      }
+    ],
+    "head": 60,
+    "quota": {
+      "seq": 58,
+      "until": "2026-12-01T05:00:00Z"
+    }
+  }
+}

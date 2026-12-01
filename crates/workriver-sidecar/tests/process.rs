@@ -1,0 +1,552 @@
+//! The sidecar as a real process (sidecar.md 14.1, N2.1): kills at each step of the record
+//! with a fail point named in the environment, a stop and a close acting when read, each
+//! `then`, the instance lock, and the file read after its writer was killed mid-write.
+//!
+//! This binary has a main of its own (`harness = false`): it re-executes itself as the fake
+//! harness (`--fake-harness`), as the sidecar (`--host <dir>`, the loop of
+//! `workriver_sidecar::host` with the fake adapter) and as a writer to kill (`--writer
+//! <file>`), so that libtest writes nothing into the fake harness's output. Every test makes
+//! its own directories, data and daemon endpoint; nothing outside them is read or touched.
+//! `cargo test --test process -- <part of a name>` runs the matching tests only.
+
+mod common;
+
+use std::io::{BufRead, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use common::daemon::{Daemon, Got};
+use common::*;
+use serde_json::{Value, json};
+use workriver_sidecar::file::{Page, Reader, RecordRead, Recorded, Row, Tx, Writer};
+use workriver_sidecar::launch::{AGENT_TOKEN, SIDECAR_TOKEN};
+use workriver_sidecar::protocol::{Done, FromDaemon, How, Live, ToDaemon, TurnHow};
+
+const TOKEN: &str = "sidecar-token-for-tests";
+const WAIT: Duration = Duration::from_secs(10);
+
+// ---- the roles this binary plays --------------------------------------------------------
+
+/// The fake harness: the protocol of `common::fake`, played by a script per prompt's text:
+/// `quick` (a turn that ends at once), `hold` (a turn that runs until stopped), `slow` (one
+/// that ends after 300 ms), `refuse` (an error reply).
+fn fake_harness() -> i32 {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout();
+    let mut say = |v: Value| {
+        let _ = writeln!(out, "{v}");
+        let _ = out.flush();
+    };
+    let mut n = 0;
+    let mut running: Option<String> = None;
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        match v["t"].as_str().unwrap_or_default() {
+            "begin" => say(json!({"t": "up", "session": format!("s{}", std::process::id()), "model": "fake-1", "version": "0.1"})),
+            "prompt" => {
+                n += 1;
+                let t = format!("h{n}");
+                let id = v["id"].clone();
+                match v["text"].as_str().unwrap_or_default() {
+                    "refuse" => say(json!({"t": "refused", "id": id, "error": "no"})),
+                    text => {
+                        say(json!({"t": "started", "turn": t}));
+                        say(json!({"t": "echo", "id": id, "turn": t}));
+                        match text {
+                            "hold" => running = Some(t),
+                            "slow" => {
+                                std::thread::sleep(Duration::from_millis(300));
+                                say(json!({"t": "say", "text": "slow work done"}));
+                                say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                            }
+                            _ => {
+                                say(json!({"t": "say", "text": "done"}));
+                                say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                            }
+                        }
+                    }
+                }
+            }
+            "stop" => {
+                let t = v["turn"].as_str().unwrap_or_default().to_owned();
+                if running.as_deref() == Some(t.as_str()) {
+                    running = None;
+                    say(json!({"t": "interrupted", "turn": t}));
+                    say(json!({"t": "ended", "turn": t, "how": "interrupted"}));
+                } else {
+                    say(json!({"t": "nothing", "turn": t}));
+                }
+            }
+            _ => {}
+        }
+    }
+    0
+}
+
+fn host(dir: &Path) -> i32 {
+    let me = std::env::current_exe().unwrap();
+    workriver_sidecar::host::run(dir, &|_| Ok(Box::new(fake::Fake { program: Some(me.clone()) })))
+}
+
+/// Commits transactions of rows to `path` without end, to be killed in the middle of one.
+fn writer(path: &Path) -> i32 {
+    let (mut w, loaded) = Writer::open(path, 1).unwrap();
+    let mut seq = loaded.head;
+    loop {
+        let rows = (0..200)
+            .map(|_| {
+                seq += 1;
+                Row { seq, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({"text": "x".repeat(2000)}) }
+            })
+            .collect();
+        w.commit(&Tx { rows, actions: vec![] }).unwrap();
+    }
+}
+
+// ---- helpers ----------------------------------------------------------------------------
+
+struct Instance {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+impl Instance {
+    /// An instance directory (mode 700) with its `launch.json` for `daemon`.
+    fn new(generation: u32, daemon: &str) -> Instance {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("agents").join(AGENT);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let me = std::env::current_exe().unwrap();
+        let l = launch(generation, &me, daemon, tmp.path());
+        std::fs::write(dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+        Instance { _tmp: tmp, dir }
+    }
+
+    fn file(&self) -> PathBuf {
+        self.dir.join("output.sqlite")
+    }
+
+    fn spawn(&self, fail: Option<&str>) -> Child {
+        self.spawn_with(TOKEN, fail)
+    }
+
+    fn spawn_with(&self, token: &str, fail: Option<&str>) -> Child {
+        let log = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("sidecar.log")).unwrap();
+        let mut c = Command::new(std::env::current_exe().unwrap());
+        c.arg("--host").arg(&self.dir).env(SIDECAR_TOKEN, token).env(AGENT_TOKEN, "agent-token").env_remove(workriver_sidecar::host::FAIL).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
+        if let Some(f) = fail {
+            c.env(workriver_sidecar::host::FAIL, f);
+        }
+        c.spawn().unwrap()
+    }
+
+    /// The harness's process, as `harness.json` names it.
+    fn harness_pid(&self) -> Option<u32> {
+        let v: Value = serde_json::from_slice(&std::fs::read(self.dir.join("harness.json")).ok()?).ok()?;
+        v["pid"].as_u64().map(|p| p as u32)
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        Reader::open(&self.file()).unwrap().page(Page::After(0), 500).unwrap()
+    }
+}
+
+fn exits(child: &mut Child, within: Duration) -> Option<ExitStatus> {
+    let until = Instant::now() + within;
+    while Instant::now() < until {
+        if let Some(s) = child.try_wait().unwrap() {
+            return Some(s);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+fn gone_soon(pid: u32) -> bool {
+    let until = Instant::now() + WAIT;
+    while Instant::now() < until {
+        if !alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+fn hello(d: &mut Daemon) {
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Hello(_))).expect("hello");
+}
+
+/// `hello`, then the first `owed` with `requests` and `events {after: 0}`.
+fn bind(d: &mut Daemon, requests: Vec<workriver_sidecar::protocol::Request>) {
+    hello(d);
+    d.send(&FromDaemon::Owed { requests });
+    d.send(&FromDaemon::Events { after: 0 });
+}
+
+fn up(d: &mut Daemon) {
+    d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })).expect("the harness up");
+}
+
+fn outcome(d: &mut Daemon, action: &str) -> How {
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::Outcome { action: a, .. } if a == action)) {
+        Some(ToDaemon::Outcome { how, .. }) => how,
+        other => panic!("no outcome of {action}: {other:?}\n{:?}", d.log),
+    }
+}
+
+fn kill(child: &mut Child, sig: i32) {
+    // SAFETY: signals one child of this process.
+    unsafe { libc::kill(child.id() as i32, sig) };
+}
+
+// ---- the tests --------------------------------------------------------------------------
+
+/// The order of 4.2 under a kill at each step: the real sidecar killed (SIGKILL) at a fail
+/// point; its file says how far the write went, and its harness goes with it.
+fn a_kill_at_each_step_leaves_the_record_of_that_step() {
+    let cases: [(&str, RecordRead); 6] = [
+        ("before:accepted", RecordRead::AbsentInReadableFile),
+        ("after:accepted", RecordRead::Found(Recorded::Accepted)),
+        ("after:possibly_issued", RecordRead::Found(Recorded::PossiblyIssued)),
+        ("after:write", RecordRead::Found(Recorded::PossiblyIssued)),
+        ("before:done", RecordRead::Found(Recorded::PossiblyIssued)),
+        ("after:done", RecordRead::Found(Recorded::Done(How::Done(Done::Prompted { turn: 1 })))),
+    ];
+    for (point, want) in cases {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut child = i.spawn(Some(point));
+        bind(&mut d, vec![]);
+        up(&mut d);
+        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "quick") });
+        let status = exits(&mut child, WAIT).unwrap_or_else(|| panic!("{point}: the sidecar was not killed"));
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(libc::SIGKILL), "{point}");
+        assert_eq!(Reader::recorded_at(&i.file(), "prompt:m1/human"), want, "{point}");
+        let pid = i.harness_pid().expect("harness.json names the harness");
+        assert!(gone_soon(pid), "{point}: the harness outlived its sidecar");
+    }
+}
+
+/// One effect for a request delivered twice, by its action id, with the real process.
+fn a_request_published_twice_is_written_once() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "quick") });
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "quick") });
+    d.send(&FromDaemon::Owed { requests: vec![prompt("prompt:m1/human", 1, "quick")] });
+    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(i.rows().iter().filter(|r| r.kind == "prompt").count(), 1);
+    kill(&mut child, libc::SIGTERM);
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+}
+
+fn a_stop_and_a_close_act_when_read() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "hold") });
+    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    // The turn runs until something stops it: the stop does, when read.
+    d.send(&FromDaemon::Ask { request: stop("order:o1", 1, 1) });
+    assert_eq!(outcome(&mut d, "order:o1"), How::Done(Done::Interrupted { turn: 1 }));
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })) {
+        Some(ToDaemon::TurnEnded { how: TurnHow::Interrupted, stopped_by: Some(s), by_action: Some(b), .. }) => {
+            assert_eq!(s, "order:o1");
+            assert_eq!(b, "prompt:m1/human");
+        }
+        other => panic!("{other:?}"),
+    }
+    // A close in the middle of a turn, with a prompt behind it in the same set.
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, "hold") });
+    assert_eq!(outcome(&mut d, "prompt:m2/human"), How::Done(Done::Prompted { turn: 2 }));
+    let harness = i.harness_pid().unwrap();
+    d.send(&FromDaemon::Owed { requests: vec![prompt("prompt:m3/human", 1, "quick"), close(1)] });
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })) {
+        Some(ToDaemon::Closed { outcome, .. }) => assert!(outcome.ended.iter().any(|p| p.pid == harness), "{outcome:?}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    assert!(!alive(harness));
+    assert_eq!(Reader::recorded_at(&i.file(), "prompt:m3/human"), RecordRead::Found(Recorded::Done(How::NotWritten(workriver_sidecar::protocol::Unwritten::Closed))));
+    assert_eq!(i.rows().iter().filter(|r| r.kind == "prompt").count(), 2);
+}
+
+fn a_close_in_the_first_owed_starts_no_harness() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![prompt("prompt:m1/human", 1, "quick"), close(1)]);
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    assert!(!i.dir.join("harness.json").exists());
+    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::NotWritten(workriver_sidecar::protocol::Unwritten::Closed));
+}
+
+/// The frames as the fixtures have them, sent as they are.
+fn the_fixture_frames_drive_a_real_sidecar() {
+    let fixture = |side: &str, name: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames").join(side).join(format!("{name}.json"))).unwrap();
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(2, &d.url);
+    let mut child = i.spawn(None);
+    hello(&mut d);
+    d.send_text(&fixture("from_daemon", "owed_empty"));
+    // A new generation's position is 0 (3.5); the fixture's `events` names another.
+    d.send(&FromDaemon::Events { after: 0 });
+    up(&mut d);
+    d.send_text(&fixture("unknown", "from_daemon_unknown_method"));
+    d.send_text(&fixture("unknown", "from_daemon_unknown_what"));
+    assert_eq!(outcome(&mut d, "order:o8"), How::NotWritten(workriver_sidecar::protocol::Unwritten::NotSupported));
+    d.send_text(&fixture("from_daemon", "ask_close"));
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+}
+
+fn each_then_is_carried_out() {
+    // `close`, absent, or unknown: at once.
+    for then in [Some("close"), None, Some("wait_for_me")] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut child = i.spawn(None);
+        bind(&mut d, vec![]);
+        up(&mut d);
+        d.send(&FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: then.map(str::to_owned) });
+        d.close();
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0), "{then:?}");
+        assert!(i.rows().iter().any(|r| r.kind == "closed"), "{then:?}");
+        assert_eq!(d.connections(), 1, "{then:?}: it connected again");
+    }
+    // `after_turn`: the turn goes on without a daemon, then it closes.
+    {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut child = i.spawn(None);
+        bind(&mut d, vec![]);
+        up(&mut d);
+        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "slow") });
+        assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+        d.send(&FromDaemon::Refused { reason: "protocol".into(), speaks: None, then: Some("after_turn".into()) });
+        d.close();
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+        let rows = i.rows();
+        let end = rows.iter().position(|r| r.kind == "turn" && r.body["phase"] == "ended").expect("the turn ended");
+        let closed = rows.iter().position(|r| r.kind == "closed").expect("closed");
+        assert!(end < closed);
+        assert!(rows.iter().any(|r| r.kind == "message" && r.body["text"] == "slow work done"));
+        d.drain();
+        assert_eq!(d.connections(), 1);
+    }
+    // `stay`: nothing changes; it tries again only after 60 s.
+    {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut child = i.spawn(None);
+        bind(&mut d, vec![]);
+        up(&mut d);
+        let harness = i.harness_pid().unwrap();
+        d.send(&FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: Some("stay".into()) });
+        d.close();
+        assert!(exits(&mut child, Duration::from_millis(1500)).is_none(), "a staying sidecar exited");
+        assert!(alive(harness));
+        d.drain();
+        assert_eq!(d.connections(), 1);
+        // A signal is a close by hand.
+        kill(&mut child, libc::SIGTERM);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+        assert!(i.rows().iter().any(|r| r.kind == "closed"));
+        assert!(gone_soon(harness));
+    }
+}
+
+fn a_refused_token_with_no_harness_exits() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn_with("another-token", None);
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::core::EXIT_UNAUTHORIZED));
+    assert!(d.wait(Duration::from_millis(100), |g| matches!(g, Got::Refused)).is_some());
+    assert!(!i.dir.join("harness.json").exists());
+}
+
+fn the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar() {
+    let hold = |dir: &Path| {
+        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("lock")).unwrap();
+        // SAFETY: `f` owns the descriptor.
+        assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        f
+    };
+    // A holder that lets go within the retry: the sidecar takes the lock and goes on.
+    {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let f = hold(&i.dir);
+        let mut child = i.spawn(None);
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "connected before it held the lock");
+        drop(f);
+        bind(&mut d, vec![]);
+        up(&mut d);
+        kill(&mut child, libc::SIGTERM);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    }
+    // A holder that stays: the sidecar exits with 75 after about 2 s, having done nothing.
+    {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let _f = hold(&i.dir);
+        let started = Instant::now();
+        let mut child = i.spawn(None);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED));
+        assert!(started.elapsed() >= Duration::from_millis(1900));
+        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none());
+        assert!(!i.file().exists());
+    }
+    // A second sidecar of a running one.
+    {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut first = i.spawn(None);
+        bind(&mut d, vec![]);
+        up(&mut d);
+        let mut second = i.spawn(None);
+        assert_eq!(exits(&mut second, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED));
+        assert_eq!(d.connections(), 1);
+        kill(&mut first, libc::SIGTERM);
+        assert_eq!(exits(&mut first, WAIT).and_then(|s| s.code()), Some(0));
+    }
+}
+
+fn a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(2, &d.url);
+    // Generation 1 in the same file, ended by its harness's death (`stopped`); the core's
+    // test of the same name also has a generation that closed.
+    {
+        let mut r = Rig::on(&i.file(), 1);
+        r.up();
+        r.step(workriver_sidecar::core::Input::Ended { reason: Some("gone".into()), group: Default::default() });
+    }
+    let head = Reader::open(&i.file()).unwrap().head().unwrap();
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: close(2) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    exits(&mut child, WAIT).unwrap();
+    let frames = d.frames();
+    assert_eq!(frames.iter().filter(|f| matches!(f, ToDaemon::Stopped { .. })).count(), 0, "{frames:?}");
+    assert_eq!(frames.iter().filter(|f| matches!(f, ToDaemon::Closed { .. })).count(), 1);
+    assert!(frames.iter().filter_map(ToDaemon::seq).all(|s| s > head));
+    match frames.first() {
+        Some(ToDaemon::Hello(h)) => assert_eq!(h.head, head),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The file opened read-only after its writer was killed (SIGKILL) in the middle of its
+/// writes; a reader that holds no transaction open lets the writer's successor go on.
+fn the_file_is_read_after_its_writer_is_killed_mid_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("output.sqlite");
+    for round in 0..3 {
+        let mut child = Command::new(std::env::current_exe().unwrap()).arg("--writer").arg(&path).stdout(Stdio::null()).spawn().unwrap();
+        let until = Instant::now() + WAIT;
+        let before = Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0);
+        loop {
+            if Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0) > before + 1000 {
+                break;
+            }
+            assert!(Instant::now() < until, "the writer wrote nothing");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Killed while it writes: it never stops writing.
+        kill(&mut child, libc::SIGKILL);
+        child.wait().unwrap();
+        let reader = Reader::open(&path).expect("opened read-only after the kill");
+        let mut seqs = Vec::new();
+        let mut after = 0;
+        loop {
+            let page = reader.page(Page::After(after), 500).unwrap();
+            let Some(last) = page.last() else { break };
+            after = last.seq;
+            seqs.extend(page.iter().map(|r| r.seq));
+        }
+        let head = reader.head().unwrap();
+        assert_eq!(seqs.len() as u64, head, "round {round}: the committed rows, whole");
+        assert_eq!(head % 200, 0, "round {round}: a transaction torn");
+        assert!(seqs.windows(2).all(|w| w[0] + 1 == w[1]));
+        assert_eq!(reader.recorded("x"), RecordRead::AbsentInReadableFile);
+        // The reader stays open; a writer opens the file again, commits, and checkpoints.
+        let (mut w, loaded) = Writer::open(&path, 1).unwrap();
+        assert_eq!(loaded.head, head);
+        w.commit(&Tx { rows: vec![Row { seq: head + 1, generation: 1, turn: 0, kind: "delta".into(), at: "t".into(), body: json!({}) }], actions: vec![] }).unwrap();
+        let busy: i64 = rusqlite::Connection::open(&path).unwrap().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)).unwrap();
+        assert_eq!(busy, 0, "round {round}: a reader held a transaction");
+        assert_eq!(reader.head().unwrap(), head + 1);
+        // Back to whole transactions of 200 for the next round.
+        drop(w);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute("DELETE FROM event WHERE seq = ?1", [head as i64 + 1]).unwrap();
+    }
+}
+
+// ---- the runner -------------------------------------------------------------------------
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("--fake-harness") => std::process::exit(fake_harness()),
+        Some("--host") => std::process::exit(host(Path::new(&args[2]))),
+        Some("--writer") => std::process::exit(writer(Path::new(&args[2]))),
+        _ => {}
+    }
+    let tests: Vec<(&str, fn())> = vec![
+        ("a_kill_at_each_step_leaves_the_record_of_that_step", a_kill_at_each_step_leaves_the_record_of_that_step),
+        ("a_request_published_twice_is_written_once", a_request_published_twice_is_written_once),
+        ("a_stop_and_a_close_act_when_read", a_stop_and_a_close_act_when_read),
+        ("a_close_in_the_first_owed_starts_no_harness", a_close_in_the_first_owed_starts_no_harness),
+        ("the_fixture_frames_drive_a_real_sidecar", the_fixture_frames_drive_a_real_sidecar),
+        ("each_then_is_carried_out", each_then_is_carried_out),
+        ("a_refused_token_with_no_harness_exits", a_refused_token_with_no_harness_exits),
+        ("the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar", the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar),
+        ("a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one", a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one),
+        ("the_file_is_read_after_its_writer_is_killed_mid_write", the_file_is_read_after_its_writer_is_killed_mid_write),
+    ];
+    // libtest's own flags are accepted and ignored; any other argument filters by name.
+    let filters: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();
+    let mut failed = Vec::new();
+    let mut ran = 0;
+    for (name, test) in tests {
+        if !filters.is_empty() && !filters.iter().any(|f| name.contains(f.as_str())) {
+            continue;
+        }
+        ran += 1;
+        let started = Instant::now();
+        let ok = std::panic::catch_unwind(test).is_ok();
+        println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, started.elapsed().as_secs_f32());
+        if !ok {
+            failed.push(name);
+        }
+    }
+    println!("\ntest result: {}. {} passed; {} failed", if failed.is_empty() { "ok" } else { "FAILED" }, ran - failed.len(), failed.len());
+    if !failed.is_empty() {
+        std::process::exit(1);
+    }
+}
