@@ -18,7 +18,7 @@ decision 101 and the user's inputs below) > the fixed files ([delivery.md](deliv
 
 Screens to look at: [page-mock/index.html](page-mock/index.html), a static picture of the
 design (plain HTML and CSS, no script, made-up data, Chinese UI text, light and dark). It
-draws every PROPOSED choice as proposed; nothing in it is decided by being drawn.
+draws the user's answers to PROPOSED 1 to 20; nothing else in it is decided by being drawn.
 
 Marks: **[one-way]** a choice later work builds on and could not undo without changing a
 contract (section 17 collects them); **[two-way]** a name, a number, a placement;
@@ -96,6 +96,8 @@ Added after the third draft (the user, on its mock):
     when the user started it.
 20. **PROPOSED 20 answered** (3.4, 5.3): the conversation draws ids as names; an agent's
     output shows full ids as text and draws no chip at all.
+21. **PROPOSED 4 answered; every proposal of section 20 answered but 21** (1, 6.1): the
+    project's middle is merges | to-dos | manager and opens on the to-dos.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -114,12 +116,12 @@ in substance; decision 128 (2026-12-02) answered PROPOSED 1, 2, 3 and 5.
   bottom), its **code** (one line's change against its base, decision 128) or its **agents**
   (their lines and one agent's output, decision 128); the right shows its channel.
 - **A project** picked: the middle shows what belongs to the project and is listed nowhere
-  else: its merge requests, its to-dos, its manager (PROPOSED 4); the right shows the
-  project channel.
+  else: its merge requests, its to-dos, its manager (the user, 2026-12-02: «提议 4： 行»),
+  opening on the to-dos; the right shows the project channel.
 - **"Machines"** picked on the left: the middle shows the machines (section 6.2); the right
   keeps the conversation that was open.
-- **A click on a task** in the flow opens the task's thread in the right column (PROPOSED
-  1); the thread's head holds the task's facts.
+- **A click on a task** in the flow opens the task's thread in the right column (decision
+  128); the thread's head holds the task's facts.
 - **Names**: the page draws a task's id as one name, `i14#5` (decision 128), on its node,
   in its thread's head, and as a chip wherever a message holds its id; a chip jumps to the
   node. Agents see and write the full ids (decision 133).
@@ -624,9 +626,11 @@ the message's own place are how it shows.
 
 ## 6. The middle: a project, and the machines
 
-### 6.1 A project (PROPOSED 4, with the to-dos of decision 129)
+### 6.1 A project (the user, 2026-12-02: «提议 4： 行»; the to-dos of decision 129)
 
-A switch at the top: **merges | to-dos | manager**. Nothing here lists the intents.
+A switch at the top: **merges | to-dos | manager**. **It opens on the to-dos** (the
+manager's addition, answered with the same «行»): a project picked shows its roadmap first,
+and the switch keeps no other choice between visits. Nothing here lists the intents.
 
 - **Merges** (R9): the project's merge requests across its repositories, **grouped by
   intent in the intents' rank, and within an intent as its team made them** (the order the
@@ -1317,12 +1321,14 @@ command line stay as they are. The flow as one DAG moves the large intent's layo
 onto dagre with 1,500 nodes in one graph (section 15, item 16): measure it first.
 
 **PROPOSED: choices of this file the user has not confirmed.** One line each, to answer
-yes or no. The mock draws each as proposed.
+yes or no. **The user answered all of 1 to 20 on 2026-12-02**; each says how. Only **21**,
+split out of 20 in the same round, is open: ids in a message's fenced code block stay as
+written (section 3.4). The mock draws each answer as answered; it does not draw 21.
 
 1. （用户 2026-12-02 已答：«替换»，决定 128。）点流程里的任务时，它的线程在右栏打开、替换频道，顶上有“← i14 频道”，一次只看一个对话。
 2. （用户 2026-12-02 已答：«可以»，决定 128。）“代码”一次看一条线：按分支选，看它相对基线的改动或其中一个提交；左边改动的文件树、右边 diff，沿用现在的代码视图；没有仓库的线不出现。
 3. （用户 2026-12-02 已答：«可以»，决定 128。）中栏除了“流程 / 代码”，再加第三个切换“agent”：左半是这个 intent 的 agent 列表，右半是选中 agent 的输出。
-4. 选中项目时，中栏只放项目自己的东西：跨 intent 的合并请求、待办（就是路线图，决定 129）、manager 和它的输出；不再列 intent。
+4. （用户 2026-12-02 已答：«提议 4： 行»，默认打开待办。）选中项目时，中栏只放项目自己的东西：跨 intent 的合并请求、待办（就是路线图，决定 129）、manager 和它的输出；不再列 intent。中栏的切换“合并 | 待办 | manager”默认打开待办。
 5. （用户 2026-12-02 已答：«行»，决定 128。）“需要你”放在右栏，作为“对话”旁边的第二个选择；标签上不带数字（用户 2026-12-02 后来定的）。
 6. （用户 2026-12-02 已答：«行»。）已读位置只推进到“这之前发给你的消息都在屏幕上出现过”的那条；没看到的那条会挡住它。
 7. （用户 2026-12-02 已答：«第7 行»。）窄屏（小于 960 px）一次一栏，底部一条栏“项目 / 工作 / 对话”，默认先显示对话。
