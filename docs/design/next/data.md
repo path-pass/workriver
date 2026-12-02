@@ -384,6 +384,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 | `title`, `goal` | |
 | `state` | `draft` / `delegated` / `done` / `abandoned` |
 | `rank` INTEGER | Order within the project |
+| `size?` | `S` / `M` / `L`. From the to-do the intent was started from, or set on the intent (decision 130) |
 | `machine_id?` | The machine it is delegated to; not changed after |
 | `brief?` | The delegation note |
 | `lead_harness?`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
@@ -395,8 +396,27 @@ project with one repository is a list of one, with no special case. **[one-way]*
 
 There is no range of worker models: a worker's harness and model are the teamlead's choice.
 
-**`todo`** `+u` — `project_id`, `intent_id?`, `text`, `state`: `open` / `done`. The
-manager's own notes of what is unfinished; the brief reads them.
+**`todo`** `+u` — one item of the project's roadmap: something that has not started
+(decision 129).
+
+| Column | |
+|---|---|
+| `project_id` | |
+| `title`, `text` | `text`: a few sentences |
+| `size?` | `S` / `M` / `L` |
+| `rank` INTEGER, `ranked_no` INTEGER | Its place in the order of the project's to-dos. Both as an intent's, counted among to-dos |
+| `added_by` | `human`, or the manager's agent id |
+| `state` | `open` / `started` / `dropped` |
+| `intent_id?` | Set with `started`: the intent it became |
+
+The project's to-dos are the `open` rows, in rank order. **Starting one is one transaction
+in the project stream**: it makes an intent as `intent add` does (`draft`), with the to-do's
+`title`, its `text` as `goal` and its `size`, and sets the to-do `started` with that
+intent's id. No row is deleted through a stream: the to-do is gone from the list because
+its state is no longer `open`. A to-do that is `started` or `dropped` is not written again.
+There is no second list: what a manager notes as unfinished
+([runtime.md](runtime.md) section 7) are rows of this one, and the brief reads the open
+ones.
 
 **`merge`** `+u` — the manager's coordination of one merge request: `request_id`,
 `request_sha` (the candidate commit the manager saw), `state`: `queued` / `turn` /
@@ -422,6 +442,9 @@ numbers are equal (section 3). It holds no result.
 in; empty, with the next three, for a line that produces no code), `branch?`, `base?`,
 `worktree?`,
 `state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only).
+A `branch` is checked when it is written (README section 5.3): never its `base`, and
+`feat/`, `fix/`, `chore/` or `spike/` and a name. That prefix is the kind of the work; a
+line whose branch is `spike/…` is a spike. No column says either.
 
 **`task`** `+u`
 
@@ -591,3 +614,6 @@ of that agent ([runtime.md](runtime.md) section 3).
 
 Nothing reads, imports or converts the present system's data, and no column or table is kept
 for it.
+
+An intent has no tags and no kind, and a line has no kind (decisions 130 and 131): the kind
+of work is the prefix of a line's branch. There is no backlog beside the to-dos.
