@@ -245,7 +245,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 132
+### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 134
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -309,6 +309,8 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 130 | «你把intent的size tag丢了»; «标签现在没用» | An intent's size (S, M, L) comes back: on a to-do, carried to the intent at its start, shown on the intent's row on the left. Tags are dropped | Section 5.1; [data.md](data.md) §6.1 |
 | 131 | «种类主要用于确认分支的前缀 应该是绑到unit上的»; «有强制力吗»; «行 spike也要，现在经常用» | An intent has no kind. The kind of work is the prefix of a line's branch, and it is enforced as in the present version: a line that names a repository has a branch that is `feat/`, `fix/` or `chore/` and a name, never its base; a spike's is `spike/` and a name. A spike stays: an experiment whose code is never merged, closed with what was learned | Section 5.3, section 5.6; [permissions.md](permissions.md) T2, T12 |
 | 132 | «行 ，不要叫丢弃 叫 aarchieve» | The three additions to the to-dos are confirmed: `intent add` stays; a to-do can leave the list without being started; an intent's size can be set on the intent. Leaving the list without starting is **archive**: `todo archive`, state `archived` (not "dropped", which stays the word of a task and a line) | Section 5.1; [data.md](data.md) §6.1; [permissions.md](permissions.md) W18 |
+| 133 | «给agent的，和允许agent发的都长id only比较好吧？ 给agnet选择他会用哪个？»; «行 这都页面机器查表就行了 不会影响后台逻辑对吧» | Agents see and write full ids only: messages given to an agent, command output and arguments. A name such as `i14#5` exists only on the page, which draws ids as chips and turns names the user types into ids at sending; a lookup on the page machine, nothing in the daemon, chat's `post` or the command line changes | [page.md](page.md) section 3.4; [data.md](data.md) section 3 stays |
+| 134 | «行» (to «让manager开始他的时候呢») | Whoever starts a to-do, the user or the manager, one record card is posted in the project channel in the same transaction: "mgr 开始了待办《…》→ i16". It has no recipient: no delivery, not under "needs you". The page picks the new draft only when the user started it | [chat.md](chat.md) section 7; [data.md](data.md) §6.1; [page.md](page.md) 6.1 |
 
 ## 4. Architecture
 
@@ -388,8 +390,8 @@ stateDiagram-v2
   project's to-dos are its roadmap: an ordered list, each a title, a few sentences and a
   size. The user and the manager add, edit, order and archive them. **`todo start`** is one
   transaction on the page machine: an intent `draft` with the to-do's title, its text as
-  the goal and its size, and the to-do `started`, naming that intent
-  ([data.md](data.md) section 6.1). From then on it is an intent, listed with the others on
+  the goal and its size, the to-do `started`, naming that intent, and a record card in the
+  project channel saying who started it (decision 134; [data.md](data.md) section 6.1). From then on it is an intent, listed with the others on
   the left; nothing turns an intent back into a to-do. A to-do can also leave the list
   without being started: **`todo archive`** sets it `archived` (decision 132); it is kept,
   can be read, and is not written again. `intent add` stays (decision 132), so a draft can

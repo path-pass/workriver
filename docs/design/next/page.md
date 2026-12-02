@@ -91,6 +91,9 @@ Added after the third draft (the user, on its mock):
     proposed; an agent's or the system's message to an agent shows its state only while
     not ended or after a failure (7.1); the stop's sentence is a hint shown only while
     something waits (5.3).
+19. **PROPOSED 14 and 18 answered; decision 134** (6.1, 8.1): a to-do's start posts a
+    record card in the project channel, whoever starts it; the page picks the draft only
+    when the user started it.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -282,7 +285,7 @@ are listed (decision 101).
   and its **needs-you number** (below) over the project channel and all its intents, so
   nothing that needs the user is hidden by being one level down.
 - **A click on a project enters it** (level two) and picks it: the middle shows the
-  project (section 6.1), the right its channel (PROPOSED 14).
+  project (section 6.1), the right its channel (the user, 2026-12-02).
 - **The list's head**: "项目" and, at its right end, "＋" (add a project, W1; its tooltip
   and accessible name "添加项目"). Adding a project belongs to the list it adds to, so it is
   only on level one.
@@ -384,7 +387,7 @@ runs, after its name: "i14 离线同步 · 在 desk-mini" with the machine's sta
 "离线，自 14:02" in red), and a click on the machine's name opens the machines at that
 machine's card (`/machines/<machine id>`). A draft says "还没有机器" there.
 
-**What the middle and the right show at each level** (PROPOSED 14):
+**What the middle and the right show at each level** (the user, 2026-12-02: «行»):
 
 | The user | Left | Middle and right |
 |---|---|---|
@@ -653,11 +656,20 @@ A switch at the top: **merges | to-dos | manager**. Nothing here lists the inten
     as a new to-do.
   - **Start** (W18a), a button on every row: one transaction that makes the intent a
     draft with the to-do's title, its text as the goal and its size, and sets the to-do
-    `started`. The row leaves the to-dos, and the draft appears in the left column, where
-    `intent add` puts a new intent. The page then picks the new draft (PROPOSED 18): the
-    middle shows its empty flow with "delegate it to a machine to start", the right its
-    channel. A refused start (the project not open, W8's state) shows the refusal's words
-    in place.
+    `started`, and posts a record card in the project channel (decision 134, below). The
+    row leaves the to-dos, and the draft appears in the left column, where `intent add`
+    puts a new intent.
+    - **The user started it**: the page then picks the new draft (the user, 2026-12-02:
+      «18 行»): the middle shows its empty flow with "delegate it to a machine to start",
+      the right its channel.
+    - **The manager started it** (the user asked «让manager开始他的时候呢»): **the page does
+      not move**. Whatever the user looks at stays; the row leaves the list and the draft
+      appears on the left, in place.
+    - **Either way, one record card** in the project channel, written in the same
+      transaction (decision 134): "mgr 开始了待办《笔记分享链接》→ i16 笔记分享链接", or "你开始了…"
+      for the user's own. It has no recipient: no delivery, no state line, never under
+      "needs you". The intent's chip opens the draft.
+    A refused start (the project not open, W8's state) shows the refusal's words in place.
   - Nothing turns an intent back into a to-do; a draft can also be made with no to-do
     before it ("＋" on the left's intent list, W8).
 - **Manager**: the manager's line (section 5.3's table) and its output, as for an agent of
@@ -849,6 +861,7 @@ A card is a system message drawn by its record, in its place in the conversation
 | An agent stopped, closed, restarted, waiting for quota | One line; a link to the agent |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
+| A to-do started (decision 134), in the project channel | One line: who started it, the to-do's title, and the new intent's chip ("mgr 开始了待办《…》→ i16 …"), which opens the draft; no recipient, so no state line and not under "needs you" |
 | Something you sent did not get through (`delivery_failed`, to you) | One line that @s you: what it was (a chip to it), how it ended in the words of section 9; "mark read". Unread, it is a row of "needs you" (7.2) |
 | Something an agent sent did not get through (to that agent) | The same line, quiet: it is the agent's to act on |
 
@@ -1010,7 +1023,7 @@ answer comes back at once and a refusal shows in place.
 | W16 | Split | The intent's row "⋯", delegated | — | In place |
 | W17 | Mark done | The intent's row, "finished, with the manager" | — | In place; the refusal names the condition not met |
 | W18 | To-dos: add, edit, order, archive | Project middle, to-dos | — (archive keeps the to-do: no question) | In place |
-| W18a | Start a to-do | Project middle, to-dos, "start" on its row | — | The new draft picked on the left (PROPOSED 18) |
+| W18a | Start a to-do | Project middle, to-dos, "start" on its row | — | The user's start: the new draft picked on the left (the user, 2026-12-02); a manager's start does not move the page; a record card in the project channel either way (decision 134) |
 | W19–W21 | Queue, turn, return | **Not on the page** (decision 74) | | |
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Five states**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
@@ -1313,10 +1326,10 @@ yes or no. The mock draws each as proposed.
 11. （用户 2026-12-02 已答：«行»，照提议做。）agent 输出视图的顶上放“等着给它的东西”列表，按真正的投递顺序列出（第几位、种类、谁发的、第一行、等了多久、回来过几次、为什么卡住），默认折叠成一个数字。
 12. （用户 2026-12-02 已答：«行»，按 manager 的修改。）agent 和系统发给 agent 的消息，只在投递还没结束（未送达、处理中）或以失败结束（没有生效、无法确认、带原因的未送达）时显示状态，用更淡的写法，没有“收回”；已生效的什么都不显示。你自己的消息一直显示完整的状态行。
 13. （用户 2026-12-02 已答：«按你的»，按 manager 的修改。）“只停这一轮；等着的消息会接着给它”不是按钮旁的固定文字，而是按钮在悬停和键盘聚焦时的提示，并且只在有东西等着给这个 agent 时才出现；没有等着的就没有提示。
-14. 左栏第一层点一个项目，既进入第二层，也同时选中这个项目（中栏显示项目、右栏显示项目频道）；返回第一层时中栏和右栏不变，直到再选别的；第一次打开、没有上次的位置时，中栏写“选一个项目”。
+14. （用户 2026-12-02 已答：«行»，照提议做。）左栏第一层点一个项目，既进入第二层，也同时选中这个项目（中栏显示项目、右栏显示项目频道）；返回第一层时中栏和右栏不变，直到再选别的；第一次打开、没有上次的位置时，中栏写“选一个项目”。
 15. （用户 2026-12-02 改了，不再是提议：左栏底部一行只放“机器”和“设置”两个按钮；“＋ 项目”放到第一层项目列表的标题行。）
 16. （用户 2026-12-02 已答：暂时要。写成“其他项目 1”，不靠悬停说明。）
 17. （用户 2026-12-02 已答：«17 行»。）窄屏底栏上“需要你”的数字放在“项目”上，是所有项目的总数；“对话”上不带数字，和宽屏右栏的标签一致。
-18. 在待办上点“开始”后，页面直接选中新建的草稿 intent（左栏选中它，中栏显示它空的流程和“委派到机器才开始”，右栏显示它的频道）。
+18. （用户 2026-12-02 已答：«18 行»，你点“开始”后页面选中新草稿；manager 开始的待办页面不动（你问了«让manager开始他的时候呢»，决定 134），两种情况都在项目频道留一张记录卡。）在待办上点“开始”后，页面直接选中新建的草稿 intent（左栏选中它，中栏显示它空的流程和“委派到机器才开始”，右栏显示它的频道）。
 19. 待办列表下面折叠一行“已归档 (N)”，展开后按归档时间倒序列出已归档的待办，只读：不能再开始，也不能恢复；还想做就重新加一条。
 20. 只在说明性的文字里把完整 id 画成小块：消息正文和 agent 输出里它自己写的话；消息里的代码块，以及 agent 输出里的命令、参数和命令输出，都照原样显示完整 id，不画小块。

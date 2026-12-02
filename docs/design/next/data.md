@@ -411,8 +411,10 @@ There is no range of worker models: a worker's harness and model are the teamlea
 
 The project's to-dos are the `open` rows, in rank order. **Starting one is one transaction
 in the project stream**: it makes an intent as `intent add` does (`draft`), with the to-do's
-`title`, its `text` as `goal` and its `size`, and sets the to-do `started` with that
-intent's id. No row is deleted through a stream: the to-do is gone from the list because
+`title`, its `text` as `goal` and its `size`, sets the to-do `started` with that
+intent's id, and writes the record card of [chat.md](chat.md) section 7 in the project
+channel (`record_kind` `todo`, `record_id` the to-do, no recipient; decision 134), whoever
+started it. No row is deleted through a stream: the to-do is gone from the list because
 its state is no longer `open`. A to-do that is `started` or `archived` is not written again; it can still be read.
 There is no second list: what a manager notes as unfinished
 ([runtime.md](runtime.md) section 7) are rows of this one, and the brief reads the open
