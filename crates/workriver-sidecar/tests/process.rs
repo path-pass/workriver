@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use common::daemon::{Daemon, Got};
 use common::*;
 use serde_json::{Value, json};
-use workriver_sidecar::file::{Action, Page, Reader, RecordRead, Recorded, Row, Step, Tx, Writer};
+use workriver_sidecar::file::{Action, Evidence, Page, Reader, Row, Step, Tx, Writer};
 use workriver_sidecar::launch::{AGENT_TOKEN, SIDECAR_TOKEN};
 use workriver_sidecar::protocol::{Done, FromDaemon, How, Live, ToDaemon, TurnHow};
 
@@ -459,13 +459,14 @@ fn kill(child: &mut Started, sig: i32) {
 /// The order of 4.2 under a kill at each step: the real sidecar killed (SIGKILL) at a fail
 /// point; its file says how far the write went, and its harness goes with it.
 fn a_kill_at_each_step_leaves_the_record_of_that_step() {
-    let cases: [(&str, RecordRead); 6] = [
-        ("before:accepted", RecordRead::AbsentInReadableFile),
-        ("after:accepted", RecordRead::Found(Recorded::Accepted)),
-        ("after:possibly_issued", RecordRead::Found(Recorded::PossiblyIssued)),
-        ("after:write", RecordRead::Found(Recorded::PossiblyIssued)),
-        ("before:done", RecordRead::Found(Recorded::PossiblyIssued)),
-        ("after:done", RecordRead::Found(Recorded::Done(How::Done(Done::Prompted { turn: 1 })))),
+    // Read and nothing more is no attempt, as never read is (B4): no mark.
+    let cases: [(&str, Evidence); 6] = [
+        ("before:accepted", Evidence::NoMark(None)),
+        ("after:accepted", Evidence::NoMark(None)),
+        ("after:possibly_issued", Evidence::Marked),
+        ("after:write", Evidence::Marked),
+        ("before:done", Evidence::Marked),
+        ("after:done", Evidence::Echo { turn: 1 }),
     ];
     for (point, want) in cases {
         let mut d = Daemon::start(TOKEN);
@@ -477,7 +478,7 @@ fn a_kill_at_each_step_leaves_the_record_of_that_step() {
         let status = exits(&mut child, WAIT).unwrap_or_else(|| panic!("{point}: the sidecar was not killed"));
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(status.signal(), Some(libc::SIGKILL), "{point}");
-        assert_eq!(Reader::recorded_at(&i.file(), "prompt:m1/human"), want, "{point}");
+        assert_eq!(Reader::evidence_at(&i.file(), 1, "prompt:m1/human"), want, "{point}");
         let pid = i.harness_pid().expect("harness.json names the harness");
         assert!(gone_soon(pid), "{point}: the harness outlived its sidecar");
         // What the harness itself received: nothing before the write, the prompt from it on.
@@ -517,9 +518,8 @@ fn a_stop_and_a_close_act_when_read() {
     d.send(&FromDaemon::Ask { request: stop("order:o1", 1, 1) });
     assert_eq!(outcome(&mut d, "order:o1"), How::Done(Done::Interrupted { turn: 1 }));
     match d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })) {
-        Some(ToDaemon::TurnEnded { how: TurnHow::Interrupted, stopped_by: Some(s), by_action: Some(b), .. }) => {
+        Some(ToDaemon::TurnEnded { how: TurnHow::Interrupted, stopped_by: Some(s), .. }) => {
             assert_eq!(s, "order:o1");
-            assert_eq!(b, "prompt:m1/human");
         }
         other => panic!("{other:?}"),
     }
@@ -527,14 +527,14 @@ fn a_stop_and_a_close_act_when_read() {
     d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, "hold") });
     assert_eq!(outcome(&mut d, "prompt:m2/human"), How::Done(Done::Prompted { turn: 2 }));
     let harness = i.harness_pid().unwrap();
-    d.send(&FromDaemon::Owed { requests: vec![prompt("prompt:m3/human", 1, "quick"), close(1)] });
+    d.send(&FromDaemon::Owed { requests: vec![close(1), prompt("prompt:m3/human", 1, "quick")] });
     match d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })) {
         Some(ToDaemon::Closed { outcome, .. }) => assert!(outcome.ended.iter().any(|p| p.pid == harness), "{outcome:?}"),
         other => panic!("{other:?}"),
     }
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     assert!(!alive(harness));
-    assert_eq!(Reader::recorded_at(&i.file(), "prompt:m3/human"), RecordRead::Found(Recorded::Done(How::NotWritten(workriver_sidecar::protocol::Unwritten::Closed))));
+    assert_eq!(Reader::evidence_at(&i.file(), 1, "prompt:m3/human"), Evidence::NoMark(Some(workriver_sidecar::protocol::Unwritten::Closed)));
     assert_eq!(i.rows().iter().filter(|r| r.kind == "prompt").count(), 2);
 }
 
@@ -542,7 +542,7 @@ fn a_close_in_the_first_owed_starts_no_harness() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let mut child = i.spawn(None);
-    bind(&mut d, vec![prompt("prompt:m1/human", 1, "quick"), close(1)]);
+    bind(&mut d, vec![close(1), prompt("prompt:m1/human", 1, "quick")]);
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     assert!(!i.dir.join("harness.json").exists());
@@ -562,7 +562,7 @@ fn the_fixture_frames_drive_a_real_sidecar() {
     up(&mut d);
     d.send_text(&fixture("unknown", "from_daemon_unknown_method"));
     d.send_text(&fixture("unknown", "from_daemon_unknown_what"));
-    assert_eq!(outcome(&mut d, "order:o8"), How::NotWritten(workriver_sidecar::protocol::Unwritten::NotSupported));
+    assert_eq!(outcome(&mut d, "order:o8"), How::NotWritten(workriver_sidecar::protocol::Unwritten::CannotRead));
     d.send_text(&fixture("from_daemon", "ask_close"));
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
@@ -748,7 +748,7 @@ fn the_file_is_read_after_its_writer_is_killed_mid_write() {
         assert_eq!(head, before + 200, "round {round}");
         assert_eq!(seqs.len() as u64, head, "round {round}: the committed rows, whole");
         assert!(seqs.windows(2).all(|w| w[0] + 1 == w[1]));
-        assert_eq!(reader.recorded("x"), RecordRead::AbsentInReadableFile);
+        assert_eq!(reader.evidence(1, "x"), Evidence::NoMark(None));
         // The reader stays open; a writer opens the file again, commits, and checkpoints.
         let (mut w, loaded) = Writer::open(&path, 1).unwrap();
         assert_eq!(loaded.head, head);
@@ -911,17 +911,17 @@ fn a_second_sidecar_of_a_closed_generation_starts_nothing() {
         {
             let (mut w, _) = Writer::open(&i.file(), 1).unwrap();
             let outcome = (state == Step::Done).then(|| json!({"ended": [], "alive": [], "unverifiable": []}));
-            let close = Action { id: "close:a7/1".into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state, outcome, seq: None, at: "t".into() };
+            let close = Action { id: "close:c1".into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state, outcome, seq: None, at: "t".into() };
             w.commit(&Tx { rows: vec![], actions: vec![close] }).unwrap();
         }
-        let before = Reader::open(&i.file()).unwrap().recorded("close:a7/1");
+        let before = Reader::open(&i.file()).unwrap().evidence(1, "close:c1");
         let mut child = i.spawn(None);
         assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_SECOND), "{state:?}");
         assert!(!i.dir.join("harness.json").exists(), "{state:?}: a harness was started");
         assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "{state:?}: it connected");
         let r = Reader::open(&i.file()).unwrap();
         assert_eq!(r.head().unwrap(), 0, "{state:?}: it wrote a row");
-        assert_eq!(r.recorded("close:a7/1"), before);
+        assert_eq!(r.evidence(1, "close:c1"), before);
     }
 }
 
@@ -937,7 +937,10 @@ fn a_shutdown_ends_by_one_deadline_whatever_holds_it() {
     d.send(&FromDaemon::Owed { requests: vec![close(1)] });
     // The hold: the close's row is in the file, the loop waits for `resume`.
     let until = Instant::now() + WAIT;
-    while Reader::recorded_at(&i.file(), "close:a7/1") == RecordRead::AbsentInReadableFile || !i.file().exists() {
+    // The close's row is in the file (its state is not what is waited for: read and nothing
+    // more is no mark, B4).
+    let recorded = |p: &std::path::Path| rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| c.query_row("SELECT COUNT(*) FROM action WHERE id = 'close:c1'", [], |r| r.get::<_, i64>(0))).unwrap_or(0) > 0;
+    while !i.file().exists() || !recorded(&i.file()) {
         assert!(Instant::now() < until, "the close was never recorded");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -946,7 +949,7 @@ fn a_shutdown_ends_by_one_deadline_whatever_holds_it() {
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     let took = read.elapsed();
     assert!(took < workriver_sidecar::host::CLOSE_ALL + Duration::from_millis(700), "it exited {took:?} after it read the close");
-    assert!(matches!(Reader::recorded_at(&i.file(), "close:a7/1"), RecordRead::Found(Recorded::Closed(_))));
+    assert!(matches!(Reader::evidence_at(&i.file(), 1, "close:c1"), Evidence::Closed(_)));
 }
 
 /// A start that fails after the harness is running (one of its three helper threads cannot

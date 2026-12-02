@@ -32,16 +32,17 @@ impl Core {
             }
             Fact::TurnEnded { turn, how, usage } => self.turn_ended(&turn, how, usage),
             Fact::Echo { action, turn } => self.echo(&action, &turn),
+            Fact::ModelOutput { turn } => self.model_output(&turn),
             Fact::Refused { action, error } => {
-                if self.prompt_out.as_deref() == Some(action.as_str()) {
-                    // An error reply to the write: "in doubt" (`no_echo`), the error as a
-                    // notice event (5.2).
-                    self.prompt_out = None;
+                if let Some(i) = self.prompts_out.iter().position(|p| *p == action) {
+                    // An error reply to the write: the harness refused it outright (15.3), the
+                    // error as a notice event (5.2).
+                    self.prompts_out.remove(i);
                     self.row("notice", json!({"text": error, "level": "error"}));
-                    self.outcome(&action, How::InDoubt(Doubt::NoEcho));
+                    self.outcome(&action, How::Refused);
                     self.settled_something();
                 } else {
-                    self.log(format!("a refusal of {action}, which is not the prompt written"));
+                    self.log(format!("a refusal of {action}, which is not a prompt written and waiting for its echo"));
                 }
             }
             Fact::Interrupted { turn } => self.interrupt_reply(&turn, true),
@@ -64,10 +65,14 @@ impl Core {
             }
             Fact::Resolved { id } => self.resolved(&id),
             Fact::Withdrawn { id } => {
-                // The harness refused the answer: possibly given, the request ended
-                // (`request_ended`, inputs.md 1.4).
+                // The harness refused the answer outright (delivery.md 5.1); the request ended.
                 if let Some(seq) = self.open_by(&id).filter(|s| self.open[s].answer.is_some()) {
-                    self.withdrawn(seq);
+                    if let Some(a) = self.open[&seq].answer.clone()
+                        && self.outcome_of(&a).is_none()
+                    {
+                        self.outcome(&a, How::Refused);
+                    }
+                    self.settle(seq, Settled::Withdrawn);
                     self.settled_something();
                 }
             }
@@ -85,7 +90,6 @@ impl Core {
                         self.state = None;
                     }
                     self.update_state();
-                    self.try_held();
                 }
             }
             Fact::Notice { text, level, show } => {
@@ -118,7 +122,6 @@ impl Core {
         self.state = Some(Live::Idle);
         self.row("state", json!({"state": Live::Idle, "session": session, "runs_model": model, "runs_version": version}));
         self.commit();
-        self.try_held();
     }
 
     /// The harness's turn `h` runs: in the open span, or in one that begins now.
@@ -153,16 +156,16 @@ impl Core {
                 span.last = Some(how);
                 span.usage = usage;
             }
+            // Output after the harness turn's end is not that turn's: an echo of it waits no
+            // more.
+            span.awaiting.retain(|(_, t)| t != h);
             // A stop written for this span is settled by the end of the harness turn its
-            // interrupt named (4.4), never by another turn's of the same span.
+            // interrupt named (4.4), never by another turn's of the same span. Its interrupt
+            // was written, whatever ended the turn: the span's end says whether the stop
+            // ended it (`stopped_by`, decision 120).
             if span.interrupt_turn.as_deref().is_none_or(|t| t == h) {
-                let waiting = std::mem::take(&mut span.waiting);
-                for w in waiting {
-                    if self.outcome_of(&w).is_none() {
-                        let o = if how == HarnessEnd::Interrupted { How::Done(Done::Interrupted { turn: span_turn }) } else { How::Done(Done::AlreadyEnded) };
-                        self.outcome(&w, o);
-                    }
-                }
+                let span = span.clone();
+                self.interrupt_written(&span);
             }
         }
         // The answers written to requests of that harness turn (5.5): the turn going on after
@@ -180,20 +183,20 @@ impl Core {
     }
 
     fn echo(&mut self, action: &str, h: &str) {
-        let Some(a) = self.actions.get(action).filter(|a| a.kind == "prompt" && a.generation == self.launch.generation).cloned() else {
+        let Some(a) = self.actions.get(action).filter(|a| a.kind == "prompt").cloned() else {
             return self.log(format!("an echo of {action}, which this sidecar did not write"));
         };
-        let current = self.prompt_out.as_deref() == Some(action);
+        let current = self.prompts_out.iter().position(|p| p == action);
         let doubt = matches!(self.outcome_of(action), Some(How::InDoubt(_)));
-        if !current && !doubt {
+        if current.is_none() && !doubt {
             // Already confirmed, or never written: nothing to do.
             if a.state != crate::file::Step::Done {
                 self.log(format!("an echo of {action} in state {:?}", a.state));
             }
             return;
         }
-        if current {
-            self.prompt_out = None;
+        if let Some(i) = current {
+            self.prompts_out.remove(i);
         }
         // The turn it names: a span already ended, the open span, or one it opens (4.5).
         let span_turn = match self.harness_turns.get(h).copied() {
@@ -204,15 +207,10 @@ impl Core {
             }
         };
         self.outcome(action, How::Done(Done::Prompted { turn: span_turn }));
-        match self.span.as_mut().filter(|s| s.turn == span_turn) {
-            Some(span) => span.by_action = Some(action.to_owned()),
-            None => {
-                // Its end was already reported: report the same end with the confirmed
-                // action, so the promoted delivery settles (4.5).
-                if let Some(end) = self.ended.get(&span_turn).cloned() {
-                    self.report_end(span_turn, &end, Some(action.to_owned()));
-                }
-            }
+        // The model's first output of this harness turn after the echo is its `used`, while
+        // the span runs; an ended span holds nothing, and its end was reported once.
+        if let Some(span) = self.span.as_mut().filter(|s| s.turn == span_turn) {
+            span.awaiting.push((action.to_owned(), h.to_owned()));
         }
         self.settled_something();
     }
@@ -220,22 +218,32 @@ impl Core {
     fn interrupt_reply(&mut self, h: &str, interrupted: bool) {
         // A reply settles only the interrupt written for that harness turn, in the open span:
         // a late reply to an older one changes nothing (5.2).
-        let Some(span) = self.span.as_mut().filter(|s| s.interrupt.is_some() && s.interrupt_turn.as_deref() == Some(h)) else {
+        let Some(span) = self.span.clone().filter(|s| s.interrupt.is_some() && s.interrupt_turn.as_deref() == Some(h)) else {
             return self.log(format!("a reply to an interrupt of {h}, which is not the open span's"));
         };
-        let turn = span.turn;
-        let waiting = std::mem::take(&mut span.waiting);
-        let how = if interrupted { How::Done(Done::Interrupted { turn }) } else { How::Done(Done::AlreadyEnded) };
-        for w in waiting {
-            if self.outcome_of(&w).is_none() {
-                self.outcome(&w, how);
-            }
-        }
-        if !interrupted && let Some(p) = self.prompt_out.take() {
-            // Nothing of the span's prompt was there to interrupt (4.4).
-            self.outcome(&p, How::InDoubt(Doubt::NoEcho));
+        // Either reply proves the write, and only that; the span's end says whether it ended
+        // the turn (decision 120).
+        self.interrupt_written(&span);
+        if !interrupted {
+            // Nothing of the span's prompts was there to interrupt (4.4).
+            self.no_echo();
         }
         self.settled_something();
+    }
+
+    /// The model began an item of output in harness turn `h`: each prompt echoed in it and
+    /// without its `used` gets it, once (decision 107), in the transaction of the output.
+    fn model_output(&mut self, h: &str) {
+        let Some(span) = self.span.as_mut() else { return };
+        let turn = span.turn;
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut span.awaiting).into_iter().partition(|(_, t)| t == h);
+        span.awaiting = later;
+        for (action, _) in now {
+            let saved = self.turn;
+            self.turn = turn;
+            self.row("used", json!({"action": action, "turn": turn}));
+            self.turn = saved;
+        }
     }
 
     fn request(&mut self, asked: Asked) {

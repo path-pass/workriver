@@ -295,9 +295,11 @@ is a constant of the daemon. The sidecar has no deadline of its own for the star
 2. It gives everything it was given and has not finished its outcome, in its file first
    (runtime.md 12.3): a message or an answer not yet written "not written (harness
    gone)"; a prompt written and not confirmed "in doubt, gone"; an answer written and
-   not proved "in doubt, gone"; a stop `already_ended`. A message whose echo was seen
-   and whose turn had no output gets its turn's end, `unknown`. With a close given it
-   reports `closed` instead of step 3.
+   not proved "in doubt, gone"; a stop whose interrupt was written and not answered "in
+   doubt, gone". Then the span that was open ends `unknown`: a message taken in it and
+   without output, and a stop taken for it (its interrupt answered), end `unknown` by that
+   end ([delivery.md](delivery.md) 5.1, row 23). A stop read after this is "not written:
+   harness gone" (4.4). With a close given it reports `closed` instead of step 3.
 3. It writes and reports `state stopped` with the reason.
 4. **It exits when step 3 is written**, and no later than the forced end of 6.1 after
    step 1: everything is in its file, which the daemon reads for a generation known dead.
@@ -349,7 +351,7 @@ upgrade, so a daemon meets sidecars of earlier versions.
   |---|---|---|
   | A field it does not know | Ignores it | Ignores it |
   | A method it does not know | Ignores it and logs | With a `seq`: **moves the position past it** (3.5), changes nothing else, logs. Without one: ignores it and logs |
-  | A request (`owed`, `ask`) whose `what` it does not know, or a known one whose content it cannot read | The daemon hands a sidecar only what its `hello` stated (`carries`, 3.3), so this is a defect of one of the two programs. **It records the request and gives it the outcome "not written: cannot read"** (the row `accepted`, the outcome set, the notice sent) and logs it. The delivery waits for a later generation and is never given to this one again ([delivery.md](delivery.md) B4, row 14a). A frame in which it cannot read even the action id: logged, nothing else | — |
+  | A request (`owed`, `ask`) whose `what` it does not know, has none, or a known one whose content it cannot read | Its identity (`action`, `generation`) is read apart from its `what`, so a request it can name always gets its outcome. The daemon hands a sidecar only what its `hello` stated (`carries`, 3.3), so this is a defect of one of the two programs. **It records the request and gives it the outcome "not written: cannot read"** (the row `accepted`, the outcome set, the notice sent) and logs it. The delivery waits for a later generation and is never given to this one again ([delivery.md](delivery.md) B4, row 14a). A frame in which it cannot read even the action id: logged, nothing else | — |
   | A value it does not know of `state` or of `how` in a notice it knows | — | Moves the position past the notice, changes nothing, logs |
   | A `kind` it does not know in `pending_added` or in `hello.pending` | — | **Not the row above: `kind` is an open set** (`question` and `denied` are the first two beyond the approvals, 5.5). The request is opened and shown as any other; the page draws what it can of a kind it has no card for (the summary, the options or the form, the request whole) |
   | `refused` with a `then` it does not know, or none | As `close` (below). A `then` that is not a string is one it does not know; a `reason` or a `speaks` it cannot read never makes it ignore the frame | — |
@@ -404,7 +406,7 @@ and carries that row's `seq` (section 3.5). Fields beyond N1's `Notice` are mark
 | `take` (+) | `free`, `turn?`, `open` | **The sidecar asks for one delivery and states its situation** ([delivery.md](delivery.md) section 2). `free`: a message can be written now (4.4). `turn`: the running span, absent between spans. `open`: the ids of the open requests. Not an event, no `seq`, never replayed: a `take` that was lost is made good by the next one |
 | `outcome` | `seq`, `action`, `how`, `again?` (+) | `how` is N1's `How`, with `refused`. `again`: given once more from the record in answer to `owed` (3.5). For a prompt, done means its echo was read |
 | `used` (+) | `seq`, `action`, `turn` | The model's first output in the span that prompt's echo is in (5.2). The event row `used`. At most one per prompt. It is what makes a message "took effect" (decision 107) |
-| `turn_ended` | `seq`, `turn`, `how`, `by_action?`, `stopped_by?`, `posts` | `how`: `finished` / `interrupted` / `unknown` (4.5). `posts`: `complete` / `unknown` (N1's `Posts`); always `unknown` for Codex (5.7) |
+| `turn_ended` | `seq`, `turn`, `how`, `stopped_by?`, `posts` | It names no prompt: it is evidence for every delivery taken in that turn, a message by the turn its echo named, a stop by the turn it stops ([delivery.md](delivery.md) B3). `how`: `finished` / `interrupted` / `unknown` (4.5). `posts`: `complete` / `unknown` (N1's `Posts`); always `unknown` for Codex (5.7) |
 | `pending_added` (+) | `seq`, `request`, `turn`, `kind`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, and `label?`) or `form` | X19. The whole request is the event row `request` names (4.3), read from the file. **An option of a kind workriver knows carries its `id` alone and the page writes its text** (the i18n dictionaries; the ids are in 5.5). `label` is only for an option the adapter has no id for: the harness's own words, shown as they came |
 | `pending_settled` (+) | `seq`, `request`, `how`: `answered` / `withdrawn` / `gone` | X19 |
 | `notice` (+) | `seq`, `text`, `level` | S8: N3's classifier refusal; nothing of N2 posts for it |
@@ -427,7 +429,8 @@ to carry:
 
 | Method | Params | Notes |
 |---|---|---|
-| `owed` | `requests` | After each `hello`, first, once per binding: every delivery **handed** to this generation that has not ended, close first (runtime.md 12.1 item 2). Nothing that only waits is in it |
+| `owed` | `requests` | After each `hello`, first, once per binding: every delivery **handed** to this generation that has not ended, close first (runtime.md 12.1 item 2): the daemon orders the set and the sidecar acts on it in that order (it does not order, 15.5). Nothing that only waits is in it |
+| (all) | — | **A request is admitted in one place, for `ask` and `owed` alike: on a binding only, and of this generation** (a request of another is dropped and logged). A connection goes through the protocol's phases, and admission reads that one value: **connecting**; **`hello` sent**, its own first `owed` not read: not bound; **bound**, from the moment its own first `owed` is read (that `owed` is the daemon's word that the connection is a binding, and it ends an earlier refusal with `stay`); **refused**, from a `refused` on it: it binds nothing more, an `owed` on it included, and carries nothing more (the next binding's `events` replays what it did not carry). A connection that is not bound acts on no request, of any kind, however it came |
 | `more` (+) | — | "Something waits for your agent." No content. The sidecar answers with a `take` |
 | `ask` | `request` | **One** delivery, in answer to a `take`, sent after its `handed` is committed |
 | `events` (+) | `after` | Once per binding, right after its first `owed`: "send me what follows this position" (3.5) |
@@ -444,7 +447,9 @@ dropped and logged. A `what` the sidecar does not know is not handed to it (`hel
 **The action id's text** is what N1 built, and from N2 on it is kept in files
 **[one-way]**: `prompt:<message id>/<recipient code>` (the recipient as chat stores it:
 `human`, `manager`, `teamlead`, `agent:<id>`), `order:<order id>` for a stop, an answer or
-a sweep, `close:<agent id>/<generation>`.
+a sweep, `close:<thing>` for a close, the id of that close's delivery. Two closes of one
+generation are two actions; the sidecar carries out the first, and its `closed` ends both
+(delivery.md 5.1).
 
 ### 3.5 The event position: nothing lost, nothing twice
 
@@ -522,19 +527,35 @@ message that was written is written a second time by the next generation; nothin
 damaged and nothing is lost. It is not handled.
 
 ```sql
-meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 1
+meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 2
 event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
       generation INTEGER NOT NULL, turn INTEGER NOT NULL,
       kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,   -- body is JSON
       raw TEXT)                      -- the harness's frame as received, or NULL (below)
   index (turn, seq); index (kind, seq)
-action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL,
+action(id TEXT NOT NULL, generation INTEGER NOT NULL,
        kind TEXT NOT NULL,            -- prompt / stop / answer / close
        target TEXT NOT NULL,          -- JSON: the request as asked
        state TEXT NOT NULL,           -- accepted / possibly_issued / done
        outcome TEXT, seq INTEGER,     -- the one outcome (JSON) and its event's seq
-       at TEXT NOT NULL)
+       at TEXT NOT NULL,
+       PRIMARY KEY(id, generation))
 ```
+
+**An attempt and its record are of one generation** ([delivery.md](delivery.md) B4): an
+action row is keyed by the request and the generation that read it, and a sidecar loads
+and consults its own generation's rows only. A request an earlier generation read and did
+not write (its row `accepted`, or "not written") is a later generation's to write, under
+its own row; the earlier row stays that generation's evidence.
+
+**What a row means is part of the format: the key `(id, generation)` is format 2.** Format
+1 keyed an action row by its id alone, so a reader of format 1 takes another generation's
+row for this one's, and reads "no mark" where there is one. **The boundary: format 1 was
+never released; no installation has a file of it.** So no file is migrated: a file of
+format 1, as of any other format this version does not know, is not opened for writing
+(below), and **every reader meets it as unreadable** (no evidence: a delivery it would
+decide ends `unknown`, never "no mark", 4.2). No writer changes a file's format in place,
+so a reader that opened a file reads it in that format to its end.
 
 A file whose `format` this version does not know is not opened for writing, and nothing
 is written to it: the format is read before anything else is done to the file, the
@@ -647,16 +668,31 @@ the state from the sidecar's reports while it lives, and from this file when it 
 1.3's three. `outcome` is the request's one outcome, set once (a later promotion aside),
 spelled as `how` is in 3.3: with `accepted` it is "not written" and why; with
 `possibly_issued` it is "in doubt"; with `done` it is what the harness confirmed, or
-`refused`. `Runtime::recorded` reads: an outcome set → `Found(Done(how))` (or
-`Closed`); else `Found(Accepted)` or `Found(PossiblyIssued)`; no row in a file that opened
-→ `AbsentInReadableFile`; a file or directory that cannot be opened → `Unreadable`.
+`refused`. **An action row has one reader, `Reader::evidence(generation, action)`**: the
+row of that generation (a row of another is not this attempt's), and the `used` row that
+follows its echo. **The evidence of a delivery is the rows that match its whole identity:
+its generation, its action, and the turn its echo names on this row** (decision 107). A
+`used` counts when it names all three; one that matches another identity (another turn,
+another action) is evidence of nothing and does not end the search for the one that
+matches. It gives what the file shows: an outcome set, the outcome; a message
+echoed, its turn, and with a `used` row of that turn the output; `possibly_issued`, a mark; a
+row read and nothing more, or no row, no mark; a file that cannot be opened, unreadable.
+
+**A stored row is decoded once, into the whole record its kind writes, or into nothing**
+(`notice.rs`): a body that is not that record (torn, not an object, a field missing or of
+another type, a number out of its range) is unreadable, and so is a row whose header is
+not of its columns' types and ranges (`generation`, `turn`, `kind`, `at`, the body's
+text): the page reader gives it as its place alone. A failure of the read itself
+(SQLite's) is another thing, and stays an error. The notices sent live, the replay,
+the dead generation's notices and `evidence`'s `used` all come through that one decoding.
+An unreadable row is evidence of nothing, and a position moves past it.
 
 | Evidence | Where it is in the file |
 |---|---|
 | About to act | `action.state` `possibly_issued`, committed before the first byte |
 | The echo was seen (a message is taken) | `action.state` `done`, outcome prompted with its turn; the `outcome` event row |
 | Output was seen (a message took effect) | The `used` event row, naming the action and the turn |
-| How a turn ended | The `turn` event row: how, `by_action`, `stopped_by` |
+| How a turn ended | The `turn` event row: how, `stopped_by` |
 | An answer was taken; a request settled | The `outcome` and `settled` event rows |
 | The processes are gone | The `closed` event row and the close's `action` row |
 
@@ -691,17 +727,29 @@ And for the daemon killed at any point while the sidecar lives: what was handed 
 is claimed, in this order:
 
 1. **The event rows of that generation above its position**, with the same reader, applied
-   as the notices they are (an `outcome`, a `used`, a turn's end with its `by_action` and
-   `stopped_by`, a request settled). They are of the same generation and name their
-   action, so they are evidence like any report. The position moves with them.
+   as the notices they are (an `outcome`, a `used`, a turn's end with its `stopped_by`, a
+   request settled). They are of the same generation and name their action or their
+   turn, so they are evidence like any report. The position moves with them. **They come
+   through the bounded page of section 7, rows and bytes**, read by `Reader::notices`: a
+   row larger than a page is read whole only alone, first in its page, when its kind may
+   have a notice, and is passed unread otherwise; a row that cannot be decoded gives no
+   notice and the position goes past it. **A `used` row is joined to its echo by the
+   action row** (`evidence`, above), never by an echo notice the daemon holds: that notice
+   may be the one row that could not be read. A `used` that matches no delivery of that
+   generation (an action the daemon never handed it, or a turn its echo does not name)
+   contributes nothing: that delivery is left to step 2, where it ends `unknown`, and the
+   replay goes on. (A live report naming an action the daemon never had is still a fault
+   of the protocol.) **The position saved is the last row read, whether or not it gave a
+   notice**: a page that ends with an unreadable row moves it past that row.
    (This was "not built in N2" in the earlier text; the settling of a dead generation
    needs it now: a `used` row that was written and never sent decides between "took
    effect" and "cannot be confirmed".)
-2. **`recorded`** for each delivery still `handed` or `taken`, by the table above.
+2. **`evidence`** (the one reader of an action row, above) for each delivery still
+   `handed` or `taken`, by the table above.
 
 Nothing else is read, and nothing is inferred. **A file or directory that cannot be read,
-or is gone, is no evidence: a message and an answer end `unknown`, a stop `moot`, and the
-agent may be started again** ([delivery.md](delivery.md) section 5.2). It never holds
+or is gone, is no evidence: a message, an answer and a stop end `unknown`, and the agent
+may be started again** ([delivery.md](delivery.md) section 5.2). It never holds
 the agent. For a file that is read, by the rules that already stand:
 
 | Still in progress after step 1 | Ends |
@@ -729,7 +777,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `settled` | `request`, `how`. Which option was answered is not here: it is the `target` of the answer's row in `action` | `pending_settled` |
 | `outcome` | `action`, `how` | `outcome` |
 | `used` | `action`, `turn`: the model's first output in the span that prompt's echo is in (5.2). Written once per prompt, in the transaction of the output row that is the evidence | `used` |
-| `turn` | `phase` (`started` / `ended`), `how?`, `by_action?`, `stopped_by?`, `posts?` (as `turn_ended` sends it), `usage?`, `diff?` | `turn_ended`, for `ended` |
+| `turn` | `phase` (`started` / `ended`), `how?`, `stopped_by?`, `posts?` (as `turn_ended` sends it), `usage?`, `diff?` | `turn_ended`, for `ended` |
 | `quota` | `until?`, `text?` | `quota` (and `hello.quota` while it holds, 8.2) |
 | `notice` | `text`, `level`, `show`: whether the user must see it | `notice`, only where `show` is true |
 | `compacted` | | `compacted` |
@@ -813,7 +861,10 @@ the close of its generation. Nothing in it waits for a later moment to be writte
   is "not written: closed" (the delivery: `moot`, `agent_closed`); with the harness not
   up, "not written: harness gone" (the delivery waits again, in the daemon's database,
   for a later generation: [delivery.md](delivery.md) row 14a; a delivery is never handed
-  again to the generation that reported it not made). **It is never kept to be written
+  again to the generation that reported it not made). **Row 14a is every "not written" in
+  which no attempt was made and the object is not gone**: harness gone (a message),
+  cannot read (any kind), in progress (a second stop of a turn, a second answer to a
+  request). **It is never kept to be written
   later.**
   This is the user's decision 116: "between turns" is the condition under which the
   sidecar asks, not a principle, and nothing checks it again at the write
@@ -841,8 +892,14 @@ the close of its generation. Nothing in it waits for a later moment to be writte
   has no limit either: it is settled by the harness's reply, by its turn's end (5.2), by
   the harness's death or by a close. An answer waits for its request to settle (5.5).
 
-  Two spans can still need a close. A second stop makes no new write if an interrupt
-  was already written for the span, even if its prompt still lacks confirmation. A stop
+  Two spans can still need a close. **A second stop of a span whose interrupt was
+  written** (a keeper that broke B5: it hands one stop of a turn at a time) **is "not
+  written: in progress"** (`in_progress`): no attempt is made and its object is not gone,
+  so the daemon gives it back to waiting ([delivery.md](delivery.md) B4, row 14a), even
+  if the span's prompt still lacks confirmation. The same for a second answer to one
+  request. A stop read after a close is "not written: closed" (the delivery `moot`,
+  `agent_closed`), and one read with the harness not up "not written: harness gone", as
+  for any kind; `already_ended` is only a stop whose turn was not running when read. A stop
   also leaves a Codex request open if its harness turn has ended. If the confirmation
   or resolution never comes, the user can close the agent.
 ### 4.5 Turns, as the sidecar counts them **[one-way]** for the meaning
@@ -867,15 +924,22 @@ not change later. It is the sidecar's count, not the harness's:
   Codex). The core does not assume that there is a harness turn to interrupt: a span may
   hold only open requests (N0). What the adapter wrote, or that it found nothing to write,
   is the stop's outcome.
-- `by_action` names a prompt only when the harness has confirmed it (`done`, 5.2).
-  If the span ends with its prompt in doubt, its `turn_ended` names no prompt.
-  A later confirmation binds the delivery to the span of the harness turn it names.
-  If it is the first word of that turn and no span is open, it opens one. That span's end names the
-  action. If that end was already reported, report the same end with the confirmed
-  action so the promoted delivery settles.
+- **A span's end names no prompt.** The daemon joins it to the deliveries taken in that
+  span: a message by the turn its echo (`done`, prompted) named, a stop by the turn it
+  stops. Several messages can be taken in one span (decision 116); none is "the" one.
+  A confirmation binds the delivery to the span of the harness turn it names; if it is
+  the first word of that turn and no span is open, it opens one. A confirmation that
+  comes after the span's end (only after "in doubt", 4.4) is its outcome alone: the end
+  was reported once and is not reported again, and the delivery stays `unknown` unless a
+  `used` follows ([delivery.md](delivery.md) row 25).
+- **What waits for a span's evidence belongs to that span**: a prompt echoed and without
+  its `used`, the stop whose interrupt was written. An ended span holds nothing; output
+  after it is no prompt's `used`.
 - `how`: `interrupted` when the span's last harness turn ended so; else `finished` (a
-  failed harness turn too: its error is a `notice` event). `unknown` is never sent by
-  N2's adapter: no sidecar restarts into a generation.
+  failed harness turn too: its error is a `notice` event). **`unknown` when the span was
+  open as the harness died or a close ended it**: nothing shows how it would have ended,
+  and what was taken in it without its evidence ends `unknown` ([delivery.md](delivery.md)
+  5.1, row 23).
 - `stopped_by`: the one stop whose interrupt this sidecar wrote for that span, when its
   last harness turn ended `interrupted`.
 - So "an approval or its resolution after the turn's end" is inside a turn: a request
@@ -994,7 +1058,7 @@ word and stays one here: nothing below it may be built on.
 | Asked | Written | Confirmation | Outcome |
 |---|---|---|---|
 | `prompt {text}` | `turn/start {threadId, input: [{type: "text", text}], clientUserMessageId: <action id>}` | **The echo, and only it**: `item/started` or `item/completed` of a `userMessage` whose `clientId` is the action id (its `turnId` gives the turn). **The success reply to that `turn/start` is not the confirmation**: it is kept in the file and moves nothing. It can come before the item, and only the item carries the action id (the user's decisions 102 to 107; before, either counted, whichever was read first) | `done`, `Prompted {turn}`: the message is `taken`. An error reply to `turn/start`: `refused`, with the error as a `notice` event. No time limit (4.4). **Then `used`**, once: the first item of the model that starts after the echo in that harness turn (an agent message, reasoning, a tool call or a command; not the `userMessage` and not a request of ours; for a prompt that joined a running turn an item begun before the echo does not count, [delivery.md](delivery.md) section 8). N2.4's contract test fixes the list for the version in use |
-| `stop {turn}` | That turn is the running span. **The adapter ends what is under way in it** (4.5). For Codex: a harness turn runs → `turn/interrupt {threadId, turnId}` (Codex ends that turn's open requests itself). No harness turn runs → nothing (a request still open after its harness turn ended is resolved by Codex itself, 5.5; a prompt written and unconfirmed is settled by the core, 4.4) | The reply `{}` | `done`, `Interrupted {turn}`. Not the running span, nothing written, or the reply "no active turn to interrupt": `done`, `AlreadyEnded`. A second stop of a span whose interrupt was written: no second write, the same outcome |
+| `stop {turn}` | That turn is the running span. **The adapter ends what is under way in it** (4.5). For Codex: a harness turn runs → `turn/interrupt {threadId, turnId}` (Codex ends that turn's open requests itself). No harness turn runs → nothing (a request still open after its harness turn ended is resolved by Codex itself, 5.5; a prompt written and unconfirmed is settled by the core, 4.4) | The reply `{}` | `done`, `Interrupted {turn}`: the interrupt was written. **The reply "no active turn to interrupt" is the same**: it proves the write and nothing more, and the stop is left to its turn's end ([delivery.md](delivery.md) 5.1). Not the running span, or nothing written: `done`, `AlreadyEnded`. A second stop of a span whose interrupt was written: no second write, "not written: in progress" (4.4) |
 | `answer {request, answer}` | The request is open: the JSON-RPC result for the harness's request id, built from the option named (5.5). Otherwise nothing | 5.5 | `done`, `Answered`; not written (`RequestEnded`); or "in doubt" |
 | `close` | Nothing: the input is closed and the processes are signalled (6.1) | The processes are gone | `closed` |
 
@@ -1014,7 +1078,7 @@ the same `turn/start` sent twice ran two turns. And a `turn/start` while a turn 
   check and its write (measured: it can, with a goal set on the thread), and the prompt
   joins it. Then the echo names a turn that was
   already running. The sidecar reports what happened: `done`, `Prompted {turn: that
-  span}`, and that span's end names the action as `by_action`. The delivery is `taken`
+  span}`, and the daemon joins that span's end to it by that turn. The delivery is `taken`
   in that span and goes on like any other; nothing is written twice and nothing is
   taken back. The same holds when the sidecar already
   knows it is not free as it reads the prompt (an `owed` after a daemon restart): it
@@ -1022,8 +1086,8 @@ the same `turn/start` sent twice ran two turns. And a `turn/start` while a turn 
 
 ### 5.4 A turn the harness starts by itself; the turn's end
 
-A `turn/started` with no prompt of ours pending opens a span with no `by_action`
-(4.5). The sidecar's next `take` says it is not free. `turn/completed` gives the status
+A `turn/started` with no prompt of ours pending opens a span in which nothing of ours
+was taken (4.5). The sidecar's next `take` says it is not free. `turn/completed` gives the status
 (`completed`, `interrupted`, `failed`). **It carries no token usage** (its schema has no
 such field): usage comes in `thread/tokenUsage/updated`, which names the thread and the
 turn. The adapter keeps the last one read for each harness turn and puts it into the
@@ -1318,9 +1382,11 @@ TERM gives no event, so this one deadline stays.
    here nothing of a request is written to the harness; what the adapter writes to ask
    for its exit (step 4) is the one thing that still is.
 2. Everything else it was given and has not finished gets its outcome (runtime.md 12.3,
-   12.5): a message or an answer not yet written "not written (closed)"; a stop
-   `already_ended`; a prompt or an answer written and unconfirmed "in doubt, gone"; a
-   message whose echo was seen and whose span has no output gets that span's end.
+   12.5): a message, an answer or a stop not yet written "not written (closed)"; a
+   prompt, an answer or a stop's interrupt written and unconfirmed "in doubt, gone". Then
+   the span that was open ends `unknown`, and what was taken in it without its evidence
+   (a message without output, a stop whose interrupt was answered) ends `unknown` by that
+   end ([delivery.md](delivery.md) 5.1, row 23).
 3. **A snapshot of the processes tied to this launch, taken now: before the harness's
    input is closed, while the harness lives.** One read of this account's processes
    (for each: pid, start time, parent, session, each process's own values from one call),
@@ -2170,10 +2236,12 @@ a `denied` card is the user's own value, decision 100; it is two-way like the ot
 
 Slice N2.1 (`crates/workriver-sidecar`) is merged with version 1's frames, its file and
 its fixtures. This section is the whole difference between that and what
-[delivery.md](delivery.md) needs. **Verdict: the version stays 1 and the file's `format`
-stays 1.** No sidecar and no file exists outside tests, so the rule "the version changes
-only when the meaning of something existing changes" (3.2) is met by changing version 1
-itself, once, before anything ships. After the first release every line below would be a
+[delivery.md](delivery.md) needs. **Verdict: the version stays 1, and the file's `format`
+goes to 2** (the action row's key, 4.1: what a key means is part of a file's format, and a
+reader of the other format must meet the file as unreadable, not misread it). No sidecar
+and no file exists outside tests, so the rule "the version changes only when the meaning
+of something existing changes" (3.2) is met by changing version 1 itself, once, before
+anything ships; format 1 is not migrated, as no installation has a file of it. After the first release every line below would be a
 new version.
 
 ### 15.1 Stays as it is
@@ -2181,16 +2249,16 @@ new version.
 | What | Why nothing changes |
 |---|---|
 | `hello` and all its fields; `state`, `stopped`, `quota`, `pending_added`, `pending_settled`, `notice`, `compacted`, `head`, `closed` | They report what is so of the agent and its requests. None is about a delivery |
-| `outcome {seq, action, how, again?}` and the spelling of `done`, `not_written` (`closed`, `harness_gone`, `request_ended`, `cannot_read`; `not_supported` is removed) and `in_doubt` (`no_echo`, `gone`) | The reports of 5.1 of delivery.md are these, read anew by the daemon: prompted is "taken", not "delivered" |
-| `turn_ended {seq, turn, how, by_action?, stopped_by?, posts}` | It is the evidence of rows 13, 14 (a stop), 22 and 23 |
+| `outcome {seq, action, how, again?}` and the spelling of `done`, `not_written` (`closed`, `harness_gone`, `request_ended`, `cannot_read`, and the added `in_progress`; `not_supported` is removed) and `in_doubt` (`no_echo`, `gone`) | The reports of 5.1 of delivery.md are these, read anew by the daemon: prompted is "taken", not "delivered" |
+| `turn_ended {seq, turn, how, stopped_by?, posts}` (`by_action` is removed: an end is evidence for every delivery taken in its turn, and names none) | It is the evidence of rows 21 to 23 for a stop and 22 to 23 for a message |
 | `events {after}`, the position, the replay (3.5) | Unchanged |
 | `refused {reason, speaks?, then?}` and the three `then` | Unchanged. What a refused sidecar does with a held prompt has no object any more |
 | `Request {action, generation, what}` and `what`: `prompt`, `stop`, `answer`, `close`, and an unknown one | A delivery handed is this request. An unknown one is a fault, reported "not written: cannot read" (3.2) |
-| The action id's text (3.4): `prompt:<message id>/<recipient code>`, `order:<id>` for a stop and an answer, `close:<agent id>/<generation>` | The id of a delivery's thing fits where the input's id stood. One close per generation whatever asked it, so two closes of one generation have one action |
-| The file: `event` and `action`, their columns, `format`, `raw`, every event kind and body of 4.3 | The file was always the record of what the sidecar did and saw. It is now named as that: evidence |
+| The action id's text (3.4): `prompt:<message id>/<recipient code>`, `order:<id>` for a stop and an answer, `close:<thing>` | The id of a delivery's thing fits where the input's id stood. Each close is its own thing and its own action; the generation's `closed` ends every close of it |
+| The file: `event` and its columns, `raw`, every event kind and body of 4.3; `action` and its columns (its key changes: 15.3) | The file was always the record of what the sidecar did and saw. It is now named as that: evidence |
 | `action.state` `accepted` / `possibly_issued` / `done`, and the five steps of 4.2 | It is how far the sidecar's own write went. It was never the daemon's state, and it is not the delivery's |
 | A turn is the sidecar's span; a stop names a turn's number (4.5, D6) | delivery.md §2 |
-| `RecordRead` and the reader (`recorded`, `page`, `read`, `part`, `head`) | Row 17 uses them |
+| The reader (`evidence`, `notices`, `page`, `read`, `part`, `head`); `RecordRead` and `recorded`, `recorded_at`, `recorded_for` are removed: `evidence` is the one reader of an action row | Row 17 uses them |
 
 ### 15.2 Added
 
@@ -2203,7 +2271,8 @@ table. The last row is new code and no change of the file.
 | **`more`**, daemon → sidecar | `{"method":"more"}`, no params | "There is something" (decision 104). It carries nothing, so nothing is given before `handed` is committed |
 | **`used`**, sidecar → daemon, and the event kind `used` | `{seq, action, turn}`; the row's body `{action, turn}` | "Took effect" is the model's first output (decision 107). Without it the daemon would have to read the output rows of every turn to find the first |
 | **`refused`** as a value of `how` | The bare string `"refused"` | Row 14: "the harness refused it outright" ends "did not take effect". Version 1 had no word for it and said "in doubt" |
-| **A reader of a dead generation's event rows**, in the crate's reader (`file.rs`) | The rows of one generation above a sequence, as the notices they are | 4.2 step 1. The merged reader has `recorded_at`, `recorded`, `recorded_for`, `page`, `read`, `part` and `head`; none returns that, and the mapping from a row to its notice (`notice_of`) lives in the core. New work with its own tests. The file's format does not change |
+| **A reader of a dead generation's event rows**, in the crate's reader (`file.rs`) | The rows of one generation above a sequence, as the notices they are, through the bounded page | 4.2 step 1. The mapping from a row to its notice (`notice_of`) moves out of the core to the crate's `notice.rs`, which both the core and the reader use; the file does not import the core |
+| **`not_written: in_progress`** | The string `"in_progress"` under `not_written` | A second stop of a turn, or a second answer to a request, given by a keeper that broke B5: no attempt was made and the object is not gone (4.4) |
 
 And in the adapter's contract (section 10), which is inside one binary and no door:
 
@@ -2221,8 +2290,11 @@ And in the adapter's contract (section 10), which is inside one binary and no do
 | **A prompt that is read while the sidecar is not free** | `busy`, and the prompt is held and written later | **Never held.** Written if the harness takes input (Codex joins it to the running turn, where it is echoed); "not written" after a close or with the harness gone (4.4). Decided by the user (decision 116) |
 | **An error reply to a prompt's write** | "In doubt" (`no_echo`), settled when the span ends | `refused`, at once |
 | **`done`, prompted** | The daemon read it as "delivered" (`confirmed`, `handed`) | "Taken". "Took effect" is `used` |
-| **An event row above the position, of a generation known dead** | Not applied; only `recorded` was read | Applied from the file before `recorded` (4.2), by the new reader of 15.2 |
+| **An event row above the position, of a generation known dead** | Not applied; only `recorded` was read | Applied from the file before `evidence` (4.2), by the new reader of 15.2, through the bounded page |
 | **A file of a dead generation that cannot be read** | The delivery stayed in progress and the agent was not started | No evidence: `unknown`, a stop too; the agent may be started (4.2) |
+| **The action table's key** | `id`, format 1 | `(id, generation)`, **format 2**: an attempt and its record are of one generation (4.1). A file of format 1 is not migrated: every reader meets it as unreadable, and no writer opens it. The in-place additions to a format-1 file (the `raw` column) go with it |
+| **A stop read after a close; with the harness not up; a second stop** | `done`, `already_ended` | "Not written": `closed`, `harness_gone`, `in_progress` (4.4) |
+| **The reply "no active turn to interrupt"** | `already_ended` | `done`, interrupted: the write is proved, the turn's end decides (5.2) |
 | **An echo that comes after "in doubt"** | Promoted the receipt | Sent as before; the daemon leaves a message `unknown` until `used` (4.4) |
 | **The quota read every 30 minutes** | "While a prompt is held and no `until` is known" | "While something waits (a `more` it could take no message for) and no `until` is known" (8.2) |
 
@@ -2241,7 +2313,8 @@ And in the adapter's contract (section 10), which is inside one binary and no do
 - **No frame carries a delivery's state.** The sidecar never learns `waiting`, `handed` or
   any other state, and needs none.
 - **The sidecar does not order.** It never sees two waiting deliveries, so it has no
-  order number and no rule about one.
+  order number and no rule about one. An `owed` set is acted on in the order the daemon
+  gave it; the close first is the daemon's rule (3.4).
 - **`hello` does not carry the situation.** The first `take` follows `owed` and `events`
   on every binding; folding it into `hello` would make `hello` an ask, and a `hello` is
   also sent by a sidecar that was just refused.
@@ -2259,16 +2332,19 @@ the code; the build finds the rest by the compiler once the two types change.
 |---|---|---|---|
 | `src/protocol.rs` | `ToDaemon::Busy`, with its arm in `ToDaemon::seq()` and its doc; `Unwritten::Withdrawn` | The docs of `Owed` and `Ask` | `ToDaemon::Take`, `ToDaemon::Used`, `FromDaemon::More`, `How::Refused` |
 | `src/core/mod.rs` | `held`, `try_held`, `held_bodies`; the "held" branch of `handle`; the held loop in `settle_all`; the `Busy` arm of `reply_key`; the `Busy` replies of `handle` and `pump`; the branch of `owed` that writes "withdrawn" | `owed` (acts on what it has no row for; withdraws nothing); `handle` (a prompt is written when read, free or not: decision 116); `can_write` becomes the `free` that a `take` states | The `take` at each moment of 4.4 |
-| `src/core/facts.rs` | The calls of `try_held()` in `up()` and at `Fact::QuotaBack` | Both send a `take` instead; `Fact::Refused` gives `How::Refused` (it gives `InDoubt(NoEcho)` today) | `used`, once per prompt, from the new fact |
-| `src/core/notice.rs` | — | — | The notice of a `used` row |
+| `src/core/facts.rs` | The calls of `try_held()` in `up()` and at `Fact::QuotaBack` | Both send a `take` instead; `Fact::Refused` gives `How::Refused` (it gives `InDoubt(NoEcho)` today); `Fact::Withdrawn` of a request with an answer written gives that answer `How::Refused` | `used`, once per prompt, from the new fact |
+| `src/core/notice.rs` | The file: it moves to `src/notice.rs`, at the crate's root | — | — |
+| `src/notice.rs` | — | — | The one decoding of a row (4.2): strict and typed; the notice of a `used` row |
 | `src/adapter.rs` | — | The doc of `Fact::Echo` ("in any of its ways" goes: the item alone) | A fact for the model's first output of a harness turn |
-| `src/file.rs` | — | — | **The reader of a generation's event rows above a sequence, as notices** (15.2). Everything else of the file and the reader stays |
+| `src/file.rs` | The in-place additions to a format-1 file (the `raw` column), and the reader's look for that column; `recorded`, `recorded_at`, `recorded_for`, `RecordRead` | `FORMAT` is 2, the action key `(id, generation)`; `evidence` reads that generation's row and joins `used` to its echo; a row whose header cannot be read is `Item::Unreadable` | **The reader of a generation's event rows above a sequence, as notices** (15.2), through the bounded page |
 | `src/testing.rs` | — | — | A line of the fake harness for the first output |
 
 | Tests and fixtures | |
 |---|---|
 | Fixtures to add | `to_daemon/take.json` (free), `to_daemon/take_busy.json` (not free, a turn, an open request), `to_daemon/used.json`, `to_daemon/outcome_refused.json`, `from_daemon/more.json` |
 | Fixtures to remove | `to_daemon/busy.json`, and its line in the fixtures' README |
+| Fixtures renamed | `to_daemon/outcome_not_supported.json` → `to_daemon/outcome_cannot_read.json` (decision 122) |
+| Fixtures added later | `to_daemon/outcome_in_progress.json`; `unknown/from_daemon_ask_without_what.json` |
 | Fixtures whose meaning changes, bytes unchanged | `from_daemon/owed.json`, `owed_empty.json`, `ask_*.json` |
 | `tests/core.rs` | The held, busy and withdrawn cases go; "an error reply to a prompt write leaves `no_echo` after the span ends" becomes "`refused`, at once"; new: a `take` at each change of the situation (the harness coming up among them), none while not connected, one after each `ask`; a prompt read is written at once, also when the sidecar is not free by then; `used` only for an item that starts after the echo; `used` once per prompt; a late echo after "in doubt" is sent and a `used` after it too |
 | `tests/file.rs` | The case "accepted (held)" goes; new: the reader of a dead generation's rows (none, some, a torn last row, another generation's rows left out) |

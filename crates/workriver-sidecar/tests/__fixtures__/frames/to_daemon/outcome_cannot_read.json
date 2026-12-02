@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "outcome",
+  "params": {
+    "seq": 53,
+    "action": "order:o6",
+    "how": {
+      "not_written": "cannot_read"
+    }
+  }
+}

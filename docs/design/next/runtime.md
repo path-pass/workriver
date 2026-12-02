@@ -49,7 +49,7 @@ The only boundary between the daemon and a harness. JSON-RPC on the WebSocket.
 | Sidecar → daemon, at each connect | `hello {agent, generation, protocol, session?, state, turn, pending, head, harness, version?, runs_model?}` |
 | Daemon → sidecar, the subscription (fixed now, section 12.1) | `owed {requests}` after each `hello`: every delivery handed to this generation that has not ended, close first · `more`: something waits for this agent; no content · `ask {request}`: **one** delivery, in answer to a `take`, sent after its `handed` is committed. A request is `{action, generation}` with `prompt {text}`, `stop {turn}`, `answer {request, option \| answer}` or `close` |
 | Daemon → sidecar, reads (N2) | `read {…}` · `request {request}` · `events {after}` |
-| Sidecar → daemon | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how, by_action?}` · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output in the turn a prompt started) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
+| Sidecar → daemon | `take {free, turn?, open}`: the sidecar asks for one delivery and states its situation · `state` · `pending {added, settled}` · `turn_ended {turn, how, stopped_by?}` (it names no prompt: evidence for every delivery taken in that turn) · `outcome {action, how}` (for a prompt, its echo) · `used {action, turn}` (the model's first output in the turn a prompt started) · `head` · `notice` · `quota {until?}` · `compacted` · `closed {outcome}` |
 
 **The daemon sends and does not wait.** Nothing it sends has a reply it waits for, except
 the reads, which answer the page's reader and write no row. A request's outcome comes back
@@ -1064,7 +1064,8 @@ pub enum Notice {
     State { state: State, turn: u32, session: Option<Session>, runs_model: Option<Model>,
             version: Option<Version>, reason: Option<String> },
     PendingAdded(Pending), PendingSettled(Settlement),
-    TurnEnded { turn: u32, how: TurnEnd, by_action: Option<ActionId> },
+    /// Names no prompt: evidence for every delivery taken in that turn (delivery.md B3).
+    TurnEnded { turn: u32, how: TurnEnd, stopped_by: Option<ActionId> },
     /// The sidecar asks for one delivery and states its situation (12.1 item 3).
     Take { free: bool, turn: Option<u32>, open: Vec<RequestId> },
     Outcome { action: ActionId, how: Outcome },
