@@ -38,7 +38,7 @@ round 3 > revision 3.
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, the action record, models, commands **fixed** |
 | [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and action record, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
-| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation, third draft on the settled delivery, with its review's findings applied; of its proposals (its section 20), 1 to 22 answered by the user, 23 open, to answer yes or no |
+| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation, third draft on the settled delivery, with its review's findings applied; its proposals (its section 20) all answered by the user, none open |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
 | [changes.md](changes.md) | Revisions 3.4, 3.3, 3.2, 3.1, and revision 3's ledger | |
@@ -563,8 +563,7 @@ names its branch, and that branch
 The prefix is the kind of the work, and nothing else records one. **A spike is a line whose
 branch is `spike/…`.** One thing differs for it: `merge request` is refused (section 5.6).
 It ends as every line does, by `line close` with a handoff, which for a spike says what was
-learned, or by `line drop`. **PROPOSED (the designer's; asked as [page.md](page.md)
-section 20, item 23):** no column marks a spike. The
+learned, or by `line drop`. No column marks a spike (the user, 2026-12-03, «可以是可以»). The
 prefix carries it, because the branch is checked at every write and the one rule about a
 spike reads the line's branch.
 

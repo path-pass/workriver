@@ -362,14 +362,16 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .split > .alist { border-right: 1px solid var(--line); overflow: auto; padding: 4px 12px; }
 .split > .aout { overflow: auto; min-width: 0; }
 .alist .aline .acts { flex-basis: 100%; padding-left: 30px; margin: 2px 0 0; }
-.alist .aline.sel { background: var(--sunken); margin: 0 -8px; padding: 7px 8px; border-radius: 6px; }
+.alist .aline.sel { position: relative; margin: 0 -8px; padding: 7px 8px; }
+.alist .aline.sel .n { font-weight: 650; }
 /* code view */
 .codebar { display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 12px; }
 .sel-box { border: 1px solid var(--line-2); border-radius: 6px; padding: 2px 8px; background: var(--surface); }
 .codegrid { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 0; }
 .tree { border-right: 1px solid var(--line); padding: 8px 6px; font-size: 12px; }
 .tree .tr { display: flex; gap: 6px; padding: 2px 6px; border-radius: 6px; align-items: center; }
-.tree .tr.sel { background: none; box-shadow: inset 2px 0 0 var(--ink); font-weight: 600; color: var(--ink); }
+.tree .tr { position: relative; }
+.tree .tr.sel { background: none; box-shadow: none; font-weight: 600; color: var(--ink); }
 .tree .tr .k { font-family: var(--mono); font-size: 11px; width: 12px; }
 .tree .tr .k.a { color: var(--add); } .tree .tr .k.m { color: var(--amber-ink); } .tree .tr .k.d { color: var(--del); }
 .tree .tr .n { margin-left: auto; font-size: 11px; color: var(--ink-2); }
@@ -416,7 +418,7 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .stq { opacity: .7; font-size: 11px; }
 .d-x { background: transparent; border: 1.5px solid var(--line-2); position: relative; }
 .d-x::after { content: ""; position: absolute; left: -2px; right: -2px; top: 2px; border-top: 1.5px solid var(--line-2); transform: rotate(-45deg); }
-.diff .picked { outline: 1.5px solid var(--you); outline-offset: -1.5px; }
+.diff .picked { outline: 1.5px solid var(--ink); outline-offset: -1.5px; }
 .pickbar { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-2); margin: 4px 0; }
 .input pre.draft { margin: 0 0 4px; font: 12px/1.45 var(--mono); white-space: pre-wrap; color: var(--ink); }
 .input .x { color: var(--ink-2); margin: 0 6px 0 2px; }
@@ -480,12 +482,16 @@ body:not(:has(.screen:target)) #s-project { display: block; }
    semibold title, which cannot be read as a state. */
 .rail .row.you, .rail .row.sel, .rail .prow.you, .rail .prow.sel { background: none; }
 .rail .row, .rail .prow { position: relative; }
-.rail .row.sel::before, .rail .prow.sel::before, .rail .phead .po.on::before {
-  content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--rail-ink); }
+/* The picked mark: one straight bar, a separate element with square ends, never a box-shadow on a
+   rounded row (which bends it into a bracket). The same on the left column and in the middle. */
+.rail .row.sel::before, .rail .prow.sel::before, .rail .phead .po.on::before, .rail .foot .fb.on::before,
+.tree .tr.sel::before, .alist .aline.sel::before {
+  content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 0; background: var(--rail-ink); }
+.tree .tr.sel::before { top: 3px; bottom: 3px; background: var(--ink); }
+.alist .aline.sel::before { background: var(--ink); }
 .rail .row.sel .title, .rail .prow.sel b { font-weight: 650; color: var(--rail-ink); }
 .rail .row:not(.sel) .title { color: color-mix(in oklch, var(--rail-ink) 88%, var(--rail)); }
 .rail .foot .fb.on { background: none; box-shadow: none; color: var(--rail-ink); font-weight: 650; position: relative; }
-.rail .foot .fb.on::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--rail-ink); }
 /* level two: the project is the column's head, a level above its intents */
 .rail .phead { padding: 0 8px 10px; border-bottom: 1px solid var(--rail-line); margin-bottom: 6px; }
 .rail .phead .back.hb { margin: 0 0 8px; }

@@ -22,9 +22,6 @@ Screens to look at: [page-mock/index.html](page-mock/index.html), a static pictu
 design (plain HTML and CSS, no script, made-up data, Chinese UI text, light and dark). It
 draws the user's answers to PROPOSED 1 to 20 (21 and 22, answered later, are not drawn);
 nothing else in it is decided by being drawn.
-Where it and this text differ, the text holds: the mock still draws the primary button, a
-switch's picked choice, links and picked diff lines in violet, which section 2 takes away
-from violet.
 
 Marks: **[one-way]** a choice later work builds on and could not undo without changing a
 contract (section 17 collects them); **[two-way]** a name, a number, a placement;
@@ -110,14 +107,15 @@ Added after the third draft (the user, on its mock):
     floating "add to message / copy" on picked lines and the file row's entry.
 23. **The design review of the third draft, applied** (the manager's decisions on its
     findings): a reference is one line with no details and may carry the one direct action
-    on its thing (3.2); colour means state only, so picked and focused are drawn with the
-    ink mark everywhere and violet means only "waits for you" (2, 4, 5.1, 5.2, 13); a
+    on its thing (3.2); picked and focused are drawn with the ink mark everywhere, and
+    violet marks where the user acts (the user, 2026-12-03; 2, 4, 5.1, 5.2, 13); a
     machine offline is orange everywhere (4); decision 127 places the notice of a failed
     answer, stop or close (7.1); size in a new intent's form and its edit (4).
-24. **PROPOSED 21 and 22 answered** (the user, 2026-12-03): an id in a message's prose is
-    drawn as its name, an id inside code is shown as written with a hover hint that names
-    it (3.4); the recipient is chosen in one place, the chip before the box, and an agent
-    named in the text is a reference that prompts nobody (7.1).
+24. **PROPOSED 21, 22 and 23 answered** (the user, 2026-12-03): an id in a message's prose
+    is drawn as its name, an id inside code is shown as written with a hover hint that
+    names it (3.4); the recipient is chosen in one place, the chip before the box, and an
+    agent named in the text is a reference that prompts nobody (7.1); no column marks a
+    spike (README 5.3). Nothing in section 20 is open.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -164,7 +162,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 
 | Present | In N4 | Why |
 |---|---|---|
-| `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). **Two roles change meaning.** Orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed, cannot complete or cannot be reached" (a machine offline is orange everywhere, section 4). Violet (`--you`, "waiting for you, and what you picked") means **only "waits for you"**: what took it without being a state (the selection outline, the file picked in the tree, the focus ring, the primary button, a switch's picked choice, a link) takes the ink mark (`--ink`; on the dark left column its own ink), section 4. `presentation.md` changes with N4 (section 19, item 13) | No terminal; colour means state only |
+| `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). **Two roles change meaning.** Orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed, cannot complete or cannot be reached" (a machine offline is orange everywhere, section 4). Violet (`--you`, "waiting for you, and what you picked") changes only in "picked": **violet marks where you act**: what waits for you, and the primary action (the primary button, a switch's picked choice, a link). What is picked (a row, a node's ring, a file, picked lines) and the focus ring take the ink mark (`--ink`; on the dark left column its own ink), section 4. `presentation.md` changes with N4 (section 19, item 13) | No terminal; colour means state, violet where you act (the user, 2026-12-03) |
 | `ui/primitives/` (shadcn on Radix), `ui/Icon`, `ui/Tip`, `ui/CopyButton`, `ui/DraftField` | **Kept** | Material |
 | `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram | Messages are Markdown |
 | `attachments/` (Thumbs, Viewer) | **Kept**, reading through R16 | A file belongs to its message |
@@ -404,23 +402,28 @@ the intents are the list under it.
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
   own number and row.
 
-**Colour means state only, on the whole page** (the user, 2026-12-02, asked what the two
-fills of the left column meant, then: «这两个颜色都不需要»). A colour says a state and nothing
-else: the needs-you number and "waits for you" (violet), a state's dot, a machine offline
-(orange). **Where the user is, what is picked and what has focus are drawn with the ink
-mark**, the text's own ink (`--ink`; on the dark left column, the column's ink), which no
-state uses: it cannot be read as a state, and a state's colour stays visible beside it.
-This is the one rule; every place below follows it, none is an exception:
+**Colour means state; violet marks where you act** (the user, 2026-12-02, asked what the
+two fills of the left column meant, then: «这两个颜色都不需要»; and 2026-12-03, to the
+manager's recommendation: «先按你推荐吧 反正ui好改»). A colour says a state: a state's dot, a
+machine offline (orange). **Violet marks where you act**: what waits for you (the needs-you
+number, "waits for you") and the primary action (the primary button, a switch's picked
+choice, its underline, a link). **What is picked and what has focus are drawn with the ink
+mark**, the text's own ink (`--ink`; on the dark left column, the column's ink), which
+neither a state nor an action uses: a picked thing cannot be read as waiting for you, and a
+state's colour stays visible beside it. This is the one rule; every place below follows
+it, none is an exception:
 
 - "Needs you" fills no row: the number at the row's right end says it (below).
-- **A picked row** of the left column: a thin bar (2 px, ink) at the row's left edge, and
+- **A picked row** of the left column: a thin straight bar (2 px, ink, square ends, its own
+  element, never bent by the row's rounded corners) at the row's left edge, and
   the row's title in semibold; it stays visible on any row, needs-you or not. The same
   mark shows the picked "项目页" in level two's head and the footer's "机器" while the
-  machines are open, and the picked file in the code view's tree (5.2).
+  machines are open, the picked file in the code view's tree (5.2) and the picked agent in
+  the agents view (5.3).
 - **A picked node**: a 2 px ink ring on its border; the nodes of a line picked in the key:
   a 2 px ink frame 2 px outside the node, the rest dimmed (5.1).
-- **The focus ring** (13), a switch's picked choice, the primary button: ink; a link is
-  ink, underlined.
+- **The focus ring** (13): ink. The primary button, a switch's picked choice and a link stay
+  violet: they are where the user acts, not what is picked.
 - A row takes a quiet fill only under the pointer (hover), never as a lasting mark.
 
 **The needs-you number: one meaning, one look.** The user, 2026-12-02: «现在的UI的数字有点迷惑
@@ -1384,9 +1387,10 @@ Not the user's to decide.
     project**. Measure with the large set.
 12. **Archived to-dos** (6.1, decision 135): done in this draft: R21 now reads the archived
     to-dos and their count, data.md 6.1 names the index, and W18 has `todo restore`.
-13. **presentation.md changes with N4** (section 2): violet (`--you`) means only "waits for
-    you"; the selection outline, the file selected in the tree, the focus ring, the
-    primary button, a switch's picked choice and a link take the ink mark; orange (`--hold`)
+13. **presentation.md changes with N4** (section 2): violet (`--you`) changes only in
+    "picked": it marks where the user acts (what waits for you, the primary button, a
+    switch's picked choice, a link); the selection outline, the file selected in the tree
+    and the focus ring take the ink mark; orange (`--hold`)
     means "look at this: it cannot be confirmed, cannot complete or cannot be reached". Its
     colour table is rewritten when N4's page is built, with this file's rules moved into
     `docs/design/ui/`.
@@ -1420,10 +1424,10 @@ of their own. Names change none since decision 133: data.md 3 and the
 command line stay as they are. The flow as one DAG moves the large intent's layout risk
 onto dagre with 1,500 nodes in one graph (section 15, item 16): measure it first.
 
-**PROPOSED: choices of this file the user has not confirmed.** One line each, to answer
-yes or no. **The user answered 1 to 20 on 2026-12-02 and 21 and 22 on 2026-12-03**; each
-says how. Only **23** (from the review of the third draft) is open; the manager recommends
-"yes". The mock draws each answer as answered; it does not draw 21 to 23.
+**PROPOSED: choices of this file put to the user.** One line each, to answer
+yes or no. **Nothing is left open**: the user answered 1 to 20 on 2026-12-02 and 21 to 23
+on 2026-12-03; each says how. The mock draws each answer as answered; it does not draw 21
+to 23.
 
 1. （用户 2026-12-02 已答：«替换»，决定 128。）点流程里的任务时，它的线程在右栏打开、替换频道，顶上有“← i14 频道”，一次只看一个对话。
 2. （用户 2026-12-02 已答：«可以»，决定 128。）“代码”一次看一条线：按分支选，看它相对基线的改动或其中一个提交；左边改动的文件树、右边 diff，沿用现在的代码视图；没有仓库的线不出现。
@@ -1447,4 +1451,4 @@ says how. Only **23** (from the review of the third draft) is open; the manager 
 20. （用户 2026-12-02 已答：«agent视图保持原样吧， 对话里的长id才自动转换 怎么样»。）agent 输出视图照 agent 写的、运行的原样显示，完整 id 都是文字，里面哪儿都不画小块（命令、输出、它自己写的话和思考都一样）；只有对话（频道和线程里的消息、卡片）把完整 id 画成小块。一条规则：对话把 id 画成名字，输出是记录。
 21. （用户 2026-12-03 已答：«行，按你的»。）一条规则：消息正文里的 id 画成名字；代码里（围栏代码块或行内反引号）的 id 照原样显示成完整 id，可以照原样复制；在代码里的完整 id 上悬停会提示它是哪个任务 / intent / agent（名字和标题；读不到时写“不在这里”）。
 22. （用户 2026-12-03 已答：«ok»。）收件人只在一个地方选：输入框前的小块（点它，或在输入框最前面打“@”，打开选择器）；正文里提到的 agent，不管是打“@”还是直接写名字，都只是引用：画成小块、发送时存成引用，不叫起它，也不改收件人；输入框下面一行写明谁会收到。
-23. README 5.3：没有任何列标记 spike，分支前缀 `spike/` 就是它的标记。（manager 建议：是。）
+23. （用户 2026-12-03 已答：«可以是可以»。）README 5.3：没有任何列标记 spike；分支前缀就是工作的种类，不在 `feat/`、`fix/`、`chore/`、`spike/` 之内的分支会被拒绝。
