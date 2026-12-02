@@ -87,6 +87,10 @@ Added after the third draft (the user, on its mock):
 17. **Lines have no colour** (the user's answer to PROPOSED 10, section 5.1): a node says
     its line by its branch; one line is seen by clicking its entry in the key (its nodes
     framed in ink, the rest dimmed); the key folds to "▸ 8 条线" and is remembered.
+18. **Answers to PROPOSED 11, 12 and 13** (the user, 2026-12-02): the waiting list as
+    proposed; an agent's or the system's message to an agent shows its state only while
+    not ended or after a failure (7.1); the stop's sentence is a hint shown only while
+    something waits (5.3).
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -539,7 +543,7 @@ agent, section 14.1). Quiet lines under the state, each shown only when it holds
 | Deliveries wait for it | "3 waiting", which opens the waiting list (below) |
 | A waiting delivery is one its running sidecar did not state it can carry (decision 122) | "its running sidecar is older: 1 waits for its restart" (a message or a close), or "…: 1 cannot be carried by this run" (an answer or a stop, which ends with this run) |
 
-**The waiting list** (PROPOSED 11), at the top of the agent's output view, folded to its
+**The waiting list** (the user, 2026-12-02: «行»), at the top of the agent's output view, folded to its
 count: everything that waits for this agent, in the order it will be handed (B6: the order
 number, then the arrival number), so the place shown is the real one. Each row is a
 reference (section 3.2): its place ("1st"), its kind (message, answer, stop, close), who
@@ -557,8 +561,11 @@ the message's own place are how it shows.
   one written while the turn ended another way: "did not take effect: the turn ended
   another way" (decision 120). After the stop the agent takes the next waiting thing by
   the ordinary rule (decision 110): if the user wrote meanwhile, that message comes next;
-  if not, what waited goes on. The stop's confirm is none, so the line says this beside
-  the button: "stops this turn; what waits for it goes on".
+  if not, what waited goes on. The stop asks nothing. **Its hint** (the user, 2026-12-02,
+  «按你的»): "只停这一轮；等着的消息会接着给它" is not a fixed text beside the button; it is the
+  button's hint on hover and on keyboard focus, and **only while something waits for that
+  agent** (its waiting list is not empty, 5.3). With nothing waiting the button has no
+  hint.
 - **Close** asks once. For a manager or a teamlead: "Close it? Its turn is stopped and its
   processes are ended. It stays closed until you start it again." For a worker: "Close
   worker-3? Its turn is stopped and its processes are ended. It stays closed: nobody can
@@ -729,10 +736,16 @@ conversation stays the one that was open.
   you"), its text as Markdown with its references drawn as chips (a task: `i14#5` and its
   title; an agent: its mark and name; section 3.4), its attachments, its state line
   (section 9), "reply in thread" with the reply count.
-- **Its state line** is on every message that has an agent or a role as its recipient: in
-  full on the user's own; on anyone else's, the same words in the quiet form (PROPOSED
-  12), so that an agent's or the system's message that waits or did not get through can be
-  seen as such (B7: a message the system wrote only shows its state).
+- **Its state line** (the user, 2026-12-02: «行», to the manager's amendment). **On the
+  user's own message** that has an agent or a role as its recipient: always, in full
+  (section 9), with "take back" while it waits. **On a message an agent or the system sent
+  to an agent**: only while its delivery has not ended (not delivered, in progress) or
+  when it ended in a failure (did not take effect, cannot be confirmed, not delivered with
+  a reason, that is `moot`); **once it took effect it shows nothing**. In the quiet form
+  (smaller, the second ink), never with "take back": only the sender may take back
+  (W25). So an agent's or the system's message that waits or did not get through can be
+  seen as such (B7: a message the system wrote only shows its state), and the channel is
+  not filled with "took effect".
 - **A long message** (over 4 KB): its beginning, at most 12 lines or 1,200 characters, and
   "show all" (perf.md 3.4).
 - **System messages** are cards (section 8). A notice of a record whose one place is
@@ -1297,9 +1310,9 @@ yes or no. The mock draws each as proposed.
 8. （用户 2026-12-02 已答：«行»，决定 128。）任务的名字用 `i14#5`（intent 编号 + intent 内从 1 起的任务号），名字里不带线；intent 写作 `i14`；页面和 agent 都只用这一种写法。
 9. （由决定 133 回答，取代原提议：agent 看到的和写的都只用完整 id；`i14#5` 只是页面对 id 的画法，页面把 id 画成小块，你在输入框里打的名字在发送时换成完整 id；命令行、chat 的 post 和后台逻辑都不变。）
 10. （用户 2026-12-02 已答：问了«unit过多颜色不够怎么办»，对 manager 的方案说«行»。改成：线没有颜色，节点上只写分支名；点图例里的一条线，它的节点加深色框、其余变淡；图例可以整个收起成“▸ 8 条线”，页面记住。）
-11. agent 输出视图的顶上放“等着给它的东西”列表，按真正的投递顺序列出（第几位、种类、谁发的、第一行、等了多久、回来过几次、为什么卡住），默认折叠成一个数字。
-12. agent 和系统发给 agent 的消息也显示同样的投递状态，用更淡的写法；你自己的消息显示完整的状态行。
-13. “停止这一轮”按钮旁写一句“只停这一轮；等着的消息会接着给它”，提示决定 110 的后果。
+11. （用户 2026-12-02 已答：«行»，照提议做。）agent 输出视图的顶上放“等着给它的东西”列表，按真正的投递顺序列出（第几位、种类、谁发的、第一行、等了多久、回来过几次、为什么卡住），默认折叠成一个数字。
+12. （用户 2026-12-02 已答：«行»，按 manager 的修改。）agent 和系统发给 agent 的消息，只在投递还没结束（未送达、处理中）或以失败结束（没有生效、无法确认、带原因的未送达）时显示状态，用更淡的写法，没有“收回”；已生效的什么都不显示。你自己的消息一直显示完整的状态行。
+13. （用户 2026-12-02 已答：«按你的»，按 manager 的修改。）“只停这一轮；等着的消息会接着给它”不是按钮旁的固定文字，而是按钮在悬停和键盘聚焦时的提示，并且只在有东西等着给这个 agent 时才出现；没有等着的就没有提示。
 14. 左栏第一层点一个项目，既进入第二层，也同时选中这个项目（中栏显示项目、右栏显示项目频道）；返回第一层时中栏和右栏不变，直到再选别的；第一次打开、没有上次的位置时，中栏写“选一个项目”。
 15. （用户 2026-12-02 改了，不再是提议：左栏底部一行只放“机器”和“设置”两个按钮；“＋ 项目”放到第一层项目列表的标题行。）
 16. （用户 2026-12-02 已答：暂时要。写成“其他项目 1”，不靠悬停说明。）

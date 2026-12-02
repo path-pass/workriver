@@ -531,3 +531,7 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .linekey .lk.more { color: var(--ink-2); text-decoration: underline dotted; text-underline-offset: 3px; }
 .linekey .kfold { margin-left: auto; color: var(--ink-2); font-size: 11px; cursor: pointer; white-space: nowrap; }
 .linekey.folded .lk.fold { border-style: dashed; color: var(--ink); cursor: pointer; }
+/* the stop button's hint: shown on hover and focus, only while something waits for the agent */
+.btn.focus { outline: 2px solid var(--line-2); outline-offset: 1px; }
+.btn .hint { position: absolute; left: 0; top: calc(100% + 6px); z-index: 4; white-space: nowrap; padding: 4px 8px; border-radius: 6px;
+  background: var(--ink); color: var(--surface); font-size: 11px; font-weight: 400; box-shadow: var(--shadow); }
