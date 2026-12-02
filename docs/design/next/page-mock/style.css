@@ -476,3 +476,27 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .rail .lvl { display: flex; justify-content: space-between; align-items: center; margin: 2px 8px 4px; padding: 0 8px; }
 .rail .lvl .add { font-size: 14px; line-height: 20px; width: 22px; text-align: center; border-radius: 5px; color: var(--rail-ink-2); }
 .rail .lvl .add:hover { background: var(--rail-2); color: var(--rail-ink); }
+/* u149#14: no row is filled. A colour on the left column means a state (the needs-you number, the
+   state's dot); "picked" is position, drawn as a thin neutral bar at the row's left edge and a
+   semibold title, which cannot be read as a state. */
+.rail .row.you, .rail .row.sel, .rail .prow.you, .rail .prow.sel { background: none; }
+.rail .row, .rail .prow { position: relative; }
+.rail .row.sel::before, .rail .prow.sel::before, .rail .phead .po.on::before {
+  content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--rail-ink); }
+.rail .row.sel .title, .rail .prow.sel b { font-weight: 650; color: var(--rail-ink); }
+.rail .row:not(.sel) .title { color: color-mix(in oklch, var(--rail-ink) 88%, var(--rail)); }
+.rail .foot .fb.on { background: none; box-shadow: none; color: var(--rail-ink); font-weight: 650; position: relative; }
+.rail .foot .fb.on::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--rail-ink); }
+/* level two: the project is the column's head, a level above its intents */
+.rail .phead { padding: 0 8px 10px; border-bottom: 1px solid var(--rail-line); margin-bottom: 6px; }
+.rail .phead .back.hb { margin: 0 0 8px; }
+.rail .phead .pt { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+.rail .phead .pt b { font-size: 17px; font-weight: 650; letter-spacing: .01em; }
+.rail .phead .pmenu { margin-left: auto; width: 24px; height: 22px; line-height: 20px; text-align: center; border-radius: 5px; color: var(--rail-ink-2); }
+.rail .phead .pm { padding: 2px 8px 0; font-size: 12px; color: var(--rail-ink-2); }
+.rail .phead .po { position: relative; display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 5px 8px; border-radius: 6px; font-size: 12px; color: var(--rail-ink); }
+.rail .phead .po .q { color: var(--rail-ink-2); }
+.rail .phead .po .go { margin-left: auto; color: var(--rail-ink-2); }
+.rail .phead .po:hover { background: var(--rail-2); }
+.rail .phead .po.on { font-weight: 650; }
+.rail .phead .po.on .q { font-weight: 400; }

@@ -70,6 +70,10 @@ Added after the third draft (the user, on its mock):
     a machine mark, and in the middle's title with its state and a link.
 12. **The left column's footer** (section 4): one row, "机器" (its trouble said in words)
     and "设置"; "＋" for a project moved to the head of the project list.
+13. **No row fills, and the project is level two's head** (section 4): neither "needs
+    you" nor "picked" fills a row; picked is a thin neutral bar and a semibold title. At
+    level two the project is the column's head (back, name, manager, its menu and
+    "项目页"), the intents the list under it.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -254,16 +258,26 @@ are listed (decision 101).
   - **"设置"** (theme, language, sound), at the row's right end.
   Picked (the machines open in the middle), "机器" is drawn as a picked row is.
 
-**Level two: one project's intents.**
+**Level two: one project's intents.** The user, 2026-12-02: «project和intent不要放在同一层级».
+The project is **the column's head**, a level above, not one more row among its intents;
+the intents are the list under it.
 
-- **At the top**: "← 所有项目" (back to level one), and at the row's right end, when not
+- **The head**, fixed under "go to" (it does not scroll with the list), closed by a
+  hairline:
+  - "← 所有项目" (back to level one), and at the row's right end, when not
   zero, "其他项目" followed by the needs-you number of the **other** projects, so a gate
   elsewhere still shows and the number says whose it is (the user, 2026-12-02: yes for
   now). Esc on the left column also goes back.
-- **Then the project itself**, one row: its title and its menu "⋯" (settings, W2 to W5:
-  title, the manager's and the teamlead's default harness and model, ask or auto,
-  repositories, per-machine approval mode, archive; start the manager again, W6), and its
-  manager's line. A click on it picks the project (middle 6.1, right its channel).
+  - The project's name as the column's title (larger than a row's title, 17 px against
+    13 px) and its menu "⋯" (settings, W2 to W5: title, the manager's and the teamlead's
+    default harness and model, ask or auto, repositories, per-machine approval mode,
+    archive; start the manager again, W6).
+  - Its manager's line (the crown, its state; "start again" when stopped or closed).
+  - **"项目页"**, then quietly "频道 · 合并 · 待办 · manager" and "›": the action that picks
+    the project itself (middle 6.1, right its channel). Picked, it is drawn as a picked row
+    is (below).
+- **The list's head**: "intent" and, at its right end, "＋" (new intent, W8: title, goal,
+  the teamlead's harness and model), as level one's list has "项目" and "＋".
 - **Its intents**, one row each: its name `i14` in mono (section 3.4), title cut to one
   line and, at the first line's right end, its needs-you number when not zero; then one
   quiet line: its state in words (README 5.2's table, the first that holds; "needs you"
@@ -273,7 +287,7 @@ are listed (decision 101).
   2026-12-02: «intent没显示在哪台机器».) An abandoned intent with agents still to close shows "closing N agents" until N
   is zero.
 - **Order**: by rank. Drag a row, or Alt+↑/↓ on it, to rank (W11). Drafts are in the list.
-- **The picked row** opens to two more lines: its teamlead's name (a chip that opens the
+- **The picked row** (the bar and the semibold title above) opens to two more lines: its teamlead's name (a chip that opens the
   agents view) and its row menu "⋯": edit title, goal and delegation note (W9; the note is
   `brief`), the teamlead's harness and model (W10, draft only), delegate to a machine (W12,
   draft only: a select of the registered, active machines), start again (W13), abandon
@@ -282,12 +296,24 @@ are listed (decision 101).
   refused one shows the refusal's words in the dialog. Where the state itself calls for
   one (start failed, teamlead closed, stuck with the teamlead stopped, finished with the
   manager), that action is also a button on the row's state line.
-- **"+ intent"** under the list (W8: title, goal, the teamlead's harness and model).
 - **Ended intents** (done, abandoned) are behind "ended (N)" at the end of the list,
   folded, read in pages.
 - **A superseded number is one row**: the present attempt. Its earlier attempts are under
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
   own number and row.
+
+**No row is filled with a colour** (the user, 2026-12-02, asked what the two fills meant,
+then: «这两个颜色都不需要»). On the left column a colour says a state: the needs-you number,
+a state's dot, a machine offline in red. So:
+
+- "Needs you" fills no row: the number at the row's right end says it (below).
+- **"Picked" is shown as position, not as a colour**: a thin bar (2 px, the column's ink,
+  not violet) at the row's left edge, and the row's title in semibold. It cannot be read
+  as a state, because no state is drawn that way, and it stays visible on any row,
+  needs-you or not. The same mark shows the picked "项目页" in level two's head and the
+  footer's "机器" while the machines are open.
+- A row takes a quiet fill only under the pointer (hover) or keyboard focus, never as a
+  lasting mark.
 
 **The needs-you number: one meaning, one look.** The user, 2026-12-02: «现在的UI的数字有点迷惑
 看不懂数字的意思», «不需要明细，右边的需要你就不需要数字了；数字的样式不好看».
@@ -864,14 +890,14 @@ answer comes back at once and a refusal shows in place.
 
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
-| W1 | Add a project | Left, "+ project" | — | In place |
-| W2 | Edit a project | Left, the project's "⋯" → settings | — | In place |
+| W1 | Add a project | Left, level one, "＋" on the project list's head | — | In place |
+| W2 | Edit a project | Left, level two's head, "⋯" → settings | — | In place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W4 | A project's approval mode on a machine | Project settings; a machine's card (middle) | — | In place |
 | W5 | Archive | Project settings | once | In place |
 | W6 | Start the manager again | The manager's line (project middle, manager), the project's "⋯" | — | In place, then the line |
 | W7 | Register, remove a machine | Machines (middle) | remove: once | In place |
-| W8 | New intent | Left, "+ intent" | — | In place |
+| W8 | New intent | Left, level two, "＋" on the intent list's head | — | In place |
 | W9 | Edit title, goal, delegation note (`brief`) | The intent's row "⋯" | — | In place |
 | W10 | The teamlead's harness and model | The intent's row "⋯", draft only | — | In place |
 | W11 | Rank | Drag or Alt+↑/↓ on the left | — | In place |
