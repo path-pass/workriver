@@ -94,6 +94,8 @@ Added after the third draft (the user, on its mock):
 19. **PROPOSED 14 and 18 answered; decision 134** (6.1, 8.1): a to-do's start posts a
     record card in the project channel, whoever starts it; the page picks the draft only
     when the user started it.
+20. **PROPOSED 20 answered** (3.4, 5.3): the conversation draws ids as names; an agent's
+    output shows full ids as text and draws no chip at all.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -241,8 +243,13 @@ attempt's task keeps its own name with "以前的尝试" after it (decision 81),
 does not move when an intent is superseded. **An id that is not in this copy, or that the
 reader may not read, is drawn as "不在这里"** (the id's first 8 characters in mono, quiet,
 no title, no link): an id carries no right, and its name and title come only through the
-reader's view (`App::view`). Ids inside a fenced code block are left as written (PROPOSED
-20).
+reader's view (`App::view`). Ids inside a fenced code block of a message are left as
+written: it is quoted code (PROPOSED 21).
+
+**One rule: the conversation draws ids as names; the output is the record** (the user,
+2026-12-02, answering PROPOSED 20: «agent视图保持原样吧， 对话里的长id才自动转换 怎么样»). Only the
+conversation, its messages in channels and threads and its cards, draws a full id as its
+chip. An agent's output view draws none (below).
 
 **(b) Typing a name.** When the user types `i14#5` or `i14` in the input box, or picks one
 from the completion "#" opens, the page shows it as the chip it resolves to in the
@@ -264,11 +271,10 @@ messages, names to ids for the input box. **Nothing in the daemon's logic, in ch
   kind; **there is no request per id**. Typed names are resolved by one read for the
   names in the box at sending (`GET /api/names`), and the completion by the same read as
   the user types. Section 19, item 8.
-- **An agent's output** (section 5.3) shows what the agent really wrote and ran: the full
-  ids in its commands and their output stay as they are. PROPOSED 20: the page draws
-  chips over full ids in the agent's own prose there (its messages and its reasoning
-  text, as in a message), and **not** inside a command, its arguments or its output,
-  which are a record and stay verbatim.
+- **An agent's output** (section 5.3) shows everything as the agent wrote and ran it:
+  full ids stay as they are, as text, **with no chip anywhere in it**: not in a command,
+  its arguments or its output, and not in the agent's own text or its thinking. The output
+  read therefore carries no map of names.
 
 ## 4. The left column (R1): two levels
 
@@ -592,7 +598,7 @@ the message's own place are how it shows.
 
 **The output** (R13), beside the list, for the agent picked:
 
-- At its top: the agent's task (its chip) or "no task"; the waiting list, folded to its
+- At its top, above the record and drawn by the page: the agent's task (its chip) or "no task"; the waiting list, folded to its
   count (above); and, read when the view opens and by "read again" (never polled), its
   processes: pid, started, command, how found (marker, second marker) — this machine only.
 - Windowed, read from the end in pages (at most 500 rows or 4 MiB, sidecar.md 7), older on
@@ -601,7 +607,7 @@ the message's own place are how it shows.
   | Row kind | Drawn as |
   |---|---|
   | `prompt` | "prompt", its text folded to its first lines, and the message it came from (a link) |
-  | `message`, `delta` | The agent's text as Markdown; deltas of one item joined into one growing block |
+  | `message`, `delta` | The agent's text as Markdown, as it wrote it: a full id stays a full id, never a chip (section 3.4: the output is the record); deltas of one item joined into one growing block |
   | `reasoning` | "thinking", folded |
   | `tool` | One block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; the command and cwd; the output folded to 12 lines with "show all"; a file change's diff by diff2html, or as raw text when it cannot be drawn (the user's decision of 2026-11-29); a running command: "running for 1 min 20 s" |
   | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation |
@@ -1283,7 +1289,8 @@ Not the user's to decide.
    **batched named reads of tasks, intents and agents by a set of ids** (each with its
    page name, title and attempt, through `App::view`), if `work` and `agents` have none;
    and a read of an intent by (project, `no`) and of a task by (intent, `no`) for typed
-   names. The same map for an agent's output page if PROPOSED 20 is yes.
+   names. Only for the conversation: an agent's output page has no map (PROPOSED 20
+   answered: the output is the record).
 9. **Where the notice for a failed answer, stop or close is posted** is delivery.md section
    10's proposal; the page draws whatever is confirmed.
 10. Done in the second draft and kept: sidecar.md 6.4's force-ended worker (nobody starts
@@ -1331,4 +1338,5 @@ yes or no. The mock draws each as proposed.
 17. （用户 2026-12-02 已答：«17 行»。）窄屏底栏上“需要你”的数字放在“项目”上，是所有项目的总数；“对话”上不带数字，和宽屏右栏的标签一致。
 18. （用户 2026-12-02 已答：«18 行»，你点“开始”后页面选中新草稿；manager 开始的待办页面不动（你问了«让manager开始他的时候呢»，决定 134），两种情况都在项目频道留一张记录卡。）在待办上点“开始”后，页面直接选中新建的草稿 intent（左栏选中它，中栏显示它空的流程和“委派到机器才开始”，右栏显示它的频道）。
 19. （用户 2026-12-02 已答：«行»，按 manager 的修改，决定 135。）待办列表下面折叠一行“已归档 (N)”，展开后按归档时间倒序列出已归档的待办；每条有“恢复”，恢复后回到待办列表的末尾（你和 manager 都能做，权限和归档一样）；不能直接从这里开始。
-20. 只在说明性的文字里把完整 id 画成小块：消息正文和 agent 输出里它自己写的话；消息里的代码块，以及 agent 输出里的命令、参数和命令输出，都照原样显示完整 id，不画小块。
+20. （用户 2026-12-02 已答：«agent视图保持原样吧， 对话里的长id才自动转换 怎么样»。）agent 输出视图照 agent 写的、运行的原样显示，完整 id 都是文字，里面哪儿都不画小块（命令、输出、它自己写的话和思考都一样）；只有对话（频道和线程里的消息、卡片）把完整 id 画成小块。一条规则：对话把 id 画成名字，输出是记录。
+21. 消息里围栏代码块中的完整 id 照原样显示，不画小块，因为那是引用的代码。
