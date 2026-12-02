@@ -1,4 +1,4 @@
-# next, revision 3.4: performance on a large data set
+# next, revision 3.5: performance on a large data set
 
 **Status: the numbers are the user's and are fixed.** The way of measuring is direction for
 N4 (one machine) and N5 (across machines); what it needs of the tables is fixed now
@@ -51,7 +51,7 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 | 4 | Opening a task thread (the long one) | Click → usable | 200 ms | 500 ms |
 | 5 | Opening a task's detail | Click → usable | 200 ms | 500 ms |
 | 6 | My own message appears in the channel, marked "not delivered" | Send → drawn | 100 ms | 200 ms |
-| 7 | "Not delivered" becomes delivered, one machine | Send → the mark changes | 100 ms | 300 ms |
+| 7 | "Not delivered" becomes "in progress" (handed), one machine | Send → the mark changes | 100 ms | 300 ms |
 | 8 | The same, across machines | Send → the mark changes | round trip + 100 ms | round trip + 500 ms |
 | 9 | Someone else's new message, written → shown, one machine | The writer's commit → drawn | 300 ms | 1 s |
 | 10 | The same, across machines | The same | 500 ms | 1.5 s |
@@ -63,10 +63,16 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 | 16 | **The workflow graph's first layout** of the large intent; a placeholder shows until then | The data arrives → laid out | 1 s | 1.5 s |
 
 - "Usable" means the expected elements are in the DOM with their content and take a click.
-- **"Delivered" in 7 and 8 means handed to the agent**, not merely placed in the channel.
-  The scenario uses a scripted agent that is already idle. The two moments before it are
-  reported too: drawn optimistically, placed in the channel. A busy agent is a separate
-  scenario with no target.
+- **The mark in 7 and 8 changes when the delivery is `handed`** ([delivery.md](delivery.md)),
+  not when the message is placed in the channel. The path measured is: arrival, `more`,
+  the sidecar's `take`, the unit that writes `handed`. The scenario uses a scripted agent
+  whose sidecar is bound and says free. The moments before it are reported too: drawn
+  optimistically, placed in the channel, arrived (`waiting`). An agent in a turn is a
+  separate scenario with no target: its message waits, and the page shows its place and
+  how long.
+- **"The next for this agent that fits" is one seek** on the partial index of `delivery`
+  ([data.md](data.md) section 6.2), whatever the number waiting: asserted by query plan
+  with 10,000 waiting for one agent.
 - Item 15 also requires that only requests belonging to that view are made; the script
   counts them.
 - **"Many things changing at once" has no number of its own.** It is a test condition: 60
@@ -166,8 +172,3 @@ data set.
   either synced table alone cannot say which requests have no merge row. If this becomes
   too costly, the store can run an owner's derive step inside an apply, and merges can then
   keep a local table of unqueued requests that the page can seek.
-- **N5, late message bodies.** When the orderer's stream arrives before the writer's, each
-  hand-over searches the remaining late bodies for the lowest `pos`. Draining 250, 500 and
-  1,000 took about 1.1, 4.4 and 17.4 million SQLite VM steps respectively. To avoid reading
-  that suffix at each receipt, chat could record late bodies by `pos` as the search passes
-  them, seek the first, and drop each entry when its receipt is written.
