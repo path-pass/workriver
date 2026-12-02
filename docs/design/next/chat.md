@@ -1,4 +1,4 @@
-# next, revision 3.4: chat — channels and threads
+# next, revision 3.5: chat — channels and threads
 
 **Status: FIXED NOW**, except section 9 (the page's components), which is direction for N4.
 The main document is [README.md](README.md).
@@ -7,6 +7,11 @@ Chat is one module, the crate `workriver-chat`. It owns its tables. The work rul
 agent runtime, the page service and the command line use it through the functions of
 section 4 and never read or write its tables. It is a concrete service, not a plug-in
 interface.
+
+**Chat does not deliver.** How a message addressed to an agent reaches it, and the state
+the page shows for it, is [delivery.md](delivery.md), the same for a message as for an
+answer, a stop and a close. Chat writes the message with its order number, gives the form
+it is handed in, and says whether a turn answered it.
 
 ## 1. Shape **[one-way]**
 
@@ -43,10 +48,12 @@ interface.
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `recipient_side?` | The side that answers for that recipient: `hub`, or the team's machine. Fixed when the message is written. Empty for `human` and for none |
+| `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 6). **`post` computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
 | `ord?`, `void_at?` | When it is an input: [inputs.md](inputs.md) section 1.1. Every message written in P has an `ord`, and no other message has one; the write refuses either mismatch (section 4) |
-| `resend_of?` | The message this one re-sends |
+| `resend_of?` | Built for resending, which is not done (the user's decision 113). Nothing sets it |
 
-- Insert only. No edit, no delete. `void_at` is the one column that changes.
+- Insert only. No edit, no delete. `void_at` is the one column that changes: the request
+  to take the message back ([inputs.md](inputs.md) section 1.5).
 - **A message has at most one @ recipient.** A name in the text is not an @. The page's
   input box lets the user pick one; `workriver chat post --to` takes one.
 - A reference in the text is written `<@agent:ID>`, `<@human>`, `<#task:ID>`; what is stored
@@ -62,8 +69,11 @@ interface.
 
 - `agent:<id>` is that agent and no other, for ever. Its side is where that agent lives.
 - `manager` and `teamlead` are the role. The side is `hub` for `manager`, the intent's
-  team's machine for `teamlead`. **The role is resolved to an agent when the delivery is
-  accepted**, by that side; the delivery row records which agent and generation.
+  team's machine for `teamlead`. **The role is resolved to an agent by that side**: at the
+  message's arrival when the role has a holder, else when it gets one; until then the
+  delivery is `unclaimed` ([delivery.md](delivery.md) rows 2 and 3). The delivery row
+  records which agent. When that holder is closed or replaced while the message still
+  waits, it goes back to the role with its arrival number kept.
 - **@manager in an intent channel is allowed.** The manager is prompted on the page
   machine's side, wherever the intent runs.
 - `human`: no delivery. The message counts as unread for the user until read (3.3).
@@ -73,8 +83,7 @@ interface.
   what it is given fits: the recipient, its side and the place (`manager` with the page
   machine's side, `teamlead` in an intent channel with the machine of that intent's team,
   the user and nobody with no side), and that a post of the user has a recipient.
-- **Chat does not know who holds a role.** The recipient's side resolves it and passes the
-  agent, with its role, when it asks for or accepts a delivery (section 4).
+- **Chat does not know who holds a role.** The recipient's side resolves it.
 
 ## 3. Order, delivery, read
 
@@ -82,8 +91,8 @@ Three orders, each its own. **[one-way]**
 
 | Order | What it decides | Given by |
 |---|---|---|
-| Acceptance | Which of the user's inputs is looked at first | `ord` ([inputs.md](inputs.md) section 1.6) |
-| Hand-over, per agent | Which waiting message an idle agent gets next | Messages written in P first, by `ord`. For the others, take the head of each channel. Within a channel, placed messages come first by the current orderer's `pos`, then unplaced ones by `created_at` and `id`. If the channel has no orderer now, use `created_at` and `id` for all of them. **Between channel heads, use the message's `created_at`, then its `id`** |
+| Arrival | In which order the user's inputs get their rows on the side they name | `ord` ([inputs.md](inputs.md) section 1.6) |
+| Handing, per agent | Which waiting delivery an agent's sidecar is given next | Two stored integers: the smaller order number first, then the smaller arrival number ([delivery.md](delivery.md) section 6). Nothing else: no stream comes first, no channel head, no `created_at`, no `id` |
 | Publication | Where a message stands in its channel | `pos` |
 
 ### 3.1 Publication
@@ -117,21 +126,22 @@ threads included. `at_human` says the message's recipient is the user.
 
 ### 3.2 Delivery
 
-To deliver is to give the message to the agent as a prompt when it is idle. The sidecar
-holds a new prompt while it sees the harness is busy ([runtime.md](runtime.md) section
-12.5). This also applies to messages between agents. To interrupt a turn use "stop turn".
+**A message with an agent or a role as its recipient is a delivery of kind `message`**
+([delivery.md](delivery.md)). It is handed to the agent's sidecar when the sidecar asks
+and says it is free; the sidecar writes it to the harness as a prompt. It never interrupts
+a turn: to interrupt, use "stop turn". This holds for messages between agents too.
 
 **A message is given to an agent in one form.** First a head written by workriver: who said
 it; that sender's role, **taken from workriver's records, never from what the sender
 claims**; the place (the channel and, if any, the thread's root); and the message's id.
-Then the text as it is, line breaks kept. Chat builds the form; the role is the one thing
-in it chat cannot read, so the caller that hands the message over passes it, from the
-records.
+Then the text as it is, line breaks kept. Chat builds the form (section 4, `form`); the
+role is the one thing in it chat cannot read, so the caller passes it, from the records.
 
 - There is no distinction between "instruction" and "content", and the product keeps no
   table of whose word counts as what. Whose word an agent follows is said in the agents'
   guides: the user's by everyone; a manager's by a teamlead in what is the manager's to
-  coordinate; a teamlead's by its workers.
+  coordinate; a teamlead's by its workers. **The order number is not that**: it only says
+  whose message is handed first.
 - Others' text gets no quote marks and none of the cleaning that went with them: it is not
   folded into one line and no quote character in it is replaced.
 - **One thing is still removed: characters that hide text or reverse its display order**, so
@@ -145,117 +155,51 @@ records.
 
 **An agent that answers without naming a place answers in the place
 of the message that started its turn, but only when the daemon knows that delivery for
-certain** (the post carries its turn, and that turn is the one the delivery was bound to).
-Where it does not, the post without a place is refused: the agent names the place, which
-the prompt gave it. The caller asks chat for that place (section 4, `answer_place`) before
-it authorizes and routes the post, so `post` always takes a place.
+certain** (the post carries its turn, and that turn is the one the delivery is `taken`
+in). Where it does not, the post without a place is refused: the agent names the place,
+which the prompt gave it. The caller asks `delivery` for that message and chat for its
+place before it authorizes and routes the post, so `post` always takes a place.
 
-**`chat_delivery`** — the receipt. Key: `message_id`, `recipient`, `owner`.
-**In P when the recipient is the manager; in the team's machine's stream when it is a
-teamlead or a worker.** Only a delivery whose `owner` is the message's `recipient_side` is
-read.
+**What chat says about a turn's end.** When the turn a message's delivery was taken in
+ends, the side asks chat whether it was answered (section 4, `replied`) and stores the
+answer in `delivery.reply`:
 
-| Column | |
-|---|---|
-| `agent_id?`, `generation?` | Who it was accepted for. Empty only in a refusal for which the side found no agent (below) |
-| `turn?` | The turn the runtime said that prompt started; bound when it is confirmed, not before |
-| `progress`, `reason?`, `result?` | [inputs.md](inputs.md) section 1.2. Result: `handed`; after that turn ended: `answered`, `not_answered`, or `ended` |
+- `answered`, when a message of that agent in the same place carries that `author_turn`;
+- `not_answered`, **only when the sidecar states that it saw that turn's posts completely**
+  (every post of the turn carried its turn, and none can still arrive) and none is in that
+  place. No visible post is not evidence by itself;
+- `ended` in every other case: the turn ended, and nothing is claimed about an answer.
+  Also when the message is gone: there is no place left in which to check.
 
-- The action id of a delivery is `(message_id, recipient)`.
-- **Accepting checks the recipient's scope**: a message in a place its recipient may not
-  read (a blind worker @-ed outside its thread) is `not_accepted`, `not_visible`. An agent's
-  scope is the same for its whole life (section 5), so this is asked once, here, and no
-  later step asks it again. A void seen at
-  acceptance comes first: `not_accepted`, `voided`.
-- **An accepted delivery never moves.** A receipt is written once per action id. A new acceptance
-  lets the runtime prompt. A repeat returns `Already` with the existing receipt and writes nothing. Whoever the
-  caller asked for, it never prompts on `Already`. When reconciling that receipt, the runtime may still
-  issue the action for the agent and live generation the receipt names, under
-  [inputs.md](inputs.md) section 1.4. If the sidecar never received the action id (the
-  daemon stopped after the commit), it counts as only `accepted` there.
-- **One delivery in progress per agent.** An `accepted` receipt is in progress. While an agent has one, no other message is offered for it and none is
-  accepted for it: the acceptance writes nothing and answers "later", and the message stays
-  without a receipt. The check is made in the accepting transaction, which the backend
-  keeps serial with every other acceptance for that agent.
-- **Finding the next delivery does not read again what was handed over.** A backend may
-  keep how far the search has reached for a recipient. SQLite derives `chat_settled` for
-  machine-stream messages and `chat_settled_input` for P inputs in the unit that inserts
-  a receipt. The receipt of the side the message names settles it. The tables only shorten
-  the search, which starts again after any whole-content replacement ([data.md](data.md)
-  section 6.3).
-- **A role's message waits only on the side that answers for the role now.** For a manager
-  this is the page machine's side. For a teamlead it is the intent's team machine. Only the side
-  named when the message was written can receipt it. A message naming the former team
-  machine is skipped elsewhere, so it cannot hold up the new team's messages. The search
-  starts again when the answering side changes. A message addressed to an agent by id has
-  no role-side filter.
-- **A refusal may have no agent.** When the side finds nobody to accept for (`no_target`:
-  no such agent on this side; `intent_abandoned`: the owner of a stopped team; or a void
-  seen first for a role nobody holds), the receipt is `not_accepted` with that code and
-  `agent_id` and `generation` empty. No agent or generation is made up for it.
-- **Held inputs.** Where project state is not current ([inputs.md](inputs.md) section 1.6)
-  a message written in P is neither offered nor accepted (the acceptance answers "later"),
-  and the messages written in a machine stream go on in their own order: a held input never
-  stands in front of a team's own message. The caller says which it is, from the one
-  predicate; chat does not compute it.
-- **What may still change a receipt** ([inputs.md](inputs.md) sections 1.2 and 1.4). A
-  confirmation, or a turn's end that names the delivery, for the agent and generation the
-  receipt names:
+Further:
 
-  | The receipt is | It becomes |
-  |---|---|
-  | `accepted` | `confirmed`, bound to that turn |
-  | `unconfirmed`, `no_echo` or `agent_gone` (final) | `confirmed`, bound to that turn: the one promotion of a final receipt |
-  | `confirmed` for that turn | No change, except the result's own steps below |
-  | `confirmed` for another turn | No change; the confirmation is refused |
-  | `unconfirmed`, `not_issued` or `input_lost`; `not_accepted` | No change, ever. The confirmation is refused, and a turn's end settles nothing |
-
-  A reason is given only to a receipt in progress; giving one to a final receipt changes
-  nothing.
-- **A receipt outlives its message.** When P was replaced and the message of a delivery in
-  progress is no longer here, the receipt is still found (by its key, on its side) and is
-  ended `input_lost`. A fresh `owed` withdraws it from the sidecar's queue
-  ([inputs.md](inputs.md) section 1.4).
-  The functions that follow an acceptance do not need the message to be here.
-- **After a restart the side finds its deliveries in progress again** by asking chat for
-  them (section 4, `in_progress`), not by remembering their keys.
-- **A turn's end settles only the delivery it names**, and only when it matches that
-  receipt's action id, agent and generation. That delivery's result becomes:
-  - `answered`, when a message of that agent in the same place carries that
-    `author_turn`;
-  - `not_answered`, **only when the sidecar states that it saw that turn's posts completely**
-    (every post of the turn carried its turn, and none can still arrive) and none is in that
-    place. No visible post is not evidence by itself;
-  - `ended` in every other case: the turn ended, and nothing is claimed about an answer.
-  If the receipt is `confirmed` and its message is gone, a matching turn's end takes
-  `handed` to `ended`: there is no place left in which to check for an answer.
-  A turn whose end names no delivery settles none. This includes a span that ends with
-  its prompt still in doubt ([sidecar.md](sidecar.md) section 4.5).
 - `ended` may later become `answered`, when a post that certainly belongs to that turn
-  arrives. It never becomes `not_answered`. `ended` is a fact about the turn, not a fourth
-  degree of certainty of the receipt: the receipt is `confirmed`.
+  arrives: the unit that posts tells `delivery`. It never becomes `not_answered`.
+- **`reply` is a fact about the turn, not a state.** The state says whether the message
+  took effect, which is the model's first output; an agent can use a message and answer
+  nowhere.
 - **A post's turn is recorded only when it is certain.** In N1 the stand-in says it. How a
   real harness makes it certain is N2's; where it cannot, the column is empty, and the page
   claims neither "answered" nor "not answered".
 - "Read, not answered" is shown and nothing more. Nobody is chased.
 - An agent speaks only by `workriver chat post`. Nothing is taken from its output.
 
-What the page shows for a message's delivery ([inputs.md](inputs.md) section 1.2 defines the
-five states):
+What the page shows for a message ([inputs.md](inputs.md) section 1.2 has the five words):
 
 | Shown | When |
 |---|---|
 | not delivered: B offline | No delivery row, and the recipient's machine is offline |
-| not delivered: busy | No delivery row, the agent is working, blocked or waiting for quota |
-| not delivered | No delivery row, otherwise |
-| in progress | `accepted`, or being reconciled |
-| delivered | `confirmed`, `handed`: the turn is running |
-| (nothing) | `answered`, `ended` |
-| read, not answered | `not_answered` |
-| did not take effect: reason | `not_accepted`; or it ended without being issued |
-| cannot be confirmed | It may have been issued and nothing shows it |
+| not delivered: nobody holds the role | `unclaimed` |
+| not delivered, with its place in the line and how long it has waited | `waiting`. The place is counted among the agent's waiting deliveries by the two numbers. **This is how starvation shows** (the user's decision 109) |
+| not delivered: reason | `moot` |
+| taken back | `taken_back` |
+| in progress | `handed`, `taken` |
+| took effect | `effect`; after the turn ended nothing more, or "read, not answered" for `not_answered` |
+| did not take effect: reason | `no_effect` |
+| cannot be confirmed | `unknown`, with the agent's present state and its output since |
 
-The page offers **Resend** when the message meets section 4's resend rules.
+**The page has one button on a message: "take back", on the user's own message while it
+is unclaimed, waiting or not arrived** (the user's decision 111). There is no Resend.
 
 ### 3.3 The user's read position
 
@@ -304,20 +248,12 @@ pub struct Routing { recipient: Option<Recipient>, side: Option<Side>,   // work
                      ord: Option<Ord> }      // from `inputs`' counter, in the same unit
 pub struct AuthorTurn(pub Option<Turn>);     // None when it is not certain
 
-/// Whether messages written in P may be taken up: "project state is current", as `node`
-/// hands it out (inputs.md 1.6).
-pub enum Inputs { Open, Held }
-/// The agent a delivery is accepted for: its scope as built now, and its generation.
-pub struct Target<'a> { scope: &'a Scope, generation: u32 }
-pub enum Accept { Accepted, NotAccepted(Reason) }       // what the runtime decided
-pub enum Taken {
-    Accepted,                // newly accepted: the only answer the runtime prompts on
-    NotAccepted(Reason),     // newly refused; chat's own checks (voided, not_visible) come first
-    Already(Receipt),        // the receipt that was there, unchanged
-    Later,                   // nothing written: the agent has a delivery in progress, or inputs are held
-}
-pub struct Pending { key: DeliveryKey, input: bool, ord: Option<Ord>, message: Option<Message> }
-pub struct InProgress { key: DeliveryKey, receipt: Receipt, message_here: bool }
+/// A message that has an agent or a role as its recipient, as `delivery` needs it at
+/// arrival. `mark` is opaque: where to go on from.
+pub struct Addressed { message: MessageId, recipient: Recipient, place: Place,
+                       order_no: u32, void: bool, mark: Mark }
+pub enum Source { Project, Machine }                    // written in P; in a machine stream
+pub enum Reply { Answered, NotAnswered, Ended }
 pub enum Posts { Complete, Unknown }                    // the sidecar's statement (3.2)
 
 impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
@@ -326,22 +262,20 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     // Writes take the caller's open unit of work.
     pub fn post(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
                 routing: Routing, turn: AuthorTurn, record: Option<RecordRef>) -> Result<MessageId>;
-    pub fn resend(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId,
-                  routing: Routing) -> Result<MessageId>;
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos, hub: Hub) -> Result<()>;
 
-    // The delivery side, called by the agent runtime on the recipient's side.
-    pub fn waiting(&self, read: &B::View<'_>, side: &Side, inputs: Inputs,
-                   after: Option<Ord>, limit: u32) -> Result<Vec<Pending>>;
-    pub fn next_for(&self, read: &B::View<'_>, scope: &Scope, inputs: Inputs) -> Result<Option<Pending>>;
-    pub fn accept(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, target: Option<Target<'_>>,
-                  outcome: Accept, inputs: Inputs) -> Result<Taken>;
-    pub fn confirm(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, turn: Turn, outcome: Confirm) -> Result<()>;
-    pub fn end_unconfirmed(&self, tx: &mut B::Unit<'_>, d: DeliveryKey, reason: Reason) -> Result<()>;
-    pub fn turn_ended(&self, tx: &mut B::Unit<'_>, turn: Turn, by: Option<DeliveryKey>,
-                      posts: Posts) -> Result<()>;
-    pub fn in_progress(&self, read: &B::View<'_>, side: &Side) -> Result<Vec<InProgress>>;
+    // For `delivery`, on the recipient's side. They take no scope: `delivery` acts as
+    // workriver.
+    /// The messages that name `side`, after `from`, in the order they came to this side:
+    /// those written in P by `ord`, those of a machine stream as they came.
+    pub fn addressed(&self, read: &B::View<'_>, side: &Side, source: Source,
+                     from: Option<Mark>, limit: u32) -> Result<Vec<Addressed>>;
+    /// The one form a message is handed in (3.2). `role`: the sender's, from the records.
+    pub fn form(&self, read: &B::View<'_>, message: MessageId, role: Option<Role>) -> Result<Option<String>>;
+    /// Whether that turn of that agent answered the message (3.2).
+    pub fn replied(&self, read: &B::View<'_>, message: MessageId, agent: &AgentId,
+                   turn: &Turn, posts: Posts) -> Result<Reply>;
 
     // Reads. A long message comes with its beginning only; `full` fetches it.
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>,
@@ -350,8 +284,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     /// Several messages by id, each as a page gives it: a long one as its beginning.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
-    /// The place of the delivery this turn is bound to, when that is certain (3.2).
-    pub fn answer_place(&self, read: &B::View<'_>, scope: &Scope, turn: &Turn) -> Result<Option<Place>>;
+    /// A message's place, when the scope may read it (for a post that names no place, 3.2).
+    pub fn place_of(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Option<Place>>;
 
     // The user's page only.
     pub fn subscribe(&self, scope: &Scope) -> Result<Subscription>;
@@ -383,11 +317,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   can do nothing else with them. The port, `ChatStore`, is a trait on the backend, so
   `Chat<B>` holds the backend and no port object, and a caller that writes an input and
   posts in one unit is generic over `B: InputsStore + ChatStore`. A unit is opened for a
-  side and carries no principal: who acts is in `Scope`. A delivery's functions are called
-  in a unit of the side the delivery belongs to (the page machine's side for a manager's);
-  the SQLite backend maps the side to the stream. A receipt is written only in a unit of
-  the side its message names. Whoever reads a receipt, including the page machine during
-  a resend, reads only the row written by the side its message names.
+  side and carries no principal: who acts is in `Scope`.
 - **Outside the crate `ChatStore` is a bound and nothing more**: its methods can be neither
   called nor implemented there, even by generic code with that bound ([code.md](code.md)
   section 4.5 item 2). The functions above are the whole interface.
@@ -399,8 +329,9 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
 - `post` looks nothing up but `team_of`: the caller passes the place, the one recipient,
   its side, the `ord`, and the author's turn or none. `access` builds `Scope` and the
   recipient and side of `Routing` in the same transaction; whoever opens the unit adds the
-  `ord`. For an agent's post that names no place the caller first asks `answer_place` (the
-  case of 3.2), then authorizes and routes with the place it got; none refuses the post.
+  `ord`. For an agent's post that names no place the caller first asks `delivery` for the message
+  its turn was taken in and `place_of` for its place (the case of 3.2), then authorizes and
+  routes with the place it got; none refuses the post.
 - **A record's post carries its author's turn by the same rule as any post.** When an
   agent's command writes the record (`task deliver`, `line close`, `merge request`), the
   message's author is that agent and its turn is given when the entry knows it for certain,
@@ -411,57 +342,21 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   side carries an `ord`, which the caller took from `inputs`' counter in that unit; a post in
   a unit of a machine's side carries none. Chat's logic cannot ask a unit its side, so the
   port's write holds this: it refuses a message that breaks either half, on every backend.
-- **`resend`** is the user's. The delivery must be final with reason `no_echo`, `agent_gone`
-  or `not_issued` ([inputs.md](inputs.md) section 1.4). Only the user's own messages can
-  be resent: an agent's and the system's have no resend. Each message may be resent once
-  (the user's decision of 2026-12-02). In the unit that writes the resend, chat checks the author and
-  receipt and refuses if a message already has `resend_of` equal to this one's id. A
-  resend is itself eligible under the same rules. Chat writes a new message in the same place with the
-  same text and `resend_of` set, which nothing else sets. The recipient is the original's as
-  stored: an agent named stays that agent; a role is resolved anew when the new delivery is
-  accepted. `routing` carries that recipient, its side as it is now, and a new `ord`; a
-  routing with another recipient is refused. The original's receipt is not touched.
-  Needs: serial with every other resend of the same message.
-- `waiting` reads messages written in P that name the side and have no receipt, including
-  messages with no current holder for their recipient. It returns at most `limit`, in
-  increasing `ord`, starting at the first or strictly after the given `ord`. With
-  `Inputs::Held` it returns none. The runtime uses `Pending.ord` to consider each message
-  in order among the other kinds of input. When a message can be taken up, the runtime
-  calls `accept` with the target it resolved or none ([inputs.md](inputs.md) section 1.6).
-- `next_for` takes the agent from `scope.who`. It returns the first message for that agent in
-  hand-over order (section 3). It returns none while that agent has a delivery in
-  progress. With `Inputs::Held` it passes over every message written in P and returns the
-  first of the others. `Pending.input` says the message was written in P,
-  in which case `Pending.ord` is its order. For a machine-stream message the order is absent.
-  `Pending.message` is none when the agent may not read the place now; accepting it then
-  records `not_visible`.
-- **Which messages wait for an agent**: those that name it, and those that name the role its
-  scope says it holds: for a manager, whose scope is `Project(p)`, the `manager` messages of
-  `p`'s channels; for a teamlead, whose scope is `Intent(i)`, the `teamlead` messages of
-  `i`'s channel. This rests on section 5's table (one project for a manager, one intent for
-  a teamlead); a change there must change this sentence first.
-- **`accept`** follows the rules of 3.2 in this order: an existing receipt → `Already`, with
-  nothing checked and nothing written; `Inputs::Held` and a message written in P, or
-  another delivery in progress for the target's agent → `Later`; `void_at` set →
-  `NotAccepted(voided)`; the target may not read the place → `NotAccepted(not_visible)`;
-  otherwise what the runtime decided. A named agent with a close accepted gets
-  `NotAccepted(agent_closed)` immediately. A named worker whose team is stopped and whose
-  close has yet to be accepted gets `NotAccepted(intent_abandoned)` (inputs 1.6 and 4.4).
-  A busy agent without either condition waits without a receipt. With no `target` only a
-  refusal is taken, and of a reason that names no agent. A target that is not the message's
-  recipient (another agent, or not the holder of the role) is refused as an error and writes nothing.
-  Needs: serial with every other `accept` for the same agent.
-- **`accept` takes no turn.** The turn is bound by `confirm`, from what the runtime
-  returned. `Confirm` has one value, `handed`.
-- `end_unconfirmed` gives a receipt in progress its final reason.
-  Chat refuses a `Reason` outside the codes for that kind of message receipt
-  ([inputs.md](inputs.md) sections 1.2 and 1.4), both for `Accept::NotAccepted` and for
-  `end_unconfirmed`. `confirm`, `end_unconfirmed` and `turn_ended`
-  change a receipt only as the table of 3.2 allows, and work when the message is gone.
-- `in_progress` returns every delivery whose receipt on that side is in progress: at most
-  one per agent, so the list is bounded by the agents of the side. `message_here` is false
-  when the message left P; that receipt is ended `input_lost`. It is the runtime's alone
-  and takes no scope.
+- **`post` writes the order number.** From `scope.who`: the user and the system 1000, a
+  manager 2000, a teamlead 3000, a worker 4000; none when the recipient is the user or
+  nobody. It is the writer's role at that moment and is never computed again.
+- **Resending is not offered** (the user's decision 113). The built `resend`, its check
+  `resendable` and the port's `resent` stay in the crate; no route, command, page or guide
+  calls them, and they are not part of this interface.
+- `addressed` is how `delivery` finds what has arrived and has no row yet, without reading
+  history again: it passes the `Mark` of the last message it gave a row to. For
+  `Source::Project` the mark is the `ord`; for `Source::Machine` it is the backend's own
+  order of arrival on this side (SQLite: the local rowid of `message`). A mark means nothing
+  after a whole-content replacement: `delivery` then starts from none
+  ([data.md](data.md) section 6.3). It returns messages with no present holder of their
+  role too: who holds a role is not chat's to know.
+- `form` and `replied` work on a message by id and are `delivery`'s alone. `replied`
+  answers `Ended` when the message is not here.
 - `read` returns at most `limit` messages, the unplaced tail's counted (a limit is clamped
   to 1..=200). `Cursor` is opaque and comes from the `Page` before: reading back from the
   newest goes through the unplaced tail first, newest first, then the placed messages by
@@ -484,12 +379,12 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   It takes no scope. It places at most `limit` messages and returns how many; the reaction
   calls it again, in a new unit, while it returns `limit`.
 
-**State the module owns**: `message`, `chat_order`, `chat_delivery`, `chat_read`, and the
-SQLite adapter's two derived tables, `chat_settled` and `chat_settled_input`
-([data.md](data.md) section 6.3). Nothing in memory but subscribers. The crate exports no
-table name and no SQL except through its adapter's functions for `node`: `sqlite::tables`
-to register the synced tables, `sqlite::create` to create the schema and `sqlite::derived()`
-for `Schema::with_derived`. The caller names the backend when it supplies `team_of`
+**State the module owns**: `message`, `chat_order`, `chat_read`. No derived table: the
+delivery row and the bound that finds the next arrival are `delivery`'s
+([data.md](data.md) sections 6.2 and 6.3). Nothing in memory but subscribers. The crate
+exports no table name and no SQL except through its adapter's functions for `node`:
+`sqlite::tables` to register the synced tables and `sqlite::create` to create the schema.
+The caller names the backend when it supplies `team_of`
 (`Chat::<Sqlite>::new(b, work::team_of::<Sqlite>)`).
 Inside the crate, the rules call chat's storage port; the module `sqlite` implements the port for
 the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
@@ -497,26 +392,26 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 
 | Caller | Uses | For |
 |---|---|---|
-| Page service | `read`, `full`, `post`, `resend`, `mark_read`, `request_void`, `subscribe`, `unread` | The user reads and speaks |
+| Page service | `read`, `full`, `post`, `mark_read`, `request_void`, `subscribe`, `unread` | The user reads and speaks. A message's state it reads from `delivery` |
 | Command line, through the local API | `post`, `read`, `full` | An agent speaks and looks back |
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post` with a record, inside their own transaction | A gate answered, an approval settled, an agent stopped or closed |
-| Command line, for a post that names no place | `answer_place` | 3.2 |
-| Agent runtime | `waiting`, `next_for`, `accept`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress` | Hand a message to an idle agent; reconcile what is in progress |
+| Command line, for a post that names no place | `place_of`, after `delivery` named the message | 3.2 |
+| `delivery` | `addressed`, `form`, `replied`; `Places::holds` for the recipient's scope | Give an arrived message its row; the prompt's text when it is handed; the reply at a turn's end |
 | `node` | `new` with `work`'s `team_of`; its reaction calls `order_arrived` | Assemble; place what another stream wrote |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and `Routing` | Section 5 |
 
 ## 5. Who reads, who posts **[one-way]**
 
-`access` builds the `Scope`; the module filters `read`, `full`, `beginnings`, `next_for`,
-`accept` (by its target's scope), `answer_place` and `unread` with the same function. That
+`access` builds the `Scope`; the module filters `read`, `full`, `beginnings`, `place_of`
+and `unread` with the same function, and `delivery` asks it at a message's arrival. That
 function is chat's, `Places::holds`, and `access` authorizes a read or a post of a place
 with it too: the rule is written once. `subscribe` is the user's alone and its notices carry
 nothing to filter (section 4).
 
-**The scope of an agent that is not the caller.** `next_for` and `accept` need the
-recipient's scope, and the runtime that calls them acts as workriver and holds no
+**The scope of an agent that is not the caller.** A message's arrival needs the
+recipient's scope, and `delivery`, which asks, acts as workriver and holds no
 credential of that agent. `access` builds a scope from the agent's row (`scope_of`), which
 the runtime reads from `agents` in the same view or unit; for a blind worker the row names
 its task (`agent.blind_task_id`) and `work` gives that task's `thread_root`, both written
@@ -539,8 +434,8 @@ only from a credential.
   it, and after it delivered: read and post there, to the teamlead or to nobody. After the
   delivery it stays to answer questions about its review in that thread, until the teamlead
   closes it.
-- A message elsewhere that @s it is `not_accepted`, `not_visible`, and its author sees that.
-  Nothing from elsewhere can be waiting for it or accepted for it: it did not exist before
+- A message elsewhere that @s it is `moot`, `not_visible`, at arrival, and its author sees
+  that. Nothing from elsewhere can be waiting for it: it did not exist before
   its task was given to it.
 - In its thread a system message shows the record's own text; a card that refers to an
   object outside the thread shows the id and no more. An attachment is readable when its
@@ -562,7 +457,8 @@ only from a credential.
 ## 7. Every notice is a message with an @
 
 There is **one mechanism**: a message, with at most one recipient, delivered by the
-recipient's side. Nothing has a route of its own. A delivery, a handoff, a merge request, a
+recipient's side ([delivery.md](delivery.md)). **Every system message is of level 1**
+(order number 1000, the user's decision 108). Nothing has a route of its own. A delivery, a handoff, a merge request, a
 reminder, a prompt to an agent are all that.
 
 The structured records stay what they are. A system message shows one in a channel:
@@ -590,6 +486,8 @@ request). A review's delivery is one notice and as many cards as it has findings
 | An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
+| A message of an agent or of the system that failed (`delivery_failed`, [delivery.md](delivery.md) section 10) | The failed message's place | The agent that wrote it. None when that agent is closed or the system wrote it: then the failed message is under "needs you" |
+| An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
 **A handoff is a message.** A task's, a line's and a team's rows hold only the id of the
 message. The three commands write it themselves, in their own transaction, and store its
@@ -601,8 +499,8 @@ on its own machine; the manager is prompted on the page machine's side.
 
 ## 8. What the backend does, and what it does not
 
-**Does**: messages; threads; reading by channel and thread, in pages; delivery of the one @
-to an idle agent; the five states; the user's read position; system messages; the user's
+**Does**: messages; threads; reading by channel and thread, in pages; the order number of a
+message and the form it is handed in; the user's read position; system messages; the user's
 subscription.
 
 **Does not, in this version, and keeps no place for:**
