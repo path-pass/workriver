@@ -126,10 +126,9 @@ fn row_10_a_death_leaves_a_waiting_message_or_close() {
 
 #[test]
 fn row_11_the_echo_makes_a_message_taken() {
-    let c = to("11", Some(Handed), M, Event::Report(Report::Prompted { turn: 4 }));
-    assert_eq!((c.to, c.turn), (Some(Taken), Some(4)));
+    assert_eq!(to("11", Some(Handed), M, Event::Report(Report::Prompted { turn: 4 })).to, Some(Taken));
     let c = to("11", Some(Handed), St, Event::Report(Report::Interrupted));
-    assert_eq!((c.to, c.turn), (Some(Taken), None), "a stop's first step: the interrupt was written");
+    assert_eq!(c.to, Some(Taken), "a stop's first step: the interrupt was written");
 }
 
 #[test]
@@ -143,6 +142,8 @@ fn row_13_the_kinds_evidence_of_done() {
     let c = to("13", Some(Handed), A, Event::Report(Report::Answered));
     assert_eq!((c.to, c.settle), (Some(Effect), true));
     assert_eq!(to("13", Some(Handed), C, Event::Report(Report::Closed)).to, Some(Effect));
+    let closed = to("13", Some(Handed), C, Event::CloseDone);
+    assert_eq!((closed.to, closed.settle), (Some(Effect), false), "the generation known closed: every close of it is true, none settles of its own");
     for by_this in [true, false] {
         for how in [TurnEnd::Finished, TurnEnd::Interrupted, TurnEnd::Unknown] {
             assert!(step(Some(Handed), St, &Event::Report(Report::TurnEnded { how, by_this }), &user()).is_none(), "a stop not yet written is not decided by its turn's end");
@@ -232,7 +233,7 @@ fn row_20_a_handed_thing_cannot_be_taken_back() {
 
 #[test]
 fn row_21_the_first_output_is_effect() {
-    assert_eq!(to("21", Some(Taken), M, Event::Report(Report::Used)).to, Some(Effect));
+    assert_eq!(to("21", Some(Taken), M, Event::Report(Report::Used { turn: 1 })).to, Some(Effect));
     let c = to("21", Some(Taken), St, Event::Report(Report::TurnEnded { how: TurnEnd::Interrupted, by_this: true }));
     assert_eq!((c.to, c.settle), (Some(Effect), true), "a stop's second step: its turn ended interrupted by it");
 }
@@ -263,12 +264,12 @@ fn row_24_whoever_sent_it_is_told_and_the_system_is_nobody() {
     assert_eq!((agent_sent.notify, agent_sent.rows.clone()), (true, vec!["9", "24"]));
     let system_sent = by("9", Some(Waiting), M, gone(), Sender::System);
     assert_eq!((system_sent.notify, system_sent.rows.clone()), (false, vec!["9"]));
-    assert!(!to("21", Some(Taken), M, Event::Report(Report::Used)).notify, "an effect tells nobody");
+    assert!(!to("21", Some(Taken), M, Event::Report(Report::Used { turn: 1 })).notify, "an effect tells nobody");
 }
 
 #[test]
 fn row_25_later_evidence_of_done_ends_an_unknown() {
-    assert_eq!(to("25", Some(Unknown), M, Event::Report(Report::Used)).to, Some(Effect));
+    assert_eq!(to("25", Some(Unknown), M, Event::Report(Report::Used { turn: 1 })).to, Some(Effect));
     assert_eq!(to("25", Some(Unknown), A, Event::Report(Report::Answered)).to, Some(Effect));
     let stopped = Event::Report(Report::TurnEnded { how: TurnEnd::Interrupted, by_this: true });
     assert_eq!(to("25", Some(Unknown), St, stopped).to, Some(Effect));
@@ -315,7 +316,7 @@ fn events() -> Vec<Event> {
         Report::Answered,
         Report::Refused,
         Report::InDoubt,
-        Report::Used,
+        Report::Used { turn: 1 },
         Report::Closed,
     ] {
         all.push(Event::Report(r));

@@ -6,9 +6,9 @@
 //! 1. What is known only grows: an end changes only from `unknown` to `effect`; a delivery
 //!    goes back to `waiting` from an attempt only with the count of attempts not made one up.
 //! 2. At most one attempt that may have reached the object: an attempt is of (agent,
-//!    generation), so a thing is handed to one agent's generation at most once by its
-//!    sidecar, and again only after the one before was shown not made. The daemon's attempt
-//!    at a close of a dead generation (row 18) is its own.
+//!    generation) and stays known whoever holds the thing after, so a thing is handed to one
+//!    agent's generation at most once by its sidecar, and again only after the one before was
+//!    shown not made. The daemon's attempt at a close of a dead generation (row 18) is its own.
 //! 3. An attempt is recorded before anything is given: what `take` returns is `handed` to
 //!    that generation in the store when it returns.
 //! 4. Among the deliveries of one kind on one object at most one is in progress (`handed`
@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use node::deliver::{Crew, Keeper};
 use node::doc::DocRow;
 use workriver::access::Role;
-use workriver::delivery::{Ask, Carries, FileShows, Kind, NewThing, NotWritten, Of, Origin, Reason, Report, Sender, Situation, State, TurnEnd};
+use workriver::delivery::{Ask, Carries, FileShows, Kind, NewThing, NotWritten, Of, Order, Origin, Reason, Report, Sender, Situation, State, TurnEnd};
 use workriver::ids::{AgentId, ThingId};
 use workriver_chat::{Posts, Recipient, Turn, Who};
 use workriver_unit::{Backend, Side};
@@ -157,17 +157,23 @@ fn name(k: Kind) -> &'static str {
     }
 }
 
+/// Per thing, the (agent, generation) of every attempt recorded (B4).
+type Attempts = HashMap<String, HashSet<(String, u32)>>;
+
 /// The model's choice (invariant 5), from the rows alone, by B1's table: the condition, the
-/// exclusion, what the sidecar carries, no second attempt in a generation, B6's order.
-fn expected(rows: &Rows, owner: &str, void: &HashSet<String>, agent: &AgentId, generation: u32, s: &Situation, carries: &Carries) -> Option<String> {
+/// exclusion, what the sidecar carries, no attempt of its agent at its generation or later
+/// (B4), B6's order.
+#[allow(clippy::too_many_arguments)]
+fn expected(rows: &Rows, owner: &str, void: &HashSet<String>, attempts: &Attempts, agent: &AgentId, generation: u32, s: &Situation, carries: &Carries) -> Option<String> {
     let me = Some(agent.to_string());
+    let tried = |t: &str| attempts.get(t).is_some_and(|a| a.iter().any(|(x, g)| *x == agent.to_string() && *g >= generation));
     let busy = |o: &Object| rows.values().any(|r| &object(r) == o && in_progress(r.state));
     rows.iter()
         .filter(|((t, o), r)| {
             o == owner
                 && r.agent == me
                 && r.state == State::Waiting
-                && r.handed_to.is_none_or(|h| h < generation)
+                && !tried(t)
                 && carries.what.iter().any(|w| w == name(r.kind))
                 && !busy(&object(r))
                 && !void.contains(t)
@@ -182,17 +188,21 @@ fn expected(rows: &Rows, owner: &str, void: &HashSet<String>, agent: &AgentId, g
         .map(|((t, _), r)| action(t, r))
 }
 
-/// What section 5.1 says a report gives to the delivery it names, from the state it was in:
-/// the states it may be in after. A return to `waiting` goes the one way into waiting, which
-/// may end it at once (its object gone, its take-back asked, its role's holder gone).
-fn said(kind: Kind, from: State, r: &Report) -> Vec<State> {
+/// What section 5.1 says a report gives to the delivery it names, from the state it was in
+/// and the turn known of it: the states it may be in after. A report that names a turn other
+/// than the one known is not about it. A return to `waiting` goes the one way into waiting,
+/// which may end it at once (its object gone, its take-back asked, its role's holder gone).
+fn said(kind: Kind, from: State, known: Option<u32>, r: &Report) -> Vec<State> {
     use State::*;
     let back = vec![Waiting, Moot, TakenBack, Unclaimed];
     let same = vec![from];
+    if r.turn().is_some_and(|t| known.is_some_and(|k| k != t)) {
+        return same;
+    }
     match (kind, from, r) {
         // A message.
         (Kind::Message, Handed, Report::Prompted { .. }) => vec![Taken],
-        (Kind::Message, Taken | Unknown, Report::Used) => vec![Effect],
+        (Kind::Message, Taken | Unknown, Report::Used { .. }) => vec![Effect],
         (Kind::Message, Handed, Report::NotWritten(NotWritten::Closed)) => vec![Moot],
         (Kind::Message, Handed, Report::NotWritten(NotWritten::HarnessGone)) => back,
         // An answer.
@@ -252,8 +262,9 @@ struct Sim {
     rng: Rng,
     doc: Vec<DocRow>,
     rows: Rows,
-    /// Per thing, the (agent, generation) each attempt by a sidecar was of.
-    hands: HashMap<String, HashSet<(String, u32)>>,
+    /// Per thing, the (agent, generation) of each attempt by a sidecar, and of every attempt.
+    hands: Attempts,
+    attempts: Attempts,
     /// The things whose take-back was asked.
     void: HashSet<String>,
     /// The things that ever ended `no_effect`, `unknown` or `moot`.
@@ -328,8 +339,13 @@ impl Sim {
     fn order(&mut self, a: &AgentId, kind: Kind, g: u32) {
         let generation = if g > 1 && self.rng.chance(10) { g - 1 } else { g };
         let by = [Sender::User, Sender::System, Sender::Agent(self.c.team.lead.id.clone())][self.rng.below(3)].clone();
+        let order = match kind {
+            Kind::Answer => Order::Answer { request: self.rng.below(3) as u64, card: self.k.post(&self.c, Who::System, Recipient::Human, "approve?") },
+            Kind::Stop => Order::Stop { turn: 1 + self.rng.below(3) as u32 },
+            _ => Order::Close,
+        };
         let new = NewThing {
-            kind,
+            order,
             thing: ThingId::new(),
             origin: if matches!(by, Sender::User) { Origin::Row } else { Origin::Local },
             by,
@@ -337,9 +353,6 @@ impl Sim {
             intent: Some(self.c.team.intent.clone()),
             agent: a.clone(),
             generation,
-            turn: (kind == Kind::Stop).then(|| 1 + self.rng.below(3) as u32),
-            request: (kind == Kind::Answer).then(|| self.rng.below(3) as u64),
-            at: None,
         };
         self.k.on(&self.me(), |d, u| d.arrive(u, &new));
     }
@@ -355,7 +368,7 @@ impl Sim {
             what.push("prompt".into());
         }
         let carries = Carries { what, answers: vec!["option".into()] };
-        let want = expected(&self.rows, &self.owner(), &self.void, a, g, &s, &carries);
+        let want = expected(&self.rows, &self.owner(), &self.void, &self.attempts, a, g, &s, &carries);
         let got: Option<Ask> = self.k.on(&self.me(), |d, u| d.take(u, a, g, &s, &carries)).0;
         assert_eq!(got.as_ref().map(|a| a.action.clone()), want, "5: the first that can be attempted, by the two numbers");
         if let Some(ask) = got {
@@ -391,26 +404,20 @@ impl Sim {
             Report::NotWritten(NotWritten::CannotRead),
             Report::NotWritten(NotWritten::InProgress),
             Report::InDoubt,
-            Report::Used,
+            Report::Used { turn: 1 + self.rng.below(3) as u32 },
             Report::Closed,
         ];
         let report = reports[self.rng.below(reports.len())].clone();
         let own = self.rng.chance(90);
         let generation = if own { r.handed_to.unwrap_or(g) } else { r.handed_to.unwrap_or(g) + 1 };
-        let mut states = if own && r.handed_to.is_some() { said(r.kind, r.state, &report) } else { vec![r.state] };
+        let mut states = if own && r.handed_to.is_some() { said(r.kind, r.state, r.taken_in, &report) } else { vec![r.state] };
         self.k.on(&self.me(), |d, u| d.report(u, a, generation, &action(t, r), report.clone()));
         // The sidecar's `closed`, a fact of the generation, sometimes after it: 5.1, every close
-        // handed to it is `effect`, and each settles what waits of it (row 6c).
+        // of that generation that has not ended, waiting or handed, is `effect`.
         if r.kind == Kind::Close && self.rng.chance(30) {
             self.k.on(&self.me(), |d, u| d.closed(u, a, generation));
-            if r.handed_to == Some(generation) {
-                // Handed: it takes effect. Waiting: it is settled if another close of the
-                // generation was handed.
-                states = states.into_iter().flat_map(|s| match s {
-                    State::Handed => vec![State::Effect],
-                    State::Waiting => vec![State::Waiting, State::Effect],
-                    s => vec![s],
-                }).collect();
+            if r.generation == Some(generation) {
+                states = states.into_iter().map(|s| if matches!(s, State::Handed | State::Waiting) { State::Effect } else { s }).collect();
             }
         }
         self.expect.push(((t.clone(), self.owner()), states));
@@ -484,7 +491,7 @@ impl Sim {
         if let Some(old) = &before {
             let g = self.generation(old);
             let close = NewThing {
-                kind: Kind::Close,
+                order: Order::Close,
                 thing: ThingId::new(),
                 origin: Origin::Local,
                 by: Sender::System,
@@ -492,9 +499,6 @@ impl Sim {
                 intent: Some(self.c.team.intent.clone()),
                 agent: old.clone(),
                 generation: g,
-                turn: None,
-                request: None,
-                at: None,
             };
             self.k.on(&self.me(), |d, u| d.arrive(u, &close));
         }
@@ -553,6 +557,9 @@ impl Sim {
                     if in_progress(old) && r.state == State::Waiting {
                         assert_eq!(r.not_made, before.unwrap().not_made + 1, "1: {t} back to waiting without the count");
                     }
+                }
+                if r.state == State::Handed {
+                    self.attempts.entry(t.clone()).or_default().insert((r.agent.clone().unwrap(), r.handed_to.unwrap()));
                 }
                 if r.state == State::Handed && !(self.daemon && r.kind == Kind::Close) {
                     // 2: an attempt is of (agent, generation), once.
@@ -628,6 +635,7 @@ fn run(seed: u64, steps: usize) {
         doc: node::doc::rows(),
         rows: BTreeMap::new(),
         hands: HashMap::new(),
+        attempts: HashMap::new(),
         void: HashSet::new(),
         failed: HashSet::new(),
         expect: Vec::new(),
@@ -679,13 +687,14 @@ fn the_model_hands_by_the_two_numbers_only() {
     let rows: Rows = [(("t1".to_string(), "m".to_string()), row(4000, 1)), (("t2".to_string(), "m".to_string()), row(1000, 3)), (("t3".to_string(), "m".to_string()), row(1000, 2))].into_iter().collect();
     let carries = Carries { what: vec!["prompt".into()], answers: Vec::new() };
     let free = Situation { free: true, turn: None, open: Vec::new() };
-    assert_eq!(expected(&rows, "m", &HashSet::new(), &a, 1, &free, &carries), Some(format!("prompt:t3/agent:{a}")));
+    assert_eq!(expected(&rows, "m", &HashSet::new(), &HashMap::new(), &a, 1, &free, &carries), Some(format!("prompt:t3/agent:{a}")));
 }
 
 #[test]
 fn the_sentences_of_5_1_are_the_model_s() {
     // A few lines of 5.1, read back from the model, so a change to either shows.
-    assert_eq!(said(Kind::Stop, State::Handed, &Report::Interrupted), [State::Taken]);
-    assert_eq!(said(Kind::Close, State::Handed, &Report::NotWritten(NotWritten::HarnessGone)), [State::Handed], "a close has no 'harness gone'");
-    assert!(said(Kind::Answer, State::Handed, &Report::NotWritten(NotWritten::InProgress)).contains(&State::Waiting));
+    assert_eq!(said(Kind::Stop, State::Handed, None, &Report::Interrupted), [State::Taken]);
+    assert_eq!(said(Kind::Close, State::Handed, None, &Report::NotWritten(NotWritten::HarnessGone)), [State::Handed], "a close has no 'harness gone'");
+    assert!(said(Kind::Answer, State::Handed, None, &Report::NotWritten(NotWritten::InProgress)).contains(&State::Waiting));
+    assert_eq!(said(Kind::Message, State::Unknown, Some(2), &Report::Used { turn: 3 }), [State::Unknown], "a used of another turn");
 }

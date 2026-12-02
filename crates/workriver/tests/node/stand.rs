@@ -8,7 +8,7 @@
 
 use workriver::access::chat::{self, Place, Scope};
 use workriver::access::{AgentRef, AgentRow, BlindTask, Caller, Connection, Error, Facts, Principal, Role};
-use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
+use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use workriver::inputs::Counter;
 use workriver_chat::{self as wc, Chat, Ord};
 use workriver::merges::Merges;
@@ -27,7 +27,7 @@ pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, role TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT,
             generation INTEGER NOT NULL, machine_id TEXT NOT NULL, life TEXT NOT NULL,
             closed_by_human INTEGER NOT NULL DEFAULT 0, closed_try INTEGER,
-            harness TEXT NOT NULL, model TEXT, runs_model TEXT);
+            harness TEXT NOT NULL, model TEXT, runs_model TEXT, blind_task_id TEXT);
          CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
          CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);",
     )
@@ -93,16 +93,16 @@ fn role_text(r: Role) -> &'static str {
     }
 }
 
-type AgentRowSql = (String, String, String, Option<String>, u32, String, String, bool, Option<i64>, String, Option<String>, Option<String>);
+type AgentRowSql = (String, String, String, Option<String>, u32, String, String, bool, Option<i64>, String, Option<String>, Option<String>, Option<String>);
 
-const AGENT: &str = "SELECT id, role, project_id, intent_id, generation, machine_id, life, closed_by_human, closed_try, harness, model, runs_model FROM stand_agent";
+const AGENT: &str = "SELECT id, role, project_id, intent_id, generation, machine_id, life, closed_by_human, closed_try, harness, model, runs_model, blind_task_id FROM stand_agent";
 
 fn agent_row(r: &rusqlite::Row<'_>) -> SqlResult<AgentRowSql> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?))
 }
 
 fn facts(row: AgentRowSql) -> AgentFacts {
-    let (id, role, project, intent, generation, machine, life, by_human, closed_try, harness, model, runs_model) = row;
+    let (id, role, project, intent, generation, machine, life, by_human, closed_try, harness, model, runs_model, blind) = row;
     let role = match role.as_str() {
         "manager" => Role::Manager,
         "teamlead" => Role::Teamlead,
@@ -127,6 +127,7 @@ fn facts(row: AgentRowSql) -> AgentFacts {
         life,
         asked: Model { harness, model },
         runs_model,
+        blind: blind.map(|t| TaskId::parse(&t).unwrap()),
     }
 }
 
@@ -142,8 +143,12 @@ impl Facts<Sqlite> for Stand {
         Ok(Others::agent(self, view, id)?.map(|a| AgentRow { closed: a.closed(), agent: a.agent }))
     }
 
+    /// From the agent's own row: the blind review it was made for, as `work` holds it.
     fn blind(&self, view: &View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
-        work::blind_task(self.b, view, agent)
+        match Others::agent(self, view, agent)?.and_then(|a| a.blind) {
+            Some(task) => work::blind_review(self.b, view, &task),
+            None => Ok(None),
+        }
     }
 
     fn registered(&self, view: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {
@@ -248,6 +253,14 @@ impl Node {
             "INSERT INTO stand_agent(id, role, project_id, intent_id, generation, machine_id, life, harness, model) VALUES (?1, ?2, ?3, ?4, 1, ?5, 'running', ?6, ?7)",
             &[&a.id.as_str(), &role_text(role), &project.as_str(), &intent.map(|i| i.as_str()), &machine.as_str(), &model.harness.as_str(), &model.model.as_deref()],
         );
+        a
+    }
+
+    /// T6a's part that is the stand-in `agents`': a worker's row made for a blind review, which
+    /// names it for the row's whole life.
+    pub fn put_blind_worker(&self, project: &ProjectId, intent: &IntentId, task: &TaskId, model: &Model) -> AgentRef {
+        let a = self.put_agent(Role::Worker, project, Some(intent), &self.me.clone(), model);
+        self.local("UPDATE stand_agent SET blind_task_id = ?2 WHERE id = ?1", &[&a.id.as_str(), &task.as_str()]);
         a
     }
 

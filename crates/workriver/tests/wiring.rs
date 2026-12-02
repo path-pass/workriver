@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use node::deliver::Keeper;
 use node::world::*;
 use workriver::access::chat::{self, Channel, Place, PlaceFacts, Scope};
-use workriver::access::{Action, Caller, Error, Target, authorize};
+use workriver::access::{Action, Caller, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MachineId, MessageId, TaskId};
 use workriver::merges::Way;
 use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
@@ -27,11 +27,11 @@ fn user_scope(w: &World) -> Scope {
 }
 
 /// The scope and generation of an agent that is not the caller, as the runtime has them in
-/// the view or unit of the call it makes: from the agent's row and the blind review it
-/// holds, read there (chat.md 5).
+/// the view or unit of the call it makes: from the agent's row and the blind review that row
+/// names, read there (chat.md 5).
 fn target_in(w: &World, v: &View<'_>, agent: &AgentId) -> Result<(Scope, u32), Error> {
     let row = Others::agent(w.n.stand, v, agent)?.expect("the agent's row");
-    let blind = work::blind_task(w.n.b, v, agent)?;
+    let blind = Facts::blind(w.n.stand, v, agent)?;
     Ok((chat::scope_of(w.n.b, v, &row.agent, blind.as_ref())?, row.agent.generation))
 }
 
@@ -117,7 +117,7 @@ fn start(k: &Keeper, agent: &AgentId, side: &Side) -> Option<(MessageId, String,
     let What::Prompt { text } = ask.what else { panic!("a message is handed as a prompt: {ask:?}") };
     let n = TURNS.fetch_add(1, Ordering::Relaxed);
     k.on(side, |d, u| d.report(u, agent, generation, &ask.action, Report::Prompted { turn: n }));
-    k.on(side, |d, u| d.report(u, agent, generation, &ask.action, Report::Used));
+    k.on(side, |d, u| d.report(u, agent, generation, &ask.action, Report::Used { turn: n }));
     let id = ask.action.strip_prefix("prompt:").and_then(|r| r.split('/').next()).expect("a prompt's action names its message");
     Some((MessageId::parse(id).unwrap(), text, Turn { agent: agent.clone(), generation, n }, ask.action))
 }
@@ -170,10 +170,9 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     w.work().start_task(&wc, &implement).unwrap();
     w.work().deliver(&wc, &implement, &note("built")).unwrap();
 
-    // A blind review of it, by another worker, with one finding.
+    // A blind review of it, by a worker made for it, with one finding.
     let review = w.work().add_task(&tl, &intent, &NewTask { line: Some(line.clone()), blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "review it") }).unwrap();
-    let (reviewer, rc) = w.worker(&team, &model("codex", None));
-    w.work().assign(&tl, &review, &reviewer.id).unwrap();
+    let (reviewer, rc) = w.blind_worker(&team, &review, &model("codex", None));
     // Handed over while it holds the blind review: its scope is its thread, and the message
     // to it is in that thread.
     let blind = scope_of(w, &reviewer.id);
@@ -186,8 +185,8 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     w.work().start_task(&rc, &review).unwrap();
     let findings = vec![NewFinding { level: Level::P2, text: "a finding".into() }];
     let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some("aaa111".into()) }).unwrap().remove(0);
-    // After it delivers it is an ordinary worker again.
-    assert_eq!(scope_of(w, &reviewer.id).read, chat::Places::Intent(intent.clone()));
+    // After it delivers it is still a blind worker: its scope is its thread.
+    assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));
 
     // A gate after the review waits for the user (X17).
     let gate = w.work().add_task(&tl, &intent, &NewTask { after: vec![review.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
@@ -552,11 +551,9 @@ fn a_blind_reviewer_is_handed_its_thread_and_nothing_out_of_it() {
     let w = &k.w;
     let on_me = Side::Machine(w.n.me.clone());
     let t = w.team("blind");
-    let (worker, _) = w.worker(&t, &model("codex", None));
     let implement = w.task(&t, Kind::Implement, None);
-    w.work().assign(&t.tl, &implement, &worker.id).unwrap();
     let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "review") }).unwrap();
-    w.work().assign(&t.tl, &review, &worker.id).unwrap();
+    let (worker, _) = w.blind_worker(&t, &review, &model("codex", None));
     let review_root = task(w, &review).thread_root;
     let lead = workriver_chat::Who::Agent { id: t.lead.id.clone(), role: workriver::access::Role::Teamlead };
     let in_thread = k.post_at(&t.intent, Some(&review_root), None, lead.clone(), Recipient::Agent(worker.id.clone()), "a reply in the review's thread");
@@ -568,9 +565,28 @@ fn a_blind_reviewer_is_handed_its_thread_and_nothing_out_of_it() {
     assert!(texts[0].contains(&format!("in the thread of message {review_root}")) && texts[0].ends_with("Assigned to you."), "the review's assignment: {}", texts[0]);
     assert!(texts[1].ends_with("a reply in the review's thread"), "{}", texts[1]);
     assert_eq!(got[1].0, in_thread);
-    let assigned = replies(w, &t.intent, &task(w, &implement).thread_root)[0].id.clone();
-    for m in [&assigned, &mention] {
-        let row = w.n.b.read(|v| k.d().delivery(v, &on_me, &node::deliver::thing(m))).unwrap().unwrap();
-        assert_eq!((row.state, row.reason), (workriver::delivery::State::Moot, Some(workriver::delivery::Reason::NotVisible)), "{m}");
-    }
+    let row = w.n.b.read(|v| k.d().delivery(v, &on_me, &node::deliver::thing(&mention))).unwrap().unwrap();
+    assert_eq!((row.state, row.reason), (workriver::delivery::State::Moot, Some(workriver::delivery::Reason::NotVisible)));
+}
+
+#[test]
+fn a_worker_a_message_waits_for_never_becomes_blind() {
+    // The order the scope is read in: the message arrives for an ordinary worker and waits;
+    // then the teamlead tries to give that worker a blind review. Refused (T6), so the scope
+    // the arrival read is the one the hand gives under.
+    let k = keeper();
+    let w = &k.w;
+    let on_me = Side::Machine(w.n.me.clone());
+    let t = w.team("ordinary");
+    let (worker, _) = w.worker(&t, &model("codex", None));
+    let lead = workriver_chat::Who::Agent { id: t.lead.id.clone(), role: workriver::access::Role::Teamlead };
+    let m = k.post_at(&t.intent, None, None, lead, Recipient::Agent(worker.id.clone()), "in the intent's channel");
+    k.on(&on_me, |d, u| d.arrive_messages(u, true, 500));
+    assert_eq!(delivery_of(&k, &on_me, &m).state, State::Waiting);
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "review") }).unwrap();
+    assert!(w.work().assign(&t.tl, &review, &worker.id).is_err(), "an existing worker is never given a blind review");
+    assert!(w.work().assign_blind(&t.tl, &review, &worker.id).is_err(), "nor made blind by T6a's part");
+    assert_eq!(scope_of(w, &worker.id).read, chat::Places::Intent(t.intent.clone()));
+    let got = handed(&k, &worker.id, &on_me);
+    assert_eq!(got.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), vec![m]);
 }

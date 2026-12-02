@@ -88,7 +88,7 @@ fn step(c: &Connection) -> rusqlite::Result<()> {
 
 /// The other owners' tables, with chat's whole share, as `node` assembles them.
 pub fn schema() -> Schema {
-    Schema::new(vec![Version { tables: vec![TASK, DELEGATION], step }, Version { tables: vec![TASK, DELEGATION], step: |_| Ok(()) }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
+    Schema::new(vec![Version { tables: vec![TASK, DELEGATION], step }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
 }
 
 /// One machine: its data directory, its backend, chat over it, and the inputs' counter the

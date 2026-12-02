@@ -444,7 +444,9 @@ dropped and logged. A `what` the sidecar does not know is not handed to it (`hel
 **The action id's text** is what N1 built, and from N2 on it is kept in files
 **[one-way]**: `prompt:<message id>/<recipient code>` (the recipient as chat stores it:
 `human`, `manager`, `teamlead`, `agent:<id>`), `order:<order id>` for a stop, an answer or
-a sweep, `close:<agent id>/<generation>`.
+a sweep, `close:<thing>` for a close, the id of that close's delivery. Two closes of one
+generation are two actions; the sidecar carries out the first, and its `closed` ends both
+(delivery.md 5.1).
 
 ### 3.5 The event position: nothing lost, nothing twice
 
@@ -2184,7 +2186,7 @@ new version.
 | `events {after}`, the position, the replay (3.5) | Unchanged |
 | `refused {reason, speaks?, then?}` and the three `then` | Unchanged. What a refused sidecar does with a held prompt has no object any more |
 | `Request {action, generation, what}` and `what`: `prompt`, `stop`, `answer`, `close`, and an unknown one | A delivery handed is this request. An unknown one is a fault, reported "not written: cannot read" (3.2) |
-| The action id's text (3.4): `prompt:<message id>/<recipient code>`, `order:<id>` for a stop and an answer, `close:<agent id>/<generation>` | The id of a delivery's thing fits where the input's id stood. One close per generation whatever asked it, so two closes of one generation have one action |
+| The action id's text (3.4): `prompt:<message id>/<recipient code>`, `order:<id>` for a stop and an answer, `close:<thing>` | The id of a delivery's thing fits where the input's id stood. Each close is its own thing and its own action; the generation's `closed` ends every close of it |
 | The file: `event` and `action`, their columns, `format`, `raw`, every event kind and body of 4.3 | The file was always the record of what the sidecar did and saw. It is now named as that: evidence |
 | `action.state` `accepted` / `possibly_issued` / `done`, and the five steps of 4.2 | It is how far the sidecar's own write went. It was never the daemon's state, and it is not the delivery's |
 | A turn is the sidecar's span; a stop names a turn's number (4.5, D6) | delivery.md §2 |

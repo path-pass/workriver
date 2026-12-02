@@ -213,8 +213,14 @@ impl Keeper {
 
     /// Runs a delivery entry in one unit of `side`, as the consumer does after checking its
     /// binding there.
-    pub fn on<T>(&self, side: &workriver_unit::Side, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, Fault>) -> T {
-        self.w.n.b.write(side, |u| f(&self.d(), u)).unwrap()
+    pub fn on<T>(&self, side: &workriver_unit::Side, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> T {
+        self.try_on(side, f).unwrap()
+    }
+
+    /// The same, giving what the entry answered: a [`delivery::Error::NotYet`] rolls the
+    /// unit back.
+    pub fn try_on<T>(&self, side: &workriver_unit::Side, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, delivery::Error>) -> Result<T, delivery::Error> {
+        self.w.n.b.write(side, |u| f(&self.d(), u))
     }
 
     /// Everything addressed to `side` arrives (P's as current).

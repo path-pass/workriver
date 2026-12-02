@@ -1,8 +1,9 @@
 //! The SQLite adapter of `delivery`: the only code of `delivery` that names the store, SQL,
-//! a table or a column. Its share of the schema is [`part`]: `delivery` and `counter`
+//! a table or a column. Its share of the schema is [`part`]: `delivery`, `delivery_attempt`
+//! and `counter`
 //! (registered for either kind of stream: P's rows for the page machine's side, a machine's
 //! for its own; data.md 6.2) and the local derived `delivery_seen` (data.md 6.3), all made by
-//! schema version 2 (version 1 is next's, which had none of them).
+//! schema version 1.
 //!
 //! One read joins chat's `message` (its `void_at`), in this same database: what the reaction
 //! to take-backs has left to do is a fact of both (`withdrawn`).
@@ -29,19 +30,17 @@ const DELIVERY: Table = Table {
     streams: Streams::Either,
 };
 
+const ATTEMPT: Table = Table { name: "delivery_attempt", columns: &["thing_id", "owner", "created_at", "agent_id", "generation"], key: &["thing_id", "owner", "agent_id", "generation"], streams: Streams::Either };
+
 const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either };
 
-/// `delivery`'s whole share of the store's schema: nothing at version 1, its synced tables at
-/// version 2 with the step that makes them, and its derived table.
+/// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
+/// step that makes them, and its derived table.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![], step: nothing }, Version { tables: vec![DELIVERY, COUNTER], step: create }], derived: &["delivery_seen"] }
+    Part { versions: vec![Version { tables: vec![DELIVERY, ATTEMPT, COUNTER], step: create }], derived: &["delivery_seen"] }
 }
 
-fn nothing(_: &Connection) -> rusqlite::Result<()> {
-    Ok(())
-}
-
-/// Creates the tables and indexes (the step of schema version 2).
+/// Creates the tables and indexes (the step of schema version 1).
 fn create(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE delivery(
@@ -58,6 +57,9 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX delivery_unclaimed ON delivery(owner, recipient, project_id, intent_id, arrival_no) WHERE state = 'unclaimed';
          CREATE INDEX delivery_turn ON delivery(owner, agent_id, handed_to, taken_in, arrival_no) WHERE taken_in IS NOT NULL;
          CREATE INDEX delivery_movable ON delivery(owner, arrival_no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
+         CREATE TABLE delivery_attempt(
+             thing_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
+             PRIMARY KEY (thing_id, owner, agent_id, generation));
          CREATE TABLE counter(name TEXT NOT NULL, owner TEXT NOT NULL, next INTEGER NOT NULL, PRIMARY KEY (name, owner));
          CREATE TABLE delivery_seen(owner TEXT NOT NULL, source TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (owner, source));",
     )
@@ -275,6 +277,22 @@ impl Port for Sqlite {
         Ok(rows(view.conn(), &format!("SELECT {COLUMNS} FROM delivery WHERE thing_id = ?1 AND owner = ?2"), params![thing.as_str(), owner(side)])?.pop())
     }
 
+    fn attempt(&self, _: Own, unit: &mut Unit<'_>, thing: &ThingId, agent: &AgentId, generation: u32) -> Result<(), Fault> {
+        let me = unit.owner().to_string();
+        unit.conn()
+            .prepare_cached(&format!("INSERT OR IGNORE INTO delivery_attempt(thing_id, owner, created_at, agent_id, generation) VALUES (?1, ?2, {NOW}, ?3, ?4)"))
+            .and_then(|mut st| st.execute(params![thing.as_str(), me, agent.as_str(), generation]))
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn attempted(&self, _: Own, view: &View<'_>, side: &Side, thing: &ThingId, agent: &AgentId, generation: u32) -> Result<bool, Fault> {
+        view.conn()
+            .prepare_cached("SELECT 1 FROM delivery_attempt WHERE thing_id = ?1 AND owner = ?2 AND agent_id = ?3 AND generation >= ?4 LIMIT 1")
+            .and_then(|mut st| st.exists(params![thing.as_str(), owner(side), agent.as_str(), generation]))
+            .map_err(fault)
+    }
+
     fn next_arrival(&self, _: Own, unit: &mut Unit<'_>) -> Result<i64, Fault> {
         let me = unit.owner().to_string();
         unit.conn()
@@ -415,5 +433,7 @@ mod tests {
         let h = format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_handed WHERE owner = ?1 AND agent_id = ?2 AND handed_to = ?3 AND state IN ('handed', 'taken') AND arrival_no > ?4 ORDER BY arrival_no LIMIT ?5");
         let p = plan(&h);
         assert!(p.contains("SEARCH delivery USING INDEX delivery_handed (owner=? AND agent_id=? AND handed_to=? AND state=?"), "{p}");
+        let p = plan("SELECT 1 FROM delivery_attempt WHERE thing_id = ?1 AND owner = ?2 AND agent_id = ?3 AND generation >= ?4 LIMIT 1");
+        assert!(p.contains("SEARCH delivery_attempt USING COVERING INDEX sqlite_autoindex_delivery_attempt_1 (thing_id=? AND owner=? AND agent_id=? AND generation>?)"), "{p}");
     }
 }

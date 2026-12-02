@@ -11,8 +11,8 @@
 //! computes the exact page: its rows, in order, at most the limit; the continuation, the
 //! key of its last row with the epoch the reading began with; and that there is more
 //! exactly when a visible row remains after it. Each page read is compared with that, rows,
-//! order and continuation alike. Between pages the reader's own visibility changes too (a
-//! worker given a blind review sees its blind task alone until it delivers it). On top, for
+//! order and continuation alike. The reader may be a blind worker, which sees its blind task
+//! alone for its whole life, its own delivery between pages included. On top, for
 //! every reading: no row came twice, and a row there at the same key for the whole reading
 //! came exactly once.
 //!
@@ -30,9 +30,8 @@
 //! | The implementations' continuation one above the task's number | R9 implementations seed 2: the continuation |
 //! | An intent's requests newest first | R9 of an intent seed 1: page 1 is not the page the promise gives |
 //!
-//! Before the readings of a task's children begin, the generator lets nobody deliver the
-//! review under it: a blind reviewer stays blind into the reading, and sees all once it
-//! delivers during it (without that, the visibility fault above went unseen).
+//! A blind reviewer may deliver its review during the readings of its children: it stays blind
+//! (permissions.md 2: the same answers before its delivery and after).
 
 mod node;
 
@@ -308,12 +307,9 @@ fn r6_an_intents_lines() {
     }
 }
 
-/// The blind review `agent` holds now, if one.
+/// The blind review `agent`'s row was made for, if one: it names it for the row's whole life.
 fn blind_of(w: &World, agent: &workriver::ids::AgentId) -> Option<String> {
-    rows(w, "SELECT id FROM task WHERE agent_id = ?1 AND blind = 1 AND state IN ('todo', 'doing')", &[&agent.as_str()]).pop().map(|mut r| match r.remove(0) {
-        T(id) => id,
-        other => panic!("{other:?}"),
-    })
+    w.n.facts_of(agent).blind.map(|t| t.to_string())
 }
 
 #[test]
@@ -322,21 +318,25 @@ fn r7_an_intents_tasks_as_each_reader_sees_them() {
         let mut rng = Rng(seed);
         let w = World::new();
         let t = w.team("t");
-        let (reviewer, rc) = w.worker(&t, &model("codex", None));
+        // The worker: an ordinary one, or one made for a blind review (it sees that task alone,
+        // before it delivers it and after).
         let made = std::cell::RefCell::new(Vec::<TaskId>::new());
-        // The teamlead's work, and the worker losing and getting back its sight of the
-        // intent: given a blind review it sees that task alone, until it delivers it.
+        let (reviewer, rc) = if rng.chance(50) {
+            let b = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "blind") }).unwrap();
+            made.borrow_mut().push(b.clone());
+            w.blind_worker(&t, &b, &model("codex", None))
+        } else {
+            w.worker(&t, &model("codex", None))
+        };
         let mut write = |rng: &mut Rng| match rng.below(10) {
             0 => {
-                let b = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "blind") }).unwrap();
-                made.borrow_mut().push(b.clone());
-                let _ = w.work().assign(&t.tl, &b, &reviewer.id);
+                made.borrow_mut().push(w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "blind") }).unwrap());
             }
             1 => {
                 if let Some(b) = blind_of(&w, &reviewer.id) {
                     let b = TaskId::parse(&b).unwrap();
                     let _ = w.work().start_task(&rc, &b);
-                    w.work().deliver(&rc, &b, &Delivery { reviewed_sha: Some("c".into()), ..note("done") }).unwrap();
+                    let _ = w.work().deliver(&rc, &b, &Delivery { reviewed_sha: Some("c".into()), ..note("done") });
                 }
             }
             2..=6 => {
@@ -355,7 +355,7 @@ fn r7_an_intents_tasks_as_each_reader_sees_them() {
         for _ in 0..rng.below(25) {
             write(&mut rng);
         }
-        // The reader: the user, or the worker (blind or not as the writes leave it).
+        // The reader: the user, or the worker.
         let who = rng.below(2);
         let reader = if who == 0 { w.user.clone() } else { rc.clone() };
         let i = t.intent.clone();
@@ -371,18 +371,23 @@ fn r7_an_intents_tasks_as_each_reader_sees_them() {
 
 /// A task's evidence, notes and findings: the first page as the task's detail carries it,
 /// or from the start of their own pager; read by the teamlead, the user, or the task's
-/// reviewer, who while the review is blind and undelivered sees only the evidence it wrote
-/// and no notes, and once it delivers sees them all.
+/// reviewer, who when the review is blind sees only the evidence it wrote and no notes,
+/// before it delivers and after.
 #[test]
 fn r7_a_tasks_evidence_notes_and_findings() {
     for seed in 0..SEEDS {
         let mut rng = Rng(seed);
         let w = World::new();
         let t = w.team("t");
-        let (reviewer, rc) = w.worker(&t, &model("codex", None));
         let blind = rng.chance(50);
         let task = w.work().add_task(&t.tl, &t.intent, &NewTask { blind, ..new_task(Kind::Review, "under review") }).unwrap();
-        w.work().assign(&t.tl, &task, &reviewer.id).unwrap();
+        let (reviewer, rc) = if blind {
+            w.blind_worker(&t, &task, &model("codex", None))
+        } else {
+            let (reviewer, rc) = w.worker(&t, &model("codex", None));
+            w.work().assign(&t.tl, &task, &reviewer.id).unwrap();
+            (reviewer, rc)
+        };
         w.work().start_task(&rc, &task).unwrap();
         // Findings come with a review's delivery: another review, delivered with many.
         let (other, oc) = w.worker(&t, &model("codex", None));
@@ -391,7 +396,7 @@ fn r7_a_tasks_evidence_notes_and_findings() {
         w.work().start_task(&oc, &found).unwrap();
         let findings = (0..rng.below(120)).map(|n| NewFinding { level: Level::P3, text: format!("f{n}") }).collect();
         w.work().deliver(&oc, &found, &Delivery { note: "n".into(), findings, reviewed_sha: Some("c".into()) }).unwrap();
-        // The reviewer delivers only once the readings run: a blind reviewer then sees all.
+        // The reviewer delivers only once the readings run: a blind reviewer stays blind.
         let reading_runs = std::cell::Cell::new(false);
         let mut write = |rng: &mut Rng| {
             let by = if rng.chance(50) { &t.tl } else { &rc };

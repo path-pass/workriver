@@ -1,5 +1,5 @@
-//! The port of `delivery` (code.md 4.5): the `delivery` rows, the arrival counter and the
-//! bound of arrival, in delivery's own terms. A row is written by the side that keeps it and
+//! The port of `delivery` (code.md 4.5): the `delivery` rows, the attempts recorded, the
+//! arrival counter and the bound of arrival, in delivery's own terms. A row is written by the side that keeps it and
 //! read only as that side's (`owner`, data.md 6.2). The module is private: outside
 //! `delivery` the port is the bound [`super::DeliveryStore`] and nothing more, and every
 //! method takes [`Own`], which only `delivery` can make (code.md 4.5 item 2).
@@ -52,14 +52,16 @@ pub struct Delivery {
     pub arrival_no: i64,
     pub state: State,
     pub reason: Option<Reason>,
-    /// The last generation an attempt was recorded for, of `agent`: an attempt is of (agent,
-    /// generation), so it is emptied with the agent.
+    /// The generation the last attempt was recorded for (rows 7, 18): the one in progress
+    /// while `handed` or `taken`. Every attempt is recorded too, of its (agent, generation)
+    /// ([`Port::attempted`]), and stays when the holder changes.
     pub handed_to: Option<u32>,
     /// How many attempts were recorded and shown not made.
     pub not_made: u32,
     /// A message's, after its turn ended.
     pub reply: Option<Reply>,
-    /// A message's: the turn its echo was in (row 11), of the generation in `handed_to`.
+    /// A message's: the turn its echo or its `used` named, of the generation in `handed_to`;
+    /// known from the first report that names it, whatever the state.
     pub taken_in: Option<u32>,
 }
 
@@ -91,6 +93,12 @@ pub trait Port: Backend {
     fn update(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
     /// The side's row for a thing.
     fn get(&self, own: Own, view: &Self::View<'_>, side: &Side, thing: &ThingId) -> Result<Option<Delivery>, Fault>;
+    /// Records an attempt at the thing for (agent, generation) on the unit's side (B4); it
+    /// stays.
+    fn attempt(&self, own: Own, unit: &mut Self::Unit<'_>, thing: &ThingId, agent: &AgentId, generation: u32) -> Result<(), Fault>;
+    /// Whether an attempt at the thing was recorded on the side for `agent` at `generation`
+    /// or a later one.
+    fn attempted(&self, own: Own, view: &Self::View<'_>, side: &Side, thing: &ThingId, agent: &AgentId, generation: u32) -> Result<bool, Fault>;
     /// The next arrival number of the unit's side, from its counter.
     /// Needs: serial with every other arrival of the side.
     fn next_arrival(&self, own: Own, unit: &mut Self::Unit<'_>) -> Result<i64, Fault>;

@@ -160,7 +160,7 @@ role is the one thing in it chat cannot read, so the caller passes it, from the 
 **An agent that answers without naming a place answers in the place
 of the message that started its turn, but only when the daemon knows that delivery for
 certain** (the post carries its turn, and that turn is the one the delivery is `taken`
-in). Where it does not, the post without a place is refused: the agent names the place,
+in, and it is the only delivery taken in that turn). Where it does not, the post without a place is refused: the agent names the place,
 which the prompt gave it. The caller asks `delivery` for that message and chat for its
 place before it authorizes and routes the post, so `post` always takes a place.
 
@@ -178,7 +178,9 @@ answer in `delivery.reply`:
 Further:
 
 - `ended` may later become `answered`, when a post that certainly belongs to that turn
-  arrives: the unit that posts tells `delivery`. It never becomes `not_answered`.
+  arrives: the unit that posts tells `delivery`, and every delivery taken in that turn whose
+  message is in the post's place is answered; the others of the turn stay as they are. The
+  place is the post's own, named or chosen as above. It never becomes `not_answered`.
 - **`reply` is a fact about the turn, not a state.** The state says whether the message
   took effect, which is the model's first output; an agent can use a message and answer
   nowhere.

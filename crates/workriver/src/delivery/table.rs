@@ -260,13 +260,23 @@ pub enum Report {
     NotWritten(NotWritten),
     /// `outcome` in doubt.
     InDoubt,
-    /// `used`: the model's first output after the echo.
-    Used,
+    /// `used`: the model's first output after the echo, in that turn.
+    Used { turn: u32 },
     /// `closed`.
     Closed,
     /// `turn_ended` of the delivery's turn; `by_this`: it names this delivery (a message's
     /// `by_action`, a stop's `stopped_by`).
     TurnEnded { how: TurnEnd, by_this: bool },
+}
+
+impl Report {
+    /// The turn the report names, which is what is known of the delivery's turn from then on.
+    pub fn turn(&self) -> Option<u32> {
+        match self {
+            Report::Prompted { turn } | Report::Used { turn } => Some(*turn),
+            _ => None,
+        }
+    }
 }
 
 /// What a dead generation's file shows of a delivery handed to it (section 5.2).
@@ -295,7 +305,8 @@ pub enum Event {
     TakeBack,
     /// Row 9: its object is gone.
     Gone(Reason),
-    /// Row 6c: another close of the same generation took effect.
+    /// Rows 6c, 13: the close's generation is known closed (another close of it took effect,
+    /// or the sidecar's `closed`).
     CloseDone,
     /// Rows 5, 9, 10, 19: a harness, sidecar, daemon or machine died.
     Death,
@@ -322,11 +333,9 @@ pub struct Change {
     pub rows: Vec<&'static str>,
     pub to: Option<State>,
     pub reason: Option<Reason>,
-    /// The agent: set (row 3, 6) or emptied (row 9's role message); none: kept. An attempt is
-    /// of (agent, generation), so a new agent comes with no attempt recorded.
+    /// The agent: set (row 3, 6) or emptied (row 9's role message); none: kept. The attempts
+    /// recorded stay, each of its (agent, generation).
     pub agent: Option<Option<AgentId>>,
-    /// The turn a message was taken in: its echo's (row 11).
-    pub turn: Option<u32>,
     /// The generation the attempt is recorded for (rows 7, 18); kept otherwise.
     pub handed_to: Option<u32>,
     /// An attempt recorded and shown not made: the count goes up by one (rows 14a, 17).
@@ -393,7 +402,7 @@ pub const ROWS: &[Row] = &[
     Row { id: "10", from: &[WAITING], kinds: &[Kind::Message, Kind::Close], evidence: &["death", "dead"], to: &[NONE] },
     Row { id: "11", from: &[HANDED], kinds: MS, evidence: &["took"], to: &[TAKEN] },
     Row { id: "12", from: &[HANDED, TAKEN], kinds: ALL, evidence: &["reconnect"], to: &[NONE] },
-    Row { id: "13", from: &[HANDED], kinds: &[Kind::Answer, Kind::Close], evidence: &["done"], to: &[EFFECT] },
+    Row { id: "13", from: &[HANDED], kinds: &[Kind::Answer, Kind::Close], evidence: &["done", "close_done"], to: &[EFFECT] },
     Row { id: "14", from: &[HANDED], kinds: MAS, evidence: &["refused"], to: &[NO_EFFECT] },
     Row { id: "14a", from: &[HANDED], kinds: ALL, evidence: &["not_made"], to: &[WAITING] },
     Row { id: "15", from: &[HANDED], kinds: MAS, evidence: &["in_doubt"], to: &[UNKNOWN] },
@@ -427,9 +436,9 @@ pub enum Evidence {
     Reconnect,
     Hand(u32),
     DaemonHand(u32),
-    /// The first of two steps: the harness took it (a message's echo, in that turn; a
-    /// stop's interrupt written).
-    Took(Option<u32>),
+    /// The first of two steps: the harness took it (a message's echo; a stop's interrupt
+    /// written).
+    Took,
     /// The kind's evidence of done.
     Done,
     Refused,
@@ -459,7 +468,7 @@ impl Evidence {
             Evidence::Reconnect => "reconnect",
             Evidence::Hand(_) => "hand",
             Evidence::DaemonHand(_) => "daemon_hand",
-            Evidence::Took(_) => "took",
+            Evidence::Took => "took",
             Evidence::Done => "done",
             Evidence::Refused => "refused",
             Evidence::NotMade => "not_made",
@@ -479,15 +488,15 @@ fn shows(kind: Kind, r: &Report) -> Option<Evidence> {
     use NotWritten as N;
     use TurnEnd as T;
     Some(match (kind, r) {
-        (Message, Report::Prompted { turn }) => Evidence::Took(Some(*turn)),
-        (Message, Report::Used) => Evidence::Done,
+        (Message, Report::Prompted { .. }) => Evidence::Took,
+        (Message, Report::Used { .. }) => Evidence::Done,
         (Message, Report::TurnEnded { how: T::Finished, by_this: true }) => Evidence::TurnOver(Some(Reason::NoOutput)),
         (Message, Report::TurnEnded { how: T::Interrupted, by_this: true }) => Evidence::TurnOver(Some(Reason::Stopped)),
         (Message, Report::TurnEnded { how: T::Unknown, by_this: true }) => Evidence::TurnOver(None),
         (Message, Report::NotWritten(N::HarnessGone)) => Evidence::NotMade,
         (Answer, Report::Answered) => Evidence::Done,
         (Answer, Report::NotWritten(N::RequestEnded | N::HarnessGone)) => Evidence::WentFirst(Reason::RequestEnded),
-        (Stop, Report::Interrupted) => Evidence::Took(None),
+        (Stop, Report::Interrupted) => Evidence::Took,
         (Stop, Report::TurnEnded { how: T::Interrupted, by_this: true }) => Evidence::Done,
         (Stop, Report::TurnEnded { how: T::Unknown, .. }) => Evidence::TurnOver(None),
         (Stop, Report::TurnEnded { .. }) => Evidence::TurnOver(Some(Reason::EndedOtherwise)),
@@ -568,6 +577,7 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
         (Some(Waiting), E::HolderGone) => Change { agent: Some(None), ..to("9", Unclaimed) },
         (Some(Waiting), E::Death | E::Dead(_)) => left_waiting(kind),
         (Some(Waiting), E::CloseDone) => to("6c", Effect),
+        (Some(Handed), E::CloseDone) => to("13", Effect),
         (Some(Waiting), E::Hand(generation)) => Change { handed_to: Some(*generation), ..to("7", Handed) },
         (Some(Waiting), E::DaemonHand(generation)) => Change { handed_to: Some(*generation), sweep: true, ..to("18", Handed) },
         (Some(Waiting), E::TakeBack) => Change { unfence: kind == Kind::Close, ..to("8", TakenBack) },
@@ -584,7 +594,7 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
             (Left::Waits, FileShows::NoMark) => not_made("17"),
             _ => to("17", Unknown),
         },
-        (Some(Handed), E::Took(turn)) => Change { turn: *turn, ..to("11", Taken) },
+        (Some(Handed), E::Took) => to("11", Taken),
         (Some(Handed), E::Done) => to("13", Effect),
         (Some(Handed), E::Refused) => Change { reason: Some(Reason::Refused), ..to("14", NoEffect) },
         (Some(Handed), E::NotMade) => not_made("14a"),

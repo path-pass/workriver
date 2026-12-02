@@ -493,23 +493,22 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     let w = World::new();
     let t = w.team("one");
     let (worker, wc) = w.worker(&t, &model("codex", None));
-    let (reviewer, rc) = w.worker(&t, &model("claude", None));
     let implement = w.delivered(&t, Kind::Implement, None, &worker.id, &wc, None);
-    // An agent given a blind review while holding ordinary tasks.
-    let ordinary = w.task(&t, Kind::Research, None);
-    w.work().assign(&t.tl, &ordinary, &reviewer.id).unwrap();
+    // A blind review is given only to a worker made for it (T6a); T6 refuses it.
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "blind review") }).unwrap();
-    w.work().assign(&t.tl, &blind, &reviewer.id).unwrap();
-    // Bound now, the reviewer is a blind worker (work answers the binding's fact).
+    invalid(w.work().assign(&t.tl, &blind, &worker.id), "only to a worker made for it");
+    let (reviewer, rc) = w.blind_worker(&t, &blind, &model("claude", None));
+    // Bound now, the reviewer is a blind worker (its own row says so).
     assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
-    // A second undelivered blind review: refused.
+    // It has its one task: another blind review or an ordinary task is refused.
     let another = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "another") }).unwrap();
-    invalid(w.work().assign(&t.tl, &another, &reviewer.id), "another undelivered blind review");
-    // R8: a list returns that one task; another task is refused; its ordinary task too.
+    invalid(w.work().assign_blind(&t.tl, &another, &reviewer.id), "not made for this blind review");
+    let ordinary = w.task(&t, Kind::Research, None);
+    invalid(w.work().assign(&t.tl, &ordinary, &reviewer.id), "it has its one task");
+    // R8: a list returns that one task; another task is refused.
     let seen = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &rc, &t.intent, None, 200)).unwrap().items;
     assert_eq!(seen.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), vec![blind.clone()]);
     not_allowed(task_of(&w, &rc, &implement));
-    not_allowed(w.work().start_task(&rc, &ordinary));
     // What it wrote itself, whole; the teamlead's evidence on it, not.
     w.work().start_task(&rc, &blind).unwrap();
     w.work().add_evidence(&rc, &blind, "read the diff", "two problems").unwrap();
@@ -518,9 +517,9 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     assert_eq!(mine.evidence.items.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), vec!["read the diff"]);
     assert_eq!(mine.task.reviews.as_ref(), Some(&implement));
     w.work().deliver(&rc, &blind, &Delivery { reviewed_sha: Some("abc".into()), ..note("done") }).unwrap();
-    // After delivering, an ordinary worker again.
-    assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::Worker);
-    assert_eq!(task_of(&w, &rc, &implement).unwrap().task.id, implement);
+    // After delivering, still a blind worker: the same answers (permissions.md 2).
+    assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
+    not_allowed(task_of(&w, &rc, &implement));
 }
 
 // --- gates (X17, X5's part) ---
@@ -755,7 +754,7 @@ fn work_answers_the_facts_others_ask_of_it() {
             assert_eq!(work::intent_project(w.n.b, v, &t.intent)?, Some(w.project.clone()));
             assert_eq!(work::team_of(w.n.b, v, &t.intent)?, Some((w.project.clone(), w.n.me.clone())));
             assert_eq!(work::team_of(w.n.b, v, &draft)?, None);
-            assert_eq!(work::blind_task(w.n.b, v, &t.lead.id)?, None);
+            assert_eq!(work::blind_review(w.n.b, v, &workriver::ids::TaskId::new())?, None);
             Ok::<_, workriver_unit::Fault>(())
         })
         .unwrap();
@@ -894,7 +893,8 @@ fn a_blind_review_is_never_the_teamleads() {
     let w = World::new();
     let t = w.team("one");
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
-    invalid(w.work().assign(&t.tl, &blind, &t.lead.id), "never the teamlead");
+    invalid(w.work().assign(&t.tl, &blind, &t.lead.id), "only to a worker made for it");
+    invalid(w.work().assign_blind(&t.tl, &blind, &t.lead.id), "not made for this blind review");
     invalid(w.work().start_task(&t.tl, &blind), "never takes a blind review");
     let d = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!((d.task.state, d.task.agent), (TaskState::Todo, None));
@@ -962,9 +962,8 @@ fn r8_returns_the_causing_findings_id_to_a_blind_reviewer() {
     w.work().start_task(&rc, &review).unwrap();
     let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some("c1".into()) }).unwrap();
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, None).unwrap();
-    let (other, oc) = w.worker(&t, &model("codex", None));
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, cause: Some(f[0].clone()), ..new_task(Kind::Review, "b") }).unwrap();
-    w.work().assign(&t.tl, &blind, &other.id).unwrap();
+    let (_, oc) = w.blind_worker(&t, &blind, &model("codex", None));
     assert_eq!(task_of(&w, &oc, &blind).unwrap().task.cause, Some(f[0].clone()));
 }
 
@@ -1057,9 +1056,8 @@ fn a_blind_reviewer_always_reaches_its_own_evidence() {
     // Review 2, P2-2: what the reader may not see is left out before the page is cut.
     let w = World::new();
     let t = w.team("one");
-    let (reviewer, rc) = w.worker(&t, &model("codex", None));
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
-    w.work().assign(&t.tl, &blind, &reviewer.id).unwrap();
+    let (_, rc) = w.blind_worker(&t, &blind, &model("codex", None));
     for n in 0..EACH_IN_A_LIST {
         w.work().add_evidence(&t.tl, &blind, &format!("lead {n}"), "x").unwrap();
     }
@@ -1206,9 +1204,8 @@ fn r7_a_blind_reviewer_is_not_told_of_notes_it_cannot_read() {
     // Review 3, P3-1: 51 notes of the teamlead on the blind task.
     let w = World::new();
     let t = w.team("one");
-    let (reviewer, rc) = w.worker(&t, &model("codex", None));
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
-    w.work().assign(&t.tl, &blind, &reviewer.id).unwrap();
+    let (_, rc) = w.blind_worker(&t, &blind, &model("codex", None));
     for _ in 0..=EACH_IN_A_LIST {
         w.work().add_note(&t.tl, &blind, "the lead's").unwrap();
     }
