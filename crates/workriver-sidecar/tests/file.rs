@@ -508,3 +508,23 @@ fn a_row_whose_header_cannot_be_read_gives_nothing_and_the_position_moves_past_i
     rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE event").unwrap();
     assert!(rd.notices(1, head, 100).is_err());
 }
+
+#[test]
+fn a_used_of_another_turn_does_not_end_the_search_for_the_echos_own() {
+    // The evidence of an action is the rows that match its whole identity (generation,
+    // action, the echo's turn): a `used` that names the action in another turn is evidence
+    // of nothing, and the search goes on to the one that matches.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    dead_generation(&path, 1, |r| {
+        r.ask(prompt("prompt:m1/human", 1, "quick"));
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+    });
+    let head = Reader::open(&path).unwrap().head().unwrap();
+    put(&path, &[(head + 1, 5, "used", r#"{"action": "prompt:m1/human", "turn": 5}"#)]);
+    let rd = Reader::open(&path).unwrap();
+    assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::Echo { turn: 1 });
+    put(&path, &[(head + 2, 1, "used", r#"{"action": "prompt:m1/human", "turn": 1}"#)]);
+    assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::Output { turn: 1 });
+}

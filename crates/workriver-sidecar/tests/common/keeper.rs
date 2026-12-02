@@ -388,8 +388,13 @@ impl Keeper {
                         n => self.report(generation, n)?,
                     }
                 }
+                // The position is the last row read, whether or not it gave a notice.
                 match page.last {
-                    Some(l) if l > after => after = l,
+                    Some(l) if l > after => {
+                        after = l;
+                        let pos = self.position.entry(generation).or_default();
+                        *pos = (*pos).max(l);
+                    }
                     _ => break,
                 }
             }
@@ -422,9 +427,11 @@ impl Keeper {
         Ok(())
     }
 
-    /// A `used` row of a dead generation's file. It counts when the action row's echo names
-    /// its turn (the file's own join); otherwise it is evidence of nothing and that delivery
-    /// is left to step 2, where it stays unknown. Neither stops the other deliveries.
+    /// A `used` row of a dead generation's file. Its evidence is the rows that match the
+    /// whole identity: a delivery handed to that generation, of that action, whose echo (on
+    /// the action row) names that turn. A row that matches none is evidence of nothing: it
+    /// contributes nothing, that delivery is left to step 2, and the replay goes on. (A live
+    /// report that names an action the keeper never had is still an error: `report`.)
     fn used_in_file(&mut self, generation: u32, seq: u64, action: &str, turn: u32, r: &Reader) -> Result<(), String> {
         // Read once, by its `seq`, as every report.
         let pos = self.position.entry(generation).or_default();
@@ -432,7 +439,7 @@ impl Keeper {
             return Ok(());
         }
         *pos = seq;
-        let Some(i) = self.mine(generation, action)? else { return Ok(()) };
+        let Some(i) = self.deliveries.iter().position(|d| d.id == action && d.handed_to == Some(generation)) else { return Ok(()) };
         if r.evidence(generation, action) != (Evidence::Output { turn }) {
             return Ok(());
         }

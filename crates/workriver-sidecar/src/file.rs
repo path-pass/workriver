@@ -466,28 +466,30 @@ impl Reader {
             How::NotWritten(why) => Evidence::NoMark(Some(why)),
             // Output counts only in the turn of the echo (decision 107): the join of a `used`
             // row to its echo is this row's. One that names another turn is evidence of nothing.
-            How::Done(Done::Prompted { turn }) => match self.used(generation, action) {
+            How::Done(Done::Prompted { turn }) => match self.used(generation, action, turn) {
                 Err(_) => Evidence::Unreadable,
-                Ok(Some(t)) if t == turn => Evidence::Output { turn },
-                Ok(_) => Evidence::Echo { turn },
+                Ok(true) => Evidence::Output { turn },
+                Ok(false) => Evidence::Echo { turn },
             },
             How::InDoubt(_) => Evidence::Marked,
             how => Evidence::Done(how),
         }
     }
 
-    /// The turn of `action`'s `used` row in `generation`, if it has one that reads whole: a
-    /// row that does not is evidence of nothing.
-    fn used(&self, generation: u32, action: &str) -> rusqlite::Result<Option<u32>> {
+    /// Whether `generation` has a `used` row of `action` in `turn`, read whole: the rows
+    /// that match the whole identity. A row that reads whole and matches another one, or
+    /// that does not read whole, is evidence of nothing and does not end the search.
+    fn used(&self, generation: u32, action: &str, turn: u32) -> rusqlite::Result<bool> {
         let mut stmt = self.conn.prepare_cached("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'used' AND generation = ?1 ORDER BY seq")?;
         for row in stmt.query_map([generation], row_of)? {
-            if let Some(ToDaemon::Used { action: a, turn, .. }) = row?.as_ref().and_then(notice_of)
+            if let Some(ToDaemon::Used { action: a, turn: t, .. }) = row?.as_ref().and_then(notice_of)
                 && a == action
+                && t == turn
             {
-                return Ok(Some(turn));
+                return Ok(true);
             }
         }
-        Ok(None)
+        Ok(false)
     }
 
     /// The notices of `generation`'s rows above `after`, as the sidecar would have sent them

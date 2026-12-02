@@ -668,9 +668,11 @@ spelled as `how` is in 3.3: with `accepted` it is "not written" and why; with
 `possibly_issued` it is "in doubt"; with `done` it is what the harness confirmed, or
 `refused`. **An action row has one reader, `Reader::evidence(generation, action)`**: the
 row of that generation (a row of another is not this attempt's), and the `used` row that
-follows its echo. **The join of a `used` to its echo is this row's**: a `used` counts when
-it names the turn the row's echo names (decision 107); one that names another turn is
-evidence of nothing. It gives what the file shows: an outcome set, the outcome; a message
+follows its echo. **The evidence of a delivery is the rows that match its whole identity:
+its generation, its action, and the turn its echo names on this row** (decision 107). A
+`used` counts when it names all three; one that matches another identity (another turn,
+another action) is evidence of nothing and does not end the search for the one that
+matches. It gives what the file shows: an outcome set, the outcome; a message
 echoed, its turn, and with a `used` row of that turn the output; `possibly_issued`, a mark; a
 row read and nothing more, or no row, no mark; a file that cannot be opened, unreadable.
 
@@ -731,8 +733,12 @@ is claimed, in this order:
    have a notice, and is passed unread otherwise; a row that cannot be decoded gives no
    notice and the position goes past it. **A `used` row is joined to its echo by the
    action row** (`evidence`, above), never by an echo notice the daemon holds: that notice
-   may be the one row that could not be read. A `used` that the action row does not join
-   leaves its delivery to step 2, where it ends `unknown`; it stops no other delivery.
+   may be the one row that could not be read. A `used` that matches no delivery of that
+   generation (an action the daemon never handed it, or a turn its echo does not name)
+   contributes nothing: that delivery is left to step 2, where it ends `unknown`, and the
+   replay goes on. (A live report naming an action the daemon never had is still a fault
+   of the protocol.) **The position saved is the last row read, whether or not it gave a
+   notice**: a page that ends with an unreadable row moves it past that row.
    (This was "not built in N2" in the earlier text; the settling of a dead generation
    needs it now: a `used` row that was written and never sent decides between "took
    effect" and "cannot be confirmed".)

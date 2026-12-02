@@ -592,6 +592,55 @@ fn row_17() {
     w.dead();
     w.expect("17", M1, Some(State::Taken), State::Unknown);
     w.expect("17", "order:s1", Some(State::Handed), State::Unknown);
+    // The evidence of a delivery is the rows that match its whole identity (generation,
+    // action, the echo's turn). An earlier `used` that names the later message, in another
+    // turn, is not its evidence and does not end the search: the later message's own
+    // `used` proves it.
+    const M2: &str = "prompt:m2/human";
+    let mut w = World::idle();
+    w.message(M1, 1);
+    started(&mut w, "h1");
+    echo(&mut w, M1, "h1");
+    w.line(json!({"t": "output", "turn": "h1", "text": "one"}));
+    w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    w.message(M2, 1);
+    w.connected = false;
+    w.r.step(Input::Disconnected);
+    w.r.harness(json!({"t": "started", "turn": "h2"}));
+    w.r.harness(json!({"t": "echo", "id": M2, "turn": "h2"}));
+    w.r.harness(json!({"t": "output", "turn": "h2", "text": "two"}));
+    w.r.harness(json!({"t": "ended", "turn": "h2", "how": "completed"}));
+    let first_used: i64 = rusqlite::Connection::open(&w.path).unwrap().query_row("SELECT MIN(seq) FROM event WHERE kind = 'used'", [], |r| r.get(0)).unwrap();
+    rusqlite::Connection::open(&w.path).unwrap().execute("UPDATE event SET body = json_set(body, '$.action', ?2) WHERE seq = ?1", rusqlite::params![first_used, M2]).unwrap();
+    w.dead();
+    w.expect("21", M2, Some(State::Taken), State::Effect);
+    // A stored `used` that matches no delivery of that generation contributes nothing, and
+    // the replay goes on: the message and the stop are settled by what the file shows.
+    let mut w = World::idle();
+    w.message(M1, 1);
+    started(&mut w, "h1");
+    echo(&mut w, M1, "h1");
+    w.hold = true;
+    w.stop("order:s1", 1);
+    w.hold = false;
+    w.deliver();
+    w.connected = false;
+    w.r.step(Input::Disconnected);
+    w.r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
+    rusqlite::Connection::open(&w.path).unwrap().execute("UPDATE event SET body = json_set(body, '$.action', 'prompt:m9/human') WHERE kind = 'used'", []).unwrap();
+    w.dead();
+    w.expect("17", M1, Some(State::Taken), State::Unknown);
+    w.expect("17", "order:s1", Some(State::Handed), State::Unknown);
+    // The position is the last row read, whether or not it gave a notice: a last page that
+    // holds only an unreadable row moves it past that row.
+    let mut w = World::idle();
+    w.message(M1, 1);
+    w.connected = false;
+    w.r.step(Input::Disconnected);
+    let head = Reader::open(&w.path).unwrap().head().unwrap();
+    rusqlite::Connection::open(&w.path).unwrap().execute("INSERT INTO event(seq, generation, turn, kind, at, body) VALUES (?1, 1, 4294967297, 'compacted', 't', '{}')", [head as i64 + 1]).unwrap();
+    w.dead();
+    assert_eq!(w.k.position.get(&1).copied(), Some(head + 1), "the position is the last row read");
 }
 
 fn row_18a() {
