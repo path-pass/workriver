@@ -6,7 +6,7 @@ for everything sent to an agent); then revision 3.4 (several repositories); then
 
 # Revision 3.5
 
-One thing: the user's decisions 102 to 122. **Everything sent to an agent (a message, an
+One thing: the user's decisions 102 to 123. **Everything sent to an agent (a message, an
 answer, a stop, a close) goes through one mechanism with one set of states**, written in
 [delivery.md](delivery.md), a new file.
 
@@ -110,9 +110,9 @@ most one attempt that may have reached the object". Re-derived from it: row 14a 
 17's "no mark" (a message provably not written goes back to `waiting` with its numbers;
 it was `no_effect`, `not_written`, and that reason is gone); no notice to its sender for
 it; `handed_to` is cleared then. Not changed: what was written with an outcome not known
-stays `unknown`; resending stays not done. One place did not derive then ("not written: not supported"; decision 122 removed it). One cost is stated:
-after a loss of power that loses the sidecar's mark, a message can be written twice
-(sidecar.md §4.1).
+stays `unknown`; resending stays not done. One place did not derive then ("not written: not supported"; decision 122 removed it). One cost is known and accepted
+(decision 123): after a loss of power that loses the sidecar's mark, one message can be
+written twice (sidecar.md §4.1). It is not handled.
 
 **Decision 120.** A stop that was written while its turn ended another way ends
 `no_effect`, `ended_otherwise` (it was `moot`, `turn_ended`): row 14 and section 5.1 of
