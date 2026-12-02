@@ -17,9 +17,9 @@ fn backlog() -> Node {
     x.raw()
         .execute(
             "WITH RECURSIVE s(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM s WHERE k < ?1)
-             INSERT INTO message(id, owner, created_at, project_id, intent_id, author, kind, text, recipient, recipient_side, ord)
+             INSERT INTO message(id, owner, created_at, project_id, intent_id, author, kind, text, recipient, recipient_side, ord, order_no)
              SELECT printf('0193a000-0000-7000-8000-%012x', k + 4096), 'hub', '2026-12-01T00:00:00.000Z', ?2, ?3, 'human', 'text',
-                    'input ' || k, 'agent:' || ?4, ?5, k FROM s",
+                    'input ' || k, 'agent:' || ?4, ?5, k, 1000 FROM s",
             params![N, PROJECT, INTENT, WORKER, X],
         )
         .unwrap();
@@ -67,10 +67,10 @@ fn the_backlog_is_placed_a_bounded_number_per_unit_in_ord_order() {
 }
 
 #[test]
-fn the_first_of_the_backlog_is_handed_over_first() {
+fn the_backlog_arrives_on_its_side_in_ord_order_from_a_mark() {
     let x = backlog();
-    let p = x.next(&worker()).unwrap();
-    assert_eq!((p.input, p.ord), (true, Some(1)));
-    let w = x.read(|v| x.chat.waiting(v, &on(X), Inputs::Open, Some(100), 3)).unwrap();
-    assert_eq!(w.iter().map(|p| p.ord.unwrap()).collect::<Vec<_>>(), [101, 102, 103]);
+    let first = x.read(|v| x.chat.addressed(v, &on(X), Source::Project, None, 1)).unwrap();
+    assert_eq!(first.iter().map(|a| a.mark).collect::<Vec<_>>(), [Seen(1)]);
+    let w = x.read(|v| x.chat.addressed(v, &on(X), Source::Project, Some(Seen(100)), 3)).unwrap();
+    assert_eq!(w.iter().map(|a| a.mark).collect::<Vec<_>>(), [Seen(101), Seen(102), Seen(103)]);
 }

@@ -805,10 +805,6 @@ impl Port for Sqlite {
         view.conn().query_row("SELECT max(no) FROM task WHERE intent_id = ?1", [intent.as_str()], number).map_err(fault)
     }
 
-    fn blind_held(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
-        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind = 1 AND state IN ('todo', 'doing') ORDER BY id"), [agent.as_str()], task_row, task)
-    }
-
     fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {
         unit.conn()
             .execute(&format!("INSERT INTO task_dep(task_id, after_id, owner, created_at) VALUES (?1, ?2, ?3, {NOW})"), params![task.as_str(), after.as_str(), unit.owner()])

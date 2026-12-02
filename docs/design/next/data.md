@@ -268,6 +268,9 @@ properties when sending and applying in chunks, or states which guarantee change
 
 ### 5.5 Schema changes
 
+- **Where the rule starts**: at the first release. Next's schema has never been in an
+  installation, so until then a table's shape is changed in place, at version 1, and there is
+  no step from an earlier, unreleased shape.
 - The schema is free to change. **[one-way]** for the rule that makes this possible:
   *sync requires equal versions, every machine runs the same migration locally, and after a
   migration every stream is sent whole once from its writer.*

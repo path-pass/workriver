@@ -18,7 +18,7 @@ impl From<wc::Error> for Error {
         match e {
             wc::Error::Fault(f) => Error::Fault(f),
             wc::Error::Refused(r @ Refusal::OutOfScope) => Error::NotAllowed(format!("chat: {r}")),
-            wc::Error::Refused(r @ Refusal::NoSuchMessage) => Error::Missing(format!("chat: {r}")),
+            wc::Error::Refused(r @ (Refusal::NoSuchMessage | Refusal::NotHere)) => Error::Missing(format!("chat: {r}")),
             wc::Error::Refused(r) => Error::Invalid(format!("chat: {r}")),
         }
     }
@@ -190,14 +190,14 @@ fn show(r: &Recipient) -> String {
     }
 }
 
-/// The place of a post: the one it names, else the place of the delivery its author's turn
-/// is bound to, when chat knows that for certain (chat.md 3.2), asked before the post is
-/// authorized and routed. Neither refuses the post: the agent names the place its prompt
-/// gave it.
-pub fn post_place<B: ChatStore>(chat: &Chat<B>, view: &B::View<'_>, by: &Scope, named: Option<Place>, turn: &AuthorTurn) -> Result<Place, Error> {
+/// The place of a post: the one it names, else the place of the message its author's turn
+/// was taken in (`bound`: what `delivery` knows for certain of that turn, delivery.md row
+/// 11), as `by` may read it, asked before the post is authorized and routed. Neither refuses
+/// the post: the agent names the place its prompt gave it.
+pub fn post_place<B: ChatStore>(chat: &Chat<B>, view: &B::View<'_>, by: &Scope, named: Option<Place>, bound: Option<&MessageId>) -> Result<Place, Error> {
     if let Some(place) = named {
         return Ok(place);
     }
-    let Some(t) = &turn.0 else { return Err(Error::Invalid("the post names no place and its turn is not known: name the place".into())) };
-    chat.answer_place(view, by, t)?.ok_or_else(|| Error::Invalid("the post names no place and the delivery of its turn is not known for certain: name the place".into()))
+    let Some(message) = bound else { return Err(Error::Invalid("the post names no place and the message of its turn is not known for certain: name the place".into())) };
+    chat.place_of(view, by, message)?.here_or(|what| Error::Missing(format!("the post names no place and {what}, the message of its turn, is not here yet")))?.ok_or_else(|| Error::Invalid("the post names no place and the message of its turn is not one it may read: name the place".into()))
 }

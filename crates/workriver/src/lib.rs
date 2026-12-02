@@ -12,6 +12,7 @@
 //! until the last slice.
 
 pub mod access;
+pub mod delivery;
 pub mod ids;
 pub mod inputs;
 pub mod merges;

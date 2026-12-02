@@ -33,7 +33,7 @@ pub use posts::ChatPosts;
 pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 
 use store::{IntentList, Own, Port};
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, authorize, sight};
@@ -177,6 +177,9 @@ pub struct AgentFacts {
     pub asked: Model,
     /// What the harness reports it really runs; none when not reported.
     pub runs_model: Option<String>,
+    /// The blind review its row was made for (T6a): a blind worker for its whole life, before
+    /// that review is delivered and after. Written when the row is made; it never changes.
+    pub blind: Option<TaskId>,
 }
 
 impl AgentFacts {
@@ -1126,18 +1129,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// The blind limit (T6, T8): an agent holds at most one undelivered blind review.
-    fn blind_limit(&self, view: &B::View<'_>, row: &Row, task: &Task, agent: &AgentId) -> Result<(), Error> {
-        if task.blind && self.b.blind_held(O, view, agent)?.iter().any(|t| t.id != task.id) {
-            return Err(Error::Invalid(format!("{row}: agent {agent} holds another undelivered blind review")));
-        }
-        Ok(())
-    }
-
     /// T6 `task assign`: the teamlead; the task and the agent both of its intent; the team
     /// working; the agent not closed and on this machine; the task `todo` or `doing` and not
-    /// a gate; a blind review's agent a worker, never the teamlead, holding no other. Posts
-    /// "assigned to you" in the task's thread to the agent.
+    /// a gate; neither is blind (a blind review's worker is made for it by T6a, and a blind
+    /// worker has its one task). Posts "assigned to you" in the task's thread to the agent.
     pub fn assign(&self, c: &Caller<'_, B>, id: &TaskId, agent: &AgentId) -> Result<(), Error> {
         let target = |view: &B::View<'_>, intent: &Intent, task: &Task| -> Result<Target, Error> {
             let a = found("agent", agent, self.others.agent(view, agent)?)?;
@@ -1159,10 +1154,38 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if a.agent.machine != self.here.me {
                 return Err(Error::Invalid(format!("{row}: agent {agent} is not on this machine")));
             }
-            if task.blind && a.agent.role != Role::Worker {
-                return Err(Error::Invalid(format!("{row}: a blind review's agent is a worker, never the teamlead")));
+            if task.blind {
+                return Err(Error::Invalid(format!("{row}: a blind review is given only to a worker made for it (T6a)")));
             }
-            self.blind_limit(view, row, &task, agent)?;
+            if a.blind.is_some() {
+                return Err(Error::Invalid(format!("{row}: agent {agent} is a blind worker; it has its one task")));
+            }
+            task.agent = Some(agent.clone());
+            self.b.update_task(O, unit, &task)?;
+            self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
+            Ok(())
+        })
+    }
+
+    /// T6a's part that is `work`'s: the blind review gets the worker whose row was made for it
+    /// (its `blind` names this task), with the "assigned to you" reply in its thread. The
+    /// teamlead; the team working; the task a blind review, `todo` or `doing`, with no agent
+    /// yet (once assigned it keeps that worker).
+    pub fn assign_blind(&self, c: &Caller<'_, B>, id: &TaskId, agent: &AgentId) -> Result<(), Error> {
+        let target = |view: &B::View<'_>, intent: &Intent, task: &Task| -> Result<Target, Error> {
+            let a = found("agent", agent, self.others.agent(view, agent)?)?;
+            Ok(Target { agent: Some(a.agent), ..task_target(intent, task) })
+        };
+        self.task_unit(c, id, Action::TaskAssign, target, |unit, by, row, intent, mut task| {
+            let view = B::view(unit);
+            self.working(view, row, &task.intent)?;
+            let a = found("agent", agent, self.others.agent(view, agent)?)?;
+            if !task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) || task.agent.is_some() {
+                return Err(Error::Invalid(format!("{row}: task {} is not a blind review waiting for its worker", task.no)));
+            }
+            if a.blind.as_ref() != Some(&task.id) || a.agent.role != Role::Worker {
+                return Err(Error::Invalid(format!("{row}: agent {agent} was not made for this blind review")));
+            }
             task.agent = Some(agent.clone());
             self.b.update_task(O, unit, &task)?;
             self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
@@ -1186,7 +1209,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// T8 `task start`: its agent (a teamlead: also an unassigned task, which becomes its
     /// own, with the "assigned to you" reply T6 posts, never a blind review); the team
-    /// working; the task `todo` and not a gate; the blind limit.
+    /// working; the task `todo` and not a gate.
     pub fn start_task(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<(), Error> {
         self.task_unit(c, id, Action::TaskStart, Self::plain, |unit, by, row, intent, mut task| {
             let view = B::view(unit);
@@ -1199,7 +1222,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             let taken = task.agent.is_none();
             let agent = task.agent.clone().or(by.agent.clone()).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent")))?;
-            self.blind_limit(view, row, &task, &agent)?;
             // The task gets its agent here: the reply T6 makes goes to it (chat.md 6).
             let to = if taken { Some(found("agent", &agent, self.others.agent(view, &agent)?)?.agent) } else { None };
             task.agent = Some(agent.clone());
@@ -1616,13 +1638,16 @@ pub fn watch<B: WorkStore>(b: &B, f: Box<dyn Fn(WorkChanged) + Send + Sync>) {
     b.watch(O, f)
 }
 
-/// The undelivered blind review `agent` holds, if one (access's binding: permissions.md 2).
-pub fn blind_task<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
-    let held = b.blind_held(O, view, agent)?;
-    if held.len() > 1 {
-        return Err(Fault::new(FaultKind::Broken, format!("agent {agent} holds {} undelivered blind reviews", held.len())));
+/// The blind review an agent's row names (access's binding: permissions.md 2), as `work`
+/// holds it: its intent and its thread. Not here while this copy does not hold the task; a
+/// task that is here and is not a blind review is a fault: the row names it as one.
+pub fn blind_review<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<Read<BlindTask>, Fault> {
+    match b.task(O, view, task)? {
+        None => Ok(Read::NotHere(format!("task {task}, a blind review an agent's row names"))),
+        // A blind review is a review that is blind: a row that is not both is here and wrong.
+        Some(t) if !t.blind || t.kind != Kind::Review => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind review, is not a blind review"))),
+        Some(t) => Ok(Read::Here(BlindTask { task: t.id, intent: t.intent, thread_root: t.thread_root })),
     }
-    Ok(held.into_iter().next().map(|t| BlindTask { task: t.id, intent: t.intent, thread_root: t.thread_root }))
 }
 
 /// An intent's project, for `projects`' `todo add`.
@@ -1630,10 +1655,14 @@ pub fn intent_project<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId
     Ok(b.intent(O, view, intent)?.map(|i| i.project))
 }
 
-/// An intent channel's project and its team's machine (chat.md 4, `TeamOf`): none before
-/// the first delegation; still answered after the intent ends.
-pub fn team_of<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault> {
-    Ok(b.intent(O, view, intent)?.and_then(|i| i.machine.map(|m| (i.project, m))))
+/// An intent channel's project and its team's machine (chat.md 4, `TeamOf`): not here while
+/// this copy does not hold the intent's row; none before the first delegation; still
+/// answered after the intent ends.
+pub fn team_of<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault> {
+    Ok(match b.intent(O, view, intent)? {
+        None => Read::NotHere(format!("intent {intent}")),
+        Some(i) => Read::Here(i.machine.map(|m| (i.project, m))),
+    })
 }
 
 /// Whether a line in `repository` is open, as synced here, for `projects`' W3.

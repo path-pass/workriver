@@ -416,9 +416,10 @@ impl Keeper {
                 (Kind::Message, Evidence::NoMark(_)) if state == State::Handed => self.back(i, generation, "17"),
                 (Kind::Answer, Evidence::NoMark(_)) => self.set(i, "17", State::Moot("request_ended")),
                 (Kind::Stop, Evidence::NoMark(_)) => self.set(i, "17", State::Moot("turn_ended")),
-                // The file joined the output to its echo (`Reader::evidence`).
-                (Kind::Message, Evidence::Output { .. }) => self.set(i, "17", State::Effect),
-                (Kind::Answer, Evidence::Done(How::Done(Done::Answered))) => self.set(i, "17", State::Effect),
+                // The file joined the output to its echo (`Reader::evidence`). What it proves
+                // goes by the rows of the reports it proves, as a live report's (delivery.md 5.2).
+                (Kind::Message, Evidence::Output { .. }) => self.proved_output(i),
+                (Kind::Answer, Evidence::Done(How::Done(Done::Answered))) => self.set(i, "13", State::Effect),
                 (_, Evidence::Marked | Evidence::Echo { .. } | Evidence::Done(_)) => self.set(i, "17", State::Unknown),
                 (k, e) => return Err(format!("row 17: a {k:?} that is {state:?} with the evidence {e:?}")),
             }
@@ -448,10 +449,19 @@ impl Keeper {
             State::Taken => self.set(i, "21", State::Effect),
             State::Unknown => self.set(i, "25", State::Effect),
             // Its echo's own report was not read: the file shows the echo and the output.
-            State::Handed => self.set(i, "17", State::Effect),
+            State::Handed => self.proved_output(i),
             _ => {}
         }
         Ok(())
+    }
+
+    /// The echo and the output a dead generation's file proves of a message, by their own
+    /// rows: the echo makes it taken (11), the output in that turn makes it effect (21).
+    fn proved_output(&mut self, i: usize) {
+        if self.deliveries[i].state == State::Handed {
+            self.set(i, "11", State::Taken);
+        }
+        self.set(i, "21", State::Effect);
     }
 
     /// B5's exclusion as the keeper holds it: among same-kind deliveries on one object, at

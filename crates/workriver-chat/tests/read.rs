@@ -204,7 +204,50 @@ fn the_users_page_hears_of_changes_and_a_paused_one_holds_one_notice() {
     }
     n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), intent_main(), 1, hub())).unwrap();
     let pending = std::iter::from_fn(|| s.try_next()).collect::<Vec<_>>();
-    assert_eq!(pending, vec![ChatChanged { messages: true, deliveries: false, read_positions: true }]);
+    assert_eq!(pending, vec![ChatChanged { messages: true, read_positions: true }]);
     drop(s);
     say(&n, intent_main(), "after the page left");
+}
+
+
+#[test]
+fn a_message_placed_between_two_page_reads_is_not_shown_twice() {
+    let n = node(X);
+    for i in 1..=4 {
+        n.post(&Side::Project, &user(), intent_main(), &format!("msg {i}"), to(WORKER, on(X)), AuthorTurn(None)).unwrap();
+    }
+    let first = n.read(|v| n.chat.read(v, &user(), intent_main(), None, 2, hub())).unwrap();
+    let texts = |p: &Page| p.messages.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
+    assert_eq!(texts(&first), ["msg 3", "msg 4"]);
+    assert_eq!(n.order_arrived(&on(X), 4), 4);
+    n.post(&on(X), &lead(), intent_main(), "newer, by the team", Routing::default(), AuthorTurn(None)).unwrap();
+    let second = n.read(|v| n.chat.read(v, &user(), intent_main(), first.older.clone(), 2, hub())).unwrap();
+    assert_eq!(texts(&second), ["msg 1", "msg 2"]);
+    assert_eq!(second.older, None);
+    // Placed only in part: the rest of the tail, then the placed history, once each.
+    let n = node(X);
+    n.post(&on(X), &lead(), intent_main(), "old", Routing::default(), AuthorTurn(None)).unwrap();
+    for i in 1..=4 {
+        n.post(&Side::Project, &user(), intent_main(), &format!("msg {i}"), to(WORKER, on(X)), AuthorTurn(None)).unwrap();
+    }
+    let first = n.read(|v| n.chat.read(v, &user(), intent_main(), None, 1, hub())).unwrap();
+    assert_eq!(texts(&first), ["msg 4"]);
+    assert_eq!(n.order_arrived(&on(X), 2), 2);
+    let mut seen = texts(&first);
+    let mut before = first.older;
+    while let Some(c) = before {
+        let p = n.read(|v| n.chat.read(v, &user(), intent_main(), Some(c.clone()), 1, hub())).unwrap();
+        seen.splice(0..0, texts(&p));
+        before = p.older;
+    }
+    assert_eq!(seen, ["old", "msg 1", "msg 2", "msg 3", "msg 4"]);
+}
+
+
+#[test]
+fn the_largest_stored_position_is_read() {
+    let n = node(X);
+    n.post(&on(X), &lead(), intent_main(), "only", Routing::default(), AuthorTurn(None)).unwrap();
+    n.raw().execute("UPDATE chat_order SET pos = ?1", [i64::MAX]).unwrap();
+    assert_eq!(n.page(&user(), intent_main()).messages.len(), 1);
 }

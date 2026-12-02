@@ -160,7 +160,7 @@ role is the one thing in it chat cannot read, so the caller passes it, from the 
 **An agent that answers without naming a place answers in the place
 of the message that started its turn, but only when the daemon knows that delivery for
 certain** (the post carries its turn, and that turn is the one the delivery is `taken`
-in). Where it does not, the post without a place is refused: the agent names the place,
+in, and it is the only delivery taken in that turn). Where it does not, the post without a place is refused: the agent names the place,
 which the prompt gave it. The caller asks `delivery` for that message and chat for its
 place before it authorizes and routes the post, so `post` always takes a place.
 
@@ -178,7 +178,9 @@ answer in `delivery.reply`:
 Further:
 
 - `ended` may later become `answered`, when a post that certainly belongs to that turn
-  arrives: the unit that posts tells `delivery`. It never becomes `not_answered`.
+  arrives: the unit that posts tells `delivery`, and every delivery taken in that turn whose
+  message is in the post's place is answered; the others of the turn stay as they are. The
+  place is the post's own, named or chosen as above. It never becomes `not_answered`.
 - **`reply` is a fact about the turn, not a state.** The state says whether the message
   took effect, which is the model's first output; an agent can use a message and answer
   nowhere.
@@ -242,10 +244,12 @@ pub enum Places {
     Thread { intent: IntentId, root: MessageId },    // a blind worker
 }
 /// The one fact of others chat needs: an intent channel's project and its team's machine
-/// (the channel's ordering machine). None only before the first delegation. After the
-/// intent ends or is abandoned, `work` still answers. `node` supplies the function.
+/// (the channel's ordering machine). A read of a record another stream writes, with three
+/// answers (workriver-unit's `Read`): here, None only before the first delegation; not
+/// here, when this copy does not hold the intent's row yet; or a fault. After the intent
+/// ends or is abandoned, `work` still answers. `node` supplies the function.
 pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId)
-    -> Result<Option<(ProjectId, MachineId)>, Fault>;
+    -> Result<Read<Option<(ProjectId, MachineId)>>, Fault>;
 
 /// Facts the caller has authorized and resolved; chat does not look them up.
 pub struct Routing { recipient: Option<Recipient>, side: Option<Side>,   // workriver-unit's Side
@@ -288,8 +292,10 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     /// Several messages by id, each as a page gives it: a long one as its beginning.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope) -> Result<Vec<Unread>>;
-    /// A message's place, when the scope may read it (for a post that names no place, 3.2).
-    pub fn place_of(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Option<Place>>;
+    /// A message's place, when the scope may read it (for a post that names no place, 3.2):
+    /// here, and Some or None as the scope may read it; not here, when the message or its
+    /// intent's row is not in this copy yet (never None: not here is not "may not read").
+    pub fn place_of(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Read<Option<Place>>>;
 
     // The user's page only.
     pub fn subscribe(&self, scope: &Scope) -> Result<Subscription>;
@@ -310,7 +316,10 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   channel at a time through `team_of`, in the view or unit of the call; the project
   channel's ordering machine is `Scope.hub`'s. `Places::Project(p)` holds an intent channel
   when `team_of` says its project is `p`. An intent `team_of` answers none for has no usable
-  channel (3.1).
+  channel (3.1). An intent `team_of` says is not here is neither: a call that needs it is
+  refused as not here yet (`Refusal::NotHere`), and a list leaves it out as it leaves out a
+  message that is not here. A stored message whose project is not the one `team_of` gives
+  its intent is a fault: rows that contradict each other are wrong, not out of scope.
 - **The types here are chat's, and `access` builds them**: `Scope`, `Who`, `Role`, `Places`,
   `Place`, `Recipient`, `Routing`, `Hub`. `access` keeps no types of its own for them; it
   keeps the rules (who may reach whom, the owner of a channel). The ids (`AgentId`,

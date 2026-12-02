@@ -564,7 +564,8 @@ fn row_17() {
     w.dead();
     w.expect("21", M1, Some(State::Taken), State::Effect);
     // The echo's own row cannot be read, its action row and its `used` can: the join of
-    // `used` to the echo is the action row's (B3), and the file decides.
+    // `used` to the echo is the action row's (B3), and the file decides: the echo and the
+    // output it proves go by their own rows, as a live report's (delivery.md 5.2).
     let mut w = World::idle();
     w.message(M1, 1);
     w.connected = false;
@@ -574,7 +575,8 @@ fn row_17() {
     w.r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
     rusqlite::Connection::open(&w.path).unwrap().execute("UPDATE event SET body = '{' WHERE kind = 'outcome'", []).unwrap();
     w.dead();
-    w.expect("17", M1, Some(State::Handed), State::Effect);
+    w.expect("11", M1, Some(State::Handed), State::Taken);
+    w.expect("21", M1, Some(State::Taken), State::Effect);
     // A `used` that cannot be joined to its echo (it names another turn) is evidence of
     // nothing: that delivery stays unknown, and the others are settled all the same.
     let mut w = World::idle();
@@ -836,11 +838,10 @@ impl Drop for World {
     }
 }
 
-/// What the cases do that delivery.md section 4 does not say yet, because the rows that say
-/// it are rewritten on the other branch of this work (a stop's evidence in two steps: rows
-/// 11 and 21 to 23 gain the stop). Each entry must be one the document lacks: once it says
-/// it, the entry goes.
-const PENDING: &[(&str, &str, &str)] = &[("11", "St", "taken"), ("21", "St", "effect"), ("22", "St", "no_effect"), ("23", "St", "unknown")];
+/// What the cases do that delivery.md section 4 does not say yet. Each entry must be one the
+/// document lacks: once it says it, the entry goes. (The stop's two steps, rows 11 and 21 to
+/// 23, are said now.)
+const PENDING: &[(&str, &str, &str)] = &[];
 
 #[test]
 fn each_row_moves_the_kinds_to_the_states_delivery_md_says() {

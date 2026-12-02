@@ -1,9 +1,9 @@
-//! Chat's terms (chat.md sections 1 to 5): places, who acts, recipients, turns, receipts,
-//! and what a read returns. No storage in here.
+//! Chat's terms (chat.md sections 1 to 5): places, who acts, recipients, turns, and what a
+//! read returns. No storage in here.
 
 use std::fmt;
 
-pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId};
+pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId, Read};
 use workriver_unit::{Backend, Fault, Side};
 
 /// A position in a channel's publication order (chat.md 3.1); counts from 1 within a
@@ -139,13 +139,15 @@ impl Scope {
 }
 
 /// The one fact of others chat needs: an intent channel's project and its team's machine
-/// (the channel's ordering machine). None only before the first delegation; after the intent
-/// ends or is abandoned it still answers. `node` supplies it; `work` answers it.
+/// (the channel's ordering machine), read from the intent's row, which another stream writes:
+/// not here while this copy does not hold that row; here and none only before the first
+/// delegation; after the intent ends or is abandoned it still answers. `node` supplies it;
+/// `work` answers it.
 ///
 /// A function and not a closure, as chat.md 4 says: it holds no state, so its answer is the
 /// one the records give in the view of the call. A generic `work` function is passed with its
 /// backend named (`team_of::<Sqlite>`).
-pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault>;
+pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault>;
 
 /// A message's one recipient (chat.md section 2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -153,14 +155,15 @@ pub enum Recipient {
     Human,
     /// That agent and no other, for ever.
     Agent(AgentId),
-    /// The role: resolved to an agent when the delivery is accepted.
+    /// The role: resolved to an agent by the side that answers for it (chat.md 2).
     Manager,
     Teamlead,
 }
 
 impl Recipient {
-    /// As stored: `human`, `agent:<id>`, `manager`, `teamlead`.
-    pub(crate) fn code(&self) -> String {
+    /// As stored: `human`, `agent:<id>`, `manager`, `teamlead`. A prompt's action id
+    /// carries it (sidecar.md 3.4).
+    pub fn code(&self) -> String {
         match self {
             Recipient::Human => "human".into(),
             Recipient::Agent(id) => format!("agent:{id}"),
@@ -169,7 +172,7 @@ impl Recipient {
         }
     }
 
-    pub(crate) fn from_code(code: &str) -> Option<Recipient> {
+    pub fn from_code(code: &str) -> Option<Recipient> {
         Some(match code {
             "human" => Recipient::Human,
             "manager" => Recipient::Manager,
@@ -217,123 +220,6 @@ pub enum Kind {
     System,
 }
 
-/// The action id of a delivery (chat.md 3.2).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct DeliveryKey {
-    pub message: MessageId,
-    pub recipient: Recipient,
-}
-
-/// A receipt's progress (inputs.md 1.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Progress {
-    NotAccepted,
-    Accepted,
-    Confirmed,
-    Unconfirmed,
-}
-
-/// A confirmed delivery's result (chat.md 3.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Given to the agent; its turn is running.
-    Handed,
-    Answered,
-    NotAnswered,
-    /// The turn ended, and nothing is claimed about an answer.
-    Ended,
-}
-
-/// The reason codes of a message's receipt (inputs.md 1.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reason {
-    // With `not_accepted`.
-    NoTarget,
-    AgentClosed,
-    AgentRestarted,
-    IntentAbandoned,
-    Voided,
-    NotVisible,
-    // With `unconfirmed`.
-    NotIssued,
-    NoEcho,
-    AgentGone,
-    InputLost,
-}
-
-impl Reason {
-    /// Whether the code goes with `unconfirmed` (else with `not_accepted`).
-    pub(crate) fn is_unconfirmed(self) -> bool {
-        matches!(self, Reason::NotIssued | Reason::NoEcho | Reason::AgentGone | Reason::InputLost)
-    }
-
-    /// A refusal for which the side found nobody to accept for (chat.md 3.2).
-    pub(crate) fn names_no_agent(self) -> bool {
-        matches!(self, Reason::NoTarget | Reason::IntentAbandoned | Reason::Voided)
-    }
-}
-
-/// A delivery's receipt, the responsible side's only.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Receipt {
-    /// The agent and generation it was accepted for; none only in a refusal for which the
-    /// side found no agent.
-    pub target: Option<(AgentId, u32)>,
-    /// Bound when the delivery is confirmed, not before.
-    pub turn: Option<u32>,
-    pub progress: Progress,
-    pub reason: Option<Reason>,
-    pub outcome: Option<Outcome>,
-}
-
-impl Receipt {
-    /// `accepted`, or `unconfirmed` with no reason (chat.md 3.2).
-    pub(crate) fn in_progress(&self) -> bool {
-        self.progress == Progress::Accepted || (self.progress == Progress::Unconfirmed && self.reason.is_none())
-    }
-}
-
-/// Whether messages written in P may be taken up: "project state is current", as `node`
-/// hands it out (inputs.md 1.6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Inputs {
-    Open,
-    Held,
-}
-
-/// The agent a delivery is accepted for: its scope as built now, and its generation.
-#[derive(Clone, Copy, Debug)]
-pub struct Target<'a> {
-    pub scope: &'a Scope,
-    pub generation: u32,
-}
-
-/// What the runtime decided when it took a delivery up (inputs.md 1.3 step 1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Accept {
-    Accepted,
-    NotAccepted(Reason),
-}
-
-/// What `accept` did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Taken {
-    /// Newly accepted: the only answer the runtime prompts on.
-    Accepted,
-    /// Newly refused; chat's own checks (voided, not_visible) come first.
-    NotAccepted(Reason),
-    /// The receipt that was there, unchanged. Never prompted on.
-    Already(Receipt),
-    /// Nothing written: the agent has a delivery in progress, or inputs are held.
-    Later,
-}
-
-/// What the runtime confirms: the prompt was given and started the turn it names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Confirm {
-    Handed,
-}
-
 /// Whether the sidecar saw a turn's posts completely: every post of it carried its turn,
 /// and none can still arrive (chat.md 3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -358,6 +244,9 @@ pub struct Message {
     pub record: Option<RecordRef>,
     pub recipient: Option<Recipient>,
     pub recipient_side: Option<Side>,
+    /// The order number of a message to an agent or a role (chat.md 2): written by `post`
+    /// from who wrote it, never changed. None for the user and for nobody.
+    pub order_no: Option<u32>,
     /// Set exactly for a message written in P.
     pub ord: Option<Ord>,
     pub void_requested: bool,
@@ -365,8 +254,6 @@ pub struct Message {
     pub created_at: String,
     /// Its place in the channel's order; none while it is unplaced.
     pub pos: Option<Pos>,
-    /// The responsible side's receipt, when there is one.
-    pub receipt: Option<Receipt>,
 }
 
 /// Where the next older page starts; opaque, from the page before.
@@ -402,25 +289,45 @@ pub struct Unread {
     pub count: u32,
 }
 
-/// A message that waits for an agent or a side.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pending {
-    pub key: DeliveryKey,
-    /// The message was written in P; `ord` is then its order.
-    pub input: bool,
-    pub ord: Option<Ord>,
-    /// None when the agent may not read the message's place now: accepting it records
-    /// `not_visible`, and nothing of it reaches the agent.
-    pub message: Option<Message>,
+/// Where a message to an agent or a role was written: in P (an input, with its `ord`), or
+/// in a machine stream (chat.md 4, `addressed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Project,
+    Machine,
 }
 
-/// A delivery in progress on a side, found again after a restart.
+/// Where `addressed` goes on from: for [`Source::Project`] the `ord` of the last message
+/// given; for [`Source::Machine`] the backend's own order of arrival on this side (SQLite:
+/// the local rowid). It means nothing after a whole content replaced a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Seen(pub i64);
+
+/// A message that has an agent or a role as its recipient, as `delivery` needs it at
+/// arrival and when it moves it towards an agent (chat.md 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InProgress {
-    pub key: DeliveryKey,
-    pub receipt: Receipt,
-    /// False when the message left P: that receipt is ended `input_lost`.
-    pub message_here: bool,
+pub struct Addressed {
+    pub message: MessageId,
+    pub recipient: Recipient,
+    /// The side that answers for the recipient, as written.
+    pub side: Side,
+    pub project: ProjectId,
+    pub place: Place,
+    pub author: Author,
+    pub order_no: u32,
+    /// The sender asked to take it back (`void_at` is set).
+    pub void: bool,
+    pub mark: Seen,
+}
+
+/// Whether a turn answered a message (chat.md 3.2): `answered` when the agent posted in
+/// the message's place in that turn; `not_answered` only when the sidecar saw the turn's
+/// posts completely and none is there; `ended` otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Answered,
+    NotAnswered,
+    Ended,
 }
 
 /// Why chat refused a call. Each is the caller's to show or to correct.
@@ -430,6 +337,8 @@ pub enum Refusal {
     OutOfScope,
     /// No such message here.
     NoSuchMessage,
+    /// A record the place needs is not in this copy yet (the intent of its channel).
+    NotHere,
     /// The root of a reply is not a message of the same channel.
     RootElsewhere,
     /// A reply cannot be a root: no threads within threads.
@@ -448,8 +357,6 @@ pub enum Refusal {
     NotVoidable,
     /// The message may not be resent (chat.md 4, `resend`).
     NotResendable(&'static str),
-    /// The delivery does not fit the agent, role, generation, receipt or reason given.
-    Delivery(&'static str),
     /// More ids than one read takes.
     TooMany,
 }
@@ -459,10 +366,11 @@ impl fmt::Display for Refusal {
         match self {
             Refusal::OutOfScope => f.write_str("not a place the caller may reach"),
             Refusal::NoSuchMessage => f.write_str("no such message here"),
+            Refusal::NotHere => f.write_str("the place's intent is not here yet"),
             Refusal::RootElsewhere => f.write_str("the thread's root is not a message of this channel"),
             Refusal::RootIsReply => f.write_str("a reply cannot have replies"),
             Refusal::EmptyText => f.write_str("the text is empty"),
-            Refusal::Routing(why) | Refusal::Delivery(why) | Refusal::NotResendable(why) => f.write_str(why),
+            Refusal::Routing(why) | Refusal::NotResendable(why) => f.write_str(why),
             Refusal::TurnOfAnother => f.write_str("the turn is not the author's"),
             Refusal::NotTheUser => f.write_str("only the user has this"),
             Refusal::OtherPageMachine => f.write_str("read under another page machine: reload"),

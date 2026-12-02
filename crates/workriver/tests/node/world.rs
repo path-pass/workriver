@@ -103,6 +103,15 @@ impl World {
         (a, c)
     }
 
+    /// T6a, as far as it is built: a new worker made for the blind review `task` (the
+    /// stand-in `agents` writes its row) and given it by `work`.
+    pub fn blind_worker(&self, t: &Team, task: &TaskId, m: &Model) -> (AgentRef, Calling) {
+        let a = self.n.put_blind_worker(&self.project, &t.intent, task, m);
+        self.work().assign_blind(&t.tl, task, &a.id).unwrap();
+        let c = self.n.caller_of(&a);
+        (a, c)
+    }
+
     /// An open line of the team in `repository`.
     pub fn line(&self, t: &Team, repository: Option<&RepositoryId>) -> LineId {
         let branch = repository.map(|_| "feat/x".to_string());
