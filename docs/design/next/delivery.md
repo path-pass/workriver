@@ -211,7 +211,7 @@ the rounds: whatever ends the sidecar or the harness after `handed` and before t
 returns the delivery, in its old place, to the next generation, and if the cause repeats
 so does the return. Each round is a real start and a real end of a generation; the row
 counts them (`not_made`), the page shows the count, and a take-back ends it (row 8).
-**Whether to bound the rounds is not decided: it is the user's.** What was written with
+**The rounds are not bounded for now** (the user's decision 126: «先不设上限»). What was written with
 an outcome not known stays `unknown` and is never given again by itself.
 
 ### 4.1 Arrival
