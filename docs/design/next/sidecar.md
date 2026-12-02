@@ -2231,4 +2231,3 @@ And in the adapter's contract (section 10), which is inside one binary and no do
 | Fixtures whose meaning changes, bytes unchanged | `from_daemon/owed.json`, `owed_empty.json`, `ask_*.json` |
 | The core's tests | Those of the held prompt go; "an error reply to a prompt write leaves `no_echo` after the span ends" becomes "`refused`, at once"; new: a `take` at each change of the situation, none while not connected, one after each `ask`; a prompt read is written at once; `used` once per prompt |
 | The invariants test | "No prompt while a turn runs or a request is open" stays as the sidecar's own check of `free` at the `take`; the one exception is the measured race of 5.3 |
-
