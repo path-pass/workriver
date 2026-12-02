@@ -26,15 +26,15 @@ mechanism.
 | Where the mechanism is written | In four files: inputs.md §1.2 to §1.4, chat.md §3 and §4, runtime.md §12, sidecar.md §4.4 | One file. The others say what is their own and point to it | delivery.md |
 | A thing sent to an agent | A message had a `chat_delivery` row; an answer an `approval_receipt`; a stop and a close an `order_receipt`. Each had `progress` and `result` and its own rules | One row in `delivery`, one `state` of nine, for all four kinds, whoever wrote it | delivery.md §3; data.md §6.2 |
 | The states | `accepted`, `not_accepted`; `confirmed`, `unconfirmed`; a fixed list of reason codes read together with them | `unclaimed`, `waiting`, `handed`, `taken`, `effect`, `no_effect`, `unknown`, `taken_back`, `moot`; a reason on an end | delivery.md §3 |
-| Who changes a state | Described per kind, in prose, in several places | One table, rows 1 to 25, one actor per row. A state changes by a row of it or not at all | delivery.md §4 |
+| Who changes a state | Described per kind, in prose, in several places | One table, rows 1 to 25 (with 6a, 6b, 6c, 14a, 17a, 18a), one actor per row. A state changes by a row of it or not at all | delivery.md §4 |
 | When the daemon acts | It accepted a message when it saw the agent idle, and looked again when the agent became idle | **Arrival asks nothing about any agent.** The sidecar sends `take` with its situation; the daemon commits `handed` and then gives one | delivery.md §2; runtime.md §12.1 |
 | What decides the next | The consumer walked the waiting inputs; chat's `next_for` chose by "P first, then channel heads, then `created_at` and `id`" | One query: the smallest order number, then the smallest arrival number, among those that fit the `take`. One partial index | delivery.md §6; data.md §6.2 |
 | The order | A rule in code over channels and streams | Two stored integers. `order_no`: close 100, stop 200, answer 300, messages 1000 (the user, the system), 2000 (a manager), 3000 (a teamlead), 4000 (a worker), computed once when the thing is written. `arrival_no`: a counter of the side that keeps the delivery | delivery.md §6 |
 | Where a message waits | In the database, and one more in the sidecar's memory (a held prompt, `busy`) | In the database only. The sidecar holds nothing it has not been given to act on now | sidecar.md §3, §4.4, §15 |
 | "Took effect" for a message | At the prompt's echo (`confirmed`) | At the model's first output in the turn the message started (decision 107). The echo is `taken`. A turn that ends with no output: `no_effect` | delivery.md §5; sidecar.md §5.2 |
 | A refusal by the harness | In doubt (`no_echo`), shown "cannot be confirmed" | `no_effect`, `refused`: known, shown "did not take effect" | delivery.md §5.1; sidecar.md §3.3 |
-| A dead sidecar | The receipt stayed, and a rule per kind said what it became | The daemon reads the file of the dead generation and writes what the evidence shows, before the agent is started again | delivery.md §5.2; sidecar.md §4.2 |
-| A close with no living sidecar | Settled by the launch's failure or by the sweep, per case | The one exception, said once: the daemon carries it out | delivery.md §9 |
+| A dead sidecar | The receipt stayed, and a rule per kind said what it became | The daemon reads the file of the dead generation and writes what the evidence shows, before the agent is started again. A file that cannot be read is no evidence: `unknown`, and the agent is started all the same | delivery.md §5.2; sidecar.md §4.2 |
+| A close with no living sidecar | Settled by the launch's failure or by the sweep, per case | The one exception, said once: the daemon carries it out, `handed` first by its own hand, then the sweep, then `effect` | delivery.md §9 |
 | A role's message whose holder goes | Stayed accepted for the old holder | Back to `unclaimed` with its arrival number; the next holder gets it (decision 112) | delivery.md rows 3, 9 |
 | After the user's stop | Not said | The agent takes the next waiting delivery by the ordinary rule (decision 110) | delivery.md §8 |
 | Taking back | "Void": offered while there was no receipt | "Take back": offered for a waiting message only (decision 111); decided by the side that keeps it | delivery.md §4.2; inputs.md §1.5 |
@@ -46,14 +46,34 @@ mechanism.
 **Removed, by name.** Tables: `chat_delivery`, `approval_receipt`; the derived
 `chat_settled` and `chat_settled_input`; the index `chat_delivery_busy`. `order_receipt`
 stays for a sweep only; `gate_receipt` stays. Chat's interface: `waiting`, `next_for`,
-`accept`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress`, `answer_place`, and the
-types `Inputs`, `Target`, `Accept`, `Taken`, `Pending`, `InProgress`. Protocol: the frame
+`accept`, `reconciling`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress`,
+`answer_place`, and the types `Inputs`, `Target`, `Accept`, `Taken`, `Pending`,
+`InProgress`. Chat's port: `receipt`, `put_receipt`, `bound_to`, `held`, `busy`,
+`first_input`, `spoken_channels`, `head`, `settle`, `inputs_for`, `in_progress`.
+**Stay** in the port: `posted_in` (a turn's reply reads it), `order_arrived` and
+`place_arrived` (publication). Chat's indexes: `chat_delivery_agent`,
+`chat_delivery_busy`, `chat_delivery_turn`, `chat_delivery_open` go with the table;
+`message_spoken` and `message_timed` go with the hand-over order they served;
+`message_side` **stays** (what names a side, after a mark: `addressed`). Protocol: the frame
 `busy`; the held-prompt queue; a fresh `owed` that withdraws, and `Unwritten::Withdrawn`.
 Codes: `not_issued`, `no_echo`, `agent_gone` as a delivery's reasons; `accepted`,
 `not_accepted`, `confirmed`, `unconfirmed` as a delivery's states (a gate answer's and a
 sweep's receipt keep their two columns). The acceptance items that tested the old layer
 (R §9.1 items 17, 18, 19, 23, 24, 26, 27) are rewritten on the table. perf.md's ceiling
 "late message bodies" is gone with the search it measured.
+
+**Built code this changes**, so that the implementation is planned whole. The sidecar's
+crate, file by file: sidecar.md §15.6; among it one piece of new work that is easy to
+miss, **a reader of a dead generation's event rows in `file.rs`**. The agents module (its
+branch, not merged): besides the walk (`hand_over`, `walk`, `waiting_page`,
+`waiting_inputs`, `hand_inputs`, `hand_one`, `hand_key`, `hand_next`) and the pass
+(`begin_paged`, `pass`, `pass_agents`), these belong to the old layer or change with it:
+`Consumer::dispatch` (it becomes `owed`, `more`, `ask`), `step`, the `Lost` arm of `Owed`
+with `receipt_targets`, `confirmed`, `end_delivery`, `settle_gone` (it becomes "settle
+the dead generation from its file"), the trait's store-facing `owed` and `evidence`, the
+types `Handed`, `Waiting`, `Walked`, `delivery_side`, `recipient`; in the stand-in:
+`busy`, `holds`, `pending`, the `busy` field of `Effect::Prompt`, `prompt` beside
+`write_prompt`, `dedupes_prompts`. New: the module `delivery` (code.md §4.3).
 
 **Added.** The table `delivery`, the counter row `arrival`, the local `delivery_seen`;
 the column `order_no` on `message`, `approval_answer` and `agent_order`; the frames
@@ -69,9 +89,22 @@ expressed on the new mechanism where they touch it (delivery.md §13). Decision 
 "the queue is the sidecar's" is the one that changes: the sidecar still subscribes, and
 holds no queue. Decision 71 is set aside by 113.
 
-**Proposed, not decided.** Thirteen points the page "a message's life" did not cover came
-up while writing. Each has the smallest answer written in and is marked as proposed:
-delivery.md §12, F1 to F13.
+**What the page did not cover.** Eighteen points came up while writing and in the review
+of the text: delivery.md §12, F1 to F18, each with where it stands. Most were accepted in
+the review. F14 to F17 are proposed. **F8 is open with the user** (which failed messages
+go under "needs you"). **F13 is pending the user**: what the sidecar does with a message
+it was handed when the agent is no longer free, which turns on the rule "never interrupt
+a running turn" itself.
+
+**After the review of this text.** Rows added to the transition table: 6c (a close of a
+generation already closed takes effect at arrival), 14a (a message handed and not
+written), 17a (a new page machine that cannot read the old one's file: `unknown`), 18a
+(the daemon's own close, split in two: `handed` first, `effect` on `Swept`). Rows
+changed: 7 (reads the thing's take-back first), 16 (also a message that met a close:
+`moot`, `agent_closed`), 17 (an unreadable file: `unknown`, and it never holds the
+agent), 24 (its sources), 25 (only `used` or an answer's proof; no arrow back to
+`taken`). And: how a take-back written after arrival is read; the sidecar takes when its
+harness comes up; the time read for "how long it has waited".
 
 # Revision 3.4
 

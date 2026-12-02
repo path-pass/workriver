@@ -117,7 +117,7 @@ When `workriver serve` starts on machine X, the first row that applies:
   back to `unclaimed` and the new manager gets it; what waits for the old manager by name
   ends `moot`; what a killed service left in progress ends `unknown`, because the new page machine
   cannot read the old one's sidecar files
-  ([delivery.md](delivery.md) row 9; [inputs.md](inputs.md) 4.10).
+  ([delivery.md](delivery.md) rows 9 and 17a; [inputs.md](inputs.md) 4.10).
 - X takes Y's own stream too, so that what X says about Y's agents (a manager closed, a
   request gone) comes from Y's facts and is never guessed.
 - "Reachable" means X's ssh route to Y works and Y's daemon answers that it is not serving.

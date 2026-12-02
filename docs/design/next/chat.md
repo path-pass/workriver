@@ -53,7 +53,10 @@ it is handed in, and says whether a turn answered it.
 | `resend_of?` | Built for resending, which is not done (the user's decision 113). Nothing sets it |
 
 - Insert only. No edit, no delete. `void_at` is the one column that changes: the request
-  to take the message back ([inputs.md](inputs.md) section 1.5).
+  to take the message back ([inputs.md](inputs.md) section 1.5). Because it is an
+  update, the side that keeps the message's delivery does not find it by looking for new
+  rows: [delivery.md](delivery.md) section 4.2 says how it is read (before every claim
+  and hand, and by a reaction to the change).
 - **A message has at most one @ recipient.** A name in the text is not an @. The page's
   input box lets the user pick one; `workriver chat post --to` takes one.
 - A reference in the text is written `<@agent:ID>`, `<@human>`, `<#task:ID>`; what is stored
@@ -486,7 +489,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
-| A message of an agent or of the system that failed (`delivery_failed`, [delivery.md](delivery.md) section 10) | The failed message's place | The agent that wrote it. None when that agent is closed or the system wrote it: then the failed message is under "needs you" |
+| A message of an agent or of the system that failed (`delivery_failed`, [delivery.md](delivery.md) section 10) | The failed message's place | The agent that wrote it. None when that agent is closed or the system wrote it: then the failed message is under "needs you", until the user has read it (proposed; which failed messages count is open with the user, [delivery.md](delivery.md) F8) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
 **A handoff is a message.** A task's, a line's and a team's rows hold only the id of the

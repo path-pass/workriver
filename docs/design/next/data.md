@@ -488,6 +488,7 @@ the two numbers.
 | `state` | `unclaimed` / `waiting` / `handed` / `taken` / `effect` / `no_effect` / `unknown` / `taken_back` / `moot` | The side that keeps it, by the rows of [delivery.md](delivery.md) section 4 and no other way |
 | `reason?` | Why, for `no_effect` and `moot` ([delivery.md](delivery.md) sections 4.1, 5.1) | With the state |
 | `handed_to?` INTEGER | The generation it was handed to | With `handed` (row 7), in the unit that commits before anything is sent |
+| `created_at`, `updated_at` | The table's own two times (section 6): `created_at` is the arrival, `updated_at` the last change of `state`. **"How long it has waited" is read from `created_at`; "held at an unconfirmed message for how long" from `updated_at` of the `handed` row.** For display only, on the keeper's clock; they order nothing | The store |
 | `reply?` | A message only, after its turn ended: `answered` / `not_answered` / `ended` ([chat.md](chat.md) section 3.2). A fact about the turn, not a state | At the turn's end |
 
 Indexes (the SQLite backend's; **[two-way]**):
@@ -497,6 +498,7 @@ Indexes (the SQLite backend's; **[two-way]**):
 | (`owner`, `agent_id`, `order_no`, `arrival_no`) where `state = 'waiting'` | **The next for this agent that fits.** Read in order; the first row whose kind fits the situation is the one. A waiting stop or answer whose object ended was made `moot` in that object's own unit (row 9), so what is passed over is short, and every message has the same condition: the read stops at the first message when the sidecar is not free |
 | (`owner`, `agent_id`) where `state in ('handed', 'taken')` | What is in progress for an agent: the one message in progress (so no second is handed), and what `owed` carries |
 | (`owner`, `recipient`, `project_id`, `intent_id`, `arrival_no`) where `state = 'unclaimed'` | A role's messages when it gets a holder |
+| On each table that holds things (`message`, `approval_answer`, `agent_order`): (`id`) where `void_at` is set | **The take-backs.** The keeper's reaction reads the things with `void_at` set and probes `delivery` by key for one that is `unclaimed` or `waiting` ([delivery.md](delivery.md) section 4.2). The rows are as many as take-backs were ever asked, each a click of the user. The hand and the claim do not use it: they read the one thing's `void_at` by its key |
 
 **What went, and what stays because something else needs it.**
 
@@ -574,7 +576,7 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
 | `agent_position` | `agents`' own, from N2: per agent (`agent_id`), the `generation` and the `seq` of the last sidecar notice applied, written in the last unit that notice needs. A notice at or below it is not applied again, and a new binding asks the sidecar for what follows it ([sidecar.md](sidecar.md) section 3.5). A new generation starts at 0, while the sidecar's file and its `seq` run on across generations: a sidecar sends only the rows of its own generation, so a position of 0 never brings an earlier generation's `stopped` or `closed` |
-| `delivery_seen` | The SQLite adapter of `delivery`: how far arrival has looked, so that it reads no history again (proposed, [delivery.md](delivery.md) F5). One row per synced table that holds things (`message`, `approval_answer`, `agent_order`) and source: for what was written in P, the `ord` through which every thing that names this side has its delivery row; for messages of a machine stream, the local rowid of `message` through which the same holds. A row above the bound that names this side and has no delivery row is what arrives next, in that order |
+| `delivery_seen` | The SQLite adapter of `delivery`: how far arrival has looked, so that it reads no history again ([delivery.md](delivery.md) F5). **A take-back is not behind this bound**: `void_at` is an update of a row that may have arrived long ago, and it is read by the two reads of delivery.md section 4.2. One row per synced table that holds things (`message`, `approval_answer`, `agent_order`) and source: for what was written in P, the `ord` through which every thing that names this side has its delivery row; for messages of a machine stream, the local rowid of `message` through which the same holds. A row above the bound that names this side and has no delivery row is what arrives next, in that order |
 
 `delivery` registers `delivery_seen` as derived. It decides nothing: a whole-content apply
 empties it (5.4), and arrival then looks from the start once, finding a delivery row for

@@ -405,7 +405,8 @@ machine's stream. Refused unless all hold:
 
 Then it writes the handoff as a message **in the intent's channel, to the manager**, with its
 order row, stores its id in `team.handoff_message_id`, and sets `finished`: one transaction,
-one stream. Afterwards the teamlead is closed when its turn ends, and nothing starts this
+one stream. Afterwards the teamlead is closed when its turn ends and nothing waits or is in
+progress for it, and nothing starts this
 team again.
 
 **`finished` is an end state because everything that adds work is fenced.** `agent start`,
@@ -423,7 +424,8 @@ by either unit cannot change before it commits ([runtime.md](runtime.md) section
   closed);
 - **a request opened by a turn that was already running when the team ended**: it is shown
   and answered as any other, and blocks `intent done` until it settles; the teamlead is
-  closed only when it is idle with no request pending;
+  closed only when it is idle with no request pending and no delivery waiting or in
+  progress for it;
 - a close and its delivery, a sweep and its receipt;
 - **what carries no team state in the inventory, because it adds no work, no agent and no
   turn of its own making**: a stop of a turn, by the user or the teamlead (W28, T15); a post
@@ -489,7 +491,7 @@ What the page shows for an intent is the first of these that holds:
 | Close in progress | A close arrived for the teamlead's present generation and is not yet accounted for, even if the row already says `closed` |
 | Start failed | `team.failed`, with the reason and "start again" |
 | Waiting to start | Delegated; no `team` row yet, or `starting` |
-| **Needs you** | A gate `waiting`, an approval `pending`, or an unread message that @s the user |
+| **Needs you** | A gate `waiting`, an approval `pending`, an unread message that @s the user, or **a failed message whose writer cannot be told** (decision 115; [delivery.md](delivery.md) section 10). The last leaves when the user has read it, as an unread @ does (proposed; which failed messages count is open with the user, delivery.md F8) |
 | Teamlead closed | The teamlead is `closed` while the team is `working`: by whom, and "start again" (the user's alone when the user closed it). Its workers go on |
 | Stuck | The teamlead is `stopped` or `lost` while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" only for `stopped` |
 | Waiting for quota | The teamlead is `waiting_quota` |
@@ -977,14 +979,14 @@ crate exports the SQLite backend; each port method that leans on the backend has
     is under its announcing message; an agent's post with no place goes to the place of the
     message that started its turn.
 17. **Delivery, the state machine** ([delivery.md](delivery.md) section 4): one test per
-    row of the transition table, 1 to 25 with 6a and 6b, each from every state the row
+    row of the transition table, 1 to 25 with 6a, 6b, 6c, 14a, 17a and 18a, each from every state the row
     names, and for every other state that the row does not apply. Among them: a `take`
     that says free → one message `handed`, committed before the `ask` (the daemon killed
     between the two: given in the next `owed`, one write); a turn running → the message
     stays `waiting` and nothing is given to the sidecar; the echo → `taken`; the first
     output → `effect`, and a turn that ends with none → `no_effect`; a refusal →
-    `no_effect`; the harness dying after the write → `unknown`, and later evidence →
-    `effect`; **no arrow that is not in the table** (a model of the table is checked after
+    `no_effect`; the harness dying after the write → `unknown`, and a later `used` →
+    `effect`, while a late echo alone moves nothing; **no arrow that is not in the table** (a model of the table is checked after
     every step of the invariants test). The reply: a post with a certain turn makes it
     `answered`; with no post visible and no statement that the turn's posts were seen
     completely it is `ended`, never `not_answered`; `ended` becomes `answered` when a post
@@ -1032,7 +1034,9 @@ crate exports the SQLite backend; each port method that leans on the backend has
     kill of the sidecar at each step of [sidecar.md](sidecar.md) section 4.2, for each
     kind: never a second effect, the delivery settled from the file by
     [delivery.md](delivery.md) section 5.2 **before the next generation is claimed**; a
-    file that cannot be read: it stays in progress and the agent is not started; the
+    file that cannot be read or is gone: a message and an answer end `unknown`, and the
+    agent is started all the same; a dead generation's waiting close is `handed` before
+    the sweep starts; the
     control: writing a marked prompt again is a second effect; an unreachable sidecar
     leaves what waits "not delivered" and what was handed "in progress". No hold has a
     time limit: a message handed and never echoed keeps later messages waiting, the
@@ -1052,7 +1056,9 @@ crate exports the SQLite backend; each port method that leans on the backend has
     `no_effect`, `unknown` or `moot` posts one system message to that agent, in the unit
     that writes the end; the user's own posts none; a failure notice that fails posts
     none; a failed message whose writer is closed, and a failed system message, are under
-    "needs you"; an `unknown` that becomes `effect` posts nothing more.
+    "needs you", and leave it when read; an `unknown` that becomes `effect` posts nothing
+    more. (Which system messages count, and one notice for several failures of one unit:
+    open with the user, [delivery.md](delivery.md) F8.)
 25. Exact targets: a stop without a turn, a close without a generation, an empty sweep are
     refused when written; a close for G does not close G+1 (the control: without the
     generation it does); a close that arrived keeps recovery away, also after its input was
@@ -1246,7 +1252,8 @@ the eleven fixes interact, how they were reconciled. Nothing is changed silently
    start's two refusals and writes both rows in its own transaction.)
 7. **Fix 10 offers a choice for a request raised by a teamlead's last turn after the team
    finished.** Chosen: the request is opened and answered like any other and blocks
-   `intent done`; the teamlead is closed only when idle with nothing pending. The other
+   `intent done`; the teamlead is closed only when idle with nothing pending and no delivery
+   waiting or in progress for it. The other
    choice, closing at once, would leave a harness blocked on a card nobody can see.
 8. **Fix 6 with decision 54**: the audit asks to split the site probe from harness
    detection. With no sites there is no probe to split; the row is gone, and detection and
