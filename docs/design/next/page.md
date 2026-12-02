@@ -78,6 +78,8 @@ Added after the third draft (the user, on its mock):
     list of what has not started, each with "start"; the left lists every intent that has
     started, drafts included, with its size; an intent has no kind; a spike line is shown
     as one and never merged.
+15. **A to-do is archived, not dropped** (decision 132): "归档" in its row's menu, with no
+    question; archived ones under the list, folded (PROPOSED 19).
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -594,7 +596,14 @@ A switch at the top: **merges | to-dos | manager**. Nothing here lists the inten
     notes of what is unfinished are rows of this same list (data.md `todo`), marked by
     who added them.
   - **Edit** (W18) in place: title, text, size. **Order** (W18): drag a row, or Alt+↑/↓ on
-    it. **Drop** (W18): from the row's "⋯", asked once; the row leaves the list.
+    it. **Archive** (W18, `todo archive`, decision 132: «不要叫丢弃 叫 archive»): "归档" in
+    the row's "⋯". It asks nothing, because nothing is lost: the row leaves the list and
+    is kept as `archived`.
+  - **Archived to-dos** (PROPOSED 19): under the list, folded, "已归档 (N)"; opened, the
+    archived to-dos newest first, in pages, read-only (title, size, text, who added it,
+    when it was archived), with no action: an archived to-do is not written again
+    (data.md 6.1), so it cannot be started or brought back; what is wanted again is added
+    as a new to-do.
   - **Start** (W18a), a button on every row: one transaction that makes the intent a
     draft with the to-do's title, its text as the goal and its size, and sets the to-do
     `started`. The row leaves the to-dos, and the draft appears in the left column, where
@@ -947,7 +956,7 @@ answer comes back at once and a refusal shows in place.
 | W15 | Supersede | The intent's row "⋯", draft or delegated | once | In place |
 | W16 | Split | The intent's row "⋯", delegated | — | In place |
 | W17 | Mark done | The intent's row, "finished, with the manager" | — | In place; the refusal names the condition not met |
-| W18 | To-dos: add, edit, order, drop | Project middle, to-dos | drop: once | In place |
+| W18 | To-dos: add, edit, order, archive | Project middle, to-dos | — (archive keeps the to-do: no question) | In place |
 | W18a | Start a to-do | Project middle, to-dos, "start" on its row | — | The new draft picked on the left (PROPOSED 18) |
 | W19–W21 | Queue, turn, return | **Not on the page** (decision 74) | | |
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Five states**, with its place while it waits |
@@ -1044,7 +1053,8 @@ of this file.
 | `GET /api/projects/{id}/sidebar?after=` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, size, machine and its connection, README 5.2's state, needs-you count; ended count; the other projects' needs-you count for "← 所有项目" | Paged by code.md 4.6 at 200 | `intent(project_id, rank)`; unread from `chat_order`'s mention index |
 | `GET /api/projects/{id}/intents?state=ended&after=` | R4 | Ended intents | 50 | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories | — | `projects` |
-| `GET /api/projects/{id}/todos?after=` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when | 50 | `todo(project_id, rank)` where `open` |
+| `GET /api/projects/{id}/todos?after=` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | 50 | `todo(project_id, rank)` where `open` |
+| `GET /api/projects/{id}/todos?state=archived&after=` | R21 (PROPOSED 19) | The `archived` to-dos, newest first | 50 | **Requirement** (19, item 12): R21 reads open rows and one row in any state; a list of the archived ones, and an index for it, `todo(project_id, state, updated_at)` |
 | `GET /api/projects/{id}/merges?after=` | R9 | Section 6.1's merges, by intent rank then request id; never `queue_no`, `merge.state`, `with_turn` | 50 | The merges port's unqueued tail (its ceiling, perf.md 6) |
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks?after=` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | 500 a page | `work` |
@@ -1214,6 +1224,10 @@ Not the user's to decide.
     Gates and approvals live in machine streams with `intent_id` (and an approval's agent):
     counting them by project goes through the project's intents, so the count costs in
     proportion to its intents under way; measure with the large set.
+12. **Archived to-dos** (6.1, PROPOSED 19): R21 lets the user and the manager read the
+    project's open to-dos and one to-do in any state. Showing "已归档 (N)" needs the count of
+    a project's archived to-dos and a paged list of them, newest first: add both to R21 and
+    data.md 6.1's indexes if the user says yes.
 
 ## 20. Hand-over note
 
@@ -1248,3 +1262,4 @@ yes or no. The mock draws each as proposed.
 16. （用户 2026-12-02 已答：暂时要。写成“其他项目 1”，不靠悬停说明。）
 17. 窄屏底栏上“需要你”的数字放在“项目”上，是所有项目的总数；“对话”上不带数字，和宽屏右栏的标签一致。
 18. 在待办上点“开始”后，页面直接选中新建的草稿 intent（左栏选中它，中栏显示它空的流程和“委派到机器才开始”，右栏显示它的频道）。
+19. 待办列表下面折叠一行“已归档 (N)”，展开后按归档时间倒序列出已归档的待办，只读：不能再开始，也不能恢复；还想做就重新加一条。

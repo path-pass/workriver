@@ -406,14 +406,14 @@ There is no range of worker models: a worker's harness and model are the teamlea
 | `size?` | `S` / `M` / `L` |
 | `rank` INTEGER, `ranked_no` INTEGER | Its place in the order of the project's to-dos. Both as an intent's, counted among to-dos |
 | `added_by` | `human`, or the manager's agent id |
-| `state` | `open` / `started` / `dropped` |
+| `state` | `open` / `started` / `archived` (decision 132: a to-do that leaves the list without being started is archived, never "dropped") |
 | `intent_id?` | Set with `started`: the intent it became |
 
 The project's to-dos are the `open` rows, in rank order. **Starting one is one transaction
 in the project stream**: it makes an intent as `intent add` does (`draft`), with the to-do's
 `title`, its `text` as `goal` and its `size`, and sets the to-do `started` with that
 intent's id. No row is deleted through a stream: the to-do is gone from the list because
-its state is no longer `open`. A to-do that is `started` or `dropped` is not written again.
+its state is no longer `open`. A to-do that is `started` or `archived` is not written again; it can still be read.
 There is no second list: what a manager notes as unfinished
 ([runtime.md](runtime.md) section 7) are rows of this one, and the brief reads the open
 ones.

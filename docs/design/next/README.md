@@ -38,7 +38,7 @@ round 3 > revision 3.
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, the action record, models, commands **fixed** |
 | [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and action record, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
-| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation, third draft on the settled delivery; eighteen proposals for the user to answer yes or no (its section 20) |
+| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation, third draft on the settled delivery; nineteen proposals for the user to answer yes or no (its section 20) |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
 | [changes.md](changes.md) | Revisions 3.4, 3.3, 3.2, 3.1, and revision 3's ledger | |
@@ -245,7 +245,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 131
+### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 132
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -308,6 +308,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 129 | «原来的backlog没啥用。 合并成待办吧。 左侧是已经开始了的（包含准备委派） 待办就是原来的roadmap»; «a» | The left column lists the intents that have started: drafts being prepared for delegation, and delegated ones. The project's to-dos are the ordered list of what has not started: the old roadmap, with the old backlog merged into it; the manager's own notes are rows of the same list. A to-do is a light record (a title, a few sentences, its place in the order). The user and the manager add one. "Start" turns it into an intent draft that carries its title and text, and the to-do is gone | Section 5.1; [data.md](data.md) §6.1 `todo`; [permissions.md](permissions.md) W18, W18a, R21 |
 | 130 | «你把intent的size tag丢了»; «标签现在没用» | An intent's size (S, M, L) comes back: on a to-do, carried to the intent at its start, shown on the intent's row on the left. Tags are dropped | Section 5.1; [data.md](data.md) §6.1 |
 | 131 | «种类主要用于确认分支的前缀 应该是绑到unit上的»; «有强制力吗»; «行 spike也要，现在经常用» | An intent has no kind. The kind of work is the prefix of a line's branch, and it is enforced as in the present version: a line that names a repository has a branch that is `feat/`, `fix/` or `chore/` and a name, never its base; a spike's is `spike/` and a name. A spike stays: an experiment whose code is never merged, closed with what was learned | Section 5.3, section 5.6; [permissions.md](permissions.md) T2, T12 |
+| 132 | «行 ，不要叫丢弃 叫 aarchieve» | The three additions to the to-dos are confirmed: `intent add` stays; a to-do can leave the list without being started; an intent's size can be set on the intent. Leaving the list without starting is **archive**: `todo archive`, state `archived` (not "dropped", which stays the word of a task and a line) | Section 5.1; [data.md](data.md) §6.1; [permissions.md](permissions.md) W18 |
 
 ## 4. Architecture
 
@@ -385,14 +386,15 @@ stateDiagram-v2
 
 - **What has not started is a to-do; what has started is an intent** (decision 129). A
   project's to-dos are its roadmap: an ordered list, each a title, a few sentences and a
-  size. The user and the manager add, edit, order and drop them. **`todo start`** is one
+  size. The user and the manager add, edit, order and archive them. **`todo start`** is one
   transaction on the page machine: an intent `draft` with the to-do's title, its text as
   the goal and its size, and the to-do `started`, naming that intent
   ([data.md](data.md) section 6.1). From then on it is an intent, listed with the others on
-  the left; nothing turns an intent back into a to-do.
-  **PROPOSED (the designer's, not the user's):** `intent add` stays, so a draft can also be
-  made with no to-do before it, as a successor and a split are. A to-do is a place to keep
-  what is not started, not a step every intent must take.
+  the left; nothing turns an intent back into a to-do. A to-do can also leave the list
+  without being started: **`todo archive`** sets it `archived` (decision 132); it is kept,
+  can be read, and is not written again. `intent add` stays (decision 132), so a draft can
+  also be made with no to-do before it, as a successor and a split are. A to-do is a place
+  to keep what is not started, not a step every intent must take.
 - **An intent has a size**, `S`, `M` or `L`, or none (decision 130): its to-do's, or set
   with `intent add` and `intent edit`. It is shown; no rule reads it. An intent has no tags
   and no kind (decision 131: the kind of work is a line's, section 5.3).

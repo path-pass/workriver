@@ -166,7 +166,7 @@ branch).
 
 | What | Before | Now | Where |
 |---|---|---|---|
-| `todo` | The manager's own notes of what is unfinished: a text, `open` / `done` | The project's roadmap, what has not started: a title, a text, a size, a place in the order, who added it; `open` / `started` / `dropped`. `todo start` makes an intent draft from it in one transaction. The manager's notes are rows of it | R §5.1; data.md §6.1; permissions.md W18, W18a, R21 |
+| `todo` | The manager's own notes of what is unfinished: a text, `open` / `done` | The project's roadmap, what has not started: a title, a text, a size, a place in the order, who added it; `open` / `started` / `archived` (decision 132). `todo start` makes an intent draft from it in one transaction. The manager's notes are rows of it | R §5.1; data.md §6.1; permissions.md W18, W18a, R21 |
 | An intent's size | Not there | `intent.size`: `S` / `M` / `L` or none, from its to-do or set on the intent. No tags, no kind | R §5.1; data.md §6.1, §6.4 |
 | A line's branch | Not checked | Checked when written: never its base; `feat/`, `fix/`, `chore/` or `spike/` and a name. No kind column: the prefix is the kind | R §5.3; permissions.md T2 |
 | A spike | Not there | A line whose branch is `spike/…`. `merge request` refuses it; it is closed with what was learned | R §5.3, §5.6; permissions.md T12 |

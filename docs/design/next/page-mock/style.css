@@ -513,3 +513,9 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .todo .tw { font-size: 11px; color: var(--ink-2); margin-top: 4px; }
 .todo .ta { display: flex; gap: 6px; align-items: center; flex: none; }
 .todo .rb { color: var(--ink-2); padding: 0 4px; }
+.todo .rb { position: relative; }
+.todo .tmenu { position: absolute; right: 0; top: 22px; display: flex; flex-direction: column; min-width: 88px; padding: 4px; border: 1px solid var(--line-2);
+  border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); z-index: 3; font-size: 12px; color: var(--ink); }
+.todo .tmenu span { padding: 4px 8px; border-radius: 5px; }
+.todo .tmenu span:last-child { background: var(--sunken); }
+.archived { margin: 4px 2px; font-size: 12px; color: var(--ink-2); }
