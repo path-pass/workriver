@@ -131,8 +131,9 @@ threads included. `at_human` says the message's recipient is the user.
 
 **A message with an agent or a role as its recipient is a delivery of kind `message`**
 ([delivery.md](delivery.md)). It is handed to the agent's sidecar when the sidecar asks
-and says it is free; the sidecar writes it to the harness as a prompt. It never interrupts
-a turn: to interrupt, use "stop turn". This holds for messages between agents too.
+and says it is free; the sidecar writes it to the harness as a prompt. "Between turns" is the
+condition under which the sidecar asks, for every sender's messages alike. It is not a
+principle (the user's decision 116, [delivery.md](delivery.md) section 8).
 
 **A message is given to an agent in one form.** First a head written by workriver: who said
 it; that sender's role, **taken from workriver's records, never from what the sender
@@ -489,7 +490,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
-| A message of an agent or of the system that failed (`delivery_failed`, [delivery.md](delivery.md) section 10) | The failed message's place | The agent that wrote it. None when that agent is closed or the system wrote it: then the failed message is under "needs you", until the user has read it (proposed; which failed messages count is open with the user, [delivery.md](delivery.md) F8) |
+| A message an agent sent that did not get through (`delivery_failed`, [delivery.md](delivery.md) section 10) | The failed message's place | The agent that sent it. (A thing the user sent is under "needs you"; a message the system wrote tells nobody) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
 **A handoff is a message.** A task's, a line's and a team's rows hold only the id of the

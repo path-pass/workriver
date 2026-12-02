@@ -171,7 +171,7 @@ Two costs are known and are not fixed:
 2. **What a team machine did on an input that was in the voided tail stays done, with
    nothing to show why.** A gate stays answered though its answer is gone; an agent stays
    closed though the order is gone. A delivery that still waited there for a thing that is gone ends `moot`,
-   `input_lost`; one already handed ends by its evidence ([delivery.md](delivery.md) F12).
+   `input_lost`; one already handed ends by its evidence ([delivery.md](delivery.md) section 7).
 
 The confirmation before an emergency says both.
 

@@ -964,13 +964,11 @@ is idle. Two things decide, each in one place:
 
 - **The sidecar holds no prompt.** It asks only when it can write, so what it is given it
   writes at once. If its situation changed between the `take` and the `ask` (the harness
-  started a turn by itself), it does not keep the prompt to write later: it writes it if
-  the harness takes input then, and otherwise reports "not written", which ends the
-  delivery `no_effect`, `not_written` (N2 says which the Codex adapter does; a prompt
-  that joins a running turn is echoed in that turn and is `taken` there).
-  **Pending the user**: the review of this text asked that such a prompt be not written
-  at all; that is not applied while the user is asked about "never interrupt a running
-  turn" itself ([delivery.md](delivery.md) F13).
+  started a turn by itself), or the delivery reaches it only in a later `owed`, it writes
+  the prompt all the same; under Codex it joins the running turn, is echoed there and is
+  `taken` there. "Not written" is only for a harness that is not up or gone, and for a
+  close read first. "Between turns" is the condition under which the sidecar asks, not a
+  principle (decision 116, [delivery.md](delivery.md) section 8).
 - **No later message passes a message in progress.** While one is `handed` or `taken`,
   no other message of that agent is handed. A stop, an answer and a close are
   ([delivery.md](delivery.md) section 7).

@@ -2,7 +2,8 @@
 
 Status: a design for confirmation. **Revision 3.5 changes one thing: everything sent to an
 agent (a message, an answer, a stop, a close) goes through one mechanism with one set of
-states** (the user's decisions 102 to 115; [delivery.md](delivery.md)). What waits for an
+states** (the user's decisions 102 to 118; [delivery.md](delivery.md), which is written from seven
+base rules). What waits for an
 agent waits in the database only; the agent's sidecar asks for one delivery at a time and
 says its situation; the daemon records `handed` and then gives one, the smaller order
 number first. The layer it replaces (the daemon waiting for an idle agent, walking
@@ -30,7 +31,7 @@ round 3 > revision 3.
 |---|---|---|
 | This file | Overview, glossary, what is fixed, architecture, state machines, flows, segments and N1's acceptance, objections, open questions | Fixed, except sections 8 and 9.2 |
 | [data.md](data.md) | Ownership and streams, the writer of every record, ids, transactions, packets, tables | **Fixed** |
-| [delivery.md](delivery.md) | **Everything sent to an agent**: the four kinds, the nine states, the one table of transitions, the evidence, the order as numbers, taking and handing, the one exception | **Fixed** (new in 3.5) |
+| [delivery.md](delivery.md) | **Everything sent to an agent**: the four kinds, the nine states, the one table of transitions, the evidence, the order as numbers, taking and handing: seven base rules, and everything else derived from them | **Fixed** (new in 3.5) |
 | [inputs.md](inputs.md) | The four kinds of input, the five words of the page, the gate answer and the sweep, the fence, the gate, the case table (52 cells) | **Fixed** |
 | [chat.md](chat.md) | Channels and threads, the one recipient, a message's order number and form, the interface, who reads and posts | **Fixed** (its section 9: direction) |
 | [permissions.md](permissions.md) | The permission inventory: every way in, one row each | **Fixed** (new in 3.1) |
@@ -55,7 +56,8 @@ round 3 > revision 3.
   on the page machine only.
 - **Conversation is channels**: one per project, one per intent. Any message may have a
   thread; a task's thread is the thread under the message that announced it. **A message has
-  at most one @**; it says who is prompted and never interrupts a running turn. Every notice
+  at most one @**; it says who is prompted. A message is given between turns: that is
+  today's condition, not a principle (decision 116). Every notice
   (a delivery, a handoff, a merge request, a reminder) is such a message; nothing has a
   route of its own.
 - **The product does not enforce workflow.** How many reviews, who reviews, whether a person
@@ -241,7 +243,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 115
+### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 118
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -275,7 +277,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 99 (2026-12-01) | «我要的就是完整的输出 结果上是完整的原始帧就可以» | What is kept whole is the complete output: the completed item's frame. A streamed delta keeps its mapped text and no raw frame | [sidecar.md](sidecar.md) §4.1, §7 |
 | 100 (2026-12-01) | «他也应该走审批一条路吧 只不过是带有时限的审批 不然还得造一条单独的路径？»; «加个timeout 过期就自动作为拒绝记录» | The card of a denial goes the same path as every approval, with a time limit: unanswered at the limit it is settled as declined by the sidecar, and nothing is sent to the harness. **1 minute** in the first version, adjustable in one place. While it is open it is a pending approval like any other, so "needs you", no idle reminder for its agent, and the refusals of `team finish`, of closing a finished team's teamlead and of `intent done` last at most that minute. It never holds its agent | [sidecar.md](sidecar.md) §4.5, §5.5, §14.5; [inputs.md](inputs.md) §2.3 |
 | 82 | «这种情况task drop掉 然后新建task的流程是不是更简单？» | A blind review is assigned once. To change reviewers, drop the task and make a new blind review with its own thread and a new worker | section 5.4; [permissions.md](permissions.md) T6a |
-| 102 | «为什么要看agent空闲？？»; «sidecar里不是有queue？»; «实装暂停 fable完整查看设计 审查有没有不符合新的投递模型的旧设计残留» | The daemon does not wait for an agent to be idle and does not choose by an agent's state. "Never interrupt a running turn" is kept by the sidecar alone. (How it is kept was settled by decisions 103 to 106: not by a queue in the sidecar) | [delivery.md](delivery.md) §2; [runtime.md](runtime.md) §12.1, §12.5 |
+| 102 | «为什么要看agent空闲？？»; «sidecar里不是有queue？»; «实装暂停 fable完整查看设计 审查有没有不符合新的投递模型的旧设计残留» | The daemon does not wait for an agent to be idle and does not choose by an agent's state. That a message is given between turns is the sidecar's to state, when it asks (decisions 103 to 106; and 116: it is a condition, not a principle) | [delivery.md](delivery.md) §2; [runtime.md](runtime.md) §12.1, §12.5 |
 | 103 | «整个消息投递没有明确的状态管理才是问题»; «我希望按照message的生命周期追溯整理，不要基于现在的系统设计是怎么样的» | Delivery gets explicit state management, built from one message's life traced from first principles, not from the design as it was. Who queues and who waits follows from the states | [delivery.md](delivery.md) §3, §4 |
 | 104 | «一条一条，加个优先度 1、2、3 优先度高的先投送» | One at a time: what waits is in the database only; the sidecar asks for the next; the daemon stores `handed` first and then gives it. A message has a priority; the higher is handed first, then by arrival | [delivery.md](delivery.md) §2, §6; [sidecar.md](sidecar.md) §4.4, §15 |
 | 105 | «1最高»; «不由谁定，写死了 人高于manager高于teamlead高于worker 就是sidecar要消息 主进程按优先度，时间排序投递»; «那就4级» | Four levels, fixed by who wrote the message and set by nobody: 1 the user, 2 a manager, 3 a teamlead, 4 a worker | [delivery.md](delivery.md) §6; [chat.md](chat.md) §2 |
@@ -283,12 +285,15 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 107 | The page "a message's life", second draft, question 1 = a | A message "took effect" when the model gives its first output in the turn the message started, not at the turn's end | [delivery.md](delivery.md) §5; [sidecar.md](sidecar.md) §5.2 |
 | 108 | «a ；优先级的存储全部设计成数字» | A message written by the system has level 1, like the user's. The whole order is stored as one number (a close, a stop, an answer, then the message levels), not a kind that code maps to an order: smaller first, then the arrival number. The numbers are the design's: 100, 200, 300, 1000, 2000, 3000, 4000, with gaps | [delivery.md](delivery.md) §6; [data.md](data.md) §6.2 |
 | 109 | Question 3 = a | Starvation of a lower level is not handled. The page shows each waiting message's place and how long it has waited | [delivery.md](delivery.md) §6; [chat.md](chat.md) §3.2 |
-| 110 | «先按a做 简单» | After the user stops a running turn the agent takes the next waiting delivery by the ordinary rule; no "held by the user" mark and no "continue". Known: stopping and writing nothing makes the agent go on with what waits. For now | [delivery.md](delivery.md) §8 |
+| 110 | «先按a做 简单» | After the user stops a running turn the agent takes the next waiting delivery by the ordinary rule; no "held by the user" mark and no "continue". Known: stopping and writing nothing makes the agent go on with what waits. For now | [delivery.md](delivery.md) §7 |
 | 111 | Question 5 = a | The page offers "take back" for a waiting message only. A waiting stop or answer can be taken back by the mechanism and has no button now | [delivery.md](delivery.md) §4.2; [inputs.md](inputs.md) §1.5 |
 | 112 | Question 6 = a | A message written to a role that still waits when the role's holder is closed or changes goes back to `unclaimed`, and the next holder gets it. One written to a named agent that is closed ends "not delivered: the agent is closed" | [delivery.md](delivery.md) rows 3, 9 |
 | 113 | «先不做重发了»; «先不做» | Resending is not done for now: no transition, no button, no command, no word in a guide. What is built for it stays and is not offered, as with the merge queue. Sets decision 71 aside | [delivery.md](delivery.md) §11; [chat.md](chat.md) §4; [permissions.md](permissions.md) W31 |
-| 114 | Question 8 = b | When a message written by an agent or by the system ends "did not take effect", "cannot be confirmed" or "not delivered" for good, the system tells the agent that wrote it: one system message. Such a notice that itself fails causes no further notice | [delivery.md](delivery.md) §10, row 24 |
-| 115 | The last question of the page = a | When the writer of a failed message cannot be told (it is closed, or the system wrote the message), the failed message appears under "needs you" | [delivery.md](delivery.md) §10 |
+| 114 | Question 8 = b | When a message an agent sent ends "did not take effect", "cannot be confirmed" or "not delivered" for good, the system tells that agent: one system message. Such a notice that itself fails causes no further notice. (As first recorded it also covered messages the system wrote; decision 117 says those have no sender) | [delivery.md](delivery.md) §10, row 24 |
+| 115 | The last question of the page = a | **Replaced by decisions 117 and 118.** (It was: when the writer of a failed message cannot be told, the failed message appears under "needs you") | [delivery.md](delivery.md) §10 |
+| 116 | «那就打断啊 当时为什么有这个rule？»; «以后设计整个这个规则都不要。 现在按照(一) 只针对刚才那个窄缝。做» | **A correction of the record**: "an @ never interrupts a running turn" (decision 33, recorded "as decided") was never the user's; it came from the manager's proposal of 2026-11-30 and the design rounds. Now: a message is given between turns in the ordinary case, because the sidecar asks when its agent is free; when the agent started a turn between the asking and the giving, the sidecar writes the message all the same (under Codex it joins the running turn): no refusal, no "not written", no notice. Later, not now: the condition goes and messages may be written into a running turn | [delivery.md](delivery.md) §8; [sidecar.md](sidecar.md) §4.4, §5.3 |
+| 117 | «谁发的告诉谁啊» | One rule for what did not get through: whoever sent it is told, nobody else. A message the system wrote has no sender. A sender that can no longer be told: nothing further. Replaces 115 | [delivery.md](delivery.md) §10 |
+| 118 | «人发的needs you ， anget发的告诉他不行了» | Completes 117: what the user sent and did not get through appears under "needs you", besides its state; what an agent sent: that agent is told by the one system message of 114 | [delivery.md](delivery.md) §10; section 5.2 |
 
 ## 4. Architecture
 
@@ -491,7 +496,7 @@ What the page shows for an intent is the first of these that holds:
 | Close in progress | A close arrived for the teamlead's present generation and is not yet accounted for, even if the row already says `closed` |
 | Start failed | `team.failed`, with the reason and "start again" |
 | Waiting to start | Delegated; no `team` row yet, or `starting` |
-| **Needs you** | A gate `waiting`, an approval `pending`, an unread message that @s the user, or **a failed message whose writer cannot be told** (decision 115; [delivery.md](delivery.md) section 10). The last leaves when the user has read it, as an unread @ does (proposed; which failed messages count is open with the user, delivery.md F8) |
+| **Needs you** | A gate `waiting`, an approval `pending`, an unread message that @s the user, or **something the user sent to an agent that did not get through** (a message, an answer, a stop or a close that ended "did not take effect", "cannot be confirmed" or "not delivered"; decision 118, [delivery.md](delivery.md) section 10) |
 | Teamlead closed | The teamlead is `closed` while the team is `working`: by whom, and "start again" (the user's alone when the user closed it). Its workers go on |
 | Stuck | The teamlead is `stopped` or `lost` while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" only for `stopped` |
 | Waiting for quota | The teamlead is `waiting_quota` |
@@ -979,7 +984,7 @@ crate exports the SQLite backend; each port method that leans on the backend has
     is under its announcing message; an agent's post with no place goes to the place of the
     message that started its turn.
 17. **Delivery, the state machine** ([delivery.md](delivery.md) section 4): one test per
-    row of the transition table, 1 to 25 with 6a, 6b, 6c, 14a, 17a and 18a, each from every state the row
+    row of the transition table, 1 to 25 with 6a, 6b, 6c, 14a, 17a and 18a (31 rows), each from every state the row
     names, and for every other state that the row does not apply. Among them: a `take`
     that says free → one message `handed`, committed before the `ask` (the daemon killed
     between the two: given in the next `owed`, one write); a turn running → the message
@@ -1052,13 +1057,13 @@ crate exports the SQLite backend; each port method that leans on the backend has
     the only stop issued for that turn (two stops for one turn, an end that names
     neither: both `moot`). A `denied` card: a click is an answer delivery; at its 1 minute
     the request ends and a waiting answer is `moot`.
-24a. A failed message and who is told (decisions 114, 115): an agent's message that ends
-    `no_effect`, `unknown` or `moot` posts one system message to that agent, in the unit
-    that writes the end; the user's own posts none; a failure notice that fails posts
-    none; a failed message whose writer is closed, and a failed system message, are under
-    "needs you", and leave it when read; an `unknown` that becomes `effect` posts nothing
-    more. (Which system messages count, and one notice for several failures of one unit:
-    open with the user, [delivery.md](delivery.md) F8.)
+24a. Who learns that it did not get through (decisions 114, 117, 118): an agent's message
+    that ends `no_effect`, `unknown` or `moot` posts one system message to that agent, in
+    the unit that writes the end; that notice failing posts nothing; the same for an
+    agent that is closed; a system message that fails posts nothing and is under no
+    "needs you"; the user's own message, answer, stop or close that ends so is under
+    "needs you" and posts nothing; an `unknown` that becomes `effect` leaves "needs you"
+    and posts nothing more.
 25. Exact targets: a stop without a turn, a close without a generation, an empty sweep are
     refused when written; a close for G does not close G+1 (the control: without the
     generation it does); a close that arrived keeps recovery away, also after its input was
