@@ -6,7 +6,7 @@ for everything sent to an agent); then revision 3.4 (several repositories); then
 
 # Revision 3.5
 
-One thing: the user's decisions 102 to 120. **Everything sent to an agent (a message, an
+One thing: the user's decisions 102 to 121. **Everything sent to an agent (a message, an
 answer, a stop, a close) goes through one mechanism with one set of states**, written in
 [delivery.md](delivery.md), a new file.
 
@@ -118,6 +118,10 @@ after a loss of power that loses the sidecar's mark, a message can be written tw
 **Decision 120.** A stop that was written while its turn ended another way ends
 `no_effect`, `ended_otherwise` (it was `moot`, `turn_ended`): row 14 and section 5.1 of
 delivery.md. A stop not written because the turn had ended stays `moot`.
+
+**Decision 121.** A stop may end `unknown` (written, then the harness died, the outcome
+is in doubt, or the dead generation's file cannot be read); it was `moot`, `turn_ended`.
+Rows 15, 17, 17a and 25 of delivery.md now cover a stop. A stop never written stays `moot`.
 
 **Rows of the transition table beyond the page's**: 6c (a close of a generation already
 closed), 14a (a message handed and not written: back to `waiting`), 17a (a new page machine that cannot read

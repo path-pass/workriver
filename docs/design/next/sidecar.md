@@ -671,7 +671,7 @@ with it, so each is settled by the daemon from the file of a generation known de
 |---|---|---|
 | Before 1 | No row | Message: back to `waiting` ([delivery.md](delivery.md) row 14a). Answer: `moot`, `request_ended`. Stop: `moot`, `turn_ended`. Close: the daemon carries it out |
 | After 1 | `accepted` | The same |
-| After 2 or 3 | `possibly_issued` | Message: `unknown`. Answer: `unknown`. Stop: `moot`, `turn_ended`. Close: the daemon carries it out |
+| After 2 or 3 | `possibly_issued` | Message: `unknown`. Answer: `unknown`. Stop: `unknown` (decision 121). Close: the daemon carries it out |
 | After the harness took it, before 4 | `possibly_issued` | The same: the safe side. It was taken and is shown "cannot be confirmed" |
 | After 4, a message, no `used` row | `done`, prompted | `unknown`: it was taken, and nothing shows whether it was used |
 | After 4, a message, with a `used` row | `done`, and `used` | `effect` |
@@ -701,7 +701,7 @@ the agent. For a file that is read, by the rules that already stand:
 |---|---|
 | A message `taken`, no `used`, its turn's end not in the file | `unknown` |
 | A message with its turn's end applied | By that end; its `reply` is `ended`, never `answered` or `not_answered` |
-| A stop whose interrupt is recorded (`done`, interrupted), its turn's end not in the file | `moot`, `turn_ended`: the turn ended with its generation, and nothing shows that the stop ended it |
+| A stop whose interrupt is recorded (`done`, interrupted), its turn's end not in the file | `unknown`: the turn ended with its generation, and nothing shows whether the stop ended it (decision 121) |
 
 ### 4.3 The event kinds **[one-way]**
 
@@ -2213,7 +2213,7 @@ And in the adapter's contract (section 10), which is inside one binary and no do
 | **An error reply to a prompt's write** | "In doubt" (`no_echo`), settled when the span ends | `refused`, at once |
 | **`done`, prompted** | The daemon read it as "delivered" (`confirmed`, `handed`) | "Taken". "Took effect" is `used` |
 | **An event row above the position, of a generation known dead** | Not applied; only `recorded` was read | Applied from the file before `recorded` (4.2), by the new reader of 15.2 |
-| **A file of a dead generation that cannot be read** | The delivery stayed in progress and the agent was not started | No evidence: `unknown` (a stop: `moot`); the agent may be started (4.2) |
+| **A file of a dead generation that cannot be read** | The delivery stayed in progress and the agent was not started | No evidence: `unknown`, a stop too; the agent may be started (4.2) |
 | **An echo that comes after "in doubt"** | Promoted the receipt | Sent as before; the daemon leaves a message `unknown` until `used` (4.4) |
 | **The quota read every 30 minutes** | "While a prompt is held and no `until` is known" | "While something waits (a `more` it could take no message for) and no `until` is known" (8.2) |
 

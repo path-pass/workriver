@@ -4,7 +4,7 @@
 place that defines how something sent to an agent goes from written to dealt with. Every
 other file points here and repeats none of it.
 
-It is written from the user's decisions 102 to 120 of 2026-12-02 (115 is replaced by 117
+It is written from the user's decisions 102 to 121 of 2026-12-02 (115 is replaced by 117
 and 118) and from the page "a message's life", whose states and transitions the user
 confirmed. The user asked for it to be thought from the whole: «不要有个特殊情况就加个if，
 应该从整体思考基础规则是怎样的，用第一性原理».
@@ -81,7 +81,7 @@ a sweep only ([inputs.md](inputs.md) section 1.2).
 | The first step of the evidence: the harness took it | 已接收 | `taken` | message | in progress |
 | Known true | 起效 | `effect` | all | took effect |
 | Tried, and known not true: refused outright; or taken and no output | 未起效 | `no_effect` | message, answer, stop | did not take effect |
-| Tried, and not knowable: watching ended, or what it left cannot be read | 无法确认 | `unknown` | message, answer | cannot be confirmed |
+| Tried, and not knowable: watching ended, or what it left cannot be read | 无法确认 | `unknown` | message, answer, stop | cannot be confirmed |
 | Withdrawn before any attempt | 已收回 | `taken_back` | message, answer, stop | taken back |
 | No longer possible: the object is gone, and nothing reached it | 落空 | `moot` | all | not delivered, with why |
 
@@ -125,7 +125,7 @@ may change it (B3).
 | `taken` | Whether the model will use it | The same |
 | `effect` | Nothing | Nobody |
 | `no_effect` | Nothing about the fact. A message that was taken stays in the conversation, and a later turn may see it | Nobody |
-| `unknown` | Whether it was taken, whether it was used | Only later evidence of done, to `effect` (row 25) |
+| `unknown` | Whether it was taken, whether it was used; for a stop, whether it cut the turn short | Only later evidence of done, to `effect` (row 25) |
 | `taken_back` | Nothing | Nobody |
 | `moot` | Nothing | Nobody |
 
@@ -163,10 +163,10 @@ C close.
 | 13 | `handed` | The sidecar reports the kind's evidence of done: the turn ended interrupted by this stop (St); the processes are gone (C); the harness took the answer (A) | A St C | S | `effect`. The same unit settles what it affects (section 7) | `effect` | B3 |
 | 14 | `handed` | The sidecar reports that the harness refused it outright, or † that the sidecar itself cannot carry it out. Or, for a stop: the interrupt was written and the turn ended another way (decision 120) | M A St | S | `no_effect`, `refused` (or `not_supported`; the stop: `ended_otherwise`) | `no_effect` | B2: tried, known not true |
 | 14a | `handed` | The sidecar reports that it wrote nothing of this message, and the agent is not closed: its harness was gone | M | S | `waiting`; `handed_to` is cleared. The order number and the arrival number are kept, so it is in its old place at the next `take` | `waiting` | B4: no attempt that may have reached the object was made. B2: nothing tried |
-| 15 | `handed` | The sidecar reports that, after it acted, the harness died or was closed and the evidence never came | M A | S | `unknown` | `unknown` | B2: not knowable |
+| 15 | `handed` | The sidecar reports that, after it acted, the harness died or was closed and the evidence never came | M A St | S | `unknown` | `unknown` | B2: not knowable |
 | 16 | `handed` | The sidecar reports that the object went before it acted (for a message: it read a close first; for a stop: the turn had ended before the interrupt was written) | M A St | S | `moot` and the reason (a message: `agent_closed`) | `moot` | B2: no longer possible, nothing reached it |
 | 17 | `handed`, `taken` | The generation it was handed to is known dead | M A St | S | Reads the dead sidecar's file and writes what the evidence shows; a file that cannot be read is no evidence (section 5.2). A message the file shows was never written: as row 14a | `effect` / `no_effect` / `unknown` / `moot` / `waiting` | B3: no more evidence can come, so what there is decides |
-| 17a | `handed`, `taken` | The page machine changed, and the delivery was handed on the old one to a manager whose file the new page machine cannot read | M A St | S (the new page machine) | A message, an answer: `unknown`. A stop: `moot`, `turn_ended` ([inputs.md](inputs.md) section 4.10) | `unknown` / `moot` | B2: not knowable; the turn is gone |
+| 17a | `handed`, `taken` | The page machine changed, and the delivery was handed on the old one to a manager whose file the new page machine cannot read | M A St | S (the new page machine) | `unknown` ([inputs.md](inputs.md) section 4.10) | `unknown` | B2: not knowable; the turn is gone |
 | 18 | `waiting` | The generation of this close is known dead: no sidecar can touch what it left | C | S | **The daemon makes the attempt**: `handed`, `handed_to` that generation, committed first. No `ask`. Then it starts ending what the generation left (section 9) | `handed` | B5: the daemon is what can touch it. B4 |
 | 18a | `handed` | The generation is known dead (handed by row 18, or to a sidecar that died), and what it left is ended: the sweep's `Swept` | C | S | `effect`; what is left alive in `agent.close_outcome` | `effect` | B3 |
 | 19 | `handed`, `taken` | The daemon dies | all | — | Nothing. The sidecar goes on noting; it reports when the daemon is back | unchanged | B3 |
@@ -175,7 +175,7 @@ C close.
 | 22 | `taken` | The sidecar reports that the turn ended (finished or failed, stopped, or closed) with no output | M | S | `no_effect` and why | `no_effect` | B2: known not true |
 | 23 | `taken` | The sidecar reports that the harness died with no output | M | S | `unknown` | `unknown` | B2: not knowable |
 | 24 | rows 6a, 9, 14, 15, 16, 17, 17a, 22, 23 | A message **sent by an agent** ends `no_effect`, `unknown` or `moot` | M | S | **In the unit that writes the end**: one system message to the agent that sent it (section 10) | unchanged | B7 |
-| 25 | `unknown` | Evidence of done that names it is reported later: `used` (a message); the answer's proof (an answer) | M A | S | `effect`. A late echo alone moves nothing: there is no arrow from `unknown` to `taken` | `effect` | B3: what is known only grows |
+| 25 | `unknown` | Evidence of done that names it is reported later: `used` (a message); the answer's proof (an answer); the turn's end interrupted by this stop (a stop) | M A St | S | `effect`. A late echo alone moves nothing: there is no arrow from `unknown` to `taken` | `effect` | B3: what is known only grows |
 
 A death at any moment leaves a true or a cautious state, by B4 and B3: before row 7 (or
 18) commits nothing was attempted, so `waiting` is true; after it commits and before the
@@ -284,7 +284,7 @@ Per harness:
 | `outcome`, not written (request ended; closed; harness gone), for an answer or a stop | `moot`, with that reason | 16 |
 | `outcome`, not written, closed, for a message | `moot`, `agent_closed` | 16 |
 | `outcome`, not written, harness gone, for a message | Back to `waiting` | 14a |
-| `outcome`, in doubt | `unknown` (a message or an answer). † A stop: `moot` | 15, 16 |
+| `outcome`, in doubt | `unknown` | 15 |
 | `closed` | The close: `effect`. Every other delivery in progress was reported before it | 13 |
 | A later `used` for a message that is `unknown`; a later `outcome`, done, answered, for an answer that is `unknown` | `effect` | 25 |
 | A later `outcome`, done, prompted (the echo), for a message that is `unknown` | Stays `unknown` | — |
@@ -305,8 +305,9 @@ its file ([sidecar.md](sidecar.md) section 4.2), in order:
 | | The echo, no output, the turn's end not noted | `unknown` (row 23) | B2 |
 | Answer | No mark, in a readable file | `moot`, `request_ended` | B2: nothing reached the request, and it ended with its generation |
 | | The mark, no proof | `unknown` | B2 |
-| Stop | Anything | `moot`, `turn_ended` † | The turn ended with its generation |
-| Message, answer | The file or its directory cannot be read, or is gone | `unknown` | B2: not knowable |
+| Stop | No mark, in a readable file | `moot`, `turn_ended` | B2: nothing reached the turn, and it ended with its generation |
+| | The mark, and the turn's end not noted | `unknown` (decision 121) | B2: not knowable whether this stop cut the turn short |
+| Message, answer, stop | The file or its directory cannot be read, or is gone | `unknown` | B2: not knowable |
 
 This is done before the agent starts again, and it never waits: what cannot be read is
 `unknown`. A close of the dead generation is rows 18 and 18a and needs no file.
@@ -379,13 +380,13 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 
 ### 7.1 What does not follow from the base rules
 
-Two places. They are kept as they were, and marked † above. (A third, a stop that was
-written while its turn ended another way, was settled by decision 120: `no_effect`, as B2
-gives.)
+One place. It is kept as it was, and marked † above. (Two others were settled as B2
+gives: a stop that was written while its turn ended another way is `no_effect`, decision
+120; a stop that was written and whose outcome cannot be known is `unknown`, decision
+121.)
 
 | Where | The base rules give | The table has | Why it is kept, and the smallest change |
 |---|---|---|---|
-| A stop was written and the harness died, or the outcome is in doubt (sections 5.1, 5.2) | `unknown`: tried, and not knowable whether this stop cut the turn short | `moot` | The confirmed page has `unknown` for a message and an answer only. To follow B2, a stop may be `unknown`. No base rule changes |
 | The sidecar reports "not written: not supported" (it does not know the request, or cannot read its content: an older binary) | Back to `waiting`: nothing reached the object. The same sidecar would then be handed it at its next `take`, without end | `no_effect`, `not_supported` (row 14) | Kept as the one place where "provably not written" does not return to `waiting`: there is no evidence that a later attempt would mean anything. To derive it, B5's situation would have to say what the sidecar can do (one field in `take`), and the delivery would wait for a sidecar that can |
 
 Not derived either, and not rules of the mechanism: when a thing written in the project

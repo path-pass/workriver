@@ -804,7 +804,7 @@ The runtime answers, for an agent and a generation:
 |---|---|---|---|
 | The consumer, at the daemon's start and when the agent's connection ends, for a row `idle`, `working`, `blocked`, `waiting_quota` or `lost` | Nothing. Whether it is idle or working is the sidecar's to say (`hello`, 12.3): **the check never writes `idle` or `working`** | `stopped` | `lost`; a row already `lost` stays |
 | A row `starting` with no child of this daemon for that generation: after a restart (X25, X11) | Its `hello` binds and gets `owed`. If its harness is already up, it reports that after `owed` for X11 | A new generation is claimed only with no close of it waiting or handed (12.4) | Stays `starting`; observed again at the agent's deadline |
-| A message, an answer or a stop handed to that generation (X6, X7) | In `owed`; the sidecar's report settles it | **Settled from the agent's file** ([delivery.md](delivery.md) section 5.2, row 17), before the next generation is claimed. A file that cannot be read or is gone settles it too: `unknown` (a stop: `moot`) | Stays in progress |
+| A message, an answer or a stop handed to that generation (X6, X7) | In `owed`; the sidecar's report settles it | **Settled from the agent's file** ([delivery.md](delivery.md) section 5.2, row 17), before the next generation is claimed. A file that cannot be read or is gone settles it too: `unknown` (a stop too) | Stays in progress |
 | A message, an answer or a stop that waits | Handed at a `take` when it fits | A message keeps waiting for the agent's next generation; an answer or a stop is `moot` (row 9) | Stays `waiting` |
 | A close that waits or was handed | In `owed`; the sidecar closes at once | **The daemon carries it out**, in two steps: a waiting close is committed `handed` first (row 18: the daemon's own hand, so the page says "in progress"); then it starts the sweep of the generation's marker under the close's action id (below) and writes `effect` on `Swept` (row 18a) | Stays as it is. Nothing is ended on a guess |
 | Recovery (X10), `agent resume` (T17), a start again (X1, X12) | — | They act on a row `stopped`, or on a close accounted for; only `dead`, or the close's own outcome, writes those | Nothing: a `lost` agent is not recovered, resumed or started again |
@@ -845,7 +845,7 @@ answers from them when the request is given again. The daemon reads the file its
 only for a generation known dead; while it is not known dead nothing is read from the file,
 since a sidecar that is still there may yet write. A readable file can yield the record or
 show that this id was never received. An unreadable file or missing directory is no
-evidence about the action: its delivery ends `unknown` (a stop: `moot`), by row 17, and
+evidence about the action: its delivery ends `unknown` (a stop too, decision 121), by row 17, and
 the agent may be started again. It never holds the agent. The user's sweep names its list of
 processes. For it and for the sweep of a dead generation's marker, the machine's daemon
 keeps the record in a file beside the agents' directories (N2 names it), in the same
