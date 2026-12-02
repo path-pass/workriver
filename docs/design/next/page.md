@@ -57,6 +57,13 @@ Fixed by the user, and drawn so:
    Lines picked in the code view are pasted as plain Markdown text: no file reference, no
    new stored form (section 7.1).
 
+Added after the third draft (the user, on its mock):
+
+8. **The left column in two levels** (section 4): first the projects; a click enters one
+   and shows that project's intents, with "← 所有项目" to go back.
+9. **The code view's "add to message" is a floating button** shown next to the picked
+   lines only while lines are picked (section 5.2); the fixed "selected …" bar is gone.
+
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
 merges' order, this machine's observations only, the requirements for the API slice).
@@ -66,7 +73,8 @@ in substance; the user did not answer them.
 
 ## 1. In one page
 
-- **Three columns** (decision 101). Left: projects, their intents, and "machines". Middle:
+- **Three columns** (decision 101). Left, in two levels: the projects, or one project's
+  intents (section 4); "machines" at its bottom. Middle:
   the work of what is picked on the left, or the machines. Right: the conversation of what
   is picked (and "needs you", PROPOSED 5).
 - **An intent** picked: the middle shows its **flow** (all its tasks as one DAG, top to
@@ -113,7 +121,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 | `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Changed** into `chat/`: the right column's conversation, windowed with `react-virtuoso` (chat.md section 9), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
 | `content/Chips` | **Kept and widened**: a task's chip (its name and title) and an agent's chip, drawn from a reference in a message | Section 3.4 |
 | `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: one DAG drawn top to bottom, laid out by `@antv/layout`'s dagre as today; the line on the node; the task's facts head its thread | Decision 101; the user's input on the flow |
-| `planning/Rail.tsx` | **Changed** into `projects/` (the left column): project → intent, and "machines"; the intents' actions on their rows | No workspace, no unit |
+| `planning/Rail.tsx` | **Changed** into `projects/` (the left column): two levels, the projects, then one project's intents with a way back; "machines" at the bottom; the intents' actions on their rows | No workspace, no unit; the user's input on the third draft |
 | `attention/` (Needs you, the sound) | **Changed** (section 7.4); the sound kept as today (section 18) | New sources |
 | `agents/Agents.tsx`, `agents/Mark.tsx` | **Changed**: the middle's agents view (section 5.3); the mark kept | New states |
 | `machines/Machines.tsx`, `Settings.tsx` | **Changed**: the middle's machines (section 6.2); settings keep theme, language, sound | New content |
@@ -127,7 +135,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 
 | Column | Holds | Width |
 |---|---|---|
-| Left | The product name; projects, each with its intents (section 4); "machines"; settings at the bottom | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
+| Left | The product name; level one, the projects, or level two, one project's intents (section 4); "machines", "+ project" and settings at the bottom | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
 | Middle | What the left has picked: an intent's flow, code or agents (section 5); a project's merges, to-dos and manager (section 6.1); the machines (section 6.2) | The rest |
 | Right | The conversation of the project or intent picked (section 7.1); and "needs you" as a second choice on top with its count (PROPOSED 5) | 340 to 640 px, 420 by default, dragged and remembered |
 
@@ -161,7 +169,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 
 | Address | Shows |
 |---|---|
-| `/` | The last place the user was on, else the first project |
+| `/` | The last place the user was on, else level one of the left column and "pick a project" |
 | `/p/<project id>` | A project: middle as last used, right its channel |
 | `/p/<project id>/i/<intent id>` | An intent |
 | `…?view=flow\|code\|agents` | The middle's choice |
@@ -208,20 +216,45 @@ object.** Nothing else is named on the page in a second way.
   chat.md section 4 (`post`, `form`) and to data.md section 3 ("no `i12#7`"): section 19,
   item 8.
 
-## 4. The left column (R1)
+## 4. The left column (R1): two levels
 
-The one place the intents are listed (decision 101).
+The user's input of 2026-12-02 on the third draft: «左侧边栏层级不清楚 现在的版本也不清楚，做成两层试试，
+先project，点进去之后显示单个的project下的intent一览，可返回». The left column shows **one level
+at a time**: the projects, or one project's intents. It is still the one place the intents
+are listed (decision 101).
 
-- **Each open project** is a section: its title; one quiet line with its manager's state
-  (the crown, then working, idle, starting, stopped, closed); its intents. A click on the
-  title picks the project.
-- **An intent's row**: its name `i14` in mono (section 3.4), title cut to one line, then one quiet line:
-  its machine and its state in words (README 5.2's table, the first that holds). "Needs
-  you" (README 5.2's three kinds: a gate waiting, an approval pending, an unread message
-  that @s the user) stands out in violet and carries their count. An abandoned intent with agents still
-  to close shows "closing N agents" until N is zero.
-- **Order**: within a project by rank. Drag a row, or Alt+↑/↓ on it, to rank (W11). Drafts
-  are in the list.
+**Level one: the projects.**
+
+- **Each open project** is one row: its title; one quiet line with its manager's state (the
+  crown, then working, idle, starting, stopped, closed, with "start again" when stopped or
+  closed); its count of intents under way; and its **needs-you count** in violet (the
+  three kinds of README 5.2 over the project channel and all its intents), so nothing that
+  needs the user is hidden by being one level down.
+- **A click on a project enters it** (level two) and picks it: the middle shows the
+  project (section 6.1), the right its channel (PROPOSED 14).
+- Order: as the projects were added. Archived projects are behind "archived (N)" at the
+  end, folded.
+- **At the bottom, on both levels**: "machines" (the correction to decision 101; a dot in
+  amber when a machine is offline or its version differs, otherwise none), "+ project"
+  (W1), settings (theme, language, sound) (PROPOSED 15: the same three on both levels, so
+  they never move).
+
+**Level two: one project's intents.**
+
+- **At the top**: "← 所有项目" (back to level one), with the needs-you count of the
+  **other** projects beside it when not zero, so a gate elsewhere still shows (PROPOSED
+  16). Esc on the left column also goes back.
+- **Then the project itself**, one row: its title and its menu "⋯" (settings, W2 to W5:
+  title, the manager's and the teamlead's default harness and model, ask or auto,
+  repositories, per-machine approval mode, archive; start the manager again, W6), and its
+  manager's line. A click on it picks the project (middle 6.1, right its channel).
+- **Its intents**, one row each: its name `i14` in mono (section 3.4), title cut to one
+  line, then one quiet line: its machine and its state in words (README 5.2's table, the
+  first that holds). "Needs you" (README 5.2's three kinds: a gate waiting, an approval
+  pending, an unread message that @s the user) stands out in violet and carries their
+  count. An abandoned intent with agents still to close shows "closing N agents" until N
+  is zero.
+- **Order**: by rank. Drag a row, or Alt+↑/↓ on it, to rank (W11). Drafts are in the list.
 - **The picked row** opens to two more lines: its teamlead's name (a chip that opens the
   agents view) and its row menu "⋯": edit title, goal and delegation note (W9; the note is
   `brief`), the teamlead's harness and model (W10, draft only), delegate to a machine (W12,
@@ -231,22 +264,27 @@ The one place the intents are listed (decision 101).
   refused one shows the refusal's words in the dialog. Where the state itself calls for
   one (start failed, teamlead closed, stuck with the teamlead stopped, finished with the
   manager), that action is also a button on the row's state line.
-- **"+ intent"** under each project (W8: title, goal, the teamlead's harness and model).
-- **Ended intents** (done, abandoned) are behind "ended (N)" at the end of the project,
+- **"+ intent"** under the list (W8: title, goal, the teamlead's harness and model).
+- **Ended intents** (done, abandoned) are behind "ended (N)" at the end of the list,
   folded, read in pages.
 - **A superseded number is one row**: the present attempt. Its earlier attempts are under
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
   own number and row.
-- A project's own actions are in its title's menu "⋯": settings (W2 to W5: title, the
-  manager's and the teamlead's default harness and model, ask or auto, repositories,
-  per-machine approval mode, archive), start the manager again (W6, also a button on the
-  manager's line when it is stopped or closed).
-- **At the bottom**: "machines" (the correction to decision 101; a dot in amber when a
-  machine is offline or its version differs, otherwise none), "+ project" (W1), settings
-  (theme, language, sound).
-- Windowed (perf.md 3.2), with a filter by name and title over what it holds (no
-  message search, chat.md section 8). ⌘K opens it as "go to"; typing a task's name
-  (`i14#5`) goes to the task.
+
+**What the middle and the right show at each level** (PROPOSED 14):
+
+| The user | Left | Middle and right |
+|---|---|---|
+| Opens the page | The level of the last place (`/` goes there); with none, level one | The last place; with none, "pick a project" and nothing in the right |
+| Clicks a project on level one | Level two of that project | The project (6.1) and its channel |
+| Clicks an intent on level two | Unchanged | The intent (section 5) and its channel |
+| Goes back to level one | Level one | **Unchanged**: what was open stays open until another project or intent is picked |
+| Picks "machines" | Unchanged | The middle shows the machines; the right keeps its conversation |
+| Follows a chip, a row of "needs you", ⌘K or an address to another project's intent | Level two of that project | That intent |
+
+- Windowed (perf.md 3.2), with a filter by name and title over the level shown (no
+  message search, chat.md section 8). ⌘K opens "go to" over all projects, intents and
+  tasks; typing a task's name (`i14#5`) goes to the task.
 
 ## 5. The middle: an intent
 
@@ -313,9 +351,14 @@ The present code view, reused for a line:
   today: the tree toggles, is filtered, sticks while the diff scrolls.
 - **Read when shown** (R17), never on a change notice by itself: a "newer commits"
   line appears when the line's head moved, and reads on a click.
-- **Picked lines** (a drag over the diff's lines, or Shift+click) get "add to message" and
-  "copy": "add to message" pastes them into the input box of the open conversation (7.1),
-  as text. A whole file's "add to message" pastes its path alone.
+- **Picked lines** (a drag over the diff's lines, or Shift+click). The user's input on the
+  third draft: «代码的已选中做成只有选中的时候出来的悬浮按钮». There is no fixed bar: **while lines
+  are picked, and only then**, a small floating button group stands next to the picked
+  lines, at the right end of the last one: "add to message" and "copy". It goes away when
+  the pick is cleared (a click elsewhere, Esc) and moves with the lines when the diff
+  scrolls. "Add to message" pastes them into the input box of the open conversation (7.1)
+  as text and clears the pick. A file's own "add to message", in the file tree's row menu,
+  pastes its path alone.
 - A manager never reads code (R17); the user does.
 
 ### 5.3 Agents (PROPOSED 3)
@@ -846,7 +889,8 @@ on the page. The user asks the teamlead in its channel.
 | 1 / 2 / 3 (outside a text field) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager) |
 | G then M | The machines in the middle |
 | G then C / G then N | The right column: conversation / needs you (PROPOSED 5) |
-| Alt+↑ / Alt+↓ | On the left: the previous / next intent; on a picked row: move it |
+| Alt+↑ / Alt+↓ | On the left: the previous / next row; on a picked intent's row: move it |
+| Esc on the left column | Back to the projects (level one) |
 | Esc | Back from a thread; close a popover or a dialog |
 | Enter / Shift+Enter | Send / new line |
 | J / K in a list | Next / previous message or node; R opens its thread |
@@ -861,7 +905,7 @@ reached by Tab in the harness's order.
 |---|---|
 | ≥ 1280 px | Three columns |
 | 960 to 1280 px | The left column folds to a strip (it opens over the middle); middle and right side by side |
-| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column, machines included), "work" (the middle), "conversation" (the right column, its label carrying the needs-you count). The conversation is shown first. A task's node opens its thread in "conversation"; a link in the conversation to an agent opens "work" |
+| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column, its label carrying the needs-you count). The conversation is shown first. A task's node opens its thread in "conversation"; a link in the conversation to an agent opens "work" |
 
 ## 14. What the page asks of the local API
 
@@ -878,7 +922,8 @@ of this file.
 | Call | R-row | Returns | Bound | Served by |
 |---|---|---|---|---|
 | `GET /api/session` | — | The user, the page machine (number, machine, name), this machine, versions | — | Exists in kind |
-| `GET /api/sidebar` | R1, R15 | Open projects with their manager's line; each project's intents under way (draft, delegated) in rank order: number, title, machine, README 5.2's state, needs-you flag, unread count; ended counts; whether a machine is offline or differs | Paged by code.md 4.6 at 200 | `intent(project_id, rank)`; unread from `chat_order`'s mention index |
+| `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count; archived count; whether a machine is offline or differs | All open projects | `projects`; the needs-you count from the gates' and approvals' indexes and `chat_order`'s mention index, per project: **requirement**, a count by project (19, item 11) |
+| `GET /api/projects/{id}/sidebar?after=` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, machine, README 5.2's state, needs-you flag and count; ended count; the other projects' needs-you count for "← 所有项目" | Paged by code.md 4.6 at 200 | `intent(project_id, rank)`; unread from `chat_order`'s mention index |
 | `GET /api/projects/{id}/intents?state=ended&after=` | R4 | Ended intents | 50 | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories | — | `projects` |
 | `GET /api/projects/{id}/todos?after=` | R21 | To-dos, open first | 50 | `todo` |
@@ -1046,12 +1091,17 @@ Not the user's to decide.
    10's proposal; the page draws whatever is confirmed.
 10. Done in the second draft and kept: sidecar.md 6.4's force-ended worker (nobody starts
     it again, T17); README 8's "leftover processes" sentence.
+11. **A needs-you count per project** (section 4, level one and the back link): gates
+    waiting and approvals pending by project, and the user's unread mentions by project.
+    Gates and approvals live in machine streams with `intent_id` (and an approval's agent):
+    counting them by project goes through the project's intents, so the count costs in
+    proportion to its intents under way; measure with the large set.
 
 ## 20. Hand-over note
 
 **What this draft is.** The third draft of N4's page, on the branch after next was merged
 into it (delivery.md and revision 3.5). It applies the user's seven fixed points of
-2026-12-02 (section 0) and keeps what the review of the first draft settled. Docs only:
+2026-12-02 and their two inputs on its mock (section 0) and keeps what the review of the first draft settled. Docs only:
 this file, README section 8's pointer, and the mock. Nothing was built or measured.
 
 **What it does not settle.** The requirements of section 19 are the manager's to plan
@@ -1075,3 +1125,6 @@ yes or no. The mock draws each as proposed.
 11. agent 输出视图的顶上放“等着给它的东西”列表，按真正的投递顺序列出（第几位、种类、谁发的、第一行、等了多久、回来过几次、为什么卡住），默认折叠成一个数字。
 12. agent 和系统发给 agent 的消息也显示同样的投递状态，用更淡的写法；你自己的消息显示完整的状态行。
 13. “停止这一轮”按钮旁写一句“只停这一轮；等着的消息会接着给它”，提示决定 110 的后果。
+14. 左栏第一层点一个项目，既进入第二层，也同时选中这个项目（中栏显示项目、右栏显示项目频道）；返回第一层时中栏和右栏不变，直到再选别的；第一次打开、没有上次的位置时，中栏写“选一个项目”。
+15. “机器”“＋ 项目”“设置”在两层都放在左栏底部，位置不变。
+16. 第二层顶上“← 所有项目”旁边显示其他项目的“需要你”数字（不为 0 时），别的项目有关卡等你也看得到。
