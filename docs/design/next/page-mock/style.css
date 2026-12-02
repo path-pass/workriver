@@ -519,3 +519,7 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .todo .tmenu span { padding: 4px 8px; border-radius: 5px; }
 .todo .tmenu span:last-child { background: var(--sunken); }
 .archived { margin: 4px 2px; font-size: 12px; color: var(--ink-2); }
+/* decision 133: an id the reader cannot resolve, and a typed name that stays text */
+.tchip.nothere { background: transparent; border-style: dashed; color: var(--ink-2); cursor: default; }
+.tchip.nothere .mono { color: var(--ink-2); }
+.input .unres { font-size: 11px; color: var(--amber-ink, var(--amber)); margin: 2px 0 4px; }

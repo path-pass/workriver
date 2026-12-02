@@ -33,9 +33,10 @@ Fixed by the user, and drawn so:
 2. **An intent's flow is one big DAG drawn top to bottom**, not a column per line. Lines
    exist inside; where one must be told apart it shows on the node as its branch name and a
    colour, never as "line N" (section 5.1). The second draft's question 6 is gone.
-3. **Every name an agent can say is on the page in the same form and can be clicked**:
-   each task node shows its name; a task named in a message is drawn as a chip with the
-   task's title that jumps to the node (section 3.4). The form is decision 128.
+3. **Every id an agent writes is drawn on the page as a name that can be clicked**:
+   each task node shows its name; a task's id in a message is drawn as a chip with the
+   task's name and title that jumps to the node (section 3.4). The form `i14#5` is
+   decision 128; agents themselves see and write full ids only (decision 133).
 4. **Delivery as [delivery.md](delivery.md) settles it** (decisions 102 to 126): the five
    words and "taken back" beside a thing the user sent; a waiting message shows its place
    and how long it waits, and how many times it came back when that is not zero; "take
@@ -80,6 +81,9 @@ Added after the third draft (the user, on its mock):
     as one and never merged.
 15. **A to-do is archived, not dropped** (decision 132): "归档" in its row's menu, with no
     question; archived ones under the list, folded (PROPOSED 19).
+16. **Agents use full ids only; `i14#5` is the page's drawing of an id** (decision 133,
+    replacing PROPOSED 9; section 3.4): the page draws ids, bare or as references, as
+    chips, and turns names the user types into ids at sending.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -104,9 +108,9 @@ in substance; decision 128 (2026-12-02) answered PROPOSED 1, 2, 3 and 5.
   keeps the conversation that was open.
 - **A click on a task** in the flow opens the task's thread in the right column (PROPOSED
   1); the thread's head holds the task's facts.
-- **Names**: a task is named the same way by the page and by every agent (decision 128), on
-  its node, in its thread's head, and as a chip wherever a message names it; a chip jumps
-  to the node.
+- **Names**: the page draws a task's id as one name, `i14#5` (decision 128), on its node,
+  in its thread's head, and as a chip wherever a message holds its id; a chip jumps to the
+  node. Agents see and write the full ids (decision 133).
 - **Everything the user says is a message**, to at most one recipient. Everything the user
   sends (a message, an approval's answer, a stop, a close) is a delivery and shows one of
   the five words, always the same, beside the thing itself; a gate answer and a sweep show
@@ -202,36 +206,59 @@ abandoned", with a link to the present one. An address of something the reader m
 see, or that is not here, shows "not here" and nothing of it (an id carries no right,
 permissions.md rule 4).
 
-### 3.4 Names: what an agent says is what the page shows
+### 3.4 Names: the page's drawing of an id (decision 133)
 
-The user's input of 2026-12-02: lines and their tasks exist inside, and agents see them
-and their ids; if the page does not show the name an agent uses, a name in the
-conversation means nothing to the user. The base rule: **every object an agent can name,
-the page shows under that same name, and every such name in a message is a link to the
-object.** Nothing else is named on the page in a second way.
+The user, 2026-12-02, replacing PROPOSED 9: «给agent的，和允许agent发的都长id only比较好吧？ 给agnet选择他会用哪个？»
+and «行 这都页面机器查表就行了 不会影响后台逻辑对吧». **Agents see and write full ids only**:
+the messages given to an agent, the command line's output and its arguments carry full ids
+(data.md section 3, "the command line and the API take full ids only. No prefixes, no
+`i12#7`", stays). **A name such as `i14#5` exists only on the page, for the user**: it is
+how the page draws an id. Nothing is named a second way: the page draws every id the same
+way wherever it shows it.
 
-| Object | Its name, said by agents and shown by the page | Shown | A click goes to |
+| Object | What agents see and write | What the page draws | A click goes to |
 |---|---|---|---|
-| An intent | `i14`: its display number (README 5.1) | Its row on the left; the middle's and right's titles | The intent |
-| A task | **`i14#5`** (decision 128): the intent's display number, `#`, the task's number in that intent, counted from 1 (decision 81). No line in it: a task's number is unique in its intent, and some tasks have no line | Its node; its thread's head; a chip with its title in a message: `i14#5 冲突提示` | The intent's flow, the node picked, its thread open (`?task=`) |
-| A line | Its branch, `feat/offline-ui`; a line with no repository, its title. Never "line N" | The line key and each of its nodes (section 5.1); the code view's picker | The flow with that line's nodes marked |
-| An agent | Its name, `worker-3`, with its mark | A chip | The agent's line and output (decision 128) |
-| A commit | Its short hash, in mono | Delivery and merge cards, the code view | The code view at that commit |
+| An intent | Its id | `i14` (its display number, README 5.1) and its title, as a chip; its row on the left; the middle's and right's titles | The intent |
+| A task | Its id; in a message, `<#task:ID>` (chat.md section 2) or the bare id | **`i14#5`** (decision 128): the intent's display number, `#`, the task's number in that intent, counted from 1 (decision 81), and its title, as a chip `i14#5 冲突提示`; its node; its thread's head | The intent's flow, the node picked, its thread open (`?task=`) |
+| An agent | Its id; in a message, `<@agent:ID>` or the bare id | Its name, `worker-3`, with its mark, as a chip | The agent's line and output (decision 128) |
+| A line | Its branch | Its branch, `feat/offline-ui` (a line with no repository, its title); never "line N" | The flow with that line's nodes marked |
+| A commit | Its hash | Its short hash, in mono | The code view at that commit |
 
-- **A name means the present attempt when it is written.** After a supersede the new
-  attempt keeps `i14` and its tasks start again at `i14#1` (decision 81); an earlier
-  attempt's tasks keep their own names inside that attempt, which the left column shows
-  under the present one, "earlier attempt, abandoned".
-- **A name is turned into its id when the message is written** (PROPOSED 9). chat.md
-  section 2 already stores a reference as an id (`<#task:ID>`, `<@agent:ID>`): `chat post`
-  also reads the names of this table in the text (`i14#5`, `i14`) and stores them as such
-  references, resolved in the writer's project at that moment; a name that names nothing
-  stays text. The page draws a stored reference as the chip, so a later supersede never
-  moves an old message's link. The other way round, the text an agent is given (chat.md
-  `form`) and what the command line prints write a reference as its name, not as an id,
-  and the command line takes the name wherever it takes a task's id. This is a change to
-  chat.md section 4 (`post`, `form`) and to data.md section 3 ("no `i12#7`"): section 19,
-  item 8.
+**(a) Drawing an id.** In a message's text the page draws as a chip every reference of
+chat.md section 2 and **every bare full id** of a task, an intent or an agent that an agent
+wrote without the reference form. A chip names what the id names, for ever: an earlier
+attempt's task keeps its own name with "以前的尝试" after it (decision 81), since the id
+does not move when an intent is superseded. **An id that is not in this copy, or that the
+reader may not read, is drawn as "不在这里"** (the id's first 8 characters in mono, quiet,
+no title, no link): an id carries no right, and its name and title come only through the
+reader's view (`App::view`). Ids inside a fenced code block are left as written (PROPOSED
+20).
+
+**(b) Typing a name.** When the user types `i14#5` or `i14` in the input box, or picks one
+from the completion "#" opens, the page shows it as the chip it resolves to in the
+project, and **turns it into the full id at sending**: a task into `<#task:ID>`, an agent
+(through "@") into `<@agent:ID>`, an intent into its bare id (chat.md section 2 has no
+intent reference; the page draws the bare id back as `i14`). A name the page cannot
+resolve (no such intent or task in this project now) **stays text**, and the box says so
+before sending, under the text: "i99 不是这个项目里的 intent，会按原文发送". The user's own
+text is sent as written otherwise.
+
+**All of this is a lookup on the page machine** (decision 133): ids to names for a page of
+messages, names to ids for the input box. **Nothing in the daemon's logic, in chat's
+`post` or `form`, or in the command line changes**, and no agent's prompt carries a name.
+
+- **The reads**: the chat read's answer carries, for its page of messages, one map of
+  every id found in their texts (references and bare full ids) to its kind, its page
+  name, its title and its attempt, or "not here" (section 14.1). The service finds the
+  ids by one scan of the page's texts and resolves them with one batched named read per
+  kind; **there is no request per id**. Typed names are resolved by one read for the
+  names in the box at sending (`GET /api/names`), and the completion by the same read as
+  the user types. Section 19, item 8.
+- **An agent's output** (section 5.3) shows what the agent really wrote and ran: the full
+  ids in its commands and their output stay as they are. PROPOSED 20: the page draws
+  chips over full ids in the agent's own prose there (its messages and its reasoning
+  text, as in a message), and **not** inside a command, its arguments or its output,
+  which are a record and stay verbatim.
 
 ## 4. The left column (R1): two levels
 
@@ -333,7 +360,7 @@ a state's dot, a machine offline in red. So:
   this scope**: gates waiting, approvals pending, unread messages that @ the user (README
   5.2's three kinds). It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
-  all other projects), and on the narrow bar's "projects" (all projects; PROPOSED 17).
+  all other projects), and on the narrow bar's "projects" (all projects; the user, 2026-12-02).
   Nowhere else: not on the right column's "needs you" label, and no breakdown on hover.
 - **Every other count is written with its word** and in the text's own style: "4 条回复",
   "进行中的 intent 5", "已结束 (6)", "关卡 1 条" in "needs you"'s groups.
@@ -375,8 +402,8 @@ holds the switch.
 ### 5.1 Flow: one DAG, top to bottom
 
 The user's input of 2026-12-02: lines may exist inside; on the page an intent's flow is
-**one big DAG**, not columns per line; a task shows a name that can be said in the
-conversation (section 3.4).
+**one big DAG**, not columns per line; a task shows the name the page draws for its id
+everywhere (section 3.4).
 
 - **At the top**: the intent's goal and its delegation note, folded to two lines with
   "more" (their one place).
@@ -747,7 +774,7 @@ conversation stays the one that was open.
 - **An intent channel before delegation** has no input box: "the channel opens when the
   intent is delegated". An ended intent's channel is read only.
 
-**What counts as read** (W24; PROPOSED 6). The read position is one `upto` per place (chat.md
+**What counts as read** (W24; the user, 2026-12-02). The read position is one `upto` per place (chat.md
 3.3), and moving it marks every earlier message to the user there as read. So the page
 moves `upto` only up to the last message to the user **below which every message to the
 user in that place has been on screen** (the page knows them from the unread list of
@@ -1026,13 +1053,13 @@ Focus is visible (the violet ring). Every action is a named button; a state line
 not only colour; the moving dot is still under "reduce motion". A card's buttons are
 reached by Tab in the harness's order.
 
-**Narrow width** (PROPOSED 7)
+**Narrow width** (the user, 2026-12-02)
 
 | Width | Layout |
 |---|---|
 | ≥ 1280 px | Three columns |
 | 960 to 1280 px | The left column folds to a strip (it opens over the middle); middle and right side by side |
-| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column). The needs-you number is on "projects", over all projects (PROPOSED 17); "conversation" carries none, as the right column's label carries none. The conversation is shown first. A task's node opens its thread in "conversation"; a link in the conversation to an agent opens "work" |
+| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column). The needs-you number is on "projects", over all projects (the user, 2026-12-02); "conversation" carries none, as the right column's label carries none. The conversation is shown first. A task's node opens its thread in "conversation"; a link in the conversation to an agent opens "work" |
 
 ## 14. What the page asks of the local API
 
@@ -1058,9 +1085,9 @@ of this file.
 | `GET /api/projects/{id}/merges?after=` | R9 | Section 6.1's merges, by intent rank then request id; never `queue_no`, `merge.state`, `with_turn` | 50 | The merges port's unqueued tail (its ceiling, perf.md 6) |
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks?after=` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | 500 a page | `work` |
-| `GET /api/names?project=&name=` | R4, R7 | The intent or task a name (`i14`, `i14#5`) names now in the project, for ⌘K | One | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
+| `GET /api/names?project=&name=…` | R4, R7 | The intents and tasks the names typed in the box or in ⌘K (`i14`, `i14#5`) name now in the project, with their ids, titles and kinds; the page sends ids (section 3.4) | All the names of one box, in one read | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
 | `GET /api/tasks/{id}` | R7, R8 | A thread's head: the task's facts, its evidence; a gate's answers with their five states | — | `work`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
-| `GET /api/chat?place=&before=&limit=&hub=` | R14 | A page back from the newest or from a cursor (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, its place in the line and the time it has waited, `not_made`, the hold reason, the take-back request**, each reference's name and title for its chip, and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1) |
+| `GET /api/chat?place=&before=&limit=&hub=` | R14 | A page back from the newest or from a cursor (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, its place in the line and the time it has waited, `not_made`, the hold reason, the take-back request**, **the names of the ids in the page's texts**: one map, for every reference and every bare full id found in them, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |
 | `GET /api/chat?place=&around=<message id>` | R14 | A page around a message, with cursors to older and to newer; for the jump and `#m-…` | 50 | **Requirement** (19, item 1) |
 | `GET /api/chat?place=&after=<cursor>` | R14 | A page forward from a cursor: catching up after a hidden tab, scrolling down after a jump | 50 | **Requirement** (19, item 1) |
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
@@ -1210,11 +1237,13 @@ Not the user's to decide.
    the reason is "not read from here" until N5 gives a peer read or the agent's row keeps
    what its present generation carries (a column for the manager to weigh against
    data.md).
-8. **Names** (3.4; decision 128 settled the name; this needs a yes to PROPOSED 9): `chat post` turns the
-   names in a text into references, chat's `form` writes references as names (chat.md
-   section 4); the command line prints names and takes them where it takes a task's or an
-   intent's id, which changes data.md section 3's "no `i12#7`"; S7's guides say so. And a
-   named read of a task by (intent, `no`), if `work` has none.
+8. **Names on the page machine** (3.4, decision 133). No change to chat.md section 4, to
+   data.md section 3 or to the command line: agents see and write full ids. The page's
+   service needs: a scan of a page of message texts for references and bare full ids, and
+   **batched named reads of tasks, intents and agents by a set of ids** (each with its
+   page name, title and attempt, through `App::view`), if `work` and `agents` have none;
+   and a read of an intent by (project, `no`) and of a task by (intent, `no`) for typed
+   names. The same map for an agent's output page if PROPOSED 20 is yes.
 9. **Where the notice for a failed answer, stop or close is posted** is delivery.md section
    10's proposal; the page draws whatever is confirmed.
 10. Done in the second draft and kept: sidecar.md 6.4's force-ended worker (nobody starts
@@ -1233,12 +1262,13 @@ Not the user's to decide.
 
 **What this draft is.** The third draft of N4's page, on the branch after next was merged
 into it (delivery.md and revision 3.5). It applies the user's seven fixed points of
-2026-12-02 and their two inputs on its mock (section 0) and keeps what the review of the first draft settled. Docs only:
+2026-12-02 and their later inputs and decisions (section 0) and keeps what the review of the first draft settled. Docs only:
 this file, README section 8's pointer, and the mock. Nothing was built or measured.
 
 **What it does not settle.** The requirements of section 19 are the manager's to plan
-with the API slice; three of them change fixed files (chat.md 4, code.md 4.5, data.md 3)
-and need a review of their own. The flow as one DAG moves the large intent's layout risk
+with the API slice; two of them change fixed files (chat.md 4's reads, code.md 4.5) and
+need a review of their own. Names change none since decision 133: data.md 3 and the
+command line stay as they are. The flow as one DAG moves the large intent's layout risk
 onto dagre with 1,500 nodes in one graph (section 15, item 16): measure it first.
 
 **PROPOSED: choices of this file the user has not confirmed.** One line each, to answer
@@ -1249,10 +1279,10 @@ yes or no. The mock draws each as proposed.
 3. （用户 2026-12-02 已答：«可以»，决定 128。）中栏除了“流程 / 代码”，再加第三个切换“agent”：左半是这个 intent 的 agent 列表，右半是选中 agent 的输出。
 4. 选中项目时，中栏只放项目自己的东西：跨 intent 的合并请求、待办（就是路线图，决定 129）、manager 和它的输出；不再列 intent。
 5. （用户 2026-12-02 已答：«行»，决定 128。）“需要你”放在右栏，作为“对话”旁边的第二个选择；标签上不带数字（用户 2026-12-02 后来定的）。
-6. 已读位置只推进到“这之前发给你的消息都在屏幕上出现过”的那条；没看到的那条会挡住它。
-7. 窄屏（小于 960 px）一次一栏，底部一条栏“项目 / 工作 / 对话”，默认先显示对话。
+6. （用户 2026-12-02 已答：«行»。）已读位置只推进到“这之前发给你的消息都在屏幕上出现过”的那条；没看到的那条会挡住它。
+7. （用户 2026-12-02 已答：«第7 行»。）窄屏（小于 960 px）一次一栏，底部一条栏“项目 / 工作 / 对话”，默认先显示对话。
 8. （用户 2026-12-02 已答：«行»，决定 128。）任务的名字用 `i14#5`（intent 编号 + intent 内从 1 起的任务号），名字里不带线；intent 写作 `i14`；页面和 agent 都只用这一种写法。
-9. agent 发消息时，文字里的 `i14#5`、`i14` 存成指向那个对象的引用（以后 supersede 也不会指错）；反过来，发给 agent 的消息和命令行输出都把引用写成 `i14#5`，命令行也接受 `i14#5` 作参数（要改 chat.md 第 4 节和 data.md 第 3 节“命令行只收完整 id”）。
+9. （由决定 133 回答，取代原提议：agent 看到的和写的都只用完整 id；`i14#5` 只是页面对 id 的画法，页面把 id 画成小块，你在输入框里打的名字在发送时换成完整 id；命令行、chat 的 post 和后台逻辑都不变。）
 10. 流程上方放一行“线的图例”：每条线一项（颜色、分支名、仓库、状态、合并结果），这是线的信息唯一的位置；点一项就标出它的节点、其余变淡；节点左边一条该线颜色的竖条、标题下写分支名；颜色 8 种循环，只用作竖条，不当填充色。
 11. agent 输出视图的顶上放“等着给它的东西”列表，按真正的投递顺序列出（第几位、种类、谁发的、第一行、等了多久、回来过几次、为什么卡住），默认折叠成一个数字。
 12. agent 和系统发给 agent 的消息也显示同样的投递状态，用更淡的写法；你自己的消息显示完整的状态行。
@@ -1260,6 +1290,7 @@ yes or no. The mock draws each as proposed.
 14. 左栏第一层点一个项目，既进入第二层，也同时选中这个项目（中栏显示项目、右栏显示项目频道）；返回第一层时中栏和右栏不变，直到再选别的；第一次打开、没有上次的位置时，中栏写“选一个项目”。
 15. （用户 2026-12-02 改了，不再是提议：左栏底部一行只放“机器”和“设置”两个按钮；“＋ 项目”放到第一层项目列表的标题行。）
 16. （用户 2026-12-02 已答：暂时要。写成“其他项目 1”，不靠悬停说明。）
-17. 窄屏底栏上“需要你”的数字放在“项目”上，是所有项目的总数；“对话”上不带数字，和宽屏右栏的标签一致。
+17. （用户 2026-12-02 已答：«17 行»。）窄屏底栏上“需要你”的数字放在“项目”上，是所有项目的总数；“对话”上不带数字，和宽屏右栏的标签一致。
 18. 在待办上点“开始”后，页面直接选中新建的草稿 intent（左栏选中它，中栏显示它空的流程和“委派到机器才开始”，右栏显示它的频道）。
 19. 待办列表下面折叠一行“已归档 (N)”，展开后按归档时间倒序列出已归档的待办，只读：不能再开始，也不能恢复；还想做就重新加一条。
+20. 只在说明性的文字里把完整 id 画成小块：消息正文和 agent 输出里它自己写的话；消息里的代码块，以及 agent 输出里的命令、参数和命令输出，都照原样显示完整 id，不画小块。
