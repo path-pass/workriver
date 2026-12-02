@@ -377,9 +377,12 @@ fn a_post_that_names_its_place_keeps_it_and_one_with_no_place_and_no_message_of_
     // No message `delivery` knows the turn was taken in: the place is not known for certain.
     let r = n.b.read(|v| chat::post_place(n.chat, v, &worker, None, None));
     assert!(matches!(&r, Err(Error::Invalid(why)) if why.contains("name the place")), "{r:?}");
-    // A message that is not here, or not one the author may read, gives no place either.
+    // Chat's "not here yet" is the one access calls missing, never invalid input.
+    let e = Error::from(workriver_chat::Error::Refused(workriver_chat::Refusal::NotHere));
+    assert!(matches!(&e, Error::Missing(_)), "{e:?}");
+    // A message that is not here is not here yet, never "not one it may read".
     let r = n.b.read(|v| chat::post_place(n.chat, v, &worker, None, Some(&node::message_id())));
-    assert!(matches!(&r, Err(Error::Invalid(why)) if why.contains("name the place")), "{r:?}");
+    assert!(matches!(&r, Err(Error::Missing(why)) if why.contains("not here yet")), "{r:?}");
 }
 
 #[test]

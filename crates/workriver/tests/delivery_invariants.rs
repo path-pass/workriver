@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use node::deliver::{Crew, Keeper};
 use node::doc::DocRow;
 use workriver::access::Role;
-use workriver::delivery::{Ask, Carries, FileShows, Kind, NewThing, NotWritten, Of, Order, Origin, Reason, Report, Sender, Situation, State, TurnEnd};
+use workriver::delivery::{Ask, Carries, File, Kind, NewThing, NotWritten, Of, Order, Origin, Reason, Report, Sender, Situation, State, TurnEnd};
 use workriver::ids::{AgentId, ThingId};
 use workriver_chat::{Posts, Recipient, Turn, Who};
 use workriver_unit::{Backend, Side};
@@ -202,7 +202,9 @@ fn said(kind: Kind, from: State, known: Option<u32>, r: &Report) -> Vec<State> {
     match (kind, from, r) {
         // A message.
         (Kind::Message, Handed, Report::Prompted { .. }) => vec![Taken],
-        (Kind::Message, Taken | Unknown, Report::Used { .. }) => vec![Effect],
+        // A `used` is matched against the turn an echo named; with none named it is evidence
+        // of nothing (row 11: the turn is learned from the echo only).
+        (Kind::Message, Taken | Unknown, Report::Used { .. }) if known.is_some() => vec![Effect],
         (Kind::Message, Handed, Report::NotWritten(NotWritten::Closed)) => vec![Moot],
         (Kind::Message, Handed, Report::NotWritten(NotWritten::HarnessGone)) => back,
         // An answer.
@@ -212,7 +214,6 @@ fn said(kind: Kind, from: State, known: Option<u32>, r: &Report) -> Vec<State> {
         (Kind::Stop, Handed, Report::Interrupted) => vec![Taken],
         (Kind::Stop, Handed, Report::AlreadyEnded | Report::NotWritten(NotWritten::Closed | NotWritten::HarnessGone)) => vec![Moot],
         // A close.
-        (Kind::Close, Handed, Report::Closed) => vec![Effect],
         // Any kind.
         (Kind::Message | Kind::Answer | Kind::Stop, Handed, Report::Refused) => vec![NoEffect],
         (_, Handed, Report::NotWritten(NotWritten::CannotRead | NotWritten::InProgress)) => back,
@@ -405,7 +406,6 @@ impl Sim {
             Report::NotWritten(NotWritten::InProgress),
             Report::InDoubt,
             Report::Used { turn: 1 + self.rng.below(3) as u32 },
-            Report::Closed,
         ];
         let report = reports[self.rng.below(reports.len())].clone();
         let own = self.rng.chance(90);
@@ -509,9 +509,20 @@ impl Sim {
     /// The generation is known dead: one event, its file decides; the daemon makes its close
     /// and sweeps; the agent comes back at the next generation.
     fn restart(&mut self, a: &AgentId, g: u32) {
-        let files = [FileShows::NoMark, FileShows::Mark, FileShows::Echo, FileShows::Unreadable];
-        let f = files[self.rng.below(4)];
-        let done = self.k.on(&self.me(), |d, u| d.dead(u, a, g, &|_| f));
+        let turn = 1 + self.rng.below(3) as u32;
+        let files = [
+            File::NoMark,
+            File::Marked,
+            File::Unreadable,
+            File::Proves(vec![Report::Prompted { turn }]),
+            File::Proves(vec![Report::Prompted { turn }, Report::Used { turn }]),
+            File::Proves(vec![Report::Answered]),
+            File::Proves(vec![Report::Refused]),
+            File::Proves(vec![Report::Interrupted]),
+            File::Proves(vec![Report::NotWritten(NotWritten::HarnessGone)]),
+        ];
+        let f = files[self.rng.below(files.len())].clone();
+        let done = self.k.on(&self.me(), |d, u| d.dead(u, a, g, &|_| f.clone()));
         for (agent, generation) in &done.sweep {
             self.k.on(&self.me(), |d, u| d.swept(u, agent, *generation));
         }
@@ -519,7 +530,6 @@ impl Sim {
         self.daemon = true;
         self.k.objects.with(|m| {
             m.present.insert(a.clone(), g + 1);
-            m.fenced.retain(|(x, _)| x != a);
             m.closed.retain(|(x, _)| x != a);
         });
         if self.k.objects.with(|m| m.teamlead.as_ref() == Some(a)) {

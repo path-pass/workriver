@@ -6,10 +6,11 @@
 //! It is posted where the sender did it (decision 127): at the place of the message the act
 //! was made at (`Delivery::at`: a message itself, an answer the card of its request), or,
 //! for an act made at no message (a stop, a close), in the channel where its agent is, in no
-//! thread. The whole place, its root included, is resolved before anything is written: what
-//! this copy does not hold yet (data.md 5.5) is [`Error::NotYet`], and the event that ends the
-//! delivery is not applied at all; a place that is there but wrong, or a storage error, is a
-//! fault.
+//! thread. The whole place, its root included, and the routing to the sender are resolved
+//! before anything is written. Each read of a record another stream writes has three answers
+//! (data.md 5.5): here; not here yet, which is [`Error::NotYet`], and the event that ends the
+//! delivery is not applied at all; or here and wrong (a message the system may not read, a
+//! routing the rows refuse), which is a fault, as a storage error is.
 
 use workriver_chat::{AuthorTurn, Channel, Chat, ChatStore, Place, RecordRef, Recipient};
 use workriver_unit::{Fault, FaultKind, Side};
@@ -55,11 +56,6 @@ fn text(d: &Delivery) -> String {
     }
 }
 
-/// What routing cannot resolve in this copy yet: the channel's team, the recipient's row.
-fn not_here(e: &access::Error) -> bool {
-    matches!(e, access::Error::Invalid(_) | access::Error::Missing(_))
-}
-
 impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B> {
     fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Error> {
         let view = B::view(unit);
@@ -67,12 +63,13 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
             // Row 24 tells nobody of what the system sent (B7); that is `step`'s to decide.
             Sender::System => return Err(Fault::new(FaultKind::Broken, format!("a notice for {}, which the system sent", d.thing)).into()),
             Sender::User => (Recipient::Human, None),
-            Sender::Agent(a) => (Recipient::Agent(a.clone()), self.facts.agent(view, a)?.map(|r| r.agent)),
+            Sender::Agent(a) => (Recipient::Agent(a.clone()), Some(self.facts.agent(view, a)?.here_or(Error::NotYet)?.agent)),
         };
         let scope = chat::scope(self.b, view, &Principal::workriver()).map_err(fault)?;
-        // The system reads every place: a message it cannot find is not in this copy yet.
+        // The system reads every place: a message here that it may not read is wrong.
         let found = |m: &crate::ids::MessageId| -> Result<Place, Error> {
-            self.chat.place_of(view, &scope, m).map_err(|e| fault(e.into()))?.ok_or_else(|| Error::NotYet(format!("message {m}, where the notice of {} goes", d.thing)))
+            let read = self.chat.place_of(view, &scope, m).map_err(|e| fault(e.into()))?.here_or(Error::NotYet)?;
+            Ok(read.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {m}, where the notice of {} goes, is here and the system may not read it", d.thing)))?)
         };
         let place = match &d.at {
             Some(m) => found(m)?,
@@ -82,14 +79,11 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
             found(root)?;
         }
         let team = match &place.channel {
-            Channel::Intent(i) => team_of(self.b, view, i)?,
+            Channel::Intent(i) => team_of(self.b, view, i)?.here_or(Error::NotYet)?,
             Channel::Project(_) => None,
         };
-        let mut routing = match chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()) {
-            Ok(r) => r,
-            Err(e) if not_here(&e) => return Err(Error::NotYet(format!("the place of the notice of {}: {e}", d.thing))),
-            Err(e) => return Err(fault(e).into()),
-        };
+        // Every row routing reads is here: what it refuses is wrong.
+        let mut routing = chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()).map_err(fault)?;
         if d.side == Side::Project {
             routing.ord = Some(self.counter.next_ord(unit)?);
         }

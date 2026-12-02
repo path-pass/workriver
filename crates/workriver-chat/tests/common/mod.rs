@@ -54,23 +54,24 @@ pub fn intent(id: &str) -> IntentId {
 }
 
 /// `work`'s answer, as `node` would hand it to chat.
-pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault> {
-    Ok(match i.as_str() {
+/// An intent it does not know is a draft, here.
+pub fn team_of(_: &Sqlite, _: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault> {
+    Ok(Read::Here(match i.as_str() {
         INTENT | OTHER_INTENT => Some((project(), mid(X))),
         HOME_INTENT => Some((project(), mid(H))),
         _ => None,
-    })
+    }))
 }
 
 /// `work`'s answer as it reads the delegation in the current view: an intent's project and
 /// team machine, from a stand-in row of P (none: a draft).
-pub fn delegated(_: &Sqlite, v: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault> {
+pub fn delegated(_: &Sqlite, v: &<Sqlite as Backend>::View<'_>, i: &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault> {
     let found: Option<(String, String)> = v
         .conn()
         .query_row("SELECT project_id, team FROM delegation WHERE id = ?1", [i.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .map_err(fault)?;
-    Ok(found.map(|(p, t)| (ProjectId::parse(&p).unwrap(), mid(&t))))
+    Ok(Read::Here(found.map(|(p, t)| (ProjectId::parse(&p).unwrap(), mid(&t)))))
 }
 
 /// Another owner's record, written in the same unit as a post (chat.md 4).

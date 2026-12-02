@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId};
+pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId, Read};
 use workriver_unit::{Backend, Fault, Side};
 
 /// A position in a channel's publication order (chat.md 3.1); counts from 1 within a
@@ -139,13 +139,15 @@ impl Scope {
 }
 
 /// The one fact of others chat needs: an intent channel's project and its team's machine
-/// (the channel's ordering machine). None only before the first delegation; after the intent
-/// ends or is abandoned it still answers. `node` supplies it; `work` answers it.
+/// (the channel's ordering machine), read from the intent's row, which another stream writes:
+/// not here while this copy does not hold that row; here and none only before the first
+/// delegation; after the intent ends or is abandoned it still answers. `node` supplies it;
+/// `work` answers it.
 ///
 /// A function and not a closure, as chat.md 4 says: it holds no state, so its answer is the
 /// one the records give in the view of the call. A generic `work` function is passed with its
 /// backend named (`team_of::<Sqlite>`).
-pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId) -> Result<Option<(ProjectId, MachineId)>, Fault>;
+pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId) -> Result<Read<Option<(ProjectId, MachineId)>>, Fault>;
 
 /// A message's one recipient (chat.md section 2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -335,6 +337,8 @@ pub enum Refusal {
     OutOfScope,
     /// No such message here.
     NoSuchMessage,
+    /// A record the place needs is not in this copy yet (the intent of its channel).
+    NotHere,
     /// The root of a reply is not a message of the same channel.
     RootElsewhere,
     /// A reply cannot be a root: no threads within threads.
@@ -362,6 +366,7 @@ impl fmt::Display for Refusal {
         match self {
             Refusal::OutOfScope => f.write_str("not a place the caller may reach"),
             Refusal::NoSuchMessage => f.write_str("no such message here"),
+            Refusal::NotHere => f.write_str("the place's intent is not here yet"),
             Refusal::RootElsewhere => f.write_str("the thread's root is not a message of this channel"),
             Refusal::RootIsReply => f.write_str("a reply cannot have replies"),
             Refusal::EmptyText => f.write_str("the text is empty"),

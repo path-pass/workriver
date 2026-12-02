@@ -262,15 +262,14 @@ pub enum Report {
     InDoubt,
     /// `used`: the model's first output after the echo, in that turn.
     Used { turn: u32 },
-    /// `closed`.
-    Closed,
-    /// `turn_ended` of the delivery's turn; `by_this`: it names this delivery (a message's
-    /// `by_action`, a stop's `stopped_by`).
+    /// `turn_ended` of the delivery's turn. A message's end is by how the turn ended alone;
+    /// `by_this` is a stop's: the end names it (`stopped_by`).
     TurnEnded { how: TurnEnd, by_this: bool },
 }
 
 impl Report {
-    /// The turn the report names, which is what is known of the delivery's turn from then on.
+    /// The turn the report names: an echo's is what the delivery is known to be taken in from
+    /// then on (row 11); a `used` is matched against it.
     pub fn turn(&self) -> Option<u32> {
         match self {
             Report::Prompted { turn } | Report::Used { turn } => Some(*turn),
@@ -279,15 +278,20 @@ impl Report {
     }
 }
 
-/// What a dead generation's file shows of a delivery handed to it (section 5.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FileShows {
-    NoMark,
-    Mark,
-    /// The echo, no output, and the turn's end not noted.
-    Echo,
+/// What a dead generation's file shows of a delivery handed to it (section 5.2), in the one
+/// vocabulary of evidence (B3: evidence is evidence whoever reads it): the reports its action
+/// row proves, in the order the sidecar would have sent them (the outcome; a message's
+/// `used`, which that row joins to its echo); or, when the row proves none, how far the
+/// record went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum File {
     /// The file or its directory cannot be read, or is gone.
     Unreadable,
+    /// No mark: the sidecar never acted on it.
+    NoMark,
+    /// The mark, and no outcome: written, nothing confirmed.
+    Marked,
+    Proves(Vec<Report>),
 }
 
 /// The events of the transition table.
@@ -308,7 +312,11 @@ pub enum Event {
     /// Rows 6c, 13: the close's generation is known closed (another close of it took effect,
     /// or the sidecar's `closed`).
     CloseDone,
-    /// Rows 5, 9, 10, 19: a harness, sidecar, daemon or machine died.
+    /// Rows 9, 10: the harness of the delivery's generation is gone (B1: an answer's request
+    /// and a stop's turn went with it; a message waits for its agent; a close is about the
+    /// processes, which its own evidence or the daemon decides).
+    HarnessGone,
+    /// Rows 5, 10, 19: a harness, sidecar, daemon or machine died: no evidence of its own.
     Death,
     /// Row 12: the same generation's sidecar connects again.
     Reconnect,
@@ -317,9 +325,9 @@ pub enum Event {
     Hand { generation: u32, daemon: bool },
     /// Rows 11, 13 to 16, 21 to 23, 25.
     Report(Report),
-    /// Rows 9, 10, 17, 18: the generation is known dead; what it was handed is decided by
-    /// what its file shows.
-    Dead(FileShows),
+    /// Rows 17, 18: the generation is known dead; what it was handed is decided by what its
+    /// file shows.
+    Dead(File),
     /// Row 17a.
     NotKnowable,
     /// Row 18a: the sweep's `Swept`.
@@ -353,7 +361,8 @@ pub struct Change {
     pub settle: bool,
     /// Row 18: the daemon ends what the generation left.
     pub sweep: bool,
-    /// Something now waits, or an attempt ended: the agent's sidecar is told `more`.
+    /// Something now waits, or an attempt ended (into an end): the agent's sidecar is told
+    /// `more`.
     pub more: bool,
 }
 
@@ -398,8 +407,8 @@ pub const ROWS: &[Row] = &[
     Row { id: "6c", from: &[NONE, WAITING], kinds: C, evidence: &["arrive", "close_done"], to: &[EFFECT] },
     Row { id: "7", from: &[WAITING], kinds: ALL, evidence: &["hand"], to: &[HANDED] },
     Row { id: "8", from: &[WAITING], kinds: ALL, evidence: &["take_back"], to: &[TAKEN_BACK] },
-    Row { id: "9", from: &[WAITING, UNCLAIMED], kinds: MAS, evidence: &["gone", "holder_gone", "death", "dead"], to: &[MOOT, UNCLAIMED] },
-    Row { id: "10", from: &[WAITING], kinds: &[Kind::Message, Kind::Close], evidence: &["death", "dead"], to: &[NONE] },
+    Row { id: "9", from: &[WAITING, UNCLAIMED], kinds: MAS, evidence: &["gone", "holder_gone", "harness_gone"], to: &[MOOT, UNCLAIMED] },
+    Row { id: "10", from: &[WAITING], kinds: &[Kind::Message, Kind::Close], evidence: &["death", "harness_gone"], to: &[NONE] },
     Row { id: "11", from: &[HANDED], kinds: MS, evidence: &["took"], to: &[TAKEN] },
     Row { id: "12", from: &[HANDED, TAKEN], kinds: ALL, evidence: &["reconnect"], to: &[NONE] },
     Row { id: "13", from: &[HANDED], kinds: &[Kind::Answer, Kind::Close], evidence: &["done", "close_done"], to: &[EFFECT] },
@@ -431,8 +440,9 @@ pub enum Evidence {
     TakeBack,
     Gone(Reason),
     CloseDone,
+    HarnessGone,
     Death,
-    Dead(FileShows),
+    Dead(File),
     Reconnect,
     Hand(u32),
     DaemonHand(u32),
@@ -463,6 +473,7 @@ impl Evidence {
             Evidence::TakeBack => "take_back",
             Evidence::Gone(_) => "gone",
             Evidence::CloseDone => "close_done",
+            Evidence::HarnessGone => "harness_gone",
             Evidence::Death => "death",
             Evidence::Dead(_) => "dead",
             Evidence::Reconnect => "reconnect",
@@ -490,9 +501,9 @@ fn shows(kind: Kind, r: &Report) -> Option<Evidence> {
     Some(match (kind, r) {
         (Message, Report::Prompted { .. }) => Evidence::Took,
         (Message, Report::Used { .. }) => Evidence::Done,
-        (Message, Report::TurnEnded { how: T::Finished, by_this: true }) => Evidence::TurnOver(Some(Reason::NoOutput)),
-        (Message, Report::TurnEnded { how: T::Interrupted, by_this: true }) => Evidence::TurnOver(Some(Reason::Stopped)),
-        (Message, Report::TurnEnded { how: T::Unknown, by_this: true }) => Evidence::TurnOver(None),
+        (Message, Report::TurnEnded { how: T::Finished, .. }) => Evidence::TurnOver(Some(Reason::NoOutput)),
+        (Message, Report::TurnEnded { how: T::Interrupted, .. }) => Evidence::TurnOver(Some(Reason::Stopped)),
+        (Message, Report::TurnEnded { how: T::Unknown, .. }) => Evidence::TurnOver(None),
         (Message, Report::NotWritten(N::HarnessGone)) => Evidence::NotMade,
         (Answer, Report::Answered) => Evidence::Done,
         (Answer, Report::NotWritten(N::RequestEnded | N::HarnessGone)) => Evidence::WentFirst(Reason::RequestEnded),
@@ -501,13 +512,23 @@ fn shows(kind: Kind, r: &Report) -> Option<Evidence> {
         (Stop, Report::TurnEnded { how: T::Unknown, .. }) => Evidence::TurnOver(None),
         (Stop, Report::TurnEnded { .. }) => Evidence::TurnOver(Some(Reason::EndedOtherwise)),
         (Stop, Report::AlreadyEnded | Report::NotWritten(N::HarnessGone)) => Evidence::WentFirst(Reason::TurnEnded),
-        (Close, Report::Closed) => Evidence::Done,
         (Message | Answer | Stop, Report::Refused) => Evidence::Refused,
         (Message | Answer | Stop, Report::InDoubt) => Evidence::InDoubt,
         (Message | Answer | Stop, Report::NotWritten(N::Closed)) => Evidence::WentFirst(Reason::AgentClosed),
         (_, Report::NotWritten(N::CannotRead | N::InProgress)) => Evidence::NotMade,
         _ => return None,
     })
+}
+
+/// The turn a report teaches a delivery (row 11): the echo's, only where it is evidence about
+/// that delivery's kind in the state it is in: a message handed (it is taken in that turn) or
+/// `unknown` (a late echo, which moves nothing and names the turn a later `used` must be in).
+/// A `used` teaches nothing: it is matched against the turn known.
+pub fn teaches(kind: Kind, state: State, r: &Report) -> Option<u32> {
+    match (shows(kind, r), state, r) {
+        (Some(Evidence::Took), State::Handed | State::Unknown, Report::Prompted { turn }) => Some(*turn),
+        _ => None,
+    }
 }
 
 /// The evidence an event is about a delivery of `kind`; none when it is none.
@@ -520,8 +541,9 @@ pub fn evidence(kind: Kind, event: &Event) -> Option<Evidence> {
         Event::TakeBack => Evidence::TakeBack,
         Event::Gone(r) => Evidence::Gone(*r),
         Event::CloseDone => Evidence::CloseDone,
+        Event::HarnessGone => Evidence::HarnessGone,
         Event::Death => Evidence::Death,
-        Event::Dead(f) => Evidence::Dead(*f),
+        Event::Dead(f) => Evidence::Dead(f.clone()),
         Event::Reconnect => Evidence::Reconnect,
         Event::Hand { generation, daemon: false } => Evidence::Hand(*generation),
         Event::Hand { generation, daemon: true } => Evidence::DaemonHand(*generation),
@@ -547,11 +569,38 @@ fn not_made(row: &'static str) -> Change {
     Change { not_made: true, ..to(row, State::Waiting) }
 }
 
-/// What a harness that died leaves of a waiting delivery (rows 9 and 10).
+/// What a harness that is gone leaves of a waiting delivery (rows 9 and 10).
 fn left_waiting(kind: Kind) -> Change {
     match kind.left() {
         Left::Goes(r) => moot("9", r),
         Left::Waits | Left::Daemon => unchanged("10"),
+    }
+}
+
+/// Row 17: what a dead generation's file proves of a delivery in progress. The reports it
+/// proves go through the table as the sidecar's would have (B3), from the state the delivery
+/// is in; where they leave it still in progress, or where the file proves no report, the
+/// record's step decides: no mark on what was only handed, no attempt was made (it waits for
+/// a later generation, or is `moot` when its object went with the generation); anything
+/// else, not knowable.
+fn proved(from: State, kind: Kind, file: &File, by: &Sender) -> Change {
+    let (mut at, mut reason, mut unmade) = (from, None, false);
+    let reports: &[Report] = match file {
+        File::Proves(r) => r,
+        _ => &[],
+    };
+    for r in reports {
+        if let Some(c) = step(Some(at), kind, &Event::Report(r.clone()), by)
+            && let Some(to) = c.to
+        {
+            (at, reason, unmade) = (to, c.reason, unmade || c.not_made);
+        }
+    }
+    match (at, file, kind.left()) {
+        (State::Handed, File::NoMark, Left::Goes(r)) => moot("17", r),
+        (State::Handed, File::NoMark, _) => not_made("17"),
+        (State::Handed | State::Taken, _, _) => to("17", State::Unknown),
+        (end, _, _) => Change { reason, not_made: unmade, ..to("17", end) },
     }
 }
 
@@ -575,7 +624,8 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
         (Some(Unclaimed), E::Death) => unchanged("5"),
         (Some(Unclaimed | Waiting), E::Gone(r)) => moot("9", *r),
         (Some(Waiting), E::HolderGone) => Change { agent: Some(None), ..to("9", Unclaimed) },
-        (Some(Waiting), E::Death | E::Dead(_)) => left_waiting(kind),
+        (Some(Waiting), E::HarnessGone) => left_waiting(kind),
+        (Some(Waiting), E::Death) => unchanged("10"),
         (Some(Waiting), E::CloseDone) => to("6c", Effect),
         (Some(Handed), E::CloseDone) => to("13", Effect),
         (Some(Waiting), E::Hand(generation)) => Change { handed_to: Some(*generation), ..to("7", Handed) },
@@ -586,13 +636,11 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
         (Some(Handed | Taken), E::TakeBack) => unchanged("20"),
         (Some(Handed | Taken), E::NotKnowable) => to("17a", Unknown),
         (Some(Handed), E::Swept) => to("18a", Effect),
-        // Section 5.2: what was taken is known taken, so its file shows at least that.
-        (Some(Taken), E::Dead(_)) => to("17", Unknown),
-        (Some(Handed), E::Dead(file)) => match (kind.left(), file) {
-            (Left::Daemon, _) => Change { sweep: true, ..to("18", Handed) },
-            (Left::Goes(r), FileShows::NoMark) => moot("17", r),
-            (Left::Waits, FileShows::NoMark) => not_made("17"),
-            _ => to("17", Unknown),
+        // Section 5.2: what the dead generation left of a close only the daemon can touch;
+        // the rest is what its file proves.
+        (Some(from @ (Handed | Taken)), E::Dead(file)) => match kind.left() {
+            Left::Daemon => Change { sweep: true, ..to("18", Handed) },
+            Left::Waits | Left::Goes(_) => proved(from, kind, file, by),
         },
         (Some(Handed), E::Took) => to("11", Taken),
         (Some(Handed), E::Done) => to("13", Effect),
@@ -617,6 +665,6 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
     // Section 7: settling is the effect of the evidence that it took effect (B3), not of the
     // row: what a completion inherits (row 6c) settles nothing of its own.
     c.settle = c.to == Some(Effect) && matches!(ev, E::Done | E::Swept) && kind.settles().is_some();
-    c.more = c.to == Some(Waiting) || (from.is_some_and(State::in_progress) && c.to.is_some_and(|t| t != Handed));
+    c.more = c.to == Some(Waiting) || (from.is_some_and(State::in_progress) && c.to.is_some_and(State::ended));
     Some(c)
 }

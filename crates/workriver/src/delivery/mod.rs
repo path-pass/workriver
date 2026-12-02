@@ -19,11 +19,14 @@
 //! - An attempt is of (agent, generation): each one recorded stays, whoever holds the
 //!   delivery after; a sidecar takes only what no attempt of its agent was recorded for at
 //!   its generation or later (B4).
-//! - What is known only grows: the reply, and the turn an echo or `used` names.
-//! - An event is applied whole or not at all: when something it needs cannot be resolved in
-//!   this copy (a notice's place, its root, a source's content), the entry answers
-//!   [`Error::NotYet`] and the caller rolls its unit back, keeps the position that
-//!   acknowledges the event, and tries again when that stream changes.
+//! - What is known only grows: the reply, and the turn an echo names.
+//! - An event is applied whole or not at all. A read of a record another stream writes has
+//!   three answers ([`workriver_unit::Read`]): here (and then yes or no), not here yet, or here and wrong.
+//!   Not here is never taken as no: the entry answers [`Error::NotYet`] and the caller rolls
+//!   its unit back, keeps the position that acknowledges the event, and tries again when that
+//!   stream changes. Here and wrong is a fault, never "not yet".
+//! - One vocabulary of evidence (B3): a dead generation's file is read into the reports the
+//!   sidecar would have sent ([`File`]), and they go through the same table.
 //!
 //! What it reads of other owners comes through two seams the caller hands it, until those
 //! owners are built: [`Objects`] (what `agents` and `inputs` say of a delivery's object, the
@@ -33,8 +36,9 @@
 //! The consumer calls, in its unit of the side: [`Deliveries::arrive_messages`] and
 //! [`Deliveries::arrive`] when things come; [`Deliveries::take`] on a `take`, and sends the
 //! `ask` it returns after the commit; [`Deliveries::owed`] after a `hello`;
-//! [`Deliveries::report`], [`Deliveries::turn_ended`] and [`Deliveries::closed`] for the
-//! sidecar's notices; [`Deliveries::posted`] in the unit of a post certain of its turn;
+//! [`Deliveries::report`] and [`Deliveries::turn_ended`] for the sidecar's notices,
+//! [`Deliveries::closed`] for its `closed` and [`Deliveries::harness_gone`] for its
+//! `stopped`; [`Deliveries::posted`] in the unit of a post certain of its turn;
 //! [`Deliveries::dead`] and [`Deliveries::swept`] for a generation known dead and its sweep;
 //! [`Deliveries::claim`], [`Deliveries::gone`], [`Deliveries::take_back`] and
 //! [`Deliveries::take_backs`] when objects and things change. After each it tells the agents
@@ -49,7 +53,7 @@ use std::collections::BTreeSet;
 
 pub use posts::ChatNotices;
 pub use store::{Delivery, DeliveryChanged, Obj, Origin};
-pub use table::{Change, Event, Evidence, FileShows, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, TurnEnd, evidence, step};
+pub use table::{Change, Event, Evidence, File, Kind, Left, NotWritten, Object, ROWS, Reason, Report, Row, Sender, State, TurnEnd, evidence, step, teaches};
 
 use workriver_chat::{Chat, ChatStore, Posts, Recipient, Reply, Source, Turn};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
@@ -406,11 +410,16 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         let void = self.void(view, d)?;
         let object = match self.objects.object(view, d)? {
             // A message is the one thing whose content the recipient is given to read.
+            // Each read has three answers: what is not here yet is not "no" (`not_visible` only
+            // from rows that are here), and what is here and wrong is a fault.
             Object::There(a) if d.kind == Kind::Message => {
-                let Some(row) = self.facts.agent(view, &a)? else { return Ok((void, Object::Gone(vec![Reason::NoTarget]))) };
-                let blind = self.facts.blind(view, &a)?;
+                let row = self.facts.agent(view, &a)?.here_or(Error::NotYet)?;
+                let blind = self.facts.blind(view, &a)?.here_or(Error::NotYet)?;
                 let scope = crate::access::chat::scope_of(self.b, view, &row.agent, blind.as_ref()).map_err(access_fault)?;
-                if self.chat.place_of(view, &scope, &d.message()?).map_err(chat_fault)?.is_some() { Object::There(a) } else { Object::Gone(vec![Reason::NotVisible]) }
+                match self.chat.place_of(view, &scope, &d.message()?).map_err(chat_fault)?.here_or(Error::NotYet)? {
+                    Some(_) => Object::There(a),
+                    None => Object::Gone(vec![Reason::NotVisible]),
+                }
             }
             other => other,
         };
@@ -661,11 +670,13 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         }
     }
 
-    /// Rows 9 and 10: the agent's harness died at `generation` (its sidecar lives): what
-    /// waits of its answers and stops went with it; its messages and closes wait.
-    pub fn died(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
+    /// Rows 9 and 10, the one entry for "the harness of this generation is gone", which the
+    /// sidecar's `stopped` and `closed` and a generation known dead all reach: what waits of
+    /// its answers and stops went with it (B1); its messages wait for the agent, and its
+    /// closes are decided by their own evidence (`closed`) or by the daemon (`dead`).
+    pub fn harness_gone(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
         let mut done = Done::default();
-        self.waiting_of(unit, agent, generation, &|_| Event::Death, &mut done)?;
+        self.waiting_of(unit, agent, generation, &|_| Event::HarnessGone, &mut done)?;
         Ok(done)
     }
 
@@ -781,7 +792,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             Kind::Message => {
                 let id = d.message()?;
                 let role = match self.chat.addressed_one(view, &id).map_err(chat_fault)?.map(|a| a.author) {
-                    Some(workriver_chat::Author::Agent(a)) => self.facts.agent(view, &a)?.map(|r| r.agent.role),
+                    Some(workriver_chat::Author::Agent(a)) => Some(self.facts.agent(view, &a)?.here_or(Error::NotYet)?.agent.role),
                     _ => None,
                 };
                 What::Prompt { text: self.chat.form(view, &id, role).map_err(chat_fault)?.ok_or_else(missing)? }
@@ -834,26 +845,31 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         let mut done = Done::default();
         let Some(mut d) = self.named(B::view(unit), &side, agent, generation, action)? else { return Ok(done) };
         if let Some(turn) = report.turn() {
-            match d.taken_in {
-                Some(known) if known != turn => return Ok(done),
-                Some(_) => {}
-                None => {
-                    d.taken_in = Some(turn);
+            match (d.taken_in, teaches(d.kind, d.state, &report)) {
+                (Some(known), _) if known != turn => return Ok(done),
+                (Some(_), _) => {}
+                (None, Some(t)) => {
+                    d.taken_in = Some(t);
                     self.b.update(O, unit, &d)?;
                 }
+                // A turn with nothing known to join it to is evidence of nothing.
+                (None, None) => return Ok(done),
             }
         }
         self.apply(unit, &mut d, &Event::Report(report), &mut done)?;
         Ok(done)
     }
 
-    /// The sidecar's `closed` (rows 6c, 13): a fact of the generation, so every close of it
-    /// that has not ended, waiting or handed, is known true, in one paged pass; none of them
-    /// settles anything of its own.
+    /// The sidecar's `closed` (rows 6c, 13): the processes of the generation are gone, so
+    /// every close of it that has not ended, waiting or handed, is known true, in one paged
+    /// pass, none settling anything of its own; and its harness is gone with them
+    /// ([`Deliveries::harness_gone`]).
     pub fn closed(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32) -> Result<Done, Error> {
         let mut done = Done::default();
         let o = Obj { kind: Kind::Close, agent: agent.clone(), generation: Some(generation), turn: None, request: None };
         self.each_of(unit, &o, &[State::Waiting, State::Handed], &Event::CloseDone, &mut done)?;
+        let gone = self.harness_gone(unit, agent, generation)?;
+        done.more.extend(gone.more);
         Ok(done)
     }
 
@@ -881,7 +897,8 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             let page = self.b.turn_messages(O, B::view(unit), &side, agent, g, turn.n, after, PAGE)?;
             for d in &page {
                 let mut d = d.clone();
-                self.apply(unit, &mut d, &Event::Report(Report::TurnEnded { how, by_this: true }), &mut done)?;
+                // A message's end is by how the turn ended alone: naming is a stop's.
+                self.apply(unit, &mut d, &Event::Report(Report::TurnEnded { how, by_this: false }), &mut done)?;
                 self.reply(unit, &mut d, turn, posts)?;
             }
             if page.len() < PAGE as usize {
@@ -938,9 +955,10 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
 
     /// Rows 9, 10, 17, 18: `agent`'s `generation` is known dead, one event for everything of
     /// it, in the caller's unit: what was handed to it ends by what its file shows (`file`,
-    /// the reader's, given each delivery); what waits of it goes as the table gives; then the
-    /// daemon makes the attempt at its close by the one hand. Its sweep is in [`Done::sweep`].
-    pub fn dead(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, file: &dyn Fn(&Delivery) -> FileShows) -> Result<Done, Error> {
+    /// the reader's, given each delivery, in the reports' own terms); its harness is gone with
+    /// it ([`Deliveries::harness_gone`]); then the daemon makes the attempt at its close by the
+    /// one hand. Its sweep is in [`Done::sweep`].
+    pub fn dead(&self, unit: &mut B::Unit<'_>, agent: &AgentId, generation: u32, file: &dyn Fn(&Delivery) -> File) -> Result<Done, Error> {
         let side = self.b.unit_side(O, unit);
         let mut done = Done::default();
         let mut after = None;
@@ -954,7 +972,8 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
             }
             after = page.last().map(|d| d.arrival_no);
         }
-        self.waiting_of(unit, agent, generation, &|d| Event::Dead(file(d)), &mut done)?;
+        let gone = self.harness_gone(unit, agent, generation)?;
+        done.more.extend(gone.more);
         self.hand(unit, agent, generation, &By::Daemon, &mut done)?;
         Ok(done)
     }

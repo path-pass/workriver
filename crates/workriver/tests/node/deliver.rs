@@ -9,7 +9,8 @@ use std::sync::Mutex;
 use workriver::delivery::{self, Answer, Deliveries, Delivery, Kind, Object, Objects, Reason};
 use workriver::ids::{AgentId, ThingId};
 use workriver_chat::Recipient;
-use workriver_store::{Sqlite, Unit, View};
+use workriver_store::rusqlite::{self, OptionalExtension};
+use workriver_store::{Sqlite, Unit, View, fault};
 use workriver_unit::{Backend, Fault};
 
 use super::world::World;
@@ -23,8 +24,6 @@ pub struct Model {
     /// Every agent not in `present` is there at generation 1 (a world whose agents the test
     /// does not list one by one).
     pub everyone: bool,
-    /// A close of that generation has arrived (inputs.md 2.4), as the fence records it.
-    pub fenced: HashSet<(AgentId, u32)>,
     /// The generations known closed: a close of one of them is known true at once.
     pub closed: HashSet<(AgentId, u32)>,
     /// Requests that ended or were answered.
@@ -57,8 +56,18 @@ fn agent_of(m: &Model, d: &Delivery) -> Option<AgentId> {
     }
 }
 
+/// Whether a close of that generation has arrived (inputs.md 2.4), as the fence records it:
+/// a row of the unit that wrote it, so it rolls back with that unit.
+fn fenced(view: &View<'_>, agent: &AgentId, generation: u32) -> Result<bool, Fault> {
+    view.conn()
+        .query_row("SELECT 1 FROM stand_fence WHERE agent_id = ?1 AND generation = ?2", rusqlite::params![agent.as_str(), generation], |_| Ok(()))
+        .optional()
+        .map(|r| r.is_some())
+        .map_err(fault)
+}
+
 impl Objects<Sqlite> for TestObjects {
-    fn object(&self, _: &View<'_>, d: &Delivery) -> Result<Object, Fault> {
+    fn object(&self, view: &View<'_>, d: &Delivery) -> Result<Object, Fault> {
         let m = self.0.lock().unwrap();
         let Some(agent) = agent_of(&m, d) else { return Ok(Object::NoHolder) };
         let Some(present) = m.present.get(&agent).copied().or(m.everyone.then_some(1)) else { return Ok(Object::Gone(vec![Reason::NoTarget])) };
@@ -73,7 +82,7 @@ impl Objects<Sqlite> for TestObjects {
             });
         }
         let mut gone = Vec::new();
-        if m.fenced.contains(&(agent.clone(), present)) || m.closed.contains(&(agent.clone(), present)) {
+        if fenced(view, &agent, present)? || m.closed.contains(&(agent.clone(), present)) {
             gone.push(Reason::AgentClosed);
         }
         if named != present {
@@ -103,16 +112,14 @@ impl Objects<Sqlite> for TestObjects {
         Ok(d.request.as_ref().map(|_| Answer::Option("accept".into())))
     }
 
-    fn fence(&self, _: &mut Unit<'_>, close: &Delivery) -> Result<(), Fault> {
+    fn fence(&self, unit: &mut Unit<'_>, close: &Delivery) -> Result<(), Fault> {
         let (a, g) = (close.agent.clone().unwrap(), close.generation.unwrap());
-        self.0.lock().unwrap().fenced.insert((a, g));
-        Ok(())
+        unit.conn().execute("INSERT OR IGNORE INTO stand_fence(agent_id, generation) VALUES (?1, ?2)", rusqlite::params![a.as_str(), g]).map(|_| ()).map_err(fault)
     }
 
-    fn unfence(&self, _: &mut Unit<'_>, close: &Delivery) -> Result<(), Fault> {
+    fn unfence(&self, unit: &mut Unit<'_>, close: &Delivery) -> Result<(), Fault> {
         let (a, g) = (close.agent.clone().unwrap(), close.generation.unwrap());
-        self.0.lock().unwrap().fenced.remove(&(a, g));
-        Ok(())
+        unit.conn().execute("DELETE FROM stand_fence WHERE agent_id = ?1 AND generation = ?2", rusqlite::params![a.as_str(), g]).map(|_| ()).map_err(fault)
     }
 }
 

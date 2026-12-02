@@ -28,7 +28,7 @@ pub struct ChatPosts<'a, B: ChatStore> {
 impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
     fn post(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, to: Recipient, text: &str, record: RecordRef) -> Result<MessageId, Error> {
         let team = match &channel.channel {
-            Channel::Intent(i) => team_of(self.b, B::view(unit), i)?,
+            Channel::Intent(i) => team_of(self.b, B::view(unit), i)?.here_or(Error::Missing)?,
             Channel::Project(_) => None,
         };
         let mut routing = chat::routing(&by.scope, channel, Some(&to), &PlaceFacts { team }, None)?;

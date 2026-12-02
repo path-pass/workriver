@@ -14,7 +14,7 @@ use workriver_chat::Chat;
 use workriver::projects::{self, Here, How, Machine, PageMachine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite::{self, Result as SqlResult};
 use workriver_store::{Schema, Sqlite, Stream, Version, View};
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault, Read, Side};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
 pub const B: &str = "0193a000-0000-7000-8000-00000000000b";
@@ -64,12 +64,12 @@ pub struct TestFacts {
 }
 
 impl Facts<Sqlite> for TestFacts {
-    fn agent(&self, _: &View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
-        Ok(self.agents.lock().unwrap().get(id).cloned())
+    fn agent(&self, _: &View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault> {
+        Ok(self.agents.lock().unwrap().get(id).cloned().map_or_else(|| Read::NotHere(format!("agent {id}")), Read::Here))
     }
 
-    fn blind(&self, _: &View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
-        Ok(self.blind.lock().unwrap().get(agent).cloned())
+    fn blind(&self, v: &View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
+        self.agent(v, agent)?.and_then(|_| Ok(Read::Here(self.blind.lock().unwrap().get(agent).cloned())))
     }
 
     fn registered(&self, _: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {

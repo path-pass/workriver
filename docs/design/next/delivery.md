@@ -173,16 +173,16 @@ C close.
 | 6c | (not arrived), `waiting` | A close of a generation that is already closed: it arrives so, or the generation is known closed while it waits (the sidecar's `closed`, or another close of it takes effect) | C | S | `effect` (with the row, at arrival), from the recorded outcome. Nothing is attempted | `effect` | B2, B3: known true, by the keeper's own rows |
 | 7 | `waiting` | A `take` from the bound sidecar of the agent's present generation, and this is the first by B6 among those that this sidecar stated it can carry out, that have no other attempt of their kind on their object in progress, whose condition the situation meets, and that has no attempt recorded for this agent at this generation or a later one | all | S | 1. `handed`, `handed_to` that generation, and the attempt of (agent, generation) recorded. 2. Only after the commit, `ask` with the content. 3. The sidecar makes the attempt | `handed` | B4, B5, B6 |
 | 8 | `waiting` | The sender takes it back | all | S | `taken_back`. The answer says what really happened. A close: the fence is lifted in that unit when no other close of that generation waits or is `handed`; what its arrival ended stays ended (B3) | `taken_back` | B2 |
-| 9 | `waiting`, `unclaimed` | Its object is gone (B1): a close of its agent's present generation arrived; a stop's turn ended; an answer's request ended or was answered; the harness died (an answer, a stop); a role's intent is abandoned, done or gone. Or a role's holder was closed or replaced before an attempt was recorded | M A St | S | **In the unit that records the object's end**: `moot` and the reason. A role's message whose holder went goes back instead, with its arrival number kept: its object is not fixed again. An attempt is of (agent, generation): the attempts recorded stay, whoever holds the thing next, so a new holder takes it at once and the generation that reported never gets it again; `not_made` stays | `moot` / `unclaimed` | B2; B1 for the role; B4 |
-| 10 | `waiting` | The harness, the sidecar, the daemon or the machine dies; the agent starts again; and the object is not gone: a message, a close | M C | — | Nothing. It keeps its numbers. (An answer or a stop: its object went with the harness, row 9. A waiting close of a generation known dead: row 18) | unchanged | B3: no evidence; B1: the object is not gone |
-| 11 | `handed` | The sidecar reports the matching echo (a message), or that the interrupt was written (a stop) | M St | S | `taken`. A message's turn is learned from any report that names one (the echo, `used`), in whatever state it finds the delivery, and is kept: a report naming another turn is not about it | `taken` | B3: the first step of the evidence; what is known only grows |
+| 9 | `waiting`, `unclaimed` | Its object is gone (B1): a close of its agent's present generation arrived; a stop's turn ended; an answer's request ended or was answered; the harness of its generation is gone (an answer, a stop: the one entry that the sidecar's `stopped` and `closed` and a generation known dead all reach); a role's intent is abandoned, done or gone. Or a role's holder was closed or replaced before an attempt was recorded | M A St | S | **In the unit that records the object's end**: `moot` and the reason. A role's message whose holder went goes back instead, with its arrival number kept: its object is not fixed again. An attempt is of (agent, generation): the attempts recorded stay, whoever holds the thing next, so a new holder takes it at once and the generation that reported never gets it again; `not_made` stays | `moot` / `unclaimed` | B2; B1 for the role; B4 |
+| 10 | `waiting` | The harness of its generation is gone, or the sidecar, the daemon or the machine dies; the agent starts again; and the object is not gone: a message, a close | M C | — | Nothing. It keeps its numbers. (An answer or a stop: its object went with the harness, row 9; a death that is not the harness's is no evidence about them. A close is about the processes, which may outlive the harness: the generation's `closed` (row 13, 6c) or, known dead, the daemon (row 18)) | unchanged | B3: no evidence; B1: the object is not gone |
+| 11 | `handed` | The sidecar reports the matching echo (a message), or that the interrupt was written (a stop) | M St | S | `taken`. A message's turn is learned from the echo only, where the echo is evidence about the delivery (a message `handed`, or `unknown`: a late echo), and is kept: a report naming another turn is not about it, and a `used` is matched against the turn known and teaches none | `taken` | B3: the first step of the evidence; what is known only grows |
 | 12 | `handed`, `taken` | The same generation's sidecar connects again | all | — | Nothing. `owed` gives it the same deliveries; it answers from its file and never acts twice | unchanged | B4 |
-| 13 | `handed` | The sidecar reports the kind's evidence of done: the processes are gone (C: its `close` done, or the generation's `closed`); the harness took the answer (A) | A C | S | `effect`. The same unit settles what it affects (section 7); the generation's `closed` settles nothing of its own, since it ends every close of the generation itself | `effect` | B3 |
+| 13 | `handed` | The sidecar reports the kind's evidence of done: the processes are gone (C: the generation's `closed`); the harness took the answer (A) | A C | S | `effect`. The same unit settles what it affects (section 7); the generation's `closed` settles nothing of its own, since it ends every close of the generation itself | `effect` | B3 |
 | 14 | `handed` | The sidecar reports that the harness refused it outright | M A St | S | `no_effect`, `refused` | `no_effect` | B2: tried, known not true |
 | 14a | `handed` | The sidecar reports that it made no attempt, and the object is not gone: its harness was gone (a message), it cannot read the request (any kind), or another attempt of its kind on its object was in progress there (`in_progress`, any kind) | all | S | `waiting`. `handed_to` stays, and the count of attempts recorded and not made goes up by one (`not_made`). The order number and the arrival number are kept, so it is in its old place for a later generation | `waiting` | B4: no attempt that may have reached the object was made; that one was recorded stays known. B2: nothing tried |
 | 15 | `handed` | The sidecar reports that, after it acted, the harness died or was closed and the evidence never came | M A St | S | `unknown` | `unknown` | B2: not knowable |
 | 16 | `handed` | The sidecar reports that the object went before it acted (for a message: it read a close first; for a stop: the turn had ended before the interrupt was written) | M A St | S | `moot` and the reason (a message: `agent_closed`) | `moot` | B2: no longer possible, nothing reached it |
-| 17 | `handed`, `taken` | The generation it was handed to is known dead | M A St | S | Reads the dead sidecar's file and writes what the evidence shows; a file that cannot be read is no evidence (section 5.2). A message the file shows was never written: as row 14a | `effect` / `no_effect` / `unknown` / `moot` / `waiting` | B3: no more evidence can come, so what there is decides |
+| 17 | `handed`, `taken` | The generation it was handed to is known dead | M A St | S | Reads the dead sidecar's file in the reports' own terms (B3: evidence is evidence whoever reads it): what its action row proves goes through this table as the sidecar's report would have; where the file proves none, how far the record went decides; a file that cannot be read is no evidence (section 5.2). A message the file shows was never written: as row 14a | `effect` / `no_effect` / `unknown` / `moot` / `waiting` | B3: no more evidence can come, so what there is decides |
 | 17a | `handed`, `taken` | The page machine changed, and the delivery was handed on the old one to a manager whose file the new page machine cannot read | M A St | S (the new page machine) | `unknown` ([inputs.md](inputs.md) section 4.10) | `unknown` | B2: not knowable; the turn is gone |
 | 18 | `waiting`, `handed` | The generation of this close is known dead: no sidecar can touch what it left | C | S | **The daemon makes the attempt**, by the one hand (row 7's, its take-back read first): `handed`, `handed_to` that generation, committed first. No `ask`. A close already handed to that generation stays `handed`. Then it starts ending what the generation left (section 9) | `handed` | B5: the daemon is what can touch it. B4 |
 | 18a | `handed` | The generation is known dead (handed by row 18, or to a sidecar that died), and what it left is ended: the sweep's `Swept` | C | S | `effect`; what is left alive in `agent.close_outcome` | `effect` | B3 |
@@ -299,7 +299,7 @@ Per harness:
 |---|---|---|
 | **A message** | | |
 | `outcome`, done, prompted in turn n | `taken`, turn n | 11 |
-| `used` for that action, naming the turn it is in | `effect`, when that is the turn known of it | 21 |
+| `used` for that action, naming the turn it is in | `effect`, when that is the turn the echo named; with no echo known it is evidence of nothing | 21 |
 | `turn_ended` of turn n, for each message taken in it with no `used` before it: finished; interrupted | `no_effect`: `no_output`; `stopped` | 22 |
 | `turn_ended` of turn n, unknown, for each message taken in it with no `used` (the harness died, or was closed): the same evidence gives the same state, whoever ended the harness | `unknown` | 23 |
 | `outcome`, not written: closed | `moot`, `agent_closed` | 16 |
@@ -318,7 +318,9 @@ Per harness:
 | `outcome`, not written: closed | `moot`, `agent_closed` | 16 |
 | `outcome`, not written: harness gone | `moot`, `turn_ended` | 16 |
 | **A close** | | |
-| `closed` | A fact of the generation: every close of it that has not ended, waiting or handed, is `effect`, in one pass, with nothing propagated. Every other delivery in progress was reported before it | 13, 6c |
+| `closed` | A fact of the generation: every close of it that has not ended, waiting or handed, is `effect`, in one pass, with nothing propagated. Every other delivery in progress was reported before it. A close ends by this alone: its own `outcome` is no evidence of done. Then the harness of the generation is gone, as below | 13, 6c |
+| **The generation** | | |
+| `stopped`, `closed`, or the generation known dead (section 5.2): the harness of this generation is gone, one entry | What waits of its answers and stops is `moot` (`request_ended`, `turn_ended`); its messages wait for the agent; its closes are decided by `closed` or the daemon | 9, 10 |
 | **Any kind** | | |
 | `outcome`, refused | `no_effect`, `refused` | 14 |
 | `outcome`, not written: cannot read the request; in progress (another of its kind on its object) | Back to `waiting`, for a later generation. An answer or a stop is `moot` when this generation ends (row 9) | 14a |
@@ -334,18 +336,26 @@ its file ([sidecar.md](sidecar.md) section 4.2), in order:
 
 1. The daemon applies the reports that the file holds and it never applied (the event
    rows above its position), as if the sidecar had sent them.
-2. For what is still `handed` or `taken`:
+2. For what is still `handed` or `taken`, the file is read in one vocabulary, the reports'
+   own (B3: evidence is evidence whoever reads it). The action row proves an outcome, and
+   for a message the `used` that row joins to its echo; those reports go through section
+   5.1, from the state the delivery is in, as if the sidecar had sent them. Where they leave
+   it in progress, or the file proves none, how far the record went decides:
 
 | | The file shows | Ends | By |
 |---|---|---|---|
+| Any of the three | An outcome the action row proves, and for a message its `used` | As section 5.1 gives it: the echo and the `used` of its turn, `effect`; answered, `effect`; refused, `no_effect`; not written, as 14a or 16 | B3 |
 | Message | No mark, in a readable file | Back to `waiting` (row 14a): the agent's next generation takes it | B4: no attempt that may have reached the object was made |
-| | The mark, no echo | `unknown` | B2 |
-| | The echo, no output, the turn's end not noted | `unknown` (row 23) | B2 |
+| | The mark, no outcome | `unknown` | B2 |
+| | The echo, no `used`, the turn's end not noted | `unknown` (row 23) | B2 |
 | Answer | No mark, in a readable file | `moot`, `request_ended` | B2: nothing reached the request, and it ended with its generation |
-| | The mark, no proof | `unknown` | B2 |
+| | The mark, no outcome | `unknown` | B2 |
 | Stop | No mark, in a readable file | `moot`, `turn_ended` | B2: nothing reached the turn, and it ended with its generation |
-| | The mark, and the turn's end not noted | `unknown` (decision 121) | B2: not knowable whether this stop cut the turn short |
+| | The mark, or the interrupt written, and the turn's end not noted | `unknown` (decision 121) | B2: not knowable whether this stop cut the turn short |
 | Message, answer, stop | The file or its directory cannot be read, or is gone | `unknown` | B2: not knowable |
+
+3. The harness of the generation is gone with it: the one entry of section 5.1 (rows 9,
+   10).
 
 This is done before the agent starts again, and it never waits: what cannot be read is
 `unknown`. A close of the dead generation is rows 18 and 18a and needs no file.
@@ -534,12 +544,18 @@ own.
 
 **Whole or not at all.** The notice is part of the event that ends the delivery, so the
 event is applied whole or not at all. Before anything is written the whole place is
-resolved, the root of its thread included, and the routing to the sender. What this copy of
-the stream does not hold yet (its message, its root, the intent's row, the sender's row: a
-copy during a whole content, [data.md](data.md) section 5.4) is **not yet**: the event
-writes nothing, the caller's unit is rolled back and its position does not move, and it is
-tried again when that stream changes. Something that is there but wrong, or a storage
-error, is a fault. The same holds for what is handed: `owed` and a `take` give a request
+resolved, the root of its thread included, and the routing to the sender. A read of a
+record another stream writes has three answers, and its type keeps them apart, so no caller
+can mix them: **here** (and then yes or no), **not here**, or **here and wrong**. What this
+copy of the stream does not hold yet (its message, its root, the intent's row, the sender's
+row: a copy during a whole content, [data.md](data.md) section 5.4) is **not yet**: the
+event writes nothing, the caller's unit is rolled back and its position does not move, and
+it is tried again when that stream changes. Not here is never read as no: whether an agent
+may read a message is `not_visible` only from rows that are here, and a blind worker whose
+task is not here is not yet, never an ordinary worker. Something that is here but wrong (a
+message the system may not read, a sender and a channel the routing refuses, a task an
+agent's row names as its blind review that is not blind), or a storage error, is a fault,
+never not yet. The same holds for what is handed: `owed` and a `take` give a request
 whole, its content read, or say not yet; never a shorter list. An answer is made with its
 card, which its kind requires.
 

@@ -18,7 +18,7 @@ impl From<wc::Error> for Error {
         match e {
             wc::Error::Fault(f) => Error::Fault(f),
             wc::Error::Refused(r @ Refusal::OutOfScope) => Error::NotAllowed(format!("chat: {r}")),
-            wc::Error::Refused(r @ Refusal::NoSuchMessage) => Error::Missing(format!("chat: {r}")),
+            wc::Error::Refused(r @ (Refusal::NoSuchMessage | Refusal::NotHere)) => Error::Missing(format!("chat: {r}")),
             wc::Error::Refused(r) => Error::Invalid(format!("chat: {r}")),
         }
     }
@@ -199,5 +199,5 @@ pub fn post_place<B: ChatStore>(chat: &Chat<B>, view: &B::View<'_>, by: &Scope, 
         return Ok(place);
     }
     let Some(message) = bound else { return Err(Error::Invalid("the post names no place and the message of its turn is not known for certain: name the place".into())) };
-    chat.place_of(view, by, message)?.ok_or_else(|| Error::Invalid("the post names no place and the message of its turn is not one it may read: name the place".into()))
+    chat.place_of(view, by, message)?.here_or(|what| Error::Missing(format!("the post names no place and {what}, the message of its turn, is not here yet")))?.ok_or_else(|| Error::Invalid("the post names no place and the message of its turn is not one it may read: name the place".into()))
 }

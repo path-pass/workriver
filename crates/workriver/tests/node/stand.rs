@@ -16,7 +16,7 @@ use workriver::projects::{self, Here, MachineState, Model};
 use workriver::work::{self, AgentFacts, Life, Others, Work};
 use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult, params};
 use workriver_store::{Sqlite, Unit, View, fault};
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
 use super::{Calling, Node};
 
@@ -29,7 +29,8 @@ pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
             closed_by_human INTEGER NOT NULL DEFAULT 0, closed_try INTEGER,
             harness TEXT NOT NULL, model TEXT, runs_model TEXT, blind_task_id TEXT);
          CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
-         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);",
+         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);
+         CREATE TABLE stand_fence(agent_id TEXT NOT NULL, generation INTEGER NOT NULL, PRIMARY KEY (agent_id, generation));",
     )
 }
 
@@ -139,15 +140,21 @@ impl Stand {
 }
 
 impl Facts<Sqlite> for Stand {
-    fn agent(&self, view: &View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
-        Ok(Others::agent(self, view, id)?.map(|a| AgentRow { closed: a.closed(), agent: a.agent }))
+    fn agent(&self, view: &View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault> {
+        Ok(match Others::agent(self, view, id)? {
+            Some(a) => Read::Here(AgentRow { closed: a.closed(), agent: a.agent }),
+            None => Read::NotHere(format!("agent {id}")),
+        })
     }
 
-    /// From the agent's own row: the blind review it was made for, as `work` holds it.
-    fn blind(&self, view: &View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
-        match Others::agent(self, view, agent)?.and_then(|a| a.blind) {
-            Some(task) => work::blind_review(self.b, view, &task),
-            None => Ok(None),
+    /// From the agent's own row: the blind review it was made for, as `work` holds it. A row
+    /// that names none is an ordinary agent's; one that names a task this copy does not hold
+    /// yet is not here, never an ordinary agent's.
+    fn blind(&self, view: &View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
+        match Others::agent(self, view, agent)? {
+            None => Ok(Read::NotHere(format!("agent {agent}"))),
+            Some(AgentFacts { blind: None, .. }) => Ok(Read::Here(None)),
+            Some(AgentFacts { blind: Some(task), .. }) => Ok(work::blind_review(self.b, view, &task)?.map(Some)),
         }
     }
 

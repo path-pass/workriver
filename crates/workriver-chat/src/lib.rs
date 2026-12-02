@@ -137,16 +137,16 @@ impl<B: ChatStore> Chat<B> {
 
     /// The channel of a place, when it is usable: a project's always, an intent's once
     /// `team_of` answers.
-    fn info(&self, view: &B::View<'_>, channel: &Channel) -> Result<Option<Info>> {
+    fn info(&self, view: &B::View<'_>, channel: &Channel) -> Result<Read<Option<Info>>> {
         Ok(match channel {
-            Channel::Project(p) => Some(Info { key: ChannelKey { project: p.clone(), intent: None }, orderer: Side::Project }),
-            Channel::Intent(i) => (self.team_of)(&self.b, view, i)?.map(|(project, team)| Info { key: ChannelKey { project, intent: Some(i.clone()) }, orderer: Side::Machine(team) }),
+            Channel::Project(p) => Read::Here(Some(Info { key: ChannelKey { project: p.clone(), intent: None }, orderer: Side::Project })),
+            Channel::Intent(i) => (self.team_of)(&self.b, view, i)?.map(|t| t.map(|(project, team)| Info { key: ChannelKey { project, intent: Some(i.clone()) }, orderer: Side::Machine(team) })),
         })
     }
 
     /// The channel of a stored message (its project is stored with it).
-    fn info_of(&self, view: &B::View<'_>, m: &Message) -> Result<Option<Info>> {
-        Ok(self.info(view, &m.place.channel)?.filter(|i| i.key.project == m.project))
+    fn info_of(&self, view: &B::View<'_>, m: &Message) -> Result<Read<Option<Info>>> {
+        Ok(self.info(view, &m.place.channel)?.map(|i| i.filter(|i| i.key.project == m.project)))
     }
 
     /// Whether `places` holds a place or a message of the channel `info`: section 5's rule,
@@ -161,14 +161,15 @@ impl<B: ChatStore> Chat<B> {
     /// The usable channel of `place` within `places`, or the refusal.
     fn reach(&self, view: &B::View<'_>, places: &Places, place: &Place) -> Result<Info> {
         match self.info(view, &place.channel)? {
-            Some(info) if Self::holds(places, &info, Holds::Place(place)) => Ok(info),
-            _ => refuse(Refusal::OutOfScope),
+            Read::NotHere(_) => refuse(Refusal::NotHere),
+            Read::Here(Some(info)) if Self::holds(places, &info, Holds::Place(place)) => Ok(info),
+            Read::Here(_) => refuse(Refusal::OutOfScope),
         }
     }
 
-    /// Whether `scope` may read the message now.
-    fn may_read(&self, view: &B::View<'_>, scope: &Scope, m: &Message) -> Result<bool> {
-        Ok(self.info_of(view, m)?.is_some_and(|info| Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place))))
+    /// Whether `scope` may read the message now; not here when its channel's intent is not.
+    fn may_read(&self, view: &B::View<'_>, scope: &Scope, m: &Message) -> Result<Read<bool>> {
+        Ok(self.info_of(view, m)?.map(|info| info.is_some_and(|info| Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place)))))
     }
 
     /// A thread's root: a main-line message of the same channel, here.
@@ -231,8 +232,9 @@ impl<B: ChatStore> Chat<B> {
         let view = B::view(tx);
         let Some(m) = self.b.message(OWN, view, &message, None)? else { return refuse(Refusal::NoSuchMessage) };
         let info = match self.info_of(view, &m)? {
-            Some(info) if Self::holds(&scope.post, &info, Holds::Message(&m.id, &m.place)) => info,
-            _ => return refuse(Refusal::OutOfScope),
+            Read::NotHere(_) => return refuse(Refusal::NotHere),
+            Read::Here(Some(info)) if Self::holds(&scope.post, &info, Holds::Message(&m.id, &m.place)) => info,
+            Read::Here(_) => return refuse(Refusal::OutOfScope),
         };
         resendable(&m, ended_unseen, self.b.resent(OWN, view, &m.id)?)?;
         if routing.recipient != m.recipient {
@@ -267,8 +269,10 @@ impl<B: ChatStore> Chat<B> {
             return refuse(Refusal::NotTheUser);
         }
         let Some(m) = self.b.message(OWN, B::view(tx), &message, None)? else { return refuse(Refusal::NoSuchMessage) };
-        if !self.may_read(B::view(tx), scope, &m)? {
-            return refuse(Refusal::OutOfScope);
+        match self.may_read(B::view(tx), scope, &m)? {
+            Read::NotHere(_) => return refuse(Refusal::NotHere),
+            Read::Here(false) => return refuse(Refusal::OutOfScope),
+            Read::Here(true) => {}
         }
         if m.author != Author::Human || m.recipient.is_none() || m.recipient == Some(Recipient::Human) {
             return refuse(Refusal::NotVoidable);
@@ -356,10 +360,12 @@ impl<B: ChatStore> Chat<B> {
     }
 
     /// A message's place, when `scope` may read the message (chat.md 3.2): where a post that
-    /// names no place goes, once `delivery` named the message its author's turn was taken in.
-    pub fn place_of(&self, read: &B::View<'_>, scope: &Scope, message: &MessageId) -> Result<Option<Place>> {
-        let Some(m) = self.b.message(OWN, read, message, None)? else { return Ok(None) };
-        Ok(if self.may_read(read, scope, &m)? { Some(m.place) } else { None })
+    /// names no place goes, once `delivery` named the message its author's turn was taken in;
+    /// whether a recipient may see the message it is given. Three answers: here, and the place
+    /// or none when `scope` may not read it; or not here, the message or its channel's intent.
+    pub fn place_of(&self, read: &B::View<'_>, scope: &Scope, message: &MessageId) -> Result<Read<Option<Place>>> {
+        let Some(m) = self.b.message(OWN, read, message, None)? else { return Ok(Read::NotHere(format!("message {message}"))) };
+        Ok(self.may_read(read, scope, &m)?.map(|may| may.then_some(m.place)))
     }
 
     /// One page of a place, oldest first: at most `limit` messages before `before`, reading
@@ -413,15 +419,17 @@ impl<B: ChatStore> Chat<B> {
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message> {
         let Some(m) = self.b.message(OWN, read, &message, None)? else { return refuse(Refusal::NoSuchMessage) };
         match self.info_of(read, &m)? {
-            Some(info) if Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place)) => Ok(self.b.message(OWN, read, &message, Some(&info.orderer))?.unwrap_or(m)),
-            _ => refuse(Refusal::OutOfScope),
+            Read::NotHere(_) => refuse(Refusal::NotHere),
+            Read::Here(Some(info)) if Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place)) => Ok(self.b.message(OWN, read, &message, Some(&info.orderer))?.unwrap_or(m)),
+            Read::Here(_) => refuse(Refusal::OutOfScope),
         }
     }
 
     /// Several messages by id, each as a page gives it: a long text as its beginning, marked
     /// long; with its place in its channel's order (chat.md 4,
     /// `beginnings`). The scope is checked for each message on its own: one it may not read
-    /// and one that is not here are left out alike, and neither is an error. In the order
+    /// and one that is not here (or whose channel's intent is not) are left out alike, and
+    /// neither is an error: the page asks again when chat's records change. In the order
     /// asked. One read for the batch, and `team_of` once per channel; at most
     /// [`MOST_PER_PAGE`] ids.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>> {
@@ -431,7 +439,7 @@ impl<B: ChatStore> Chat<B> {
         if messages.is_empty() {
             return Ok(Vec::new());
         }
-        let mut channels: Vec<(Channel, Option<Info>)> = Vec::new();
+        let mut channels: Vec<(Channel, Read<Option<Info>>)> = Vec::new();
         let mut seen: Vec<Message> = Vec::new();
         for (mut m, orders) in self.b.messages_in(OWN, read, messages, CUT)? {
             let info = match channels.iter().find(|(c, _)| *c == m.place.channel) {
@@ -442,7 +450,7 @@ impl<B: ChatStore> Chat<B> {
                     info
                 }
             };
-            let Some(info) = info.filter(|i| i.key.project == m.project) else { continue };
+            let Read::Here(Some(info)) = info.map(|i| i.filter(|i| i.key.project == m.project)) else { continue };
             if !Self::holds(&scope.read, &info, Holds::Message(&m.id, &m.place)) {
                 continue;
             }
@@ -463,7 +471,7 @@ impl<B: ChatStore> Chat<B> {
         }
         let mut all = Vec::new();
         let mut after = None;
-        let mut known: Option<(ChannelKey, Option<Info>)> = None;
+        let mut known: Option<(ChannelKey, Read<Option<Info>>)> = None;
         while let Some(place) = self.b.mention_place_after(OWN, read, after.as_ref())? {
             let channel = match &place.channel.intent {
                 Some(i) => Channel::Intent(i.clone()),
@@ -473,7 +481,8 @@ impl<B: ChatStore> Chat<B> {
                 known = Some((place.channel.clone(), self.info(read, &channel)?));
             }
             let at = Place { channel, root: place.root.clone() };
-            if let Some((_, Some(info))) = &known
+            // A place whose channel's intent is not here yet is counted when it is.
+            if let Some((_, Read::Here(Some(info)))) = &known
                 && info.key == place.channel
                 && info.orderer == place.orderer
                 && Self::holds(&scope.read, info, Holds::Place(&at))
@@ -511,7 +520,11 @@ impl<B: ChatStore> Chat<B> {
             let Some(channel) = self.b.channel_after(OWN, B::view(tx), intents, after.as_ref())? else { break };
             let mine = match (&channel.intent, side) {
                 (None, Side::Project) => true,
-                (Some(i), Side::Machine(me)) => (self.team_of)(&self.b, B::view(tx), i)?.is_some_and(|(project, team)| project == channel.project && team == *me),
+                // Not here yet: placed by a later run, when the intent's row has come.
+                (Some(i), Side::Machine(me)) => match (self.team_of)(&self.b, B::view(tx), i)? {
+                    Read::Here(t) => t.is_some_and(|(project, team)| project == channel.project && team == *me),
+                    Read::NotHere(_) => false,
+                },
                 _ => false,
             };
             if mine {

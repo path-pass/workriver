@@ -5,7 +5,7 @@
 
 mod node;
 
-use workriver::delivery::{Change, Event, FileShows, Kind, NotWritten, Object, ROWS, Reason, Report, Sender, State, TurnEnd, step};
+use workriver::delivery::{Change, Event, File, Kind, NotWritten, Object, ROWS, Reason, Report, Sender, State, TurnEnd, step, teaches};
 use workriver::ids::AgentId;
 
 use Kind::{Answer as A, Close as C, Message as M, Stop as St};
@@ -113,8 +113,9 @@ fn row_09_its_object_is_gone() {
     assert_eq!(to("9", Some(Unclaimed), M, Event::Gone(Reason::IntentAbandoned)).to, Some(Moot));
     let c = to("9", Some(Waiting), M, Event::HolderGone);
     assert_eq!((c.to, c.agent.clone(), c.notify), (Some(Unclaimed), Some(None), false), "a role's message goes back, not fixed again");
-    assert_eq!(to("9", Some(Waiting), A, Event::Death).reason, Some(Reason::RequestEnded), "the request went with the harness");
-    assert_eq!(to("9", Some(Waiting), St, Event::Death).reason, Some(Reason::TurnEnded));
+    assert_eq!(to("9", Some(Waiting), A, Event::HarnessGone).reason, Some(Reason::RequestEnded), "the request went with the harness");
+    assert_eq!(to("9", Some(Waiting), St, Event::HarnessGone).reason, Some(Reason::TurnEnded));
+    assert!(step(Some(Waiting), A, &Event::Death, &user()).is_none(), "a death with no evidence that the harness is gone ends nothing");
     assert!(step(Some(Waiting), C, &Event::Gone(Reason::AgentRestarted), &user()).is_none(), "a waiting close is not row 9");
 }
 
@@ -122,11 +123,20 @@ fn row_09_its_object_is_gone() {
 fn row_10_a_death_leaves_a_waiting_message_or_close() {
     assert_eq!(to("10", Some(Waiting), M, Event::Death).to, None);
     assert_eq!(to("10", Some(Waiting), C, Event::Death).to, None);
+    assert_eq!(to("10", Some(Waiting), M, Event::HarnessGone).to, None, "a message waits for its agent");
+    assert_eq!(to("10", Some(Waiting), C, Event::HarnessGone).to, None, "a close is about the processes: its own evidence or the daemon decides");
 }
 
 #[test]
 fn row_11_the_echo_makes_a_message_taken() {
-    assert_eq!(to("11", Some(Handed), M, Event::Report(Report::Prompted { turn: 4 })).to, Some(Taken));
+    let c = to("11", Some(Handed), M, Event::Report(Report::Prompted { turn: 4 }));
+    assert_eq!((c.to, c.more), (Some(Taken), false), "taken is not an end: nothing new can be taken");
+    // The turn is taught only by what is evidence for the delivery's kind and state.
+    assert_eq!(teaches(M, Handed, &Report::Prompted { turn: 4 }), Some(4));
+    assert_eq!(teaches(M, Unknown, &Report::Prompted { turn: 4 }), Some(4), "a late echo binds its turn");
+    assert_eq!(teaches(St, Handed, &Report::Prompted { turn: 4 }), None, "an echo is no evidence about a stop");
+    assert_eq!(teaches(M, Taken, &Report::Prompted { turn: 4 }), None);
+    assert_eq!(teaches(M, Unknown, &Report::Used { turn: 4 }), None, "a used is matched, never learned");
     let c = to("11", Some(Handed), St, Event::Report(Report::Interrupted));
     assert_eq!(c.to, Some(Taken), "a stop's first step: the interrupt was written");
 }
@@ -140,8 +150,8 @@ fn row_12_the_same_sidecar_connecting_again_changes_nothing() {
 #[test]
 fn row_13_the_kinds_evidence_of_done() {
     let c = to("13", Some(Handed), A, Event::Report(Report::Answered));
-    assert_eq!((c.to, c.settle), (Some(Effect), true));
-    assert_eq!(to("13", Some(Handed), C, Event::Report(Report::Closed)).to, Some(Effect));
+    assert_eq!((c.to, c.settle, c.more), (Some(Effect), true, true), "an attempt ended: what waited behind it may be taken");
+    assert!(!to("9", Some(Waiting), A, Event::HarnessGone).more, "an end of what only waited frees nothing");
     let closed = to("13", Some(Handed), C, Event::CloseDone);
     assert_eq!((closed.to, closed.settle), (Some(Effect), false), "the generation known closed: every close of it is true, none settles of its own");
     for by_this in [true, false] {
@@ -185,17 +195,31 @@ fn row_16_the_object_went_before_the_attempt() {
 #[test]
 fn row_17_a_dead_generation_is_decided_by_its_file() {
     let dead = |from, k, f| to("17", Some(from), k, Event::Dead(f));
-    let c = dead(Handed, M, FileShows::NoMark);
+    let proves = |r: Vec<Report>| File::Proves(r);
+    let c = dead(Handed, M, File::NoMark);
     assert_eq!((c.to, c.not_made, c.notify), (Some(Waiting), true, false));
-    assert_eq!(dead(Handed, M, FileShows::Mark).to, Some(Unknown));
-    assert_eq!(dead(Taken, M, FileShows::Echo).to, Some(Unknown));
-    assert_eq!(dead(Taken, M, FileShows::NoMark).to, Some(Unknown), "a taken message's echo is known already");
-    assert_eq!(dead(Handed, A, FileShows::NoMark).reason, Some(Reason::RequestEnded));
-    assert_eq!(dead(Handed, St, FileShows::NoMark).reason, Some(Reason::TurnEnded));
-    assert_eq!(dead(Handed, St, FileShows::Mark).to, Some(Unknown));
-    assert_eq!(dead(Handed, A, FileShows::Unreadable).to, Some(Unknown));
-    assert_eq!(dead(Taken, St, FileShows::NoMark).to, Some(Unknown), "a taken stop's interrupt is known written");
-    assert_eq!(by("18", Some(Handed), C, Event::Dead(FileShows::NoMark), user()).to, Some(Handed), "a close is rows 18 and 18a");
+    assert_eq!(dead(Handed, M, File::Marked).to, Some(Unknown));
+    assert_eq!(dead(Taken, M, proves(vec![Report::Prompted { turn: 2 }])).to, Some(Unknown), "the echo, the turn's end not noted");
+    assert_eq!(dead(Taken, M, File::NoMark).to, Some(Unknown), "a taken message's echo is known already");
+    assert_eq!(dead(Handed, A, File::NoMark).reason, Some(Reason::RequestEnded));
+    assert_eq!(dead(Handed, St, File::NoMark).reason, Some(Reason::TurnEnded));
+    assert_eq!(dead(Handed, St, File::Marked).to, Some(Unknown));
+    assert_eq!(dead(Handed, A, File::Unreadable).to, Some(Unknown));
+    assert_eq!(dead(Taken, St, File::NoMark).to, Some(Unknown), "a taken stop's interrupt is known written");
+    // What the action row proves, in a report's terms: the same evidence a living sidecar
+    // gives (B3), so row 17 gives `effect` and `no_effect` too.
+    let both = vec![Report::Prompted { turn: 2 }, Report::Used { turn: 2 }];
+    let c = dead(Handed, M, proves(both.clone()));
+    assert_eq!((c.to, c.notify), (Some(Effect), false), "the output the row joins to its echo: it took effect");
+    assert_eq!(dead(Taken, M, proves(both)).to, Some(Effect));
+    assert_eq!(dead(Handed, A, proves(vec![Report::Answered])).to, Some(Effect));
+    let c = dead(Handed, M, proves(vec![Report::Refused]));
+    assert_eq!((c.to, c.reason, c.notify), (Some(NoEffect), Some(Reason::Refused), true));
+    let c = dead(Handed, M, proves(vec![Report::NotWritten(NotWritten::HarnessGone)]));
+    assert_eq!((c.to, c.not_made), (Some(Waiting), true), "not written, its harness gone: a later generation's");
+    assert_eq!(dead(Handed, St, proves(vec![Report::AlreadyEnded])).reason, Some(Reason::TurnEnded));
+    assert_eq!(dead(Handed, M, proves(vec![Report::InDoubt])).to, Some(Unknown));
+    assert_eq!(by("18", Some(Handed), C, Event::Dead(File::NoMark), user()).to, Some(Handed), "a close is rows 18 and 18a");
 }
 
 #[test]
@@ -209,7 +233,7 @@ fn row_18_the_daemon_makes_a_close_of_a_dead_generation() {
     let c = to("18", Some(Waiting), C, Event::Hand { generation: 2, daemon: true });
     assert_eq!((c.to, c.handed_to, c.sweep), (Some(Handed), Some(2), true));
     assert!(step(Some(Waiting), M, &Event::Hand { generation: 2, daemon: true }, &user()).is_none(), "only a close is the daemon's to make");
-    let c = to("18", Some(Handed), C, Event::Dead(FileShows::Unreadable));
+    let c = to("18", Some(Handed), C, Event::Dead(File::Unreadable));
     assert_eq!((c.to, c.sweep, c.notify), (Some(Handed), true, false), "a close handed to the dead generation stays handed, and the sweep starts");
 }
 
@@ -302,6 +326,7 @@ fn events() -> Vec<Event> {
         Event::TakeBack,
         Event::Gone(Reason::AgentClosed),
         Event::CloseDone,
+        Event::HarnessGone,
         Event::Death,
         Event::Reconnect,
         Event::Hand { generation: 1, daemon: false },
@@ -317,7 +342,6 @@ fn events() -> Vec<Event> {
         Report::Refused,
         Report::InDoubt,
         Report::Used { turn: 1 },
-        Report::Closed,
     ] {
         all.push(Event::Report(r));
     }
@@ -329,8 +353,11 @@ fn events() -> Vec<Event> {
             all.push(Event::Report(Report::TurnEnded { how, by_this }));
         }
     }
-    for f in [FileShows::NoMark, FileShows::Mark, FileShows::Echo, FileShows::Unreadable] {
+    for f in [File::NoMark, File::Marked, File::Unreadable] {
         all.push(Event::Dead(f));
+    }
+    for r in [vec![Report::Prompted { turn: 1 }], vec![Report::Prompted { turn: 1 }, Report::Used { turn: 1 }], vec![Report::Answered], vec![Report::Refused], vec![Report::Interrupted], vec![Report::NotWritten(NotWritten::HarnessGone)]] {
+        all.push(Event::Dead(File::Proves(r)));
     }
     all
 }
