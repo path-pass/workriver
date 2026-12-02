@@ -54,7 +54,7 @@ Fixed by the user, and drawn so:
 7. **Adding to a message by clicking the place** (the user, 2026-12-02: «能不能做成默认没有chip，
    点击对应的地方追加», then «文件引用太复杂了 代码比如说选中之后可以直接贴到对话里这样？»): the input
    box starts empty and nothing is added from what is on screen. A task node's "add to
-   message" adds the task's reference (the chip of section 3.4), removable before sending.
+   message" was dropped later (item 22): a task is named by "#" or by typing `i14#9`.
    Lines picked in the code view are pasted as plain Markdown text: no file reference, no
    new stored form (section 7.1).
 
@@ -98,6 +98,10 @@ Added after the third draft (the user, on its mock):
     output shows full ids as text and draws no chip at all.
 21. **PROPOSED 4 answered; every proposal of section 20 answered but 21** (1, 6.1): the
     project's middle is merges | to-dos | manager and opens on the to-dos.
+22. **No "add to message" on a node or a thread's head** (5.1, 7.1; the user, 2026-12-02:
+    «按你的提议吧»): picking a node opens its thread, so the button fought with the pick. A
+    task is named by "#" and its completion, or by typing `i14#9`. The code view keeps its
+    floating "add to message / copy" on picked lines and the file row's entry.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -475,7 +479,11 @@ everywhere (section 3.4).
   no line says nothing there. The agent's mark on a node with an agent; a blind review says
   "blind". Nothing else: the rest of a task is in its thread's head.
 - **A click on a node** picks it (the violet ring) and opens its thread in the right
-  column (decision 128). A picked node also offers "add to message" (7.1). The node and the thread stay in step: picking another node moves
+  column (decision 128). **A node has no "add to message"**, and neither has a thread's
+  head (the user, 2026-12-02: «按你的提议吧»): picking the node already opens its thread, so a
+  button beside it would fight with the pick, and it would not say where it adds. To name a
+  task in a message the user types "#" and picks it from the completion, or types `i14#9`,
+  which the page recognises (section 3.4, decision 133). The node and the thread stay in step: picking another node moves
   the thread. A task's chip anywhere does the same, and scrolls the node into view.
 - The large intent (120 lines, 1,500 tasks): the title line, the line key and the counts
   are drawn first and take a click; the layout runs off the main thread, with a quiet
@@ -808,18 +816,20 @@ conversation stays the one that was open.
   deleted.
 - **Adding to a message by clicking the place** (the user's addition of 2026-12-02). **The
   input box starts empty, and nothing is added from what is on screen.** The user adds by
-  clicking the thing itself:
+  clicking the thing itself, **in the code view only**, where nothing else names lines:
 
   | Where | "Add to message" puts into the box | After that |
   |---|---|---|
-  | A task's node, or its thread's head | The task's reference, `<#task:ID>`, drawn as its chip (section 3.4), with × to remove it before sending | Sent as the reference chat.md section 2 already has; no new form |
   | Lines picked in the code view (5.2) | Plain Markdown text: one line `src/sync/queue.ts L19-20`, then a fenced code block with the picked lines, language by the file's extension | **Ordinary text of the message**: the user can edit or delete it; nothing is stored beside the text, and it does not link back to the code |
   | A file in the code view | Its path, as text | The same |
 
   It is one mechanism, the message's text: there is no "context" field on a message and
-  no reference form for a file or for lines. A finding gets no reference form either: it is
-  a card in its task's thread, and to talk about it the user replies in that thread, or
-  adds the task.
+  no reference form for a file or for lines. **A task is named by typing**, not by a
+  button: "#" opens the completion (the tasks of the open intent, then the project's
+  intents), or the user types `i14#9`; either is drawn as the task's chip and sent as its
+  full id (section 3.4). A node and a thread's head have no "add to message" (5.1). A
+  finding gets no reference form either: it is a card in its task's thread, and to talk
+  about it the user replies in that thread, or names the task.
 - **An intent channel before delegation** has no input box: "the channel opens when the
   intent is delegated". An ended intent's channel is read only.
 
@@ -1046,6 +1056,7 @@ answer comes back at once and a refusal shows in place.
 | W30 | End processes | This machine's leftovers (middle, machines); "end its processes" (rows 1 to 3); "end these processes" (row 5, and a previous run's) | once, with the list | **Five states** (a receipt), per process |
 | W31 | Resend | **Not on the page**, nor anywhere (decision 113) | | |
 | W32 | Attach | The input box | — | With its message |
+| — | Add to message (page only, no write) | Code view: floating beside picked lines, with "copy"; a file row's menu. **Not on a task's node or a thread's head** (the user, 2026-12-02); a task is named by "#" or by typing `i14#9` | — | Into the input box as text |
 | W33 | Detect again | A machine's card | — | In place |
 | W34 | Behaviour test | A harness on a machine's card | once | In place, then its result |
 | W35 | Repair a stream | A stream stopped by a failed check, on a machine's card | once | In place; the exchange is N5's |
