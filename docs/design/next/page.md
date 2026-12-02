@@ -63,6 +63,13 @@ Added after the third draft (the user, on its mock):
    and shows that project's intents, with "← 所有项目" to go back.
 9. **The code view's "add to message" is a floating button** shown next to the picked
    lines only while lines are picked (section 5.2); the fixed "selected …" bar is gone.
+10. **The needs-you number has one meaning and one look** (section 4): only how many things
+    wait for the user in a scope, on the left's rows and beside "← 所有项目" as "其他项目 N";
+    none on the right column's label, no breakdown on hover; every other count in words.
+11. **An intent's machine is plainly shown** (section 4): in its own place on the row, with
+    a machine mark, and in the middle's title with its state and a link.
+12. **The left column's footer** (section 4): one row, "机器" (its trouble said in words)
+    and "设置"; "＋" for a project moved to the head of the project list.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -135,9 +142,9 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 
 | Column | Holds | Width |
 |---|---|---|
-| Left | The product name; level one, the projects, or level two, one project's intents (section 4); "machines", "+ project" and settings at the bottom | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
+| Left | The product name; level one, the projects (with "＋" at the list's head), or level two, one project's intents (section 4); a footer of "machines" and "settings" | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
 | Middle | What the left has picked: an intent's flow, code or agents (section 5); a project's merges, to-dos and manager (section 6.1); the machines (section 6.2) | The rest |
-| Right | The conversation of the project or intent picked (section 7.1); and "needs you" as a second choice on top with its count (PROPOSED 5) | 340 to 640 px, 420 by default, dragged and remembered |
+| Right | The conversation of the project or intent picked (section 7.1); and "needs you" as a second choice on top, with no number on its label (PROPOSED 5; the user, 2026-12-02) | 340 to 640 px, 420 by default, dragged and remembered |
 
 The middle's switch is remembered per browser, not per intent: switching intents keeps
 "code" if "code" was on. Picking "machines" on the left leaves the right column on the
@@ -152,7 +159,7 @@ the thing's actions or its details.
 
 | Thing | Its one place | References elsewhere |
 |---|---|---|
-| A project, an intent: name, number, state, machine, its actions | Its row on the left | The middle's and right's titles name it in one line |
+| A project, an intent: name, number, state, machine, its actions | Its row on the left | The middle's and right's titles name it in one line; the middle's title also says the intent's machine and its state |
 | An intent's goal and delegation note | The top of its flow | — |
 | A task: its facts (name, kind, line, state, agent, dependencies, started with and ran, evidence) | The head of its thread (right) | Its node in the flow; its chip in a message |
 | A task's delivery note, findings, gate, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you" |
@@ -227,32 +234,43 @@ are listed (decision 101).
 
 - **Each open project** is one row: its title; one quiet line with its manager's state (the
   crown, then working, idle, starting, stopped, closed, with "start again" when stopped or
-  closed); its count of intents under way; and its **needs-you count** in violet (the
-  three kinds of README 5.2 over the project channel and all its intents), so nothing that
-  needs the user is hidden by being one level down.
+  closed); its count of intents under way, written with its words ("进行中的 intent 5");
+  and its **needs-you number** (below) over the project channel and all its intents, so
+  nothing that needs the user is hidden by being one level down.
 - **A click on a project enters it** (level two) and picks it: the middle shows the
   project (section 6.1), the right its channel (PROPOSED 14).
+- **The list's head**: "项目" and, at its right end, "＋" (add a project, W1; its tooltip
+  and accessible name "添加项目"). Adding a project belongs to the list it adds to, so it is
+  only on level one.
 - Order: as the projects were added. Archived projects are behind "archived (N)" at the
   end, folded.
-- **At the bottom, on both levels**: "machines" (the correction to decision 101; a dot in
-  amber when a machine is offline or its version differs, otherwise none), "+ project"
-  (W1), settings (theme, language, sound) (PROPOSED 15: the same three on both levels, so
-  they never move).
+- **The footer, on both levels** (the user's input on the mock, 2026-12-02: «这块太丑了»):
+  one compact row under a hairline, aligned with the rows above (the same 8 px inset and
+  row height), two buttons, each an icon with its label:
+  - **"机器"** (the correction to decision 101): it opens the machines in the middle. When
+    something is wrong it says what, in words, in amber: "机器 · 1 台离线", "机器 · 1 台版本不同",
+    "机器 · 2 台有问题" when the kinds differ; when nothing is wrong, the label alone. No
+    unexplained dot.
+  - **"设置"** (theme, language, sound), at the row's right end.
+  Picked (the machines open in the middle), "机器" is drawn as a picked row is.
 
 **Level two: one project's intents.**
 
-- **At the top**: "← 所有项目" (back to level one), with the needs-you count of the
-  **other** projects beside it when not zero, so a gate elsewhere still shows (PROPOSED
-  16). Esc on the left column also goes back.
+- **At the top**: "← 所有项目" (back to level one), and at the row's right end, when not
+  zero, "其他项目" followed by the needs-you number of the **other** projects, so a gate
+  elsewhere still shows and the number says whose it is (the user, 2026-12-02: yes for
+  now). Esc on the left column also goes back.
 - **Then the project itself**, one row: its title and its menu "⋯" (settings, W2 to W5:
   title, the manager's and the teamlead's default harness and model, ask or auto,
   repositories, per-machine approval mode, archive; start the manager again, W6), and its
   manager's line. A click on it picks the project (middle 6.1, right its channel).
 - **Its intents**, one row each: its name `i14` in mono (section 3.4), title cut to one
-  line, then one quiet line: its machine and its state in words (README 5.2's table, the
-  first that holds). "Needs you" (README 5.2's three kinds: a gate waiting, an approval
-  pending, an unread message that @s the user) stands out in violet and carries their
-  count. An abandoned intent with agents still to close shows "closing N agents" until N
+  line and, at the first line's right end, its needs-you number when not zero; then one
+  quiet line: its state in words (README 5.2's table, the first that holds; "needs you"
+  in violet), and **at that line's right end, its machine, in its own place**: a small
+  machine mark and the machine's name in mono, never inside the state's sentence; in red
+  when the machine is offline; a draft with no machine says "还没有机器" there. (The user,
+  2026-12-02: «intent没显示在哪台机器».) An abandoned intent with agents still to close shows "closing N agents" until N
   is zero.
 - **Order**: by rank. Drag a row, or Alt+↑/↓ on it, to rank (W11). Drafts are in the list.
 - **The picked row** opens to two more lines: its teamlead's name (a chip that opens the
@@ -270,6 +288,30 @@ are listed (decision 101).
 - **A superseded number is one row**: the present attempt. Its earlier attempts are under
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
   own number and row.
+
+**The needs-you number: one meaning, one look.** The user, 2026-12-02: «现在的UI的数字有点迷惑
+看不懂数字的意思», «不需要明细，右边的需要你就不需要数字了；数字的样式不好看».
+
+- A number drawn in the needs-you style means only **how many things wait for the user in
+  this scope**: gates waiting, approvals pending, unread messages that @ the user (README
+  5.2's three kinds). It is on a project's row (the project and all its intents), an
+  intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
+  all other projects), and on the narrow bar's "projects" (all projects; PROPOSED 17).
+  Nowhere else: not on the right column's "needs you" label, and no breakdown on hover.
+- **Every other count is written with its word** and in the text's own style: "4 条回复",
+  "进行中的 intent 5", "已结束 (6)", "关卡 1 条" in "needs you"'s groups.
+- **Its look**: a solid pill in the violet of "needs you" (`--you`; on the dark left
+  column `--rail-you` with the column's own colour as its text), 18 px high, at least
+  18 px wide so one digit is a circle, 11 px semibold tabular figures, centred; at the
+  right end of its row's first line, in line with the title. It is never an outline,
+  never beside a word that counts something else, and "99+" past 99. (Slack draws a
+  mention count as a solid filled pill at the row's right end; this follows it, in
+  workriver's violet, since a red here would read as a failure.)
+
+**The intent's machine in the middle**: the middle's title line says where the intent
+runs, after its name: "i14 离线同步 · 在 desk-mini" with the machine's state ("在线", or
+"离线，自 14:02" in red), and a click on the machine's name opens the machines at that
+machine's card (`/machines/<machine id>`). A draft says "还没有机器" there.
 
 **What the middle and the right show at each level** (PROPOSED 14):
 
@@ -290,7 +332,8 @@ are listed (decision 101).
 
 A switch at the top: **flow | code | agents** (decision 101 names flow and code; "agents"
 is PROPOSED 3). The middle's title line names the intent in one line (a reference, `i14
-离线同步`) and holds the switch.
+离线同步`), says where it runs ("在 desk-mini · 在线", a link to that machine; section 4) and
+holds the switch.
 
 ### 5.1 Flow: one DAG, top to bottom
 
@@ -641,7 +684,9 @@ message to you in this place as read".
 
 **Three kinds, and only these** (README 5.2; decision 125): a gate waiting, an approval
 pending, an unread message that @s the user. "Needs you" says "do something"; a system
-message says "know it". The label carries the violet count of the three.
+message says "know it". **Its label carries no number** (the user, 2026-12-02): the
+numbers are on the left's rows (section 4). Each group's head counts its rows in words
+("关卡 1 条"), not in the needs-you style.
 
 | Kind | A row | Read from | A click |
 |---|---|---|---|
@@ -911,7 +956,7 @@ reached by Tab in the harness's order.
 |---|---|
 | ≥ 1280 px | Three columns |
 | 960 to 1280 px | The left column folds to a strip (it opens over the middle); middle and right side by side |
-| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column, its label carrying the needs-you count). The conversation is shown first. A task's node opens its thread in "conversation"; a link in the conversation to an agent opens "work" |
+| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column). The needs-you number is on "projects", over all projects (PROPOSED 17); "conversation" carries none, as the right column's label carries none. The conversation is shown first. A task's node opens its thread in "conversation"; a link in the conversation to an agent opens "work" |
 
 ## 14. What the page asks of the local API
 
@@ -929,7 +974,7 @@ of this file.
 |---|---|---|---|---|
 | `GET /api/session` | — | The user, the page machine (number, machine, name), this machine, versions | — | Exists in kind |
 | `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count; archived count; whether a machine is offline or differs | All open projects | `projects`; the needs-you count from the gates' and approvals' indexes and `chat_order`'s mention index, per project: **requirement**, a count by project (19, item 11) |
-| `GET /api/projects/{id}/sidebar?after=` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, machine, README 5.2's state, needs-you flag and count; ended count; the other projects' needs-you count for "← 所有项目" | Paged by code.md 4.6 at 200 | `intent(project_id, rank)`; unread from `chat_order`'s mention index |
+| `GET /api/projects/{id}/sidebar?after=` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, machine and its connection, README 5.2's state, needs-you count; ended count; the other projects' needs-you count for "← 所有项目" | Paged by code.md 4.6 at 200 | `intent(project_id, rank)`; unread from `chat_order`'s mention index |
 | `GET /api/projects/{id}/intents?state=ended&after=` | R4 | Ended intents | 50 | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories | — | `projects` |
 | `GET /api/projects/{id}/todos?after=` | R21 | To-dos, open first | 50 | `todo` |
@@ -1132,5 +1177,6 @@ yes or no. The mock draws each as proposed.
 12. agent 和系统发给 agent 的消息也显示同样的投递状态，用更淡的写法；你自己的消息显示完整的状态行。
 13. “停止这一轮”按钮旁写一句“只停这一轮；等着的消息会接着给它”，提示决定 110 的后果。
 14. 左栏第一层点一个项目，既进入第二层，也同时选中这个项目（中栏显示项目、右栏显示项目频道）；返回第一层时中栏和右栏不变，直到再选别的；第一次打开、没有上次的位置时，中栏写“选一个项目”。
-15. “机器”“＋ 项目”“设置”在两层都放在左栏底部，位置不变。
-16. 第二层顶上“← 所有项目”旁边显示其他项目的“需要你”数字（不为 0 时），别的项目有关卡等你也看得到。
+15. （用户 2026-12-02 改了，不再是提议：左栏底部一行只放“机器”和“设置”两个按钮；“＋ 项目”放到第一层项目列表的标题行。）
+16. （用户 2026-12-02 已答：暂时要。写成“其他项目 1”，不靠悬停说明。）
+17. 窄屏底栏上“需要你”的数字放在“项目”上，是所有项目的总数；“对话”上不带数字，和宽屏右栏的标签一致。

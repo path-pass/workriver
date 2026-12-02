@@ -436,3 +436,43 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .floatbtn { position: absolute; right: 8px; top: 18px; display: inline-flex; gap: 4px; padding: 3px; border-radius: 8px;
   background: var(--surface); border: 1px solid var(--line-2); box-shadow: var(--shadow); font-family: var(--sans); z-index: 2; }
 .diff { overflow: visible; }
+
+/* ---------- u149 numbers and machines: the needs-you number has one meaning and one look ---------- */
+/* The one number style: how many things wait for the user in this scope. A solid pill, right-aligned
+   on the row's first line, tabular figures, never an outline, never beside a word that counts something else. */
+.need { margin-left: auto; flex: none; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 9px; background: var(--you); color: var(--on-you); font: 650 11px/18px var(--sans);
+  font-variant-numeric: tabular-nums; text-align: center; letter-spacing: 0; }
+.rail .need { background: var(--rail-you); color: var(--rail); }
+.rail .row .t { align-items: center; }
+.rail .row .t .title { flex: 0 1 auto; min-width: 0; }
+.rail .prow .t .need + .go { margin-left: 6px; }
+.rail .back { justify-content: space-between; }
+.rail .back .other { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--rail-ink-2); }
+.rail .back .other .need { margin-left: 0; }
+.phone .tabbar > span { display: inline-flex; justify-content: center; align-items: center; gap: 5px; }
+.phone .tabbar .need { margin-left: 0; }
+.cnt { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4px; }
+/* the intent's machine: its own place, never part of the state sentence */
+.rail .row .s { justify-content: space-between; }
+.rail .row .s .sw8 { display: inline-flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mach { display: inline-flex; align-items: center; gap: 4px; flex: none; font: 11px var(--mono); color: var(--rail-ink-2); }
+.mach.off { color: var(--hold); }
+.mach.none { font-family: var(--sans); font-style: italic; }
+.mm { display: inline-block; position: relative; width: 9px; height: 6px; border: 1.3px solid currentColor; border-radius: 1.5px; margin-bottom: 3px; }
+.mm::after { content: ""; position: absolute; left: 1px; right: 1px; bottom: -4px; border-top: 1.3px solid currentColor; }
+.mtop .where { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; font-size: 12px; color: var(--ink-2); }
+.mtop .where .machl { display: inline-flex; align-items: center; gap: 4px; font: 12px var(--mono); color: var(--ink); text-decoration: underline dotted; text-underline-offset: 3px; }
+.phone .top .where { font-size: 11px; color: var(--rail-ink-2); white-space: nowrap; }
+/* the left column's footer: one row of two icon buttons, aligned with the rows above */
+.rail .foot { border-top: 1px solid var(--rail-line); padding: 6px 8px; display: flex; align-items: center; gap: 2px; }
+.rail .foot .fb { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 6px;
+  color: var(--rail-ink-2); font-size: 12px; white-space: nowrap; }
+.rail .foot .fb:hover, .rail .foot .fb.on { background: var(--rail-2); color: var(--rail-ink); }
+.rail .foot .fb.on { box-shadow: inset 0 0 0 1px var(--rail-line); }
+.rail .foot .fb:last-child { margin-left: auto; }
+.rail .foot .warn { color: var(--amber); }
+.rail .ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; flex: none; }
+.rail .lvl { display: flex; justify-content: space-between; align-items: center; margin: 2px 8px 4px; padding: 0 8px; }
+.rail .lvl .add { font-size: 14px; line-height: 20px; width: 22px; text-align: center; border-radius: 5px; color: var(--rail-ink-2); }
+.rail .lvl .add:hover { background: var(--rail-2); color: var(--rail-ink); }
