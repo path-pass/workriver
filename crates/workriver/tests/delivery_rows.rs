@@ -3,6 +3,8 @@
 //! names its row; the function says which rows it applied, so a case that reaches another
 //! row fails. The last test holds the table of `delivery::ROWS` against the document's.
 
+mod node;
+
 use workriver::delivery::{Change, Event, FileShows, Kind, NotWritten, Object, ROWS, Reason, Report, Sender, State, TurnEnd, step};
 use workriver::ids::AgentId;
 
@@ -84,7 +86,8 @@ fn row_06b_arrival_with_a_take_back_asked() {
 fn row_06c_a_close_of_a_closed_generation_is_known_true() {
     let c = to("6c", None, C, Event::Arrive { void: false, object: Object::Done });
     assert_eq!((c.to, c.fence), (Some(Effect), false));
-    assert_eq!(to("6c", Some(Waiting), C, Event::CloseDone).to, Some(Effect));
+    let inherited = to("6c", Some(Waiting), C, Event::CloseDone);
+    assert_eq!((inherited.to, inherited.settle), (Some(Effect), false), "a completion it inherits settles nothing of its own");
     assert!(step(Some(Waiting), M, &Event::CloseDone, &user()).is_none());
 }
 
@@ -125,6 +128,8 @@ fn row_10_a_death_leaves_a_waiting_message_or_close() {
 fn row_11_the_echo_makes_a_message_taken() {
     let c = to("11", Some(Handed), M, Event::Report(Report::Prompted { turn: 4 }));
     assert_eq!((c.to, c.turn), (Some(Taken), Some(4)));
+    let c = to("11", Some(Handed), St, Event::Report(Report::Interrupted));
+    assert_eq!((c.to, c.turn), (Some(Taken), None), "a stop's first step: the interrupt was written");
 }
 
 #[test]
@@ -137,17 +142,19 @@ fn row_12_the_same_sidecar_connecting_again_changes_nothing() {
 fn row_13_the_kinds_evidence_of_done() {
     let c = to("13", Some(Handed), A, Event::Report(Report::Answered));
     assert_eq!((c.to, c.settle), (Some(Effect), true));
-    let stopped = Event::Report(Report::TurnEnded { how: TurnEnd::Interrupted, by_this: true });
-    assert_eq!(to("13", Some(Handed), St, stopped).to, Some(Effect));
     assert_eq!(to("13", Some(Handed), C, Event::Report(Report::Closed)).to, Some(Effect));
+    for by_this in [true, false] {
+        for how in [TurnEnd::Finished, TurnEnd::Interrupted, TurnEnd::Unknown] {
+            assert!(step(Some(Handed), St, &Event::Report(Report::TurnEnded { how, by_this }), &user()).is_none(), "a stop not yet written is not decided by its turn's end");
+        }
+    }
 }
 
 #[test]
-fn row_14_refused_outright_or_a_stop_whose_turn_ended_otherwise() {
+fn row_14_refused_outright() {
     let c = to("14", Some(Handed), M, Event::Report(Report::Refused));
     assert_eq!((c.to, c.reason, c.rows.clone()), (Some(NoEffect), Some(Reason::Refused), vec!["14", "24"]));
-    let otherwise = Event::Report(Report::TurnEnded { how: TurnEnd::Finished, by_this: false });
-    assert_eq!(to("14", Some(Handed), St, otherwise).reason, Some(Reason::EndedOtherwise));
+    assert_eq!(to("14", Some(Handed), St, Event::Report(Report::Refused)).reason, Some(Reason::Refused));
 }
 
 #[test]
@@ -156,6 +163,7 @@ fn row_14a_no_attempt_was_made_so_it_waits_again() {
     assert_eq!((c.to, c.not_made, c.handed_to, c.notify, c.more), (Some(Waiting), true, None, false, true), "handed_to is kept: it is not written again");
     for k in [M, A, St, C] {
         assert_eq!(to("14a", Some(Handed), k, Event::Report(Report::NotWritten(NotWritten::CannotRead))).to, Some(Waiting));
+        assert_eq!(to("14a", Some(Handed), k, Event::Report(Report::NotWritten(NotWritten::InProgress))).to, Some(Waiting));
     }
 }
 
@@ -185,7 +193,8 @@ fn row_17_a_dead_generation_is_decided_by_its_file() {
     assert_eq!(dead(Handed, St, FileShows::NoMark).reason, Some(Reason::TurnEnded));
     assert_eq!(dead(Handed, St, FileShows::Mark).to, Some(Unknown));
     assert_eq!(dead(Handed, A, FileShows::Unreadable).to, Some(Unknown));
-    assert!(step(Some(Handed), C, &Event::Dead(FileShows::NoMark), &user()).is_none(), "a close is rows 18 and 18a");
+    assert_eq!(dead(Taken, St, FileShows::NoMark).to, Some(Unknown), "a taken stop's interrupt is known written");
+    assert_eq!(by("18", Some(Handed), C, Event::Dead(FileShows::NoMark), user()).to, Some(Handed), "a close is rows 18 and 18a");
 }
 
 #[test]
@@ -199,6 +208,8 @@ fn row_18_the_daemon_makes_a_close_of_a_dead_generation() {
     let c = to("18", Some(Waiting), C, Event::Hand { generation: 2, daemon: true });
     assert_eq!((c.to, c.handed_to, c.sweep), (Some(Handed), Some(2), true));
     assert!(step(Some(Waiting), M, &Event::Hand { generation: 2, daemon: true }, &user()).is_none(), "only a close is the daemon's to make");
+    let c = to("18", Some(Handed), C, Event::Dead(FileShows::Unreadable));
+    assert_eq!((c.to, c.sweep, c.notify), (Some(Handed), true, false), "a close handed to the dead generation stays handed, and the sweep starts");
 }
 
 #[test]
@@ -222,6 +233,8 @@ fn row_20_a_handed_thing_cannot_be_taken_back() {
 #[test]
 fn row_21_the_first_output_is_effect() {
     assert_eq!(to("21", Some(Taken), M, Event::Report(Report::Used)).to, Some(Effect));
+    let c = to("21", Some(Taken), St, Event::Report(Report::TurnEnded { how: TurnEnd::Interrupted, by_this: true }));
+    assert_eq!((c.to, c.settle), (Some(Effect), true), "a stop's second step: its turn ended interrupted by it");
 }
 
 #[test]
@@ -229,11 +242,18 @@ fn row_22_the_turn_ended_with_no_output() {
     let ended = |how| to("22", Some(Taken), M, Event::Report(Report::TurnEnded { how, by_this: true })).reason;
     assert_eq!(ended(TurnEnd::Finished), Some(Reason::NoOutput));
     assert_eq!(ended(TurnEnd::Interrupted), Some(Reason::Stopped));
+    for how in [TurnEnd::Finished, TurnEnd::Interrupted] {
+        let c = to("22", Some(Taken), St, Event::Report(Report::TurnEnded { how, by_this: false }));
+        assert_eq!((c.to, c.reason), (Some(NoEffect), Some(Reason::EndedOtherwise)), "decision 120");
+    }
 }
 
 #[test]
 fn row_23_the_harness_went_with_no_output_seen() {
     assert_eq!(to("23", Some(Taken), M, Event::Report(Report::TurnEnded { how: TurnEnd::Unknown, by_this: true })).to, Some(Unknown));
+    for by_this in [true, false] {
+        assert_eq!(to("23", Some(Taken), St, Event::Report(Report::TurnEnded { how: TurnEnd::Unknown, by_this })).to, Some(Unknown));
+    }
 }
 
 #[test]
@@ -300,7 +320,7 @@ fn events() -> Vec<Event> {
     ] {
         all.push(Event::Report(r));
     }
-    for n in [NotWritten::Closed, NotWritten::HarnessGone, NotWritten::RequestEnded, NotWritten::CannotRead] {
+    for n in [NotWritten::Closed, NotWritten::HarnessGone, NotWritten::RequestEnded, NotWritten::CannotRead, NotWritten::InProgress] {
         all.push(Event::Report(Report::NotWritten(n)));
     }
     for how in [TurnEnd::Finished, TurnEnd::Interrupted, TurnEnd::Unknown] {
@@ -340,56 +360,21 @@ fn no_transition_is_outside_the_table() {
     assert_eq!(used, all, "every row but 24 (which goes with another) is reached");
 }
 
+fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
+    v.sort();
+    v
+}
+
 /// `ROWS` is section 4's table: the same row numbers, and for each its From, Kinds and To.
 #[test]
 fn the_rows_are_the_documents() {
-    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/design/next/delivery.md")).unwrap();
-    let start = doc.find("| # | From | Event | Kinds | Actor | Written, in this order | To | By |").unwrap();
-    let rows: Vec<Vec<&str>> = doc[start..].lines().skip(2).take_while(|l| l.starts_with('|')).map(|l| l.split('|').map(str::trim).collect()).collect();
-    assert_eq!(rows.iter().map(|r| r[1]).collect::<Vec<_>>(), ROWS.iter().map(|r| r.id).collect::<Vec<_>>());
-    let states = |cell: &str| -> Vec<Option<State>> {
-        let mut v: Vec<Option<State>> = Vec::new();
-        if cell.contains("—") || cell.contains("not arrived") || cell.contains("unchanged") {
-            v.push(None);
-        }
-        for word in cell.split('`').skip(1).step_by(2) {
-            let s = [("unclaimed", Unclaimed), ("waiting", Waiting), ("handed", Handed), ("taken", Taken), ("effect", Effect), ("no_effect", NoEffect), ("unknown", Unknown), ("taken_back", TakenBack), ("moot", Moot)]
-                .into_iter()
-                .find(|(n, _)| *n == word)
-                .unwrap_or_else(|| panic!("state {word}"));
-            v.push(Some(s.1));
-        }
-        v
-    };
-    let kinds = |cell: &str| -> Vec<Kind> {
-        if cell == "all" {
-            return vec![M, A, St, C];
-        }
-        cell.split(' ').map(|k| match k {
-            "M" => M,
-            "A" => A,
-            "St" => St,
-            "C" => C,
-            other => panic!("kind {other}"),
-        }).collect()
-    };
-    for (r, row) in rows.iter().zip(ROWS) {
-        let mut want_kinds = kinds(r[4]);
-        let mut have_kinds = row.kinds.to_vec();
-        want_kinds.sort();
-        have_kinds.sort();
-        assert_eq!(want_kinds, have_kinds, "row {}: kinds", row.id);
-        let mut to = states(r[7]);
-        let mut have_to = row.to.to_vec();
-        to.sort();
-        have_to.sort();
-        assert_eq!(to, have_to, "row {}: to", row.id);
+    let doc = node::doc::rows();
+    assert_eq!(doc.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ROWS.iter().map(|r| r.id).collect::<Vec<_>>());
+    for (d, row) in doc.iter().zip(ROWS) {
+        assert_eq!(sorted(d.kinds.clone()), sorted(row.kinds.to_vec()), "row {}: kinds", row.id);
+        assert_eq!(sorted(d.to.clone()), sorted(row.to.to_vec()), "row {}: to", row.id);
         if row.id != "24" {
-            let mut from = states(r[2]);
-            let mut have_from = row.from.to_vec();
-            from.sort();
-            have_from.sort();
-            assert_eq!(from, have_from, "row {}: from", row.id);
+            assert_eq!(sorted(d.from.clone()), sorted(row.from.to_vec()), "row {}: from", row.id);
         }
     }
 }

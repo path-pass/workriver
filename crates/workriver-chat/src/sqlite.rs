@@ -38,6 +38,24 @@ const ORDER: Table = Table {
     streams: Streams::Either,
 };
 
+/// Next's first `message`, before the order number.
+const MESSAGE_V1: Table = Table {
+    name: "message",
+    columns: &[
+        "id", "owner", "created_at", "project_id", "intent_id", "thread_root", "author", "author_generation", "author_turn", "kind", "text", "record_kind", "record_id", "recipient", "recipient_side", "ord", "void_at", "resend_of",
+    ],
+    key: &["id"],
+    streams: Streams::Either,
+};
+
+/// Next's receipts, which version 2 removes.
+const DELIVERY_V1: Table = Table {
+    name: "chat_delivery",
+    columns: &["message_id", "recipient", "owner", "created_at", "updated_at", "agent_id", "generation", "turn", "progress", "reason", "result"],
+    key: &["message_id", "recipient", "owner"],
+    streams: Streams::Either,
+};
+
 const READ: Table = Table {
     name: "chat_read",
     columns: &["project_id", "intent_id", "thread_root", "owner", "created_at", "updated_at", "upto"],
@@ -47,25 +65,32 @@ const READ: Table = Table {
 
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
 /// ([`workriver_store::Schema::with_part`]): its synced tables at each version with the step
-/// that makes them (version 1 creates every table and index). It has no derived table.
+/// that makes them. Version 1 is next's first (with the receipts and the derived tables of the
+/// lookup they served); version 2 gives what was delivery's to `delivery` (delivery.md): the
+/// receipts and those tables go, a message to an agent carries its order number.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![MESSAGE, ORDER, READ], step: create }], derived: &[] }
+    Part {
+        versions: vec![Version { tables: vec![MESSAGE_V1, ORDER, DELIVERY_V1, READ], step: create_v1 }, Version { tables: vec![MESSAGE, ORDER, READ], step: to_v2 }],
+        derived: &[],
+    }
 }
 
-/// Creates chat's tables and indexes (the step of schema version 1).
-fn create(c: &Connection) -> rusqlite::Result<()> {
+/// Creates chat's tables and indexes as next's first version had them (the step of schema
+/// version 1); kept as it was, for every database is made by the steps in order.
+fn create_v1(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE message(
              id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
              project_id TEXT NOT NULL, intent_id TEXT, thread_root TEXT,
              author TEXT NOT NULL, author_generation INTEGER, author_turn INTEGER,
              kind TEXT NOT NULL, text TEXT NOT NULL, record_kind TEXT, record_id TEXT,
-             recipient TEXT, recipient_side TEXT, ord INTEGER, void_at TEXT, resend_of TEXT,
-             order_no INTEGER);
+             recipient TEXT, recipient_side TEXT, ord INTEGER, void_at TEXT, resend_of TEXT);
          CREATE INDEX message_intent ON message(intent_id, ord, created_at, id);
          CREATE INDEX message_project ON message(project_id, ord, created_at, id) WHERE intent_id IS NULL;
+         CREATE INDEX message_recipient ON message(recipient, ord, created_at, id);
+         CREATE INDEX message_spoken ON message(recipient, ord, project_id, intent_id);
+         CREATE INDEX message_timed ON message(recipient, ord, project_id, intent_id, created_at, id);
          CREATE INDEX message_side ON message(recipient_side, ord);
-         CREATE INDEX message_voided ON message(recipient_side, id) WHERE void_at IS NOT NULL;
          CREATE INDEX message_turn ON message(author, author_generation, author_turn);
          CREATE INDEX message_resend ON message(resend_of) WHERE resend_of IS NOT NULL;
          CREATE TABLE chat_order(
@@ -76,11 +101,50 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX chat_order_place ON chat_order(project_id, intent_id, thread_root, pos);
          CREATE INDEX chat_order_last ON chat_order(project_id, intent_id, owner, pos);
          CREATE INDEX chat_order_mention ON chat_order(project_id, intent_id, thread_root, owner, pos) WHERE at_human = 1;
+         CREATE TABLE chat_delivery(
+             message_id TEXT NOT NULL, recipient TEXT NOT NULL, owner TEXT NOT NULL,
+             created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+             agent_id TEXT, generation INTEGER, turn INTEGER,
+             progress TEXT NOT NULL, reason TEXT, result TEXT,
+             PRIMARY KEY (message_id, recipient, owner));
+         CREATE INDEX chat_delivery_agent ON chat_delivery(agent_id, progress, reason);
+         CREATE INDEX chat_delivery_busy ON chat_delivery(agent_id) WHERE progress = 'accepted' OR (progress = 'unconfirmed' AND reason IS NULL);
+         CREATE INDEX chat_delivery_turn ON chat_delivery(agent_id, generation, turn);
+         CREATE INDEX chat_delivery_open ON chat_delivery(owner, progress, reason);
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
              upto INTEGER NOT NULL,
-             PRIMARY KEY (project_id, intent_id, thread_root, owner));",
+             PRIMARY KEY (project_id, intent_id, thread_root, owner));
+         CREATE TABLE chat_settled(
+             recipient TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT NOT NULL, side TEXT NOT NULL,
+             arrived INTEGER NOT NULL, at TEXT NOT NULL, at_id TEXT NOT NULL,
+             orderer TEXT NOT NULL, placed INTEGER NOT NULL, passed INTEGER NOT NULL,
+             PRIMARY KEY (recipient, project_id, intent_id));
+         CREATE TABLE chat_settled_input(
+             recipient TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT NOT NULL, side TEXT NOT NULL, ord INTEGER NOT NULL,
+             PRIMARY KEY (recipient, project_id, intent_id));",
+    )
+}
+
+/// The step of schema version 2. The receipts (`chat_delivery`) and the derived tables of the
+/// lookup they served go: what became of a message sent to an agent is `delivery`'s. A message
+/// to an agent gets the order number `post` writes (`order_no` in lib.rs) from who wrote it:
+/// the user and the system 1000. For an agent the number is its role's, which next's records
+/// never held; it gets 4000, the order of the last, so a message whose writer's role is not
+/// known never goes before one whose is.
+fn to_v2(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(
+        "DROP TABLE chat_delivery;
+         DROP TABLE chat_settled;
+         DROP TABLE chat_settled_input;
+         DROP INDEX message_recipient;
+         DROP INDEX message_spoken;
+         DROP INDEX message_timed;
+         ALTER TABLE message ADD COLUMN order_no INTEGER;
+         UPDATE message SET order_no = CASE WHEN author IN ('human', 'system') THEN 1000 ELSE 4000 END
+          WHERE recipient IS NOT NULL AND recipient <> 'human';
+         CREATE INDEX message_voided ON message(recipient_side, id) WHERE void_at IS NOT NULL;",
     )
 }
 
@@ -738,7 +802,8 @@ mod tests {
 
     fn db() -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        create(&c).unwrap();
+        create_v1(&c).unwrap();
+        to_v2(&c).unwrap();
         c
     }
 

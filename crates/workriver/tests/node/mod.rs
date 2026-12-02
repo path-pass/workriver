@@ -23,6 +23,7 @@ pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 pub mod stand;
 pub mod world;
 pub mod deliver;
+pub mod doc;
 
 pub use stand::Stand;
 
@@ -47,10 +48,11 @@ fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     stand::v1(conn)
 }
 
-/// The modules' schema as `node` puts it together: chat's whole share is one call.
+/// The modules' schema as `node` puts it together: chat's whole share is one call. Version 2
+/// is chat's and delivery's (the others have nothing to change).
 pub fn schema() -> Schema {
     let tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat();
-    Schema::new(vec![Version { tables, step: v1 }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap().with_part(workriver::delivery::sqlite::part()).unwrap()
+    Schema::new(vec![Version { tables: tables.clone(), step: v1 }, Version { tables, step: |_| Ok(()) }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap().with_part(workriver::delivery::sqlite::part()).unwrap()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests

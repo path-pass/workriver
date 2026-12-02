@@ -28,7 +28,7 @@ pub struct Model {
     /// The generations known closed: a close of one of them is known true at once.
     pub closed: HashSet<(AgentId, u32)>,
     /// Requests that ended or were answered.
-    pub ended: HashSet<String>,
+    pub ended: HashSet<u64>,
     /// Turns that ended, of (agent, generation).
     pub turns_ended: HashSet<(AgentId, u32, u32)>,
     /// The take-backs asked of things that are not messages.
@@ -173,6 +173,20 @@ impl Keeper {
     /// Posts `text` in the team's channel as `who`, to `to`, from the side a post of that
     /// author is written on (the user's and the manager's in P, with an `ord`).
     pub fn post(&self, crew: &Crew, who: workriver_chat::Who, to: Recipient, text: &str) -> workriver::ids::MessageId {
+        self.post_at(&crew.team.intent, None, None, who, to, text)
+    }
+
+    /// Posts `text` in an intent's channel, in the thread of `root` if one, in `turn` if
+    /// one, as `who`, to `to`.
+    pub fn post_at(
+        &self,
+        intent: &workriver::ids::IntentId,
+        root: Option<&workriver::ids::MessageId>,
+        turn: Option<&workriver_chat::Turn>,
+        who: workriver_chat::Who,
+        to: Recipient,
+        text: &str,
+    ) -> workriver::ids::MessageId {
         use workriver_chat::{AuthorTurn, Channel, Place, Places, Routing, Scope, Who};
         use workriver_unit::Side;
         let n = &self.w.n;
@@ -188,18 +202,24 @@ impl Keeper {
             _ => self.me(),
         };
         let scope = Scope { who, read: Places::All, post: Places::All, hub };
-        let place = Place { channel: Channel::Intent(crew.team.intent.clone()), root: None };
+        let place = Place { channel: Channel::Intent(intent.clone()), root: root.cloned() };
         n.b.write(&side, |u| {
             let ord = if side == Side::Project { Some(workriver::inputs::Counter::next_ord(n.stand, u)?) } else { None };
             let routing = Routing { side: (to != Recipient::Human).then(|| at.clone()), recipient: Some(to.clone()), ord };
-            n.chat.post(u, &scope, place.clone(), text, routing, AuthorTurn(None), None).map_err(workriver::access::Error::from)
+            n.chat.post(u, &scope, place.clone(), text, routing, AuthorTurn(turn.cloned()), None).map_err(workriver::access::Error::from)
         })
         .unwrap()
     }
 
+    /// Runs a delivery entry in one unit of `side`, as the consumer does after checking its
+    /// binding there.
+    pub fn on<T>(&self, side: &workriver_unit::Side, f: impl Fn(&Deliveries<'_, Sqlite>, &mut Unit<'_>) -> Result<T, Fault>) -> T {
+        self.w.n.b.write(side, |u| f(&self.d(), u)).unwrap()
+    }
+
     /// Everything addressed to `side` arrives (P's as current).
     pub fn arrive(&self, side: &workriver_unit::Side) -> delivery::Done {
-        self.d().arrive_messages(side, true, 500).unwrap()
+        self.on(side, |d, u| d.arrive_messages(u, true, 500))
     }
 
     pub fn row(&self, side: &workriver_unit::Side, thing: &ThingId) -> Delivery {

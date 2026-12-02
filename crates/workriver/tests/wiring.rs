@@ -109,28 +109,28 @@ fn seat(k: &Keeper, lead: &AgentId) {
 /// free sidecar takes, is handed the first by the two numbers, writes the prompt and sees the
 /// model's first output; its turn runs. None when nothing waits for it.
 fn start(k: &Keeper, agent: &AgentId, side: &Side) -> Option<(MessageId, String, Turn, String)> {
-    k.d().arrive_messages(side, true, 500).unwrap();
+    k.on(side, |d, u| d.arrive_messages(u, true, 500));
     let generation = k.w.n.stand_agent(agent).generation;
     let free = Situation { free: true, turn: None, open: Vec::new() };
     let carries = Carries { what: vec!["prompt".into()], answers: Vec::new() };
-    let ask = k.d().take(side, agent, generation, &free, &carries).unwrap()?;
+    let ask = k.on(side, |d, u| d.take(u, agent, generation, &free, &carries)).0?;
     let What::Prompt { text } = ask.what else { panic!("a message is handed as a prompt: {ask:?}") };
     let n = TURNS.fetch_add(1, Ordering::Relaxed);
-    k.d().report(side, agent, generation, &ask.action, Report::Prompted { turn: n }).unwrap();
-    k.d().report(side, agent, generation, &ask.action, Report::Used).unwrap();
+    k.on(side, |d, u| d.report(u, agent, generation, &ask.action, Report::Prompted { turn: n }));
+    k.on(side, |d, u| d.report(u, agent, generation, &ask.action, Report::Used));
     let id = ask.action.strip_prefix("prompt:").and_then(|r| r.split('/').next()).expect("a prompt's action names its message");
     Some((MessageId::parse(id).unwrap(), text, Turn { agent: agent.clone(), generation, n }, ask.action))
 }
 
 /// The turn a prompt started ends, the sidecar having seen its posts as `posts` says.
-fn end_turn(k: &Keeper, side: &Side, turn: &Turn, action: &str, posts: Posts) {
-    k.d().turn_ended(side, turn, TurnEnd::Finished, Some(action), None, posts).unwrap();
+fn end_turn(k: &Keeper, side: &Side, turn: &Turn, posts: Posts) {
+    k.on(side, |d, u| d.turn_ended(u, turn, TurnEnd::Finished, None, posts));
 }
 
 /// The next message for `agent`, handed over whole: prompted, and its turn ended.
 fn hand_over(k: &Keeper, agent: &AgentId, side: &Side) -> Option<(MessageId, String)> {
-    let (id, form, turn, action) = start(k, agent, side)?;
-    end_turn(k, side, &turn, &action, Posts::Unknown);
+    let (id, form, turn, _) = start(k, agent, side)?;
+    end_turn(k, side, &turn, Posts::Unknown);
     Some((id, form))
 }
 
@@ -303,14 +303,14 @@ fn a_record_s_post_carries_its_author_s_certain_turn_and_answers_the_delivery_of
 
     // Its assignment handed over; in that turn the worker delivers, the entry certain of the
     // turn: the note carries it, and when the turn ends the assignment was answered.
-    let (m, _, turn, action) = start(&k, &worker.id, &on_me).unwrap();
+    let (m, _, turn, _) = start(&k, &worker.id, &on_me).unwrap();
     // A turn of another generation, or of another agent, is not the caller's.
     let stale = Turn { generation: turn.generation + 1, ..turn.clone() };
     assert!(matches!(w.work().deliver(&wc.clone().in_turn(stale), &id, &note("x")), Err(Error::NotAllowed(_))));
     let theirs = Turn { agent: t.lead.id.clone(), ..turn.clone() };
     assert!(matches!(w.work().deliver(&wc.clone().in_turn(theirs), &id, &note("x")), Err(Error::NotAllowed(_))));
     w.work().deliver(&wc.clone().in_turn(turn.clone()), &id, &note("done in the turn")).unwrap();
-    end_turn(&k, &on_me, &turn, &action, Posts::Unknown);
+    end_turn(&k, &on_me, &turn, Posts::Unknown);
     let thread = replies(w, &t.intent, &task(w, &id).thread_root);
     assert_eq!((card(&thread[1]).0, card(&thread[1]).1, thread[1].author_turn), ("task", id.as_str(), Some((turn.generation, turn.n))));
     assert_eq!((&thread[0].id, delivery_of(&k, &on_me, &m).reply), (&m, Some(Reply::Answered)));
@@ -320,9 +320,9 @@ fn a_record_s_post_carries_its_author_s_certain_turn_and_answers_the_delivery_of
     let other = w.task(&t, Kind::Implement, None);
     w.work().assign(&t.tl, &other, &worker.id).unwrap();
     w.work().start_task(&wc, &other).unwrap();
-    let (m, _, turn, action) = start(&k, &worker.id, &on_me).unwrap();
+    let (m, _, turn, _) = start(&k, &worker.id, &on_me).unwrap();
     w.work().deliver(&wc, &other, &note("done, turn unknown")).unwrap();
-    end_turn(&k, &on_me, &turn, &action, Posts::Unknown);
+    end_turn(&k, &on_me, &turn, Posts::Unknown);
     let thread = replies(w, &t.intent, &task(w, &other).thread_root);
     assert_eq!((thread[1].author_turn, delivery_of(&k, &on_me, &m).reply), (None, Some(Reply::Ended)));
 
@@ -418,7 +418,7 @@ fn a_post_that_names_no_place_answers_where_its_turn_s_delivery_was() {
     let place = thread(&t.intent, &task(w, &id).thread_root);
 
     // `delivery` hands the assignment over and the prompt starts a turn.
-    let (m, _, turn, action) = start(&k, &worker.id, &on_me).unwrap();
+    let (m, _, turn, _) = start(&k, &worker.id, &on_me).unwrap();
     let chat = w.n.chat;
 
     // The worker answers without naming a place, in its turn: the entry asks `delivery` for
@@ -439,7 +439,7 @@ fn a_post_that_names_no_place_answers_where_its_turn_s_delivery_was() {
         .unwrap();
     assert_eq!(posted.0, place);
     // Its turn ends having posted there: the delivery was answered.
-    end_turn(&k, &on_me, &turn, &action, Posts::Complete);
+    end_turn(&k, &on_me, &turn, Posts::Complete);
     let in_thread = replies(w, &t.intent, &task(w, &id).thread_root);
     assert_eq!(in_thread.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), vec![m.clone(), posted.1.clone()]);
     assert_eq!(delivery_of(&k, &on_me, &m).reply, Some(Reply::Answered));
@@ -542,4 +542,35 @@ fn a_teamlead_taking_an_unassigned_task_gets_the_assignment_reply_through_chat()
     assert_eq!(in_thread.iter().map(card).collect::<Vec<_>>(), vec![("task", id.as_str(), lead, Some(Recipient::Agent(t.lead.id.clone())), Some(on_me.clone()))]);
     let to_lead: Vec<_> = handed(&k, &t.lead.id, &on_me).into_iter().map(|(m, _)| m).collect();
     assert_eq!(to_lead, vec![in_thread[0].id.clone()]);
+}
+
+#[test]
+fn a_blind_reviewer_is_handed_its_thread_and_nothing_out_of_it() {
+    // The recipient may see the message's place, by the scope rule chat reads with, asked in
+    // the unit of arrival: a blind reviewer reads its review's thread, root and replies.
+    let k = keeper();
+    let w = &k.w;
+    let on_me = Side::Machine(w.n.me.clone());
+    let t = w.team("blind");
+    let (worker, _) = w.worker(&t, &model("codex", None));
+    let implement = w.task(&t, Kind::Implement, None);
+    w.work().assign(&t.tl, &implement, &worker.id).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "review") }).unwrap();
+    w.work().assign(&t.tl, &review, &worker.id).unwrap();
+    let review_root = task(w, &review).thread_root;
+    let lead = workriver_chat::Who::Agent { id: t.lead.id.clone(), role: workriver::access::Role::Teamlead };
+    let in_thread = k.post_at(&t.intent, Some(&review_root), None, lead.clone(), Recipient::Agent(worker.id.clone()), "a reply in the review's thread");
+    let mention = k.post_at(&t.intent, None, None, lead, Recipient::Agent(worker.id.clone()), "out of its thread");
+
+    let got = handed(&k, &worker.id, &on_me);
+    let texts: Vec<_> = got.iter().map(|(_, form)| form.clone()).collect();
+    assert_eq!(got.len(), 2, "{texts:?}");
+    assert!(texts[0].contains(&format!("in the thread of message {review_root}")) && texts[0].ends_with("Assigned to you."), "the review's assignment: {}", texts[0]);
+    assert!(texts[1].ends_with("a reply in the review's thread"), "{}", texts[1]);
+    assert_eq!(got[1].0, in_thread);
+    let assigned = replies(w, &t.intent, &task(w, &implement).thread_root)[0].id.clone();
+    for m in [&assigned, &mention] {
+        let row = w.n.b.read(|v| k.d().delivery(v, &on_me, &node::deliver::thing(m))).unwrap().unwrap();
+        assert_eq!((row.state, row.reason), (workriver::delivery::State::Moot, Some(workriver::delivery::Reason::NotVisible)), "{m}");
+    }
 }

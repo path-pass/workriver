@@ -8,7 +8,7 @@ use workriver_chat::{Recipient, Reply, Source};
 use workriver_unit::{Backend, Fault, Side};
 
 use super::table::{Kind, Reason, Sender, State};
-use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
+use crate::ids::{AgentId, IntentId, MessageId, ProjectId, ThingId};
 
 /// The witness of a call from inside `delivery`.
 #[derive(Clone, Copy)]
@@ -39,20 +39,39 @@ pub struct Delivery {
     /// Empty while unclaimed, and in a `moot` for which the side found no agent.
     pub agent: Option<AgentId>,
     /// The object as named: an answer's generation and request, a stop's generation and
-    /// turn, a close's generation. A message's turn is the one its echo is in (row 11).
+    /// turn, a close's generation.
     pub generation: Option<u32>,
     pub turn: Option<u32>,
-    pub request: Option<String>,
+    /// An answer's request, as the sidecar numbers it.
+    pub request: Option<u64>,
+    /// Where the sender did it (decision 127): the message the act was made at (a message:
+    /// itself; an answer: the card of the request it answers). None: the act has no message
+    /// (a stop, a close), and it was made where its agent is.
+    pub at: Option<MessageId>,
     pub order_no: u32,
     pub arrival_no: i64,
     pub state: State,
     pub reason: Option<Reason>,
-    /// The last generation an attempt was recorded for.
+    /// The last generation an attempt was recorded for, of `agent`: an attempt is of (agent,
+    /// generation), so it is emptied with the agent.
     pub handed_to: Option<u32>,
     /// How many attempts were recorded and shown not made.
     pub not_made: u32,
     /// A message's, after its turn ended.
     pub reply: Option<Reply>,
+    /// A message's: the turn its echo was in (row 11), of the generation in `handed_to`.
+    pub taken_in: Option<u32>,
+}
+
+/// The object of B5's exclusion and of a seek by what evidence is about: a message's agent;
+/// an answer's request, a stop's turn and a close's generation, each of its agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Obj {
+    pub kind: Kind,
+    pub agent: AgentId,
+    pub generation: Option<u32>,
+    pub turn: Option<u32>,
+    pub request: Option<u64>,
 }
 
 /// What changed of `delivery`'s records. A notice may say more than changed, never less.
@@ -61,13 +80,14 @@ pub struct DeliveryChanged {
     pub deliveries: bool,
 }
 
-/// `delivery`'s port. Only `delivery` names it.
+/// `delivery`'s port. Only `delivery` names it. Every read seeks by what it is about and
+/// reads one page at most (code.md 4.6).
 pub trait Port: Backend {
     /// Writes a new delivery row as the unit's side's. Refused when `d.side` is not the
     /// unit's side, or the side already has a row for the thing.
     fn put(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
-    /// Writes what may change of a row: its state, reason, agent, turn, `handed_to`,
-    /// `not_made` and reply. Its kind, thing, sender, object and two numbers stay.
+    /// Writes what may change of a row: its state, reason, agent, `handed_to`, `not_made`,
+    /// reply and `taken_in`. Its kind, thing, sender, object and two numbers stay.
     fn update(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
     /// The side's row for a thing.
     fn get(&self, own: Own, view: &Self::View<'_>, side: &Side, thing: &ThingId) -> Result<Option<Delivery>, Fault>;
@@ -77,19 +97,30 @@ pub trait Port: Backend {
     /// At most `limit` of the agent's `waiting` rows on the side, by (order number, arrival
     /// number), after `after`.
     fn waiting(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, after: Option<(u32, i64)>, limit: u32) -> Result<Vec<Delivery>, Fault>;
-    /// The agent's rows on the side that are `handed` or `taken`.
-    fn in_progress(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId) -> Result<Vec<Delivery>, Fault>;
-    /// The agent's rows on the side that are `unknown`, handed to `generation`.
-    fn unknown(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault>;
+    /// At most `limit` rows of one object in one of `states`, by arrival number after
+    /// `after`.
+    #[allow(clippy::too_many_arguments)]
+    fn of_object(&self, own: Own, view: &Self::View<'_>, side: &Side, o: &Obj, states: &[State], after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    /// At most `limit` of the agent's rows handed to `generation` and in one of `states`, by
+    /// arrival number after `after`.
+    #[allow(clippy::too_many_arguments)]
+    fn handed_to(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32, states: &[State], after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
     /// At most `limit` `unclaimed` messages of a role in a channel, by arrival number after
     /// `after`.
     #[allow(clippy::too_many_arguments)]
     fn unclaimed(&self, own: Own, view: &Self::View<'_>, side: &Side, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
-    /// The message the agent took in that turn of that generation (row 11), if one.
-    fn turn_message(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32, turn: u32) -> Result<Option<Delivery>, Fault>;
-    /// How far arrival has looked in a source of messages on this machine (`delivery_seen`).
-    fn seen(&self, own: Own, view: &Self::View<'_>, source: Source) -> Result<Option<i64>, Fault>;
-    /// Moves the bound of arrival in a source; it never moves back.
+    /// At most `limit` of the messages the agent took in that turn of that generation (row
+    /// 11), by arrival number after `after`.
+    #[allow(clippy::too_many_arguments)]
+    fn turn_messages(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32, turn: u32, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    /// At most `limit` message deliveries on the side that can still move (`waiting`,
+    /// `unclaimed`) and whose take-back was asked: what the reaction to take-backs has left to
+    /// do, so a bounded pass always makes progress.
+    fn withdrawn(&self, own: Own, view: &Self::View<'_>, side: &Side, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    /// How far arrival on `side` has looked in a source of messages (`delivery_seen`): a
+    /// fact about (side, source).
+    fn seen(&self, own: Own, view: &Self::View<'_>, side: &Side, source: Source) -> Result<Option<i64>, Fault>;
+    /// Moves the bound of arrival on the unit's side in a source; it never moves back.
     fn put_seen(&self, own: Own, unit: &mut Self::Unit<'_>, source: Source, mark: i64) -> Result<(), Fault>;
     /// The side the unit writes for: the one that keeps what it writes.
     fn unit_side(&self, own: Own, unit: &Self::Unit<'_>) -> Side;
