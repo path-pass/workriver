@@ -1,8 +1,9 @@
-# next, revision 3.4: ownership, streams, ids, tables, transactions, packets
+# next, revision 3.5: ownership, streams, ids, tables, transactions, packets
 
 **Status: FIXED NOW.** Segment N1 builds on this file. The main document is
 [README.md](README.md). Chat's tables are in [chat.md](chat.md); the inputs' tables are in
-[inputs.md](inputs.md). How packets travel between machines is direction only
+[inputs.md](inputs.md); what a delivery is and how its row moves is
+[delivery.md](delivery.md), and its table is in section 6.2 here. How packets travel between machines is direction only
 ([sync.md](sync.md)); the shapes they need are fixed here.
 
 Each decision is marked **[one-way]** (hard to reverse once built on) or **[two-way]**
@@ -29,8 +30,9 @@ Every machine has one SQLite file, the main database. Every row of every synced 
   "not here". **[one-way]**
 - **Two machines that each wrote a valid row never stop each other's stream.** So every
   primary key and every unique index of a synced table is either the writer-made `id` alone,
-  or contains `owner`. **[one-way]** (A receipt's key is the input's id *and* `owner`; who
-  may write it is checked when it is read, sections 2 and [inputs.md](inputs.md) 1.1.)
+  or contains `owner`. **[one-way]** (A delivery's and a receipt's key is the thing's id
+  *and* `owner`; who may write it is checked when it is read, sections 2 and
+  [inputs.md](inputs.md) 1.1.)
 - **`owner` is compared as exact text**: `hub`, or a machine's id in its one canonical
   spelling (lower-case UUID), with SQLite's binary collation in every key and unique index.
   Two different owners are never equal. **[one-way]**
@@ -46,21 +48,22 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 |---|---|---|
 | `hub`, `machine`, `project`, **`repository`**, `project_machine`, `intent`, `todo` | P | Project-level decisions. A project's list of repositories is the project's |
 | **`merge`: the place of a merge request in the order, and "your turn"** | P | The manager's coordination across intents |
-| `counter` (the inputs' `ord`) | P | Moved in the input's own transaction; goes with the role |
+| `counter` `ord` (the inputs' `ord`) | P | Moved in the input's own transaction; goes with the role |
+| `counter` `arrival` (the arrival numbers of deliveries) | The stream of the delivery rows it numbers: P for the page machine's side, M(machine) for a machine | Moved in the arrival's own transaction ([delivery.md](delivery.md) section 4.1) |
 | Every input of the user: a channel message, `gate_answer`, `approval_answer`, `agent_order` | P | The user writes only on the page machine |
 | The user's read position (`chat_read`) | P | The user's |
 | A manager's business writes (an intent made, delegated, abandoned; a merge request queued, given its turn, sent back) | P | The manager acts for the project |
 | A manager's words in any channel, **also in the channel of an intent that runs on the page machine itself** | P | The manager's speech is the project's, wherever the intent runs |
-| **A delivery to a manager** (`chat_delivery` whose recipient is the manager) | **P** | The page machine's side handles and receipts it; the receipt moves with the role |
+| **A delivery to a manager**: a message for it, an answer to its request, a stop or a close of it (`delivery`) | **P** | The page machine's side keeps it; the row moves with the role |
 | The order row (`chat_order`) of a message in the project channel | P | The page machine orders the project channel |
 | `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `merge_request`, `note` (`commit_link` is not in N1) | M(team's machine) | The team's work |
 | **`merge_result`: which commit went in, or that the merge failed and why** | M(team's machine) | **The team merges, so the team records the result.** The manager never touches code |
 | A teamlead's or worker's words, in its intent's channel or a thread of it | M(that agent's machine) | An agent's speech belongs to the machine it runs on |
-| **A delivery to a teamlead or a worker** | M(that agent's machine) | The team's machine handles and receipts it |
+| **A delivery to a teamlead or a worker** (`delivery`, the four kinds) | M(that agent's machine) | The team's machine keeps it |
 | The order row of a message in an intent channel or its threads | M(team's machine) | The team's machine orders its channel |
 | `agent` (every agent, **the manager's too**) | M(the machine it runs on) | A fact about a process on that machine |
 | `approval` (a request; **a manager's too**) | M(the agent's machine) | Raised by a process on that machine |
-| `gate_receipt`, `approval_receipt`, `order_receipt` | M(the machine the input names) | The handler's own record |
+| `gate_receipt`; `order_receipt` (a sweep's only) | M(the machine the input names) | The handler's own record. An answer, a stop and a close have no receipt: their row is `delivery` |
 | A system message | The stream of the transaction that produces it | It is written with the record it shows |
 | `machine_harness`, `reminder` | M(that machine) | Observed there |
 | `attachment` | P when the user uploaded it; else M(the uploading agent's machine) | The uploader's |
@@ -68,7 +71,7 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 - The user as a recipient has no delivery row: only the read position.
 - On the page machine two streams are written: P, and M(page machine) for what runs there.
   The same machine, two streams, never mixed in one transaction (section 4).
-- A manager's input and the manager's receipt for it are both in P, in two transactions.
+- A manager's input and the delivery row for it are both in P, in two transactions.
 
 ## 3. Ids and display numbers
 
@@ -90,10 +93,11 @@ always runs on the page machine). The **team's machine**: its teamlead and worke
 - Order between rows written on different machines is never taken from ids or clocks. Where an
   order matters it is a stored integer assigned by one machine: `ord` for inputs
   ([inputs.md](inputs.md) section 1), `pos` for messages ([chat.md](chat.md) section 3).
-  **[one-way]** One exception, which is not an order that matters: when one agent has waiting
-  messages from different channels, they are handed over by `created_at`, then `id`
-  ([chat.md](chat.md) section 3). That is a fixed tie-break evaluated on one machine, so that
-  the choice is the same every time; it claims nothing about which was written first.
+  **[one-way]** The order in which deliveries are handed to one agent is two such integers:
+  the order number, stored with the thing by the machine that writes it, and the arrival
+  number, given by the side that keeps the delivery
+  ([delivery.md](delivery.md) section 6). There is no tie-break by `created_at` or `id`
+  anywhere.
 
 ## 4. Transactions
 
@@ -300,9 +304,12 @@ the writer-made id; a table whose key is something else says so. `+u` marks a ta
 `how`: `first` / `switch` / `emergency` / `keep`. The row with the highest `n` holds
 ([sync.md](sync.md) section 5). **[one-way]**: the number.
 
-**`counter`** — key: `name`, `owner`. One row, `name = 'ord'`, `next` INTEGER.
-The counter moves in the input's own transaction. Within the same copy of P, an input
-that arrives has an `ord` above every input already here.
+**`counter`** — key: `name`, `owner`. `next` INTEGER. In P two rows: `ord`, and `arrival`
+for the deliveries the page machine's side keeps. (Each machine has its own `arrival` row
+in its machine stream: the table is registered for either kind of stream.)
+The `ord` counter moves in the input's own transaction. Within the same copy of P, an input
+that arrives has an `ord` above every input already here. The `arrival` counter moves in
+the unit that gives a delivery its row ([delivery.md](delivery.md) section 4.1).
 
 **`machine`** `+u` — `name`; `state`: `active` / `removed`.
 
@@ -461,6 +468,53 @@ transaction that wrote this row; written with the row and never updated, so no l
 of the `merge` row alters what the team saw). At most one per
 request on a machine; the page reads the one written by the request's own machine.
 
+**`delivery`** `+u` — one row per thing sent to an agent: its whole state
+([delivery.md](delivery.md)). Key: `thing_id`, `owner`. In P when the agent is a manager,
+else in the stream of the agent's machine (section 2). **Only a row whose `owner` is the
+side the thing names is read.** **[one-way]** for: one row per thing, one `state` column,
+the two numbers.
+
+| Column | | Written by, and when |
+|---|---|---|
+| `kind` | `message` / `answer` / `stop` / `close` | At arrival. Never changes |
+| `thing_id` | The id of the `message`, the `approval_answer` or the `agent_order`. For a thing written on its own side with no input row (a teamlead's stop or close, workriver's own close): an id made for it | At arrival. Never changes |
+| `origin` | `row`: the thing has a row of its own. `local`: this row is the whole thing | At arrival |
+| `by?` | For `local`: who asked (an agent's id, `workriver`) | At arrival |
+| `recipient?`, `project_id`, `intent_id?` | A message: its recipient as written, and its channel, so that a role's unclaimed messages are found | At arrival |
+| `agent_id?` | The agent. Empty while `unclaimed`, and in a `moot` for which the side found no agent | At arrival, or at the claim (row 3); emptied when a role's message goes back (row 9) |
+| `generation?`, `turn?`, `request?` | The object as named. An answer: the generation and the request. A stop: the generation and the turn. A close: the generation. A message names none; its `turn` is the turn its echo is in, set with `taken` | At arrival; a message's `turn` at row 11 |
+| `order_no` INTEGER | The order number, **copied from the thing's own row** (for `local`: computed in the writing unit). It is here so that one index orders by it; the port's write refuses a value that differs from the thing's | At arrival. Never changes |
+| `arrival_no` INTEGER | From this side's `arrival` counter | At arrival. Never changes, also when a role's message goes back to `unclaimed` |
+| `state` | `unclaimed` / `waiting` / `handed` / `taken` / `effect` / `no_effect` / `unknown` / `taken_back` / `moot` | The side that keeps it, by the rows of [delivery.md](delivery.md) section 4 and no other way |
+| `reason?` | Why, for `no_effect` and `moot` ([delivery.md](delivery.md) sections 4.1, 5.1) | With the state |
+| `handed_to?` INTEGER | The generation it was handed to | With `handed` (row 7), in the unit that commits before anything is sent |
+| `reply?` | A message only, after its turn ended: `answered` / `not_answered` / `ended` ([chat.md](chat.md) section 3.2). A fact about the turn, not a state | At the turn's end |
+
+Indexes (the SQLite backend's; **[two-way]**):
+
+| Index | Finds |
+|---|---|
+| (`owner`, `agent_id`, `order_no`, `arrival_no`) where `state = 'waiting'` | **The next for this agent that fits.** Read in order; the first row whose kind fits the situation is the one. A waiting stop or answer whose object ended was made `moot` in that object's own unit (row 9), so what is passed over is short, and every message has the same condition: the read stops at the first message when the sidecar is not free |
+| (`owner`, `agent_id`) where `state in ('handed', 'taken')` | What is in progress for an agent: the one message in progress (so no second is handed), and what `owed` carries |
+| (`owner`, `recipient`, `project_id`, `intent_id`, `arrival_no`) where `state = 'unclaimed'` | A role's messages when it gets a holder |
+
+**What went, and what stays because something else needs it.**
+
+| Was | Now |
+|---|---|
+| `chat_delivery`; `approval_receipt`; `order_receipt` for a stop and a close | **Gone.** One `delivery` row each |
+| `progress` and `result`, two columns, on those | **Gone.** One `state`. Of the results only a message's `answered` / `not_answered` / `ended` stays, as `reply`: the page's "read, not answered" and an agent's post without a place need the turn |
+| A close's result `failed` with what is left | **Gone as a result.** What a close left is `agent.close_outcome`, as before; the close is `effect` when the harness is gone |
+| The hand-over order (P first, then channel heads, then `created_at`, `id`) | **Gone.** The two numbers |
+| `chat_settled`, `chat_settled_input` (local, derived) | **Gone.** `delivery_seen` (6.3) is the one bound that is left |
+| The index on deliveries in progress per agent that served "is this agent busy" | **Gone** as that. The second index above serves "what is in progress" |
+| `message.resend_of` | **Stays as built, never set** (decision 113) |
+| `gate_receipt` | **Stays**: a gate answer is not sent to an agent |
+| `order_receipt` | **Stays for a sweep only**: a sweep names processes and the machine's daemon carries it out. Its two columns stay ([inputs.md](inputs.md) section 1.2) |
+| `approval` (the request, `pending` / `settled`) | **Stays**: a request goes from the agent to the user and is not a delivery |
+| The fence and `close_outcome` in `agent` | **Stay**: what the user closed only the user starts again, and what a close left |
+| `agent_position` | **Stays** |
+
 **`agent`** `+u`
 
 | Column | |
@@ -477,13 +531,14 @@ request on a machine; the page reads the one written by the request's own machin
 | `state` | `starting` / `idle` / `working` / `blocked` / `waiting_quota` / `lost` / `stopped` / `closed` |
 | `state_since`, `quota_until?` | |
 | `started_by` | An agent id, `human`, or `workriver` |
-| `closed_by?`, `closed_generation?`, `closed_try?` | Who closed it (`human`, an agent id, `workriver`), which generation, and its intent's `start_try` at that moment. **An agent the user closed is started again only by a start request of the user that is newer**. Written when the close is accepted (the fence), and they stay until the next close: they are that generation's |
-| `close_outcome?` | JSON, the outcome of the close of `closed_generation` and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Emptied when a close is accepted; a close is accounted for when it is set |
+| `closed_by?`, `closed_generation?`, `closed_try?` | Who closed it (`human`, an agent id, `workriver`), which generation, and its intent's `start_try` at that moment. **An agent the user closed is started again only by a start request of the user that is newer**. Written in the unit that gives the close its delivery row on this side (the fence), and they stay until the next close: they are that generation's |
+| `close_outcome?` | JSON, the outcome of the close of `closed_generation` and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Emptied when the fence is written; a close is accounted for when it is set |
 
 A start writes the row as `starting` with its new generation **before** anything is spawned:
-that row is the launch's claim. A user's or teamlead's close while it is `starting` is
-accepted and waits as a row. It comes first at hello, before any prompt. If the launch
-fails at its deadline, the close settles ([inputs.md](inputs.md) section 2.4). A new generation is
+that row is the launch's claim. A user's or teamlead's close while it is `starting` is a
+waiting close: it is handed when its generation binds, before anything else. If the launch
+fails at its deadline, the daemon carries the close out
+([delivery.md](delivery.md) section 9). A new generation is
 claimed only when the present one is known dead or its close is accounted for, so the row
 never owes anything for a generation it has left ([runtime.md](runtime.md) section 12.4).
 
@@ -519,12 +574,12 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
 | `agent_position` | `agents`' own, from N2: per agent (`agent_id`), the `generation` and the `seq` of the last sidecar notice applied, written in the last unit that notice needs. A notice at or below it is not applied again, and a new binding asks the sidecar for what follows it ([sidecar.md](sidecar.md) section 3.5). A new generation starts at 0, while the sidecar's file and its `seq` run on across generations: a sidecar sends only the rows of its own generation, so a position of 0 never brings an earlier generation's `stopped` or `closed` |
-| `chat_settled` | Chat's SQLite adapter records how far it may skip machine-stream messages for a recipient code in a channel on the answering side. It tracks arrival here, message time and id, the orderer's `pos`, and which arrivals those searches still cover. A message passed is settled (it has the receipt of the side it names), names another side for the role, or is still found by another search. |
-| `chat_settled_input` | For a recipient code, its lookup scope (all channels for an agent id, a project for a manager, an intent for a teamlead) and answering side, the `ord` through which every input is settled or names another side for the role. |
+| `delivery_seen` | The SQLite adapter of `delivery`: how far arrival has looked, so that it reads no history again (proposed, [delivery.md](delivery.md) F5). One row per synced table that holds things (`message`, `approval_answer`, `agent_order`) and source: for what was written in P, the `ord` through which every thing that names this side has its delivery row; for messages of a machine stream, the local rowid of `message` through which the same holds. A row above the bound that names this side and has no delivery row is what arrives next, in that order |
 
-Chat registers both tables as derived. They decide nothing about delivery. Any whole-content
-apply empties both (5.4), and the next lookup can answer from the records alone
-([chat.md](chat.md) section 3.2).
+`delivery` registers `delivery_seen` as derived. It decides nothing: a whole-content apply
+empties it (5.4), and arrival then looks from the start once, finding a delivery row for
+everything that had arrived. The local rowid is the order in which rows came to this
+machine, which is what "arrival" means; another backend gives that order its own way.
 
 An agent's output and its sidecar's record of actions are in none of these: they are a file
 of that agent ([runtime.md](runtime.md) section 3).
