@@ -71,7 +71,8 @@ Decided now, because the inputs' meaning rests on it **[one-way]**:
   answered from the record, and with no sidecar connected and the generation known dead the
   daemon reads that agent's file (section 12.2).
 - **The sidecar asks; the daemon never pushes a delivery.** The sidecar sends `take` when
-  it connects, when its situation changes, when it reads `more`, and after each `ask`.
+  it connects, when its situation changes (its harness coming up is one such change),
+  when it reads `more`, and after each `ask`.
   The daemon answers with one delivery that fits what the `take` says, or with nothing.
   **The sidecar holds nothing that waits**: a message waits in the database until the
   sidecar says it is free ([delivery.md](delivery.md) section 2).
@@ -551,8 +552,9 @@ spans two units of work with a wait between them.
 3. **The sidecar decides when it can take, and the daemon decides which.**
    - The sidecar sends **`take {free, turn?, open}`**: whether a message can be written
      now, the running turn, the open requests. It sends one when it has bound and read
-     `owed`, when its situation changes (a turn starts or ends, a request opens or
-     settles, the quota comes back), when it reads `more`, and after each `ask`.
+     `owed`, when its situation changes (**the harness comes up**, a turn starts or ends,
+     a request opens or settles, the quota comes back), when it reads `more`, and after
+     each `ask`.
    - On a `take` the consumer, in one unit: reads the agent's waiting deliveries in order
      (order number, then arrival number) and takes the first that fits: a close always; a
      stop whose turn is `take.turn`; an answer whose request is in `take.open`; a message
@@ -619,10 +621,10 @@ spans two units of work with a wait between them.
 
    | Step | On | In one unit | Then |
    |---|---|---|---|
-   | **Arrival** | "Rows changed", and the daemon's start | Gives a row to each thing that names this side and has none: `waiting`, `unclaimed`, `moot` or `taken_back`, with its arrival number; ends by row 9 what a newly arrived close, a settled request or an ended turn makes moot; applies a take-back to what still waits ([delivery.md](delivery.md) rows 3, 4, 6, 6a, 6b, 8, 9). One unit per thing, a bounded number per pass; if more remain it gives the queue a turn and goes on | Sends `more` to the bound sidecar of each agent that got a waiting delivery |
-   | **A take** | `take` on the bound connection | Hands at most one (item 3; row 7) | Sends `ask` |
-   | **A report** | A notice on the bound connection (12.3) | Writes the state the report gives ([delivery.md](delivery.md) section 5.1; rows 11, 13 to 16, 21 to 25), and what follows in the same unit: a request settled, the failure notice of row 24 | — |
-   | **A death** | An observation that says a generation is known dead (12.2) | Settles from its file what was handed to it (row 17); carries out a close that waits or was handed (row 18, after the sweep's `Swept`) | Only then may the next generation be claimed (12.4) |
+   | **Arrival** | "Rows changed", and the daemon's start | Gives a row to each thing that names this side and has none: `waiting`, `unclaimed`, `moot` or `taken_back`, with its arrival number; ends by row 9 what a newly arrived close, a settled request or an ended turn makes moot; applies a take-back to what still waits: "rows changed" of a table of things makes it read the things with `void_at` set whose delivery here is `unclaimed` or `waiting` ([delivery.md](delivery.md) section 4.2; rows 3, 4, 6, 6a, 6b, 6c, 8, 9). One unit per thing, a bounded number per pass; if more remain it gives the queue a turn and goes on | Sends `more` to the bound sidecar of each agent that got a waiting delivery |
+   | **A take** | `take` on the bound connection | Hands at most one (item 3; row 7). The unit reads the thing's `void_at` first: a thing taken back is `taken_back` and is not handed | Sends `ask` |
+   | **A report** | A notice on the bound connection (12.3) | Writes the state the report gives ([delivery.md](delivery.md) section 5.1; rows 11, 13 to 16 with 14a, 21 to 25), and what follows in the same unit: a request settled, the failure notice of row 24 | — |
+   | **A death** | An observation that says a generation is known dead (12.2) | Settles from its file what was handed to it (row 17; a file that cannot be read: `unknown`, and nothing waits for it). A close of it that waits: commits `handed`, its own hand (row 18) | Starts the sweep for a close of it that is `handed`; on `Swept`, `effect` (row 18a). Only then may the next generation be claimed (12.4) |
 
    **There is no walk of waiting messages and no look at who is idle.** Arrival asks
    nothing about any agent's state, so it is never held up by one; which delivery an agent
@@ -802,9 +804,9 @@ The runtime answers, for an agent and a generation:
 |---|---|---|---|
 | The consumer, at the daemon's start and when the agent's connection ends, for a row `idle`, `working`, `blocked`, `waiting_quota` or `lost` | Nothing. Whether it is idle or working is the sidecar's to say (`hello`, 12.3): **the check never writes `idle` or `working`** | `stopped` | `lost`; a row already `lost` stays |
 | A row `starting` with no child of this daemon for that generation: after a restart (X25, X11) | Its `hello` binds and gets `owed`. If its harness is already up, it reports that after `owed` for X11 | A new generation is claimed only with no close of it waiting or handed (12.4) | Stays `starting`; observed again at the agent's deadline |
-| A message, an answer or a stop handed to that generation (X6, X7) | In `owed`; the sidecar's report settles it | **Settled from the agent's file** ([delivery.md](delivery.md) section 5.2, row 17), before the next generation is claimed | Stays in progress |
+| A message, an answer or a stop handed to that generation (X6, X7) | In `owed`; the sidecar's report settles it | **Settled from the agent's file** ([delivery.md](delivery.md) section 5.2, row 17), before the next generation is claimed. A file that cannot be read or is gone settles it too: `unknown` (a stop: `moot`) | Stays in progress |
 | A message, an answer or a stop that waits | Handed at a `take` when it fits | A message keeps waiting for the agent's next generation; an answer or a stop is `moot` (row 9) | Stays `waiting` |
-| A close that waits or was handed | In `owed`; the sidecar closes at once | **The daemon carries it out** (row 18): it starts the sweep of the generation's marker under the close's action id (below) and writes `effect` on `Swept` | Stays as it is. Nothing is ended on a guess |
+| A close that waits or was handed | In `owed`; the sidecar closes at once | **The daemon carries it out**, in two steps: a waiting close is committed `handed` first (row 18: the daemon's own hand, so the page says "in progress"); then it starts the sweep of the generation's marker under the close's action id (below) and writes `effect` on `Swept` (row 18a) | Stays as it is. Nothing is ended on a guess |
 | Recovery (X10), `agent resume` (T17), a start again (X1, X12) | — | They act on a row `stopped`, or on a close accounted for; only `dead`, or the close's own outcome, writes those | Nothing: a `lost` agent is not recovered, resumed or started again |
 
 When the consumer starts that sweep it keeps "sweep under way" for the generation and
@@ -842,9 +844,9 @@ The three states of an action are in that agent's file (section 3). A connected 
 answers from them when the request is given again. The daemon reads the file itself
 only for a generation known dead; while it is not known dead nothing is read from the file,
 since a sidecar that is still there may yet write. A readable file can yield the record or
-show that this id was never received. An unreadable file or missing directory decides
-nothing about the action. Its delivery stays in progress, and the agent is not started
-again until the file can be read. The user's sweep names its list of
+show that this id was never received. An unreadable file or missing directory is no
+evidence about the action: its delivery ends `unknown` (a stop: `moot`), by row 17, and
+the agent may be started again. It never holds the agent. The user's sweep names its list of
 processes. For it and for the sweep of a dead generation's marker, the machine's daemon
 keeps the record in a file beside the agents' directories (N2 names it), in the same
 three states.
@@ -873,8 +875,8 @@ sidecar reports the outcomes again. Then, per kind:
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
 | S5 | `take` | Nothing of `agent`. At most one delivery of this agent: `waiting` to `handed` (12.1 item 3; X8) | The delivery fits what the `take` says | Hands a second message while one is `handed` or `taken`; hands anything from `agent.state` |
-| S5 | `outcome` of an action (for a prompt its echo) | The delivery of that action (X7), by [delivery.md](delivery.md) section 5.1. The row: `turn` and `working`, only when a prompt's outcome names a turn above the row's | The delivery is `handed` to this agent and generation (or `unknown`, for row 25) | Moves a row whose turn is already that one or later; moves a delivery that has ended otherwise |
-| S5 | `used` | The message's delivery: `taken` to `effect` (row 21) | The delivery is `taken`, in that turn, for this agent and generation (or `unknown`, row 25) | Anything of `agent` |
+| S5 | `outcome` of an action (for a prompt its echo) | The delivery of that action (X7), by [delivery.md](delivery.md) section 5.1. The row: `turn` and `working`, only when a prompt's outcome names a turn above the row's | The delivery is `handed` to this agent and generation. For a delivery that is `unknown`: an answer's proof makes it `effect` (row 25); **a prompt's echo leaves it `unknown`** | Moves a row whose turn is already that one or later; moves a delivery that has ended otherwise; **moves anything from `unknown` to `taken`** |
+| S5 | `used` | The message's delivery: `taken` to `effect` (row 21); `unknown` to `effect` (row 25) | The delivery is `taken` in that turn, or `unknown`, for this agent and generation | Anything of `agent` |
 | S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. The delivery it names: a message `taken` with no output to `no_effect` or `unknown` (rows 22, 23), and its `reply`; a stop to `effect` or `moot` (rows 13, 16) | For a delivery (X7): the action it names, with the agent and generation | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
 | S7 | `closed` | `state` to `closed`, `close_outcome`, the tokens' end; every close delivery of that generation to `effect`. With no close arrived for that generation also `closed_by` (`workriver`), `closed_generation`, `closed_try` | Recorded once per generation: it is skipped only when `closed_generation` is this generation and `close_outcome` is set | Is taken as recorded because an earlier generation's outcome is in the row |
 
@@ -966,13 +968,17 @@ is idle. Two things decide, each in one place:
   the harness takes input then, and otherwise reports "not written", which ends the
   delivery `no_effect`, `not_written` (N2 says which the Codex adapter does; a prompt
   that joins a running turn is echoed in that turn and is `taken` there).
+  **Pending the user**: the review of this text asked that such a prompt be not written
+  at all; that is not applied while the user is asked about "never interrupt a running
+  turn" itself ([delivery.md](delivery.md) F13).
 - **No later message passes a message in progress.** While one is `handed` or `taken`,
   no other message of that agent is handed. A stop, an answer and a close are
   ([delivery.md](delivery.md) section 7).
 - **A close and a message**: a close that arrives ends every waiting message of the agent
   in the same unit, so none is handed after it. One handed before it is the sidecar's:
-  written before the close was read, the close ends its turn; not yet written, it is "not
-  written (closed)".
+  written before the close was read, the close ends its turn; not yet written, the
+  sidecar reports "not written (closed)" and the delivery is `moot`, `agent_closed`
+  ([delivery.md](delivery.md) row 16).
 - **A sidecar never writes a prompt twice.** Given again in `owed`, a prompt it marked
   and has no confirmation for is not written again: while the confirmation can still come
   it waits; when it cannot it reports in doubt and the delivery is `unknown`. Whether a
@@ -1014,7 +1020,7 @@ is in its action record and in `owed`, and what waits is in the database.
 | The sidecar, the harness with it | The connection ends | The consumer observes: `dead` → `stopped`, and what was handed is settled from the agent's file ([delivery.md](delivery.md) section 5.2) before anything starts that agent again; `not known` → `lost`, deliveries stay as they are |
 | The harness, while its sidecar lives | The action records, the connection and the lock | The sidecar reports all outstanding outcomes, then `state stopped` (12.3), releases its lock and exits |
 | The sidecar alone | Its action record and event log | It does not come back: a dead sidecar is a dead generation ([sidecar.md](sidecar.md) section 1). As the row above |
-| The sidecar, between reading a close and reporting `closed` | The fence; the close `handed`; the instance lock free | On `dead` the consumer starts the marker sweep. Its `Swept` event accounts for the close by 12.2 (row 18) |
+| The sidecar, between reading a close and reporting `closed` | The fence; the close `handed`; the instance lock free | On `dead` the consumer starts the marker sweep. Its `Swept` event accounts for the close by 12.2 (row 18a) |
 | The consumer, by a panic while it handles an event | The rows; the sidecars and their connections; the children this daemon spawned | **A daemon restart without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, the runtime hangs up all sidecar connections (including unbound ones), and a new consumer begins as at the daemon's start: it reads the rows, takes every `starting` generation as one to observe before any spawn, and each sidecar's `hello` binds anew and gets `owed`. The events that were in the queue are in the sidecars' logs. The runtime still reaps the children whose handles the consumer dropped. The new consumer learns of death by observing. `Needs:` the store lock remains usable and the runtime's shared state whole after the panic. Otherwise the daemon ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it) |
 | The connection only | Both sides live | A later `hello` takes the binding (12.3); `owed`; the sidecar takes |
 
@@ -1162,4 +1168,9 @@ before the harness is up, leaves the launch failed. A fault applying an outcome 
 binding; after reconnect the delivery settles with one write in all. A reconnect before
 confirmation leaves it in progress. A daemon stopped between `handed` and `ask` gives the
 delivery in the next `owed`. Exercise `recorded` with the same missing action id in a readable file and an
-unreadable directory: only the first establishes that the action was never received.
+unreadable directory: only the first establishes that the action was never received
+(`no_effect`, `not_written`); the second ends the delivery `unknown` and the agent is
+started all the same. A dead generation's waiting close: `handed` is committed before the
+sweep starts, and the daemon killed between the two starts the sweep again. A take-back
+that is applied from another machine while its message waits: no `ask` carries it. A
+late echo for an `unknown` message moves nothing, and a `used` after it gives `effect`.

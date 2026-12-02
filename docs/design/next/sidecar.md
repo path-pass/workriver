@@ -691,9 +691,10 @@ is claimed, in this order:
    effect" and "cannot be confirmed".)
 2. **`recorded`** for each delivery still `handed` or `taken`, by the table above.
 
-Nothing else is read, and nothing is inferred. A file or directory that cannot be read
-decides nothing: the deliveries stay in progress and the agent is not started again
-until it can be read. Then, by the rules that already stand:
+Nothing else is read, and nothing is inferred. **A file or directory that cannot be read,
+or is gone, is no evidence: a message and an answer end `unknown`, a stop `moot`, and the
+agent may be started again** ([delivery.md](delivery.md) section 5.2). It never holds
+the agent. For a file that is read, by the rules that already stand:
 
 | Still in progress after step 1 | Ends |
 |---|---|
@@ -786,9 +787,11 @@ the close of its generation. Nothing in it waits for a later moment to be writte
   without its end); the sidecar does not know the quota to be used up (8.2); no close was
   read.
 - **It sends `take`**, with `free`, the running span and the open requests: after it has
-  bound and read `owed` and `events`; when its situation changes (a span begins or ends,
-  a request opens or settles, a prompt gets its outcome, the quota comes back); when it
-  reads `more`; and after each `ask`. A `take` is a statement of the present, not an
+  bound and read `owed` and `events`; when its situation changes (**the harness comes
+  up**, a span begins or ends, a request opens or settles, a prompt gets its outcome, the
+  quota comes back); when it reads `more`; and after each `ask`. (The harness coming up
+  is in the list because a message can wait for an agent that was just started: without
+  it nothing would be taken until the next `more`.) A `take` is a statement of the present, not an
   event: it is not recorded and not replayed. Not connected, it sends none.
 - **A request it has a row for is never written again.** An outcome set: sent again
   (3.5). Waiting for its own write's confirmation: nothing. This is "one effect for a
@@ -798,8 +801,12 @@ the close of its generation. Nothing in it waits for a later moment to be writte
 - **A prompt is written when it is read.** The sidecar asked for it while free, so
   normally it still is. If it is not (the harness began a turn by itself between the
   `take` and the `ask`): the Codex adapter writes it all the same and Codex joins it to
-  the running turn, where it is echoed and is `taken` (5.3). After a close was read, or
-  with the harness not up, it is "not written". **It is never kept to be written later.**
+  the running turn, where it is echoed and is `taken` (5.3). After a close was read it
+  is "not written: closed" (the delivery: `moot`, `agent_closed`); with the harness not
+  up, "not written: harness gone". **It is never kept to be written later.**
+  **Pending the user**: the review of this text asked that a prompt read while not free
+  be not written at all; that is not applied while the user is asked about "never
+  interrupt a running turn" itself ([delivery.md](delivery.md) F13).
 - **A stop and an answer** are decided when read (5.4, 5.5). **A close** is carried out
   when read (6.1), whatever is under way.
 - **A prompt written and not confirmed has no time limit** (decision 87). It stays in
@@ -816,8 +823,10 @@ the close of its generation. Nothing in it waits for a later moment to be writte
   | **The user stops that turn** (the span the write began, 4.5) and the adapter finds nothing of it to interrupt | "In doubt" (`no_echo`): confirmation can no longer come, said by the user and not by a clock. The stop's own outcome is `AlreadyEnded` | `unknown`; the stop `moot` |
 
   A confirmation that still comes after an "in doubt" is evidence that names the action:
-  the sidecar sets `done` and sends the outcome, and the daemon takes the delivery from
-  `unknown` on ([delivery.md](delivery.md) row 25). **A stop written and not confirmed**
+  the sidecar sets `done` and sends the outcome. **For a prompt the late echo alone moves
+  nothing: the delivery stays `unknown`, and only a `used` that follows makes it
+  `effect`** ([delivery.md](delivery.md) row 25; an end never goes back to "in
+  progress"). An answer's late proof makes it `effect`. **A stop written and not confirmed**
   has no limit either: it is settled by the harness's reply, by its turn's end (5.2), by
   the harness's death or by a close. An answer waits for its request to settle (5.5).
 
@@ -996,7 +1005,8 @@ the same `turn/start` sent twice ran two turns. And a `turn/start` while a turn 
   already running. The sidecar reports what happened: `done`, `Prompted {turn: that
   span}`, and that span's end names the action as `by_action`. The delivery is `taken`
   in that span and goes on like any other; nothing is written twice and nothing is
-  taken back.
+  taken back. (What a prompt read while the sidecar already knows it is not free should
+  do is pending the user: [delivery.md](delivery.md) F13.)
 
 ### 5.4 A turn the harness starts by itself; the turn's end
 
@@ -1250,7 +1260,7 @@ the file (4.2). What the probe showed of Codex's own history, for the record:
 | | |
 |---|---|
 | A new app-server can list, read, page and resume the thread | Recovery's first step works (runtime.md 7) |
-| The prompt's action id and its turn are in history, the turn as `interrupted` though no stop was sent | It could confirm a delivery that ended `unknown`. **Not used in N2**: a notice of generation G+1 cannot settle a delivery handed to G (permissions.md 7.1, S5). The user sees "cannot be confirmed: the agent went away" and the recovered agent's output. Adding it later is one new notice kind |
+| The prompt's action id and its turn are in history, the turn as `interrupted` though no stop was sent | It could confirm a delivery that ended `unknown`. **Not used**: a notice of generation G+1 cannot settle a delivery handed to G (permissions.md 7.1, S5), and [delivery.md](delivery.md) row 25 is written only on a report of the generation the delivery was handed to (its F15, proposed). So an `unknown` of a dead generation stays `unknown`. The user sees "cannot be confirmed: the agent went away" and the recovered agent's output. Adding it later is one new notice kind |
 | An answer written at the crash and one never written give the same history | Never learned from history. The file's mark tells the two apart (4.2): `unknown`, or `moot` |
 | The old approval is not asked again after a resume | X16 marks it gone; nothing is stale in the new generation |
 
@@ -2170,7 +2180,8 @@ new version.
 
 ### 15.2 Added
 
-All four are additions an older reader would ignore or pass over by 3.2's table.
+The frames and values are additions an older reader would ignore or pass over by 3.2's
+table. The last row is new code and no change of the file.
 
 | What | Shape | Why |
 |---|---|---|
@@ -2178,6 +2189,7 @@ All four are additions an older reader would ignore or pass over by 3.2's table.
 | **`more`**, daemon → sidecar | `{"method":"more"}`, no params | "There is something" (decision 104). It carries nothing, so nothing is given before `handed` is committed |
 | **`used`**, sidecar → daemon, and the event kind `used` | `{seq, action, turn}`; the row's body `{action, turn}` | "Took effect" is the model's first output (decision 107). Without it the daemon would have to read the output rows of every turn to find the first |
 | **`refused`** as a value of `how` | The bare string `"refused"` | Row 14: "the harness refused it outright" ends "did not take effect". Version 1 had no word for it and said "in doubt" |
+| **A reader of a dead generation's event rows**, in the crate's reader (`file.rs`) | The rows of one generation above a sequence, as the notices they are | 4.2 step 1. The merged reader has `recorded_at`, `recorded`, `recorded_for`, `page`, `read`, `part` and `head`; none returns that, and the mapping from a row to its notice (`notice_of`) lives in the core. New work with its own tests. The file's format does not change |
 
 And in the adapter's contract (section 10), which is inside one binary and no door:
 
@@ -2192,10 +2204,12 @@ And in the adapter's contract (section 10), which is inside one binary and no do
 |---|---|---|
 | **`owed`** | Every request owed of the agent and generation, the unwritten ones too; sent again "whenever the set is refreshed"; a held request that a fresh `owed` no longer names is dropped and recorded "withdrawn" | **Once per binding: what was handed to this generation and has not ended.** It is never sent to withdraw anything: nothing that was handed is taken back. A request in `owed` that the sidecar has no row for is acted on as an `ask` |
 | **`ask`** | "One more", pushed whenever a request's row was committed | **One delivery, only in answer to a `take`.** The sidecar may rely on having asked: a prompt it reads is written at once |
-| **A prompt that is read while the sidecar is not free** | `busy`, and the prompt is held and written later | **Never held.** Written if the harness takes input (Codex joins it to the running turn, where it is echoed); "not written" after a close or with the harness gone (4.4) |
+| **A prompt that is read while the sidecar is not free** | `busy`, and the prompt is held and written later | **Never held.** Written if the harness takes input (Codex joins it to the running turn, where it is echoed); "not written" after a close or with the harness gone (4.4). **Pending the user** ([delivery.md](delivery.md) F13): this row may change, and with it one reason of "not written" may be added |
 | **An error reply to a prompt's write** | "In doubt" (`no_echo`), settled when the span ends | `refused`, at once |
 | **`done`, prompted** | The daemon read it as "delivered" (`confirmed`, `handed`) | "Taken". "Took effect" is `used` |
-| **An event row above the position, of a generation known dead** | Not applied; only `recorded` was read | Applied from the file before `recorded` (4.2) |
+| **An event row above the position, of a generation known dead** | Not applied; only `recorded` was read | Applied from the file before `recorded` (4.2), by the new reader of 15.2 |
+| **A file of a dead generation that cannot be read** | The delivery stayed in progress and the agent was not started | No evidence: `unknown` (a stop: `moot`); the agent may be started (4.2) |
+| **An echo that comes after "in doubt"** | Promoted the receipt | Sent as before; the daemon leaves a message `unknown` until `used` (4.4) |
 | **The quota read every 30 minutes** | "While a prompt is held and no `until` is known" | "While something waits (a `more` it could take no message for) and no `until` is known" (8.2) |
 
 ### 15.4 Unused, and what is removed
@@ -2222,12 +2236,27 @@ And in the adapter's contract (section 10), which is inside one binary and no do
   sidecar's act is too long, `more` may carry the stop or the close
   ([delivery.md](delivery.md) section 9); that would be one more addition.
 
-### 15.6 The fixtures and the tests of N2.1 this touches
+### 15.6 The merged code of N2.1 this touches
 
-| | |
+By file of `crates/workriver-sidecar`. Complete as far as the review of this text read
+the code; the build finds the rest by the compiler once the two types change.
+
+| File | Removed | Changed | Added |
+|---|---|---|---|
+| `src/protocol.rs` | `ToDaemon::Busy`, with its arm in `ToDaemon::seq()` and its doc; `Unwritten::Withdrawn` | The docs of `Owed` and `Ask` | `ToDaemon::Take`, `ToDaemon::Used`, `FromDaemon::More`, `How::Refused` |
+| `src/core/mod.rs` | `held`, `try_held`, `held_bodies`; the "held" branch of `handle`; the held loop in `settle_all`; the `Busy` arm of `reply_key`; the `Busy` replies of `handle` and `pump`; the branch of `owed` that writes "withdrawn" | `owed` (acts on what it has no row for; withdraws nothing); `handle` (a prompt is written when read; what it does when not free is pending the user, F13); `can_write` becomes the `free` that a `take` states | The `take` at each moment of 4.4 |
+| `src/core/facts.rs` | The calls of `try_held()` in `up()` and at `Fact::QuotaBack` | Both send a `take` instead; `Fact::Refused` gives `How::Refused` (it gives `InDoubt(NoEcho)` today) | `used`, once per prompt, from the new fact |
+| `src/core/notice.rs` | — | — | The notice of a `used` row |
+| `src/adapter.rs` | — | The doc of `Fact::Echo` ("in any of its ways" goes: the item alone) | A fact for the model's first output of a harness turn |
+| `src/file.rs` | — | — | **The reader of a generation's event rows above a sequence, as notices** (15.2). Everything else of the file and the reader stays |
+| `src/testing.rs` | — | — | A line of the fake harness for the first output |
+
+| Tests and fixtures | |
 |---|---|
 | Fixtures to add | `to_daemon/take.json` (free), `to_daemon/take_busy.json` (not free, a turn, an open request), `to_daemon/used.json`, `to_daemon/outcome_refused.json`, `from_daemon/more.json` |
-| Fixtures to remove | `to_daemon/busy.json` |
+| Fixtures to remove | `to_daemon/busy.json`, and its line in the fixtures' README |
 | Fixtures whose meaning changes, bytes unchanged | `from_daemon/owed.json`, `owed_empty.json`, `ask_*.json` |
-| The core's tests | Those of the held prompt go; "an error reply to a prompt write leaves `no_echo` after the span ends" becomes "`refused`, at once"; new: a `take` at each change of the situation, none while not connected, one after each `ask`; a prompt read is written at once; `used` once per prompt |
-| The invariants test | "No prompt while a turn runs or a request is open" stays as the sidecar's own check of `free` at the `take`; the one exception is the measured race of 5.3 |
+| `tests/core.rs` | The held, busy and withdrawn cases go; "an error reply to a prompt write leaves `no_echo` after the span ends" becomes "`refused`, at once"; new: a `take` at each change of the situation (the harness coming up among them), none while not connected, one after each `ask`; a prompt read is written at once (the not-free case: pending the user, F13); `used` once per prompt; a late echo after "in doubt" is sent and a `used` after it too |
+| `tests/file.rs` | The case "accepted (held)" goes; new: the reader of a dead generation's rows (none, some, a torn last row, another generation's rows left out) |
+| `tests/frames.rs` | The new fixtures; `busy` out |
+| `tests/invariants.rs` | "No prompt while a turn runs or a request is open" stays as the sidecar's own check of `free` at the `take`; the one exception is the measured race of 5.3. Pending the user (F13) |
