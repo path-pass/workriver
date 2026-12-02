@@ -490,7 +490,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | An agent stopped, closed, recovered, waiting for quota | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
-| A message an agent sent that did not get through (`delivery_failed`, [delivery.md](delivery.md) section 10) | The failed message's place | The agent that sent it. (A thing the user sent is under "needs you"; a message the system wrote tells nobody) |
+| Something the user or an agent sent that did not get through (`delivery_failed`, [delivery.md](delivery.md) section 10) | A failed message: its place. An answer, a stop, a close: the channel of the agent's intent (proposed) | Whoever sent it. (A message the system wrote tells nobody) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
 **A handoff is a message.** A task's, a line's and a team's rows hold only the id of the

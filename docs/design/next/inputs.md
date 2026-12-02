@@ -138,8 +138,8 @@ delivery's state:
 - **A gate answer**: one transaction, whole or not at all.
 
 **What the user sent and did not get through** (an end `no_effect`, `unknown` or `moot`)
-shows its state and appears under "needs you" (the user's decision 118;
-[delivery.md](delivery.md) section 10).
+shows its state, and the user is told by one system message that @s the user (the user's
+decision 125; [delivery.md](delivery.md) section 10).
 
 **A thing that is gone.** When P was replaced and a delivery's thing is no longer there:
 a waiting delivery is `moot`, `input_lost`; one in progress ends by its evidence as any

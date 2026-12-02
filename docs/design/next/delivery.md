@@ -4,7 +4,7 @@
 place that defines how something sent to an agent goes from written to dealt with. Every
 other file points here and repeats none of it.
 
-It is written from the user's decisions 102 to 124 of 2026-12-02 (115 is replaced by 117
+It is written from the user's decisions 102 to 125 of 2026-12-02 (115 is replaced by 117
 and 118) and from the page "a message's life", whose states and transitions the user
 confirmed. The user asked for it to be thought from the whole: «不要有个特殊情况就加个if，
 应该从整体思考基础规则是怎样的，用第一性原理».
@@ -56,7 +56,7 @@ a sweep only ([inputs.md](inputs.md) section 1.2).
 | **B4** | **An attempt is recorded before it is made, and a delivery has at most one attempt that may have reached the object.** So when evidence shows that the recorded attempt was not made, what is known is again "nothing tried" | Decision 119. Facts: any process can die at any moment, and a harness does not deduplicate (measured for Codex: the same write twice ran two turns). Decision 104 (the daemon stores `handed` first, then gives) |
 | **B5** | **An attempt is made by whatever can touch the object, and only when the object is in a condition where the attempt means something. Whoever can touch it states that condition; the keeper reads nothing else** | Decisions 102 («为什么要看agent空闲？？»), 104 (the sidecar asks). Fact: only the sidecar sees its harness; what a dead generation left, only the daemon can reach |
 | **B6** | **Among the attempts that are possible now, the order is one stored number, then the arrival number, smaller first.** The number comes from the kind and from who sent it; nobody sets it and it never changes | Decisions 104, 105 («不由谁定，写死了»), 108 («优先级的存储全部设计成数字») |
-| **B7** | **Whoever sent it learns when its fact did not become true: the user under "needs you", an agent by one system message; a message the system wrote has no sender** | Decisions 114, 117 («谁发的告诉谁啊»), 118 («人发的needs you ， anget发的告诉他不行了») |
+| **B7** | **Whoever sent it is told when its fact did not become true, by one system message; a message the system wrote has no sender** | Decisions 114, 117 («谁发的告诉谁啊»), 118, 125 (the user is told as an agent is) |
 
 **B1, the four facts.**
 
@@ -184,7 +184,7 @@ C close.
 | 21 | `taken` | The sidecar reports the model's first output in that turn | M | S | `effect` | `effect` | B3: the second step of the evidence |
 | 22 | `taken` | The sidecar reports that the turn ended (finished or failed, stopped, or closed) with no output | M | S | `no_effect` and why | `no_effect` | B2: known not true |
 | 23 | `taken` | The sidecar reports that the harness died with no output | M | S | `unknown` | `unknown` | B2: not knowable |
-| 24 | rows 6a, 9, 14, 15, 16, 17, 17a, 22, 23 | A message **sent by an agent** ends `no_effect`, `unknown` or `moot` | M | S | **In the unit that writes the end**: one system message to the agent that sent it (section 10) | unchanged | B7 |
+| 24 | rows 6a, 9, 14, 15, 16, 17, 17a, 22, 23 | A delivery **the user or an agent sent** ends `no_effect`, `unknown` or `moot` | all | S | **In the unit that writes the end**: one system message to whoever sent it (section 10) | unchanged | B7 |
 | 25 | `unknown` | Evidence of done that names it is reported later: `used` (a message); the answer's proof (an answer); the turn's end interrupted by this stop (a stop) | M A St | S | `effect`. A late echo alone moves nothing: there is no arrow from `unknown` to `taken` | `effect` | B3: what is known only grows |
 
 A death at any moment leaves a true or a cautious state, by B4 and B3: before row 7 (or
@@ -477,41 +477,35 @@ committed first.
 
 ## 10. Who learns that it did not get through
 
-B7: **whoever sent it learns of it: the user under "needs you", an agent by one system
-message; a message the system wrote has no sender.**
+B7: **whoever sent it is told, by one system message; a message the system wrote has no
+sender.** It is one act for the user and for an agent (decisions 117 and 125).
 
 "Did not get through" is an end `no_effect`, `unknown` or `moot`. `taken_back` is not:
 the sender did that.
 
-| Sent by | Learns by |
+**The act** (row 24): the side that writes the end posts, in the same unit, one system
+message whose recipient is the sender. It says which thing, and how it ended. It is an
+ordinary message with `record_kind` `delivery_failed` and the failed thing as its record.
+
+| The failed thing | The notice is posted in |
 |---|---|
-| The user (a message, an answer, a stop, a close) | Its state on the thing itself, and the thing appears under "needs you" ([README.md](README.md) section 5.2) |
-| An agent (a message) | One system message to that agent, posted by the side that writes the end, in the same unit (row 24): which message, and how it ended. An ordinary message of level 1, in the failed message's place, with `record_kind` `delivery_failed` and the failed message as its record |
-| An agent (a teamlead's stop or close of a worker) | The command's answer, and the state |
-| The system | Nobody. The message shows its state |
+| A message | That message's place: its channel and thread |
+| An answer, a stop, a close | **Proposed, not confirmed by the user**: the conversation where that agent is, found as a message's place is: the channel of the agent's intent (the project's channel for a manager), in no thread. A stop or a close a teamlead sent of a worker: the same channel, which is the teamlead's own |
 
 What follows, with no further rule:
 
-- The notice is a message the system wrote. If it does not get through (its agent is
-  closed), nobody is told. So there is no loop, and a closed sender ends the matter.
-- An `unknown` that later becomes `effect` got through: it leaves "needs you", and
-  nothing more is posted.
-- No condition by kind: a stop or an answer of the user's that ended `moot` is under
-  "needs you" too (decision 124).
-- **It leaves "needs you" when the user has read it** (decision 124). Nothing is deleted:
-  the delivery row and its state stay.
-- **Open: where "read" is recorded.** The decision asks for the read record of a message
-  that @s the user, and no second one. That record ([chat.md](chat.md) section 3.3,
-  `chat_read`) is one position per place, `upto`, and "unread" is "a message for the user
-  after `upto`". As it stands it cannot carry this, for two reasons: the user's own
-  message lies before `upto` already when it fails, and an answer, a stop and a close have
-  no position in any place. No table is added for it here. The one way that uses the
-  record unchanged: the end posts one system message to the user in the thing's place (as
-  row 24 does for an agent); that message @s the user, so it is under "needs you" and
-  leaves when read, by `chat_read`. That changes row 24 and what the user sees in the
-  conversation, so it is the user's to decide.
-- Decision 115 (a failed message whose sender cannot be told goes under "needs you") is
-  replaced by 117 and 118.
+| | |
+|---|---|
+| The sender is an agent | The notice is a message to it like any other: level 1, with a delivery of its own |
+| The sender is the user | The notice @s the user, so it is an unread message that @s the user: it is under "needs you" as any such message is, and leaves when read (`chat_read`, [chat.md](chat.md) section 3.3, unchanged). A message to the user has no delivery, so this notice cannot fail |
+| "Needs you" | Has no kind of its own for this. A system message says "know it"; "needs you" says "do something" (decision 125). The failed thing shows its state where it is; nothing is deleted |
+| The notice itself does not get through (its agent is closed) | Nobody is told: the system wrote it. So there is no loop, and a closed sender ends the matter |
+| The system wrote the failed message | Nobody is told. The message shows its state |
+| An `unknown` later becomes `effect` | Nothing more is posted. The state shows it |
+| A teamlead's stop or close of a worker did not get through | The teamlead is told by the same message, besides the command's answer |
+
+Decision 115 is replaced by 117 and 118; 118's and 124's "under needs you" is now this:
+the unread notice.
 
 ## 11. Resending is not done
 

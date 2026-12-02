@@ -6,7 +6,7 @@ for everything sent to an agent); then revision 3.4 (several repositories); then
 
 # Revision 3.5
 
-One thing: the user's decisions 102 to 124. **Everything sent to an agent (a message, an
+One thing: the user's decisions 102 to 125. **Everything sent to an agent (a message, an
 answer, a stop, a close) goes through one mechanism with one set of states**, written in
 [delivery.md](delivery.md), a new file.
 
@@ -39,7 +39,7 @@ mechanism.
 | A role's message whose holder goes | Stayed accepted for the old holder | Back to `unclaimed` with its arrival number; the next holder gets it (decision 112) | delivery.md rows 3, 9 |
 | After the user's stop | Not said | The agent takes the next waiting delivery by the ordinary rule (decision 110) | delivery.md §7 |
 | Taking back | "Void": offered while there was no receipt | "Take back": offered for a waiting message only (decision 111); decided by the side that keeps it | delivery.md §4.2; inputs.md §1.5 |
-| A failed message of an agent or of the system | Shown in the channel only | Whoever sent it learns: the user under "needs you", an agent by one system message; a message the system wrote has no sender (decisions 114, 117, 118; 115 is replaced) | delivery.md §10 |
+| A failed message of an agent or of the system | Shown in the channel only | Whoever sent it is told by one system message, the user as an agent is; a message the system wrote has no sender (decisions 114, 117, 125; 115 is replaced) | delivery.md §10 |
 | Waiting, on the page | "Not delivered" | "Not delivered", with the message's place in the line and how long it has waited; an agent held at an unconfirmed message says so (decision 109) | chat.md §3.2 |
 | Resending | Once per message (decision 71) | **Not done** (decision 113). No transition, no route, no command, no button. The built `resend`, `resendable`, the port's `resent` and the column `message.resend_of` stay and are not offered | delivery.md §11; permissions.md W31 |
 | Who owns it in the code | Chat owned `chat_delivery` and the hand-over; `inputs` the receipts; `agents` the walk | A module `delivery` in the binary owns the `delivery` table and is the only writer of a state. Chat knows no agent state; `agents` carries frames | code.md §2, §4.3 |
@@ -132,6 +132,11 @@ it nothing in delivery.md's table is left that does not follow from the base rul
 **Decision 124.** What the user sent and did not get through leaves "needs you" when the
 user has read it; no condition by kind; nothing is deleted. Where "read" is recorded is
 open: `chat_read` cannot carry it as it stands (delivery.md §10), and no table was added.
+
+**Decision 125.** The user is told as an agent is: one system message to the sender, by
+row 24, which now covers every kind and both senders. "Needs you" has three kinds again;
+a failed thing is there only as its unread notice, and `chat_read` is unchanged. The
+place of the notice for an answer, a stop or a close is proposed.
 
 **Rows of the transition table beyond the page's**: 6c (a close of a generation already
 closed), 14a (a message handed and not written: back to `waiting`), 17a (a new page machine that cannot read
