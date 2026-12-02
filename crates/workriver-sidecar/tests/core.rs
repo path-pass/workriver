@@ -1135,7 +1135,7 @@ fn a_request_read_while_the_exit_waits_for_the_connection_gets_its_outcome() {
     r.ask(close(1));
     let rd = Reader::open(&r.path).unwrap();
     assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::NoMark(Some(Unwritten::HarnessGone)));
-    assert!(matches!(rd.evidence(1, "close:a7/1"), Evidence::Closed(_)), "{:?}", rd.evidence(1, "close:a7/1"));
+    assert!(matches!(rd.evidence(1, "close:c1"), Evidence::Closed(_)), "{:?}", rd.evidence(1, "close:c1"));
 }
 
 #[test]

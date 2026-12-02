@@ -1078,7 +1078,8 @@ impl Core {
     fn close(&mut self, action: Option<String>) {
         if let Some(c) = &mut self.closing {
             // A close asked while one by hand or by a refusal is under way: it is that close,
-            // and gets its outcome (one close per generation).
+            // and gets its outcome (a generation is closed once; its `closed` ends every
+            // close of it, each its own action `close:<thing>`).
             if let Some(id) = action
                 && c.action.is_none()
             {

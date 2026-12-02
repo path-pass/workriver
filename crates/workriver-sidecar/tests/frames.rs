@@ -118,7 +118,7 @@ fn the_requests_of_an_owed_set_that_cannot_be_read_are_counted() {
 
 #[test]
 fn an_owed_set_keeps_the_requests_it_can_read() {
-    let text = r#"{"jsonrpc":"2.0","method":"owed","params":{"requests":[{"generation":2,"what":"close"},{"action":"close:a7/2","generation":2,"what":"close"}]}}"#;
+    let text = r#"{"jsonrpc":"2.0","method":"owed","params":{"requests":[{"generation":2,"what":"close"},{"action":"close:c2","generation":2,"what":"close"}]}}"#;
     let Decoded::Known(FromDaemon::Owed { requests }) = FromDaemon::decode(text) else { panic!() };
     assert_eq!(requests.len(), 1);
 }

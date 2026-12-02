@@ -911,17 +911,17 @@ fn a_second_sidecar_of_a_closed_generation_starts_nothing() {
         {
             let (mut w, _) = Writer::open(&i.file(), 1).unwrap();
             let outcome = (state == Step::Done).then(|| json!({"ended": [], "alive": [], "unverifiable": []}));
-            let close = Action { id: "close:a7/1".into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state, outcome, seq: None, at: "t".into() };
+            let close = Action { id: "close:c1".into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state, outcome, seq: None, at: "t".into() };
             w.commit(&Tx { rows: vec![], actions: vec![close] }).unwrap();
         }
-        let before = Reader::open(&i.file()).unwrap().evidence(1, "close:a7/1");
+        let before = Reader::open(&i.file()).unwrap().evidence(1, "close:c1");
         let mut child = i.spawn(None);
         assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_SECOND), "{state:?}");
         assert!(!i.dir.join("harness.json").exists(), "{state:?}: a harness was started");
         assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "{state:?}: it connected");
         let r = Reader::open(&i.file()).unwrap();
         assert_eq!(r.head().unwrap(), 0, "{state:?}: it wrote a row");
-        assert_eq!(r.evidence(1, "close:a7/1"), before);
+        assert_eq!(r.evidence(1, "close:c1"), before);
     }
 }
 
@@ -939,7 +939,7 @@ fn a_shutdown_ends_by_one_deadline_whatever_holds_it() {
     let until = Instant::now() + WAIT;
     // The close's row is in the file (its state is not what is waited for: read and nothing
     // more is no mark, B4).
-    let recorded = |p: &std::path::Path| rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| c.query_row("SELECT COUNT(*) FROM action WHERE id = 'close:a7/1'", [], |r| r.get::<_, i64>(0))).unwrap_or(0) > 0;
+    let recorded = |p: &std::path::Path| rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| c.query_row("SELECT COUNT(*) FROM action WHERE id = 'close:c1'", [], |r| r.get::<_, i64>(0))).unwrap_or(0) > 0;
     while !i.file().exists() || !recorded(&i.file()) {
         assert!(Instant::now() < until, "the close was never recorded");
         std::thread::sleep(Duration::from_millis(10));
@@ -949,7 +949,7 @@ fn a_shutdown_ends_by_one_deadline_whatever_holds_it() {
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
     let took = read.elapsed();
     assert!(took < workriver_sidecar::host::CLOSE_ALL + Duration::from_millis(700), "it exited {took:?} after it read the close");
-    assert!(matches!(Reader::evidence_at(&i.file(), 1, "close:a7/1"), Evidence::Closed(_)));
+    assert!(matches!(Reader::evidence_at(&i.file(), 1, "close:c1"), Evidence::Closed(_)));
 }
 
 /// A start that fails after the harness is running (one of its three helper threads cannot

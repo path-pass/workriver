@@ -140,10 +140,10 @@ impl World {
         self.send(id, What::Answer { request, answer: keeper::option(option) }, keeper::ANSWER);
     }
 
-    /// A close of the present generation; a second one is a delivery of its own, which waits
-    /// for the first (row 6c).
+    /// A close of the present generation, its action `close:<thing>`; a second one is a
+    /// delivery of its own, which waits for the first (row 6c).
     fn close(&mut self) {
-        let mut id = format!("close:{AGENT}/{}", self.g);
+        let mut id = format!("close:c{}", self.g);
         while self.k.deliveries.iter().any(|d| d.id == id) {
             id.push('+');
         }
@@ -352,9 +352,9 @@ fn row_6c() {
     let mut w = World::idle();
     w.close();
     // A second close of the same generation, under another delivery: it waits for the first.
-    w.send(&format!("close:{AGENT}/1+"), What::Close, keeper::CLOSE);
+    w.send(&"close:c1+".to_string(), What::Close, keeper::CLOSE);
     w.harness_ends();
-    w.expect("6c", &format!("close:{AGENT}/1+"), Some(State::Waiting), State::Effect);
+    w.expect("6c", &"close:c1+".to_string(), Some(State::Waiting), State::Effect);
 }
 
 fn row_7() {
@@ -430,7 +430,7 @@ fn row_13() {
     let mut w = World::idle();
     w.close();
     w.harness_ends();
-    w.expect("13", &format!("close:{AGENT}/1"), Some(State::Handed), State::Effect);
+    w.expect("13", "close:c1", Some(State::Handed), State::Effect);
 }
 
 fn row_14() {
@@ -648,7 +648,7 @@ fn row_18a() {
     w.hold = true;
     w.close();
     w.dead();
-    w.expect("18a", &format!("close:{AGENT}/1"), Some(State::Handed), State::Effect);
+    w.expect("18a", "close:c1", Some(State::Handed), State::Effect);
 }
 
 fn row_21() {

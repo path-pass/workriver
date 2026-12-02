@@ -224,8 +224,10 @@ pub fn stop(id: &str, generation: u32, turn: u32) -> Request {
     Request { action: id.into(), generation, what: What::Stop { turn } }
 }
 
+/// A close of `generation`. Its action is `close:<thing>`, the id of that close's delivery
+/// (sidecar.md 3.4): each close is its own action; the sidecar reads ids as opaque.
 pub fn close(generation: u32) -> Request {
-    Request { action: format!("close:{AGENT}/{generation}"), generation, what: What::Close }
+    Request { action: format!("close:c{generation}"), generation, what: What::Close }
 }
 
 pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Request {

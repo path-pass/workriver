@@ -277,14 +277,14 @@ fn a_recorded_close_that_lacks_its_lists_is_unreadable() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
-    for (id, outcome) in [("close:a/1", json!({})), ("close:b/1", json!({"other": true})), ("close:c/1", json!({"ended": [], "alive": [], "unverifiable": []}))] {
+    for (id, outcome) in [("close:ca", json!({})), ("close:cb", json!({"other": true})), ("close:cc", json!({"ended": [], "alive": [], "unverifiable": []}))] {
         let a = Action { id: id.into(), generation: 1, kind: "close".into(), target: Some(json!("close")), state: Step::Done, outcome: Some(outcome), seq: Some(1), at: "t".into() };
         w.commit(&Tx { rows: vec![], actions: vec![a] }).unwrap();
     }
     let r = Reader::open(&path).unwrap();
-    assert_eq!(r.evidence(1, "close:a/1"), Evidence::Unreadable);
-    assert_eq!(r.evidence(1, "close:b/1"), Evidence::Unreadable);
-    assert!(matches!(r.evidence(1, "close:c/1"), Evidence::Closed(_)));
+    assert_eq!(r.evidence(1, "close:ca"), Evidence::Unreadable);
+    assert_eq!(r.evidence(1, "close:cb"), Evidence::Unreadable);
+    assert!(matches!(r.evidence(1, "close:cc"), Evidence::Closed(_)));
 }
 
 /// A generation's file after its sidecar was killed: what the rig wrote, the rig dropped.
