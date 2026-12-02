@@ -1,11 +1,12 @@
-# next, revision 3.4: sync between machines, changing the page machine, upgrade
+# next, revision 3.5: sync between machines, changing the page machine, upgrade
 
 **Status: DIRECTION** for segments N5 and N6, **except section 5, which is FIXED NOW** (it
 decides what a machine accepts and when it may serve; N1's tables carry it). The main
 document is [README.md](README.md).
 
 What this rests on is fixed in [data.md](data.md) (streams, packets, the whole content,
-schema changes) and [inputs.md](inputs.md) (the gate that releases effects, receipts).
+schema changes) and [inputs.md](inputs.md) (the gate that releases effects) and [delivery.md](delivery.md)
+(what became of everything sent to an agent).
 
 ## 1. Topology
 
@@ -110,10 +111,13 @@ When `workriver serve` starts on machine X, the first row that applies:
 | A names Y. **Y cannot be reached** | X refuses, unless the user confirms an emergency (`workriver serve --emergency`). The confirmation shows up to which watermark X has P (that packet's time) and says that what Y wrote after it is lost, with the two costs of 5.3. Then X writes a `hub` row with the next number, `how = emergency`, and serves |
 
 - **A clean stop of the page service** lets each manager finish its turn, closes the
-  managers, and reconciles their receipts; then nothing is in flight. **A killed service**
-  can leave receipts `accepted`. The switch is the same in both cases: every receipt that
-  exists is kept; outstanding ones go on by the ordinary rules
-  ([inputs.md](inputs.md) 4.10).
+  managers, and settles what was handed to them; then nothing is in progress. **A killed
+  service** can leave deliveries `handed` or `taken`. The switch is the same in both
+  cases: every delivery row that exists is kept. What waits for the role `manager` goes
+  back to `unclaimed` and the new manager gets it; what waits for the old manager by name
+  ends `moot`; what a killed service left in progress ends `unknown`, because the new page machine
+  cannot read the old one's sidecar files
+  ([delivery.md](delivery.md) row 9; [inputs.md](inputs.md) 4.10).
 - X takes Y's own stream too, so that what X says about Y's agents (a manager closed, a
   request gone) comes from Y's facts and is never guessed.
 - "Reachable" means X's ssh route to Y works and Y's daemon answers that it is not serving.
@@ -157,17 +161,17 @@ What follows, without more rules:
 ### 5.3 What an emergency costs
 
 The rule is "void". The worst outcome is that something is said or handled twice. The first
-version accepts that. There is no compensation: old receipts are not carried over, nothing
+version accepts that. There is no compensation: delivery rows of the voided tail are not carried over, nothing
 is looked up, nothing lists what was lost, no claim is transferred.
 
 Two costs are known and are not fixed:
 
 1. **A message the old page machine had already handed to its manager is handed to the new
-   manager again.** The receipt of the first hand-over was in the voided tail of P.
+   manager again.** The delivery row that said `handed` was in the voided tail of P.
 2. **What a team machine did on an input that was in the voided tail stays done, with
    nothing to show why.** A gate stays answered though its answer is gone; an agent stays
-   closed though the order is gone. An action that was still in flight there ends
-   `input_lost`.
+   closed though the order is gone. A delivery that still waited there for a thing that is gone ends `moot`,
+   `input_lost`; one already handed ends by its evidence ([delivery.md](delivery.md) F12).
 
 The confirmation before an emergency says both.
 
@@ -175,7 +179,7 @@ The confirmation before an emergency says both.
 
 No chain of handover records and no validation of one; no rules for the moment of a
 handover; no "set aside" state (what a machine remembers against what it has applied is
-enough); no list of inputs lost in an emergency; no reconciling of receipts after one; no
+enough); no list of inputs lost in an emergency; no reconciling of deliveries after one; no
 taking a longer tail of P from other machines before an emergency.
 
 ## 6. Upgrade
