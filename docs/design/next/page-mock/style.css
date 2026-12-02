@@ -523,3 +523,11 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .tchip.nothere { background: transparent; border-style: dashed; color: var(--ink-2); cursor: default; }
 .tchip.nothere .mono { color: var(--ink-2); }
 .input .unres { font-size: 11px; color: var(--amber-ink, var(--amber)); margin: 2px 0 4px; }
+/* u149#18: lines have no colour. A node's border is its state's, all round; the line is the branch under
+   the title. A picked line's nodes get a dark ink frame (no state uses ink), the rest are dimmed. */
+.dnode, .dnode.done, .dnode.run, .dnode.gate, .dnode.gate.wait { border-left-width: 1.5px; border-left-color: unset; }
+.dnode.gate, .dnode.gate.wait { border-left-width: 3px; }
+.dnode.lmark { outline: 2px solid var(--ink); outline-offset: 2px; }
+.linekey .lk.more { color: var(--ink-2); text-decoration: underline dotted; text-underline-offset: 3px; }
+.linekey .kfold { margin-left: auto; color: var(--ink-2); font-size: 11px; cursor: pointer; white-space: nowrap; }
+.linekey.folded .lk.fold { border-style: dashed; color: var(--ink); cursor: pointer; }

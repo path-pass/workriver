@@ -31,8 +31,8 @@ Fixed by the user, and drawn so:
 1. **Three columns** (decision 101 and its correction): left, projects and intents; middle,
    the work: flow, code, machines; right, the conversation. One thing in one place.
 2. **An intent's flow is one big DAG drawn top to bottom**, not a column per line. Lines
-   exist inside; where one must be told apart it shows on the node as its branch name and a
-   colour, never as "line N" (section 5.1). The second draft's question 6 is gone.
+   exist inside; where one must be told apart it shows on the node as its branch name,
+   never as "line N" and never as a colour (section 5.1). The second draft's question 6 is gone.
 3. **Every id an agent writes is drawn on the page as a name that can be clicked**:
    each task node shows its name; a task's id in a message is drawn as a chip with the
    task's name and title that jumps to the node (section 3.4). The form `i14#5` is
@@ -84,6 +84,9 @@ Added after the third draft (the user, on its mock):
 16. **Agents use full ids only; `i14#5` is the page's drawing of an id** (decision 133,
     replacing PROPOSED 9; section 3.4): the page draws ids, bare or as references, as
     chips, and turns names the user types into ids at sending.
+17. **Lines have no colour** (the user's answer to PROPOSED 10, section 5.1): a node says
+    its line by its branch; one line is seen by clicking its entry in the key (its nodes
+    framed in ink, the rest dimmed); the key folds to "▸ 8 条线" and is remembered.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -177,7 +180,7 @@ the thing's actions or its details.
 | An intent's goal and delegation note | The top of its flow | — |
 | A task: its facts (name, kind, line, state, agent, dependencies, started with and ran, evidence) | The head of its thread (right) | Its node in the flow; its chip in a message |
 | A task's delivery note, findings, gate, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you" |
-| A line: repository, branch, state, merge requests and their results | Its entry in the flow's line key (middle, section 5.1) | Its branch and colour on each of its nodes; the code view's line picker names it |
+| A line: repository, branch, state, merge requests and their results | Its entry in the flow's line key (middle, section 5.1) | Its branch on each of its nodes; the code view's line picker names it |
 | A project's merge requests across its intents | The project's merges (middle) | A line's result in the line key; the request's notice in the channel (one line, a link) |
 | An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears |
 | A message, and the state of its delivery | Its place in a channel or a thread (right) | A row of "needs you" (first line); one line in the agent's waiting list (section 5.3) |
@@ -407,14 +410,29 @@ everywhere (section 3.4).
 
 - **At the top**: the intent's goal and its delegation note, folded to two lines with
   "more" (their one place).
-- **The line key** (PROPOSED 10), under the goal: one entry per line, in the order the
-  lines were made: its colour, its branch (`feat/offline-ui`; a line with no repository,
-  its title), its repository, its state (open, closed, dropped), and its merge requests'
-  results ("merged a91e3b4", "failed", "withdrawn", "requested"; each links to the
-  project's merges). It is the one place of a line's facts. A click on an entry marks that
-  line's nodes and dims the rest; the graph stays whole. With many lines (the large
-  intent has 120) the key shows one row and "+ 112 more", which opens it whole with a
-  filter by branch.
+- **The line key**, under the goal (the user, 2026-12-02, after asking «unit过多颜色不够怎么办»:
+  «行»). One entry per line, in the order the lines were made: its branch
+  (`feat/offline-ui`; a line with no repository, its title), its repository, its state
+  (open, closed, dropped), and its merge requests' results ("merged a91e3b4", "failed",
+  "withdrawn", "requested"; each links to the project's merges). It is the one place of a
+  line's facts. **Lines have no colour**: no swatch in the key, no stripe on a node, no set
+  of colours; on the page a colour says a state only, as on the left column (section 4).
+  - **To see one line**, click its entry: that line's nodes are marked and the rest are
+    dimmed; the graph stays whole and keeps its layout; a second click on the entry, or
+    Esc, shows all again. It works the same for 3 lines or 120. **The mark** of "this node
+    is of the picked line" is a 2 px frame in the text's own ink (`--ink`) just outside
+    the node, and the other nodes at 35 % opacity. Ink is the colour no state uses (water,
+    amber, violet, neutral grey and the hold orange are the states'), and it is how the
+    page marks "where you are" elsewhere (the left column's picked bar, section 4), so the
+    frame cannot be read as a state, and the node's own state colour stays visible inside
+    it. The counts line then says "只看 feat/pdf-fonts 的节点".
+  - **Many lines**: with more lines than fit (the large intent has 120) the key shows one
+    row and "+ 112 more", which opens it whole with a filter by branch.
+  - **Folding**: "收起 ‹" at the key's right end folds the whole key to a few words, "▸ 8
+    条线"; a click opens it again. The page remembers it (one setting of this page, kept
+    across visits and for every intent) until the user opens it. A picked line stays
+    picked while the key is folded, and the folded key says so: "▸ 8 条线 · 只看
+    feat/pdf-fonts".
 - **A spike** (decision 131): a line whose branch is `spike/…`. Its entry says so in words,
   "实验 · 不合并", in place of merge results; it never has a merge request and never appears
   in the project's merges. When it is closed its entry shows the start of its handoff
@@ -437,15 +455,10 @@ everywhere (section 3.4).
 - **A node** keeps today's shapes and state colours: square corners for implementing, a
   pill for a review, a double frame for a gate; water for done, amber for under way,
   violet for waiting for the user, neutral for not started, a dropped task as today.
-  On it: **its name `i14#5`** in mono, its title (two lines at most), and **its line**: a
-  stripe of the line's colour on the node's left edge and the branch under the title,
-  quiet, cut from the left when long (`…/offline-ui`). A task with no line has no stripe
-  and says nothing. The agent's mark on a node with an agent; a blind review says
+  On it: **its name `i14#5`** in mono, its title (two lines at most), and **its line**: the
+  branch under the title, quiet, cut from the left when long (`…/offline-ui`). A task with
+  no line says nothing there. The agent's mark on a node with an agent; a blind review says
   "blind". Nothing else: the rest of a task is in its thread's head.
-- **Line colours**: a fixed set of eight, used only as the stripe and in the key, never as
-  a fill, so they never read as a state; a line takes them by the order it was made, and
-  from the ninth line they repeat. The branch is what tells lines apart; the colour only
-  helps the eye.
 - **A click on a node** picks it (the violet ring) and opens its thread in the right
   column (decision 128). A picked node also offers "add to message" (7.1). The node and the thread stay in step: picking another node moves
   the thread. A task's chip anywhere does the same, and scrolls the node into view.
@@ -459,7 +472,7 @@ everywhere (section 3.4).
 The present code view, reused for a line:
 
 - **A line picker** at the top: the intent's lines that name a repository, each by its
-  branch and repository with its colour ("feat/offline-ui · app"). A line with no
+  branch and repository ("feat/offline-ui · app"). A line with no
   repository is not in the picker; an intent with none says "no line of this intent
   produces code".
 - **What is shown**: the line's change against its base (`base...head`, as today's unit
@@ -603,7 +616,7 @@ A switch at the top: **merges | to-dos | manager**. Nothing here lists the inten
   intent in the intents' rank, and within an intent as its team made them** (the order the
   merges port reads, README 5.6's "not in the order yet"; nothing is queued in this
   version, so every request is in that tail). Within a page, a group's open requests (no
-  result, not withdrawn) come first. Each request: repository, its line's branch and colour, the candidate
+  result, not withdrawn) come first. Each request: repository, its line's branch, the candidate
   commit, the line's review tasks whose `reviewed_sha` is that commit ("no review of this
   commit" when none; "reviews not available" when the line is not in this copy), the
   line's findings by state, what the implementation and each review were started with and
@@ -702,7 +715,7 @@ conversation stays the one that was open.
   (chat.md section 2). The mock's screen 10 draws one.
 - **A task's thread** is the same mechanism: its root is the system message posted when
   the task was made (chat.md section 1), and only a task's thread has a head. It starts with the task's facts: its name `i14#5`, kind, title, state,
-  its line (branch and colour), its agent (a chip), its dependencies, what it was started with and what the harness
+  its line (its branch), its agent (a chip), its dependencies, what it was started with and what the harness
   reported it ran ("not reported"), its evidence. Then the root (the task made), and the
   replies: the worker's questions, the delivery card (its note **expanded whole** by
   default here: perf.md 3.4's "a task's detail shows delivery notes whole" is met in the
@@ -1283,7 +1296,7 @@ yes or no. The mock draws each as proposed.
 7. （用户 2026-12-02 已答：«第7 行»。）窄屏（小于 960 px）一次一栏，底部一条栏“项目 / 工作 / 对话”，默认先显示对话。
 8. （用户 2026-12-02 已答：«行»，决定 128。）任务的名字用 `i14#5`（intent 编号 + intent 内从 1 起的任务号），名字里不带线；intent 写作 `i14`；页面和 agent 都只用这一种写法。
 9. （由决定 133 回答，取代原提议：agent 看到的和写的都只用完整 id；`i14#5` 只是页面对 id 的画法，页面把 id 画成小块，你在输入框里打的名字在发送时换成完整 id；命令行、chat 的 post 和后台逻辑都不变。）
-10. 流程上方放一行“线的图例”：每条线一项（颜色、分支名、仓库、状态、合并结果），这是线的信息唯一的位置；点一项就标出它的节点、其余变淡；节点左边一条该线颜色的竖条、标题下写分支名；颜色 8 种循环，只用作竖条，不当填充色。
+10. （用户 2026-12-02 已答：问了«unit过多颜色不够怎么办»，对 manager 的方案说«行»。改成：线没有颜色，节点上只写分支名；点图例里的一条线，它的节点加深色框、其余变淡；图例可以整个收起成“▸ 8 条线”，页面记住。）
 11. agent 输出视图的顶上放“等着给它的东西”列表，按真正的投递顺序列出（第几位、种类、谁发的、第一行、等了多久、回来过几次、为什么卡住），默认折叠成一个数字。
 12. agent 和系统发给 agent 的消息也显示同样的投递状态，用更淡的写法；你自己的消息显示完整的状态行。
 13. “停止这一轮”按钮旁写一句“只停这一轮；等着的消息会接着给它”，提示决定 110 的后果。

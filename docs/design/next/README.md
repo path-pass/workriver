@@ -807,8 +807,8 @@ ordinary approval.
 
 - **Three columns** (the user's decision 101 of 2026-12-02, with its correction): left,
   projects and the intents that have started (the one place the intents are listed);
-  middle, the work (an intent's flow, one DAG drawn top to bottom with the line shown on
-  each node, its code, its agents; a project's merges, to-dos and manager; the machines);
+  middle, the work (an intent's flow, one DAG drawn top to bottom with each node's line
+  shown by its branch, never by a colour (a line is seen by picking it in the key), its code, its agents; a project's merges, to-dos and manager; the machines);
   right, the conversation, with "needs you" as its second choice. One thing is shown in
   one place only. Agents see and write full ids only (decision 133); the page draws a
   task's id as `i14#5` (decision 128), an intent's as `i14`, an agent's as its name.
