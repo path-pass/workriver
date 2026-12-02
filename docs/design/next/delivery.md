@@ -4,7 +4,7 @@
 place that defines how something sent to an agent goes from written to dealt with. Every
 other file points here and repeats none of it.
 
-It is written from the user's decisions 102 to 122 of 2026-12-02 (115 is replaced by 117
+It is written from the user's decisions 102 to 124 of 2026-12-02 (115 is replaced by 117
 and 118) and from the page "a message's life", whose states and transitions the user
 confirmed. The user asked for it to be thought from the whole: «不要有个特殊情况就加个if，
 应该从整体思考基础规则是怎样的，用第一性原理».
@@ -496,8 +496,20 @@ What follows, with no further rule:
   closed), nobody is told. So there is no loop, and a closed sender ends the matter.
 - An `unknown` that later becomes `effect` got through: it leaves "needs you", and
   nothing more is posted.
-- How a thing of the user's otherwise leaves "needs you" is not decided here: it is the
-  page's to say ([README.md](README.md) section 5.2).
+- No condition by kind: a stop or an answer of the user's that ended `moot` is under
+  "needs you" too (decision 124).
+- **It leaves "needs you" when the user has read it** (decision 124). Nothing is deleted:
+  the delivery row and its state stay.
+- **Open: where "read" is recorded.** The decision asks for the read record of a message
+  that @s the user, and no second one. That record ([chat.md](chat.md) section 3.3,
+  `chat_read`) is one position per place, `upto`, and "unread" is "a message for the user
+  after `upto`". As it stands it cannot carry this, for two reasons: the user's own
+  message lies before `upto` already when it fails, and an answer, a stop and a close have
+  no position in any place. No table is added for it here. The one way that uses the
+  record unchanged: the end posts one system message to the user in the thing's place (as
+  row 24 does for an agent); that message @s the user, so it is under "needs you" and
+  leaves when read, by `chat_read`. That changes row 24 and what the user sees in the
+  conversation, so it is the user's to decide.
 - Decision 115 (a failed message whose sender cannot be told goes under "needs you") is
   replaced by 117 and 118.
 

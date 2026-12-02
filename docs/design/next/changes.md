@@ -6,7 +6,7 @@ for everything sent to an agent); then revision 3.4 (several repositories); then
 
 # Revision 3.5
 
-One thing: the user's decisions 102 to 123. **Everything sent to an agent (a message, an
+One thing: the user's decisions 102 to 124. **Everything sent to an agent (a message, an
 answer, a stop, a close) goes through one mechanism with one set of states**, written in
 [delivery.md](delivery.md), a new file.
 
@@ -128,6 +128,10 @@ and the page says why. Removed: the outcome "not written: not supported"
 (`How::not_supported`, the `no_effect` reason `not_supported`, its row in sidecar.md
 3.2's table, where a request the sidecar cannot read is now a fault that is logged). With
 it nothing in delivery.md's table is left that does not follow from the base rules.
+
+**Decision 124.** What the user sent and did not get through leaves "needs you" when the
+user has read it; no condition by kind; nothing is deleted. Where "read" is recorded is
+open: `chat_read` cannot carry it as it stands (delivery.md §10), and no table was added.
 
 **Rows of the transition table beyond the page's**: 6c (a close of a generation already
 closed), 14a (a message handed and not written: back to `waiting`), 17a (a new page machine that cannot read

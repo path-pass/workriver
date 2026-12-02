@@ -2,7 +2,7 @@
 
 Status: a design for confirmation. **Revision 3.5 changes one thing: everything sent to an
 agent (a message, an answer, a stop, a close) goes through one mechanism with one set of
-states** (the user's decisions 102 to 123; [delivery.md](delivery.md), which is written from seven
+states** (the user's decisions 102 to 124; [delivery.md](delivery.md), which is written from seven
 base rules). What waits for an
 agent waits in the database only; the agent's sidecar asks for one delivery at a time and
 says its situation; the daemon records `handed` and then gives one, the smaller order
@@ -243,7 +243,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 123
+### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 124
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -299,6 +299,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 121 | Confirmed 2026-12-02 | A stop may end `unknown`: it was written, and then the harness died or the outcome is in doubt. `unknown` is no longer for a message and an answer only | [delivery.md](delivery.md) rows 15, 17, 17a and 25, §5.1, §5.2 |
 | 122 | Confirmed 2026-12-02 | The sidecar states in `hello`, from version 1 on, which kinds of request and which shapes of answer it can carry out. The daemon hands a sidecar only what it stated; anything else keeps waiting and the page says why ("this agent's running sidecar is older; it is delivered after the agent's restart"). The outcome "not written: not supported" is removed | [delivery.md](delivery.md) §2, row 7, §7; [sidecar.md](sidecar.md) §3.2, §3.3 |
 | 123 | «不处理» | After a loss of power that loses the sidecar's "about to write" mark, one message that was written goes back to waiting and is written twice. Known and accepted: one duplicated message, nothing damaged, nothing lost. Not handled: no `fullfsync`, no measurement for it | [sidecar.md](sidecar.md) §4.1 |
+| 124 | Confirmed 2026-12-02 | What the user sent and did not get through is under "needs you" with no condition by kind (a stop or an answer that ended `moot` too), and leaves when the user has read it, by the read record of a message that @s the user; nothing is deleted. **Open**: that record (`chat_read`, a position per place) cannot carry it as it stands | [delivery.md](delivery.md) §10; section 5.2 |
 
 ## 4. Architecture
 
@@ -501,7 +502,7 @@ What the page shows for an intent is the first of these that holds:
 | Close in progress | A close arrived for the teamlead's present generation and is not yet accounted for, even if the row already says `closed` |
 | Start failed | `team.failed`, with the reason and "start again" |
 | Waiting to start | Delegated; no `team` row yet, or `starting` |
-| **Needs you** | A gate `waiting`, an approval `pending`, an unread message that @s the user, or **something the user sent to an agent that did not get through** (a message, an answer, a stop or a close that ended "did not take effect", "cannot be confirmed" or "not delivered"; decision 118, [delivery.md](delivery.md) section 10) |
+| **Needs you** | A gate `waiting`, an approval `pending`, an unread message that @s the user, or **something the user sent to an agent that did not get through** (a message, an answer, a stop or a close that ended "did not take effect", "cannot be confirmed" or "not delivered", whatever its kind; it leaves when the user has read it, and nothing is deleted; decisions 118 and 124, [delivery.md](delivery.md) section 10, which also says what is open about where "read" is recorded) |
 | Teamlead closed | The teamlead is `closed` while the team is `working`: by whom, and "start again" (the user's alone when the user closed it). Its workers go on |
 | Stuck | The teamlead is `stopped` or `lost` while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" only for `stopped` |
 | Waiting for quota | The teamlead is `waiting_quota` |
