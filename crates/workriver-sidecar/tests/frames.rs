@@ -73,10 +73,10 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
     assert!(matches!(request.what, What::Unsupported(_)));
     assert_eq!(request.what.kind(), "unsupported:rewind");
 
-    // Through the core: both end "not written: not supported", recorded and reported.
+    // Through the core: both end "not written: cannot read", recorded and reported.
     let mut r = Rig::new(2);
     r.up();
-    for name in ["from_daemon_unknown_what", "from_daemon_unknown_answer"] {
+    for name in ["from_daemon_unknown_what", "from_daemon_unknown_answer", "from_daemon_ask_without_what"] {
         let Decoded::Known(f) = FromDaemon::decode(&fixture("unknown", name)) else { panic!() };
         r.frame(f);
     }
@@ -84,7 +84,10 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
         Decoded::Known(f) => f,
         Decoded::Unknown { .. } => FromDaemon::Owed { requests: vec![] },
     });
-    assert_eq!(r.outcomes("order:o8"), vec![How::NotWritten(Unwritten::NotSupported)]);
+    assert_eq!(r.outcomes("order:o8"), vec![How::NotWritten(Unwritten::CannotRead)]);
+    // A request whose identity it reads and whose operation is absent: the same (decision
+    // 122), never a frame dropped while its delivery stays handed.
+    assert_eq!(r.outcomes("order:o12"), vec![How::NotWritten(Unwritten::CannotRead)]);
     // An answer to a request that is not open has ended, whatever its shape (5.5).
     assert_eq!(r.outcomes("order:o9"), vec![How::NotWritten(Unwritten::RequestEnded)]);
 }
@@ -101,14 +104,21 @@ fn a_refusal_this_version_cannot_read_whole_is_still_a_refusal_read_as_close() {
 #[test]
 fn the_requests_of_an_owed_set_that_cannot_be_read_are_counted() {
     let (decoded, dropped) = FromDaemon::decode_counting(&fixture("unknown", "from_daemon_owed_unreadable_request"));
+    // Only a request whose identity cannot be read is left out; one whose operation is absent
+    // is kept, and ends "not written: cannot read" as an `ask` of it does.
     assert_eq!(dropped, 2);
     let Decoded::Known(FromDaemon::Owed { requests }) = decoded else { panic!() };
-    assert_eq!(requests.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(), vec!["order:o11"]);
+    assert_eq!(requests.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(), vec!["order:o11", "order:o13"]);
+    assert!(matches!(requests[1].what, What::Unsupported(_)));
+    let mut r = Rig::new(2);
+    r.up();
+    r.owed(requests);
+    assert_eq!(r.outcomes("order:o13"), vec![How::NotWritten(Unwritten::CannotRead)]);
 }
 
 #[test]
 fn an_owed_set_keeps_the_requests_it_can_read() {
-    let text = r#"{"jsonrpc":"2.0","method":"owed","params":{"requests":[{"generation":2,"what":"close"},{"action":"close:a7/2","generation":2,"what":"close"}]}}"#;
+    let text = r#"{"jsonrpc":"2.0","method":"owed","params":{"requests":[{"generation":2,"what":"close"},{"action":"close:c2","generation":2,"what":"close"}]}}"#;
     let Decoded::Known(FromDaemon::Owed { requests }) = FromDaemon::decode(text) else { panic!() };
     assert_eq!(requests.len(), 1);
 }
@@ -121,7 +131,12 @@ fn the_core_sends_frames_of_the_fixtures_shape() {
     r.owed(vec![prompt("prompt:m12/manager", 2, "quick")]);
     r.harness(serde_json::json!({"t": "started", "turn": "h1"}));
     r.harness(serde_json::json!({"t": "echo", "id": "prompt:m12/manager", "turn": "h1"}));
+    r.harness(serde_json::json!({"t": "output", "turn": "h1", "text": "hi"}));
     r.harness(serde_json::json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    r.frame(FromDaemon::More);
+    for name in ["take", "used"] {
+        assert!(r.sent.iter().any(|f| serde_json::from_str::<Value>(&f.encode()).unwrap()["method"] == name), "no {name} sent");
+    }
     for f in &r.sent {
         assert_eq!(ToDaemon::decode(&f.encode()), Decoded::Known(f.clone()));
     }

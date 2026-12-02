@@ -8,7 +8,7 @@
         "what": "close"
       },
       {
-        "action": "close:a7/2",
+        "action": "close:c2",
         "generation": "two",
         "what": "close"
       },
@@ -20,6 +20,10 @@
             "turn": 1
           }
         }
+      },
+      {
+        "action": "order:o13",
+        "generation": 2
       }
     ]
   }

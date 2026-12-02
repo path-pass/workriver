@@ -38,6 +38,7 @@ round 3 > revision 3.
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, the action record, models, commands **fixed** |
 | [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and action record, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
+| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation, third draft on the settled delivery, with its review's findings applied; its proposals (its section 20) all answered by the user, none open |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
 | [changes.md](changes.md) | Revisions 3.4, 3.3, 3.2, 3.1, and revision 3's ledger | |
@@ -113,6 +114,7 @@ One term per concept, used in every file.
 | worker | An agent a teamlead started with `workriver agent start` | `agent` |
 | blind worker | A worker made for one blind review by `workriver task assign --new`, and that review's for its whole life: it sees that task's thread only and takes no other task | `agent.blind_task_id` |
 | line | A branch in one repository within an intent, and the tasks around it. Not a concept the user handles | `line` |
+| spike | A line whose branch is `spike/…`: an experiment. It is never merged and is closed with what was learned | `line.branch` |
 | task | One thing for one agent (implement, review, research), or a gate | `task` |
 | gate | A task only the user can do | `task` |
 | finding | A problem a review found; the teamlead accepts, rejects or defers it | `finding` |
@@ -129,7 +131,7 @@ One term per concept, used in every file.
 | receipt | The answering side's one row about a gate answer or a sweep: its progress and its result | `gate_receipt`, `order_receipt` |
 | approval | A harness's request that the user allow an operation | `approval` |
 | delegate / supersede / split | Give an intent to a machine / a new intent replaces an abandoned one / a new intent takes part of another | columns of `intent` |
-| to-do | A manager's note of something unfinished in a project | `todo` |
+| to-do | One item of a project's roadmap: something that has not started. A title, a few sentences, a size, a place in the order. Starting it makes an intent draft and the to-do is gone | `todo` |
 | sidecar | The small process that holds one agent's process | — |
 | daemon | The one process per machine that holds the main database | — |
 | reaction | Code that reads the present state after a change and brings things in line | — |
@@ -243,7 +245,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 125
+### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 135
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -300,9 +302,17 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 122 | Confirmed 2026-12-02 | The sidecar states in `hello`, from version 1 on, which kinds of request and which shapes of answer it can carry out. The daemon hands a sidecar only what it stated; anything else keeps waiting and the page says why ("this agent's running sidecar is older"; a message or a close is delivered after the agent's restart, an answer or a stop ends "not delivered" with that generation). The outcome "not written: not supported" is removed | [delivery.md](delivery.md) §2, row 7, §7; [sidecar.md](sidecar.md) §3.2, §3.3 |
 | 123 | «不处理» | After a loss of power that loses the sidecar's "about to write" mark, one message that was written goes back to waiting and is written twice. Known and accepted: one duplicated message, nothing damaged, nothing lost. Not handled: no `fullfsync`, no measurement for it | [sidecar.md](sidecar.md) §4.1 |
 | 124 | Confirmed 2026-12-02 | What the user sent and did not get through is under "needs you" with no condition by kind (a stop or an answer that ended `moot` too), and leaves when the user has read it, by the read record of a message that @s the user; nothing is deleted. That record (`chat_read`) could not carry the thing itself; settled by decision 125 | [delivery.md](delivery.md) §10; section 5.2 |
-| 125 | Confirmed 2026-12-02 | A system message means "know it"; "needs you" means "do something". What the user sent and did not get through is told by one system message that @s the user, posted by the side that writes the end, in the same unit: the same act as for an agent sender. It is under "needs you" only as any unread message that @s the user, and leaves when read (`chat_read`, unchanged). "Needs you" has three kinds. Where the message is posted for an answer, a stop or a close is proposed, not confirmed | [delivery.md](delivery.md) §2 (B7), row 24, §10; section 5.2 |
+| 125 | Confirmed 2026-12-02 | A system message means "know it"; "needs you" means "do something". What the user sent and did not get through is told by one system message that @s the user, posted by the side that writes the end, in the same unit: the same act as for an agent sender. It is under "needs you" only as any unread message that @s the user, and leaves when read (`chat_read`, unchanged). "Needs you" has three kinds. Where the message is posted for an answer, a stop or a close is settled by decision 127 | [delivery.md](delivery.md) §2 (B7), row 24, §10; section 5.2 |
 | 126 | «先不设上限» | The returns of a delivery to `waiting` across an agent's starts are not bounded for now. The row keeps the count, the page shows it, and a take-back ends it | [delivery.md](delivery.md) §4 |
 | 127 | Confirmed 2026-12-02 | The notice that a delivery did not get through is posted where the sender did it, one rule for every kind: a message, in its own place (channel and thread); an answer, in the thread of the approval or question card it answers; a stop or a close, in the channel where its agent is (its intent's; the project's for a manager), in no thread | [delivery.md](delivery.md) §10 |
+| 128 | «行»; «替换»; «可以»; «可以»; «行 先这么做» | The page's choices. A task's name is its intent's number and its own (`i14#5`). A task's thread replaces the channel in the right column. A third switch, "agents", in the middle. Code shows one line at a time. The other projects' needs-you count stands beside "← 所有项目" | The page's own design (N4) |
+| 129 | «原来的backlog没啥用。 合并成待办吧。 左侧是已经开始了的（包含准备委派） 待办就是原来的roadmap»; «a» | The left column lists the intents that have started: drafts being prepared for delegation, and delegated ones. The project's to-dos are the ordered list of what has not started: the old roadmap, with the old backlog merged into it; the manager's own notes are rows of the same list. A to-do is a light record (a title, a few sentences, its place in the order). The user and the manager add one. "Start" turns it into an intent draft that carries its title and text, and the to-do is gone | Section 5.1; [data.md](data.md) §6.1 `todo`; [permissions.md](permissions.md) W18, W18a, R21 |
+| 130 | «你把intent的size tag丢了»; «标签现在没用» | An intent's size (S, M, L) comes back: on a to-do, carried to the intent at its start, shown on the intent's row on the left. Tags are dropped | Section 5.1; [data.md](data.md) §6.1 |
+| 131 | «种类主要用于确认分支的前缀 应该是绑到unit上的»; «有强制力吗»; «行 spike也要，现在经常用» | An intent has no kind. The kind of work is the prefix of a line's branch, and it is enforced as in the present version: a line that names a repository has a branch that is `feat/`, `fix/` or `chore/` and a name, never its base; a spike's is `spike/` and a name. A spike stays: an experiment whose code is never merged, closed with what was learned | Section 5.3, section 5.6; [permissions.md](permissions.md) T2, T12 |
+| 132 | «行 ，不要叫丢弃 叫 aarchieve» | The three additions to the to-dos are confirmed: `intent add` stays; a to-do can leave the list without being started; an intent's size can be set on the intent. Leaving the list without starting is **archive**: `todo archive`, state `archived` (not "dropped", which stays the word of a task and a line) | Section 5.1; [data.md](data.md) §6.1; [permissions.md](permissions.md) W18 |
+| 133 | «给agent的，和允许agent发的都长id only比较好吧？ 给agnet选择他会用哪个？»; «行 这都页面机器查表就行了 不会影响后台逻辑对吧» | Agents see and write full ids only: messages given to an agent, command output and arguments. A name such as `i14#5` exists only on the page, which draws ids as chips and turns names the user types into ids at sending; a lookup on the page machine, nothing in the daemon, chat's `post` or the command line changes | [page.md](page.md) section 3.4; [data.md](data.md) section 3 stays |
+| 134 | «行» (to «让manager开始他的时候呢») | Whoever starts a to-do, the user or the manager, one record card is posted in the project channel in the same transaction: "mgr 开始了待办《…》→ i16". It has no recipient: no delivery, not under "needs you". The page picks the new draft only when the user started it | [chat.md](chat.md) section 7; [data.md](data.md) §6.1; [page.md](page.md) 6.1 |
+| 135 | «行» (to the manager's amendment of PROPOSED 19 of page.md) | The archived to-dos are listed under the open ones, folded, "已归档 (N)", newest first; an archived to-do can be **restored**: `todo restore`, by the user or the manager with the rights of archive, `archived` → `open`, at the end of the order | [data.md](data.md) §6.1; [permissions.md](permissions.md) W18, R21; [page.md](page.md) 6.1 |
 
 ## 4. Architecture
 
@@ -369,7 +379,7 @@ flowchart TB
 
 ```mermaid
 stateDiagram-v2
-  [*] --> draft: the user or the manager makes it
+  [*] --> draft: the user or the manager starts a to-do, or makes it directly
   draft --> delegated: delegated to a machine
   draft --> abandoned
   delegated --> done: intent done
@@ -378,6 +388,21 @@ stateDiagram-v2
   abandoned --> [*]
 ```
 
+- **What has not started is a to-do; what has started is an intent** (decision 129). A
+  project's to-dos are its roadmap: an ordered list, each a title, a few sentences and a
+  size. The user and the manager add, edit, order and archive them. **`todo start`** is one
+  transaction on the page machine: an intent `draft` with the to-do's title, its text as
+  the goal and its size, the to-do `started`, naming that intent, and a record card in the
+  project channel saying who started it (decision 134; [data.md](data.md) section 6.1). From then on it is an intent, listed with the others on
+  the left; nothing turns an intent back into a to-do. A to-do can also leave the list
+  without being started: **`todo archive`** sets it `archived` (decision 132); it is kept
+  and can be read, and **`todo restore`** puts it back among the open to-dos, at the end of
+  the order (decision 135). A started to-do is not written again. `intent add` stays (decision 132), so a draft can
+  also be made with no to-do before it, as a successor and a split are. A to-do is a place
+  to keep what is not started, not a step every intent must take.
+- **An intent has a size**, `S`, `M` or `L`, or none (decision 130): its to-do's, or set
+  with `intent add` and `intent edit`. It is shown; no rule reads it. An intent has no tags
+  and no kind (decision 131: the kind of work is a line's, section 5.3).
 - Superseding is one transaction on the page machine: the old intent `abandoned`, the new
   one made with a new id and `supersedes` naming the old id. The new intent keeps the old
   display number. Its task numbers start at 1. A split gets its own display number.
@@ -523,6 +548,26 @@ still to close. The count is shown while it is above zero.
 **`line close --handoff-file F`** writes the handoff into the intent channel to the manager
 and stores its id. A merge is not a state of the line.
 
+**A line's branch is checked when it is written** (`line add`, and a `line edit` that
+changes it; decision 131, the rule of the present version). A line that names a repository
+names its branch, and that branch
+
+- is not its base (`branch` is `base`, or `base` is `origin/` and `branch`): everyone's
+  commits on the base would count as the line's. Refused with "a line's branch must not be
+  its base (`<base>`): make the line's own branch from it (`git switch -c feat/<name>
+  <base>`) and give that";
+- is `feat/`, `fix/`, `chore/` or `spike/` and a name. Refused with "a line's branch starts
+  with `feat/`, `fix/`, `chore/` or `spike/` and a name (`feat/<name>` for new work,
+  `fix/<name>` for a fix, `chore/<name>` for the rest, `spike/<name>` for an experiment
+  that is never merged); `<branch>` does not".
+
+The prefix is the kind of the work, and nothing else records one. **A spike is a line whose
+branch is `spike/…`.** One thing differs for it: `merge request` is refused (section 5.6).
+It ends as every line does, by `line close` with a handoff, which for a spike says what was
+learned, or by `line drop`. No column marks a spike (the user, 2026-12-03, «可以是可以»). The
+prefix carries it, because the branch is checked at every write and the one rule about a
+spike reads the line's branch.
+
 ### 5.4 Task
 
 ```mermaid
@@ -646,8 +691,10 @@ sending back that crossed a result changes nothing.
   ([code.md](code.md) section 4.6).
 
 - **`merge request`** is refused unless the line is `closed` (so it has a handoff), **names a
-  repository** (a line that produces no code has nothing to merge), and the team is
-  working. Nothing else is required.
+  repository** (a line that produces no code has nothing to merge), **is not a spike**
+  (section 5.3; refused with "a spike is never merged: close the line with what was
+  learned; work that is to be merged goes on a line whose branch is `feat/`, `fix/` or
+  `chore/`"), and the team is working. Nothing else is required.
 - **A merge request names an exact candidate commit** (`head_sha`). `merge.request_sha` is
   the candidate the manager saw; `merge_result.request_sha` is the one the team merged or
   tried; `merged_sha` and `how` are what resulted. A line that moved (after taking the new
@@ -761,15 +808,30 @@ ordinary approval.
 
 ## 8. The page (direction, N4)
 
-- **Sidebar**: project → intent. Intents under way only; ended ones behind "ended". An
-  intent's row: display number, title, its machine, its state (5.2). "Needs you" stands out,
-  sorts first, carries the unread count.
-- **Middle**: a project shows its channel and its intents in rank order. An intent shows the
-  workflow (a lane per line, tasks as nodes, gates and merge requests on the lane) over its
-  channel.
-- **In a channel**: messages, each with its optional thread; cards for delivery, handoff,
-  gate, approval, merge; the five states of [inputs.md](inputs.md) section 1.2; long
-  messages as summaries. The input box picks at most one recipient.
+[page.md](page.md) has N4's detail; this section is its summary.
+
+- **Three columns** (the user's decision 101 of 2026-12-02, with its correction): left,
+  projects and the intents that have started (the one place the intents are listed);
+  middle, the work (an intent's flow, one DAG drawn top to bottom with each node's line
+  shown by its branch, never by a colour (a line is seen by picking it in the key), its code, its agents; a project's merges, to-dos and manager; the machines);
+  right, the conversation, with "needs you" as its second choice. One thing is shown in
+  one place only. Agents see and write full ids only (decision 133); the page draws a
+  task's id as `i14#5` (decision 128), an intent's as `i14`, an agent's as its name.
+- **Left**, in two levels: the projects; a click enters one, whose head is the project
+  (back, name, manager, "项目页") and under it the list of its intents that have started,
+  drafts included (decision 129), with a way back. Ended ones behind "ended". An intent's
+  row: display number, title, its size (decision 130), its state (5.2), its machine in its
+  own place, and the needs-you number, the one number that means "things wait for you
+  here". No row is filled with a colour. At the bottom, "machines" and "settings".
+- **A project's to-dos are its roadmap** (decision 129): what has not started, in order,
+  each with a size and "start", which makes the intent a draft on the left. No backlog, no
+  tags. A line's kind is its branch prefix; a spike (`spike/…`) is shown as one and never
+  merged (decision 131).
+- **In a channel**: messages, each with its optional thread (any message's, as Slack's; a
+  task's thread adds the task's facts as its head); cards for delivery, handoff, gate,
+  approval, merge; every input with its state in the five words of [inputs.md](inputs.md)
+  section 1.2 and "taken back" ([delivery.md](delivery.md)), no resend; long messages as
+  summaries. The input box picks at most one recipient and starts empty.
 - **A task**: its detail and its thread; code diff and attachments load when opened. A
   blind review names the worker made for it.
 - **A blind worker** is marked as one wherever agents are listed and on its own view, with
@@ -784,7 +846,7 @@ ordinary approval.
 - **Machine page**: machines and their versions (one that differs from the page machine's is
   marked and not synced); connection and sync state; each project's approval mode there; per harness
   the executable, its version, the last version that passed the behaviour test, "not tested"
-  or the failure; quota as last seen; load; "detect again"; leftover processes in three kinds; output files' sizes with a warning
+  or the failure; quota as last seen; load; "detect again"; leftover processes, and for each one ended its outcome in three kinds (ended, still alive, could not be checked); output files' sizes with a warning
   above about 10 GB; the page machine number and which machine holds it.
 - Every object's id can be copied.
 

@@ -4,7 +4,7 @@
   "params": {
     "requests": [
       {
-        "action": "close:a7/2",
+        "action": "close:c2",
         "generation": 2,
         "what": "close"
       },

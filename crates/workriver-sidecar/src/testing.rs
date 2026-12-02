@@ -13,7 +13,8 @@ pub mod fake {
     //!
     //! From the harness: `up {session, model, version}`; `fail {reason}`; `started {turn}`;
     //! `ended {turn, how}`; `echo {id, turn}`; `refused {id, error}`; `interrupted {turn}`;
-    //! `nothing {turn}`; `item {turn}`; `request {req, turn?, kind, options}`; `strange {req,
+    //! `nothing {turn}`; `item {turn}`; `output {turn}` (the model's output: a message row
+    //! and the fact that it began); `request {req, turn?, kind, options}`; `strange {req,
     //! method}` (a request of a kind the adapter does not know); `proved {req}`;
     //! `resolved {req}`; `withdrawn {req}`; `say {text}`; `quota {until?}`; `quota_back`;
     //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output); `tool {item, phase,
@@ -136,6 +137,8 @@ pub mod fake {
                 "interrupted" => Fact::Interrupted { turn: s("turn") },
                 "nothing" => Fact::NothingToInterrupt { turn: s("turn") },
                 "item" => Fact::ItemStarted { turn: s("turn") },
+                // The model's output in that turn: its row, then the fact that it began.
+                "output" => return vec![Fact::Output(Event { kind: "message".into(), body: json!({"item": "o", "text": s("text")}) }), Fact::ModelOutput { turn: s("turn") }],
                 "request" => Fact::Request(Box::new(Asked {
                     id: id(),
                     turn: o("turn"),
@@ -221,8 +224,10 @@ pub fn stop(id: &str, generation: u32, turn: u32) -> Request {
     Request { action: id.into(), generation, what: What::Stop { turn } }
 }
 
+/// A close of `generation`. Its action is `close:<thing>`, the id of that close's delivery
+/// (sidecar.md 3.4): each close is its own action; the sidecar reads ids as opaque.
 pub fn close(generation: u32) -> Request {
-    Request { action: format!("close:{AGENT}/{generation}"), generation, what: What::Close }
+    Request { action: format!("close:c{generation}"), generation, what: What::Close }
 }
 
 pub fn answer(id: &str, generation: u32, request: u64, option: &str) -> Request {

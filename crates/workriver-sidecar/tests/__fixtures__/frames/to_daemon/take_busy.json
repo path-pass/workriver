@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "take",
+  "params": {
+    "free": false,
+    "turn": 3,
+    "open": [
+      57
+    ]
+  }
+}

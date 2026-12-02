@@ -1,6 +1,6 @@
 [package]
 name = "workriver-sidecar"
-description = "The sidecar of one agent's generation: its harness, its output file and action record, its queue, and its WebSocket protocol with the daemon (docs/design/next/sidecar.md)."
+description = "The sidecar of one agent's generation: its harness, its output file and action record, and its WebSocket protocol with the daemon (docs/design/next/sidecar.md)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
