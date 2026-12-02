@@ -2,7 +2,7 @@
 
 Status: a design for confirmation. **Revision 3.5 changes one thing: everything sent to an
 agent (a message, an answer, a stop, a close) goes through one mechanism with one set of
-states** (the user's decisions 102 to 118; [delivery.md](delivery.md), which is written from seven
+states** (the user's decisions 102 to 119; [delivery.md](delivery.md), which is written from seven
 base rules). What waits for an
 agent waits in the database only; the agent's sidecar asks for one delivery at a time and
 says its situation; the daemon records `handed` and then gives one, the smaller order
@@ -180,7 +180,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 13 | Schema changes are free: equal versions to sync, the same migration everywhere, **every stream sent whole once after it, each row converted from itself alone** | [data.md](data.md) §5.5 | 3.1 |
 | 14 | An input is a row in P with `ord` (a counter row of P) and the side that must answer; what became of it (a delivery, or a receipt) is keyed by the input's id and `owner`, and read only from that side | [inputs.md](inputs.md) §1.1 | 3.1, 3.5 |
 | 15 | **One state per delivery, nine values, changed only by a row of the one transition table and only by the side that keeps it; five words on the page.** A receipt (a gate answer, a sweep) keeps progress and result as two columns | [delivery.md](delivery.md) §3, §4; [inputs.md](inputs.md) §1.2 | 3.5 (replaces 3.1's) |
-| 16 | **The sidecar takes, the daemon commits `handed` and then gives one, the sidecar acts and reports, the daemon writes the state. The sidecar marks `possibly_issued` before it writes and acts once per action id; nothing after `handed` is handed again. One message in progress per agent, one answer per request. Only evidence that names the delivery moves it; `unknown` can only become `effect`** | [delivery.md](delivery.md) §2, §4, §5; [inputs.md](inputs.md) §1.3; [runtime.md](runtime.md) §2 | 3.5 (replaces 3.1's) |
+| 16 | **The sidecar takes, the daemon commits `handed` and then gives one, the sidecar acts and reports, the daemon writes the state. The sidecar marks `possibly_issued` before it writes and acts once per action id; a delivery has at most one attempt that may have reached its object (one provably not written waits again). One message in progress per agent, one answer per request. Only evidence that names the delivery moves it; `unknown` can only become `effect`** | [delivery.md](delivery.md) §2, §4, §5; [inputs.md](inputs.md) §1.3; [runtime.md](runtime.md) §2 | 3.5 (replaces 3.1's) |
 | 17 | **One predicate, "project state is current", holds back the arrival of an input and starting a team from a delegation, and nothing else.** Inputs then arrive in `ord`, and arrival asks nothing about any agent; settled means the team's row is `stopped`; history triggers nothing | [inputs.md](inputs.md) §1.6 | 3.1 |
 | 18 | **A close is a fence from its arrival; a launch writes its row before spawning, and a close asked while an agent is starting waits as a delivery (decision 86); what the user closed only the user starts again**. An unbound agent is observed again on child exit or lock release, with the two file and process checks in §2.6 | [inputs.md](inputs.md) §2.4, [sidecar.md](sidecar.md) §2.6 | 3.1 |
 | 19 | The shape of chat: two kinds of channel; **a thread is a message's optional root, flat; at most one recipient per message, with its side fixed when written; a role recipient resolved by its side at arrival or when the role gets a holder; a delivery bound to the turn its echo is in; a post's turn recorded only when certain** | [chat.md](chat.md) §1–3 | 3.1 |
@@ -197,7 +197,7 @@ tables or meanings. All are decided now. "3.1" marks what this correction added 
 | 30 | Code travels by git only | [sync.md](sync.md) §7 | |
 | 31 | Nothing for the old system's data | [data.md](data.md) §6.4 | |
 | 32 | **No sites: a delegation names a machine; no directory is registered or checked; the code's place on a machine follows from the project and the repository** | [data.md](data.md) §6.1 | 3.2 |
-| 33 | **What is known, what was refused and what is not known are different states: `no_effect` (refused, or provably not written, or taken and unused), `moot` (nothing was done and its object is gone), `unknown` (handed, and watching ended). `unknown` can only be promoted, on evidence matched to it. A lost input ends `input_lost` with no lookup** | [delivery.md](delivery.md) §3, §5 | 3.2, 3.5 |
+| 33 | **What is known, what was refused and what is not known are different states: `no_effect` (refused, or taken and unused; one provably not written waits again, decision 119), `moot` (nothing was done and its object is gone), `unknown` (handed, and watching ended). `unknown` can only be promoted, on evidence matched to it. A lost input ends `input_lost` with no lookup** | [delivery.md](delivery.md) §3, §5 | 3.2, 3.5 |
 | 39 | **The order of what is handed to an agent is one stored number per thing, computed once when it is written (close 100, stop 200, answer 300, messages 1000 to 4000 by the writer), and the arrival number. No code maps a kind to an order and nobody sets a priority** (decisions 105, 108) | [delivery.md](delivery.md) §6; [data.md](data.md) §6.2 | 3.5 |
 | 40 | **What waits for an agent is in the database and nowhere else. The daemon never reads whether an agent is idle and never pushes a delivery; the sidecar asks** (decisions 102 to 104, 106) | [delivery.md](delivery.md) §2; [runtime.md](runtime.md) §12.1; [sidecar.md](sidecar.md) §15 | 3.5 |
 | 34 | **`owner` is compared as exact text in every key; a divergence is never overwritten by an ordinary whole content** | [data.md](data.md) §1, §5.4 | 3.2 |
@@ -243,7 +243,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 118
+### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 119
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -294,6 +294,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 116 | «那就打断啊 当时为什么有这个rule？»; «以后设计整个这个规则都不要。 现在按照(一) 只针对刚才那个窄缝。做» | **A correction of the record**: "an @ never interrupts a running turn" (decision 33, recorded "as decided") was never the user's; it came from the manager's proposal of 2026-11-30 and the design rounds. Now: a message is given between turns in the ordinary case, because the sidecar asks when its agent is free; when the agent started a turn between the asking and the giving, the sidecar writes the message all the same (under Codex it joins the running turn): no refusal, no "not written", no notice. Later, not now: the condition goes and messages may be written into a running turn | [delivery.md](delivery.md) §8; [sidecar.md](sidecar.md) §4.4, §5.3 |
 | 117 | «谁发的告诉谁啊» | One rule for what did not get through: whoever sent it is told, nobody else. A message the system wrote has no sender. A sender that can no longer be told: nothing further. Replaces 115 | [delivery.md](delivery.md) §10 |
 | 118 | «人发的needs you ， anget发的告诉他不行了» | Completes 117: what the user sent and did not get through appears under "needs you", besides its state; what an agent sent: that agent is told by the one system message of 114 | [delivery.md](delivery.md) §10; section 5.2 |
+| 119 | Confirmed 2026-12-02 | The base rule changes: an attempt is recorded before it is made, and a delivery has **at most one attempt that may have reached the object**. A delivery whose attempt provably was not made (the sidecar reports it wrote nothing, or a dead generation's readable file has no mark) goes back to `waiting` with its numbers and is taken again. Written with an outcome not known stays `unknown` and is never given again by itself. The resend button stays not done (113) | [delivery.md](delivery.md) §2 (B4), rows 14a and 17, §5.2 |
 
 ## 4. Architecture
 

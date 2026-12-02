@@ -1128,7 +1128,9 @@ say `hello`); a stand-in's death. The invariants test checks after every step:
   quiet; **a delivery's state changes only by a row of [delivery.md](delivery.md) section
   4, checked against a model of that table after every step**;
 - nothing is handed that does not fit the last `take`; no second message while one is
-  `handed` or `taken`; nothing after `handed` is handed again, to any generation;
+  `handed` or `taken`; nothing that may have been written is handed again, to any
+  generation: a delivery leaves `handed` for `waiting` only by row 14a, and no sidecar is
+  given one action id twice by `ask`;
 - for one agent, what is handed follows the order number, then the arrival number, among
   what fitted at each `take`;
 - the agent's row is what applying that sidecar's notices in their order by 12.3 gives, and
@@ -1167,7 +1169,7 @@ binding; after reconnect the delivery settles with one write in all. A reconnect
 confirmation leaves it in progress. A daemon stopped between `handed` and `ask` gives the
 delivery in the next `owed`. Exercise `recorded` with the same missing action id in a readable file and an
 unreadable directory: only the first establishes that the action was never received
-(`no_effect`, `not_written`); the second ends the delivery `unknown` and the agent is
+(a message goes back to `waiting` and the next generation writes it, once in all); the second ends the delivery `unknown` and the agent is
 started all the same. A dead generation's waiting close: `handed` is committed before the
 sweep starts, and the daemon killed between the two starts the sweep again. A take-back
 that is applied from another machine while its message waits: no `ask` carries it. A

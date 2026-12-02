@@ -6,7 +6,7 @@ for everything sent to an agent); then revision 3.4 (several repositories); then
 
 # Revision 3.5
 
-One thing: the user's decisions 102 to 118. **Everything sent to an agent (a message, an
+One thing: the user's decisions 102 to 119. **Everything sent to an agent (a message, an
 answer, a stop, a close) goes through one mechanism with one set of states**, written in
 [delivery.md](delivery.md), a new file.
 
@@ -105,8 +105,18 @@ decision; "between turns" is the condition under which the sidecar asks, a messa
 is written also when a turn runs by then, and the later direction is that the condition
 goes. 117 and 118 replace 115: whoever sent it learns that it did not get through.
 
+**Decision 119: the base rule on attempts changed.** "At most one attempt" became "at
+most one attempt that may have reached the object". Re-derived from it: row 14a and row
+17's "no mark" (a message provably not written goes back to `waiting` with its numbers;
+it was `no_effect`, `not_written`, and that reason is gone); no notice to its sender for
+it; `handed_to` is cleared then. Not changed: what was written with an outcome not known
+stays `unknown`; resending stays not done. One place does not derive and is marked:
+"not written: not supported" stays `no_effect` (delivery.md §7.1). One cost is stated:
+after a loss of power that loses the sidecar's mark, a message can be written twice
+(sidecar.md §4.1).
+
 **Rows of the transition table beyond the page's**: 6c (a close of a generation already
-closed), 14a (a message handed and not written), 17a (a new page machine that cannot read
+closed), 14a (a message handed and not written: back to `waiting`), 17a (a new page machine that cannot read
 the old one's file), 18a (the daemon's own close ends on `Swept`; row 18 is now only its
 `handed`). Changed: 7 and 3 read a take-back first; 16 also for a message that met a
 close; 17 (an unreadable file is `unknown` and never holds the agent); 24 (a message an

@@ -117,7 +117,9 @@ delivery's state:
   write still awaits confirmation.
 - A sidecar is one process for one generation ([sidecar.md](sidecar.md) section 1). When
   it is gone its generation is dead, and what was handed to it is settled from its file
-  ([delivery.md](delivery.md) section 5.2). Nothing is given to a later generation.
+  ([delivery.md](delivery.md) section 5.2). Nothing that may have been written is given
+  to a later generation; a message that provably was not written waits again (row 14a,
+  the user's decision 119).
 - What the daemon itself carries out may run again, because it is idempotent on its exact
   target: a sweep's signal to a process that still matches; the close of a generation
   known dead ([delivery.md](delivery.md) section 9).
@@ -503,7 +505,7 @@ in progress before `state stopped`, then releases its lock and exits
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | `handed`, never written → `no_effect`, `not_written`. Written, no echo → `unknown`. `taken`, no output → `unknown` (row 23). Output was seen → `effect` already. `waiting`: unchanged; it is handed to the next generation | "did not take effect: it was not written"; or "cannot be confirmed" with the agent's present state and its output since | Hands nothing again. Its sender learns of it ([delivery.md](delivery.md) section 10) | Looks at the output; writes again or not |
+| Message | `handed`, never written → back to `waiting` (row 14a). Written, no echo → `unknown`. `taken`, no output → `unknown` (row 23). Output was seen → `effect` already. `waiting`: unchanged; it is handed to the next generation | "not delivered" (it waits); or "cannot be confirmed" with the agent's present state and its output since | Hands nothing again that may have been written. Its sender learns of it ([delivery.md](delivery.md) section 10) | Looks at the output; writes again or not |
 | Gate answer | Unchanged | No change | No sidecar is involved in a gate | Nothing |
 | Approval answer | `handed`, not written → `moot`, `request_ended`. Written, not proved → `unknown`. `waiting` → `moot`, `request_ended` (row 9). The request is `settled`, `gone` | "not delivered: the agent restarted and the request ended with it"; or "cannot be confirmed" | Never decides from "the request is not there" alone whether the answer was written | Nothing; a new card appears if needed |
 | Operation | **Stop**: `handed` or `waiting` → `moot`, `turn_ended`. **Close**: `waiting` → the daemon's own hand, `handed` (row 18), then the sweep, then `effect` (row 18a); `handed` → the sidecar's own `closed`, or row 18a when it is gone. **Sweep**: unchanged | The outcome | The fence stays, so recovery does not bring a closed agent back | Sweeps what is left |
@@ -516,7 +518,7 @@ generation is claimed**, what was handed to the dead one is settled from its fil
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | `waiting`: unchanged, with its numbers; it is handed to the agent's next generation. A role's message stays with the holder that crashed. `unclaimed`: unchanged. **`handed` or `taken`: it never moves to another agent or generation.** From the file: the reports not yet applied are applied first; then no mark → `no_effect`, `not_written`; the mark and no echo → `unknown`; the echo and no output → `unknown`. **A file that cannot be read, or is gone: `unknown`; the agent is started all the same** | "not delivered"; or "did not take effect: it was not written"; or "cannot be confirmed", with the agent's present state and its output since it recovered | Recovers a manager or teamlead that died by itself (a worker: its teamlead decides; one the user closed: nobody). Hands nothing again. Its sender learns of it ([delivery.md](delivery.md) section 10) | Looks at the output; writes again or not |
+| Message | `waiting`: unchanged, with its numbers; it is handed to the agent's next generation. A role's message stays with the holder that crashed. `unclaimed`: unchanged. **`handed` or `taken`: it never moves to another agent, and to another generation only when the file shows it was never written.** From the file: the reports not yet applied are applied first; then no mark → back to `waiting` (row 14a); the mark and no echo → `unknown`; the echo and no output → `unknown`. **A file that cannot be read, or is gone: `unknown`; the agent is started all the same** | "not delivered"; or "cannot be confirmed", with the agent's present state and its output since it recovered | Recovers a manager or teamlead that died by itself (a worker: its teamlead decides; one the user closed: nobody). Hands nothing again. Its sender learns of it ([delivery.md](delivery.md) section 10) | Looks at the output; writes again or not |
 | Gate answer | Unchanged | No change | Nothing | Nothing |
 | Approval answer | `waiting` → `moot`, `request_ended`. `handed`: no mark → `moot`, `request_ended`; the mark and proof → `effect`; the mark and no proof → `unknown`. The request is `settled`, `gone` | "took effect"; "not delivered: the agent restarted and the request ended with it"; or "cannot be confirmed" | Marks the request gone | Nothing; a new card appears if the recovered agent asks again |
 | Operation | **Stop**: → `moot`, `turn_ended`. **Close**: `waiting` → `handed` by the daemon's own hand (row 18); `handed` → **the daemon carries it out**: ends what the generation left, then `effect` (row 18a), with any leftover processes in `agent.close_outcome`. A recorded outcome is kept. **Sweep**: the captured list only; `confirmed`, per process | The outcome; leftovers listed | Close: the fence stays, so recovery does not bring that agent back | Sweeps what is left |
@@ -568,7 +570,7 @@ whole.
 
 | Kind | State | The page shows | The system | The user |
 |---|---|---|---|---|
-| Message | One delivery row per message on the side it names; a second arrival finds it, whatever state it is in. Nothing after `handed` is handed again | Nothing new | A repeated packet is skipped by `seq` and `id`; one prompt effect in all | Nothing |
+| Message | One delivery row per message on the side it names; a second arrival finds it, whatever state it is in. Nothing that may have been written is handed again | Nothing new | A repeated packet is skipped by `seq` and `id`; one prompt effect in all | Nothing |
 | Gate answer | The same answer twice: unchanged. Two different answers: the first by `ord` `confirmed`; the second `not_accepted`, `already_answered` | Both, each with its outcome | Nothing more | Nothing |
 | Approval answer | The same answer twice: unchanged; **one answer effect** on the harness. Two different answers: the first by arrival is handed; the second waits, then `moot`, `already_answered`, when the first takes effect | Both, each with its outcome | One answer in progress per request | Nothing |
 | Operation | One row. No new target is ever touched. Two closes of one generation: one is carried out and both take effect from its one outcome. A sweep's repeat may signal again a process that still matches | Nothing new | The row's key and the action id | Nothing |

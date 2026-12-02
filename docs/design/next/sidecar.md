@@ -509,7 +509,8 @@ journal, `synchronous = FULL`. Written by the sidecar alone; read by anyone thro
 sidecar being killed, which is what section 4.2 rests on. On macOS `synchronous = FULL`
 is `fsync`, not `F_FULLFSYNC`: a loss of power can lose the last transactions. The one
 wrong state this can give: a `possibly_issued` mark is lost, the prompt is in the
-harness's history, and the delivery ends "did not take effect: it was not written". This is a stated
+harness's history, and the delivery goes back to `waiting` as never written
+([delivery.md](delivery.md) row 14a): the next generation writes it a second time. This is a stated
 limit of N2. `PRAGMA fullfsync` closes it and is **[two-way]**; N2.7 measures what it
 costs on each commit and proposes whether to turn it on.
 
@@ -668,7 +669,7 @@ with it, so each is settled by the daemon from the file of a generation known de
 
 | Killed | The file says | The delivery ends |
 |---|---|---|
-| Before 1 | No row | Message: `no_effect`, `not_written`. Answer: `moot`, `request_ended`. Stop: `moot`, `turn_ended`. Close: the daemon carries it out |
+| Before 1 | No row | Message: back to `waiting` ([delivery.md](delivery.md) row 14a). Answer: `moot`, `request_ended`. Stop: `moot`, `turn_ended`. Close: the daemon carries it out |
 | After 1 | `accepted` | The same |
 | After 2 or 3 | `possibly_issued` | Message: `unknown`. Answer: `unknown`. Stop: `moot`, `turn_ended`. Close: the daemon carries it out |
 | After the harness took it, before 4 | `possibly_issued` | The same: the safe side. It was taken and is shown "cannot be confirmed" |
@@ -803,7 +804,10 @@ the close of its generation. Nothing in it waits for a later moment to be writte
   `take` and the `ask`): the Codex adapter writes it all the same and Codex joins it to
   the running turn, where it is echoed and is `taken` (5.3). After a close was read it
   is "not written: closed" (the delivery: `moot`, `agent_closed`); with the harness not
-  up, "not written: harness gone". **It is never kept to be written later.**
+  up, "not written: harness gone" (the delivery waits again, in the daemon's database,
+  for the next generation: [delivery.md](delivery.md) row 14a; this sidecar is ending, so
+  it is never given that action id a second time). **It is never kept to be written
+  later.**
   This is the user's decision 116: "between turns" is the condition under which the
   sidecar asks, not a principle, and nothing checks it again at the write
   ([delivery.md](delivery.md) section 8).
