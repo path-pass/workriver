@@ -2173,7 +2173,7 @@ new version.
 |---|---|
 | `hello` and all its fields; `state`, `stopped`, `quota`, `pending_added`, `pending_settled`, `notice`, `compacted`, `head`, `closed` | They report what is so of the agent and its requests. None is about a delivery |
 | `outcome {seq, action, how, again?}` and the spelling of `done`, `not_written` (`closed`, `harness_gone`, `request_ended`, `not_supported`) and `in_doubt` (`no_echo`, `gone`) | The reports of 5.1 of delivery.md are these, read anew by the daemon: prompted is "taken", not "delivered" |
-| `turn_ended {seq, turn, how, by_action?, stopped_by?, posts}` | It is the evidence of rows 13, 16, 22 and 23 |
+| `turn_ended {seq, turn, how, by_action?, stopped_by?, posts}` | It is the evidence of rows 13, 14 (a stop), 22 and 23 |
 | `events {after}`, the position, the replay (3.5) | Unchanged |
 | `refused {reason, speaks?, then?}` and the three `then` | Unchanged. What a refused sidecar does with a held prompt has no object any more |
 | `Request {action, generation, what}` and `what`: `prompt`, `stop`, `answer`, `close`, and an unknown one | A delivery handed is this request |

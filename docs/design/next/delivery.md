@@ -4,7 +4,7 @@
 place that defines how something sent to an agent goes from written to dealt with. Every
 other file points here and repeats none of it.
 
-It is written from the user's decisions 102 to 119 of 2026-12-02 (115 is replaced by 117
+It is written from the user's decisions 102 to 120 of 2026-12-02 (115 is replaced by 117
 and 118) and from the page "a message's life", whose states and transitions the user
 confirmed. The user asked for it to be thought from the whole: «不要有个特殊情况就加个if，
 应该从整体思考基础规则是怎样的，用第一性原理».
@@ -161,10 +161,10 @@ C close.
 | 11 | `handed` | The sidecar reports the matching echo | M | S | `taken`, the turn | `taken` | B3: the first step of the evidence |
 | 12 | `handed`, `taken` | The same generation's sidecar connects again | all | — | Nothing. `owed` gives it the same deliveries; it answers from its file and never acts twice | unchanged | B4 |
 | 13 | `handed` | The sidecar reports the kind's evidence of done: the turn ended interrupted by this stop (St); the processes are gone (C); the harness took the answer (A) | A St C | S | `effect`. The same unit settles what it affects (section 7) | `effect` | B3 |
-| 14 | `handed` | The sidecar reports that the harness refused it outright, or † that the sidecar itself cannot carry it out | M A St | S | `no_effect`, `refused` (or `not_supported`) | `no_effect` | B2: tried, known not true |
+| 14 | `handed` | The sidecar reports that the harness refused it outright, or † that the sidecar itself cannot carry it out. Or, for a stop: the interrupt was written and the turn ended another way (decision 120) | M A St | S | `no_effect`, `refused` (or `not_supported`; the stop: `ended_otherwise`) | `no_effect` | B2: tried, known not true |
 | 14a | `handed` | The sidecar reports that it wrote nothing of this message, and the agent is not closed: its harness was gone | M | S | `waiting`; `handed_to` is cleared. The order number and the arrival number are kept, so it is in its old place at the next `take` | `waiting` | B4: no attempt that may have reached the object was made. B2: nothing tried |
 | 15 | `handed` | The sidecar reports that, after it acted, the harness died or was closed and the evidence never came | M A | S | `unknown` | `unknown` | B2: not knowable |
-| 16 | `handed` | The sidecar reports that the object went before it acted (for a message: it read a close first). † Or that after the interrupt the turn ended another way | M A St | S | `moot` and the reason (a message: `agent_closed`) | `moot` | B2: no longer possible, nothing reached it. † section 7.1 |
+| 16 | `handed` | The sidecar reports that the object went before it acted (for a message: it read a close first; for a stop: the turn had ended before the interrupt was written) | M A St | S | `moot` and the reason (a message: `agent_closed`) | `moot` | B2: no longer possible, nothing reached it |
 | 17 | `handed`, `taken` | The generation it was handed to is known dead | M A St | S | Reads the dead sidecar's file and writes what the evidence shows; a file that cannot be read is no evidence (section 5.2). A message the file shows was never written: as row 14a | `effect` / `no_effect` / `unknown` / `moot` / `waiting` | B3: no more evidence can come, so what there is decides |
 | 17a | `handed`, `taken` | The page machine changed, and the delivery was handed on the old one to a manager whose file the new page machine cannot read | M A St | S (the new page machine) | A message, an answer: `unknown`. A stop: `moot`, `turn_ended` ([inputs.md](inputs.md) section 4.10) | `unknown` / `moot` | B2: not knowable; the turn is gone |
 | 18 | `waiting` | The generation of this close is known dead: no sidecar can touch what it left | C | S | **The daemon makes the attempt**: `handed`, `handed_to` that generation, committed first. No `ask`. Then it starts ending what the generation left (section 9) | `handed` | B5: the daemon is what can touch it. B4 |
@@ -223,7 +223,9 @@ this order is stored.
 intent's teamlead) on this side has no close arrived for its present generation. A holder
 that only crashed is still the holder.
 
-Why a delivery is `no_effect` (section 5): `refused`, `not_supported`,
+Why a delivery is `no_effect` (section 5): `refused`, `not_supported`, `ended_otherwise`
+(a stop that was written, and its turn ended another way: "did not take effect: the turn
+ended another way"),
 `no_output` (the turn finished or failed with no output), `stopped`, `closed`.
 
 ### 4.2 Take back
@@ -275,7 +277,7 @@ Per harness:
 | `outcome`, done, answered | `effect` | 13 |
 | `outcome`, done, interrupted | Stays `handed`: the interrupt was written, the turn's end decides | — |
 | `turn_ended`, interrupted, `stopped_by` this stop | `effect` | 13 |
-| `turn_ended` of that turn otherwise † | The stop: `moot`, `turn_ended` | 16 |
+| `turn_ended` of that turn otherwise | The stop: `no_effect`, `ended_otherwise` | 14 |
 | `outcome`, done, already ended | The stop: `moot`, `turn_ended` | 16 |
 | `outcome`, refused | `no_effect`, `refused` | 14 |
 | `outcome`, not written, not supported † | `no_effect`, `not_supported` | 14 |
@@ -356,7 +358,7 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 | A stop of a turn that has ended; an answer to a request that has ended | `moot` | B2 |
 | The user stops a turn | The message of that turn: output already seen, `effect` stays; `taken` with none, `no_effect`, `stopped`. A waiting or handed answer to that turn's requests is `moot`. What waits is not touched: the harness is between turns and the sidecar takes the next delivery. If the user stops and writes nothing, the agent goes on with what waits; if the user wrote, that message is level 1 and comes next (decision 110) | B2, B5, B6 |
 | A close arrives | The fence: the part of the close's fact that is about the agent's row, which the keeper can touch itself. Every other waiting delivery of the agent is `moot` in that unit (a role's message: `unclaimed`): the close is first by B6 and always possible, so nothing else can be attempted before the agent is closed. Later arrivals for that agent are `moot` | B5, B6, B2 |
-| A close is carried out while things are in progress | The sidecar reports each before `closed`: output seen, `effect` stays; `taken` without output, `no_effect`, `closed`; written and never echoed, `unknown`; handed and not yet written, `moot`, `agent_closed`; an answer written and not proved, `unknown`; a stop, `moot` | B2 |
+| A close is carried out while things are in progress | The sidecar reports each before `closed`: output seen, `effect` stays; `taken` without output, `no_effect`, `closed`; written and never echoed, `unknown`; handed and not yet written, `moot`, `agent_closed`; an answer written and not proved, `unknown`; a stop that was written, `no_effect`, `ended_otherwise`; one not written, `moot` | B2 |
 | A close, a stop and a message wait together | The close is handed first, then the stop; the message waits until the situation says free | B6, B5 |
 | A close is written on another machine than the agent's | The fence and the end of what waits happen when the close arrives on the agent's side | B3: the keeper acts on what it knows |
 | A close of a generation that is already closed | `effect` at arrival (row 6c) | B2: known true |
@@ -377,11 +379,12 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 
 ### 7.1 What does not follow from the base rules
 
-Three places. They are kept as the confirmed page has them, and marked † above.
+Two places. They are kept as they were, and marked † above. (A third, a stop that was
+written while its turn ended another way, was settled by decision 120: `no_effect`, as B2
+gives.)
 
 | Where | The base rules give | The table has | Why it is kept, and the smallest change |
 |---|---|---|---|
-| A stop was written (the interrupt went out) and the turn ended another way (row 16, second half) | `no_effect`: tried, and known not true | `moot` | The confirmed page has no `no_effect` reached this way for a stop, and shows "not delivered: that turn has ended". To follow B2 the cell becomes `no_effect`, `turn_ended`, shown "did not take effect". No base rule changes |
 | A stop was written and the harness died, or the outcome is in doubt (sections 5.1, 5.2) | `unknown`: tried, and not knowable whether this stop cut the turn short | `moot` | The confirmed page has `unknown` for a message and an answer only. To follow B2, a stop may be `unknown`. No base rule changes |
 | The sidecar reports "not written: not supported" (it does not know the request, or cannot read its content: an older binary) | Back to `waiting`: nothing reached the object. The same sidecar would then be handed it at its next `take`, without end | `no_effect`, `not_supported` (row 14) | Kept as the one place where "provably not written" does not return to `waiting`: there is no evidence that a later attempt would mean anything. To derive it, B5's situation would have to say what the sidecar can do (one field in `take`), and the delivery would wait for a sidecar that can |
 
