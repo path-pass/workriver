@@ -378,3 +378,46 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .phone .tabbar { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); background: var(--surface); }
 .phone .tabbar > span { text-align: center; padding: 8px 0 12px; font-size: 12px; color: var(--ink-2); }
 .phone .tabbar > span.on { color: var(--you-ink); font-weight: 600; }
+
+/* ---------- third draft: one DAG, names, delivery, add to message ---------- */
+.lc0 { --lc: oklch(58% 0.12 150); } .lc1 { --lc: oklch(58% 0.14 0); } .lc2 { --lc: oklch(55% 0.13 255); }
+.lc3 { --lc: oklch(60% 0.11 105); } .lc4 { --lc: oklch(55% 0.13 330); } .lc5 { --lc: oklch(60% 0.09 185); }
+.lc6 { --lc: oklch(58% 0.1 125); } .lc7 { --lc: oklch(52% 0.1 280); }
+.sw { display: inline-block; width: 4px; height: 12px; border-radius: 2px; background: var(--lc); vertical-align: -1px; margin-right: 4px; }
+.linekey { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.linekey .lk { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; background: var(--surface); white-space: nowrap; }
+.linekey .lk.on { border-color: var(--line-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.linekey .lk.more { color: var(--you-ink); }
+.linekey .ok { color: var(--water-ink); }
+.dag { position: relative; margin: 4px 16px 8px; min-width: 620px; }
+.dag .edges { position: absolute; left: 0; top: 0; overflow: visible; }
+.dag .edges .e { fill: none; stroke: var(--water); stroke-width: 1.5; }
+.dag .edges .e.flow { stroke: var(--amber); stroke-dasharray: 4 4; }
+.dnode { position: absolute; width: 168px; height: 50px; padding: 3px 8px 3px 10px; border: 1.5px solid var(--line-2);
+  border-left: 5px solid var(--lc, var(--line-2)); border-radius: 3px; background: var(--surface); font-size: 12px; line-height: 1.3; overflow: hidden; }
+.dnode.done { border-color: var(--water); border-left-color: var(--lc); background: var(--water-bg); color: var(--water-ink); }
+.dnode.run { border-color: var(--amber); border-left-color: var(--lc); background: var(--amber-bg); color: var(--amber-ink); }
+.dnode.review { border-radius: 3px 16px 16px 3px; }
+.dnode.gate { border-style: double; border-width: 3px; border-left: 5px solid var(--lc); }
+.dnode.gate.wait { border-color: var(--you); border-left-color: var(--lc); background: var(--you-bg); color: var(--you-ink); }
+.dnode.sel { box-shadow: 0 0 0 2px var(--you), var(--shadow); overflow: visible; }
+.dnode.dim { opacity: .35; }
+.dnode .nt { display: flex; align-items: center; gap: 4px; }
+.dnode .nm { font: 600 11px var(--mono); }
+.dnode .nt .mark { width: 15px; height: 15px; font-size: 8px; margin-left: auto; }
+.dnode .tt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.dnode .br { font: 10px var(--mono); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nodeact { position: absolute; right: -86px; top: 12px; font-size: 11px; padding: 1px 8px; border-radius: 6px; background: var(--surface);
+  border: 1px solid var(--line-2); color: var(--ink); box-shadow: var(--shadow); white-space: nowrap; }
+.minimap { position: sticky; bottom: 8px; margin: 0 16px 10px auto; width: 120px; height: 70px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.tchip, .achip { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 6px; font-size: 12px; line-height: 20px;
+  background: var(--sunken); border: 1px solid var(--line); color: var(--ink); white-space: nowrap; vertical-align: 1px; }
+.tchip .mono { font-size: 11px; color: var(--you-ink); }
+.achip .mark { width: 14px; height: 14px; font-size: 8px; }
+.stq { opacity: .7; font-size: 11px; }
+.d-x { background: transparent; border: 1.5px solid var(--line-2); position: relative; }
+.d-x::after { content: ""; position: absolute; left: -2px; right: -2px; top: 2px; border-top: 1.5px solid var(--line-2); transform: rotate(-45deg); }
+.diff .picked { outline: 1.5px solid var(--you); outline-offset: -1.5px; }
+.pickbar { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-2); margin: 4px 0; }
+.input pre.draft { margin: 0 0 4px; font: 12px/1.45 var(--mono); white-space: pre-wrap; color: var(--ink); }
+.input .x { color: var(--ink-2); margin: 0 6px 0 2px; }

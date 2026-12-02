@@ -50,6 +50,13 @@ Fixed by the user, and drawn so:
 6. **Several messages in a row**: each shows at once with its state; they are handled one
    per turn, in order, like a chat (section 7.1).
 
+7. **Adding to a message by clicking the place** (the user, 2026-12-02: «能不能做成默认没有chip，
+   点击对应的地方追加», then «文件引用太复杂了 代码比如说选中之后可以直接贴到对话里这样？»): the input
+   box starts empty and nothing is added from what is on screen. A task node's "add to
+   message" adds the task's reference (the chip of section 3.4), removable before sending.
+   Lines picked in the code view are pasted as plain Markdown text: no file reference, no
+   new stored form (section 7.1).
+
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
 merges' order, this machine's observations only, the requirements for the API slice).
@@ -284,7 +291,7 @@ conversation (section 3.4).
   from the ninth line they repeat. The branch is what tells lines apart; the colour only
   helps the eye.
 - **A click on a node** picks it (the violet ring) and opens its thread in the right
-  column (PROPOSED 1). The node and the thread stay in step: picking another node moves
+  column (PROPOSED 1). A picked node also offers "add to message" (7.1). The node and the thread stay in step: picking another node moves
   the thread. A task's chip anywhere does the same, and scrolls the node into view.
 - The large intent (120 lines, 1,500 tasks): the title line, the line key and the counts
   are drawn first and take a click; the layout runs off the main thread, with a quiet
@@ -306,6 +313,9 @@ The present code view, reused for a line:
   today: the tree toggles, is filtered, sticks while the diff scrolls.
 - **Read when shown** (R17), never on a change notice by itself: a "newer commits"
   line appears when the line's head moved, and reads on a click.
+- **Picked lines** (a drag over the diff's lines, or Shift+click) get "add to message" and
+  "copy": "add to message" pastes them into the input box of the open conversation (7.1),
+  as text. A whole file's "add to message" pastes its path alone.
 - A manager never reads code (R17); the user does.
 
 ### 5.3 Agents (PROPOSED 3)
@@ -553,6 +563,20 @@ conversation stays the one that was open.
   proposal). It is drawn as a card (section 8.1) and is an unread message to the user
   until read (7.2). The failed thing keeps its state where it is; nothing is resent or
   deleted.
+- **Adding to a message by clicking the place** (the user's addition of 2026-12-02). **The
+  input box starts empty, and nothing is added from what is on screen.** The user adds by
+  clicking the thing itself:
+
+  | Where | "Add to message" puts into the box | After that |
+  |---|---|---|
+  | A task's node, or its thread's head | The task's reference, `<#task:ID>`, drawn as its chip (section 3.4), with × to remove it before sending | Sent as the reference chat.md section 2 already has; no new form |
+  | Lines picked in the code view (5.2) | Plain Markdown text: one line `src/sync/queue.ts L19-20`, then a fenced code block with the picked lines, language by the file's extension | **Ordinary text of the message**: the user can edit or delete it; nothing is stored beside the text, and it does not link back to the code |
+  | A file in the code view | Its path, as text | The same |
+
+  It is one mechanism, the message's text: there is no "context" field on a message and
+  no reference form for a file or for lines. A finding gets no reference form either: it is
+  a card in its task's thread, and to talk about it the user replies in that thread, or
+  adds the task.
 - **An intent channel before delegation** has no input box: "the channel opens when the
   intent is delegated". An ended intent's channel is read only.
 
@@ -1026,7 +1050,7 @@ Not the user's to decide.
 ## 20. Hand-over note
 
 **What this draft is.** The third draft of N4's page, on the branch after next was merged
-into it (delivery.md and revision 3.5). It applies the user's six fixed points of
+into it (delivery.md and revision 3.5). It applies the user's seven fixed points of
 2026-12-02 (section 0) and keeps what the review of the first draft settled. Docs only:
 this file, README section 8's pointer, and the mock. Nothing was built or measured.
 
