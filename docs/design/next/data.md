@@ -406,7 +406,7 @@ There is no range of worker models: a worker's harness and model are the teamlea
 | `size?` | `S` / `M` / `L` |
 | `rank` INTEGER, `ranked_no` INTEGER | Its place in the order of the project's to-dos. Both as an intent's, counted among to-dos |
 | `added_by` | `human`, or the manager's agent id |
-| `state` | `open` / `started` / `archived` (decision 132: a to-do that leaves the list without being started is archived, never "dropped") |
+| `state` | `open` / `started` / `archived` (decision 132: a to-do that leaves the list without being started is archived, never "dropped"); `archived` → `open` by `todo restore` (decision 135) |
 | `intent_id?` | Set with `started`: the intent it became |
 
 The project's to-dos are the `open` rows, in rank order. **Starting one is one transaction
@@ -415,7 +415,7 @@ in the project stream**: it makes an intent as `intent add` does (`draft`), with
 intent's id, and writes the record card of [chat.md](chat.md) section 7 in the project
 channel (`record_kind` `todo`, `record_id` the to-do, no recipient; decision 134), whoever
 started it. No row is deleted through a stream: the to-do is gone from the list because
-its state is no longer `open`. A to-do that is `started` or `archived` is not written again; it can still be read.
+its state is no longer `open`. A to-do that is `started` is not written again. **An `archived` one may be restored** (`todo restore`, decision 135): it is `open` again, ranked at the end of the project's open to-dos. The archived ones are read newest first, by `todo(project_id, state, updated_at)`.
 There is no second list: what a manager notes as unfinished
 ([runtime.md](runtime.md) section 7) are rows of this one, and the brief reads the open
 ones.

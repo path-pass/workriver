@@ -80,7 +80,7 @@ Added after the third draft (the user, on its mock):
     started, drafts included, with its size; an intent has no kind; a spike line is shown
     as one and never merged.
 15. **A to-do is archived, not dropped** (decision 132): "归档" in its row's menu, with no
-    question; archived ones under the list, folded (PROPOSED 19).
+    question; archived ones under the list, folded, and restorable (decision 135).
 16. **Agents use full ids only; `i14#5` is the page's drawing of an id** (decision 133,
     replacing PROPOSED 9; section 3.4): the page draws ids, bare or as references, as
     chips, and turns names the user types into ids at sending.
@@ -649,11 +649,12 @@ A switch at the top: **merges | to-dos | manager**. Nothing here lists the inten
     it. **Archive** (W18, `todo archive`, decision 132: «不要叫丢弃 叫 archive»): "归档" in
     the row's "⋯". It asks nothing, because nothing is lost: the row leaves the list and
     is kept as `archived`.
-  - **Archived to-dos** (PROPOSED 19): under the list, folded, "已归档 (N)"; opened, the
-    archived to-dos newest first, in pages, read-only (title, size, text, who added it,
-    when it was archived), with no action: an archived to-do is not written again
-    (data.md 6.1), so it cannot be started or brought back; what is wanted again is added
-    as a new to-do.
+  - **Archived to-dos** (the user, 2026-12-02: «行», decision 135): under the list,
+    folded, "已归档 (N)"; opened, the archived to-dos newest first, in pages (title, size,
+    text, who added it, when it was archived). Each has one action, **"恢复"** (W18,
+    `todo restore`, by the user or the manager): it is open again, at the end of the
+    to-dos' order, and leaves the archived list; no question. An archived to-do cannot be
+    started from there: restore it first.
   - **Start** (W18a), a button on every row: one transaction that makes the intent a
     draft with the to-do's title, its text as the goal and its size, and sets the to-do
     `started`, and posts a record card in the project channel (decision 134, below). The
@@ -1022,7 +1023,7 @@ answer comes back at once and a refusal shows in place.
 | W15 | Supersede | The intent's row "⋯", draft or delegated | once | In place |
 | W16 | Split | The intent's row "⋯", delegated | — | In place |
 | W17 | Mark done | The intent's row, "finished, with the manager" | — | In place; the refusal names the condition not met |
-| W18 | To-dos: add, edit, order, archive | Project middle, to-dos | — (archive keeps the to-do: no question) | In place |
+| W18 | To-dos: add, edit, order, archive, restore | Project middle, to-dos; restore on an archived row | — (archive keeps the to-do, restore undoes it: no question) | In place |
 | W18a | Start a to-do | Project middle, to-dos, "start" on its row | — | The user's start: the new draft picked on the left (the user, 2026-12-02); a manager's start does not move the page; a record card in the project channel either way (decision 134) |
 | W19–W21 | Queue, turn, return | **Not on the page** (decision 74) | | |
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Five states**, with its place while it waits |
@@ -1120,7 +1121,7 @@ of this file.
 | `GET /api/projects/{id}/intents?state=ended&after=` | R4 | Ended intents | 50 | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories | — | `projects` |
 | `GET /api/projects/{id}/todos?after=` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | 50 | `todo(project_id, rank)` where `open` |
-| `GET /api/projects/{id}/todos?state=archived&after=` | R21 (PROPOSED 19) | The `archived` to-dos, newest first | 50 | **Requirement** (19, item 12): R21 reads open rows and one row in any state; a list of the archived ones, and an index for it, `todo(project_id, state, updated_at)` |
+| `GET /api/projects/{id}/todos?state=archived&after=` | R21 (decision 135) | The `archived` to-dos, newest first, each with when it was archived | 50 | `todo(project_id, state, updated_at)` (data.md 6.1) |
 | `GET /api/projects/{id}/merges?after=` | R9 | Section 6.1's merges, by intent rank then request id; never `queue_no`, `merge.state`, `with_turn` | 50 | The merges port's unqueued tail (its ceiling, perf.md 6) |
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks?after=` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | 500 a page | `work` |
@@ -1292,10 +1293,8 @@ Not the user's to decide.
     Gates and approvals live in machine streams with `intent_id` (and an approval's agent):
     counting them by project goes through the project's intents, so the count costs in
     proportion to its intents under way; measure with the large set.
-12. **Archived to-dos** (6.1, PROPOSED 19): R21 lets the user and the manager read the
-    project's open to-dos and one to-do in any state. Showing "已归档 (N)" needs the count of
-    a project's archived to-dos and a paged list of them, newest first: add both to R21 and
-    data.md 6.1's indexes if the user says yes.
+12. **Archived to-dos** (6.1, decision 135): done in this draft: R21 now reads the archived
+    to-dos and their count, data.md 6.1 names the index, and W18 has `todo restore`.
 
 ## 20. Hand-over note
 
@@ -1331,5 +1330,5 @@ yes or no. The mock draws each as proposed.
 16. （用户 2026-12-02 已答：暂时要。写成“其他项目 1”，不靠悬停说明。）
 17. （用户 2026-12-02 已答：«17 行»。）窄屏底栏上“需要你”的数字放在“项目”上，是所有项目的总数；“对话”上不带数字，和宽屏右栏的标签一致。
 18. （用户 2026-12-02 已答：«18 行»，你点“开始”后页面选中新草稿；manager 开始的待办页面不动（你问了«让manager开始他的时候呢»，决定 134），两种情况都在项目频道留一张记录卡。）在待办上点“开始”后，页面直接选中新建的草稿 intent（左栏选中它，中栏显示它空的流程和“委派到机器才开始”，右栏显示它的频道）。
-19. 待办列表下面折叠一行“已归档 (N)”，展开后按归档时间倒序列出已归档的待办，只读：不能再开始，也不能恢复；还想做就重新加一条。
+19. （用户 2026-12-02 已答：«行»，按 manager 的修改，决定 135。）待办列表下面折叠一行“已归档 (N)”，展开后按归档时间倒序列出已归档的待办；每条有“恢复”，恢复后回到待办列表的末尾（你和 manager 都能做，权限和归档一样）；不能直接从这里开始。
 20. 只在说明性的文字里把完整 id 画成小块：消息正文和 agent 输出里它自己写的话；消息里的代码块，以及 agent 输出里的命令、参数和命令输出，都照原样显示完整 id，不画小块。

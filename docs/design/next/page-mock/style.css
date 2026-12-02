@@ -535,3 +535,11 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .btn.focus { outline: 2px solid var(--line-2); outline-offset: 1px; }
 .btn .hint { position: absolute; left: 0; top: calc(100% + 6px); z-index: 4; white-space: nowrap; padding: 4px 8px; border-radius: 6px;
   background: var(--ink); color: var(--surface); font-size: 11px; font-weight: 400; box-shadow: var(--shadow); }
+/* decision 135: the archived to-dos, opened; each can be restored */
+.archived.open { color: var(--ink); }
+.alist { margin: 2px 0 10px; border: 1px dashed var(--line-2); border-radius: 8px; padding: 2px 10px; }
+.alist .arow { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+.alist .arow:last-child { border-bottom: none; }
+.alist .arow .tb { flex: 1; display: flex; gap: 8px; align-items: baseline; }
+.alist .arow b { color: var(--ink-2); font-weight: 600; }
+.alist .arow .tsize { font: 11px var(--mono); }

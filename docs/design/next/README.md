@@ -245,7 +245,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 134
+### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 135
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -311,6 +311,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 132 | «行 ，不要叫丢弃 叫 aarchieve» | The three additions to the to-dos are confirmed: `intent add` stays; a to-do can leave the list without being started; an intent's size can be set on the intent. Leaving the list without starting is **archive**: `todo archive`, state `archived` (not "dropped", which stays the word of a task and a line) | Section 5.1; [data.md](data.md) §6.1; [permissions.md](permissions.md) W18 |
 | 133 | «给agent的，和允许agent发的都长id only比较好吧？ 给agnet选择他会用哪个？»; «行 这都页面机器查表就行了 不会影响后台逻辑对吧» | Agents see and write full ids only: messages given to an agent, command output and arguments. A name such as `i14#5` exists only on the page, which draws ids as chips and turns names the user types into ids at sending; a lookup on the page machine, nothing in the daemon, chat's `post` or the command line changes | [page.md](page.md) section 3.4; [data.md](data.md) section 3 stays |
 | 134 | «行» (to «让manager开始他的时候呢») | Whoever starts a to-do, the user or the manager, one record card is posted in the project channel in the same transaction: "mgr 开始了待办《…》→ i16". It has no recipient: no delivery, not under "needs you". The page picks the new draft only when the user started it | [chat.md](chat.md) section 7; [data.md](data.md) §6.1; [page.md](page.md) 6.1 |
+| 135 | «行» (to the manager's amendment of PROPOSED 19 of page.md) | The archived to-dos are listed under the open ones, folded, "已归档 (N)", newest first; an archived to-do can be **restored**: `todo restore`, by the user or the manager with the rights of archive, `archived` → `open`, at the end of the order | [data.md](data.md) §6.1; [permissions.md](permissions.md) W18, R21; [page.md](page.md) 6.1 |
 
 ## 4. Architecture
 
@@ -393,8 +394,9 @@ stateDiagram-v2
   the goal and its size, the to-do `started`, naming that intent, and a record card in the
   project channel saying who started it (decision 134; [data.md](data.md) section 6.1). From then on it is an intent, listed with the others on
   the left; nothing turns an intent back into a to-do. A to-do can also leave the list
-  without being started: **`todo archive`** sets it `archived` (decision 132); it is kept,
-  can be read, and is not written again. `intent add` stays (decision 132), so a draft can
+  without being started: **`todo archive`** sets it `archived` (decision 132); it is kept
+  and can be read, and **`todo restore`** puts it back among the open to-dos, at the end of
+  the order (decision 135). A started to-do is not written again. `intent add` stays (decision 132), so a draft can
   also be made with no to-do before it, as a successor and a split are. A to-do is a place
   to keep what is not started, not a step every intent must take.
 - **An intent has a size**, `S`, `M` or `L`, or none (decision 130): its to-do's, or set
