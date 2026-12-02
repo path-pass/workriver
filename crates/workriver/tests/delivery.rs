@@ -1110,3 +1110,75 @@ fn a_notice_placed_where_its_agent_is_whose_intent_is_not_here_yet_is_not_yet() 
     assert_eq!(k.row(&k.me(), &stop.thing).state, State::Moot);
     assert_eq!(failed_notices(&k).len(), 1);
 }
+
+// Fix round 4: a report proved by a dead generation's file goes the live report's one path;
+// rows that are here and contradict each other are a fault.
+
+#[test]
+fn a_proved_echo_binds_the_message_to_its_turn_as_a_live_one_does() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "taken and used, proved by the file");
+    k.arrive(&k.me());
+    take(&k, &c.x.id, 1, &free()).unwrap();
+    k.on(&k.me(), |d, u| d.dead(u, &c.x.id, 1, &|_| File::Proves(vec![Report::Prompted { turn: 2 }, Report::Used { turn: 2 }])));
+    let row = k.row(&k.me(), &thing(&m));
+    assert_eq!((row.state, row.taken_in), (State::Effect, Some(2)));
+    let turn = Turn { agent: c.x.id.clone(), generation: 1, n: 2 };
+    assert_eq!(k.w.n.b.read(|v| k.d().bound(v, &k.me(), &turn)).unwrap(), Some(m.clone()), "its post without a place finds it");
+}
+
+#[test]
+fn a_proved_report_of_another_turn_than_the_one_known_proves_nothing() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "taken live in turn 6");
+    k.arrive(&k.me());
+    let a = take(&k, &c.x.id, 1, &free()).unwrap();
+    report(&k, &c.x.id, 1, &a, Report::Prompted { turn: 6 });
+    k.on(&k.me(), |d, u| d.dead(u, &c.x.id, 1, &|_| File::Proves(vec![Report::Prompted { turn: 7 }, Report::Used { turn: 7 }])));
+    let row = k.row(&k.me(), &thing(&m));
+    assert_eq!((row.state, row.taken_in), (State::Unknown, Some(6)), "the record's extent decides");
+}
+
+#[test]
+fn a_proved_answer_settles_the_other_answers_of_its_request_as_a_live_one_does() {
+    let k = Keeper::new();
+    let c = k.crew();
+    let card = card(&k, &c);
+    let first = NewThing { order: Order::Answer { request: 4, card: card.clone() }, by: Sender::User, origin: Origin::Row, ..new_close(&k, &c) };
+    let second = NewThing { thing: ThingId::new(), ..first.clone() };
+    k.on(&k.me(), |d, u| d.arrive(u, &first));
+    k.on(&k.me(), |d, u| d.arrive(u, &second));
+    take(&k, &c.x.id, 1, &Situation { free: false, turn: None, open: vec![4] }).unwrap();
+    k.on(&k.me(), |d, u| d.dead(u, &c.x.id, 1, &|_| File::Proves(vec![Report::Answered])));
+    assert_eq!(k.row(&k.me(), &first.thing).state, State::Effect);
+    let row = k.row(&k.me(), &second.thing);
+    assert_eq!((row.state, row.reason), (State::Moot, Some(Reason::AlreadyAnswered)), "settled before the harness is gone");
+}
+
+#[test]
+fn a_message_whose_project_is_not_its_intent_s_is_a_fault_at_arrival() {
+    use workriver::projects::{self, Approvals, NewProject};
+    let k = Keeper::new();
+    let c = k.crew();
+    let w = &k.w;
+    let new = NewProject { title: "two".into(), manager: node::world::model("claude", None), lead: node::world::model("codex", None), approvals: Approvals::Ask };
+    let other = projects::add_project(w.n.b, &w.here, &w.user, &new).unwrap();
+    let m = k.post(&c, Who::System, Recipient::Agent(c.x.id.clone()), "a row that contradicts its intent's");
+    w.n.raw().execute("UPDATE message SET project_id = ?1 WHERE id = ?2", [other.as_str(), m.as_str()]).unwrap();
+    let r = k.try_on(&k.me(), |d, u| d.arrive_messages(u, true, 500));
+    assert!(matches!(r, Err(Error::Fault(_))), "here and wrong, never not_visible: {r:?}");
+    assert!(w.n.b.read(|v| k.d().delivery(v, &k.me(), &thing(&m))).unwrap().is_none(), "nothing of it was committed");
+}
+
+#[test]
+fn a_task_marked_blind_that_is_not_a_review_is_a_fault() {
+    use workriver::access::Facts;
+    let k = Keeper::new();
+    let c = k.crew();
+    let (reviewer, review) = blind_reviewer(&k, &c);
+    k.w.n.raw().execute("UPDATE task SET kind = 'implement' WHERE id = ?1", [review.as_str()]).unwrap();
+    let r = k.w.n.b.read(|v| Facts::blind(k.w.n.stand, v, &reviewer));
+    assert!(r.is_err(), "a blind task is a review that is blind: {r:?}");
+}

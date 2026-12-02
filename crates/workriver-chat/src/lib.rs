@@ -144,9 +144,16 @@ impl<B: ChatStore> Chat<B> {
         })
     }
 
-    /// The channel of a stored message (its project is stored with it).
+    /// The channel of a stored message (its project is stored with it). Rows that are here
+    /// and contradict each other, a message whose project is not its intent's, are a fault,
+    /// never a channel nobody may read.
     fn info_of(&self, view: &B::View<'_>, m: &Message) -> Result<Read<Option<Info>>> {
-        Ok(self.info(view, &m.place.channel)?.map(|i| i.filter(|i| i.key.project == m.project)))
+        match self.info(view, &m.place.channel)? {
+            Read::Here(Some(i)) if i.key.project != m.project => {
+                Err(Fault::new(FaultKind::Broken, format!("message {}: its project is not the project of its intent", m.id)).into())
+            }
+            read => Ok(read),
+        }
     }
 
     /// Whether `places` holds a place or a message of the channel `info`: section 5's rule,

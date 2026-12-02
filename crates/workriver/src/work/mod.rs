@@ -1644,7 +1644,8 @@ pub fn watch<B: WorkStore>(b: &B, f: Box<dyn Fn(WorkChanged) + Send + Sync>) {
 pub fn blind_review<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<Read<BlindTask>, Fault> {
     match b.task(O, view, task)? {
         None => Ok(Read::NotHere(format!("task {task}, a blind review an agent's row names"))),
-        Some(t) if !t.blind => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind review, is not blind"))),
+        // A blind review is a review that is blind: a row that is not both is here and wrong.
+        Some(t) if !t.blind || t.kind != Kind::Review => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind review, is not a blind review"))),
         Some(t) => Ok(Read::Here(BlindTask { task: t.id, intent: t.intent, thread_root: t.thread_root })),
     }
 }

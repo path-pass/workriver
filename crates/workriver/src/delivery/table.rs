@@ -291,6 +291,8 @@ pub enum File {
     NoMark,
     /// The mark, and no outcome: written, nothing confirmed.
     Marked,
+    /// The reports the action row proves: they go the live report's one path
+    /// (`Deliveries::dead`); as a step of row 17 the record went past the mark.
     Proves(Vec<Report>),
 }
 
@@ -325,8 +327,8 @@ pub enum Event {
     Hand { generation: u32, daemon: bool },
     /// Rows 11, 13 to 16, 21 to 23, 25.
     Report(Report),
-    /// Rows 17, 18: the generation is known dead; what it was handed is decided by what its
-    /// file shows.
+    /// Rows 17, 18: the generation is known dead; what it was handed and is still in progress
+    /// after the reports its file proves ends by how far the record went.
     Dead(File),
     /// Row 17a.
     NotKnowable,
@@ -416,7 +418,7 @@ pub const ROWS: &[Row] = &[
     Row { id: "14a", from: &[HANDED], kinds: ALL, evidence: &["not_made"], to: &[WAITING] },
     Row { id: "15", from: &[HANDED], kinds: MAS, evidence: &["in_doubt"], to: &[UNKNOWN] },
     Row { id: "16", from: &[HANDED], kinds: MAS, evidence: &["went_first"], to: &[MOOT] },
-    Row { id: "17", from: &[HANDED, TAKEN], kinds: MAS, evidence: &["dead"], to: &[EFFECT, NO_EFFECT, UNKNOWN, MOOT, WAITING] },
+    Row { id: "17", from: &[HANDED, TAKEN], kinds: MAS, evidence: &["dead"], to: &[UNKNOWN, MOOT, WAITING] },
     Row { id: "17a", from: &[HANDED, TAKEN], kinds: MAS, evidence: &["not_knowable"], to: &[UNKNOWN] },
     Row { id: "18", from: &[WAITING, HANDED], kinds: C, evidence: &["daemon_hand", "dead"], to: &[HANDED] },
     Row { id: "18a", from: &[HANDED], kinds: C, evidence: &["swept"], to: &[EFFECT] },
@@ -577,33 +579,6 @@ fn left_waiting(kind: Kind) -> Change {
     }
 }
 
-/// Row 17: what a dead generation's file proves of a delivery in progress. The reports it
-/// proves go through the table as the sidecar's would have (B3), from the state the delivery
-/// is in; where they leave it still in progress, or where the file proves no report, the
-/// record's step decides: no mark on what was only handed, no attempt was made (it waits for
-/// a later generation, or is `moot` when its object went with the generation); anything
-/// else, not knowable.
-fn proved(from: State, kind: Kind, file: &File, by: &Sender) -> Change {
-    let (mut at, mut reason, mut unmade) = (from, None, false);
-    let reports: &[Report] = match file {
-        File::Proves(r) => r,
-        _ => &[],
-    };
-    for r in reports {
-        if let Some(c) = step(Some(at), kind, &Event::Report(r.clone()), by)
-            && let Some(to) = c.to
-        {
-            (at, reason, unmade) = (to, c.reason, unmade || c.not_made);
-        }
-    }
-    match (at, file, kind.left()) {
-        (State::Handed, File::NoMark, Left::Goes(r)) => moot("17", r),
-        (State::Handed, File::NoMark, _) => not_made("17"),
-        (State::Handed | State::Taken, _, _) => to("17", State::Unknown),
-        (end, _, _) => Change { reason, not_made: unmade, ..to("17", end) },
-    }
-}
-
 /// The transition from `from` (none: the thing has not arrived) of a delivery of `kind` sent
 /// by `by` on `event`: the one row it is and what that row writes, or none when the table
 /// has no such arrow. Nothing it gives is outside [`ROWS`], and a row is taken only on its
@@ -637,10 +612,15 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
         (Some(Handed | Taken), E::NotKnowable) => to("17a", Unknown),
         (Some(Handed), E::Swept) => to("18a", Effect),
         // Section 5.2: what the dead generation left of a close only the daemon can touch;
-        // the rest is what its file proves.
-        (Some(from @ (Handed | Taken)), E::Dead(file)) => match kind.left() {
-            Left::Daemon => Change { sweep: true, ..to("18", Handed) },
-            Left::Waits | Left::Goes(_) => proved(from, kind, file, by),
+        // the rest, still in progress after the reports its file proves, ends by how far the
+        // record went: no mark on what was only handed, no attempt was made (a later
+        // generation's, or `moot` when its object went with the generation); anything else,
+        // not knowable.
+        (Some(from @ (Handed | Taken)), E::Dead(file)) => match (kind.left(), from, file) {
+            (Left::Daemon, _, _) => Change { sweep: true, ..to("18", Handed) },
+            (Left::Goes(r), Handed, File::NoMark) => moot("17", r),
+            (Left::Waits, Handed, File::NoMark) => not_made("17"),
+            _ => to("17", Unknown),
         },
         (Some(Handed), E::Took) => to("11", Taken),
         (Some(Handed), E::Done) => to("13", Effect),

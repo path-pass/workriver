@@ -318,7 +318,8 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   when `team_of` says its project is `p`. An intent `team_of` answers none for has no usable
   channel (3.1). An intent `team_of` says is not here is neither: a call that needs it is
   refused as not here yet (`Refusal::NotHere`), and a list leaves it out as it leaves out a
-  message that is not here.
+  message that is not here. A stored message whose project is not the one `team_of` gives
+  its intent is a fault: rows that contradict each other are wrong, not out of scope.
 - **The types here are chat's, and `access` builds them**: `Scope`, `Who`, `Role`, `Places`,
   `Place`, `Recipient`, `Routing`, `Hub`. `access` keeps no types of its own for them; it
   keeps the rules (who may reach whom, the owner of a channel). The ids (`AgentId`,

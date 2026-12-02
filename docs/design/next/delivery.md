@@ -182,7 +182,7 @@ C close.
 | 14a | `handed` | The sidecar reports that it made no attempt, and the object is not gone: its harness was gone (a message), it cannot read the request (any kind), or another attempt of its kind on its object was in progress there (`in_progress`, any kind) | all | S | `waiting`. `handed_to` stays, and the count of attempts recorded and not made goes up by one (`not_made`). The order number and the arrival number are kept, so it is in its old place for a later generation | `waiting` | B4: no attempt that may have reached the object was made; that one was recorded stays known. B2: nothing tried |
 | 15 | `handed` | The sidecar reports that, after it acted, the harness died or was closed and the evidence never came | M A St | S | `unknown` | `unknown` | B2: not knowable |
 | 16 | `handed` | The sidecar reports that the object went before it acted (for a message: it read a close first; for a stop: the turn had ended before the interrupt was written) | M A St | S | `moot` and the reason (a message: `agent_closed`) | `moot` | B2: no longer possible, nothing reached it |
-| 17 | `handed`, `taken` | The generation it was handed to is known dead | M A St | S | Reads the dead sidecar's file in the reports' own terms (B3: evidence is evidence whoever reads it): what its action row proves goes through this table as the sidecar's report would have; where the file proves none, how far the record went decides; a file that cannot be read is no evidence (section 5.2). A message the file shows was never written: as row 14a | `effect` / `no_effect` / `unknown` / `moot` / `waiting` | B3: no more evidence can come, so what there is decides |
+| 17 | `handed`, `taken` | The generation it was handed to is known dead | M A St | S | Reads the dead sidecar's file in the reports' own terms (B3: evidence is evidence whoever reads it): what its action row proves has gone the live report's one path first (section 5.2). What is still `handed` or `taken` after it ends by how far the record went: no mark, as row 14a (or `moot` when its object went with the generation); past the mark, or a file that cannot be read, `unknown` | `unknown` / `moot` / `waiting` | B3: no more evidence can come, so what there is decides |
 | 17a | `handed`, `taken` | The page machine changed, and the delivery was handed on the old one to a manager whose file the new page machine cannot read | M A St | S (the new page machine) | `unknown` ([inputs.md](inputs.md) section 4.10) | `unknown` | B2: not knowable; the turn is gone |
 | 18 | `waiting`, `handed` | The generation of this close is known dead: no sidecar can touch what it left | C | S | **The daemon makes the attempt**, by the one hand (row 7's, its take-back read first): `handed`, `handed_to` that generation, committed first. No `ask`. A close already handed to that generation stays `handed`. Then it starts ending what the generation left (section 9) | `handed` | B5: the daemon is what can touch it. B4 |
 | 18a | `handed` | The generation is known dead (handed by row 18, or to a sidecar that died), and what it left is ended: the sweep's `Swept` | C | S | `effect`; what is left alive in `agent.close_outcome` | `effect` | B3 |
@@ -338,13 +338,16 @@ its file ([sidecar.md](sidecar.md) section 4.2), in order:
    rows above its position), as if the sidecar had sent them.
 2. For what is still `handed` or `taken`, the file is read in one vocabulary, the reports'
    own (B3: evidence is evidence whoever reads it). The action row proves an outcome, and
-   for a message the `used` that row joins to its echo; those reports go through section
-   5.1, from the state the delivery is in, as if the sidecar had sent them. Where they leave
-   it in progress, or the file proves none, how far the record went decides:
+   for a message the `used` that row joins to its echo. Those reports are applied by **the
+   same function as a live report**, in order, in the same unit: the turn an echo names is
+   kept and binds the message (row 11), a report of another turn than the one known proves
+   nothing of the delivery, and what a report settles is settled (a proved `answered`
+   makes the request's other answers `moot`, `already_answered`, before step 3). Where they
+   leave it in progress, or the file proves none, how far the record went decides (row 17):
 
 | | The file shows | Ends | By |
 |---|---|---|---|
-| Any of the three | An outcome the action row proves, and for a message its `used` | As section 5.1 gives it: the echo and the `used` of its turn, `effect`; answered, `effect`; refused, `no_effect`; not written, as 14a or 16 | B3 |
+| Any of the three | An outcome the action row proves, and for a message its `used` | As section 5.1 gives it, by its own row: the echo and the `used` of its turn, `effect`; answered, `effect`; refused, `no_effect`; not written, as 14a or 16 | B3 |
 | Message | No mark, in a readable file | Back to `waiting` (row 14a): the agent's next generation takes it | B4: no attempt that may have reached the object was made |
 | | The mark, no outcome | `unknown` | B2 |
 | | The echo, no `used`, the turn's end not noted | `unknown` (row 23) | B2 |
@@ -555,7 +558,8 @@ may read a message is `not_visible` only from rows that are here, and a blind wo
 task is not here is not yet, never an ordinary worker. Something that is here but wrong (a
 message the system may not read, a sender and a channel the routing refuses, a task an
 agent's row names as its blind review that is not blind), or a storage error, is a fault,
-never not yet. The same holds for what is handed: `owed` and a `take` give a request
+never not yet. Rows that are here and contradict each other are here and wrong too: a
+message whose project is not its intent's, a task marked blind that is not a review. The same holds for what is handed: `owed` and a `take` give a request
 whole, its content read, or say not yet; never a shorter list. An answer is made with its
 card, which its kind requires.
 

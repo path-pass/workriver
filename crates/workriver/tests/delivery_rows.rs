@@ -206,19 +206,10 @@ fn row_17_a_dead_generation_is_decided_by_its_file() {
     assert_eq!(dead(Handed, St, File::Marked).to, Some(Unknown));
     assert_eq!(dead(Handed, A, File::Unreadable).to, Some(Unknown));
     assert_eq!(dead(Taken, St, File::NoMark).to, Some(Unknown), "a taken stop's interrupt is known written");
-    // What the action row proves, in a report's terms: the same evidence a living sidecar
-    // gives (B3), so row 17 gives `effect` and `no_effect` too.
-    let both = vec![Report::Prompted { turn: 2 }, Report::Used { turn: 2 }];
-    let c = dead(Handed, M, proves(both.clone()));
-    assert_eq!((c.to, c.notify), (Some(Effect), false), "the output the row joins to its echo: it took effect");
-    assert_eq!(dead(Taken, M, proves(both)).to, Some(Effect));
-    assert_eq!(dead(Handed, A, proves(vec![Report::Answered])).to, Some(Effect));
-    let c = dead(Handed, M, proves(vec![Report::Refused]));
-    assert_eq!((c.to, c.reason, c.notify), (Some(NoEffect), Some(Reason::Refused), true));
-    let c = dead(Handed, M, proves(vec![Report::NotWritten(NotWritten::HarnessGone)]));
-    assert_eq!((c.to, c.not_made), (Some(Waiting), true), "not written, its harness gone: a later generation's");
-    assert_eq!(dead(Handed, St, proves(vec![Report::AlreadyEnded])).reason, Some(Reason::TurnEnded));
-    assert_eq!(dead(Handed, M, proves(vec![Report::InDoubt])).to, Some(Unknown));
+    // What the file proves went the live report's one path before (`Deliveries::dead`); what
+    // is still in progress after it went past the mark: not knowable.
+    assert_eq!(dead(Handed, M, proves(vec![Report::Prompted { turn: 2 }])).to, Some(Unknown));
+    assert_eq!(dead(Handed, A, proves(vec![Report::Answered])).to, Some(Unknown), "the table does not replay a report");
     assert_eq!(by("18", Some(Handed), C, Event::Dead(File::NoMark), user()).to, Some(Handed), "a close is rows 18 and 18a");
 }
 

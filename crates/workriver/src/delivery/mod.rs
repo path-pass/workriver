@@ -844,20 +844,28 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         let side = self.b.unit_side(O, unit);
         let mut done = Done::default();
         let Some(mut d) = self.named(B::view(unit), &side, agent, generation, action)? else { return Ok(done) };
+        self.reported(unit, &mut d, report, &mut done)?;
+        Ok(done)
+    }
+
+    /// The one path of a report about `d`, the sidecar's or one its file proves (B3): the turn
+    /// it names is checked against the one known, or taught where the report is evidence for
+    /// that (row 11); then the table, and what it settles, in the caller's unit. A report of
+    /// another turn than the one known is about something else and proves nothing of `d`.
+    fn reported(&self, unit: &mut B::Unit<'_>, d: &mut Delivery, report: Report, done: &mut Done) -> Result<(), Error> {
         if let Some(turn) = report.turn() {
             match (d.taken_in, teaches(d.kind, d.state, &report)) {
-                (Some(known), _) if known != turn => return Ok(done),
+                (Some(known), _) if known != turn => return Ok(()),
                 (Some(_), _) => {}
                 (None, Some(t)) => {
                     d.taken_in = Some(t);
-                    self.b.update(O, unit, &d)?;
+                    self.b.update(O, unit, d)?;
                 }
                 // A turn with nothing known to join it to is evidence of nothing.
-                (None, None) => return Ok(done),
+                (None, None) => return Ok(()),
             }
         }
-        self.apply(unit, &mut d, &Event::Report(report), &mut done)?;
-        Ok(done)
+        self.apply(unit, d, &Event::Report(report), done)
     }
 
     /// The sidecar's `closed` (rows 6c, 13): the processes of the generation are gone, so
@@ -965,7 +973,18 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         loop {
             let page = self.b.handed_to(O, B::view(unit), &side, agent, generation, IN_PROGRESS, after, PAGE)?;
             for d in &page {
-                self.apply(unit, &mut d.clone(), &Event::Dead(file(d)), &mut done)?;
+                let mut d = d.clone();
+                let file = file(&d);
+                // What the file proves goes the live report's one path, in order; what is
+                // still in progress after it ends by how far the record went (row 17).
+                if let File::Proves(reports) = &file {
+                    for r in reports {
+                        self.reported(unit, &mut d, r.clone(), &mut done)?;
+                    }
+                }
+                if d.state.in_progress() {
+                    self.apply(unit, &mut d, &Event::Dead(file), &mut done)?;
+                }
             }
             if page.len() < PAGE as usize {
                 break;
