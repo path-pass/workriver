@@ -331,7 +331,7 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .vhead b { display: block; font-size: 12.5px; }
 .vhead .q { font-size: 11px; }
 .vflow .node { width: 160px; text-align: left; white-space: normal; padding: 5px 8px; font-size: 12px; display: flex; gap: 6px; align-items: center; }
-.vflow .node.sel { box-shadow: 0 0 0 2px var(--you), var(--shadow); }
+.vflow .node.sel { box-shadow: 0 0 0 2px var(--ink), var(--shadow); }
 .vflow .node .mark { width: 16px; height: 16px; font-size: 8px; margin-left: auto; }
 .vseg { width: 2px; height: 16px; background: var(--water); }
 .vseg.flow { background: repeating-linear-gradient(180deg, var(--amber) 0 4px, transparent 4px 8px); }
@@ -369,7 +369,7 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .codegrid { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 0; }
 .tree { border-right: 1px solid var(--line); padding: 8px 6px; font-size: 12px; }
 .tree .tr { display: flex; gap: 6px; padding: 2px 6px; border-radius: 6px; align-items: center; }
-.tree .tr.sel { background: var(--you-bg); box-shadow: inset 0 0 0 1px var(--you); }
+.tree .tr.sel { background: none; box-shadow: inset 2px 0 0 var(--ink); font-weight: 600; color: var(--ink); }
 .tree .tr .k { font-family: var(--mono); font-size: 11px; width: 12px; }
 .tree .tr .k.a { color: var(--add); } .tree .tr .k.m { color: var(--amber-ink); } .tree .tr .k.d { color: var(--del); }
 .tree .tr .n { margin-left: auto; font-size: 11px; color: var(--ink-2); }
@@ -400,7 +400,7 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .dnode.review { border-radius: 3px 16px 16px 3px; }
 .dnode.gate { border-style: double; border-width: 3px; border-left: 5px solid var(--lc); }
 .dnode.gate.wait { border-color: var(--you); border-left-color: var(--lc); background: var(--you-bg); color: var(--you-ink); }
-.dnode.sel { box-shadow: 0 0 0 2px var(--you), var(--shadow); overflow: visible; }
+.dnode.sel { box-shadow: 0 0 0 2px var(--ink), var(--shadow); overflow: visible; }
 .dnode.dim { opacity: .35; }
 .dnode .nt { display: flex; align-items: center; gap: 4px; }
 .dnode .nm { font: 600 11px var(--mono); }
@@ -470,7 +470,7 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .rail .foot .fb:hover, .rail .foot .fb.on { background: var(--rail-2); color: var(--rail-ink); }
 .rail .foot .fb.on { box-shadow: inset 0 0 0 1px var(--rail-line); }
 .rail .foot .fb:last-child { margin-left: auto; }
-.rail .foot .warn { color: var(--amber); }
+.rail .foot .warn { color: var(--hold); }
 .rail .ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; flex: none; }
 .rail .lvl { display: flex; justify-content: space-between; align-items: center; margin: 2px 8px 4px; padding: 0 8px; }
 .rail .lvl .add { font-size: 14px; line-height: 20px; width: 22px; text-align: center; border-radius: 5px; color: var(--rail-ink-2); }
@@ -531,7 +531,7 @@ body:not(:has(.screen:target)) #s-project { display: block; }
 .linekey .kfold { margin-left: auto; color: var(--ink-2); font-size: 11px; cursor: pointer; white-space: nowrap; }
 .linekey.folded .lk.fold { border-style: dashed; color: var(--ink); cursor: pointer; }
 /* the stop button's hint: shown on hover and focus, only while something waits for the agent */
-.btn.focus { outline: 2px solid var(--line-2); outline-offset: 1px; }
+.btn.focus { outline: 2px solid var(--ink); outline-offset: 1px; }
 .btn .hint { position: absolute; left: 0; top: calc(100% + 6px); z-index: 4; white-space: nowrap; padding: 4px 8px; border-radius: 6px;
   background: var(--ink); color: var(--surface); font-size: 11px; font-weight: 400; box-shadow: var(--shadow); }
 /* decision 135: the archived to-dos, opened; each can be restored */

@@ -5,10 +5,12 @@ inputs of 2026-12-02. A design for confirmation. No implementation.** The main d
 [README.md](README.md). This file makes the page of N4 concrete: where every user action
 lives, what the user sees of everything sent to an agent, the cards, an agent's line and its
 output, the machines, "needs you", the names the page and the agents share, what the page
-asks of the local API, how the page meets [perf.md](perf.md), and what N4 does not do. It
-changes no fixed rule of the other files. Where they leave the page's behaviour open, it
-proposes, and marks the proposal **PROPOSED n**; the list is at the end of the hand-over
-note (section 20), one line each for the user to answer yes or no.
+asks of the local API, how the page meets [perf.md](perf.md), and what N4 does not do.
+Where the user's decisions changed another file, this branch changed it too, and section
+20 lists those files; what the page needs of another file and has not changed there is a
+requirement of section 19. Where the files leave the page's behaviour open, it proposes,
+and marks the proposal **PROPOSED n**; the list is at the end of the hand-over note
+(section 20), one line each for the user to answer yes or no.
 
 Inputs, in order of precedence where they disagree: the user's decisions (README 3.4,
 decision 101 and the user's inputs below) > the fixed files ([delivery.md](delivery.md),
@@ -18,7 +20,11 @@ decision 101 and the user's inputs below) > the fixed files ([delivery.md](deliv
 
 Screens to look at: [page-mock/index.html](page-mock/index.html), a static picture of the
 design (plain HTML and CSS, no script, made-up data, Chinese UI text, light and dark). It
-draws the user's answers to PROPOSED 1 to 20; nothing else in it is decided by being drawn.
+draws the user's answers to PROPOSED 1 to 20 (21 and 22, answered later, are not drawn);
+nothing else in it is decided by being drawn.
+Where it and this text differ, the text holds: the mock still draws the primary button, a
+switch's picked choice, links and picked diff lines in violet, which section 2 takes away
+from violet.
 
 Marks: **[one-way]** a choice later work builds on and could not undo without changing a
 contract (section 17 collects them); **[two-way]** a name, a number, a placement;
@@ -102,6 +108,16 @@ Added after the third draft (the user, on its mock):
     «按你的提议吧»): picking a node opens its thread, so the button fought with the pick. A
     task is named by "#" and its completion, or by typing `i14#9`. The code view keeps its
     floating "add to message / copy" on picked lines and the file row's entry.
+23. **The design review of the third draft, applied** (the manager's decisions on its
+    findings): a reference is one line with no details and may carry the one direct action
+    on its thing (3.2); colour means state only, so picked and focused are drawn with the
+    ink mark everywhere and violet means only "waits for you" (2, 4, 5.1, 5.2, 13); a
+    machine offline is orange everywhere (4); decision 127 places the notice of a failed
+    answer, stop or close (7.1); size in a new intent's form and its edit (4).
+24. **PROPOSED 21 and 22 answered** (the user, 2026-12-03): an id in a message's prose is
+    drawn as its name, an id inside code is shown as written with a hover hint that names
+    it (3.4); the recipient is chosen in one place, the chip before the box, and an agent
+    named in the text is a reference that prompts nobody (7.1).
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
@@ -148,7 +164,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 
 | Present | In N4 | Why |
 |---|---|---|
-| `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). One role changes meaning: orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed or cannot complete" | No terminal |
+| `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). **Two roles change meaning.** Orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed, cannot complete or cannot be reached" (a machine offline is orange everywhere, section 4). Violet (`--you`, "waiting for you, and what you picked") means **only "waits for you"**: what took it without being a state (the selection outline, the file picked in the tree, the focus ring, the primary button, a switch's picked choice, a link) takes the ink mark (`--ink`; on the dark left column its own ink), section 4. `presentation.md` changes with N4 (section 19, item 13) | No terminal; colour means state only |
 | `ui/primitives/` (shadcn on Radix), `ui/Icon`, `ui/Tip`, `ui/CopyButton`, `ui/DraftField` | **Kept** | Material |
 | `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram | Messages are Markdown |
 | `attachments/` (Thumbs, Viewer) | **Kept**, reading through R16 | A file belongs to its message |
@@ -184,10 +200,19 @@ conversation it had.
 
 ### 3.2 One thing, one place
 
-The rule of decision 101, made checkable: **each thing has one place where it is shown
-whole; anywhere else it appears only as a one-line reference that links to that place**
-(its name or number as a chip, a node, one line of a notice). A reference never carries
-the thing's actions or its details.
+The rule of decision 101, made checkable: **a thing's whole content is in one place;
+anywhere else it appears only as a reference: one line that links to that place** (its
+name or number as a chip, a node, a row of a list, one line of a notice). **A reference
+has no details, and may carry the one direct action on that thing**, no other: a row of
+"needs you" carries a gate's answer, an approval's answer or a message's "mark read"; a
+manager's or a teamlead's line where it is referred to carries "start again" when its
+state calls for it (W6, W13); a machine's card carries a project's approval mode there
+(W4). A reference says the thing's state in words when the thing is an agent or an intent
+(its line's state, section 5.3's table, or README 5.2's), since that is what the line is
+for. A list whose rows refer to things is a place of its own when it shows something no
+one of those things holds: the agent's waiting list (5.3) is **the place of the order of
+what waits for that agent**, and its rows show that order's facts (place, wait, times it
+came back, hold reason) beside the reference.
 
 | Thing | Its one place | References elsewhere |
 |---|---|---|
@@ -197,8 +222,9 @@ the thing's actions or its details.
 | A task's delivery note, findings, gate, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you" |
 | A line: repository, branch, state, merge requests and their results | Its entry in the flow's line key (middle, section 5.1) | Its branch on each of its nodes; the code view's line picker names it |
 | A project's merge requests across its intents | The project's merges (middle) | A line's result in the line key; the request's notice in the channel (one line, a link) |
-| An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears |
-| A message, and the state of its delivery | Its place in a channel or a thread (right) | A row of "needs you" (first line); one line in the agent's waiting list (section 5.3) |
+| An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears; a manager's line on its project's row and level two's head (section 4) and a teamlead's on its intent's row, each with "start again" as its one action |
+| A message, and the state of its delivery | Its place in a channel or a thread (right) | A row of "needs you" (first line, "mark read"); a row of the agent's waiting list (first line, "take back" on the user's own waiting message) |
+| The order of what waits for an agent | The agent's waiting list, at the top of its output (section 5.3) | "3 waiting" on the agent's line, which opens it |
 | A machine | Its card in the machines (middle) | Its name on an intent's row |
 
 ### 3.3 Addresses **[one-way]**
@@ -249,8 +275,16 @@ attempt's task keeps its own name with "以前的尝试" after it (decision 81),
 does not move when an intent is superseded. **An id that is not in this copy, or that the
 reader may not read, is drawn as "不在这里"** (the id's first 8 characters in mono, quiet,
 no title, no link): an id carries no right, and its name and title come only through the
-reader's view (`App::view`). Ids inside a fenced code block of a message are left as
-written: it is quoted code (PROPOSED 21).
+reader's scope, the one `access` builds for the reader ([permissions.md](permissions.md)
+rules 3 and 4; chat.md section 5).
+
+**One rule for code** (the user, 2026-12-03, answering PROPOSED 21: «行，按你的»): **an id in
+a message's prose is drawn as its name; an id inside code (a fenced block or inline
+backticks) is shown as written**, as the full id, text that copies as it is. Inside code
+the full id has a **hover hint** (and the same on keyboard focus) that says what it is:
+the task's, intent's or agent's name and title (`i14#5 冲突提示`), or "不在这里" when it is
+not in this copy or the reader may not read it. The hint takes nothing from the copy and
+adds no link.
 
 **One rule: the conversation draws ids as names; the output is the record** (the user,
 2026-12-02, answering PROPOSED 20: «agent视图保持原样吧， 对话里的长id才自动转换 怎么样»). Only the
@@ -260,18 +294,22 @@ chip. An agent's output view draws none (below).
 **(b) Typing a name.** When the user types `i14#5` or `i14` in the input box, or picks one
 from the completion "#" opens, the page shows it as the chip it resolves to in the
 project, and **turns it into the full id at sending**: a task into `<#task:ID>`, an agent
-(through "@") into `<@agent:ID>`, an intent into its bare id (chat.md section 2 has no
+named in the text (by "@" or by its name, 7.1: a reference, never the recipient) into
+`<@agent:ID>`, an intent into its bare id (chat.md section 2 has no
 intent reference; the page draws the bare id back as `i14`). A name the page cannot
 resolve (no such intent or task in this project now) **stays text**, and the box says so
 before sending, under the text: "i99 不是这个项目里的 intent，会按原文发送". The user's own
-text is sent as written otherwise.
+text is sent as written otherwise. **So when the user types `i14#9`, the agent receives
+the task's full id and never sees the name** (the user's question, answered by decision
+133): the name is the page's drawing only, and nothing that reaches an agent carries it.
 
 **All of this is a lookup on the page machine** (decision 133): ids to names for a page of
 messages, names to ids for the input box. **Nothing in the daemon's logic, in chat's
 `post` or `form`, or in the command line changes**, and no agent's prompt carries a name.
 
 - **The reads**: the chat read's answer carries, for its page of messages, one map of
-  every id found in their texts (references and bare full ids) to its kind, its page
+  every id found in their texts (references and bare full ids, those inside code too, for
+  their hover hint) to its kind, its page
   name, its title and its attempt, or "not here" (section 14.1). The service finds the
   ids by one scan of the page's texts and resolves them with one batched named read per
   kind; **there is no request per id**. Typed names are resolved by one read for the
@@ -291,9 +329,10 @@ are listed (decision 101).
 
 **Level one: the projects.**
 
-- **Each open project** is one row: its title; one quiet line with its manager's state (the
-  crown, then working, idle, starting, stopped, closed, with "start again" when stopped or
-  closed); its count of intents under way, written with its words ("进行中的 intent 5");
+- **Each open project** is one row: its title; one quiet line with its manager's line
+  state (the crown, then the words of section 5.3's table, the first row that holds, with
+  "start again" where that table offers W6); its count of intents under way, written with
+  its words ("进行中的 intent 5");
   and its **needs-you number** (below) over the project channel and all its intents, so
   nothing that needs the user is hidden by being one level down.
 - **A click on a project enters it** (level two) and picks it: the middle shows the
@@ -307,9 +346,9 @@ are listed (decision 101).
   one compact row under a hairline, aligned with the rows above (the same 8 px inset and
   row height), two buttons, each an icon with its label:
   - **"机器"** (the correction to decision 101): it opens the machines in the middle. When
-    something is wrong it says what, in words, in amber: "机器 · 1 台离线", "机器 · 1 台版本不同",
-    "机器 · 2 台有问题" when the kinds differ; when nothing is wrong, the label alone. No
-    unexplained dot.
+    something is wrong it says what, in words, in orange (`--hold`, the colour of "cannot
+    be reached" everywhere, section 2): "机器 · 1 台离线", "机器 · 1 台版本不同", "机器 · 2 台有问题"
+    when the kinds differ; when nothing is wrong, the label alone. No unexplained dot.
   - **"设置"** (theme, language, sound), at the row's right end.
   Picked (the machines open in the middle), "机器" is drawn as a picked row is.
 
@@ -326,21 +365,24 @@ the intents are the list under it.
   - The project's name as the column's title (larger than a row's title, 17 px against
     13 px) and its menu "⋯" (settings, W2 to W5: title, the manager's and the teamlead's
     default harness and model, ask or auto, repositories, per-machine approval mode,
-    archive; start the manager again, W6).
-  - Its manager's line (the crown, its state; "start again" when stopped or closed).
+    archive). Starting the manager again is not in it: it is the manager's action, on the
+    line below.
+  - Its manager's line (the crown, its line state as on level one; "start again" where
+    section 5.3's table offers W6).
   - **"项目页"**, then quietly "频道 · 合并 · 待办 · manager" and "›": the action that picks
     the project itself (middle 6.1, right its channel). Picked, it is drawn as a picked row
     is (below).
 - **The list's head**: "intent" and, at its right end, "＋" (new intent, W8: title, goal,
-  the teamlead's harness and model), as level one's list has "项目" and "＋".
+  size, the teamlead's harness and model), as level one's list has "项目" and "＋". Size is
+  `S`, `M`, `L` or none (decision 132: it can be set on the intent itself).
 - **Its intents**, one row each: its name `i14` in mono (section 3.4), title cut to one
   line, its **size** after the title when it has one (`S`, `M`, `L`, decision 130; quiet:
   10 px mono in the column's second ink, no box, no colour, since no rule reads it), and,
   at the first line's right end, its needs-you number when not zero; then one
   quiet line: its state in words (README 5.2's table, the first that holds; "needs you"
   in violet), and **at that line's right end, its machine, in its own place**: a small
-  machine mark and the machine's name in mono, never inside the state's sentence; in red
-  when the machine is offline; a draft with no machine says "还没有机器" there. (The user,
+  machine mark and the machine's name in mono, never inside the state's sentence; in
+  orange when the machine is offline (as everywhere, section 2); a draft with no machine says "还没有机器" there. (The user,
   2026-12-02: «intent没显示在哪台机器».) An abandoned intent with agents still to close shows "closing N agents" until N
   is zero.
 - **Which intents**: every intent that has started (decision 129): the drafts being
@@ -348,8 +390,8 @@ the intents are the list under it.
   project's roadmap (6.1), never on the left.
 - **Order**: by rank. Drag a row, or Alt+↑/↓ on it, to rank (W11). Drafts are in the list.
 - **The picked row** (the bar and the semibold title above) opens to two more lines: its teamlead's name (a chip that opens the
-  agents view) and its row menu "⋯": edit title, goal and delegation note (W9; the note is
-  `brief`), the teamlead's harness and model (W10, draft only), delegate to a machine (W12,
+  agents view) and its row menu "⋯": edit title, goal, delegation note and size (W9; the
+  note is `brief`), the teamlead's harness and model (W10, draft only), delegate to a machine (W12,
   draft only: a select of the registered, active machines), start again (W13), abandon
   (W14, draft or delegated), supersede (W15, draft or delegated), split (W16, delegated),
   mark done (W17). Each is offered only in the state its row allows (section 10); a
@@ -362,18 +404,24 @@ the intents are the list under it.
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
   own number and row.
 
-**No row is filled with a colour** (the user, 2026-12-02, asked what the two fills meant,
-then: «这两个颜色都不需要»). On the left column a colour says a state: the needs-you number,
-a state's dot, a machine offline in red. So:
+**Colour means state only, on the whole page** (the user, 2026-12-02, asked what the two
+fills of the left column meant, then: «这两个颜色都不需要»). A colour says a state and nothing
+else: the needs-you number and "waits for you" (violet), a state's dot, a machine offline
+(orange). **Where the user is, what is picked and what has focus are drawn with the ink
+mark**, the text's own ink (`--ink`; on the dark left column, the column's ink), which no
+state uses: it cannot be read as a state, and a state's colour stays visible beside it.
+This is the one rule; every place below follows it, none is an exception:
 
 - "Needs you" fills no row: the number at the row's right end says it (below).
-- **"Picked" is shown as position, not as a colour**: a thin bar (2 px, the column's ink,
-  not violet) at the row's left edge, and the row's title in semibold. It cannot be read
-  as a state, because no state is drawn that way, and it stays visible on any row,
-  needs-you or not. The same mark shows the picked "项目页" in level two's head and the
-  footer's "机器" while the machines are open.
-- A row takes a quiet fill only under the pointer (hover) or keyboard focus, never as a
-  lasting mark.
+- **A picked row** of the left column: a thin bar (2 px, ink) at the row's left edge, and
+  the row's title in semibold; it stays visible on any row, needs-you or not. The same
+  mark shows the picked "项目页" in level two's head and the footer's "机器" while the
+  machines are open, and the picked file in the code view's tree (5.2).
+- **A picked node**: a 2 px ink ring on its border; the nodes of a line picked in the key:
+  a 2 px ink frame 2 px outside the node, the rest dimmed (5.1).
+- **The focus ring** (13), a switch's picked choice, the primary button: ink; a link is
+  ink, underlined.
+- A row takes a quiet fill only under the pointer (hover), never as a lasting mark.
 
 **The needs-you number: one meaning, one look.** The user, 2026-12-02: «现在的UI的数字有点迷惑
 看不懂数字的意思», «不需要明细，右边的需要你就不需要数字了；数字的样式不好看».
@@ -396,7 +444,7 @@ a state's dot, a machine offline in red. So:
 
 **The intent's machine in the middle**: the middle's title line says where the intent
 runs, after its name: "i14 离线同步 · 在 desk-mini" with the machine's state ("在线", or
-"离线，自 14:02" in red), and a click on the machine's name opens the machines at that
+"离线，自 14:02" in orange), and a click on the machine's name opens the machines at that
 machine's card (`/machines/<machine id>`). A draft says "还没有机器" there.
 
 **What the middle and the right show at each level** (the user, 2026-12-02: «行»):
@@ -439,12 +487,9 @@ everywhere (section 3.4).
   - **To see one line**, click its entry: that line's nodes are marked and the rest are
     dimmed; the graph stays whole and keeps its layout; a second click on the entry, or
     Esc, shows all again. It works the same for 3 lines or 120. **The mark** of "this node
-    is of the picked line" is a 2 px frame in the text's own ink (`--ink`) just outside
-    the node, and the other nodes at 35 % opacity. Ink is the colour no state uses (water,
-    amber, violet, neutral grey and the hold orange are the states'), and it is how the
-    page marks "where you are" elsewhere (the left column's picked bar, section 4), so the
-    frame cannot be read as a state, and the node's own state colour stays visible inside
-    it. The counts line then says "只看 feat/pdf-fonts 的节点".
+    is of the picked line" is a 2 px frame in ink (`--ink`) 2 px outside the node, and the
+    other nodes at 35 % opacity: the ink mark of section 4, so the node's own state colour
+    stays visible inside it. The counts line then says "只看 feat/pdf-fonts 的节点".
   - **Many lines**: with more lines than fit (the large intent has 120) the key shows one
     row and "+ 112 more", which opens it whole with a filter by branch.
   - **Folding**: "收起 ‹" at the key's right end folds the whole key to a few words, "▸ 8
@@ -478,7 +523,7 @@ everywhere (section 3.4).
   branch under the title, quiet, cut from the left when long (`…/offline-ui`). A task with
   no line says nothing there. The agent's mark on a node with an agent; a blind review says
   "blind". Nothing else: the rest of a task is in its thread's head.
-- **A click on a node** picks it (the violet ring) and opens its thread in the right
+- **A click on a node** picks it (a 2 px ink ring on its border, section 4) and opens its thread in the right
   column (decision 128). **A node has no "add to message"**, and neither has a thread's
   head (the user, 2026-12-02: «按你的提议吧»): picking the node already opens its thread, so a
   button beside it would fight with the pick, and it would not say where it adds. To name a
@@ -502,10 +547,12 @@ The present code view, reused for a line:
   change), or one commit of the line (a commit picker: "the whole line" or each commit,
   newest first). The file tree of changed files on the left ("only show changed" always
   on: the whole repository's tree is not readable in N4), the diff on the right, as
-  today: the tree toggles, is filtered, sticks while the diff scrolls.
+  today: the tree toggles, is filtered, sticks while the diff scrolls. The picked file is
+  drawn with the ink mark (section 4), not in violet as today.
 - **Read when shown** (R17), never on a change notice by itself: a "newer commits"
   line appears when the line's head moved, and reads on a click.
-- **Picked lines** (a drag over the diff's lines, or Shift+click). The user's input on the
+- **Picked lines** (a drag over the diff's lines, or Shift+click), framed with the ink
+  mark (section 4). The user's input on the
   third draft: «代码的已选中做成只有选中的时候出来的悬浮按钮». There is no fixed bar: **while lines
   are picked, and only then**, a small floating button group stands next to the picked
   lines, at the right end of the last one: "add to message" and "copy". It goes away when
@@ -530,17 +577,17 @@ when. "copy id". A click shows its output beside the list.
 
 | # | Situation | The line says | Colour | Actions for the user |
 |---|---|---|---|---|
-| 1 | A close accepted that cannot complete: the sidecar does not answer (no binding for 45 s while its lock is held) | "closing: it cannot complete: its sidecar does not answer" | orange | "end its processes" |
-| 2 | A close accepted that cannot complete: the sidecar is gone and its harness still runs | "closing: it cannot complete: its harness process is still running" | orange | "end its processes" |
-| 3 | A close accepted that cannot complete: `starting` found after a daemon restart, past the launch deadline, no child of this daemon | "closing: it cannot complete: it did not come up" | orange | "end its processes" |
+| 1 | A close accepted that cannot complete: the sidecar does not answer (no binding for 45 s while its lock is held) | "closing: it cannot complete: its sidecar does not answer" | orange | "end its processes" (below) |
+| 2 | A close accepted that cannot complete: the sidecar is gone and its harness still runs | "closing: it cannot complete: its harness process is still running" | orange | "end its processes" (below) |
+| 3 | A close accepted that cannot complete: `starting` found after a daemon restart, past the launch deadline, no child of this daemon | "closing: it cannot complete: it did not come up" | orange | "end its processes" (below) |
 | 4 | A close arrived (the fence) and has not taken effect: its delivery `waiting` or `handed`, also while the row already says `closed` | "closing…", with the close's state (section 9); while `starting`: "closing…: it closes as soon as it has started" | amber | none |
-| 5 | `closed`, its close `failed` with processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | "end these processes" (only those it can name) |
-| 6 | `closed` | "closed by you / by its teamlead / by workriver" | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`**. A worker: none, and nobody else can either: "it stays closed" |
+| 5 | `closed`, its close `failed` with processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | "end these processes" (below) |
+| 6 | `closed` | "closed by you / by its teamlead / by workriver" | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (permissions.md W13; the same condition as row 11). A worker: none, and nobody else can either: "it stays closed" |
 | 7 | `starting` | "starting" | amber | close |
 | 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
 | 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |
 | 10 | `lost` | "not heard from since 14:02" | orange | close |
-| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end) | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13, the team working). A worker: no button; "its teamlead can resume or replace it". close |
+| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end) | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
 | 12 | `waiting_quota` | "waiting for quota until 18:00" / "…, last seen 17:12" | neutral | close |
 | 13 | `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |
 | 14 | `working` | "working, turn 7" | amber | stop turn; close |
@@ -551,7 +598,7 @@ on another machine shows rows 10 or 4 (section 16, N5). Under any row, a recover
 generation with leftovers of the run before adds "N processes of its previous run are
 still running", counted from the recorded outcome of the sweep before the recovery
 (`alive` and `unverifiable`), never from a scan; the live list is read when the agent's
-output view opens.
+output view opens, and "end these processes" is offered there (below).
 
 **What waits for the agent, under any row** ([delivery.md](delivery.md); read with the
 agent, section 14.1). Quiet lines under the state, each shown only when it holds:
@@ -564,12 +611,14 @@ agent, section 14.1). Quiet lines under the state, each shown only when it holds
 
 **The waiting list** (the user, 2026-12-02: «行»), at the top of the agent's output view, folded to its
 count: everything that waits for this agent, in the order it will be handed (B6: the order
-number, then the arrival number), so the place shown is the real one. Each row is a
-reference (section 3.2): its place ("1st"), its kind (message, answer, stop, close), who
-sent it, the first line, how long it has waited, the times it came back when not zero
-("came back 2 times: its agent restarted before writing it"), and its hold reason when it
-has one; a click goes to it in the conversation. A row the user wrote has "take back" when
-it is a message (decision 111). Starvation is not handled (decision 109): this list and
+number, then the arrival number), so the place shown is the real one. **The list is not a
+reference: it is the one place of the order of what waits for this agent** (section 3.2).
+Each row refers to its thing in one line (its kind: message, answer, stop, close; who sent
+it; the first line; a click goes to it in the conversation) and shows that order's facts
+beside it: its place ("1st"), how long it has waited, the times it came back when not
+zero ("came back 2 times: its agent restarted before writing it"), and its hold reason
+when it has one. Its one action is "take back", on a waiting message the user wrote
+(decision 111). Starvation is not handled (decision 109): this list and
 the message's own place are how it shows.
 
 - **Close while starting** (decision 86): Close is not disabled. A launch that then fails
@@ -590,10 +639,14 @@ the message's own place are how it shows.
   worker-3? Its turn is stopped and its processes are ended. It stays closed: nobody can
   start it again. Its teamlead can start another worker for the task." (permissions.md
   T17: a worker is resumed only when it is `stopped` with no close accepted.)
-- **End its processes** (decision 95): offered only on rows 1 to 3. It lists the processes
-  the read found (pid, started, command, how tied) and asks once; it is a sweep (W30) of
-  those that carry a marker. What stays after it: the agent is `closed` and stays so; row
-  6 applies.
+- **End its processes** (decision 95, W30). **One rule: a process workriver can name has
+  an end button, wherever it is listed.** An agent's processes are listed, and so have the
+  button, in three places on its line: rows 1 to 3 ("end its processes"), row 5 ("end these
+  processes"), and its previous run's leftovers under any row ("end these processes", in
+  the output view where the live list is read). The machine's leftovers (6.2) follow the
+  same rule. The button lists the processes the read found (pid, started, command, how
+  tied) and asks once; it is a sweep of those that carry a marker. After it on rows 1 to
+  3, the agent is `closed` and stays so; row 6 applies.
 - **Processes without a readable marker** (sidecar.md 6.1 step 7: after decision 93 the
   ordinary case on macOS, the tool shell): listed with "workriver cannot end this one: end
   it by hand (pid 48230)", and not part of any sweep. The button counts only those it can
@@ -787,11 +840,17 @@ conversation stays the one that was open.
 - **New messages** arrive at the bottom; at the bottom the list follows; otherwise "N new"
   jumps down.
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
-  "attach" (W32); the recipient picker ("@" or the chip before the box, the existing
-  popover): the manager, the teamlead, the intent's workers, each with its state; one at
-  most; with none the chip says who gets it ("to the manager" / "to the teamlead"). A
-  recipient that cannot take it is greyed with why ("closed"; for a blind worker outside
-  its thread "not visible to it: it sees only its review's thread"). The draft is kept per
+  "attach" (W32). **The recipient is chosen in one place: the chip before the box**
+  (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
+  as the box's first thing, opens the picker (the existing popover): the manager, the
+  teamlead, the intent's workers, each with its state; one at most; with none the chip
+  says who gets it ("to the manager" / "to the teamlead"). A recipient that cannot take it
+  is greyed with why ("closed"; for a blind worker outside its thread "not visible to it:
+  it sees only its review's thread"). **An agent named in the text**, by "@" or by
+  its name, is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
+  prompts nobody and does not change the recipient; the line under the box says who gets
+  the message ("发给 teamlead；正文里提到的 worker-3 不会收到"). (The user, 2026-12-03, answering PROPOSED 22:
+  «ok».) The draft is kept per
   place across a reload. Sending draws the message at once as "not delivered" (perf.md
   item 6).
 - **Several messages in a row** (the user's input of 2026-12-02). Sending never waits for
@@ -809,9 +868,11 @@ conversation stays the one that was open.
 - **What did not get through is told in the conversation** ([delivery.md](delivery.md)
   section 10): a thing the user sent that ends "did not take effect", "cannot be
   confirmed" or "not delivered" with a reason brings one system message that @s the user,
-  posted by the side that wrote the end: in the message's own place for a message; for an
-  answer, a stop or a close, in the channel of the agent's intent (delivery.md's
-  proposal). It is drawn as a card (section 8.1) and is an unread message to the user
+  posted by the side that wrote the end, **where the user did it** (decision 127, one rule
+  for every kind): a message, in its own place (its channel or thread); an answer, in the
+  thread of the approval or question card it answers, beside the card; a stop or a close,
+  in the channel where its agent is (its intent's; the project's for a manager), in no
+  thread. It is drawn as a card (section 8.1) and is an unread message to the user
   until read (7.2). The failed thing keeps its state where it is; nothing is resent or
   deleted.
 - **Adding to a message by clicking the place** (the user's addition of 2026-12-02). **The
@@ -973,7 +1034,7 @@ B2) map onto the words; a gate answer and a sweep have a receipt.
 | **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `handed`; `taken` | `accepted` (a sweep) | "in progress · 2 min"; on hover, when it was handed and, for a message, when the harness took it and in which turn |
 | **took effect** | Water | `effect` | `confirmed` | By kind (below) |
 | **did not take effect** | Neutral | `no_effect` | `not_accepted` | The reason (below) |
-| **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since. Rare |
+| **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since |
 | **taken back** | Struck through | `taken_back` | `not_accepted`, `voided` | — |
 
 | Kind | Took effect |
@@ -1031,10 +1092,10 @@ answer comes back at once and a refusal shows in place.
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W4 | A project's approval mode on a machine | Project settings; a machine's card (middle) | — | In place |
 | W5 | Archive | Project settings | once | In place |
-| W6 | Start the manager again | The manager's line (project middle, manager), the project's "⋯" | — | In place, then the line |
+| W6 | Start the manager again | The manager's line (project middle, manager); its reference lines on the left, level one's project row and level two's head (3.2: the one action a reference may carry) | — | In place, then the line |
 | W7 | Register, remove a machine | Machines (middle) | remove: once | In place |
-| W8 | New intent | Left, level two, "＋" on the intent list's head | — | In place |
-| W9 | Edit title, goal, delegation note (`brief`) | The intent's row "⋯" | — | In place |
+| W8 | New intent: title, goal, size, the teamlead's harness and model | Left, level two, "＋" on the intent list's head | — | In place |
+| W9 | Edit title, goal, delegation note (`brief`), size | The intent's row "⋯" | — | In place |
 | W10 | The teamlead's harness and model | The intent's row "⋯", draft only | — | In place |
 | W11 | Rank | Drag or Alt+↑/↓ on the left | — | In place |
 | W12 | Delegate | The intent's row "⋯", draft only | once | In place |
@@ -1053,7 +1114,7 @@ answer comes back at once and a refusal shows in place.
 | W27 | Answer an approval, a question, a denied card | Its card; its row in needs you | — | **Five states** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Five states** (a delivery) |
 | W29 | Close an agent | The agent's line, in rows 7 to 15 | once | **Five states** (a delivery) |
-| W30 | End processes | This machine's leftovers (middle, machines); "end its processes" (rows 1 to 3); "end these processes" (row 5, and a previous run's) | once, with the list | **Five states** (a receipt), per process |
+| W30 | End processes | This machine's leftovers (middle, machines); an agent's listed processes: rows 1 to 3, row 5, a previous run's leftovers (5.3: a process it can name has an end button) | once, with the list | **Five states** (a receipt), per process |
 | W31 | Resend | **Not on the page**, nor anywhere (decision 113) | | |
 | W32 | Attach | The input box | — | With its message |
 | — | Add to message (page only, no write) | Code view: floating beside picked lines, with "copy"; a file row's menu. **Not on a task's node or a thread's head** (the user, 2026-12-02); a task is named by "#" or by typing `i14#9` | — | Into the input box as text |
@@ -1110,7 +1171,7 @@ on the page. The user asks the teamlead in its channel.
 | Enter / Shift+Enter | Send / new line |
 | J / K in a list | Next / previous message or node; R opens its thread |
 
-Focus is visible (the violet ring). Every action is a named button; a state line is text,
+Focus is visible: an ink ring (section 4; on the dark left column, its own ink). Every action is a named button; a state line is text,
 not only colour; the moving dot is still under "reduce motion". A card's buttons are
 reached by Tab in the harness's order.
 
@@ -1158,8 +1219,8 @@ of this file.
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form, `expires` | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text | One | P8 for another machine (N5) |
-| `GET /api/agents?project=&intent=` | R12 | Agent lines with section 5.3's situation (rows 1–3, 8, 9 for this machine's agents only); **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting, the hold reasons); the previous run's leftovers count from the recorded sweep outcome | Live: all (200 at most); closed: 50 | `agents`; orders: **requirement**, `agent_order` by agent (a named read of `inputs`); what waits: `delivery`'s two indexes (data.md 6.2) |
-| `GET /api/agents/{id}/waiting?after=` | R12, R14 | The waiting list of 5.3, in B6's order: kind, sender, first line, place, wait, `not_made`, hold reason, a link to the thing | 50 | `delivery`'s waiting index (owner, agent, order number, arrival number); the first lines by `beginnings` |
+| `GET /api/agents?project=&intent=` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation (rows 1–3, 8, 9 for this machine's agents only); **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting, the hold reasons); the previous run's leftovers count from the recorded sweep outcome | Live: all (200 at most); closed: 50 | `agents`; orders: **requirement**, `agent_order` by agent (a named read of `inputs`); what waits: `delivery`'s two indexes (data.md 6.2) |
+| `GET /api/agents/{id}/waiting?after=` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in B6's order: kind, sender, first line, place, wait, `not_made`, hold reason, a link to the thing | 50 | `delivery`'s waiting index (owner, agent, order number, arrival number); the first lines by `beginnings` |
 | `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
 | `GET /api/agents/{id}/output?after=&before=&end&raw=` | R13 | A page of output rows, the `seq` read up to; `raw` on request | 500 rows or 4 MiB | `agents`; another machine: P8 (N5) |
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens | One agent | `agents`, this machine only |
@@ -1206,7 +1267,7 @@ resend (decision 113).
 | Item | Tier (aim / blocking) | How it is met |
 |---|---|---|
 | 1 Click, typing, @ completion, expand | 100 / 200 ms | The input box is its own component; the @ picker filters the agents already loaded; expand reads only a long message's rest |
-| 2 Switch to an intent (also the large one) | 200 / 500 ms | Two reads at once: the intent (with its lines and the counts by state) and the last page of its channel. **At 500 ms the title line, the line key and the counts by state are drawn and take a click, and the channel's last screen is usable**; the nodes are item 16's (placeholder until laid out). If item 2's "task list" is read as the nodes, it conflicts with item 16's 1.5 s: section 19, item 3 |
+| 2 Switch to an intent (also the large one) | 200 / 500 ms | Two reads at once: the intent (with its lines and the counts by state) and the last page of its channel. Item 2's "task list" is **the intent's nodes in view** (the manager's reading, section 19, item 3). **At 500 ms the title line, the line key, the counts by state and the nodes in view are drawn and take a click, and the channel's last screen is usable.** The large intent's first layout is item 16's, measured from the data's arrival, with a placeholder until then: the one case where the nodes come later than 500 ms; measure both |
 | 3 Open a channel (the long one) | 200 / 500 ms | The last 50 by the covering index; windowed. The spike met the blocking tier at 297 ms p95 and missed the aim: instrument the list's mount and bottom alignment first, as it recommends |
 | 4 Open a task thread (the long one) | 200 / 500 ms | As item 3, plus the thread head's one read |
 | 5 Open a task's detail | 200 / 500 ms | A task's detail is its thread's head: one read beside item 4's |
@@ -1250,7 +1311,7 @@ only with `?perf=1`.
 | P3 | The service computes the words of section 9, the reasons, a waiting delivery's place and its hold reason; the page never works them out from rows | One place for the rules |
 | P4 | Every write names the exact target the user saw | inputs.md 2.4 |
 | P5 | A post carries the page's draft id; one message per draft id | A retry after a lost answer must not post twice |
-| P6 | The change stream carries kinds and ids, never content | Scope stays in the reads |
+| P6 | The change stream carries no content: a notice says what changed, the page reads it (whether a notice also carries scope ids is a requirement of section 19, item 2, not settled here) | Scope stays in the reads |
 
 The layout, words, colours and numbers are two-way.
 
@@ -1281,9 +1342,11 @@ Not the user's to decide.
    and what an apply and a whole-content replacement report. It fits code.md's rule "a
    notice may say more than changed, never less". Decide it with the API slice's design, as
    a change to code.md 4.5 and chat.md 4.
-3. **perf.md item 2's "task list" for the large intent**: this file reads it as the line
-   key and the counts by state (15). If it means the nodes, it conflicts with item 16's
-   1.5 s.
+3. **perf.md item 2's "task list"** means the intent's nodes in view (the manager's
+   reading, written in section 15). For the large intent's first layout, perf.md item 16
+   (data arrives → laid out, 1.5 s, a placeholder until then) gives a later bound than item
+   2's 500 ms; N4 measures both, and if the layout cannot meet item 2, perf.md item 2's
+   words for the large intent are the manager's to revisit.
 4. **Named reads to add when their tables are built**: `agent_order` by agent and by
    machine (orders not final, for the agent's line and a machine's sweeps); `gate_answer`
    by task; a count of tasks by state per intent; a line's commits for the code view.
@@ -1302,39 +1365,65 @@ Not the user's to decide.
    data.md section 3 or to the command line: agents see and write full ids. The page's
    service needs: a scan of a page of message texts for references and bare full ids, and
    **batched named reads of tasks, intents and agents by a set of ids** (each with its
-   page name, title and attempt, through `App::view`), if `work` and `agents` have none;
+   page name, title and attempt, through the reader's scope that `access` builds,
+   permissions.md rules 3 and 4), if `work` and `agents` have none;
    and a read of an intent by (project, `no`) and of a task by (intent, `no`) for typed
    names. Only for the conversation: an agent's output page has no map (PROPOSED 20
    answered: the output is the record).
-9. **Where the notice for a failed answer, stop or close is posted** is delivery.md section
-   10's proposal; the page draws whatever is confirmed.
+9. **Where the notice for a failed answer, stop or close is posted**: settled by decision
+   127 (7.1). delivery.md section 10 and README 3.4's row 127 are written on the delivery
+   branch, not here.
 10. Done in the second draft and kept: sidecar.md 6.4's force-ended worker (nobody starts
     it again, T17); README 8's "leftover processes" sentence.
 11. **A needs-you count per project** (section 4, level one and the back link): gates
     waiting and approvals pending by project, and the user's unread mentions by project.
     Gates and approvals live in machine streams with `intent_id` (and an approval's agent):
-    counting them by project goes through the project's intents, so the count costs in
-    proportion to its intents under way; measure with the large set.
+    a gate and an intent's agent's approval are counted through the project's intents, so
+    the count costs in proportion to its intents under way; **a manager's approval belongs
+    to no intent (data.md `approval`, a manager's too) and is counted by its agent's
+    project**. Measure with the large set.
 12. **Archived to-dos** (6.1, decision 135): done in this draft: R21 now reads the archived
     to-dos and their count, data.md 6.1 names the index, and W18 has `todo restore`.
+13. **presentation.md changes with N4** (section 2): violet (`--you`) means only "waits for
+    you"; the selection outline, the file selected in the tree, the focus ring, the
+    primary button, a switch's picked choice and a link take the ink mark; orange (`--hold`)
+    means "look at this: it cannot be confirmed, cannot complete or cannot be reached". Its
+    colour table is rewritten when N4's page is built, with this file's rules moved into
+    `docs/design/ui/`.
+14. **The waiting list's read** (5.3; 14.1's `GET /api/agents` and
+    `GET /api/agents/{id}/waiting`) is a new requirement on permissions.md: the user may
+    read, for an agent they may read (R12), every delivery of it that has not ended: its
+    kind, its sender, its first line, its place, its state and its hold reason, whoever
+    sent it (the user, the system, the manager, a teamlead, a worker). R24 today gives only
+    the user's own inputs and "held at an unconfirmed message, N behind it"; the manager
+    proposes widening R24 to this. The row's exact text is for that change of
+    permissions.md, not written here.
 
 ## 20. Hand-over note
 
 **What this draft is.** The third draft of N4's page, on the branch after next was merged
 into it (delivery.md and revision 3.5). It applies the user's seven fixed points of
-2026-12-02 and their later inputs and decisions (section 0) and keeps what the review of the first draft settled. Docs only:
-this file, README section 8's pointer, and the mock. Nothing was built or measured.
+2026-12-02 and their later inputs and decisions (section 0), keeps what the review of the
+first draft settled, and applies the manager's decisions on the review of the third draft
+(section 0, item 23). Docs only; nothing was built or measured. Besides this file and its
+mock, the branch changed, for the user's decisions 129 to 135: README (section 3.4's rows,
+5.1, section 8 as this file's summary, the file table), [chat.md](chat.md) section 7 (the
+to-do's record card; where a failed delivery's notice is posted, decision 127),
+[data.md](data.md) 6.1, [permissions.md](permissions.md) (W18, W18a, R21),
+[changes.md](changes.md); and, from the first draft's review, [sidecar.md](sidecar.md) 6.4
+(a force-ended worker is started by nobody, as T17).
 
 **What it does not settle.** The requirements of section 19 are the manager's to plan
-with the API slice; two of them change fixed files (chat.md 4's reads, code.md 4.5) and
-need a review of their own. Names change none since decision 133: data.md 3 and the
+with the API slice; four of them change fixed files (chat.md 4's reads, code.md 4.5,
+permissions.md R24 for the waiting list, presentation.md's colour roles) and need a review
+of their own. Names change none since decision 133: data.md 3 and the
 command line stay as they are. The flow as one DAG moves the large intent's layout risk
 onto dagre with 1,500 nodes in one graph (section 15, item 16): measure it first.
 
 **PROPOSED: choices of this file the user has not confirmed.** One line each, to answer
-yes or no. **The user answered all of 1 to 20 on 2026-12-02**; each says how. Only **21**,
-split out of 20 in the same round, is open: ids in a message's fenced code block stay as
-written (section 3.4). The mock draws each answer as answered; it does not draw 21.
+yes or no. **The user answered 1 to 20 on 2026-12-02 and 21 and 22 on 2026-12-03**; each
+says how. Only **23** (from the review of the third draft) is open; the manager recommends
+"yes". The mock draws each answer as answered; it does not draw 21 to 23.
 
 1. （用户 2026-12-02 已答：«替换»，决定 128。）点流程里的任务时，它的线程在右栏打开、替换频道，顶上有“← i14 频道”，一次只看一个对话。
 2. （用户 2026-12-02 已答：«可以»，决定 128。）“代码”一次看一条线：按分支选，看它相对基线的改动或其中一个提交；左边改动的文件树、右边 diff，沿用现在的代码视图；没有仓库的线不出现。
@@ -1356,4 +1445,6 @@ written (section 3.4). The mock draws each answer as answered; it does not draw 
 18. （用户 2026-12-02 已答：«18 行»，你点“开始”后页面选中新草稿；manager 开始的待办页面不动（你问了«让manager开始他的时候呢»，决定 134），两种情况都在项目频道留一张记录卡。）在待办上点“开始”后，页面直接选中新建的草稿 intent（左栏选中它，中栏显示它空的流程和“委派到机器才开始”，右栏显示它的频道）。
 19. （用户 2026-12-02 已答：«行»，按 manager 的修改，决定 135。）待办列表下面折叠一行“已归档 (N)”，展开后按归档时间倒序列出已归档的待办；每条有“恢复”，恢复后回到待办列表的末尾（你和 manager 都能做，权限和归档一样）；不能直接从这里开始。
 20. （用户 2026-12-02 已答：«agent视图保持原样吧， 对话里的长id才自动转换 怎么样»。）agent 输出视图照 agent 写的、运行的原样显示，完整 id 都是文字，里面哪儿都不画小块（命令、输出、它自己写的话和思考都一样）；只有对话（频道和线程里的消息、卡片）把完整 id 画成小块。一条规则：对话把 id 画成名字，输出是记录。
-21. 消息里围栏代码块中的完整 id 照原样显示，不画小块，因为那是引用的代码。
+21. （用户 2026-12-03 已答：«行，按你的»。）一条规则：消息正文里的 id 画成名字；代码里（围栏代码块或行内反引号）的 id 照原样显示成完整 id，可以照原样复制；在代码里的完整 id 上悬停会提示它是哪个任务 / intent / agent（名字和标题；读不到时写“不在这里”）。
+22. （用户 2026-12-03 已答：«ok»。）收件人只在一个地方选：输入框前的小块（点它，或在输入框最前面打“@”，打开选择器）；正文里提到的 agent，不管是打“@”还是直接写名字，都只是引用：画成小块、发送时存成引用，不叫起它，也不改收件人；输入框下面一行写明谁会收到。
+23. README 5.3：没有任何列标记 spike，分支前缀 `spike/` 就是它的标记。（manager 建议：是。）
