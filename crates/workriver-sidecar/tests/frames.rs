@@ -76,7 +76,7 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
     // Through the core: both end "not written: cannot read", recorded and reported.
     let mut r = Rig::new(2);
     r.up();
-    for name in ["from_daemon_unknown_what", "from_daemon_unknown_answer"] {
+    for name in ["from_daemon_unknown_what", "from_daemon_unknown_answer", "from_daemon_ask_without_what"] {
         let Decoded::Known(f) = FromDaemon::decode(&fixture("unknown", name)) else { panic!() };
         r.frame(f);
     }
@@ -85,6 +85,9 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
         Decoded::Unknown { .. } => FromDaemon::Owed { requests: vec![] },
     });
     assert_eq!(r.outcomes("order:o8"), vec![How::NotWritten(Unwritten::CannotRead)]);
+    // A request whose identity it reads and whose operation is absent: the same (decision
+    // 122), never a frame dropped while its delivery stays handed.
+    assert_eq!(r.outcomes("order:o12"), vec![How::NotWritten(Unwritten::CannotRead)]);
     // An answer to a request that is not open has ended, whatever its shape (5.5).
     assert_eq!(r.outcomes("order:o9"), vec![How::NotWritten(Unwritten::RequestEnded)]);
 }
@@ -101,9 +104,16 @@ fn a_refusal_this_version_cannot_read_whole_is_still_a_refusal_read_as_close() {
 #[test]
 fn the_requests_of_an_owed_set_that_cannot_be_read_are_counted() {
     let (decoded, dropped) = FromDaemon::decode_counting(&fixture("unknown", "from_daemon_owed_unreadable_request"));
+    // Only a request whose identity cannot be read is left out; one whose operation is absent
+    // is kept, and ends "not written: cannot read" as an `ask` of it does.
     assert_eq!(dropped, 2);
     let Decoded::Known(FromDaemon::Owed { requests }) = decoded else { panic!() };
-    assert_eq!(requests.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(), vec!["order:o11"]);
+    assert_eq!(requests.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(), vec!["order:o11", "order:o13"]);
+    assert!(matches!(requests[1].what, What::Unsupported(_)));
+    let mut r = Rig::new(2);
+    r.up();
+    r.owed(requests);
+    assert_eq!(r.outcomes("order:o13"), vec![How::NotWritten(Unwritten::CannotRead)]);
 }
 
 #[test]

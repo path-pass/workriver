@@ -59,8 +59,9 @@ pub enum Done {
     /// The interrupt of that turn was written. Whether it stopped it is the turn's end
     /// (`turn_ended`'s `stopped_by`).
     Interrupted { turn: u32 },
-    /// Nothing was written for the stop: its turn was not running, the harness said there
-    /// was nothing to interrupt, or the sidecar had read a close first.
+    /// Nothing was written for the stop: its turn was not running when the stop was read
+    /// (its object went first). A reply "nothing to interrupt" to an interrupt that was
+    /// written is not this: that stop is `Interrupted`, and its turn's end decides.
     AlreadyEnded,
     /// The harness took the answer.
     Answered,
@@ -72,13 +73,18 @@ pub enum Done {
 pub enum Unwritten {
     /// The sidecar had read a close of its generation.
     Closed,
-    /// The harness is gone.
+    /// The harness is not up: gone, or not yet up.
     HarnessGone,
-    /// The request it answers has ended (or has an answer already written).
+    /// The request it answers has ended.
     RequestEnded,
     /// This sidecar cannot read the request: its kind, or its content (3.2). It made no
     /// attempt; the delivery waits for a later generation (delivery.md row 14a).
     CannotRead,
+    /// Another attempt of its kind on its object is written here and has not ended: a second
+    /// answer to one request, a second stop of one turn. The keeper never hands one (B5);
+    /// given all the same, no attempt is made and its object is not gone, so it waits again
+    /// (B4, row 14a).
+    InProgress,
 }
 
 /// A request possibly given and not confirmed.
@@ -289,12 +295,14 @@ pub enum ToDaemon {
         #[serde(default, skip_serializing_if = "is_false")]
         again: bool,
     },
+    /// A span's end. It names no prompt: it is evidence for every delivery taken in that
+    /// turn, a message by the turn its echo named, a stop by the turn it stops (delivery.md
+    /// B3). `stopped_by` names the stop whose interrupt ended it, if one did; `how` is
+    /// `unknown` when the harness died or was closed while the span ran.
     TurnEnded {
         seq: u64,
         turn: u32,
         how: TurnHow,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by_action: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stopped_by: Option<String>,
         posts: Posts,
@@ -352,6 +360,10 @@ impl ToDaemon {
 pub struct Request {
     pub action: String,
     pub generation: u32,
+    /// Read apart from the request's identity: a `what` that is absent, or that this version
+    /// cannot read, is [`What::Unsupported`], so that a request it can name always gets its
+    /// outcome, "not written: cannot read" (3.2, decision 122).
+    #[serde(default)]
     pub what: What,
 }
 
@@ -377,6 +389,13 @@ enum KnownWhat {
     Stop { turn: u32 },
     Answer { request: u64, answer: Value },
     Close,
+}
+
+impl Default for What {
+    /// No `what` at all: a request this version cannot read.
+    fn default() -> What {
+        What::Unsupported(Value::Null)
+    }
 }
 
 impl What {

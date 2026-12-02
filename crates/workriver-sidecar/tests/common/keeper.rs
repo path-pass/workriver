@@ -97,8 +97,8 @@ pub struct Delivery {
     pub not_made: Vec<u32>,
     /// For an answer, a stop and a close: the generation it is of.
     pub of: Option<u32>,
-    /// A stop's outcome said its interrupt was written.
-    pub interrupt_written: bool,
+    /// A message: the turn its echo named (row 11), the turn its output must be in.
+    pub turn: Option<u32>,
 }
 
 impl Delivery {
@@ -173,7 +173,7 @@ impl Keeper {
         let of = (kind != Kind::Message).then_some(present);
         let fenced = self.fence == Some(present) && kind != Kind::Close;
         let state = if fenced { State::Moot("agent_closed") } else { State::Waiting };
-        self.deliveries.push(Delivery { id: id.into(), what, kind, order, arrival: self.arrivals, state: state.clone(), handed_to: None, not_made: Vec::new(), of, interrupt_written: false });
+        self.deliveries.push(Delivery { id: id.into(), what, kind, order, arrival: self.arrivals, state: state.clone(), handed_to: None, not_made: Vec::new(), of, turn: None });
         self.log.push(Moved { row: if fenced { "6a" } else { "6" }, id: id.into(), from: None, to: state });
         if kind == Kind::Close && !fenced {
             // The fence: every other waiting delivery of the agent has lost its object (row 9).
@@ -241,8 +241,12 @@ impl Keeper {
                 let Some(i) = self.mine(generation, action)? else { return Ok(()) };
                 self.outcome(i, generation, *how)
             }
-            ToDaemon::Used { action, .. } => {
+            ToDaemon::Used { action, turn, .. } => {
                 let Some(i) = self.mine(generation, action)? else { return Ok(()) };
+                // Output counts only in the turn of the echo (decision 107).
+                if self.deliveries[i].turn != Some(*turn) {
+                    return Err(format!("used of {action} in turn {turn}, its echo named {:?}", self.deliveries[i].turn));
+                }
                 match self.deliveries[i].state {
                     State::Taken => self.set(i, "21", State::Effect),
                     State::Unknown => self.set(i, "25", State::Effect),
@@ -251,35 +255,29 @@ impl Keeper {
                 }
                 Ok(())
             }
-            ToDaemon::TurnEnded { turn, how, by_action, stopped_by, .. } => {
-                if let Some(a) = by_action
-                    && let Some(i) = self.mine(generation, a)?
-                {
-                    match self.deliveries[i].state {
-                        State::Taken => match how {
-                            TurnHow::Finished => self.set(i, "22", State::NoEffect("no_output")),
-                            TurnHow::Interrupted => self.set(i, "22", State::NoEffect("stopped")),
-                            TurnHow::Unknown => self.set(i, "23", State::Unknown),
-                        },
-                        ref s if s.is_end() => {}
-                        ref s => return Err(format!("the turn's end names {a}, which is {s:?}")),
-                    }
-                }
+            ToDaemon::TurnEnded { turn, how, stopped_by, .. } => {
+                // A turn's end is evidence for every delivery taken in that turn (B3): a
+                // message whose echo named it, a stop whose interrupt was written for it. A
+                // delivery still handed is not touched: its own outcome, or its dead
+                // generation's file, decides. A waiting stop of that turn lost its object.
                 for i in 0..self.deliveries.len() {
                     let d = &self.deliveries[i];
-                    if d.kind != Kind::Stop || d.object() != Object::Turn(generation, *turn) {
-                        continue;
-                    }
-                    match d.state {
-                        State::Handed if d.handed_to == Some(generation) && d.interrupt_written => {
-                            if stopped_by.as_deref() == Some(d.id.as_str()) {
-                                self.set(i, "13", State::Effect);
-                            } else {
-                                self.set(i, "14", State::NoEffect("ended_otherwise"));
-                            }
+                    if d.handed_to == Some(generation) && d.state == State::Taken {
+                        match d.kind {
+                            Kind::Message if d.turn == Some(*turn) => match how {
+                                TurnHow::Finished => self.set(i, "22", State::NoEffect("no_output")),
+                                TurnHow::Interrupted => self.set(i, "22", State::NoEffect("stopped")),
+                                TurnHow::Unknown => self.set(i, "23", State::Unknown),
+                            },
+                            Kind::Stop if d.object() == Object::Turn(generation, *turn) => match how {
+                                TurnHow::Interrupted if stopped_by.as_deref() == Some(d.id.as_str()) => self.set(i, "21", State::Effect),
+                                TurnHow::Unknown => self.set(i, "23", State::Unknown),
+                                TurnHow::Finished | TurnHow::Interrupted => self.set(i, "22", State::NoEffect("ended_otherwise")),
+                            },
+                            _ => {}
                         }
-                        State::Waiting => self.set(i, "9", State::Moot("turn_ended")),
-                        _ => {}
+                    } else if d.kind == Kind::Stop && d.state == State::Waiting && d.object() == Object::Turn(generation, *turn) {
+                        self.set(i, "9", State::Moot("turn_ended"));
                     }
                 }
                 Ok(())
@@ -328,13 +326,17 @@ impl Keeper {
         let d = &self.deliveries[i];
         let (kind, state) = (d.kind, d.state.clone());
         match (&state, how) {
-            (State::Handed, How::Done(Done::Prompted { .. })) if kind == Kind::Message => self.set(i, "11", State::Taken),
-            // A late echo moves nothing (row 25).
-            (State::Taken | State::Unknown, How::Done(Done::Prompted { .. })) if kind == Kind::Message => {}
+            (State::Handed, How::Done(Done::Prompted { turn })) if kind == Kind::Message => {
+                self.deliveries[i].turn = Some(turn);
+                self.set(i, "11", State::Taken);
+            }
+            // A late echo moves nothing (row 25); it names the turn a later `used` must be in.
+            (State::Unknown, How::Done(Done::Prompted { turn })) if kind == Kind::Message => self.deliveries[i].turn = Some(turn),
             (State::Handed, How::Done(Done::Answered)) if kind == Kind::Answer => self.set(i, "13", State::Effect),
             (State::Unknown, How::Done(Done::Answered)) if kind == Kind::Answer => self.set(i, "25", State::Effect),
-            // The interrupt was written: the turn's end decides (5.1).
-            (State::Handed, How::Done(Done::Interrupted { .. })) if kind == Kind::Stop => self.deliveries[i].interrupt_written = true,
+            // The interrupt was written: the first step of a stop's evidence; the turn's end
+            // decides (row 11).
+            (State::Handed, How::Done(Done::Interrupted { .. })) if kind == Kind::Stop => self.set(i, "11", State::Taken),
             (State::Handed, How::Done(Done::AlreadyEnded)) if kind == Kind::Stop => self.set(i, "16", State::Moot("turn_ended")),
             (State::Handed, How::Refused) if kind != Kind::Close => self.set(i, "14", State::NoEffect("refused")),
             (State::Handed, How::NotWritten(Unwritten::Closed)) if kind != Kind::Close => self.set(i, "16", State::Moot("agent_closed")),
@@ -345,7 +347,8 @@ impl Keeper {
                 Kind::Close => return Err("a close not written for a harness gone".into()),
             },
             (State::Handed, How::NotWritten(Unwritten::RequestEnded)) if kind == Kind::Answer => self.set(i, "16", State::Moot("request_ended")),
-            (State::Handed, How::NotWritten(Unwritten::CannotRead)) => self.back(i, generation, "14a"),
+            // No attempt was made, and the object is not gone (B4).
+            (State::Handed, How::NotWritten(Unwritten::CannotRead | Unwritten::InProgress)) => self.back(i, generation, "14a"),
             (State::Handed, How::InDoubt(_)) if kind != Kind::Close => self.set(i, "15", State::Unknown),
             (s, how) => return Err(format!("no row for the outcome {how:?} of a {kind:?} that is {s:?}")),
         }
@@ -392,7 +395,7 @@ impl Keeper {
             if d.handed_to != Some(generation) || !d.state.in_progress() {
                 continue;
             }
-            let (kind, id, state) = (d.kind, d.id.clone(), d.state.clone());
+            let (kind, id, state, d_turn) = (d.kind, d.id.clone(), d.state.clone(), d.turn);
             if kind == Kind::Close {
                 // Rows 18 and 18a: the daemon's sweep ends what the generation left.
                 self.set(i, "18a", State::Effect);
@@ -403,7 +406,7 @@ impl Keeper {
                 (Kind::Message, Evidence::NoMark(_)) if state == State::Handed => self.back(i, generation, "17"),
                 (Kind::Answer, Evidence::NoMark(_)) => self.set(i, "17", State::Moot("request_ended")),
                 (Kind::Stop, Evidence::NoMark(_)) => self.set(i, "17", State::Moot("turn_ended")),
-                (Kind::Message, Evidence::Output { .. }) => self.set(i, "17", State::Effect),
+                (Kind::Message, Evidence::Output { turn }) if d_turn == Some(turn) => self.set(i, "17", State::Effect),
                 (Kind::Answer, Evidence::Done(How::Done(Done::Answered))) => self.set(i, "17", State::Effect),
                 (_, Evidence::Marked | Evidence::Echo { .. } | Evidence::Done(_)) => self.set(i, "17", State::Unknown),
                 (k, e) => return Err(format!("row 17: a {k:?} that is {state:?} with the evidence {e:?}")),

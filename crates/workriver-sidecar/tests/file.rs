@@ -7,8 +7,8 @@ mod common;
 use common::*;
 use serde_json::json;
 use workriver_sidecar::core::Input;
-use workriver_sidecar::file::{Action, Evidence, Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, RecordRead, Reader, Recorded, Row, Step, Tx, Writer};
-use workriver_sidecar::protocol::{CloseOutcome, Done, How, Request, ToDaemon, TurnHow, Unwritten, What};
+use workriver_sidecar::file::{Action, Evidence, Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, Reader, Row, Step, Tx, Writer};
+use workriver_sidecar::protocol::{CloseOutcome, How, Request, ToDaemon, TurnHow, Unwritten, What};
 
 fn row(seq: u64, kind: &str, body: serde_json::Value) -> Row {
     Row { seq, generation: 1, turn: 0, kind: kind.into(), at: "t".into(), body, raw: None }
@@ -19,41 +19,63 @@ fn rows(items: Vec<Item>) -> Vec<Row> {
 }
 
 #[test]
-fn recorded_has_three_answers() {
+fn the_evidence_is_read_from_the_row_of_the_generation_asked() {
+    // An attempt and its record are of one generation (B4): generation 1 read the prompt
+    // with its harness gone and wrote nothing; generation 2 writes it, under its own row.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("output.sqlite");
     {
         let mut r = Rig::on(&path, 1);
+        // Bound, its harness starting and not up.
+        r.step(Input::Connected);
+        r.owed(vec![]);
+        r.frame(workriver_sidecar::protocol::FromDaemon::Events { after: 0 });
+        r.ask(prompt("prompt:m1/human", 1, "quick"));
+        assert_eq!(r.outcomes("prompt:m1/human"), vec![How::NotWritten(Unwritten::HarnessGone)]);
+    }
+    {
+        let mut r = Rig::on(&path, 2);
         r.up();
-        r.owed(vec![prompt("prompt:m1/human", 1, "quick")]);
+        r.ask(prompt("prompt:m1/human", 2, "quick"));
+        assert_eq!(r.prompt_writes("prompt:m1/human"), 1, "generation 2 writes what generation 1 did not");
         r.harness(json!({"t": "started", "turn": "h1"}));
         r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
-        // Read while the turn runs: written at once, so possibly issued.
-        r.ask(prompt("prompt:m2/human", 1, "quick"));
     }
-    // Found: done with its outcome; possibly issued; accepted (a sidecar killed between its
-    // first two steps).
-    assert_eq!(Reader::recorded_at(&path, "prompt:m1/human"), RecordRead::Found(Recorded::Done(How::Done(Done::Prompted { turn: 1 }))));
-    assert_eq!(Reader::recorded_at(&path, "prompt:m2/human"), RecordRead::Found(Recorded::PossiblyIssued));
-    let mut w = Writer::open(&path, 1).unwrap().0;
-    w.commit(&Tx {
-        rows: vec![],
-        actions: vec![Action { id: "order:o1".into(), generation: 1, kind: "stop".into(), target: Some(json!({"stop": {"turn": 1}})), state: Step::Accepted, outcome: None, seq: None, at: "t".into() }],
-    })
-    .unwrap();
-    assert_eq!(Reader::recorded_at(&path, "order:o1"), RecordRead::Found(Recorded::Accepted));
-    // Absent in a file that opened: the id was never received.
-    assert_eq!(Reader::recorded_at(&path, "prompt:m9/human"), RecordRead::AbsentInReadableFile);
-    // A row of another generation is not that generation's.
-    let rd = Reader::open(&path).unwrap();
-    assert_eq!(rd.recorded_for(1, "prompt:m1/human"), RecordRead::Found(Recorded::Done(How::Done(Done::Prompted { turn: 1 }))));
-    assert_eq!(rd.recorded_for(2, "prompt:m1/human"), RecordRead::AbsentInReadableFile);
+    assert_eq!(Reader::evidence_at(&path, 1, "prompt:m1/human"), Evidence::NoMark(Some(Unwritten::HarnessGone)));
+    assert_eq!(Reader::evidence_at(&path, 2, "prompt:m1/human"), Evidence::Echo { turn: 1 });
+    assert_eq!(Reader::evidence_at(&path, 3, "prompt:m1/human"), Evidence::NoMark(None));
+    let n: i64 = rusqlite::Connection::open(&path).unwrap().query_row("SELECT COUNT(*) FROM action WHERE id = 'prompt:m1/human'", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 2, "one row per generation");
     // A missing directory, a missing file, a file that is not one: they decide nothing.
-    assert_eq!(Reader::recorded_at(&dir.path().join("gone/output.sqlite"), "prompt:m9/human"), RecordRead::Unreadable);
-    assert_eq!(Reader::recorded_at(&dir.path().join("none.sqlite"), "prompt:m9/human"), RecordRead::Unreadable);
+    assert_eq!(Reader::evidence_at(&dir.path().join("none.sqlite"), 1, "prompt:m9/human"), Evidence::Unreadable);
     assert!(!dir.path().join("none.sqlite").exists(), "a reader makes no file");
-    std::fs::write(dir.path().join("junk.sqlite"), b"not a database, not at all, not even close to one").unwrap();
-    assert_eq!(Reader::recorded_at(&dir.path().join("junk.sqlite"), "prompt:m9/human"), RecordRead::Unreadable);
+}
+
+#[test]
+fn an_older_format_1_file_gets_the_action_key_of_its_generation() {
+    // A format-1 file written when an action row was keyed by its id alone: a writer gives
+    // it the key (id, generation), its rows kept; the format does not change.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+             INSERT INTO meta VALUES ('format', '1');
+             CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL, raw TEXT);
+             CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
+             INSERT INTO action VALUES ('prompt:m1/human', 1, 'prompt', '{}', 'accepted', '{\"not_written\":\"harness_gone\"}', NULL, 't');",
+        )
+        .unwrap();
+    }
+    {
+        let mut r = Rig::on(&path, 2);
+        r.up();
+        r.ask(prompt("prompt:m1/human", 2, "quick"));
+        assert_eq!(r.prompt_writes("prompt:m1/human"), 1);
+    }
+    assert_eq!(Reader::evidence_at(&path, 1, "prompt:m1/human"), Evidence::NoMark(Some(Unwritten::HarnessGone)));
+    assert_eq!(Reader::evidence_at(&path, 2, "prompt:m1/human"), Evidence::Marked);
 }
 
 #[test]
@@ -71,7 +93,7 @@ fn a_close_this_version_cannot_read_is_never_read_back_as_carried_out() {
         r.ask(Request { action: id.clone(), generation: 1, what: What::Unsupported(json!({"close": {"new": true}})) });
         assert!(r.sent.iter().any(|f| matches!(f, workriver_sidecar::protocol::ToDaemon::Outcome { again: true, .. })));
     }
-    assert_eq!(Reader::recorded_at(&path, &id), RecordRead::Found(Recorded::Done(How::NotWritten(Unwritten::CannotRead))));
+    assert_eq!(Reader::evidence_at(&path, 1, &id), Evidence::NoMark(Some(Unwritten::CannotRead)));
     let kind: String = rusqlite::Connection::open(&path).unwrap().query_row("SELECT kind FROM action WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
     assert_eq!(kind, "unsupported:close");
 }
@@ -84,7 +106,7 @@ fn a_reader_holds_no_transaction_open() {
     w.commit(&Tx { rows: (1..=10).map(|s| row(s, "message", json!({"text": "x"}))).collect(), actions: vec![] }).unwrap();
     let reader = Reader::open(&path).unwrap();
     assert_eq!(reader.page(Page::After(0), 5).unwrap().len(), 5);
-    assert_eq!(reader.recorded("x"), RecordRead::AbsentInReadableFile);
+    assert_eq!(reader.evidence(1, "x"), Evidence::NoMark(None));
     // Between reads the reader pins nothing: the writer commits and a full checkpoint
     // truncates the WAL.
     w.commit(&Tx { rows: (11..=20).map(|s| row(s, "message", json!({"text": "x"}))).collect(), actions: vec![] }).unwrap();
@@ -234,9 +256,9 @@ fn a_new_generation_loads_no_earlier_request_body() {
         }
         r.step(Input::Ended { reason: None, group: Default::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
     }
+    // A generation consults only its own action rows (B4): none of generation 1's.
     let (_, loaded) = Writer::open(&path, 2).unwrap();
-    assert_eq!(loaded.actions.len(), 32);
-    assert!(loaded.actions.iter().all(|a| a.target.is_none()), "a finished request's body was loaded");
+    assert_eq!(loaded.actions.len(), 0, "an earlier generation's rows were loaded");
     // A request of this generation read and without its outcome (its sidecar killed between
     // its first two steps) keeps its body.
     {
@@ -301,9 +323,9 @@ fn a_recorded_close_that_lacks_its_lists_is_unreadable() {
         w.commit(&Tx { rows: vec![], actions: vec![a] }).unwrap();
     }
     let r = Reader::open(&path).unwrap();
-    assert_eq!(r.recorded("close:a/1"), RecordRead::Unreadable);
-    assert_eq!(r.recorded("close:b/1"), RecordRead::Unreadable);
-    assert!(matches!(r.recorded("close:c/1"), RecordRead::Found(Recorded::Closed(_))));
+    assert_eq!(r.evidence(1, "close:a/1"), Evidence::Unreadable);
+    assert_eq!(r.evidence(1, "close:b/1"), Evidence::Unreadable);
+    assert!(matches!(r.evidence(1, "close:c/1"), Evidence::Closed(_)));
 }
 
 #[test]
@@ -466,4 +488,82 @@ fn the_evidence_of_each_action_of_a_dead_generation() {
     assert_eq!(Reader::evidence_at(&dir.path().join("gone/output.sqlite"), 1, "prompt:m1/human"), Evidence::Unreadable);
     std::fs::write(dir.path().join("junk.sqlite"), b"not a database, not at all, not even close to one").unwrap();
     assert_eq!(Reader::evidence_at(&dir.path().join("junk.sqlite"), 1, "prompt:m1/human"), Evidence::Unreadable);
+}
+
+/// Commits `rows` of generation 1 straight into the file at `path`, bodies as given, bytes
+/// and all: what a torn or damaged row looks like.
+fn put(path: &std::path::Path, rows: &[(u64, u32, &str, &str)]) {
+    let c = rusqlite::Connection::open(path).unwrap();
+    for (seq, turn, kind, body) in rows {
+        c.execute("INSERT INTO event(seq, generation, turn, kind, at, body) VALUES (?1, 1, ?2, ?3, 't', ?4)", rusqlite::params![*seq as i64, turn, kind, body]).unwrap();
+    }
+}
+
+#[test]
+fn a_row_that_cannot_be_decoded_whole_is_evidence_of_nothing() {
+    // One decoding of a row (B3): a whole typed record, or nothing. Both the notices and the
+    // evidence read it so.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    dead_generation(&path, 1, |r| {
+        r.ask(prompt("prompt:m1/human", 1, "quick"));
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+    });
+    let head = Reader::open(&path).unwrap().head().unwrap();
+    put(&path, &[
+        // `used` without its turn; with a turn beyond a turn's range; torn.
+        (head + 1, 1, "used", r#"{"action": "prompt:m1/human"}"#),
+        (head + 2, 1, "used", r#"{"action": "prompt:m1/human", "turn": 4294967297}"#),
+        (head + 3, 1, "used", r#"{"action": "prompt:m1/hu"#),
+        // `stopped` torn, of another type, with a field of the wrong type.
+        (head + 4, 1, "stopped", r#"{"reason": "ex"#),
+        (head + 5, 1, "stopped", r#""stopped""#),
+        (head + 6, 1, "stopped", r#"{"reason": 7}"#),
+        (head + 7, 1, "quota", r#"{"until": ["x"]}"#),
+        // A record's fields in an array, not an object.
+        (head + 8, 1, "stopped", r#"["exited"]"#),
+    ]);
+    let rd = Reader::open(&path).unwrap();
+    // No notice of any of them, and the position goes past them all.
+    let page = rd.notices(1, head, 100).unwrap();
+    assert_eq!(page.notices, vec![], "{:?}", page.notices);
+    assert_eq!(page.last, Some(head + 8));
+    // The echo is what the file proves; no unreadable `used` makes it output.
+    assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::Echo { turn: 1 });
+    // A whole `used` after them is read.
+    put(&path, &[(head + 9, 1, "used", r#"{"action": "prompt:m1/human", "turn": 1}"#)]);
+    assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::Output { turn: 1 });
+    assert!(matches!(&rd.notices(1, head + 8, 100).unwrap().notices[..], [ToDaemon::Used { turn: 1, .. }]));
+}
+
+#[test]
+fn the_notices_of_a_dead_generation_come_in_pages_bounded_in_bytes() {
+    // The output reader's bounded page (section 7), rows and bytes: requests with long
+    // summaries come a few at a time, and one larger than a page comes alone, whole.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    drop(Writer::open(&path, 1).unwrap());
+    let third = PAGE_BYTES / 3;
+    let body = |n: usize| json!({"kind": "command", "summary": "s".repeat(n), "options": [{"id": "accept"}]}).to_string();
+    let (b1, b2, b3, big) = (body(third), body(third), body(third), body(PAGE_BYTES + 10));
+    let out = json!({"text": "o".repeat(PAGE_BYTES + 10)}).to_string();
+    put(&path, &[(1, 1, "request", &b1), (2, 1, "request", &b2), (3, 1, "request", &b3), (4, 1, "message", &out), (5, 1, "request", &big), (6, 1, "compacted", "{}")]);
+    let rd = Reader::open(&path).unwrap();
+    let mut pages = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = rd.notices(1, after, 100).unwrap();
+        let Some(last) = page.last else { break };
+        pages.push(page.notices.iter().map(|n| n.seq().unwrap()).collect::<Vec<_>>());
+        after = last;
+    }
+    // Within the bound: at most two of the three thirds in a page; the large output row
+    // gives nothing and is not read; the large request alone, whole; then the rest.
+    assert!(pages.iter().all(|p| !(p.contains(&1) && p.contains(&2) && p.contains(&3))), "{pages:?}");
+    assert!(pages.iter().any(|p| p == &vec![5]), "{pages:?}");
+    let all: Vec<u64> = pages.concat();
+    assert_eq!(all, vec![1, 2, 3, 5, 6]);
+    let Some(ToDaemon::PendingAdded(a)) = rd.notices(1, 4, 100).unwrap().notices.first().cloned() else { panic!() };
+    assert_eq!(a.pending.summary.len(), PAGE_BYTES + 10);
 }

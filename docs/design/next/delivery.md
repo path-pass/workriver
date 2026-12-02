@@ -316,6 +316,13 @@ Per harness:
 | A later `used` for a message that is `unknown`; a later `outcome`, done, answered, for an answer that is `unknown` | `effect` | 25 |
 | A later `outcome`, done, prompted (the echo), for a message that is `unknown` | Stays `unknown` | — |
 
+**An end that is not known is unknown.** A `turn_ended` with `how` `unknown` (the harness
+died or was closed while the turn ran) is evidence of nothing for what was taken in that
+turn: a message taken in it without its `used`, and a stop taken for it, end `unknown`
+(row 23). `ended_otherwise` is only for a turn that finished, or that another stop's
+interrupt ended. The harness's reply to an interrupt proves the write and nothing more,
+whatever it says.
+
 ### 5.2 A generation known dead (row 17)
 
 When the sidecar is dead no more evidence can come, so what it left decides (B3). From
@@ -388,7 +395,7 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 | A stop of a turn that has ended; an answer to a request that has ended | `moot` | B2 |
 | The user stops a turn | The message of that turn: output already seen, `effect` stays; `taken` with none, `no_effect`, `stopped`. An answer to that turn's requests that waits, or was handed and not written, is `moot`; one that was written and not proved is `unknown`. What waits is not touched: the harness is between turns and the sidecar takes the next delivery. If the user stops and writes nothing, the agent goes on with what waits; if the user wrote, that message is level 1 and comes next (decision 110) | B2, B5, B6 |
 | A close arrives | The keeper knows from then that the object of every other delivery of that agent is gone (B1), and records it (the fence). Every other waiting delivery of the agent is `moot` in that unit (a role's message: `unclaimed`), and later arrivals for that agent are `moot`. The close itself waits: nothing of it was attempted | B1, B2 |
-| A close is carried out while things are in progress | The sidecar reports each before `closed`: output seen, `effect` stays; `taken` without output and the turn's end not seen, `unknown`; written and never echoed, `unknown`; handed and not yet written, `moot`, `agent_closed`; an answer written and not proved, `unknown`; a stop that was written, `no_effect`, `ended_otherwise`; one not written, `moot` | B2 |
+| A close is carried out while things are in progress | The sidecar reports each before `closed`: output seen, `effect` stays; `taken` without output and the turn's end not seen, `unknown`; written and never echoed, `unknown`; handed and not yet written, `moot`, `agent_closed`; an answer written and not proved, `unknown`; a stop that was written, `unknown` (its turn ends `unknown`, row 23); one not written, `moot` | B2 |
 | A close and a stop arrive in one unit; a close arrives while a stop waits | The close's arrival makes the stop `moot`, `agent_closed`: its turn is gone for it (B1). Only the close is handed | B1, B6 |
 | A close is written on another machine than the agent's | The fence and the end of what waits happen when the close arrives on the agent's side | B3: the keeper acts on what it knows |
 | A close of a generation that is already closed | `effect` (row 6c): at arrival, or when the close before it takes effect | B2: known true |

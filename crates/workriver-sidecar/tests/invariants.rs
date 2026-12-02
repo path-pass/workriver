@@ -1402,7 +1402,7 @@ fn expected_notice(r: &Row) -> Option<Value> {
         "stopped" => json!({"method": "stopped", "seq": r.seq}),
         "quota" => json!({"method": "quota", "seq": r.seq}),
         "outcome" => json!({"method": "outcome", "seq": r.seq, "action": b["action"], "how": b["how"]}),
-        "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn, "by_action": b["by_action"], "stopped_by": b["stopped_by"]}),
+        "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn, "stopped_by": b["stopped_by"]}),
         "request" => json!({"method": "pending_added", "seq": r.seq, "request": r.seq, "kind": b["kind"]}),
         "settled" => json!({"method": "pending_settled", "seq": r.seq, "request": b["request"], "how": b["how"]}),
         "notice" if b["show"] == true => json!({"method": "notice", "seq": r.seq}),
@@ -1420,7 +1420,7 @@ fn shape(f: &Value) -> Value {
     match method {
         "state" => json!({"method": method, "seq": p["seq"], "state": p["state"], "turn": p["turn"]}),
         "outcome" => json!({"method": method, "seq": p["seq"], "action": p["action"], "how": p["how"]}),
-        "turn_ended" => json!({"method": method, "seq": p["seq"], "turn": p["turn"], "by_action": p["by_action"], "stopped_by": p["stopped_by"]}),
+        "turn_ended" => json!({"method": method, "seq": p["seq"], "turn": p["turn"], "stopped_by": p["stopped_by"]}),
         "pending_added" => json!({"method": method, "seq": p["seq"], "request": p["request"], "kind": p["kind"]}),
         "pending_settled" => json!({"method": method, "seq": p["seq"], "request": p["request"], "how": p["how"]}),
         "used" => json!({"method": method, "seq": p["seq"], "action": p["action"], "turn": p["turn"]}),

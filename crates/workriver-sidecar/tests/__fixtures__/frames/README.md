@@ -8,7 +8,8 @@ sidecar's (`crates/workriver-sidecar/tests/frames.rs`) and the daemon's.
 - `unknown/`: what a version-1 side does not know, and must still handle by 3.2's table: a
   `to_daemon_*` decodes as unknown with its `seq` (the daemon moves its position past it); a
   `from_daemon_*` is ignored (unknown method), recorded and ended "not written: cannot read" (unknown
-  `what`, or an answer of a shape it cannot read to a request that is open), read as `close`
+  or absent `what` of a request whose `action` and `generation` it reads, or an answer of a
+  shape it cannot read to a request that is open), read as `close`
   (a `then` that is unknown, not a string, or beside a `reason` or `speaks` it cannot
   read), read with the unknown field ignored, or, for an `owed`, read without the requests
   it cannot read, which are counted for the log.

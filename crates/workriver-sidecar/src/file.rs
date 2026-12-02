@@ -5,9 +5,15 @@
 //! Two tables. `event`: what the harness did and what the sidecar decided, in `seq` order,
 //! which is the order of what the sidecar reports (D9); beside each row's mapped `body`, the
 //! harness's frame as it came (`raw`, decision 98). `action`: the action record, one row per
-//! request in inputs.md 1.3's three states; `outcome` is the request's one outcome, set once
-//! (a later promotion aside): with `accepted` it is "not written" and why, with
-//! `possibly_issued` "in doubt", with `done` what the harness confirmed.
+//! request and generation in inputs.md 1.3's three states, keyed by both: an attempt and its
+//! record are of one generation (delivery.md B4), and a request an earlier generation read
+//! and did not write is a later one's to write, under its own row. `outcome` is the request's
+//! one outcome in that generation, set once (a later promotion aside): with `accepted` it is
+//! "not written" and why, with `possibly_issued` "in doubt", with `done` what the harness
+//! confirmed.
+//!
+//! A row is decoded in one place, [`crate::notice`]: what [`Reader::notices`] and
+//! [`Reader::evidence`] read of the event rows comes through it.
 //!
 //! Each [`Tx`] is one committed transaction, `synchronous = FULL`: durable before the next
 //! step begins (4.2). Nothing is ever deleted.
@@ -19,6 +25,7 @@ use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::Value;
 
+use crate::notice::{KINDS, notice_of};
 use crate::protocol::{CloseOutcome, Done, How, ToDaemon, Unwritten};
 
 /// The `format` this version writes and reads (`meta`).
@@ -40,9 +47,20 @@ CREATE TABLE IF NOT EXISTS event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
     raw TEXT);
 CREATE INDEX IF NOT EXISTS event_turn ON event(turn, seq);
 CREATE INDEX IF NOT EXISTS event_kind ON event(kind, seq);
-CREATE TABLE IF NOT EXISTS action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL,
+CREATE TABLE IF NOT EXISTS action(id TEXT NOT NULL, generation INTEGER NOT NULL,
     kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL,
-    outcome TEXT, seq INTEGER, at TEXT NOT NULL);
+    outcome TEXT, seq INTEGER, at TEXT NOT NULL, PRIMARY KEY(id, generation));
+";
+
+/// A format-1 file written when an action row was keyed by its id alone gets the key
+/// `(id, generation)`, its rows kept; the format does not change.
+const ACTION_KEY: &str = "
+ALTER TABLE action RENAME TO action_by_id;
+CREATE TABLE action(id TEXT NOT NULL, generation INTEGER NOT NULL,
+    kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL,
+    outcome TEXT, seq INTEGER, at TEXT NOT NULL, PRIMARY KEY(id, generation));
+INSERT INTO action SELECT id, generation, kind, target, state, outcome, seq, at FROM action_by_id;
+DROP TABLE action_by_id;
 ";
 
 /// One event row (4.3). `body` is JSON; `raw` is the harness's frame as it came, its bytes
@@ -125,8 +143,9 @@ pub struct Loaded {
     pub head: u64,
     /// The `seq` of this generation's first row, if it has one.
     pub first: Option<u64>,
-    /// Every action row, of every generation (a request it has a row for is never written
-    /// again, 4.4); `target` only where it may still be needed.
+    /// This generation's action rows: a request it has a row for is never written again
+    /// (4.4); an earlier generation's rows are that generation's. `target` only where it may
+    /// still be needed.
     pub actions: Vec<Action>,
     /// This generation's rows, in `seq` order, without their frames.
     pub rows: Vec<Row>,
@@ -206,6 +225,12 @@ impl Writer {
                 if !has_raw {
                     conn.execute_batch("ALTER TABLE event ADD COLUMN raw TEXT")?;
                 }
+                let keyed: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('action') WHERE name = 'generation' AND pk > 0)", [], |r| r.get(0))?;
+                if !keyed {
+                    let tx = conn.unchecked_transaction()?;
+                    tx.execute_batch(ACTION_KEY)?;
+                    tx.commit()?;
+                }
             }
             None => {
                 let tx = conn.unchecked_transaction()?;
@@ -228,9 +253,9 @@ impl Writer {
             }
             let mut first = t.prepare_cached(
                 "INSERT INTO action(id, generation, kind, target, state, outcome, seq, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET state = excluded.state, outcome = excluded.outcome, seq = excluded.seq, at = excluded.at",
+                 ON CONFLICT(id, generation) DO UPDATE SET state = excluded.state, outcome = excluded.outcome, seq = excluded.seq, at = excluded.at",
             )?;
-            let mut later = t.prepare_cached("UPDATE action SET state = ?2, outcome = ?3, seq = ?4, at = ?5 WHERE id = ?1")?;
+            let mut later = t.prepare_cached("UPDATE action SET state = ?3, outcome = ?4, seq = ?5, at = ?6 WHERE id = ?1 AND generation = ?2")?;
             for a in &tx.actions {
                 let outcome = a.outcome.as_ref().map(Value::to_string);
                 match &a.target {
@@ -238,7 +263,7 @@ impl Writer {
                         first.execute(params![a.id, a.generation, a.kind, target.to_string(), a.state.text(), outcome, a.seq.map(|s| s as i64), a.at])?;
                     }
                     None => {
-                        if later.execute(params![a.id, a.state.text(), outcome, a.seq.map(|s| s as i64), a.at])? != 1 {
+                        if later.execute(params![a.id, a.generation, a.state.text(), outcome, a.seq.map(|s| s as i64), a.at])? != 1 {
                             return Err(rusqlite::Error::QueryReturnedNoRows);
                         }
                     }
@@ -252,10 +277,10 @@ impl Writer {
 fn load(conn: &Connection, generation: u32) -> rusqlite::Result<Loaded> {
     let head: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM event", [], |r| r.get(0))?;
     let first: Option<i64> = conn.query_row("SELECT MIN(seq) FROM event WHERE generation = ?1", [generation], |r| r.get(0))?;
-    // The request's own text only for what may still be written: this generation's, with
-    // no outcome. A finished or earlier request keeps its id, state and outcome.
+    // This generation's rows alone; the request's own text only for what may still be
+    // written, a request with no outcome.
     let mut stmt = conn.prepare(
-        "SELECT id, generation, kind, CASE WHEN generation = ?1 AND outcome IS NULL THEN target END, state, outcome, seq, at FROM action",
+        "SELECT id, generation, kind, CASE WHEN outcome IS NULL THEN target END, state, outcome, seq, at FROM action WHERE generation = ?1",
     )?;
     let actions = stmt.query_map([generation], action_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
@@ -295,27 +320,6 @@ fn action_of(r: &rusqlite::Row) -> rusqlite::Result<Action> {
         seq: r.get::<_, Option<i64>>(6)?.map(|s| s as u64),
         at: r.get(7)?,
     })
-}
-
-/// One action of a file as `Runtime::recorded` reads it (4.2, runtime.md 12.8).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Recorded {
-    Accepted,
-    PossiblyIssued,
-    /// Its one outcome is set, whatever the step.
-    Done(How),
-    /// A close carried out, with what it ended and what it left.
-    Closed(CloseOutcome),
-}
-
-/// What reading a file found of one action (runtime.md 12.2).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RecordRead {
-    Found(Recorded),
-    /// The file was read, and its sidecar never received this id (for that generation).
-    AbsentInReadableFile,
-    /// The file or its directory cannot be read: it decides nothing.
-    Unreadable,
 }
 
 /// What a generation's file shows of one action, for a generation known dead (sidecar.md
@@ -370,6 +374,8 @@ pub struct Read {
     pub turn: Option<u32>,
     /// Only the rows of this kind.
     pub kind: Option<String>,
+    /// Only the rows of this generation.
+    pub generation: Option<u32>,
     /// Also the harness's frames: `raw` on each row and the `frame` rows, whose bytes then
     /// count toward [`PAGE_BYTES`] (decision 98). Without it neither is read.
     pub raw: bool,
@@ -377,7 +383,7 @@ pub struct Read {
 
 impl Read {
     pub fn page(from: Page, limit: usize) -> Read {
-        Read { from, limit, turn: None, kind: None, raw: false }
+        Read { from, limit, turn: None, kind: None, generation: None, raw: false }
     }
 }
 
@@ -466,56 +472,6 @@ impl Reader {
         Ok(self.raw.get())
     }
 
-    /// The record of `action` in the file at `path` (4.2), whatever its generation.
-    pub fn recorded_at(path: &Path, action: &str) -> RecordRead {
-        match Reader::open(path) {
-            Ok(r) => r.recorded(action),
-            Err(_) => RecordRead::Unreadable,
-        }
-    }
-
-    /// The record of `action` (4.2): an outcome set → `Done` (or, for a close carried out,
-    /// `Closed`); else `Accepted` or `PossiblyIssued`; no row → `AbsentInReadableFile`.
-    pub fn recorded(&self, action: &str) -> RecordRead {
-        self.read_record(action, None)
-    }
-
-    /// The record of `action` in `generation` (`Runtime::recorded`): a row of another
-    /// generation is not this one's, so it is absent.
-    pub fn recorded_for(&self, generation: u32, action: &str) -> RecordRead {
-        self.read_record(action, Some(generation))
-    }
-
-    fn read_record(&self, action: &str, generation: Option<u32>) -> RecordRead {
-        let found = self
-            .conn
-            .query_row("SELECT id, generation, kind, NULL, state, outcome, seq, at FROM action WHERE id = ?1", [action], action_of)
-            .optional();
-        let a = match found {
-            Err(_) => return RecordRead::Unreadable,
-            Ok(None) => return RecordRead::AbsentInReadableFile,
-            Ok(Some(a)) if generation.is_some_and(|g| g != a.generation) => return RecordRead::AbsentInReadableFile,
-            Ok(Some(a)) => a,
-        };
-        let Some(o) = &a.outcome else {
-            return RecordRead::Found(match a.state {
-                Step::Accepted => Recorded::Accepted,
-                Step::PossiblyIssued | Step::Done => Recorded::PossiblyIssued,
-            });
-        };
-        // The outcome is a `How` first; only a close's row that is `done` holds what the
-        // close ended (an unsupported request is never of kind `close`).
-        if let Ok(how) = serde_json::from_value::<How>(o.clone()) {
-            return RecordRead::Found(Recorded::Done(how));
-        }
-        if a.kind == "close" && a.state == Step::Done
-            && let Some(outcome) = CloseOutcome::from_record(o)
-        {
-            return RecordRead::Found(Recorded::Closed(outcome));
-        }
-        RecordRead::Unreadable
-    }
-
     /// What the file at `path` shows of `action` in `generation` (4.2). A file or directory
     /// that cannot be read is [`Evidence::Unreadable`]: a value, never an error dropped.
     pub fn evidence_at(path: &Path, generation: u32, action: &str) -> Evidence {
@@ -525,17 +481,18 @@ impl Reader {
         }
     }
 
-    /// What this file shows of `action` in `generation` (4.2): from its action row, and the
-    /// `used` row that says the model's output followed its echo.
+    /// What this file shows of `action` in `generation` (4.2): from that generation's action
+    /// row, and the `used` row that says the model's output followed its echo. The one
+    /// reader of an action row.
     pub fn evidence(&self, generation: u32, action: &str) -> Evidence {
         let found = self
             .conn
-            .query_row("SELECT id, generation, kind, NULL, state, outcome, seq, at FROM action WHERE id = ?1", [action], action_of)
+            .query_row("SELECT id, generation, kind, NULL, state, outcome, seq, at FROM action WHERE id = ?1 AND generation = ?2", params![action, generation], action_of)
             .optional();
         let a = match found {
             Err(_) => return Evidence::Unreadable,
-            Ok(Some(a)) if a.generation == generation => a,
-            Ok(_) => return Evidence::NoMark(None),
+            Ok(Some(a)) => a,
+            Ok(None) => return Evidence::NoMark(None),
         };
         if a.kind == "close" && a.state == Step::Done {
             return match a.outcome.as_ref().and_then(CloseOutcome::from_record) {
@@ -564,40 +521,46 @@ impl Reader {
         }
     }
 
-    /// The turn of `action`'s `used` row in `generation`, if it has one.
+    /// The turn of `action`'s `used` row in `generation`, if it has one that reads whole: a
+    /// row that does not is evidence of nothing.
     fn used(&self, generation: u32, action: &str) -> rusqlite::Result<Option<u32>> {
-        let mut stmt = self.conn.prepare_cached("SELECT turn, body FROM event WHERE kind = 'used' AND generation = ?1 ORDER BY seq")?;
-        let mut rows = stmt.query([generation])?;
-        while let Some(r) = rows.next()? {
-            let body: String = r.get(1)?;
-            let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-            if body.get("action").and_then(Value::as_str) == Some(action) {
-                return Ok(Some(body.get("turn").and_then(Value::as_u64).map(|t| t as u32).unwrap_or(r.get(0)?)));
+        let mut stmt = self.conn.prepare_cached("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'used' AND generation = ?1 ORDER BY seq")?;
+        for row in stmt.query_map([generation], row_of)? {
+            if let Some(ToDaemon::Used { action: a, turn, .. }) = notice_of(&row?)
+                && a == action
+            {
+                return Ok(Some(turn));
             }
         }
         Ok(None)
     }
 
-    /// The notices of `generation`'s rows above `after`, at most `limit` rows (and
-    /// [`PAGE_ROWS`]) looked at, as the sidecar would have sent them (3.3, 4.3): for a
-    /// generation known dead, whose sidecar can send nothing more (4.2 step 1). Rows of
-    /// other generations are left out; a row whose body cannot be read gives no notice, as
-    /// it gave none live.
+    /// The notices of `generation`'s rows above `after`, as the sidecar would have sent them
+    /// (3.3, 4.3), for a generation known dead, whose sidecar can send nothing more (4.2 step
+    /// 1). Read through the bounded page of section 7, rows and bytes: at most `limit` rows
+    /// (and [`PAGE_ROWS`]) are looked at. A row larger than a page whole gives its notice
+    /// alone, read whole, first in its page; one of a kind that has no notice is passed
+    /// unread. A row that cannot be read whole gives no notice, and `last` goes past it.
     pub fn notices(&self, generation: u32, after: u64, limit: usize) -> rusqlite::Result<Notices> {
-        let _snapshot = self.conn.unchecked_transaction()?;
-        if after >= MAX_SEQ {
-            return Ok(Notices::default());
-        }
-        let mut stmt = self.conn.prepare_cached("SELECT seq, turn, kind, at, body FROM event WHERE seq > ?1 AND generation = ?2 AND kind <> ?3 ORDER BY seq LIMIT ?4")?;
-        let mut rows = stmt.query(params![after as i64, generation, FRAME, limit.clamp(1, PAGE_ROWS) as i64])?;
+        let page = self.read(&Read { generation: Some(generation), ..Read::page(Page::After(after), limit) })?;
         let mut out = Notices::default();
-        while let Some(r) = rows.next()? {
-            let body: String = r.get(4)?;
-            let row = Row { seq: r.get::<_, i64>(0)? as u64, generation, turn: r.get(1)?, kind: r.get(2)?, at: r.get(3)?, body: serde_json::from_str(&body).unwrap_or(Value::String(body)), raw: None };
+        for (i, item) in page.into_iter().enumerate() {
+            let row = match item {
+                Item::Row(row) => row,
+                Item::Large { seq, kind, .. } if !KINDS.contains(&kind.as_str()) => {
+                    out.last = Some(seq);
+                    continue;
+                }
+                Item::Large { .. } if i > 0 => break,
+                Item::Large { seq, .. } => {
+                    let row = self.conn.query_row("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE seq = ?1", [seq as i64], row_of)?;
+                    out.last = Some(seq);
+                    out.notices.extend(notice_of(&row));
+                    break;
+                }
+            };
             out.last = Some(row.seq);
-            if let Some(n) = crate::core::notice::notice_of(&row) {
-                out.notices.push(n);
-            }
+            out.notices.extend(notice_of(&row));
         }
         Ok(out)
     }
@@ -635,11 +598,11 @@ impl Reader {
                     CASE WHEN length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN body END,
                     CASE WHEN ?4 AND length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN {raw_col} END
              FROM event
-             WHERE seq {cmp} ?1 AND (?5 IS NULL OR turn = ?5) AND (?6 IS NULL OR kind = ?6) AND (?4 OR kind <> '{FRAME}')
+             WHERE seq {cmp} ?1 AND (?5 IS NULL OR turn = ?5) AND (?6 IS NULL OR kind = ?6) AND (?7 IS NULL OR generation = ?7) AND (?4 OR kind <> '{FRAME}')
              ORDER BY seq {order} LIMIT ?2"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let mut rows = stmt.query(params![at, limit, PAGE_BYTES as i64, q.raw, q.turn, q.kind])?;
+        let mut rows = stmt.query(params![at, limit, PAGE_BYTES as i64, q.raw, q.turn, q.kind, q.generation])?;
         let mut out = Vec::new();
         let mut bytes = 0usize;
         while let Some(r) = rows.next()? {

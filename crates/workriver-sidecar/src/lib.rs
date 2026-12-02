@@ -7,6 +7,7 @@
 //! - [`protocol`]: the frames of version 1 and what each side does with what it does not
 //!   know (3.2 to 3.4).
 //! - [`file`]: `output.sqlite`, its writer and its read-only reader (4.1, 4.2, section 7).
+//! - [`notice`]: the one decoding of a row: the notice it gives, whole, or none (4.3).
 //! - [`core`]: the core, a function of one input (4.4): the record, the `take` and its
 //!   situation, turns as spans, the notices in `seq` order of this generation.
 //! - [`adapter`]: the interface a harness's adapter implements (section 10).
@@ -21,6 +22,7 @@ pub mod core;
 pub mod file;
 pub mod host;
 pub mod launch;
+pub mod notice;
 pub mod protocol;
 pub mod process;
 #[cfg(feature = "testing")]

@@ -12,7 +12,6 @@
 //! that states its situation, and acts on what it is given at once.
 
 mod facts;
-pub mod notice;
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -26,7 +25,7 @@ use crate::protocol::{
     CloseOutcome, Doubt, Done, FromDaemon, Hello, How, Live, Pending, Posts, PROTOCOL, QuotaMark, Request, Then, ToDaemon, TurnHow, Unwritten, What,
 };
 
-use notice::{notice_of, pending_of};
+use crate::notice::{notice_of, pending_of};
 
 /// Output rows are committed at most this often (4.3).
 pub const FLUSH: Duration = Duration::from_millis(100);
@@ -143,10 +142,9 @@ enum Harness {
     Gone,
 }
 
-/// An action as the core keeps it.
+/// An action of this generation as the core keeps it.
 #[derive(Clone, Debug)]
 struct Act {
-    generation: u32,
     kind: String,
     /// The request as asked, while it may still be needed (a prompt not yet written).
     target: Option<Value>,
@@ -169,28 +167,23 @@ struct Open {
     resolved: bool,
 }
 
-/// The running span (4.5).
+/// The running span (4.5). What waits for its evidence belongs to it, and goes with it: an
+/// ended span holds nothing.
 #[derive(Clone, Debug, Default)]
 struct SpanState {
     turn: u32,
-    /// The prompt the harness confirmed in it: the span's `by_action`.
-    by_action: Option<String>,
-    /// The stop whose interrupt this sidecar wrote for it, and the harness turn it named.
+    /// The stop whose interrupt this sidecar wrote for it, and the harness turn it named:
+    /// at most one, as a span is one stop's object. Its outcome is the one record of whether
+    /// it still waits.
     interrupt: Option<String>,
     interrupt_turn: Option<String>,
-    /// The stops of this span still without an outcome.
-    waiting: Vec<String>,
+    /// The prompts echoed in it whose `used` is not yet written, with the harness turn of the
+    /// echo (decision 107). Several only when a delivery joined a turn that ran (decision
+    /// 116); none is "the" prompt of the span.
+    awaiting: Vec<(String, String)>,
     /// The latest harness turn that ran in it, and how it ended.
     latest: Option<String>,
     last: Option<crate::adapter::HarnessEnd>,
-    usage: Option<Value>,
-}
-
-/// A span's end as it was reported, for a confirmation that comes after it (4.5).
-#[derive(Clone, Debug)]
-struct SpanEnd {
-    how: TurnHow,
-    stopped_by: Option<String>,
     usage: Option<Value>,
 }
 
@@ -249,12 +242,10 @@ pub struct Core {
     /// `head` is due when there is room.
     head_due: bool,
 
+    /// This generation's actions: an attempt and its record are of one generation (B4).
     actions: HashMap<String, Act>,
     /// The prompts written and without their echo or refusal, in the order written.
     prompts_out: Vec<String>,
-    /// The prompts echoed whose `used` is not yet written: the action, the harness turn of
-    /// its echo, and the span that turn is in (decision 107).
-    awaiting_use: Vec<(String, String, u32)>,
     open: BTreeMap<u64, Open>,
 
     harness: Harness,
@@ -271,7 +262,6 @@ pub struct Core {
     running: Option<String>,
     /// Each harness turn seen, and the span it is in.
     harness_turns: HashMap<String, u32>,
-    ended: HashMap<u32, SpanEnd>,
     state: Option<Live>,
     quota: Option<QuotaMark>,
 
@@ -321,7 +311,6 @@ impl Core {
             head_due: false,
             actions: HashMap::new(),
             prompts_out: Vec::new(),
-            awaiting_use: Vec::new(),
             open: BTreeMap::new(),
             harness: Harness::NotStarted,
             spawned: None,
@@ -334,7 +323,6 @@ impl Core {
             span: None,
             running: None,
             harness_turns: HashMap::new(),
-            ended: HashMap::new(),
             state: None,
             quota: None,
             link: Link::Down,
@@ -348,7 +336,7 @@ impl Core {
             exited: false,
         };
         for a in loaded.actions {
-            core.actions.insert(a.id, Act { generation: a.generation, kind: a.kind, target: a.target, state: a.state, outcome: a.outcome, seq: a.seq });
+            core.actions.insert(a.id, Act { kind: a.kind, target: a.target, state: a.state, outcome: a.outcome, seq: a.seq });
         }
         for r in loaded.rows.iter().filter(|r| r.generation == generation) {
             core.turn = core.turn.max(r.turn);
@@ -493,7 +481,7 @@ impl Core {
         // A row first written in this transaction keeps its request; else only its state.
         let target = self.tx.actions.iter().find(|x| x.id == id).and_then(|x| x.target.clone());
         self.tx.actions.retain(|x| x.id != id);
-        self.tx.actions.push(Action { id: id.to_owned(), generation: a.generation, kind: a.kind, target, state: a.state, outcome: a.outcome, seq: a.seq, at: self.at.clone() });
+        self.tx.actions.push(Action { id: id.to_owned(), generation: self.launch.generation, kind: a.kind, target, state: a.state, outcome: a.outcome, seq: a.seq, at: self.at.clone() });
     }
 
     /// Step 1: the request is read, its row `accepted`, committed before anything is decided.
@@ -502,7 +490,7 @@ impl Core {
         let kind = r.what.kind();
         // Only a prompt needs its request again (its text, when it is written).
         let keep = matches!(r.what, What::Prompt { .. }).then(|| target.clone());
-        self.actions.insert(r.action.clone(), Act { generation: r.generation, kind: kind.clone(), target: keep, state: Step::Accepted, outcome: None, seq: None });
+        self.actions.insert(r.action.clone(), Act { kind: kind.clone(), target: keep, state: Step::Accepted, outcome: None, seq: None });
         self.tx.actions.retain(|x| x.id != r.action);
         self.tx.actions.push(Action { id: r.action.clone(), generation: r.generation, kind, target: Some(target), state: Step::Accepted, outcome: None, seq: None, at: self.at.clone() });
         self.commit();
@@ -697,7 +685,7 @@ impl Core {
             FromDaemon::Ask { request } => {
                 // A `take` follows each `ask`, whatever came of it (4.4).
                 self.take_due = true;
-                if let Some(r) = self.mine(request) {
+                if let Some(r) = self.admit(request) {
                     self.handle(r);
                 }
             }
@@ -720,31 +708,37 @@ impl Core {
         }
     }
 
-    /// A request of another generation is dropped and logged (3.4).
-    fn mine(&mut self, r: Request) -> Option<Request> {
-        if r.generation == self.launch.generation {
-            Some(r)
-        } else {
+    /// Where every request is admitted, an `ask`'s and an `owed`'s alike: only on a binding
+    /// (a refused sidecar has none, 3.2), and only of this generation (3.4). Anything else is
+    /// dropped and logged.
+    fn admit(&mut self, r: Request) -> Option<Request> {
+        if !matches!(self.link, Link::Up { .. }) || self.refused.is_some() {
+            self.log(format!("request {} dropped: this sidecar is not bound", r.action));
+            None
+        } else if r.generation != self.launch.generation {
             self.log(format!("request {} of generation {} dropped: this is generation {}", r.action, r.generation, self.launch.generation));
             None
+        } else {
+            Some(r)
         }
     }
 
     fn owed(&mut self, requests: Vec<Request>) {
+        // An `owed` is the daemon's word that this connection is a binding: a refusal to stay
+        // was for the one before.
         if self.refused == Some(Then::Stay) {
             self.refused = None;
         }
-        // What was handed to this generation and has not ended, once per binding: one it has
-        // a row for is never acted on again; one it has none for is an `ask` that was lost,
-        // and is acted on as one. It withdraws nothing (sidecar.md 15.3).
-        let requests: Vec<Request> = requests.into_iter().filter_map(|r| self.mine(r)).collect();
-        // A close in it goes before any other request of the set (runtime.md 12.1 item 2).
-        let (closes, rest): (Vec<Request>, Vec<Request>) = requests.into_iter().partition(|r| r.what == What::Close);
-        // The other requests of the set are unfinished requests of the close: each gets its
-        // outcome before `closed` (6.1 step 2).
+        // What was handed to this generation and has not ended, once per binding, in the
+        // keeper's order (B6; the sidecar does not order): one it has a row for is never acted
+        // on again; one it has none for is an `ask` that was lost, and is acted on as one. It
+        // withdraws nothing (sidecar.md 15.3). A close's completion waits for the rest of the
+        // set, so that each gets its outcome before `closed` (6.1 step 2).
         self.in_owed = true;
-        for r in closes.into_iter().chain(rest) {
-            self.handle(r);
+        for r in requests {
+            if let Some(r) = self.admit(r) {
+                self.handle(r);
+            }
         }
         self.in_owed = false;
         self.close_on_nothing();
@@ -822,10 +816,9 @@ impl Core {
 
     fn handle(&mut self, r: Request) {
         if let Some(a) = self.actions.get(&r.action).cloned() {
-            // A request it has a row for is never written again (4.4).
-            if a.generation != self.launch.generation {
-                self.log(format!("request {} has a row of generation {}: nothing is done", r.action, a.generation));
-            } else if let (Some(o), Some(seq)) = (&a.outcome, a.seq)
+            // A request it has a row for is never written again (4.4): its outcome, if it has
+            // one, is given again.
+            if let (Some(o), Some(seq)) = (&a.outcome, a.seq)
                 && a.kind != "close"
                 && let Ok(how) = serde_json::from_value::<How>(o.clone())
             {
@@ -878,16 +871,21 @@ impl Core {
     }
 
     fn stop(&mut self, id: &str, turn: u32) {
-        if self.closing.is_some() || self.harness != Harness::Up {
-            return self.outcome(id, How::Done(Done::AlreadyEnded));
+        // Not written, as for any kind: a close was read first; the harness is not up.
+        if self.closing.is_some() {
+            return self.outcome(id, How::NotWritten(Unwritten::Closed));
         }
+        if self.harness != Harness::Up {
+            return self.outcome(id, How::NotWritten(Unwritten::HarnessGone));
+        }
+        // Its object went first: the turn is not running.
         let Some(span) = self.span.clone().filter(|s| s.turn == turn) else {
             return self.outcome(id, How::Done(Done::AlreadyEnded));
         };
         if span.interrupt.is_some() {
-            // A second stop of a span whose interrupt was written: nothing is written for it,
-            // and nothing of it waits (5.2).
-            return self.outcome(id, How::Done(Done::AlreadyEnded));
+            // Another stop of this turn is in progress (a keeper that broke B5): no attempt is
+            // made, and the object is not gone (B4).
+            return self.outcome(id, How::NotWritten(Unwritten::InProgress));
         }
         let mut out = Out::default();
         let wrote = self.adapter.stop(&crate::adapter::Span { turn, harness_turn: self.running.clone() }, &mut out);
@@ -896,7 +894,6 @@ impl Core {
             let s = self.span.as_mut().expect("span");
             s.interrupt = Some(id.to_owned());
             s.interrupt_turn = running;
-            s.waiting.push(id.to_owned());
             self.set_action(id, Step::PossiblyIssued, None, None);
             self.commit();
             self.out(out, Some(id));
@@ -923,8 +920,9 @@ impl Core {
             return self.outcome(id, How::NotWritten(Unwritten::RequestEnded));
         };
         if open.answer.is_some() {
-            // An answer is already written to it: nothing of this one is given.
-            return self.outcome(id, How::NotWritten(Unwritten::RequestEnded));
+            // Another answer to it is in progress (a keeper that broke B5): no attempt is
+            // made, and the object is not gone (B4).
+            return self.outcome(id, How::NotWritten(Unwritten::InProgress));
         }
         // A request with a form takes its answer whole, unparsed: the core reads nothing of
         // it. A request with options takes `{"option": <id>}`; any other shape is one this
@@ -1003,21 +1001,29 @@ impl Core {
         }
         let Some(span) = self.span.take() else { return };
         // A stop still without its outcome had its interrupt written (decision 120).
-        for w in span.waiting.iter().filter(|w| self.outcome_of(w).is_none()).cloned().collect::<Vec<_>>() {
-            self.outcome(&w, How::Done(Done::Interrupted { turn: span.turn }));
-        }
+        self.interrupt_written(&span);
         let how = if span.last == Some(crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
         let stopped_by = if how == TurnHow::Interrupted { span.interrupt.clone() } else { None };
-        let end = SpanEnd { how, stopped_by, usage: span.usage.clone() };
-        self.report_end(span.turn, &end, span.by_action.clone());
-        self.ended.insert(span.turn, end);
+        self.report_end(span.turn, how, stopped_by, span.usage.clone());
     }
 
-    fn report_end(&mut self, turn: u32, end: &SpanEnd, by_action: Option<String>) {
+    /// The span's interrupt, if one was written and has no outcome yet, gets "interrupted":
+    /// written. Whether it ended the turn is the turn's end (decision 120).
+    fn interrupt_written(&mut self, span: &SpanState) {
+        if let Some(i) = &span.interrupt
+            && self.outcome_of(i).is_none()
+        {
+            self.outcome(i, How::Done(Done::Interrupted { turn: span.turn }));
+        }
+    }
+
+    /// A span's end, reported once. It names no prompt: the keeper joins it to what was
+    /// taken in that turn (delivery.md B3).
+    fn report_end(&mut self, turn: u32, how: TurnHow, stopped_by: Option<String>, usage: Option<Value>) {
         let posts = if self.limits.posts_certain { Posts::Complete } else { Posts::Unknown };
         let saved = self.turn;
         self.turn = turn;
-        self.row("turn", json!({"phase": "ended", "how": end.how, "by_action": by_action, "stopped_by": end.stopped_by, "usage": end.usage, "posts": posts}));
+        self.row("turn", json!({"phase": "ended", "how": how, "stopped_by": stopped_by, "usage": usage, "posts": posts}));
         self.turn = saved;
     }
 
@@ -1026,19 +1032,16 @@ impl Core {
     /// Every unfinished request gets its outcome (runtime.md 12.3, 12.5; 2.8, 6.1 step 2).
     /// What was written and has no outcome is in doubt: a prompt with no echo, a stop whose
     /// interrupt went out (decision 121), an answer not proved. Then the open span ends
-    /// `unknown`, naming the prompt it confirmed, so that a prompt taken and without its
-    /// output ends unknown too (delivery.md 5.1, row 23).
+    /// `unknown`, so that what was taken in it and has no evidence of done ends unknown too
+    /// (delivery.md 5.1, row 23).
     fn settle_all(&mut self, doubt: Doubt) {
         for p in std::mem::take(&mut self.prompts_out) {
             self.outcome(&p, How::InDoubt(doubt));
         }
-        if let Some(span) = self.span.as_mut() {
-            let waiting = std::mem::take(&mut span.waiting);
-            for w in waiting {
-                if self.outcome_of(&w).is_none() {
-                    self.outcome(&w, How::InDoubt(doubt));
-                }
-            }
+        if let Some(i) = self.span.as_ref().and_then(|s| s.interrupt.clone())
+            && self.outcome_of(&i).is_none()
+        {
+            self.outcome(&i, How::InDoubt(doubt));
         }
         for (seq, o) in std::mem::take(&mut self.open) {
             if let Some(a) = &o.answer
@@ -1049,11 +1052,8 @@ impl Core {
             self.row("settled", json!({"request": seq, "how": crate::protocol::Settled::Gone}));
         }
         self.running = None;
-        self.awaiting_use.clear();
         if let Some(span) = self.span.take() {
-            let end = SpanEnd { how: TurnHow::Unknown, stopped_by: None, usage: span.usage.clone() };
-            self.report_end(span.turn, &end, span.by_action.clone());
-            self.ended.insert(span.turn, end);
+            self.report_end(span.turn, TurnHow::Unknown, None, span.usage);
         }
         self.commit();
     }

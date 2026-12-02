@@ -215,13 +215,16 @@ impl World {
         self.check();
     }
 
-    /// An `ask` ends in exactly one report or in a recorded mark: never in a row that waits.
+    /// An `ask` ends in exactly one report or in a recorded mark of the generation asked:
+    /// never in a row that waits, and never in another generation's row.
     fn asked(&self, action: &str) {
         if self.r.exited.is_some() {
             return;
         }
         let conn = rusqlite::Connection::open(&self.path).unwrap();
-        let (state, outcome): (String, Option<String>) = conn.query_row("SELECT state, outcome FROM action WHERE id = ?1", [action], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or_else(|e| panic!("[ask] {action} has no row: {e}"));
+        let (state, outcome): (String, Option<String>) = conn
+            .query_row("SELECT state, outcome FROM action WHERE id = ?1 AND generation = ?2", rusqlite::params![action, self.g], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap_or_else(|e| panic!("[ask] {action} has no row of generation {}: {e}", self.g));
         if state == "accepted" && outcome.is_none() {
             panic!("[ask] {action} was read and is held: no outcome, no mark");
         }
@@ -264,7 +267,11 @@ impl World {
         if let Err(e) = self.k.check() {
             panic!("[exclusion] {e}");
         }
-        // The sidecar holds nothing that waits.
+        // The live sidecar holds nothing that waits (a killed one may leave a row read and
+        // nothing more: row 17 reads it).
+        if !self.connected {
+            return;
+        }
         if let Ok(conn) = rusqlite::Connection::open(&self.path) {
             let held: Vec<String> = conn
                 .prepare("SELECT id FROM action WHERE generation = ?1 AND state = 'accepted' AND outcome IS NULL")
@@ -392,6 +399,13 @@ fn row_11() {
     started(&mut w, "h1");
     echo(&mut w, M1, "h1");
     w.expect("11", M1, Some(State::Handed), State::Taken);
+    assert_eq!(w.k.get(M1).turn, Some(1), "the turn the echo named");
+    // A stop whose interrupt was written: the first step of its evidence.
+    let mut w = World::idle();
+    started(&mut w, "h1");
+    w.stop("order:s1", 1);
+    w.line(json!({"t": "interrupted", "turn": "h1"}));
+    w.expect("11", "order:s1", Some(State::Handed), State::Taken);
 }
 
 fn row_12() {
@@ -412,13 +426,6 @@ fn row_13() {
     w.answer("order:a1", seq, "accept");
     w.line(json!({"t": "proved", "req": 1}));
     w.expect("13", "order:a1", Some(State::Handed), State::Effect);
-    // A stop that ended its turn.
-    let mut w = World::idle();
-    started(&mut w, "h1");
-    w.stop("order:s1", 1);
-    w.line(json!({"t": "interrupted", "turn": "h1"}));
-    w.line(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
-    w.expect("13", "order:s1", Some(State::Handed), State::Effect);
     // A close whose processes are gone.
     let mut w = World::idle();
     w.close();
@@ -432,12 +439,6 @@ fn row_14() {
     w.message(M1, 1);
     w.line(json!({"t": "refused", "id": M1, "error": "no"}));
     w.expect("14", M1, Some(State::Handed), State::NoEffect("refused"));
-    // A stop written, and its turn ended another way (decision 120).
-    let mut w = World::idle();
-    started(&mut w, "h1");
-    w.stop("order:s1", 1);
-    w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    w.expect("14", "order:s1", Some(State::Handed), State::NoEffect("ended_otherwise"));
     // An answer the harness refused.
     let mut w = World::idle();
     started(&mut w, "h1");
@@ -459,9 +460,32 @@ fn row_14a() {
     let mut w = World::idle();
     w.hold = true;
     w.message(M1, 1);
+    w.hold = false;
     w.line(json!({"t": "fail", "reason": "it broke"}));
     w.deliver();
     w.expect("14a", M1, Some(State::Handed), State::Waiting);
+    // ... and the next generation writes it, once (B4: the attempt and its record are of one
+    // generation).
+    w.dead();
+    w.next();
+    assert_eq!(w.k.get(M1).handed_to, Some(2));
+    assert_eq!(w.k.state(M1), State::Handed);
+    assert_eq!(w.r.prompt_writes(M1), 1, "the next generation writes it");
+    // A generation killed after it accepted the request and before anything else: the row
+    // `accepted` with no outcome is no attempt, and the next generation writes it once.
+    let mut w = World::idle();
+    w.hold = true;
+    w.message(M1, 1);
+    w.hold = false;
+    let conn = rusqlite::Connection::open(&w.path).unwrap();
+    conn.execute("INSERT INTO action(id, generation, kind, target, state, outcome, seq, at) VALUES (?1, 1, 'prompt', '{}', 'accepted', NULL, NULL, 't')", [M1]).unwrap();
+    drop(conn);
+    w.held.clear();
+    w.dead();
+    w.expect("17", M1, Some(State::Handed), State::Waiting);
+    w.next();
+    assert_eq!(w.k.state(M1), State::Handed);
+    assert_eq!(w.r.prompt_writes(M1), 1, "the next generation writes it");
 }
 
 fn row_15() {
@@ -469,6 +493,13 @@ fn row_15() {
     w.message(M1, 1);
     w.harness_ends();
     w.expect("15", M1, Some(State::Handed), State::Unknown);
+    // A stop written, no reply to its interrupt, and the harness dies: not knowable
+    // (decision 121).
+    let mut w = World::idle();
+    started(&mut w, "h1");
+    w.stop("order:s1", 1);
+    w.harness_ends();
+    w.expect("15", "order:s1", Some(State::Handed), State::Unknown);
 }
 
 fn row_16() {
@@ -549,8 +580,18 @@ fn row_21() {
     echo(&mut w, M1, "h1");
     w.line(json!({"t": "output", "turn": "h1", "text": "hi"}));
     w.expect("21", M1, Some(State::Taken), State::Effect);
-    let used = w.r.sent.iter().filter(|f| matches!(f, ToDaemon::Used { action, .. } if action == M1)).count();
-    assert_eq!(used, 1);
+    let used: Vec<u32> = w.r.sent.iter().filter_map(|f| match f {
+        ToDaemon::Used { action, turn, .. } if action == M1 => Some(*turn),
+        _ => None,
+    }).collect();
+    assert_eq!(used, vec![1], "one `used`, in the turn of the echo");
+    // A stop that ended its turn: the turn's end names it.
+    let mut w = World::idle();
+    started(&mut w, "h1");
+    w.stop("order:s1", 1);
+    w.line(json!({"t": "interrupted", "turn": "h1"}));
+    w.line(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
+    w.expect("21", "order:s1", Some(State::Taken), State::Effect);
 }
 
 fn row_22() {
@@ -560,6 +601,35 @@ fn row_22() {
     echo(&mut w, M1, "h1");
     w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
     w.expect("22", M1, Some(State::Taken), State::NoEffect("no_output"));
+    // A turn's end is evidence for every delivery echoed in it: a late echo of an earlier
+    // message in the same turn, before or after the current one's, takes nothing from it.
+    for late_first in [false, true] {
+        const M2: &str = "prompt:m2/human";
+        let mut w = World::idle();
+        w.message(M1, 1);
+        // The user stops the span the write began; the adapter finds nothing to interrupt.
+        w.stop("order:s1", 1);
+        assert_eq!(w.k.state(M1), State::Unknown);
+        w.message(M2, 1);
+        assert_eq!(w.k.state(M2), State::Handed);
+        started(&mut w, "h1");
+        if late_first {
+            echo(&mut w, M1, "h1");
+            echo(&mut w, M2, "h1");
+        } else {
+            echo(&mut w, M2, "h1");
+            echo(&mut w, M1, "h1");
+        }
+        w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+        w.expect("22", M2, Some(State::Taken), State::NoEffect("no_output"));
+        assert_eq!(w.k.state(M1), State::Unknown, "a late echo alone moves nothing");
+    }
+    // A stop written, and its turn ended another way (decision 120).
+    let mut w = World::idle();
+    started(&mut w, "h1");
+    w.stop("order:s1", 1);
+    w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    w.expect("22", "order:s1", Some(State::Taken), State::NoEffect("ended_otherwise"));
 }
 
 fn row_23() {
@@ -569,6 +639,15 @@ fn row_23() {
     echo(&mut w, M1, "h1");
     w.harness_ends();
     w.expect("23", M1, Some(State::Taken), State::Unknown);
+    // A stop whose interrupt's reply was read, and the harness dies before the turn's end:
+    // the reply proves the write only; how the turn ended is not known (B2).
+    let mut w = World::idle();
+    started(&mut w, "h1");
+    w.stop("order:s1", 1);
+    w.line(json!({"t": "nothing", "turn": "h1"}));
+    w.expect("11", "order:s1", Some(State::Handed), State::Taken);
+    w.harness_ends();
+    w.expect("23", "order:s1", Some(State::Taken), State::Unknown);
 }
 
 fn row_25() {
