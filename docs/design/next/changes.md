@@ -152,7 +152,7 @@ end was not seen and showed no output is `unknown` whoever ended the harness (th
 `closed` of `no_effect` is gone). Row 6c also from `waiting`; row 9 also from `unclaimed`.
 `carries`: what changes an attempt is a new name, never a field. The claim "no endless
 loop" now says what is shown: none within a generation; across generations the returns
-are not bounded, and whether to bound them is the user's.
+are not bounded, and stay so for now (the user's decision 126).
 
 **Rows of the transition table beyond the page's**: 6c (a close of a generation already
 closed), 14a (a message handed and not written: back to `waiting`), 17a (a new page machine that cannot read
