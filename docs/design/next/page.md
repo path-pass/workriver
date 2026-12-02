@@ -35,7 +35,7 @@ Fixed by the user, and drawn so:
    colour, never as "line N" (section 5.1). The second draft's question 6 is gone.
 3. **Every name an agent can say is on the page in the same form and can be clicked**:
    each task node shows its name; a task named in a message is drawn as a chip with the
-   task's title that jumps to the node (section 3.4). The form is PROPOSED 8.
+   task's title that jumps to the node (section 3.4). The form is decision 128.
 4. **Delivery as [delivery.md](delivery.md) settles it** (decisions 102 to 126): the five
    words and "taken back" beside a thing the user sent; a waiting message shows its place
    and how long it waits, and how many times it came back when that is not zero; "take
@@ -74,23 +74,27 @@ Added after the third draft (the user, on its mock):
     you" nor "picked" fills a row; picked is a thin neutral bar and a semibold title. At
     level two the project is the column's head (back, name, manager, its menu and
     "项目页"), the intents the list under it.
+14. **To-dos are the roadmap** (decisions 129 to 131, section 6.1): the project's ordered
+    list of what has not started, each with "start"; the left lists every intent that has
+    started, drafts included, with its size; an intent has no kind; a spike line is shown
+    as one and never merged.
 
 Kept: everything the review of the first draft settled (the closed worker that nobody
 starts again, the read position, the operations' states read with their objects, the
 merges' order, this machine's observations only, the requirements for the API slice).
 
-The second draft's remaining questions 1 to 5, 8 and 9 are now PROPOSED 1 to 7, unchanged
-in substance; the user did not answer them.
+The second draft's remaining questions 1 to 5, 8 and 9 were PROPOSED 1 to 7, unchanged
+in substance; decision 128 (2026-12-02) answered PROPOSED 1, 2, 3 and 5.
 
 ## 1. In one page
 
 - **Three columns** (decision 101). Left, in two levels: the projects, or one project's
   intents (section 4); "machines" at its bottom. Middle:
   the work of what is picked on the left, or the machines. Right: the conversation of what
-  is picked (and "needs you", PROPOSED 5).
+  is picked (and "needs you", decision 128).
 - **An intent** picked: the middle shows its **flow** (all its tasks as one DAG, top to
-  bottom), its **code** (one line's change against its base, PROPOSED 2) or its **agents**
-  (their lines and one agent's output, PROPOSED 3); the right shows its channel.
+  bottom), its **code** (one line's change against its base, decision 128) or its **agents**
+  (their lines and one agent's output, decision 128); the right shows its channel.
 - **A project** picked: the middle shows what belongs to the project and is listed nowhere
   else: its merge requests, its to-dos, its manager (PROPOSED 4); the right shows the
   project channel.
@@ -98,7 +102,7 @@ in substance; the user did not answer them.
   keeps the conversation that was open.
 - **A click on a task** in the flow opens the task's thread in the right column (PROPOSED
   1); the thread's head holds the task's facts.
-- **Names**: a task is named the same way by the page and by every agent (PROPOSED 8), on
+- **Names**: a task is named the same way by the page and by every agent (decision 128), on
   its node, in its thread's head, and as a chip wherever a message names it; a chip jumps
   to the node.
 - **Everything the user says is a message**, to at most one recipient. Everything the user
@@ -148,7 +152,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 |---|---|---|
 | Left | The product name; level one, the projects (with "＋" at the list's head), or level two, one project's intents (section 4); a footer of "machines" and "settings" | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
 | Middle | What the left has picked: an intent's flow, code or agents (section 5); a project's merges, to-dos and manager (section 6.1); the machines (section 6.2) | The rest |
-| Right | The conversation of the project or intent picked (section 7.1); and "needs you" as a second choice on top, with no number on its label (PROPOSED 5; the user, 2026-12-02) | 340 to 640 px, 420 by default, dragged and remembered |
+| Right | The conversation of the project or intent picked (section 7.1); and "needs you" as a second choice on top, with no number on its label (decision 128; the user, 2026-12-02) | 340 to 640 px, 420 by default, dragged and remembered |
 
 The middle's switch is remembered per browser, not per intent: switching intents keeps
 "code" if "code" was on. Picking "machines" on the left leaves the right column on the
@@ -188,7 +192,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `…?agent=<agent id>` | The middle's agents view with that agent's output |
 | `…?thread=<message id>` | The right column on that thread |
 | `…#m-<message id>` | The conversation at that message (needs the anchored read of section 14.1) |
-| `…?right=needs` | The right column on "needs you" (PROPOSED 5) |
+| `…?right=needs` | The right column on "needs you" (decision 128) |
 | `/machines`, `/machines/<machine id>` | The machines in the middle, that machine's card open |
 
 An address of an intent that was superseded shows that attempt, marked "earlier attempt,
@@ -207,9 +211,9 @@ object.** Nothing else is named on the page in a second way.
 | Object | Its name, said by agents and shown by the page | Shown | A click goes to |
 |---|---|---|---|
 | An intent | `i14`: its display number (README 5.1) | Its row on the left; the middle's and right's titles | The intent |
-| A task | **`i14#5`** (PROPOSED 8): the intent's display number, `#`, the task's number in that intent, counted from 1 (decision 81). No line in it: a task's number is unique in its intent, and some tasks have no line | Its node; its thread's head; a chip with its title in a message: `i14#5 冲突提示` | The intent's flow, the node picked, its thread open (`?task=`) |
+| A task | **`i14#5`** (decision 128): the intent's display number, `#`, the task's number in that intent, counted from 1 (decision 81). No line in it: a task's number is unique in its intent, and some tasks have no line | Its node; its thread's head; a chip with its title in a message: `i14#5 冲突提示` | The intent's flow, the node picked, its thread open (`?task=`) |
 | A line | Its branch, `feat/offline-ui`; a line with no repository, its title. Never "line N" | The line key and each of its nodes (section 5.1); the code view's picker | The flow with that line's nodes marked |
-| An agent | Its name, `worker-3`, with its mark | A chip | The agent's line and output (PROPOSED 3) |
+| An agent | Its name, `worker-3`, with its mark | A chip | The agent's line and output (decision 128) |
 | A commit | Its short hash, in mono | Delivery and merge cards, the code view | The code view at that commit |
 
 - **A name means the present attempt when it is written.** After a supersede the new
@@ -279,13 +283,18 @@ the intents are the list under it.
 - **The list's head**: "intent" and, at its right end, "＋" (new intent, W8: title, goal,
   the teamlead's harness and model), as level one's list has "项目" and "＋".
 - **Its intents**, one row each: its name `i14` in mono (section 3.4), title cut to one
-  line and, at the first line's right end, its needs-you number when not zero; then one
+  line, its **size** after the title when it has one (`S`, `M`, `L`, decision 130; quiet:
+  10 px mono in the column's second ink, no box, no colour, since no rule reads it), and,
+  at the first line's right end, its needs-you number when not zero; then one
   quiet line: its state in words (README 5.2's table, the first that holds; "needs you"
   in violet), and **at that line's right end, its machine, in its own place**: a small
   machine mark and the machine's name in mono, never inside the state's sentence; in red
   when the machine is offline; a draft with no machine says "还没有机器" there. (The user,
   2026-12-02: «intent没显示在哪台机器».) An abandoned intent with agents still to close shows "closing N agents" until N
   is zero.
+- **Which intents**: every intent that has started (decision 129): the drafts being
+  prepared for delegation and the delegated ones. What has not started is a to-do, in the
+  project's roadmap (6.1), never on the left.
 - **Order**: by rank. Drag a row, or Alt+↑/↓ on it, to rank (W11). Drafts are in the list.
 - **The picked row** (the bar and the semibold title above) opens to two more lines: its teamlead's name (a chip that opens the
   agents view) and its row menu "⋯": edit title, goal and delegation note (W9; the note is
@@ -357,7 +366,7 @@ machine's card (`/machines/<machine id>`). A draft says "还没有机器" there.
 ## 5. The middle: an intent
 
 A switch at the top: **flow | code | agents** (decision 101 names flow and code; "agents"
-is PROPOSED 3). The middle's title line names the intent in one line (a reference, `i14
+is decision 128). The middle's title line names the intent in one line (a reference, `i14
 离线同步`), says where it runs ("在 desk-mini · 在线", a link to that machine; section 4) and
 holds the switch.
 
@@ -377,6 +386,17 @@ conversation (section 3.4).
   line's nodes and dims the rest; the graph stays whole. With many lines (the large
   intent has 120) the key shows one row and "+ 112 more", which opens it whole with a
   filter by branch.
+- **A spike** (decision 131): a line whose branch is `spike/…`. Its entry says so in words,
+  "实验 · 不合并", in place of merge results; it never has a merge request and never appears
+  in the project's merges. When it is closed its entry shows the start of its handoff
+  ("学到的："). Its nodes are drawn as any line's. A line's kind is its branch prefix and
+  nothing else: `feat/`, `fix/`, `chore/`, `spike/`; an intent has no kind.
+- **The product's refusals are shown as it gives them.** `line add` and `line edit` (a
+  branch that is its base, or one without `feat/`, `fix/`, `chore/` or `spike/` and a
+  name) and `merge request` on a spike are the teamlead's commands, refused with the
+  sentences of README section 5.3 and 5.6. The page does not rephrase them: where they
+  appear (the command's result in the teamlead's output, 5.3) they are the product's own
+  words, from the dictionaries.
 - **Counts by state** in one line ("2 doing · 1 gate waiting · 5 delivered"), from the
   intent read itself (section 14.1), not from the paged tasks.
 - **The graph**: every task of the intent is a node, every dependency an edge, laid out
@@ -398,14 +418,14 @@ conversation (section 3.4).
   from the ninth line they repeat. The branch is what tells lines apart; the colour only
   helps the eye.
 - **A click on a node** picks it (the violet ring) and opens its thread in the right
-  column (PROPOSED 1). A picked node also offers "add to message" (7.1). The node and the thread stay in step: picking another node moves
+  column (decision 128). A picked node also offers "add to message" (7.1). The node and the thread stay in step: picking another node moves
   the thread. A task's chip anywhere does the same, and scrolls the node into view.
 - The large intent (120 lines, 1,500 tasks): the title line, the line key and the counts
   are drawn first and take a click; the layout runs off the main thread, with a quiet
   placeholder where the graph will be, and React Flow draws only the nodes in view
   (perf.md items 2 and 16, section 15).
 
-### 5.2 Code (PROPOSED 2)
+### 5.2 Code (decision 128)
 
 The present code view, reused for a line:
 
@@ -430,7 +450,7 @@ The present code view, reused for a line:
   pastes its path alone.
 - A manager never reads code (R17); the user does.
 
-### 5.3 Agents (PROPOSED 3)
+### 5.3 Agents (decision 128)
 
 The intent's agents, and one agent's output beside its line.
 
@@ -546,7 +566,7 @@ the message's own place are how it shows.
 
 ## 6. The middle: a project, and the machines
 
-### 6.1 A project (PROPOSED 4)
+### 6.1 A project (PROPOSED 4, with the to-dos of decision 129)
 
 A switch at the top: **merges | to-dos | manager**. Nothing here lists the intents.
 
@@ -563,12 +583,32 @@ A switch at the top: **merges | to-dos | manager**. Nothing here lists the inten
   `with_turn` to the page** (decision 74). A page of this read costs in proportion to the
   requests of the intents it passes over (the accepted ceiling, perf.md 6, code.md 4.6).
   The user has no merge action (W19 to W21 are not offered).
-- **To-dos** (R21): open first, each with "done" (W18), and "add" (W18).
+- **To-dos: the project's roadmap** (decision 129; the user: «原来的backlog没啥用。 合并成待办吧。
+  左侧是已经开始了的（包含准备委派） 待办就是原来的roadmap»). What has not started, in order. No
+  backlog beside it, no tags (decision 130), no kind (decision 131).
+  - **The list** (R21): the project's `open` to-dos in rank order, in pages of 50. Each row:
+    its place handle, its title, its size (`S` / `M` / `L`, the same quiet mark as on the
+    left), its text folded to two lines with "more", and who added it ("你", or the
+    manager's name) and when.
+  - **Add** (W18): "＋ 待办" at the list's head: title, a few sentences, size. A manager's
+    notes of what is unfinished are rows of this same list (data.md `todo`), marked by
+    who added them.
+  - **Edit** (W18) in place: title, text, size. **Order** (W18): drag a row, or Alt+↑/↓ on
+    it. **Drop** (W18): from the row's "⋯", asked once; the row leaves the list.
+  - **Start** (W18a), a button on every row: one transaction that makes the intent a
+    draft with the to-do's title, its text as the goal and its size, and sets the to-do
+    `started`. The row leaves the to-dos, and the draft appears in the left column, where
+    `intent add` puts a new intent. The page then picks the new draft (PROPOSED 18): the
+    middle shows its empty flow with "delegate it to a machine to start", the right its
+    channel. A refused start (the project not open, W8's state) shows the refusal's words
+    in place.
+  - Nothing turns an intent back into a to-do; a draft can also be made with no to-do
+    before it ("＋" on the left's intent list, W8).
 - **Manager**: the manager's line (section 5.3's table) and its output, as for an agent of
   an intent. After a failed launch it stays stopped with the reason until the user starts
   it (decision 76).
-- A project with no intent: "no intents yet: tell the manager what you want in the
-  conversation, or add one on the left".
+- A project with no intent: "no intents started yet: start one from the to-dos, or tell
+  the manager what you want in the conversation".
 
 ### 6.2 The machines (the correction to decision 101)
 
@@ -608,7 +648,7 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
 
 ## 7. The right column
 
-The conversation (decision 101), and "needs you" as a second choice on top (PROPOSED 5).
+The conversation (decision 101), and "needs you" as a second choice on top (decision 128).
 
 ### 7.1 Conversation
 
@@ -617,7 +657,7 @@ the intent's channel (its owner the teamlead). While the machines are in the mid
 conversation stays the one that was open.
 
 - **A thread replaces the channel** in this column, with "← i14 channel" at the top
-  (PROPOSED 1): one conversation is visible at a time. Opening: "reply in thread" on a message, a
+  (decision 128): one conversation is visible at a time. Opening: "reply in thread" on a message, a
   task's node in the flow, a row of "needs you", an address.
 - **Any message's thread is Slack's** (chat.md section 1), and most threads are not a
   task's: a teamlead @s the user in the intent channel, and the user replies under that
@@ -706,7 +746,7 @@ section 14.1); an unseen one keeps the position behind it. "Mark read" on a row 
 you" marks that place up to that message and says so: "marks this and every earlier
 message to you in this place as read".
 
-### 7.2 Needs you (where: PROPOSED 5)
+### 7.2 Needs you (where: decision 128)
 
 **Three kinds, and only these** (README 5.2; decision 125): a gate waiting, an approval
 pending, an unread message that @s the user. "Needs you" says "do something"; a system
@@ -907,7 +947,8 @@ answer comes back at once and a refusal shows in place.
 | W15 | Supersede | The intent's row "⋯", draft or delegated | once | In place |
 | W16 | Split | The intent's row "⋯", delegated | — | In place |
 | W17 | Mark done | The intent's row, "finished, with the manager" | — | In place; the refusal names the condition not met |
-| W18 | To-dos | Project middle, to-dos | — | In place |
+| W18 | To-dos: add, edit, order, drop | Project middle, to-dos | drop: once | In place |
+| W18a | Start a to-do | Project middle, to-dos, "start" on its row | — | The new draft picked on the left (PROPOSED 18) |
 | W19–W21 | Queue, turn, return | **Not on the page** (decision 74) | | |
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Five states**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
@@ -965,7 +1006,7 @@ on the page. The user asks the teamlead in its channel.
 | ⌘\ / Ctrl+\ | Fold the right column |
 | 1 / 2 / 3 (outside a text field) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager) |
 | G then M | The machines in the middle |
-| G then C / G then N | The right column: conversation / needs you (PROPOSED 5) |
+| G then C / G then N | The right column: conversation / needs you (decision 128) |
 | Alt+↑ / Alt+↓ | On the left: the previous / next row; on a picked intent's row: move it |
 | Esc on the left column | Back to the projects (level one) |
 | Esc | Back from a thread; close a popover or a dialog |
@@ -1000,10 +1041,10 @@ of this file.
 |---|---|---|---|---|
 | `GET /api/session` | — | The user, the page machine (number, machine, name), this machine, versions | — | Exists in kind |
 | `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count; archived count; whether a machine is offline or differs | All open projects | `projects`; the needs-you count from the gates' and approvals' indexes and `chat_order`'s mention index, per project: **requirement**, a count by project (19, item 11) |
-| `GET /api/projects/{id}/sidebar?after=` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, machine and its connection, README 5.2's state, needs-you count; ended count; the other projects' needs-you count for "← 所有项目" | Paged by code.md 4.6 at 200 | `intent(project_id, rank)`; unread from `chat_order`'s mention index |
+| `GET /api/projects/{id}/sidebar?after=` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, size, machine and its connection, README 5.2's state, needs-you count; ended count; the other projects' needs-you count for "← 所有项目" | Paged by code.md 4.6 at 200 | `intent(project_id, rank)`; unread from `chat_order`'s mention index |
 | `GET /api/projects/{id}/intents?state=ended&after=` | R4 | Ended intents | 50 | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories | — | `projects` |
-| `GET /api/projects/{id}/todos?after=` | R21 | To-dos, open first | 50 | `todo` |
+| `GET /api/projects/{id}/todos?after=` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when | 50 | `todo(project_id, rank)` where `open` |
 | `GET /api/projects/{id}/merges?after=` | R9 | Section 6.1's merges, by intent rank then request id; never `queue_no`, `merge.state`, `with_turn` | 50 | The merges port's unqueued tail (its ceiling, perf.md 6) |
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks?after=` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | 500 a page | `work` |
@@ -1159,7 +1200,7 @@ Not the user's to decide.
    the reason is "not read from here" until N5 gives a peer read or the agent's row keeps
    what its present generation carries (a column for the manager to weigh against
    data.md).
-8. **Names** (3.4; only if the user says yes to PROPOSED 8 and 9): `chat post` turns the
+8. **Names** (3.4; decision 128 settled the name; this needs a yes to PROPOSED 9): `chat post` turns the
    names in a text into references, chat's `form` writes references as names (chat.md
    section 4); the command line prints names and takes them where it takes a task's or an
    intent's id, which changes data.md section 3's "no `i12#7`"; S7's guides say so. And a
@@ -1189,14 +1230,14 @@ onto dagre with 1,500 nodes in one graph (section 15, item 16): measure it first
 **PROPOSED: choices of this file the user has not confirmed.** One line each, to answer
 yes or no. The mock draws each as proposed.
 
-1. 点流程里的任务时，它的线程在右栏打开、替换频道，顶上有“← i14 频道”，一次只看一个对话。
-2. “代码”一次看一条线：按分支选，看它相对基线的改动或其中一个提交；左边改动的文件树、右边 diff，沿用现在的代码视图；没有仓库的线不出现。
-3. 中栏除了“流程 / 代码”，再加第三个切换“agent”：左半是这个 intent 的 agent 列表，右半是选中 agent 的输出。
-4. 选中项目时，中栏只放项目自己的东西：跨 intent 的合并请求、待办、manager 和它的输出；不再列 intent。
-5. “需要你”放在右栏，作为“对话”旁边的第二个选择，标签上带紫色数字。
+1. （用户 2026-12-02 已答：«替换»，决定 128。）点流程里的任务时，它的线程在右栏打开、替换频道，顶上有“← i14 频道”，一次只看一个对话。
+2. （用户 2026-12-02 已答：«可以»，决定 128。）“代码”一次看一条线：按分支选，看它相对基线的改动或其中一个提交；左边改动的文件树、右边 diff，沿用现在的代码视图；没有仓库的线不出现。
+3. （用户 2026-12-02 已答：«可以»，决定 128。）中栏除了“流程 / 代码”，再加第三个切换“agent”：左半是这个 intent 的 agent 列表，右半是选中 agent 的输出。
+4. 选中项目时，中栏只放项目自己的东西：跨 intent 的合并请求、待办（就是路线图，决定 129）、manager 和它的输出；不再列 intent。
+5. （用户 2026-12-02 已答：«行»，决定 128。）“需要你”放在右栏，作为“对话”旁边的第二个选择；标签上不带数字（用户 2026-12-02 后来定的）。
 6. 已读位置只推进到“这之前发给你的消息都在屏幕上出现过”的那条；没看到的那条会挡住它。
 7. 窄屏（小于 960 px）一次一栏，底部一条栏“项目 / 工作 / 对话”，默认先显示对话。
-8. 任务的名字用 `i14#5`（intent 编号 + intent 内从 1 起的任务号），名字里不带线；intent 写作 `i14`；页面和 agent 都只用这一种写法。
+8. （用户 2026-12-02 已答：«行»，决定 128。）任务的名字用 `i14#5`（intent 编号 + intent 内从 1 起的任务号），名字里不带线；intent 写作 `i14`；页面和 agent 都只用这一种写法。
 9. agent 发消息时，文字里的 `i14#5`、`i14` 存成指向那个对象的引用（以后 supersede 也不会指错）；反过来，发给 agent 的消息和命令行输出都把引用写成 `i14#5`，命令行也接受 `i14#5` 作参数（要改 chat.md 第 4 节和 data.md 第 3 节“命令行只收完整 id”）。
 10. 流程上方放一行“线的图例”：每条线一项（颜色、分支名、仓库、状态、合并结果），这是线的信息唯一的位置；点一项就标出它的节点、其余变淡；节点左边一条该线颜色的竖条、标题下写分支名；颜色 8 种循环，只用作竖条，不当填充色。
 11. agent 输出视图的顶上放“等着给它的东西”列表，按真正的投递顺序列出（第几位、种类、谁发的、第一行、等了多久、回来过几次、为什么卡住），默认折叠成一个数字。
@@ -1206,3 +1247,4 @@ yes or no. The mock draws each as proposed.
 15. （用户 2026-12-02 改了，不再是提议：左栏底部一行只放“机器”和“设置”两个按钮；“＋ 项目”放到第一层项目列表的标题行。）
 16. （用户 2026-12-02 已答：暂时要。写成“其他项目 1”，不靠悬停说明。）
 17. 窄屏底栏上“需要你”的数字放在“项目”上，是所有项目的总数；“对话”上不带数字，和宽屏右栏的标签一致。
+18. 在待办上点“开始”后，页面直接选中新建的草稿 intent（左栏选中它，中栏显示它空的流程和“委派到机器才开始”，右栏显示它的频道）。

@@ -38,7 +38,7 @@ round 3 > revision 3.
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, the action record, models, commands **fixed** |
 | [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and action record, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
 | [sync.md](sync.md) | Sync between machines, changing the page machine, upgrade | Direction (N5, N6); changing the page machine **fixed** |
-| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation, third draft on the settled delivery; seventeen proposals for the user to answer yes or no (its section 20) |
+| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the local API, performance; a static mock in `page-mock/` | A design for confirmation, third draft on the settled delivery; eighteen proposals for the user to answer yes or no (its section 20) |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
 | [changes.md](changes.md) | Revisions 3.4, 3.3, 3.2, 3.1, and revision 3's ledger | |
@@ -804,17 +804,27 @@ ordinary approval.
 [page.md](page.md) has N4's detail; this section is its summary.
 
 - **Three columns** (the user's decision 101 of 2026-12-02, with its correction): left,
-  projects and their intents (the one place the intents are listed) and "machines";
-  middle, the work (an intent's flow, one DAG drawn top to bottom, its code, its agents; a
-  project's merges, to-dos and manager; the machines); right, the conversation. One thing
-  is shown in one place only. A task is shown under the name agents use for it.
-- **Left**, in two levels: the projects; a click enters one and lists its intents, with a
-  way back. Intents under way only; ended ones behind "ended". An
-  intent's row: display number, title, its machine, its state (5.2). "Needs you" stands out
-  and carries the unread count.
-- **In a channel**: messages, each with its optional thread; cards for delivery, handoff,
-  gate, approval, merge; the five states of [inputs.md](inputs.md) section 1.2; long
-  messages as summaries. The input box picks at most one recipient.
+  projects and the intents that have started (the one place the intents are listed);
+  middle, the work (an intent's flow, one DAG drawn top to bottom with the line shown on
+  each node, its code, its agents; a project's merges, to-dos and manager; the machines);
+  right, the conversation, with "needs you" as its second choice. One thing is shown in
+  one place only. A task is shown under the name agents use for it, `i14#5` (decision
+  128).
+- **Left**, in two levels: the projects; a click enters one, whose head is the project
+  (back, name, manager, "项目页") and under it the list of its intents that have started,
+  drafts included (decision 129), with a way back. Ended ones behind "ended". An intent's
+  row: display number, title, its size (decision 130), its state (5.2), its machine in its
+  own place, and the needs-you number, the one number that means "things wait for you
+  here". No row is filled with a colour. At the bottom, "machines" and "settings".
+- **A project's to-dos are its roadmap** (decision 129): what has not started, in order,
+  each with a size and "start", which makes the intent a draft on the left. No backlog, no
+  tags. A line's kind is its branch prefix; a spike (`spike/…`) is shown as one and never
+  merged (decision 131).
+- **In a channel**: messages, each with its optional thread (any message's, as Slack's; a
+  task's thread adds the task's facts as its head); cards for delivery, handoff, gate,
+  approval, merge; every input with its state in the five words of [inputs.md](inputs.md)
+  section 1.2 and "taken back" ([delivery.md](delivery.md)), no resend; long messages as
+  summaries. The input box picks at most one recipient and starts empty.
 - **A task**: its detail and its thread; code diff and attachments load when opened. A
   blind review names the worker made for it.
 - **A blind worker** is marked as one wherever agents are listed and on its own view, with
