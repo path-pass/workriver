@@ -6,7 +6,7 @@ for everything sent to an agent); then revision 3.4 (several repositories); then
 
 # Revision 3.5
 
-One thing: the user's decisions 102 to 121. **Everything sent to an agent (a message, an
+One thing: the user's decisions 102 to 122. **Everything sent to an agent (a message, an
 answer, a stop, a close) goes through one mechanism with one set of states**, written in
 [delivery.md](delivery.md), a new file.
 
@@ -110,8 +110,7 @@ most one attempt that may have reached the object". Re-derived from it: row 14a 
 17's "no mark" (a message provably not written goes back to `waiting` with its numbers;
 it was `no_effect`, `not_written`, and that reason is gone); no notice to its sender for
 it; `handed_to` is cleared then. Not changed: what was written with an outcome not known
-stays `unknown`; resending stays not done. One place does not derive and is marked:
-"not written: not supported" stays `no_effect` (delivery.md §7.1). One cost is stated:
+stays `unknown`; resending stays not done. One place did not derive then ("not written: not supported"; decision 122 removed it). One cost is stated:
 after a loss of power that loses the sidecar's mark, a message can be written twice
 (sidecar.md §4.1).
 
@@ -122,6 +121,13 @@ delivery.md. A stop not written because the turn had ended stays `moot`.
 **Decision 121.** A stop may end `unknown` (written, then the harness died, the outcome
 is in doubt, or the dead generation's file cannot be read); it was `moot`, `turn_ended`.
 Rows 15, 17, 17a and 25 of delivery.md now cover a stop. A stop never written stays `moot`.
+
+**Decision 122.** The sidecar states in `hello` what it can carry out (`carries`: kinds of
+request, shapes of answer), and the daemon hands it nothing else: such a delivery waits
+and the page says why. Removed: the outcome "not written: not supported"
+(`How::not_supported`, the `no_effect` reason `not_supported`, its row in sidecar.md
+3.2's table, where a request the sidecar cannot read is now a fault that is logged). With
+it nothing in delivery.md's table is left that does not follow from the base rules.
 
 **Rows of the transition table beyond the page's**: 6c (a close of a generation already
 closed), 14a (a message handed and not written: back to `waiting`), 17a (a new page machine that cannot read

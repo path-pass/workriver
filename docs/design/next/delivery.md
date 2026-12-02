@@ -4,7 +4,7 @@
 place that defines how something sent to an agent goes from written to dealt with. Every
 other file points here and repeats none of it.
 
-It is written from the user's decisions 102 to 121 of 2026-12-02 (115 is replaced by 117
+It is written from the user's decisions 102 to 122 of 2026-12-02 (115 is replaced by 117
 and 118) and from the page "a message's life", whose states and transitions the user
 confirmed. The user asked for it to be thought from the whole: «不要有个特殊情况就加个if，
 应该从整体思考基础规则是怎样的，用第一性原理».
@@ -13,8 +13,7 @@ So it has **seven base rules** (section 2). They say what a thing sent to an age
 what can be known about it. They say nothing about situations. Everything after section 2
 is derived: each row of the transition table names the base rule it is an instance of,
 and each case people ask about is one line in the table of consequences (section 7).
-Where a row of the confirmed table does not follow from the base rules, section 7.1 says
-so plainly.
+Section 7.1 says what is left that does not follow from them: nothing in the table.
 
 **Why a file of its own.** [inputs.md](inputs.md) is about what the user does on the
 page. Half of what is sent to an agent is not the user's (an agent's message, a system
@@ -112,6 +111,14 @@ The situation, as `take` states it ([sidecar.md](sidecar.md) section 3.3):
 | `turn?` | The running turn, as the sidecar counts turns. Absent between turns |
 | `open` | The ids of the requests that are open |
 
+Part of the condition does not change while a sidecar lives, so the sidecar states it
+once, in `hello`: **what it can carry out** (`carries`: the kinds of request, and the
+shapes of answer; [sidecar.md](sidecar.md) section 3.3; decision 122). The daemon hands a
+sidecar only what it stated. Every sidecar carries the four kinds; what an older one
+lacks is a kind or a shape added after it was built. Such a delivery waits, as any whose
+condition is not met, and is handed after the agent's restart, to a sidecar that states
+it.
+
 ## 3. The states
 
 Section 2 has what each state means. This table adds what is not known in each, and who
@@ -130,7 +137,10 @@ may change it (B3).
 | `moot` | Nothing | Nobody |
 
 **A thing the keeper has not come to know has no row.** It is waiting (or unclaimed) all
-the same: the page shows "not delivered", with the machine offline when it is.
+the same: the page shows "not delivered", with the machine offline when it is. When a delivery
+waits because the agent's running sidecar did not state it can carry it out, the page
+says so: "this agent's running sidecar is older; it is delivered after the agent's
+restart".
 
 ## 4. The transitions
 
@@ -154,14 +164,14 @@ C close.
 | 6a | (not arrived) | It arrives and its object is gone or was never there | all | S | The row, `moot` and the reason (section 4.1) | `moot` | B2: no longer possible |
 | 6b | (not arrived) | It arrives with a take-back already asked | M A St | S | The row, `taken_back` | `taken_back` | B2 |
 | 6c | (not arrived) | A close arrives for a generation that is already closed | C | S | The row, `effect`, from the recorded outcome. Nothing is attempted | `effect` | B2, B3: known true, by the keeper's own rows |
-| 7 | `waiting` | A `take` from the bound sidecar of the agent's present generation, and this is the first by B6 whose condition the situation meets | all | S | 1. `handed`, `handed_to` that generation. 2. Only after the commit, `ask` with the content. 3. The sidecar makes the attempt | `handed` | B4, B5, B6 |
+| 7 | `waiting` | A `take` from the bound sidecar of the agent's present generation, and this is the first by B6 whose condition the situation meets, among what that sidecar stated it can carry out | all | S | 1. `handed`, `handed_to` that generation. 2. Only after the commit, `ask` with the content. 3. The sidecar makes the attempt | `handed` | B4, B5, B6 |
 | 8 | `waiting` | The sender takes it back | M A St | S | `taken_back`. The answer says what really happened | `taken_back` | B2 |
 | 9 | `waiting` | Its object is gone: a close of its agent arrived; a stop's turn ended; an answer's request ended or was answered. Or a role's holder was closed or replaced | M A St | S | **In the unit that records the object's end**: `moot` and the reason. A role's message goes back instead, with its arrival number kept: its object is not fixed again | `moot` / `unclaimed` | B2; B1 for the role |
 | 10 | `waiting` | The harness, the sidecar, the daemon or the machine dies; the agent starts again | all | — | Nothing. It keeps its numbers. (A waiting close: row 18) | unchanged | B3: no evidence; B1: the object is not gone |
 | 11 | `handed` | The sidecar reports the matching echo | M | S | `taken`, the turn | `taken` | B3: the first step of the evidence |
 | 12 | `handed`, `taken` | The same generation's sidecar connects again | all | — | Nothing. `owed` gives it the same deliveries; it answers from its file and never acts twice | unchanged | B4 |
 | 13 | `handed` | The sidecar reports the kind's evidence of done: the turn ended interrupted by this stop (St); the processes are gone (C); the harness took the answer (A) | A St C | S | `effect`. The same unit settles what it affects (section 7) | `effect` | B3 |
-| 14 | `handed` | The sidecar reports that the harness refused it outright, or † that the sidecar itself cannot carry it out. Or, for a stop: the interrupt was written and the turn ended another way (decision 120) | M A St | S | `no_effect`, `refused` (or `not_supported`; the stop: `ended_otherwise`) | `no_effect` | B2: tried, known not true |
+| 14 | `handed` | The sidecar reports that the harness refused it outright. Or, for a stop: the interrupt was written and the turn ended another way (decision 120) | M A St | S | `no_effect`, `refused` (the stop: `ended_otherwise`) | `no_effect` | B2: tried, known not true |
 | 14a | `handed` | The sidecar reports that it wrote nothing of this message, and the agent is not closed: its harness was gone | M | S | `waiting`; `handed_to` is cleared. The order number and the arrival number are kept, so it is in its old place at the next `take` | `waiting` | B4: no attempt that may have reached the object was made. B2: nothing tried |
 | 15 | `handed` | The sidecar reports that, after it acted, the harness died or was closed and the evidence never came | M A St | S | `unknown` | `unknown` | B2: not knowable |
 | 16 | `handed` | The sidecar reports that the object went before it acted (for a message: it read a close first; for a stop: the turn had ended before the interrupt was written) | M A St | S | `moot` and the reason (a message: `agent_closed`) | `moot` | B2: no longer possible, nothing reached it |
@@ -223,7 +233,7 @@ this order is stored.
 intent's teamlead) on this side has no close arrived for its present generation. A holder
 that only crashed is still the holder.
 
-Why a delivery is `no_effect` (section 5): `refused`, `not_supported`, `ended_otherwise`
+Why a delivery is `no_effect` (section 5): `refused`, `ended_otherwise`
 (a stop that was written, and its turn ended another way: "did not take effect: the turn
 ended another way"),
 `no_output` (the turn finished or failed with no output), `stopped`, `closed`.
@@ -280,7 +290,6 @@ Per harness:
 | `turn_ended` of that turn otherwise | The stop: `no_effect`, `ended_otherwise` | 14 |
 | `outcome`, done, already ended | The stop: `moot`, `turn_ended` | 16 |
 | `outcome`, refused | `no_effect`, `refused` | 14 |
-| `outcome`, not written, not supported † | `no_effect`, `not_supported` | 14 |
 | `outcome`, not written (request ended; closed; harness gone), for an answer or a stop | `moot`, with that reason | 16 |
 | `outcome`, not written, closed, for a message | `moot`, `agent_closed` | 16 |
 | `outcome`, not written, harness gone, for a message | Back to `waiting` | 14a |
@@ -351,6 +360,8 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 | The situation changed between the `take` and the `ask`; or a delivery committed `handed` reaches the sidecar only in a later `owed` | The sidecar makes the attempt it was given: it writes the message. Under Codex it joins the running turn. Nothing else is said or built for this (decision 116, section 8) | B4: the attempt is recorded and is the only one |
 | The same sidecar connects again | `owed` gives it what was handed to it and has not ended; it answers from its file and acts once. A repeated `take` gives nothing that was handed | B4 |
 | The daemon of the agent's machine is down | Nothing is handed, a stop and a close included. Running turns go on and their evidence is in the sidecar's file | B3, B4: only the keeper records an attempt. The cost was accepted with decision 104 |
+| The agent's running sidecar is older and did not state this kind of request or this shape of answer | The delivery waits and the page says why; other deliveries pass it, as they pass anything whose condition is not met. It is handed after the agent's restart. An answer waits only as long as its request is open | B5, B6 |
+| A request reaches a sidecar that cannot read it, though it stated it can | A fault of one of the two programs, not a state: the sidecar logs it and records nothing. The delivery is `handed` with no evidence, shown "in progress"; when the generation is dead its file has no mark, and that decides (section 5.2) | B3 |
 | The agent's machine is away | Its deliveries keep the last state the page saw, and the page says the machine cannot be reached | B3 |
 | The agent is not running (starting, crashed, lost) | What waits, waits: a message's object is the agent, not one generation of it | B1 |
 | The harness dies | A waiting answer or stop is `moot`: the request and the turn ended with it. A waiting message stays | B1 |
@@ -380,14 +391,18 @@ Nothing here is a rule. Each line is what the base rules give for a case.
 
 ### 7.1 What does not follow from the base rules
 
-One place. It is kept as it was, and marked † above. (Two others were settled as B2
-gives: a stop that was written while its turn ended another way is `no_effect`, decision
-120; a stop that was written and whose outcome cannot be known is `unknown`, decision
-121.)
+**Nothing in the transition table or in section 5.** Three places did not follow when this
+text was first written from the base rules; the user settled each as the base rules
+give:
 
-| Where | The base rules give | The table has | Why it is kept, and the smallest change |
-|---|---|---|---|
-| The sidecar reports "not written: not supported" (it does not know the request, or cannot read its content: an older binary) | Back to `waiting`: nothing reached the object. The same sidecar would then be handed it at its next `take`, without end | `no_effect`, `not_supported` (row 14) | Kept as the one place where "provably not written" does not return to `waiting`: there is no evidence that a later attempt would mean anything. To derive it, B5's situation would have to say what the sidecar can do (one field in `take`), and the delivery would wait for a sidecar that can |
+| The place | Now | Decision |
+|---|---|---|
+| A stop that was written while its turn ended another way | `no_effect` (B2) | 120 |
+| A stop that was written and whose outcome cannot be known | `unknown` (B2) | 121 |
+| A request the sidecar cannot carry out | Never handed to it: the sidecar states in `hello` what it can carry out (B5). The outcome "not written: not supported" is gone | 122 |
+
+("At most one attempt" for an attempt provably not made was a fourth; decision 119
+changed B4.)
 
 Not derived either, and not rules of the mechanism: when a thing written in the project
 stream arrives ([inputs.md](inputs.md) section 1.6); which numbers B6 uses; that the page

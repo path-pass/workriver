@@ -74,6 +74,9 @@ Decided now, because the inputs' meaning rests on it **[one-way]**:
   it connects, when its situation changes (its harness coming up is one such change),
   when it reads `more`, and after each `ask`.
   The daemon answers with one delivery that fits what the `take` says, or with nothing.
+  It hands a sidecar only what that sidecar stated in `hello` it can carry out
+  (`carries`, [sidecar.md](sidecar.md) section 3.2; the user's decision 122); the rest
+  waits.
   **The sidecar holds nothing that waits**: a message waits in the database until the
   sidecar says it is free ([delivery.md](delivery.md) section 2).
 - **A stop and a close are acted on when they are read**, whatever is under way; after a

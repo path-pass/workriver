@@ -2,7 +2,7 @@
 
 Status: a design for confirmation. **Revision 3.5 changes one thing: everything sent to an
 agent (a message, an answer, a stop, a close) goes through one mechanism with one set of
-states** (the user's decisions 102 to 121; [delivery.md](delivery.md), which is written from seven
+states** (the user's decisions 102 to 122; [delivery.md](delivery.md), which is written from seven
 base rules). What waits for an
 agent waits in the database only; the agent's sidecar asks for one delivery at a time and
 says its situation; the daemon records `handed` and then gives one, the smaller order
@@ -243,7 +243,7 @@ not yet written whose recipient was given a blind review meanwhile, and its ques
 a table carries; the split into modules; the page's layout; the library that windows lists;
 how performance is scripted; whether the one recipient is a column or a table.
 
-### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 121
+### 3.4 The user's decisions of 2026-12-02, decisions 86 to 100 of 2026-12-01, and decisions 102 to 122
 
 In the user's words. The numbers are the ones the decisions were recorded under.
 
@@ -297,6 +297,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 119 | Confirmed 2026-12-02 | The base rule changes: an attempt is recorded before it is made, and a delivery has **at most one attempt that may have reached the object**. A delivery whose attempt provably was not made (the sidecar reports it wrote nothing, or a dead generation's readable file has no mark) goes back to `waiting` with its numbers and is taken again. Written with an outcome not known stays `unknown` and is never given again by itself. The resend button stays not done (113) | [delivery.md](delivery.md) §2 (B4), rows 14a and 17, §5.2 |
 | 120 | Confirmed 2026-12-02 | A stop that was written while its turn ended another way ends `no_effect` (tried, and known not true), not `moot`. The page says "did not take effect: the turn ended another way" | [delivery.md](delivery.md) row 14, §5.1 |
 | 121 | Confirmed 2026-12-02 | A stop may end `unknown`: it was written, and then the harness died or the outcome is in doubt. `unknown` is no longer for a message and an answer only | [delivery.md](delivery.md) rows 15, 17, 17a and 25, §5.1, §5.2 |
+| 122 | Confirmed 2026-12-02 | The sidecar states in `hello`, from version 1 on, which kinds of request and which shapes of answer it can carry out. The daemon hands a sidecar only what it stated; anything else keeps waiting and the page says why ("this agent's running sidecar is older; it is delivered after the agent's restart"). The outcome "not written: not supported" is removed | [delivery.md](delivery.md) §2, row 7, §7; [sidecar.md](sidecar.md) §3.2, §3.3 |
 
 ## 4. Architecture
 
