@@ -1,7 +1,0 @@
-{
-  "jsonrpc": "2.0",
-  "method": "busy",
-  "params": {
-    "action": "prompt:m12/manager"
-  }
-}

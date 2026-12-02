@@ -7,8 +7,8 @@ mod common;
 use common::*;
 use serde_json::json;
 use workriver_sidecar::core::Input;
-use workriver_sidecar::file::{Action, Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, RecordRead, Reader, Recorded, Row, Step, Tx, Writer};
-use workriver_sidecar::protocol::{Done, How, Request, Unwritten, What};
+use workriver_sidecar::file::{Action, Evidence, Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, RecordRead, Reader, Recorded, Row, Step, Tx, Writer};
+use workriver_sidecar::protocol::{CloseOutcome, Done, How, Request, ToDaemon, TurnHow, Unwritten, What};
 
 fn row(seq: u64, kind: &str, body: serde_json::Value) -> Row {
     Row { seq, generation: 1, turn: 0, kind: kind.into(), at: "t".into(), body, raw: None }
@@ -28,18 +28,20 @@ fn recorded_has_three_answers() {
         r.owed(vec![prompt("prompt:m1/human", 1, "quick")]);
         r.harness(json!({"t": "started", "turn": "h1"}));
         r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+        // Read while the turn runs: written at once, so possibly issued.
         r.ask(prompt("prompt:m2/human", 1, "quick"));
     }
-    // Found: done with its outcome; accepted (held); possibly issued.
+    // Found: done with its outcome; possibly issued; accepted (a sidecar killed between its
+    // first two steps).
     assert_eq!(Reader::recorded_at(&path, "prompt:m1/human"), RecordRead::Found(Recorded::Done(How::Done(Done::Prompted { turn: 1 }))));
-    assert_eq!(Reader::recorded_at(&path, "prompt:m2/human"), RecordRead::Found(Recorded::Accepted));
+    assert_eq!(Reader::recorded_at(&path, "prompt:m2/human"), RecordRead::Found(Recorded::PossiblyIssued));
     let mut w = Writer::open(&path, 1).unwrap().0;
     w.commit(&Tx {
         rows: vec![],
-        actions: vec![Action { id: "order:o1".into(), generation: 1, kind: "stop".into(), target: Some(json!({"stop": {"turn": 1}})), state: Step::PossiblyIssued, outcome: None, seq: None, at: "t".into() }],
+        actions: vec![Action { id: "order:o1".into(), generation: 1, kind: "stop".into(), target: Some(json!({"stop": {"turn": 1}})), state: Step::Accepted, outcome: None, seq: None, at: "t".into() }],
     })
     .unwrap();
-    assert_eq!(Reader::recorded_at(&path, "order:o1"), RecordRead::Found(Recorded::PossiblyIssued));
+    assert_eq!(Reader::recorded_at(&path, "order:o1"), RecordRead::Found(Recorded::Accepted));
     // Absent in a file that opened: the id was never received.
     assert_eq!(Reader::recorded_at(&path, "prompt:m9/human"), RecordRead::AbsentInReadableFile);
     // A row of another generation is not that generation's.
@@ -63,13 +65,13 @@ fn a_close_this_version_cannot_read_is_never_read_back_as_carried_out() {
         let mut r = Rig::on(&path, 1);
         r.up();
         r.owed(vec![Request { action: id.clone(), generation: 1, what: What::Unsupported(json!({"close": {"new": true}})) }]);
-        assert_eq!(r.outcomes(&id), vec![How::NotWritten(Unwritten::NotSupported)]);
+        assert_eq!(r.outcomes(&id), vec![How::NotWritten(Unwritten::CannotRead)]);
         // Published again: its outcome again, as for any request with one.
         r.clear();
         r.ask(Request { action: id.clone(), generation: 1, what: What::Unsupported(json!({"close": {"new": true}})) });
         assert!(r.sent.iter().any(|f| matches!(f, workriver_sidecar::protocol::ToDaemon::Outcome { again: true, .. })));
     }
-    assert_eq!(Reader::recorded_at(&path, &id), RecordRead::Found(Recorded::Done(How::NotWritten(Unwritten::NotSupported))));
+    assert_eq!(Reader::recorded_at(&path, &id), RecordRead::Found(Recorded::Done(How::NotWritten(Unwritten::CannotRead))));
     let kind: String = rusqlite::Connection::open(&path).unwrap().query_row("SELECT kind FROM action WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
     assert_eq!(kind, "unsupported:close");
 }
@@ -235,11 +237,11 @@ fn a_new_generation_loads_no_earlier_request_body() {
     let (_, loaded) = Writer::open(&path, 2).unwrap();
     assert_eq!(loaded.actions.len(), 32);
     assert!(loaded.actions.iter().all(|a| a.target.is_none()), "a finished request's body was loaded");
-    // A request of this generation that may still be written keeps its body.
+    // A request of this generation read and without its outcome (its sidecar killed between
+    // its first two steps) keeps its body.
     {
-        let mut r = Rig::on(&path, 2);
-        r.step(Input::Connected);
-        r.owed(vec![prompt("prompt:held/human", 2, "keep me")]);
+        let (mut w, _) = Writer::open(&path, 2).unwrap();
+        w.commit(&Tx { rows: vec![], actions: vec![Action { id: "prompt:held/human".into(), generation: 2, kind: "prompt".into(), target: Some(json!({"prompt": {"text": "keep me"}})), state: Step::Accepted, outcome: None, seq: None, at: "t".into() }] }).unwrap();
     }
     let (_, loaded) = Writer::open(&path, 2).unwrap();
     let held = loaded.actions.iter().find(|a| a.id == "prompt:held/human").unwrap();
@@ -359,4 +361,109 @@ fn a_frame_committed_with_the_column_during_a_read_is_not_read_without_its_bytes
     let next = rows(r.read(&Read { raw: true, ..Read::page(Page::After(after), 10) }).unwrap());
     let all: Vec<Option<Vec<u8>>> = first.iter().chain(&next).map(|x| x.raw.clone()).collect();
     assert_eq!(all, vec![None, Some(b"{\"x\":1}".to_vec())]);
+}
+
+/// A generation's file after its sidecar was killed: what the rig wrote, the rig dropped.
+fn dead_generation(path: &std::path::Path, generation: u32, f: impl FnOnce(&mut Rig)) {
+    let mut r = Rig::on(path, generation);
+    r.up();
+    f(&mut r);
+}
+
+#[test]
+fn the_notices_of_a_dead_generation_are_read_above_a_position() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    // None: an empty file, and a position at its head.
+    let (w, _) = Writer::open(&path, 1).unwrap();
+    let rd = Reader::open(&path).unwrap();
+    assert_eq!(rd.notices(1, 0, 100).unwrap().notices, vec![]);
+    assert_eq!(rd.notices(1, 0, 100).unwrap().last, None);
+    drop(w);
+    // Generation 1 writes and dies with its notices sent; generation 2 writes and dies
+    // with its last notices never sent.
+    let mut sent = Vec::new();
+    dead_generation(&path, 1, |r| {
+        r.ask(prompt("prompt:m1/human", 1, "quick"));
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+    });
+    let head1 = Reader::open(&path).unwrap().head().unwrap();
+    dead_generation(&path, 2, |r| {
+        r.ask(prompt("prompt:m2/human", 2, "quick"));
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": "prompt:m2/human", "turn": "h1"}));
+        r.step(Input::Disconnected);
+        r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
+        r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+        sent = r.sent.clone();
+    });
+    let rd = Reader::open(&path).unwrap();
+    // Some: generation 2's notices above what it sent, as it would have sent them, and
+    // none of generation 1.
+    let position = sent.iter().filter_map(ToDaemon::seq).max().unwrap();
+    let page = rd.notices(2, position, 100).unwrap();
+    assert!(matches!(&page.notices[..], [ToDaemon::Used { action, turn: 1, .. }, ToDaemon::TurnEnded { how: TurnHow::Finished, .. }, ToDaemon::State { .. }] if action == "prompt:m2/human"), "{:?}", page.notices);
+    assert!(page.notices.iter().all(|n| n.seq().is_some_and(|s| s > position)));
+    assert_eq!(page.last, Some(rd.head().unwrap()));
+    // Every notice it sent live is the one read back from the file.
+    let all = rd.notices(2, head1, 100).unwrap().notices;
+    let live: Vec<ToDaemon> = sent.iter().filter(|f| f.seq().is_some()).cloned().collect();
+    assert_eq!(&all[..live.len()], &live[..]);
+    // Generation 1 alone, bounded by the limit, and the next read goes on after `last`.
+    let first = rd.notices(1, 0, 2).unwrap();
+    assert!(first.last.unwrap() <= head1);
+    let rest = rd.notices(1, first.last.unwrap(), 100).unwrap();
+    assert!(rest.notices.iter().chain(&first.notices).all(|n| n.seq().unwrap() <= head1));
+    assert_eq!(rest.last, Some(head1));
+    // A torn last row: it gives no notice, and the position goes past it.
+    let mut w = Writer::open(&path, 3).unwrap().0;
+    let torn = rd.head().unwrap() + 1;
+    w.commit(&Tx { rows: vec![Row { seq: torn, generation: 2, turn: 1, kind: "outcome".into(), at: "t".into(), body: json!("{\"action\": \"prompt:m"), raw: None }], actions: vec![] }).unwrap();
+    let page = rd.notices(2, torn - 1, 100).unwrap();
+    assert_eq!(page.notices, vec![]);
+    assert_eq!(page.last, Some(torn));
+}
+
+#[test]
+fn the_evidence_of_each_action_of_a_dead_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    dead_generation(&path, 1, |r| {
+        // The echo and output; the echo alone; written with no echo; refused; not written.
+        r.ask(prompt("prompt:m1/human", 1, "quick"));
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+        r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
+        r.ask(prompt("prompt:m2/human", 1, "quick"));
+        r.harness(json!({"t": "echo", "id": "prompt:m2/human", "turn": "h1"}));
+        r.ask(prompt("prompt:m3/human", 1, "quick"));
+        r.ask(prompt("prompt:m4/human", 1, "quick"));
+        r.harness(json!({"t": "refused", "id": "prompt:m4/human", "error": "no"}));
+        r.ask(Request { action: "order:u1".into(), generation: 1, what: What::Unsupported(json!({"rewind": {}})) });
+    });
+    let ev = |id: &str| Reader::evidence_at(&path, 1, id);
+    assert_eq!(ev("prompt:m1/human"), Evidence::Output { turn: 1 });
+    assert_eq!(ev("prompt:m2/human"), Evidence::Echo { turn: 1 });
+    assert_eq!(ev("prompt:m3/human"), Evidence::Marked);
+    assert_eq!(ev("prompt:m4/human"), Evidence::Done(How::Refused));
+    assert_eq!(ev("order:u1"), Evidence::NoMark(Some(Unwritten::CannotRead)));
+    // Never received; received by another generation.
+    assert_eq!(ev("prompt:m9/human"), Evidence::NoMark(None));
+    assert_eq!(Reader::evidence_at(&path, 2, "prompt:m1/human"), Evidence::NoMark(None));
+    // Read and nothing more: a sidecar killed between its first two steps.
+    let mut w = Writer::open(&path, 2).unwrap().0;
+    w.commit(&Tx { rows: vec![], actions: vec![Action { id: "order:s1".into(), generation: 1, kind: "stop".into(), target: Some(json!({"stop": {"turn": 1}})), state: Step::Accepted, outcome: None, seq: None, at: "t".into() }] }).unwrap();
+    assert_eq!(ev("order:s1"), Evidence::NoMark(None));
+    // A close carried out.
+    let other = dir.path().join("other.sqlite");
+    dead_generation(&other, 1, |r| {
+        r.ask(close(1));
+        r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::ZERO });
+    });
+    assert_eq!(Reader::evidence_at(&other, 1, &close(1).action), Evidence::Closed(CloseOutcome::default()));
+    // A file or directory that cannot be read is a value, not an error.
+    assert_eq!(Reader::evidence_at(&dir.path().join("gone/output.sqlite"), 1, "prompt:m1/human"), Evidence::Unreadable);
+    std::fs::write(dir.path().join("junk.sqlite"), b"not a database, not at all, not even close to one").unwrap();
+    assert_eq!(Reader::evidence_at(&dir.path().join("junk.sqlite"), 1, "prompt:m1/human"), Evidence::Unreadable);
 }

@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "method": "used",
+  "params": {
+    "seq": 55,
+    "action": "prompt:m12/manager",
+    "turn": 3
+  }
+}

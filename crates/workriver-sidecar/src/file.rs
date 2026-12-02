@@ -19,7 +19,7 @@ use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::Value;
 
-use crate::protocol::{CloseOutcome, How};
+use crate::protocol::{CloseOutcome, Done, How, ToDaemon, Unwritten};
 
 /// The `format` this version writes and reads (`meta`).
 pub const FORMAT: &str = "1";
@@ -318,6 +318,38 @@ pub enum RecordRead {
     Unreadable,
 }
 
+/// What a generation's file shows of one action, for a generation known dead (sidecar.md
+/// 4.2, delivery.md 5.2): the evidence, not the delivery's state, which the daemon writes
+/// from it. One value per step of the record, from the least to the most.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    /// The file or its directory cannot be read, or is gone: no evidence.
+    Unreadable,
+    /// No mark: the sidecar never received it in that generation, or read it and wrote
+    /// nothing; with why, when it said.
+    NoMark(Option<Unwritten>),
+    /// The mark ("about to act") and nothing after it: written, nothing confirmed.
+    Marked,
+    /// The echo, in this turn, and no output of the model after it.
+    Echo { turn: u32 },
+    /// The model's output after the echo, in this turn.
+    Output { turn: u32 },
+    /// Any other outcome it recorded.
+    Done(How),
+    /// A close carried out.
+    Closed(CloseOutcome),
+}
+
+/// A generation's notices read from its file above a position (sidecar.md 4.2 step 1).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notices {
+    /// The notices of the rows read, in `seq` order: as the sidecar would have sent them.
+    pub notices: Vec<ToDaemon>,
+    /// The `seq` of the last row of that generation read, notice or not; none when none
+    /// was. The next read starts after it.
+    pub last: Option<u64>,
+}
+
 /// Where a page of rows starts (section 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -482,6 +514,92 @@ impl Reader {
             return RecordRead::Found(Recorded::Closed(outcome));
         }
         RecordRead::Unreadable
+    }
+
+    /// What the file at `path` shows of `action` in `generation` (4.2). A file or directory
+    /// that cannot be read is [`Evidence::Unreadable`]: a value, never an error dropped.
+    pub fn evidence_at(path: &Path, generation: u32, action: &str) -> Evidence {
+        match Reader::open(path) {
+            Ok(r) => r.evidence(generation, action),
+            Err(_) => Evidence::Unreadable,
+        }
+    }
+
+    /// What this file shows of `action` in `generation` (4.2): from its action row, and the
+    /// `used` row that says the model's output followed its echo.
+    pub fn evidence(&self, generation: u32, action: &str) -> Evidence {
+        let found = self
+            .conn
+            .query_row("SELECT id, generation, kind, NULL, state, outcome, seq, at FROM action WHERE id = ?1", [action], action_of)
+            .optional();
+        let a = match found {
+            Err(_) => return Evidence::Unreadable,
+            Ok(Some(a)) if a.generation == generation => a,
+            Ok(_) => return Evidence::NoMark(None),
+        };
+        if a.kind == "close" && a.state == Step::Done {
+            return match a.outcome.as_ref().and_then(CloseOutcome::from_record) {
+                Some(outcome) => Evidence::Closed(outcome),
+                None => Evidence::Unreadable,
+            };
+        }
+        match self.used(generation, action) {
+            Err(_) => return Evidence::Unreadable,
+            Ok(Some(turn)) => return Evidence::Output { turn },
+            Ok(None) => {}
+        }
+        let how = match &a.outcome {
+            None if a.state == Step::Accepted => return Evidence::NoMark(None),
+            None => return Evidence::Marked,
+            Some(o) => match serde_json::from_value::<How>(o.clone()) {
+                Ok(how) => how,
+                Err(_) => return Evidence::Unreadable,
+            },
+        };
+        match how {
+            How::NotWritten(why) => Evidence::NoMark(Some(why)),
+            How::Done(Done::Prompted { turn }) => Evidence::Echo { turn },
+            How::InDoubt(_) => Evidence::Marked,
+            how => Evidence::Done(how),
+        }
+    }
+
+    /// The turn of `action`'s `used` row in `generation`, if it has one.
+    fn used(&self, generation: u32, action: &str) -> rusqlite::Result<Option<u32>> {
+        let mut stmt = self.conn.prepare_cached("SELECT turn, body FROM event WHERE kind = 'used' AND generation = ?1 ORDER BY seq")?;
+        let mut rows = stmt.query([generation])?;
+        while let Some(r) = rows.next()? {
+            let body: String = r.get(1)?;
+            let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            if body.get("action").and_then(Value::as_str) == Some(action) {
+                return Ok(Some(body.get("turn").and_then(Value::as_u64).map(|t| t as u32).unwrap_or(r.get(0)?)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The notices of `generation`'s rows above `after`, at most `limit` rows (and
+    /// [`PAGE_ROWS`]) looked at, as the sidecar would have sent them (3.3, 4.3): for a
+    /// generation known dead, whose sidecar can send nothing more (4.2 step 1). Rows of
+    /// other generations are left out; a row whose body cannot be read gives no notice, as
+    /// it gave none live.
+    pub fn notices(&self, generation: u32, after: u64, limit: usize) -> rusqlite::Result<Notices> {
+        let _snapshot = self.conn.unchecked_transaction()?;
+        if after >= MAX_SEQ {
+            return Ok(Notices::default());
+        }
+        let mut stmt = self.conn.prepare_cached("SELECT seq, turn, kind, at, body FROM event WHERE seq > ?1 AND generation = ?2 AND kind <> ?3 ORDER BY seq LIMIT ?4")?;
+        let mut rows = stmt.query(params![after as i64, generation, FRAME, limit.clamp(1, PAGE_ROWS) as i64])?;
+        let mut out = Notices::default();
+        while let Some(r) = rows.next()? {
+            let body: String = r.get(4)?;
+            let row = Row { seq: r.get::<_, i64>(0)? as u64, generation, turn: r.get(1)?, kind: r.get(2)?, at: r.get(3)?, body: serde_json::from_str(&body).unwrap_or(Value::String(body)), raw: None };
+            out.last = Some(row.seq);
+            if let Some(n) = crate::core::notice::notice_of(&row) {
+                out.notices.push(n);
+            }
+        }
+        Ok(out)
     }
 
     /// A bounded page of the mapped rows: at most `limit` (and [`PAGE_ROWS`]) rows and

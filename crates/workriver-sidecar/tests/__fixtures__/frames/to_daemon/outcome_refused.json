@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "method": "outcome",
+  "params": {
+    "seq": 54,
+    "action": "prompt:m13/manager",
+    "how": "refused"
+  }
+}

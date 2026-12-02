@@ -1,6 +1,6 @@
 //! The adapter interface (sidecar.md section 10; names **[two-way]**). An adapter turns
 //! requests into the harness's frames and the harness's frames into facts; the core owns the
-//! record, the queue, the turns and the notices. Code that knows a harness is an adapter's
+//! record, the turns and the notices. Code that knows a harness is an adapter's
 //! and nowhere else. An adapter does no I/O: what it writes goes into [`Out`], which the core
 //! hands to the loop in order with the record's steps.
 
@@ -137,8 +137,15 @@ pub enum Fact {
     Failed { reason: String },
     TurnStarted { turn: String },
     TurnEnded { turn: String, how: HarnessEnd, usage: Option<Value> },
-    /// The harness confirms a prompt, in any of its ways, and names the turn it is in.
+    /// The echo: the harness's own item that carries the prompt's action id, and nothing
+    /// else (for Codex not the success reply to `turn/start`, 5.2). It names the harness
+    /// turn the prompt is in.
     Echo { action: String, turn: String },
+    /// The model began an item of output in that harness turn (a message, reasoning, a tool
+    /// call; not the user's own item and not a request of the harness). Said of every such
+    /// item: the first one that starts after a prompt's echo is that prompt's `used`
+    /// (5.2, decision 107), so a prompt that joined a running turn finds its own.
+    ModelOutput { turn: String },
     /// An error reply to a prompt's write.
     Refused { action: String, error: String },
     /// The reply to an interrupt.
@@ -152,7 +159,7 @@ pub enum Fact {
     Proved { id: Value },
     /// The harness says the request is over (not that the answer was taken).
     Resolved { id: Value },
-    /// The harness refused the answer written to that request.
+    /// The harness refused the answer written to that request outright.
     Withdrawn { id: Value },
     Output(Event),
     Quota { until: Option<String> },

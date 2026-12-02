@@ -6,14 +6,15 @@
 //! it the time of each input and performs what it returns, in that order. So a test drives
 //! the real core one step at a time, in any order it chooses.
 //!
-//! What it owns: the action record (4.2), the queue of one held prompt (4.4), turns as spans
-//! (4.5), the requests of the harness that are open, and the cursor of what it has sent
-//! (3.5).
+//! What it owns: the action record (4.2), turns as spans (4.5), the requests of the harness
+//! that are open, and the cursor of what it has sent (3.5). It holds nothing that waits
+//! (sidecar.md 15, decision 104): it asks the daemon for one thing at a time with a `take`
+//! that states its situation, and acts on what it is given at once.
 
 mod facts;
 pub mod notice;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -237,17 +238,23 @@ pub struct Core {
     /// many of them it said it sent: the window is the difference.
     handed: u64,
     taken: u64,
-    /// Frames that answer the daemon and are no row's notice (`busy`, an outcome given
-    /// again), waiting for room in the window: one per action, the latest.
+    /// Frames that answer the daemon and are no row's notice (an outcome given again),
+    /// waiting for room in the window: one per action, the latest.
     replies: Vec<ToDaemon>,
+    /// A `take` is due though the situation did not change: after the binding's `events`,
+    /// a `more`, and each `ask` (sidecar.md 4.4).
+    take_due: bool,
+    /// The situation the last `take` of this connection stated.
+    stated: Option<Situation>,
     /// `head` is due when there is room.
     head_due: bool,
 
     actions: HashMap<String, Act>,
-    /// Prompts read and not written: the queue (4.4).
-    held: VecDeque<String>,
-    /// The prompt written and without its outcome.
-    prompt_out: Option<String>,
+    /// The prompts written and without their echo or refusal, in the order written.
+    prompts_out: Vec<String>,
+    /// The prompts echoed whose `used` is not yet written: the action, the harness turn of
+    /// its echo, and the span that turn is in (decision 107).
+    awaiting_use: Vec<(String, String, u32)>,
     open: BTreeMap<u64, Open>,
 
     harness: Harness,
@@ -309,10 +316,12 @@ impl Core {
             handed: 0,
             taken: 0,
             replies: Vec::new(),
+            take_due: false,
+            stated: None,
             head_due: false,
             actions: HashMap::new(),
-            held: VecDeque::new(),
-            prompt_out: None,
+            prompts_out: Vec::new(),
+            awaiting_use: Vec::new(),
             open: BTreeMap::new(),
             harness: Harness::NotStarted,
             spawned: None,
@@ -413,6 +422,7 @@ impl Core {
             Input::Signal => self.close(None),
         }
         self.commit();
+        self.take();
         std::mem::take(&mut self.effects)
     }
 
@@ -534,7 +544,7 @@ impl Core {
         let promotion = self.outcome_of(id).is_some();
         let seq = self.row("outcome", json!({"action": id, "how": how}));
         let step = match how {
-            How::Done(_) => Step::Done,
+            How::Done(_) | How::Refused => Step::Done,
             How::NotWritten(_) => Step::Accepted,
             How::InDoubt(_) => Step::PossiblyIssued,
         };
@@ -563,7 +573,7 @@ impl Core {
 
     // ---- the connection -----------------------------------------------------------------
 
-    /// A frame that answers the daemon and is no row's notice (`busy`, an outcome given again):
+    /// A frame that answers the daemon and is no row's notice (an outcome given again):
     /// it waits for room in the connection's window as a notice does, one per action (the
     /// latest), and [`Core::pump`] sends it. Before `events` nothing but `hello` is sent (3.5).
     fn reply(&mut self, frame: ToDaemon) {
@@ -578,9 +588,9 @@ impl Core {
 
     /// Hands the connection what its window has room for: every frame counts, whatever it is.
     /// First the replies, each checked as it is sent (an outcome given again only at or below
-    /// the cursor, 3.5; `busy` only for a prompt still held), then `head`, then, in `seq`
-    /// order, the notices of committed rows above the cursor. [`Input::Drained`] makes room
-    /// again.
+    /// the cursor, 3.5), then `head`, then, in `seq` order, the notices of committed rows
+    /// above the cursor. [`Input::Drained`] makes room again. A `take` goes after all of
+    /// them, at the end of a step ([`Core::take`]).
     fn pump(&mut self) {
         let Link::Up { cursor: Some(cursor) } = self.link else { return };
         let mut room = WINDOW.saturating_sub(self.unacked());
@@ -588,7 +598,6 @@ impl Core {
             let f = self.replies.remove(0);
             let current = match &f {
                 ToDaemon::Outcome { seq, .. } => *seq <= cursor,
-                ToDaemon::Busy { action } => self.held.contains(action),
                 _ => true,
             };
             if current {
@@ -632,6 +641,8 @@ impl Core {
     fn connected(&mut self) {
         self.link = Link::Up { cursor: None };
         self.replies.clear();
+        self.take_due = false;
+        self.stated = None;
         self.head_due = false;
         self.handed = 1;
         self.taken = 0;
@@ -646,6 +657,7 @@ impl Core {
             session: self.session.clone(),
             runs_model: self.model.clone(),
             runs_version: self.version.clone(),
+            carries: crate::protocol::Carries::this_binary(),
             pending: self.open.values().map(|o| o.pending.clone()).collect(),
             head: self.committed,
             quota: self.quota.clone(),
@@ -683,11 +695,14 @@ impl Core {
         match f {
             FromDaemon::Owed { requests } => self.owed(requests),
             FromDaemon::Ask { request } => {
+                // A `take` follows each `ask`, whatever came of it (4.4).
+                self.take_due = true;
                 if let Some(r) = self.mine(request) {
                     self.handle(r);
                 }
             }
             FromDaemon::Events { after } => self.events(after),
+            FromDaemon::More => self.take_due = true,
             FromDaemon::Refused { reason, then, .. } => {
                 let then = Then::read(then.as_deref());
                 self.log(format!("refused by the daemon ({reason}); then {then:?}"));
@@ -719,16 +734,10 @@ impl Core {
         if self.refused == Some(Then::Stay) {
             self.refused = None;
         }
+        // What was handed to this generation and has not ended, once per binding: one it has
+        // a row for is never acted on again; one it has none for is an `ask` that was lost,
+        // and is acted on as one. It withdraws nothing (sidecar.md 15.3).
         let requests: Vec<Request> = requests.into_iter().filter_map(|r| self.mine(r)).collect();
-        // A fresh `owed` replaces the set: a held request that is absent was ended by the
-        // daemon (4.4).
-        let ids: HashSet<&str> = requests.iter().map(|r| r.action.as_str()).collect();
-        let gone: Vec<String> = self.held.iter().filter(|h| !ids.contains(h.as_str())).cloned().collect();
-        for id in gone {
-            self.held.retain(|h| *h != id);
-            self.set_action(&id, Step::Accepted, Some(serde_json::to_value(How::NotWritten(Unwritten::Withdrawn)).unwrap_or(Value::Null)), None);
-        }
-        self.commit();
         // A close in it goes before any other request of the set (runtime.md 12.1 item 2).
         let (closes, rest): (Vec<Request>, Vec<Request>) = requests.into_iter().partition(|r| r.what == What::Close);
         // The other requests of the set are unfinished requests of the close: each gets its
@@ -739,8 +748,6 @@ impl Core {
         }
         self.in_owed = false;
         self.close_on_nothing();
-        // What it holds may be written now (a refusal it waited under was lifted).
-        self.try_held();
         if !self.got_owed {
             self.got_owed = true;
             // It starts no harness before it has read its first `owed` (2.3).
@@ -764,10 +771,51 @@ impl Core {
             return;
         }
         self.link = Link::Up { cursor: Some(cursor) };
+        // The binding's first `take` follows its `owed` and `events` (sidecar.md 15.5).
+        self.take_due = true;
         self.pump();
         if self.exit_pending.is_some() && self.caught_up() {
             self.exit_now();
         }
+    }
+
+    /// The situation a `take` states (delivery.md 3): free; the span that runs, which a stop
+    /// may name; the requests open, which an answer may answer. With the harness not up, or a
+    /// close read, none of them.
+    fn situation(&self) -> Situation {
+        let up = self.harness == Harness::Up && self.closing.is_none();
+        Situation {
+            free: self.free(),
+            turn: if up { self.span.as_ref().map(|s| s.turn) } else { None },
+            open: if up { self.open.keys().copied().collect() } else { Vec::new() },
+        }
+    }
+
+    /// Free: the harness up, nothing under way, the quota not known used up, no close read.
+    fn free(&self) -> bool {
+        self.harness == Harness::Up && !self.under_way() && self.quota.is_none() && self.closing.is_none()
+    }
+
+    /// At the end of each step: a `take`, when one is due or the situation changed since the
+    /// last one this connection stated (4.4). Only on a binding that had its `events`, never
+    /// by a sidecar that was refused or is exiting, and after every notice up to the head was
+    /// handed, so that the daemon reads the situation after what led to it.
+    fn take(&mut self) {
+        let Link::Up { cursor: Some(cursor) } = self.link else { return };
+        if self.refused.is_some() || self.exited || self.exit_pending.is_some() || self.unacked() >= WINDOW {
+            return;
+        }
+        if self.notices.partition_point(|(s, _)| *s <= cursor) != self.notices.partition_point(|(s, _)| *s <= self.committed) {
+            return;
+        }
+        let now = self.situation();
+        if !self.take_due && self.stated.as_ref() == Some(&now) {
+            return;
+        }
+        self.take_due = false;
+        self.stated = Some(now.clone());
+        self.handed += 1;
+        self.effects.push(Effect::Send(ToDaemon::Take { free: now.free, turn: now.turn, open: now.open }));
     }
 
     // ---- requests -----------------------------------------------------------------------
@@ -777,14 +825,11 @@ impl Core {
             // A request it has a row for is never written again (4.4).
             if a.generation != self.launch.generation {
                 self.log(format!("request {} has a row of generation {}: nothing is done", r.action, a.generation));
-            } else if let (Some(o), Some(seq)) = (&a.outcome, a.seq) {
-                if a.kind != "close"
-                    && let Ok(how) = serde_json::from_value::<How>(o.clone())
-                {
-                    self.reply(ToDaemon::Outcome { seq, action: r.action.clone(), how, again: true });
-                }
-            } else if self.held.contains(&r.action) {
-                self.reply(ToDaemon::Busy { action: r.action.clone() });
+            } else if let (Some(o), Some(seq)) = (&a.outcome, a.seq)
+                && a.kind != "close"
+                && let Ok(how) = serde_json::from_value::<How>(o.clone())
+            {
+                self.reply(ToDaemon::Outcome { seq, action: r.action.clone(), how, again: true });
             }
             return;
         }
@@ -796,47 +841,32 @@ impl Core {
         self.accept(&r);
         let id = r.action.clone();
         match r.what {
-            What::Unsupported(_) => self.outcome(&id, How::NotWritten(Unwritten::NotSupported)),
+            What::Unsupported(_) => self.outcome(&id, How::NotWritten(Unwritten::CannotRead)),
             What::Prompt { .. } if self.closing.is_some() => self.outcome(&id, How::NotWritten(Unwritten::Closed)),
-            // The harness is gone (2.8; the exit may still wait for the connection): nothing
-            // will write it.
-            What::Prompt { .. } if self.harness == Harness::Gone => self.outcome(&id, How::NotWritten(Unwritten::HarnessGone)),
-            What::Prompt { .. } => {
-                self.held.push_back(id.clone());
-                self.try_held();
-                if self.held.contains(&id) {
-                    self.reply(ToDaemon::Busy { action: id });
-                }
-            }
+            // The harness is not up (2.8; the exit may still wait for the connection): nothing
+            // will write it now, and nothing is held for later.
+            What::Prompt { .. } if self.harness != Harness::Up => self.outcome(&id, How::NotWritten(Unwritten::HarnessGone)),
+            // Written when read, free or not: it joins a turn that runs (decision 116).
+            What::Prompt { .. } => self.write_prompt(&id),
             What::Stop { turn } => self.stop(&id, turn),
             What::Answer { request, answer } => self.answer(&id, request, &answer),
             What::Close => self.close(Some(id)),
         }
     }
 
-    /// Nothing is under way: no harness turn runs, no request is open, no prompt is written
-    /// and without its outcome (4.5).
+    /// Something is under way: a harness turn runs, a request is open, or a prompt is
+    /// written and without its echo (4.5).
     fn under_way(&self) -> bool {
-        self.running.is_some() || !self.open.is_empty() || self.prompt_out.is_some()
-    }
-
-    fn can_write(&self) -> bool {
-        self.harness == Harness::Up && !self.under_way() && self.quota.is_none() && self.closing.is_none() && self.refused.is_none()
-    }
-
-    /// Writes the held prompt when it may be (4.4).
-    fn try_held(&mut self) {
-        while self.can_write() {
-            let Some(id) = self.held.pop_front() else { return };
-            self.write_prompt(&id);
-        }
+        self.running.is_some() || !self.open.is_empty() || !self.prompts_out.is_empty()
     }
 
     fn write_prompt(&mut self, id: &str) {
         let text = self.actions.get_mut(id).and_then(|a| a.target.take()).and_then(|t| t.pointer("/prompt/text").and_then(Value::as_str).map(str::to_owned)).unwrap_or_default();
-        // A span begins at the write (4.5).
-        self.begin_span();
-        self.prompt_out = Some(id.to_owned());
+        // A span begins at the write (4.5), unless one is open: the prompt joins it.
+        if self.span.is_none() {
+            self.begin_span();
+        }
+        self.prompts_out.push(id.to_owned());
         self.row("prompt", json!({"action": id, "text": text}));
         self.update_state();
         // Step 2: `possibly_issued`, durable before the first byte is written (4.2).
@@ -854,14 +884,10 @@ impl Core {
         let Some(span) = self.span.clone().filter(|s| s.turn == turn) else {
             return self.outcome(id, How::Done(Done::AlreadyEnded));
         };
-        if let Some(first) = &span.interrupt {
-            // A second stop of a span whose interrupt was written: no second write, the same
-            // outcome (5.2).
-            match self.outcome_of(first) {
-                Some(how) => self.outcome(id, how),
-                None => self.span.as_mut().expect("span").waiting.push(id.to_owned()),
-            }
-            return;
+        if span.interrupt.is_some() {
+            // A second stop of a span whose interrupt was written: nothing is written for it,
+            // and nothing of it waits (5.2).
+            return self.outcome(id, How::Done(Done::AlreadyEnded));
         }
         let mut out = Out::default();
         let wrote = self.adapter.stop(&crate::adapter::Span { turn, harness_turn: self.running.clone() }, &mut out);
@@ -877,11 +903,9 @@ impl Core {
         } else {
             self.out(out, None);
             self.outcome(id, How::Done(Done::AlreadyEnded));
-            // The user stopped the span and nothing of its prompt was there to interrupt:
-            // its confirmation can no longer come (4.4).
-            if let Some(p) = self.prompt_out.take() {
-                self.outcome(&p, How::InDoubt(Doubt::NoEcho));
-            }
+            // The user stopped the span and nothing of its prompts was there to interrupt:
+            // their confirmation can no longer come (4.4).
+            self.no_echo();
             self.settled_something();
         }
     }
@@ -908,7 +932,7 @@ impl Core {
         let form = open.pending.form.is_some();
         let option = answer.get("option").and_then(Value::as_str);
         if !form && option.is_none() {
-            return self.outcome(id, How::NotWritten(Unwritten::NotSupported));
+            return self.outcome(id, How::NotWritten(Unwritten::CannotRead));
         }
         let payload = if form {
             answer.clone()
@@ -916,7 +940,7 @@ impl Core {
             match open.options.iter().find(|x| Some(x.id.as_str()) == option) {
                 Some(offer) => offer.payload.clone(),
                 // An option the request does not offer.
-                None => return self.outcome(id, How::NotWritten(Unwritten::NotSupported)),
+                None => return self.outcome(id, How::NotWritten(Unwritten::CannotRead)),
             }
         };
         self.open.get_mut(&request).expect("open").answer = Some(id.to_owned());
@@ -957,12 +981,17 @@ impl Core {
         }
     }
 
-    /// After anything that may leave nothing under way: the span's end, the state, the held
-    /// prompt.
+    /// The prompts written in the open span and not echoed are in doubt (`no_echo`).
+    fn no_echo(&mut self) {
+        for p in std::mem::take(&mut self.prompts_out) {
+            self.outcome(&p, How::InDoubt(Doubt::NoEcho));
+        }
+    }
+
+    /// After anything that may leave nothing under way: the span's end, the state.
     fn settled_something(&mut self) {
         self.end_span();
         self.update_state();
-        self.try_held();
         if self.refused == Some(Then::AfterTurn) && self.closing.is_none() && !self.under_way() {
             self.close(None);
         }
@@ -973,8 +1002,9 @@ impl Core {
             return;
         }
         let Some(span) = self.span.take() else { return };
+        // A stop still without its outcome had its interrupt written (decision 120).
         for w in span.waiting.iter().filter(|w| self.outcome_of(w).is_none()).cloned().collect::<Vec<_>>() {
-            self.outcome(&w, How::Done(Done::AlreadyEnded));
+            self.outcome(&w, How::Done(Done::Interrupted { turn: span.turn }));
         }
         let how = if span.last == Some(crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
         let stopped_by = if how == TurnHow::Interrupted { span.interrupt.clone() } else { None };
@@ -994,18 +1024,19 @@ impl Core {
     // ---- close and death ----------------------------------------------------------------
 
     /// Every unfinished request gets its outcome (runtime.md 12.3, 12.5; 2.8, 6.1 step 2).
-    fn settle_all(&mut self, unwritten: Unwritten, doubt: Doubt) {
-        for id in std::mem::take(&mut self.held) {
-            self.outcome(&id, How::NotWritten(unwritten));
-        }
-        if let Some(p) = self.prompt_out.take() {
+    /// What was written and has no outcome is in doubt: a prompt with no echo, a stop whose
+    /// interrupt went out (decision 121), an answer not proved. Then the open span ends
+    /// `unknown`, naming the prompt it confirmed, so that a prompt taken and without its
+    /// output ends unknown too (delivery.md 5.1, row 23).
+    fn settle_all(&mut self, doubt: Doubt) {
+        for p in std::mem::take(&mut self.prompts_out) {
             self.outcome(&p, How::InDoubt(doubt));
         }
         if let Some(span) = self.span.as_mut() {
             let waiting = std::mem::take(&mut span.waiting);
             for w in waiting {
                 if self.outcome_of(&w).is_none() {
-                    self.outcome(&w, How::Done(Done::AlreadyEnded));
+                    self.outcome(&w, How::InDoubt(doubt));
                 }
             }
         }
@@ -1018,6 +1049,12 @@ impl Core {
             self.row("settled", json!({"request": seq, "how": crate::protocol::Settled::Gone}));
         }
         self.running = None;
+        self.awaiting_use.clear();
+        if let Some(span) = self.span.take() {
+            let end = SpanEnd { how: TurnHow::Unknown, stopped_by: None, usage: span.usage.clone() };
+            self.report_end(span.turn, &end, span.by_action.clone());
+            self.ended.insert(span.turn, end);
+        }
         self.commit();
     }
 
@@ -1047,7 +1084,7 @@ impl Core {
             self.set_action(id, Step::PossiblyIssued, None, None);
             self.commit();
         }
-        self.settle_all(Unwritten::Closed, Doubt::Gone);
+        self.settle_all(Doubt::Gone);
         match self.harness {
             Harness::NotStarted | Harness::Gone => self.close_on_nothing(),
             Harness::Starting | Harness::Up => {
@@ -1084,7 +1121,7 @@ impl Core {
         if self.closing.is_some() {
             return self.closed(group);
         }
-        self.settle_all(Unwritten::HarnessGone, Doubt::Gone);
+        self.settle_all(Doubt::Gone);
         self.row("stopped", json!({"reason": reason, "group": group}));
         self.commit();
         self.exit(0);
@@ -1156,19 +1193,17 @@ impl Core {
 /// Which reply a later one of the same action replaces.
 fn reply_key(f: &ToDaemon) -> (u8, &str) {
     match f {
-        ToDaemon::Busy { action } => (0, action),
         ToDaemon::Outcome { action, .. } => (1, action),
         _ => (2, ""),
     }
 }
 
-impl Core {
-    /// The bytes of request bodies the core holds in memory (a held prompt's text), for a test
-    /// that a request with its outcome holds none.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn held_bodies(&self) -> usize {
-        self.actions.values().filter_map(|a| a.target.as_ref()).map(|t| t.to_string().len()).sum()
-    }
+/// What a `take` states (delivery.md 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Situation {
+    free: bool,
+    turn: Option<u32>,
+    open: Vec<u64>,
 }
 
 impl std::fmt::Debug for Core {

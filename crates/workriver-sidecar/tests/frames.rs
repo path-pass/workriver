@@ -73,7 +73,7 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
     assert!(matches!(request.what, What::Unsupported(_)));
     assert_eq!(request.what.kind(), "unsupported:rewind");
 
-    // Through the core: both end "not written: not supported", recorded and reported.
+    // Through the core: both end "not written: cannot read", recorded and reported.
     let mut r = Rig::new(2);
     r.up();
     for name in ["from_daemon_unknown_what", "from_daemon_unknown_answer"] {
@@ -84,7 +84,7 @@ fn the_sidecar_handles_what_it_does_not_know_by_the_table() {
         Decoded::Known(f) => f,
         Decoded::Unknown { .. } => FromDaemon::Owed { requests: vec![] },
     });
-    assert_eq!(r.outcomes("order:o8"), vec![How::NotWritten(Unwritten::NotSupported)]);
+    assert_eq!(r.outcomes("order:o8"), vec![How::NotWritten(Unwritten::CannotRead)]);
     // An answer to a request that is not open has ended, whatever its shape (5.5).
     assert_eq!(r.outcomes("order:o9"), vec![How::NotWritten(Unwritten::RequestEnded)]);
 }
@@ -121,7 +121,12 @@ fn the_core_sends_frames_of_the_fixtures_shape() {
     r.owed(vec![prompt("prompt:m12/manager", 2, "quick")]);
     r.harness(serde_json::json!({"t": "started", "turn": "h1"}));
     r.harness(serde_json::json!({"t": "echo", "id": "prompt:m12/manager", "turn": "h1"}));
+    r.harness(serde_json::json!({"t": "output", "turn": "h1", "text": "hi"}));
     r.harness(serde_json::json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    r.frame(FromDaemon::More);
+    for name in ["take", "used"] {
+        assert!(r.sent.iter().any(|f| serde_json::from_str::<Value>(&f.encode()).unwrap()["method"] == name), "no {name} sent");
+    }
     for f in &r.sent {
         assert_eq!(ToDaemon::decode(&f.encode()), Decoded::Known(f.clone()));
     }

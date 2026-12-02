@@ -44,6 +44,7 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
         "settled" => ToDaemon::PendingSettled { seq, request: b.get("request")?.as_u64()?, how: de::<Settled>(b, "how")? },
         "notice" if b.get("show").and_then(Value::as_bool) == Some(true) => ToDaemon::Notice { seq, text: s(b, "text")?, level: s(b, "level")? },
         "compacted" => ToDaemon::Compacted { seq },
+        "used" => ToDaemon::Used { seq, action: s(b, "action")?, turn: b.get("turn")?.as_u64()? as u32 },
         // A body that cannot be read gives no notice: never a clean close made of a damaged
         // one (the empty lists and an unreadable list differ).
         "closed" => ToDaemon::Closed { seq, outcome: CloseOutcome::from_record(b.get("outcome")?)? },

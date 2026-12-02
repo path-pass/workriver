@@ -562,7 +562,7 @@ fn the_fixture_frames_drive_a_real_sidecar() {
     up(&mut d);
     d.send_text(&fixture("unknown", "from_daemon_unknown_method"));
     d.send_text(&fixture("unknown", "from_daemon_unknown_what"));
-    assert_eq!(outcome(&mut d, "order:o8"), How::NotWritten(workriver_sidecar::protocol::Unwritten::NotSupported));
+    assert_eq!(outcome(&mut d, "order:o8"), How::NotWritten(workriver_sidecar::protocol::Unwritten::CannotRead));
     d.send_text(&fixture("from_daemon", "ask_close"));
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
