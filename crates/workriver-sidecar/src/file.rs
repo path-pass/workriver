@@ -28,8 +28,10 @@ use serde_json::Value;
 use crate::notice::{KINDS, notice_of};
 use crate::protocol::{CloseOutcome, Done, How, ToDaemon, Unwritten};
 
-/// The `format` this version writes and reads (`meta`).
-pub const FORMAT: &str = "1";
+/// The `format` this version writes and reads (`meta`). What a row means is part of it: 2
+/// keys an action row by its request and its generation (B4). A file of any other format is
+/// not opened for writing, and a reader reads nothing of it: it is unreadable (4.1).
+pub const FORMAT: &str = "2";
 
 /// A page of rows is at most this many rows (section 7)...
 pub const PAGE_ROWS: usize = 500;
@@ -50,17 +52,6 @@ CREATE INDEX IF NOT EXISTS event_kind ON event(kind, seq);
 CREATE TABLE IF NOT EXISTS action(id TEXT NOT NULL, generation INTEGER NOT NULL,
     kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL,
     outcome TEXT, seq INTEGER, at TEXT NOT NULL, PRIMARY KEY(id, generation));
-";
-
-/// A format-1 file written when an action row was keyed by its id alone gets the key
-/// `(id, generation)`, its rows kept; the format does not change.
-const ACTION_KEY: &str = "
-ALTER TABLE action RENAME TO action_by_id;
-CREATE TABLE action(id TEXT NOT NULL, generation INTEGER NOT NULL,
-    kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL,
-    outcome TEXT, seq INTEGER, at TEXT NOT NULL, PRIMARY KEY(id, generation));
-INSERT INTO action SELECT id, generation, kind, target, state, outcome, seq, at FROM action_by_id;
-DROP TABLE action_by_id;
 ";
 
 /// One event row (4.3). `body` is JSON; `raw` is the harness's frame as it came, its bytes
@@ -218,20 +209,7 @@ impl Writer {
         conn.pragma_update(None, "synchronous", "FULL")?;
         match format_of(&conn)? {
             Some(f) if f != FORMAT => return Err(OpenError::Format(f)),
-            Some(_) => {
-                // A file of format 1 written before `raw` was added (decision 98) gets the
-                // column; the format does not change.
-                let has_raw: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('event') WHERE name = 'raw')", [], |r| r.get(0))?;
-                if !has_raw {
-                    conn.execute_batch("ALTER TABLE event ADD COLUMN raw TEXT")?;
-                }
-                let keyed: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('action') WHERE name = 'generation' AND pk > 0)", [], |r| r.get(0))?;
-                if !keyed {
-                    let tx = conn.unchecked_transaction()?;
-                    tx.execute_batch(ACTION_KEY)?;
-                    tx.commit()?;
-                }
-            }
+            Some(_) => {}
             None => {
                 let tx = conn.unchecked_transaction()?;
                 tx.execute_batch(SCHEMA)?;
@@ -284,26 +262,28 @@ fn load(conn: &Connection, generation: u32) -> rusqlite::Result<Loaded> {
     )?;
     let actions = stmt.query_map([generation], action_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
-    let rows = stmt.query_map([generation], row_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    // A row that cannot be read is no row to replay (B3).
+    let rows = stmt.query_map([generation], row_of)?.filter_map(Result::transpose).collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(Loaded { head: head as u64, first: first.map(|f| f as u64), actions, rows })
 }
 
-fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Row> {
-    let body: String = r.get(5)?;
+/// An event row read whole (`seq, generation, turn, kind, at, body, raw`), or none when a
+/// value of it is not of its column's type or range: an unreadable record, which gives
+/// nothing (B3). An `Err` is the read itself failing.
+fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Option<Row>> {
     let raw: Option<Vec<u8>> = match r.get_ref(6)? {
-        ValueRef::Null => None,
         ValueRef::Text(t) | ValueRef::Blob(t) => Some(t.to_vec()),
         _ => None,
     };
-    Ok(Row {
-        seq: r.get::<_, i64>(0)? as u64,
-        generation: r.get(1)?,
-        turn: r.get(2)?,
-        kind: r.get(3)?,
-        at: r.get(4)?,
-        body: serde_json::from_str(&body).unwrap_or(Value::String(body)),
-        raw,
-    })
+    let Some((generation, turn, kind, at)) = header(r) else { return Ok(None) };
+    let Ok(body) = r.get::<_, String>(5) else { return Ok(None) };
+    Ok(Some(Row { seq: r.get::<_, i64>(0)? as u64, generation, turn, kind, at, body: serde_json::from_str(&body).unwrap_or(Value::String(body)), raw }))
+}
+
+/// A row's `generation, turn, kind, at` (columns 1 to 4), if each is of its type and range.
+/// A value read from a row already stepped fails only so, never for the read itself.
+fn header(r: &rusqlite::Row) -> Option<(u32, u32, String, String)> {
+    Some((r.get(1).ok()?, r.get(2).ok()?, r.get(3).ok()?, r.get(4).ok()?))
 }
 
 fn action_of(r: &rusqlite::Row) -> rusqlite::Result<Action> {
@@ -394,13 +374,16 @@ pub enum Item {
     /// A row whose body (and frame, when asked) is larger than [`PAGE_BYTES`] alone: its
     /// place and its size; [`Reader::part`] reads it in pieces.
     Large { seq: u64, generation: u32, turn: u32, kind: String, at: String, body: usize, raw: usize },
+    /// A row whose header or body is not of its column's type or range: its place alone. It
+    /// gives nothing, and a position goes past it (B3).
+    Unreadable { seq: u64 },
 }
 
 impl Item {
     pub fn seq(&self) -> u64 {
         match self {
             Item::Row(r) => r.seq,
-            Item::Large { seq, .. } => *seq,
+            Item::Large { seq, .. } | Item::Unreadable { seq } => *seq,
         }
     }
 
@@ -408,7 +391,7 @@ impl Item {
     pub fn row(&self) -> Option<&Row> {
         match self {
             Item::Row(r) => Some(r),
-            Item::Large { .. } => None,
+            Item::Large { .. } | Item::Unreadable { .. } => None,
         }
     }
 }
@@ -428,48 +411,19 @@ const MAX_SEQ: u64 = i64::MAX as u64;
 /// never wait for it.
 pub struct Reader {
     conn: Connection,
-    /// The file has `event.raw`: a format-1 file written before it was added (decision 98)
-    /// has not, until a writer of this version opens it; read-only, its frames are none. Read
-    /// again while it is not there, so a writer's migration is seen by a reader already open.
-    raw: std::cell::Cell<bool>,
-    /// For a test: run between a read's look at the schema and its rows.
-    #[cfg(feature = "testing")]
-    between: std::cell::RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Reader {
     /// Opens `path` read-only; it is never made here. Fails for a missing file, one this
-    /// version cannot read, or a `format` it does not know.
+    /// version cannot read, or a `format` it does not know: no writer changes a file's
+    /// format, so a reader that opened a file reads it in that format to its end.
     pub fn open(path: &Path) -> rusqlite::Result<Reader> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         match format_of(&conn)? {
-            Some(f) if f == FORMAT => {
-                let r = Reader {
-                    conn,
-                    raw: std::cell::Cell::new(false),
-                    #[cfg(feature = "testing")]
-                    between: std::cell::RefCell::new(None),
-                };
-                r.has_raw()?;
-                Ok(r)
-            }
+            Some(f) if f == FORMAT => Ok(Reader { conn }),
             other => Err(rusqlite::Error::InvalidColumnType(0, format!("format {other:?}"), rusqlite::types::Type::Text)),
         }
-    }
-
-    /// For a test: `f` runs in every read between its look at the schema and its rows.
-    #[cfg(feature = "testing")]
-    pub fn between(&self, f: impl Fn() + 'static) {
-        *self.between.borrow_mut() = Some(Box::new(f));
-    }
-
-    /// Whether the file has `event.raw` now; once it has, it always will.
-    fn has_raw(&self) -> rusqlite::Result<bool> {
-        if !self.raw.get() {
-            self.raw.set(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('event') WHERE name = 'raw')", [], |r| r.get(0))?);
-        }
-        Ok(self.raw.get())
     }
 
     /// What the file at `path` shows of `action` in `generation` (4.2). A file or directory
@@ -500,11 +454,6 @@ impl Reader {
                 None => Evidence::Unreadable,
             };
         }
-        match self.used(generation, action) {
-            Err(_) => return Evidence::Unreadable,
-            Ok(Some(turn)) => return Evidence::Output { turn },
-            Ok(None) => {}
-        }
         let how = match &a.outcome {
             None if a.state == Step::Accepted => return Evidence::NoMark(None),
             None => return Evidence::Marked,
@@ -515,7 +464,13 @@ impl Reader {
         };
         match how {
             How::NotWritten(why) => Evidence::NoMark(Some(why)),
-            How::Done(Done::Prompted { turn }) => Evidence::Echo { turn },
+            // Output counts only in the turn of the echo (decision 107): the join of a `used`
+            // row to its echo is this row's. One that names another turn is evidence of nothing.
+            How::Done(Done::Prompted { turn }) => match self.used(generation, action) {
+                Err(_) => Evidence::Unreadable,
+                Ok(Some(t)) if t == turn => Evidence::Output { turn },
+                Ok(_) => Evidence::Echo { turn },
+            },
             How::InDoubt(_) => Evidence::Marked,
             how => Evidence::Done(how),
         }
@@ -526,7 +481,7 @@ impl Reader {
     fn used(&self, generation: u32, action: &str) -> rusqlite::Result<Option<u32>> {
         let mut stmt = self.conn.prepare_cached("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'used' AND generation = ?1 ORDER BY seq")?;
         for row in stmt.query_map([generation], row_of)? {
-            if let Some(ToDaemon::Used { action: a, turn, .. }) = notice_of(&row?)
+            if let Some(ToDaemon::Used { action: a, turn, .. }) = row?.as_ref().and_then(notice_of)
                 && a == action
             {
                 return Ok(Some(turn));
@@ -540,13 +495,18 @@ impl Reader {
     /// 1). Read through the bounded page of section 7, rows and bytes: at most `limit` rows
     /// (and [`PAGE_ROWS`]) are looked at. A row larger than a page whole gives its notice
     /// alone, read whole, first in its page; one of a kind that has no notice is passed
-    /// unread. A row that cannot be read whole gives no notice, and `last` goes past it.
+    /// unread. A row that cannot be read whole, its header or its body, gives no notice, and
+    /// `last` goes past it. An `Err` is the read itself failing.
     pub fn notices(&self, generation: u32, after: u64, limit: usize) -> rusqlite::Result<Notices> {
         let page = self.read(&Read { generation: Some(generation), ..Read::page(Page::After(after), limit) })?;
         let mut out = Notices::default();
         for (i, item) in page.into_iter().enumerate() {
             let row = match item {
                 Item::Row(row) => row,
+                Item::Unreadable { seq } => {
+                    out.last = Some(seq);
+                    continue;
+                }
                 Item::Large { seq, kind, .. } if !KINDS.contains(&kind.as_str()) => {
                     out.last = Some(seq);
                     continue;
@@ -555,7 +515,7 @@ impl Reader {
                 Item::Large { seq, .. } => {
                     let row = self.conn.query_row("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE seq = ?1", [seq as i64], row_of)?;
                     out.last = Some(seq);
-                    out.notices.extend(notice_of(&row));
+                    out.notices.extend(row.as_ref().and_then(notice_of));
                     break;
                 }
             };
@@ -574,8 +534,7 @@ impl Reader {
     /// A bounded read (section 7). A row larger than the bound alone comes as
     /// [`Item::Large`], so the page stays within it and the reader can go on.
     pub fn read(&self, q: &Read) -> rusqlite::Result<Vec<Item>> {
-        // One snapshot for the schema and the rows: a writer that adds `raw` and a frame
-        // meanwhile is seen in neither or in both. Ended when the read returns.
+        // One snapshot for the page. Ended when the read returns.
         let _snapshot = self.conn.unchecked_transaction()?;
         let limit = q.limit.clamp(1, PAGE_ROWS) as i64;
         // Positions beyond the largest `seq` SQLite holds: after one, nothing; before one,
@@ -587,12 +546,7 @@ impl Reader {
             Page::Before(s) => ("<", "DESC", s as i64),
             Page::End => ("<=", "DESC", i64::MAX),
         };
-        let has_raw = q.raw && self.has_raw()?;
-        #[cfg(feature = "testing")]
-        if let Some(f) = self.between.borrow().as_ref() {
-            f();
-        }
-        let (raw_len, raw_col) = if has_raw { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
+        let (raw_len, raw_col) = if q.raw { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
         let sql = format!(
             "SELECT seq, generation, turn, kind, at, length(CAST(body AS BLOB)), {raw_len},
                     CASE WHEN length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN body END,
@@ -607,7 +561,10 @@ impl Reader {
         let mut bytes = 0usize;
         while let Some(r) = rows.next()? {
             let seq = r.get::<_, i64>(0)? as u64;
-            let (generation, turn, kind, at): (u32, u32, String, String) = (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+            let Some((generation, turn, kind, at)) = header(&r) else {
+                out.push(Item::Unreadable { seq });
+                continue;
+            };
             let body_len = r.get::<_, i64>(5)? as usize;
             let raw_len = r.get::<_, i64>(6)? as usize;
             let size = body_len + raw_len;
@@ -620,7 +577,10 @@ impl Reader {
                 break;
             }
             bytes += size;
-            let body: String = r.get(7)?;
+            let Ok(body) = r.get::<_, String>(7) else {
+                out.push(Item::Unreadable { seq });
+                continue;
+            };
             let raw = match r.get_ref(8)? {
                 ValueRef::Text(t) | ValueRef::Blob(t) => Some(t.to_vec()),
                 _ => None,
@@ -634,15 +594,11 @@ impl Reader {
     }
 
     /// A piece of a row's body or frame: at most `len` bytes from `offset`, as stored.
-    /// A position beyond any row's, an offset beyond SQLite's range or a frame the file has
-    /// no column for gives nothing.
+    /// A position beyond any row's or an offset beyond SQLite's range gives nothing.
     pub fn part(&self, seq: u64, part: Part, offset: usize, len: usize) -> rusqlite::Result<Vec<u8>> {
-        // One snapshot for the schema and the row, as in [`Reader::read`].
-        let _snapshot = self.conn.unchecked_transaction()?;
         let col = match part {
             Part::Body => "body",
-            Part::Raw if self.has_raw()? => "raw",
-            Part::Raw => return Ok(Vec::new()),
+            Part::Raw => "raw",
         };
         let (Ok(seq), Some(from)) = (i64::try_from(seq), i64::try_from(offset).ok().and_then(|o| o.checked_add(1))) else { return Ok(Vec::new()) };
         let len = len.min(PAGE_BYTES) as i64;

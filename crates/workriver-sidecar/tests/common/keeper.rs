@@ -375,13 +375,18 @@ impl Keeper {
 
     /// Row 17 (section 5.2): `generation` is known dead; its file at `path` decides.
     pub fn dead(&mut self, generation: u32, path: &Path) -> Result<(), String> {
-        // Step 1: the reports the file holds above the position.
+        // Step 1: the reports the file holds above the position. A `used` is joined to its
+        // echo by the action row, the one reader of what the file proves (B3), never by an
+        // echo notice held in memory: that notice may be the one row that could not be read.
         if let Ok(r) = Reader::open(path) {
             let mut after = self.position.get(&generation).copied().unwrap_or(0);
             loop {
                 let Ok(page) = r.notices(generation, after, 100) else { break };
                 for n in &page.notices {
-                    self.report(generation, n)?;
+                    match n {
+                        ToDaemon::Used { seq, action, turn } => self.used_in_file(generation, *seq, action, *turn, &r)?,
+                        n => self.report(generation, n)?,
+                    }
                 }
                 match page.last {
                     Some(l) if l > after => after = l,
@@ -395,7 +400,7 @@ impl Keeper {
             if d.handed_to != Some(generation) || !d.state.in_progress() {
                 continue;
             }
-            let (kind, id, state, d_turn) = (d.kind, d.id.clone(), d.state.clone(), d.turn);
+            let (kind, id, state) = (d.kind, d.id.clone(), d.state.clone());
             if kind == Kind::Close {
                 // Rows 18 and 18a: the daemon's sweep ends what the generation left.
                 self.set(i, "18a", State::Effect);
@@ -406,13 +411,39 @@ impl Keeper {
                 (Kind::Message, Evidence::NoMark(_)) if state == State::Handed => self.back(i, generation, "17"),
                 (Kind::Answer, Evidence::NoMark(_)) => self.set(i, "17", State::Moot("request_ended")),
                 (Kind::Stop, Evidence::NoMark(_)) => self.set(i, "17", State::Moot("turn_ended")),
-                (Kind::Message, Evidence::Output { turn }) if d_turn == Some(turn) => self.set(i, "17", State::Effect),
+                // The file joined the output to its echo (`Reader::evidence`).
+                (Kind::Message, Evidence::Output { .. }) => self.set(i, "17", State::Effect),
                 (Kind::Answer, Evidence::Done(How::Done(Done::Answered))) => self.set(i, "17", State::Effect),
                 (_, Evidence::Marked | Evidence::Echo { .. } | Evidence::Done(_)) => self.set(i, "17", State::Unknown),
                 (k, e) => return Err(format!("row 17: a {k:?} that is {state:?} with the evidence {e:?}")),
             }
         }
         self.harness_gone(generation);
+        Ok(())
+    }
+
+    /// A `used` row of a dead generation's file. It counts when the action row's echo names
+    /// its turn (the file's own join); otherwise it is evidence of nothing and that delivery
+    /// is left to step 2, where it stays unknown. Neither stops the other deliveries.
+    fn used_in_file(&mut self, generation: u32, seq: u64, action: &str, turn: u32, r: &Reader) -> Result<(), String> {
+        // Read once, by its `seq`, as every report.
+        let pos = self.position.entry(generation).or_default();
+        if seq <= *pos {
+            return Ok(());
+        }
+        *pos = seq;
+        let Some(i) = self.mine(generation, action)? else { return Ok(()) };
+        if r.evidence(generation, action) != (Evidence::Output { turn }) {
+            return Ok(());
+        }
+        self.deliveries[i].turn = Some(turn);
+        match self.deliveries[i].state {
+            State::Taken => self.set(i, "21", State::Effect),
+            State::Unknown => self.set(i, "25", State::Effect),
+            // Its echo's own report was not read: the file shows the echo and the output.
+            State::Handed => self.set(i, "17", State::Effect),
+            _ => {}
+        }
         Ok(())
     }
 

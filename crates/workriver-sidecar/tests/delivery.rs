@@ -563,6 +563,35 @@ fn row_17() {
     w.r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
     w.dead();
     w.expect("21", M1, Some(State::Taken), State::Effect);
+    // The echo's own row cannot be read, its action row and its `used` can: the join of
+    // `used` to the echo is the action row's (B3), and the file decides.
+    let mut w = World::idle();
+    w.message(M1, 1);
+    w.connected = false;
+    w.r.step(Input::Disconnected);
+    w.r.harness(json!({"t": "started", "turn": "h1"}));
+    w.r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
+    w.r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
+    rusqlite::Connection::open(&w.path).unwrap().execute("UPDATE event SET body = '{' WHERE kind = 'outcome'", []).unwrap();
+    w.dead();
+    w.expect("17", M1, Some(State::Handed), State::Effect);
+    // A `used` that cannot be joined to its echo (it names another turn) is evidence of
+    // nothing: that delivery stays unknown, and the others are settled all the same.
+    let mut w = World::idle();
+    w.message(M1, 1);
+    started(&mut w, "h1");
+    echo(&mut w, M1, "h1");
+    w.hold = true;
+    w.stop("order:s1", 1);
+    w.hold = false;
+    w.deliver();
+    w.connected = false;
+    w.r.step(Input::Disconnected);
+    w.r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
+    rusqlite::Connection::open(&w.path).unwrap().execute("UPDATE event SET body = json_set(body, '$.turn', 7) WHERE kind = 'used'", []).unwrap();
+    w.dead();
+    w.expect("17", M1, Some(State::Taken), State::Unknown);
+    w.expect("17", "order:s1", Some(State::Handed), State::Unknown);
 }
 
 fn row_18a() {
@@ -699,6 +728,88 @@ fn every_row_a_sidecar_drives_goes_as_the_table_says() {
         }
     }
     assert!(failed.is_empty(), "rows that failed: {failed:?}");
+}
+
+/// One row of delivery.md section 4 as the table says it: its kinds and the states it ends
+/// in (a row that leaves the state as it is ends in none).
+fn doc_rows() -> HashMap<String, (HashSet<&'static str>, HashSet<String>)> {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/next/delivery.md")).unwrap();
+    let section = text.split("## 4. The transitions").nth(1).unwrap().split("\n### ").next().unwrap();
+    let mut out = HashMap::new();
+    for line in section.lines() {
+        let cells: Vec<&str> = line.split(" | ").collect();
+        let Some(row) = cells.first().and_then(|c| c.strip_prefix("| ")) else { continue };
+        if !row.chars().next().is_some_and(|c| c.is_ascii_digit()) || cells.len() < 8 {
+            continue;
+        }
+        let kinds: HashSet<&'static str> = match cells[3] {
+            "all" => ["M", "A", "St", "C"].into(),
+            k => ["M", "A", "St", "C"].into_iter().filter(|n| k.split(' ').any(|x| x == *n)).collect(),
+        };
+        let to: HashSet<String> = cells[6].split('`').skip(1).step_by(2).map(str::to_owned).collect();
+        out.insert(row.to_owned(), (kinds, to));
+    }
+    out
+}
+
+fn kind_code(k: keeper::Kind) -> &'static str {
+    match k {
+        keeper::Kind::Message => "M",
+        keeper::Kind::Answer => "A",
+        keeper::Kind::Stop => "St",
+        keeper::Kind::Close => "C",
+    }
+}
+
+fn state_name(s: &State) -> &'static str {
+    match s {
+        State::Waiting => "waiting",
+        State::Handed => "handed",
+        State::Taken => "taken",
+        State::Effect => "effect",
+        State::NoEffect(_) => "no_effect",
+        State::Unknown => "unknown",
+        State::TakenBack => "taken_back",
+        State::Moot(_) => "moot",
+    }
+}
+
+thread_local! {
+    /// Every move of every world dropped on this thread: its row, its delivery's kind, the
+    /// state it went to.
+    static MOVES: std::cell::RefCell<Vec<(&'static str, &'static str, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let moves: Vec<_> = self.k.log.iter().map(|m| (m.row, kind_code(self.k.get(&m.id).kind), state_name(&m.to))).collect();
+        MOVES.with(|all| all.borrow_mut().extend(moves));
+    }
+}
+
+/// What the cases do that delivery.md section 4 does not say yet, because the rows that say
+/// it are rewritten on the other branch of this work (a stop's evidence in two steps: rows
+/// 11 and 21 to 23 gain the stop). Each entry must be one the document lacks: once it says
+/// it, the entry goes.
+const PENDING: &[(&str, &str, &str)] = &[("11", "St", "taken"), ("21", "St", "effect"), ("22", "St", "no_effect"), ("23", "St", "unknown")];
+
+#[test]
+fn each_row_moves_the_kinds_to_the_states_delivery_md_says() {
+    for (_, case) in ROWS {
+        let _ = std::panic::catch_unwind(case);
+    }
+    let doc = doc_rows();
+    let moves = MOVES.with(|all| all.borrow().clone());
+    let mut differ: Vec<(&str, &str, &str)> = moves
+        .into_iter()
+        .filter(|(row, kind, to)| match doc.get(*row) {
+            Some((kinds, ends)) => !kinds.contains(kind) || !ends.contains(*to),
+            None => true,
+        })
+        .collect();
+    differ.sort();
+    differ.dedup();
+    assert_eq!(differ, PENDING, "the rows the cases move and delivery.md section 4 differ (row, kind, state)");
 }
 
 #[test]

@@ -187,12 +187,19 @@ struct SpanState {
     usage: Option<Value>,
 }
 
-/// The connection, as the core sees it.
+/// The connection, in the phases of the protocol (3.2, 3.4). Admission reads this one value:
+/// a request is acted on only on a binding.
 #[derive(Clone, Debug)]
 enum Link {
+    /// No connection (being made, or none).
     Down,
-    /// `cursor`: none until `events` arrives; then the `seq` of the last notice sent.
-    Up { cursor: Option<u64> },
+    /// Connected, `hello` sent, its own first `owed` not read yet: not bound.
+    Hello,
+    /// Bound: this connection's first `owed` was read. `cursor`: none until `events`
+    /// arrives; then the `seq` of the last notice sent.
+    Bound { cursor: Option<u64> },
+    /// This connection was refused: it binds nothing, whatever comes on it next.
+    Refused,
 }
 
 /// Why the core closes (6.1).
@@ -565,7 +572,7 @@ impl Core {
     /// it waits for room in the connection's window as a notice does, one per action (the
     /// latest), and [`Core::pump`] sends it. Before `events` nothing but `hello` is sent (3.5).
     fn reply(&mut self, frame: ToDaemon) {
-        if matches!(self.link, Link::Down) {
+        if !matches!(self.link, Link::Bound { .. }) {
             return;
         }
         let key = reply_key(&frame);
@@ -580,7 +587,7 @@ impl Core {
     /// above the cursor. [`Input::Drained`] makes room again. A `take` goes after all of
     /// them, at the end of a step ([`Core::take`]).
     fn pump(&mut self) {
-        let Link::Up { cursor: Some(cursor) } = self.link else { return };
+        let Link::Bound { cursor: Some(cursor) } = self.link else { return };
         let mut room = WINDOW.saturating_sub(self.unacked());
         while room > 0 && !self.replies.is_empty() {
             let f = self.replies.remove(0);
@@ -610,7 +617,7 @@ impl Core {
         }
         self.handed += (upto - from) as u64;
         let frames: Vec<ToDaemon> = self.notices[from..upto].iter().map(|(_, n)| n.clone()).collect();
-        self.link = Link::Up { cursor: Some(self.notices[upto - 1].0) };
+        self.link = Link::Bound { cursor: Some(self.notices[upto - 1].0) };
         self.effects.extend(frames.into_iter().map(Effect::Send));
     }
 
@@ -622,12 +629,12 @@ impl Core {
     /// The connection sent every frame handed to it, and every notice up to the head was
     /// handed to it.
     fn caught_up(&self) -> bool {
-        let Link::Up { cursor: Some(c) } = self.link else { return false };
+        let Link::Bound { cursor: Some(c) } = self.link else { return false };
         self.unacked() == 0 && self.notices.partition_point(|(s, _)| *s <= c) == self.notices.partition_point(|(s, _)| *s <= self.committed)
     }
 
     fn connected(&mut self) {
-        self.link = Link::Up { cursor: None };
+        self.link = Link::Hello;
         self.replies.clear();
         self.take_due = false;
         self.stated = None;
@@ -695,6 +702,9 @@ impl Core {
                 let then = Then::read(then.as_deref());
                 self.log(format!("refused by the daemon ({reason}); then {then:?}"));
                 self.refused = Some(then);
+                if !matches!(self.link, Link::Down) {
+                    self.link = Link::Refused;
+                }
                 match then {
                     Then::Close => self.close(None),
                     Then::AfterTurn => {
@@ -709,10 +719,10 @@ impl Core {
     }
 
     /// Where every request is admitted, an `ask`'s and an `owed`'s alike: only on a binding
-    /// (a refused sidecar has none, 3.2), and only of this generation (3.4). Anything else is
-    /// dropped and logged.
+    /// (a connection whose own first `owed` was read, and that was not refused, 3.2), and
+    /// only of this generation (3.4). Anything else is dropped and logged.
     fn admit(&mut self, r: Request) -> Option<Request> {
-        if !matches!(self.link, Link::Up { .. }) || self.refused.is_some() {
+        if !matches!(self.link, Link::Bound { .. }) {
             self.log(format!("request {} dropped: this sidecar is not bound", r.action));
             None
         } else if r.generation != self.launch.generation {
@@ -724,8 +734,14 @@ impl Core {
     }
 
     fn owed(&mut self, requests: Vec<Request>) {
-        // An `owed` is the daemon's word that this connection is a binding: a refusal to stay
-        // was for the one before.
+        // An `owed` is the daemon's word that this connection is a binding: it binds a
+        // connection that sent its `hello` and was not refused, and a refusal to stay was for
+        // the one before.
+        match self.link {
+            Link::Hello => self.link = Link::Bound { cursor: None },
+            Link::Bound { .. } => {}
+            Link::Down | Link::Refused => return self.log("an owed on a connection that is not to be bound: nothing is done".into()),
+        }
         if self.refused == Some(Then::Stay) {
             self.refused = None;
         }
@@ -761,10 +777,10 @@ impl Core {
             None => self.committed,
         };
         let cursor = after.max(floor);
-        if matches!(self.link, Link::Down) {
-            return;
+        if !matches!(self.link, Link::Bound { .. }) {
+            return self.log("events on a connection not bound: nothing is sent".into());
         }
-        self.link = Link::Up { cursor: Some(cursor) };
+        self.link = Link::Bound { cursor: Some(cursor) };
         // The binding's first `take` follows its `owed` and `events` (sidecar.md 15.5).
         self.take_due = true;
         self.pump();
@@ -795,7 +811,7 @@ impl Core {
     /// by a sidecar that was refused or is exiting, and after every notice up to the head was
     /// handed, so that the daemon reads the situation after what led to it.
     fn take(&mut self) {
-        let Link::Up { cursor: Some(cursor) } = self.link else { return };
+        let Link::Bound { cursor: Some(cursor) } = self.link else { return };
         if self.refused.is_some() || self.exited || self.exit_pending.is_some() || self.unacked() >= WINDOW {
             return;
         }
@@ -1172,7 +1188,7 @@ impl Core {
             }
             Timer::Head => {
                 self.head_set = false;
-                if matches!(self.link, Link::Up { cursor: Some(_) }) && self.committed > self.head_sent {
+                if matches!(self.link, Link::Bound { cursor: Some(_) }) && self.committed > self.head_sent {
                     self.head_due = true;
                     self.pump();
                 }

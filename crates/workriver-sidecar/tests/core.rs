@@ -1302,6 +1302,8 @@ fn a_sidecar_that_is_not_bound_acts_on_no_request() {
     r.clear();
     r.ask(prompt("prompt:m1/human", 1, "quick"));
     r.ask(stop("order:s1", 1, 1));
+    // An `owed` on the refused connection itself binds nothing either.
+    r.owed(vec![prompt("prompt:m1/human", 1, "quick")]);
     assert!(r.written.is_empty(), "{:?}", r.written);
     assert!(r.sent.is_empty(), "{:?}", r.sent);
     assert_eq!(Reader::evidence_at(&r.path, 1, "prompt:m1/human"), Evidence::NoMark(None));
@@ -1332,4 +1334,56 @@ fn a_stop_is_not_written_when_its_object_cannot_be_reached() {
     r.frame(FromDaemon::Events { after: 0 });
     r.ask(stop("order:s1", 1, 1));
     assert_eq!(r.outcomes("order:s1"), vec![How::NotWritten(Unwritten::HarnessGone)]);
+}
+
+#[test]
+fn a_connection_that_has_not_read_its_owed_acts_on_no_request() {
+    // Admitted means bound, and a connection is bound when its own first `owed` was read,
+    // not when its transport is up (sidecar.md 3.4): a request before it, of any kind and
+    // however it came, is not acted on.
+    let mut r = Rig::new(1);
+    r.up();
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    r.step(Input::Disconnected);
+    r.step(Input::Connected);
+    r.clear();
+    r.ask(prompt("prompt:m1/human", 1, "quick"));
+    r.ask(stop("order:s1", 1, 1));
+    r.frame(FromDaemon::Events { after: 0 });
+    assert!(r.written.is_empty(), "{:?}", r.written);
+    assert!(r.sent.is_empty(), "{:?}", r.sent);
+    assert_eq!(Reader::evidence_at(&r.path, 1, "prompt:m1/human"), Evidence::NoMark(None));
+    // Its `owed` binds it: the same request is acted on then.
+    r.owed(vec![stop("order:s1", 1, 1)]);
+    r.frame(FromDaemon::Events { after: 0 });
+    assert_eq!(r.outcomes("order:s1"), vec![]);
+    assert!(!r.written.is_empty());
+}
+
+#[test]
+fn a_late_echo_of_an_ended_span_gives_a_later_span_no_used() {
+    // What waits for output belongs to its span (B). A prompt in doubt after its span ended;
+    // a later span runs its own prompt; then the earlier prompt's echo comes, and output of
+    // both harness turns. Only the later prompt's `used` is written, in its own span.
+    let mut r = Rig::new(1);
+    r.up();
+    r.owed(vec![prompt("prompt:m1/human", 1, "silent")]);
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    r.ask(stop("order:o1", 1, 1));
+    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::NoEcho)]);
+    // Span 2, and its prompt's echo: the positive control.
+    r.ask(prompt("prompt:m2/human", 1, "silent"));
+    r.harness(json!({"t": "started", "turn": "h2"}));
+    r.harness(json!({"t": "echo", "id": "prompt:m2/human", "turn": "h2"}));
+    // The late echo of span 1's prompt, then output of the present turn and a delayed one
+    // that names span 1's harness turn.
+    r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+    r.harness(json!({"t": "output", "turn": "h2", "text": "now"}));
+    r.harness(json!({"t": "output", "turn": "h1", "text": "late"}));
+    let used: Vec<(String, u32)> = r.sent.iter().filter_map(|f| match f {
+        ToDaemon::Used { action, turn, .. } => Some((action.clone(), *turn)),
+        _ => None,
+    }).collect();
+    assert_eq!(used, vec![("prompt:m2/human".to_owned(), 2)]);
 }

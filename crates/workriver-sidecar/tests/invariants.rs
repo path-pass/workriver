@@ -173,6 +173,8 @@ struct History {
     late_ask: bool,
     /// Refused with a `then` other than `stay`: it takes nothing again.
     no_take: bool,
+    /// The present connection was refused: it binds nothing, and carries nothing more.
+    refused_here: bool,
     /// The `ask` being given answered a `take` that said `free`.
     ask_free: bool,
     // What was checked.
@@ -275,6 +277,7 @@ impl History {
             in_flight: Vec::new(),
             late_ask: false,
             no_take: false,
+            refused_here: false,
             ask_free: false,
             close_read: false,
             prompt_writes: HashMap::new(),
@@ -780,6 +783,7 @@ impl History {
             30 if self.rng.u8(..4) == 0 && self.connected && self.events_sent => {
                 let then = ["close", "after_turn", "stay", "unknown"][self.rng.usize(..4)];
                 self.input(Input::Frame(FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: Some(then.into()) }));
+                self.refused_here = true;
                 if then != "stay" {
                     self.no_take = true;
                 }
@@ -1139,7 +1143,9 @@ impl History {
             .filter(|f| !matches!(f, ToDaemon::Outcome { again: true, .. } | ToDaemon::Hello(_) | ToDaemon::Take { .. } | ToDaemon::Head { .. }))
             .map(|f| shape(&serde_json::from_str::<Value>(&f.encode()).unwrap()))
             .collect();
-        let cut = matches!((self.exit_at, self.budget), (Some(x), Some(b)) if x >= b);
+        // A refused connection is no binding: it carries nothing after its refusal, and the
+        // rest comes at the next binding's `events` (3.2).
+        let cut = matches!((self.exit_at, self.budget), (Some(x), Some(b)) if x >= b) || std::mem::take(&mut self.refused_here);
         let ok = if cut { want.starts_with(&sent) } else { sent == want };
         if !ok {
             self.violate("replay", &format!("the connection carried\n{sent:?}\nwhere the file says\n{want:?}\n(after {after}, floor {floor}, head {head}, exit {:?} before the close's time was up: {})", self.exit_at.map(|x| x.duration_since(self.budget.unwrap_or(x))), !cut));
@@ -1453,6 +1459,7 @@ fn rows_of(r: &Rig, raw: bool) -> Vec<Row> {
         out.extend(page.into_iter().map(|i| match i {
             Item::Row(r) => r,
             Item::Large { .. } => panic!("a row too large for a page in a test"),
+            Item::Unreadable { seq } => panic!("row {seq} unreadable in a test"),
         }));
     }
     out

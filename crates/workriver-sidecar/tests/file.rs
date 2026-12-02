@@ -52,9 +52,10 @@ fn the_evidence_is_read_from_the_row_of_the_generation_asked() {
 }
 
 #[test]
-fn an_older_format_1_file_gets_the_action_key_of_its_generation() {
-    // A format-1 file written when an action row was keyed by its id alone: a writer gives
-    // it the key (id, generation), its rows kept; the format does not change.
+fn a_file_of_another_format_is_unreadable_to_every_reader() {
+    // What an action row's key means is part of the format (B4): a file of format 1, keyed
+    // by the id alone, is another format. No writer opens it and no reader reads a mark or
+    // its absence in it: it is unreadable, which is no evidence (unknown), never "no mark".
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("output.sqlite");
     {
@@ -64,18 +65,23 @@ fn an_older_format_1_file_gets_the_action_key_of_its_generation() {
              INSERT INTO meta VALUES ('format', '1');
              CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL, raw TEXT);
              CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
-             INSERT INTO action VALUES ('prompt:m1/human', 1, 'prompt', '{}', 'accepted', '{\"not_written\":\"harness_gone\"}', NULL, 't');",
+             INSERT INTO action VALUES ('prompt:m1/human', 1, 'prompt', '{}', 'accepted', NULL, NULL, 't');",
         )
         .unwrap();
     }
-    {
-        let mut r = Rig::on(&path, 2);
-        r.up();
-        r.ask(prompt("prompt:m1/human", 2, "quick"));
-        assert_eq!(r.prompt_writes("prompt:m1/human"), 1);
+    let before = std::fs::read(&path).unwrap();
+    assert!(matches!(Writer::open(&path, 2), Err(OpenError::Format(f)) if f == "1"));
+    assert_eq!(std::fs::read(&path).unwrap(), before, "the file was written to");
+    assert!(Reader::open(&path).is_err());
+    for g in [1, 2] {
+        assert_eq!(Reader::evidence_at(&path, g, "prompt:m1/human"), Evidence::Unreadable);
     }
-    assert_eq!(Reader::evidence_at(&path, 1, "prompt:m1/human"), Evidence::NoMark(Some(Unwritten::HarnessGone)));
-    assert_eq!(Reader::evidence_at(&path, 2, "prompt:m1/human"), Evidence::Marked);
+    // A file this version makes is of its format.
+    let made = dir.path().join("made.sqlite");
+    Writer::open(&made, 1).unwrap();
+    let f: String = rusqlite::Connection::open(&made).unwrap().query_row("SELECT value FROM meta WHERE key = 'format'", [], |r| r.get(0)).unwrap();
+    assert_eq!(f, workriver_sidecar::file::FORMAT);
+    assert_eq!(f, "2");
 }
 
 #[test]
@@ -123,37 +129,15 @@ fn a_file_of_a_format_this_version_does_not_know_is_not_touched() {
     {
         // A later version's file, in its own journal mode.
         let c = rusqlite::Connection::open(&path).unwrap();
-        c.execute_batch("PRAGMA journal_mode = DELETE; CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '2'); CREATE TABLE later(x);").unwrap();
+        c.execute_batch("PRAGMA journal_mode = DELETE; CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '3'); CREATE TABLE later(x);").unwrap();
     }
     let before = std::fs::read(&path).unwrap();
-    assert!(matches!(Writer::open(&path, 1), Err(OpenError::Format(f)) if f == "2"));
+    assert!(matches!(Writer::open(&path, 1), Err(OpenError::Format(f)) if f == "3"));
     assert!(Reader::open(&path).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before, "the file was written to");
     let mode: String = rusqlite::Connection::open(&path).unwrap().query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!(mode, "delete");
     assert!(!dir.path().join("output.sqlite-wal").exists());
-}
-
-#[test]
-fn a_file_of_format_1_without_frames_gets_the_column() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("output.sqlite");
-    {
-        // The file as the first build of N2.1 made it.
-        let c = rusqlite::Connection::open(&path).unwrap();
-        c.execute_batch(
-            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '1');
-             CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
-             CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
-             INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'message', 't', '{}');",
-        )
-        .unwrap();
-    }
-    let (mut w, loaded) = Writer::open(&path, 2).unwrap();
-    assert_eq!(loaded.head, 1);
-    w.commit(&Tx { rows: vec![Row { raw: Some(b"{\"x\":1}".to_vec()), ..row(2, "frame", json!({})) }], actions: vec![] }).unwrap();
-    let got = Reader::open(&path).unwrap().read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap();
-    assert_eq!(rows(got).iter().map(|r| r.raw.clone()).collect::<Vec<_>>(), vec![None, Some(b"{\"x\":1}".to_vec())]);
 }
 
 #[test]
@@ -271,31 +255,6 @@ fn a_new_generation_loads_no_earlier_request_body() {
 }
 
 #[test]
-fn an_older_format_1_file_without_frames_is_read_before_any_writer_opens_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("output.sqlite");
-    {
-        let c = rusqlite::Connection::open(&path).unwrap();
-        c.execute_batch(
-            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '1');
-             CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
-             CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
-             INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'message', 't', '{\"text\":\"hi\"}');",
-        )
-        .unwrap();
-    }
-    let r = Reader::open(&path).unwrap();
-    assert_eq!(rows(r.page(Page::After(0), 10).unwrap()).len(), 1);
-    let with_frames = rows(r.read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap());
-    assert_eq!(with_frames.iter().map(|x| x.raw.clone()).collect::<Vec<_>>(), vec![None]);
-    assert!(r.part(1, Part::Raw, 0, 10).unwrap().is_empty());
-    assert_eq!(r.part(1, Part::Body, 0, 6).unwrap(), b"{\"text".to_vec());
-    // Read-only: the file is as it was.
-    let has_raw: bool = rusqlite::Connection::open(&path).unwrap().query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('event') WHERE name = 'raw')", [], |x| x.get(0)).unwrap();
-    assert!(!has_raw);
-}
-
-#[test]
 fn positions_beyond_the_signed_range_neither_alias_nor_omit_a_row() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("output.sqlite");
@@ -326,63 +285,6 @@ fn a_recorded_close_that_lacks_its_lists_is_unreadable() {
     assert_eq!(r.evidence(1, "close:a/1"), Evidence::Unreadable);
     assert_eq!(r.evidence(1, "close:b/1"), Evidence::Unreadable);
     assert!(matches!(r.evidence(1, "close:c/1"), Evidence::Closed(_)));
-}
-
-#[test]
-fn a_reader_open_before_a_writer_adds_frames_sees_them() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("output.sqlite");
-    {
-        let c = rusqlite::Connection::open(&path).unwrap();
-        c.execute_batch(
-            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '1');
-             CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
-             CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
-             INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'message', 't', '{}');",
-        )
-        .unwrap();
-    }
-    let r = Reader::open(&path).unwrap();
-    assert!(r.part(1, Part::Raw, 0, 10).unwrap().is_empty());
-    // A writer of this version opens the file and writes a frame.
-    let (mut w, _) = Writer::open(&path, 2).unwrap();
-    w.commit(&Tx { rows: vec![Row { raw: Some(b"{\"x\":1}".to_vec()), ..row(2, "frame", json!({})) }], actions: vec![] }).unwrap();
-    let got = rows(r.read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap());
-    assert_eq!(got.iter().map(|x| x.raw.clone()).collect::<Vec<_>>(), vec![None, Some(b"{\"x\":1}".to_vec())]);
-    assert_eq!(r.part(2, Part::Raw, 0, 10).unwrap(), b"{\"x\":1}".to_vec());
-}
-
-#[test]
-fn a_frame_committed_with_the_column_during_a_read_is_not_read_without_its_bytes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("output.sqlite");
-    {
-        let c = rusqlite::Connection::open(&path).unwrap();
-        c.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '1');
-             CREATE TABLE event(seq INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL, turn INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
-             CREATE TABLE action(id TEXT PRIMARY KEY, generation INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, seq INTEGER, at TEXT NOT NULL);
-             INSERT INTO event(generation, turn, kind, at, body) VALUES (1, 0, 'message', 't', '{}');",
-        )
-        .unwrap();
-    }
-    let r = Reader::open(&path).unwrap();
-    // Between the read's look at the schema (no column yet) and its rows, a writer of this
-    // version adds the column and commits a frame.
-    let p = path.clone();
-    r.between(move || {
-        let (mut w, _) = Writer::open(&p, 2).unwrap();
-        w.commit(&Tx { rows: vec![Row { raw: Some(b"{\"x\":1}".to_vec()), ..row(2, "frame", json!({})) }], actions: vec![] }).unwrap();
-    });
-    let first = rows(r.read(&Read { raw: true, ..Read::page(Page::After(0), 10) }).unwrap());
-    // Whatever the read returns of that row has its bytes; a row it did not see comes next.
-    assert!(first.iter().all(|x| x.seq != 2 || x.raw.is_some()), "{first:?}");
-    r.between(|| {});
-    let after = first.last().map(|x| x.seq).unwrap_or(0);
-    let next = rows(r.read(&Read { raw: true, ..Read::page(Page::After(after), 10) }).unwrap());
-    let all: Vec<Option<Vec<u8>>> = first.iter().chain(&next).map(|x| x.raw.clone()).collect();
-    assert_eq!(all, vec![None, Some(b"{\"x\":1}".to_vec())]);
 }
 
 /// A generation's file after its sidecar was killed: what the rig wrote, the rig dropped.
@@ -566,4 +468,43 @@ fn the_notices_of_a_dead_generation_come_in_pages_bounded_in_bytes() {
     assert_eq!(all, vec![1, 2, 3, 5, 6]);
     let Some(ToDaemon::PendingAdded(a)) = rd.notices(1, 4, 100).unwrap().notices.first().cloned() else { panic!() };
     assert_eq!(a.pending.summary.len(), PAGE_BYTES + 10);
+}
+
+#[test]
+fn a_row_whose_header_cannot_be_read_gives_nothing_and_the_position_moves_past_it() {
+    // An unreadable record is one whose body or whose header cannot be read (B3): it gives
+    // nothing, and the readable rows around it are read. A failure of the read itself is
+    // another thing, and stays an error.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    dead_generation(&path, 1, |r| {
+        r.ask(prompt("prompt:m1/human", 1, "quick"));
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+    });
+    let head = Reader::open(&path).unwrap().head().unwrap();
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        let ins = |seq: u64, turn: &dyn rusqlite::ToSql, kind: &dyn rusqlite::ToSql, body: &dyn rusqlite::ToSql| {
+            c.execute("INSERT INTO event(seq, generation, turn, kind, at, body) VALUES (?1, 1, ?2, ?3, 't', ?4)", rusqlite::params![seq as i64, turn, kind, body]).unwrap();
+        };
+        ins(head + 1, &1, &"compacted", &"{}");
+        // A turn beyond a turn's range; a turn that is text; a body that is bytes.
+        ins(head + 2, &4294967297i64, &"compacted", &"{}");
+        ins(head + 3, &"one", &"used", &r#"{"action": "prompt:m1/human", "turn": 1}"#);
+        ins(head + 4, &1, &"compacted", &b"{}".to_vec());
+        ins(head + 5, &1, &"compacted", &"{}");
+    }
+    let rd = Reader::open(&path).unwrap();
+    let page = rd.notices(1, head, 100).unwrap();
+    assert!(matches!(&page.notices[..], [ToDaemon::Compacted { seq: a }, ToDaemon::Compacted { seq: b }] if *a == head + 1 && *b == head + 5), "{:?}", page.notices);
+    assert_eq!(page.last, Some(head + 5));
+    // The page reader passes them too, and the evidence reads past a damaged `used`.
+    assert_eq!(rd.page(Page::After(head), 10).unwrap().iter().map(Item::seq).collect::<Vec<_>>(), vec![head + 1, head + 2, head + 3, head + 4, head + 5]);
+    assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::Echo { turn: 1 });
+    // A writer of a later generation opens the file whatever its rows are.
+    assert!(Writer::open(&path, 1).is_ok());
+    // The read itself failing is an error, never a page of nothing.
+    rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE event").unwrap();
+    assert!(rd.notices(1, head, 100).is_err());
 }
