@@ -173,42 +173,6 @@ impl Node {
         self.read(|v| self.chat.full(v, &user(), id.clone())).unwrap()
     }
 
-    pub fn next(&self, scope: &Scope) -> Option<Pending> {
-        self.read(|v| self.chat.next_for(v, scope, Inputs::Open)).unwrap()
-    }
-
-    pub fn next_held(&self, scope: &Scope) -> Option<Pending> {
-        self.read(|v| self.chat.next_for(v, scope, Inputs::Held)).unwrap()
-    }
-
-    pub fn accept(&self, side: &Side, d: &DeliveryKey, scope: &Scope, generation: u32, outcome: Accept) -> Result<Taken> {
-        self.accept_with(side, d, Some(Target { scope, generation }), outcome, Inputs::Open)
-    }
-
-    pub fn accept_with(&self, side: &Side, d: &DeliveryKey, target: Option<Target<'_>>, outcome: Accept, inputs: Inputs) -> Result<Taken> {
-        self.write(side, |u| self.chat.accept(u, d.clone(), target, outcome, inputs))
-    }
-
-    pub fn confirm(&self, side: &Side, d: &DeliveryKey, turn: &Turn) -> Result<()> {
-        self.write(side, |u| self.chat.confirm(u, d.clone(), turn.clone(), Confirm::Handed))
-    }
-
-    pub fn ended(&self, side: &Side, turn: &Turn, by: Option<&DeliveryKey>, posts: Posts) -> Result<()> {
-        self.write(side, |u| self.chat.turn_ended(u, turn.clone(), by.cloned(), posts))
-    }
-
-    pub fn end(&self, side: &Side, d: &DeliveryKey, reason: Reason) -> Result<()> {
-        self.write(side, |u| self.chat.end_unconfirmed(u, d.clone(), reason))
-    }
-
-    pub fn receipt(&self, id: &MessageId) -> Option<Receipt> {
-        self.full(id).receipt
-    }
-
-    pub fn in_progress(&self, side: &Side) -> Vec<InProgress> {
-        self.read(|v| self.chat.in_progress(v, side)).unwrap()
-    }
-
     pub fn order_arrived(&self, side: &Side, limit: u32) -> u32 {
         self.write(side, |u| self.chat.order_arrived(u, side, limit)).unwrap()
     }
@@ -333,10 +297,6 @@ pub fn to_manager() -> Routing {
 
 pub fn to_user() -> Routing {
     Routing { recipient: Some(Recipient::Human), side: None, ord: None }
-}
-
-pub fn key(id: &MessageId, a: &str) -> DeliveryKey {
-    DeliveryKey { message: id.clone(), recipient: Recipient::Agent(agent(a)) }
 }
 
 pub fn turn(a: &str, generation: u32, n: u32) -> Turn {

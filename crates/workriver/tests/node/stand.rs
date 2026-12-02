@@ -74,6 +74,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'sta
         (Some("merge"), _) if text.starts_with("Your turn") => "merge_turn",
         (Some("merge"), _) => "merge_returned",
         (Some("merge_result"), _) => "merge_result",
+        (Some("delivery_failed"), _) => "delivery_failed",
         (Some(other), _) => panic!("a record kind no post writes: {other}"),
         (None, _) => "text",
     }

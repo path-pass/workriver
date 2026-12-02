@@ -69,6 +69,11 @@ id!(
     /// An input's id (inputs.md 1.1): a gate's answer names it.
     InputId: "input id"
 );
+id!(
+    /// A thing sent to an agent, as its delivery names it (delivery.md 1): the id of its
+    /// message, answer or order row, or one made for a thing that has no row of its own.
+    ThingId: "thing id"
+);
 
 /// A new id of a record this machine writes, for the ids `workriver-unit` holds (which
 /// only parse there): `AgentId::new()` with this trait in scope.

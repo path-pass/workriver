@@ -1,0 +1,212 @@
+//! `delivery` over a [`World`]: the facts of its objects as a small model the test sets
+//! (what `agents` and `inputs` will answer: an agent's present generation, the fence, the
+//! requests that ended, the take-backs of things that are not messages), and its notices
+//! through chat, as `node` will put them together.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+use workriver::delivery::{self, Answer, Deliveries, Delivery, Kind, Object, Objects, Reason};
+use workriver::ids::{AgentId, ThingId};
+use workriver_chat::Recipient;
+use workriver_store::{Sqlite, Unit, View};
+use workriver_unit::{Backend, Fault};
+
+use super::world::World;
+
+/// What the objects' owners would answer, as the test sets it.
+#[derive(Default)]
+pub struct Model {
+    /// Each agent's present generation; an agent not here is not on this side, unless
+    /// `everyone` is set.
+    pub present: HashMap<AgentId, u32>,
+    /// Every agent not in `present` is there at generation 1 (a world whose agents the test
+    /// does not list one by one).
+    pub everyone: bool,
+    /// A close of that generation has arrived (inputs.md 2.4), as the fence records it.
+    pub fenced: HashSet<(AgentId, u32)>,
+    /// The generations known closed: a close of one of them is known true at once.
+    pub closed: HashSet<(AgentId, u32)>,
+    /// Requests that ended or were answered.
+    pub ended: HashSet<String>,
+    /// Turns that ended, of (agent, generation).
+    pub turns_ended: HashSet<(AgentId, u32, u32)>,
+    /// The take-backs asked of things that are not messages.
+    pub void: HashSet<ThingId>,
+    /// The holder of the teamlead role of the team, and of the manager role, if any.
+    pub teamlead: Option<AgentId>,
+    pub manager: Option<AgentId>,
+}
+
+#[derive(Default)]
+pub struct TestObjects(pub Mutex<Model>);
+
+impl TestObjects {
+    pub fn with<T>(&self, f: impl FnOnce(&mut Model) -> T) -> T {
+        f(&mut self.0.lock().unwrap())
+    }
+}
+
+fn agent_of(m: &Model, d: &Delivery) -> Option<AgentId> {
+    match (&d.recipient, &d.agent) {
+        (_, Some(a)) => Some(a.clone()),
+        (Some(Recipient::Agent(a)), _) => Some(a.clone()),
+        (Some(Recipient::Teamlead), None) => m.teamlead.clone(),
+        (Some(Recipient::Manager), None) => m.manager.clone(),
+        _ => None,
+    }
+}
+
+impl Objects<Sqlite> for TestObjects {
+    fn object(&self, _: &View<'_>, d: &Delivery) -> Result<Object, Fault> {
+        let m = self.0.lock().unwrap();
+        let Some(agent) = agent_of(&m, d) else { return Ok(Object::NoHolder) };
+        let Some(present) = m.present.get(&agent).copied().or(m.everyone.then_some(1)) else { return Ok(Object::Gone(vec![Reason::NoTarget])) };
+        let named = d.generation.unwrap_or(present);
+        if d.kind == Kind::Close {
+            return Ok(if m.closed.contains(&(agent.clone(), named)) {
+                Object::Done
+            } else if named != present {
+                Object::Gone(vec![Reason::AgentRestarted])
+            } else {
+                Object::There(agent)
+            });
+        }
+        let mut gone = Vec::new();
+        if m.fenced.contains(&(agent.clone(), present)) || m.closed.contains(&(agent.clone(), present)) {
+            gone.push(Reason::AgentClosed);
+        }
+        if named != present {
+            gone.push(Reason::AgentRestarted);
+        }
+        if d.request.as_ref().is_some_and(|r| m.ended.contains(r)) {
+            gone.push(Reason::RequestEnded);
+        }
+        if d.kind == Kind::Stop && m.turns_ended.contains(&(agent.clone(), named, d.turn.unwrap_or(0))) {
+            gone.push(Reason::TurnEnded);
+        }
+        if !gone.is_empty() {
+            // A role whose holder is closed has no holder: the message waits unclaimed.
+            if matches!(d.recipient, Some(Recipient::Teamlead | Recipient::Manager)) && gone == [Reason::AgentClosed] {
+                return Ok(Object::NoHolder);
+            }
+            return Ok(Object::Gone(gone));
+        }
+        Ok(Object::There(agent))
+    }
+
+    fn void(&self, _: &View<'_>, d: &Delivery) -> Result<bool, Fault> {
+        Ok(self.0.lock().unwrap().void.contains(&d.thing))
+    }
+
+    fn answer(&self, _: &View<'_>, d: &Delivery) -> Result<Option<Answer>, Fault> {
+        Ok(d.request.as_ref().map(|_| Answer::Option("accept".into())))
+    }
+
+    fn fence(&self, _: &mut Unit<'_>, close: &Delivery) -> Result<(), Fault> {
+        let (a, g) = (close.agent.clone().unwrap(), close.generation.unwrap());
+        self.0.lock().unwrap().fenced.insert((a, g));
+        Ok(())
+    }
+
+    fn unfence(&self, _: &mut Unit<'_>, close: &Delivery) -> Result<(), Fault> {
+        let (a, g) = (close.agent.clone().unwrap(), close.generation.unwrap());
+        self.0.lock().unwrap().fenced.remove(&(a, g));
+        Ok(())
+    }
+}
+
+/// A world with `delivery` over it: the objects the test sets and the notices through chat.
+pub struct Keeper {
+    pub w: World,
+    pub objects: &'static TestObjects,
+    pub notices: &'static delivery::ChatNotices<'static, Sqlite>,
+}
+
+impl Keeper {
+    pub fn new() -> Keeper {
+        Keeper::over(World::new())
+    }
+
+    /// `delivery` over a world the caller made.
+    pub fn over(w: World) -> Keeper {
+        let objects: &'static TestObjects = Box::leak(Box::default());
+        let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, counter: w.n.stand, facts: w.n.stand }));
+        objects.with(|m| {
+            m.present.insert(w.manager.id.clone(), 1);
+            m.manager = Some(w.manager.id.clone());
+        });
+        Keeper { w, objects, notices }
+    }
+
+    pub fn d(&self) -> Deliveries<'_, Sqlite> {
+        Deliveries { b: self.w.n.b, chat: self.w.n.chat, objects: self.objects, notices: self.notices, facts: self.w.n.stand }
+    }
+}
+
+/// The team the deliveries go to, on this machine, and its workers.
+pub struct Crew {
+    pub team: super::world::Team,
+    pub x: workriver::access::AgentRef,
+    pub y: workriver::access::AgentRef,
+}
+
+impl Keeper {
+    /// A team of this machine with two workers, each at generation 1 in the model.
+    pub fn crew(&self) -> Crew {
+        let team = self.w.team("delivered");
+        let (x, _) = self.w.worker(&team, &super::world::model("codex", None));
+        let (y, _) = self.w.worker(&team, &super::world::model("codex", None));
+        self.objects.with(|m| {
+            for a in [&x.id, &y.id, &team.lead.id] {
+                m.present.insert(a.clone(), 1);
+            }
+            m.teamlead = Some(team.lead.id.clone());
+        });
+        Crew { team, x, y }
+    }
+
+    pub fn me(&self) -> workriver_unit::Side {
+        workriver_unit::Side::Machine(self.w.n.me.clone())
+    }
+
+    /// Posts `text` in the team's channel as `who`, to `to`, from the side a post of that
+    /// author is written on (the user's and the manager's in P, with an `ord`).
+    pub fn post(&self, crew: &Crew, who: workriver_chat::Who, to: Recipient, text: &str) -> workriver::ids::MessageId {
+        use workriver_chat::{AuthorTurn, Channel, Place, Places, Routing, Scope, Who};
+        use workriver_unit::Side;
+        let n = &self.w.n;
+        let hub = n.b.read(|v| workriver::access::chat::hub(n.b, v)).unwrap();
+        let side = match &who {
+            Who::Human | Who::Agent { role: workriver::access::Role::Manager, .. } => Side::Project,
+            _ => self.me(),
+        };
+        let at = match &to {
+            Recipient::Manager => Side::Project,
+            Recipient::Agent(a) if *a == self.w.manager.id => Side::Project,
+            Recipient::Human => side.clone(),
+            _ => self.me(),
+        };
+        let scope = Scope { who, read: Places::All, post: Places::All, hub };
+        let place = Place { channel: Channel::Intent(crew.team.intent.clone()), root: None };
+        n.b.write(&side, |u| {
+            let ord = if side == Side::Project { Some(workriver::inputs::Counter::next_ord(n.stand, u)?) } else { None };
+            let routing = Routing { side: (to != Recipient::Human).then(|| at.clone()), recipient: Some(to.clone()), ord };
+            n.chat.post(u, &scope, place.clone(), text, routing, AuthorTurn(None), None).map_err(workriver::access::Error::from)
+        })
+        .unwrap()
+    }
+
+    /// Everything addressed to `side` arrives (P's as current).
+    pub fn arrive(&self, side: &workriver_unit::Side) -> delivery::Done {
+        self.d().arrive_messages(side, true, 500).unwrap()
+    }
+
+    pub fn row(&self, side: &workriver_unit::Side, thing: &ThingId) -> Delivery {
+        self.w.n.b.read(|v| self.d().delivery(v, side, thing)).unwrap().unwrap_or_else(|| panic!("no delivery of {thing}"))
+    }
+}
+
+pub fn thing(m: &workriver::ids::MessageId) -> ThingId {
+    ThingId::parse(m.as_str()).unwrap()
+}

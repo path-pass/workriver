@@ -35,8 +35,9 @@ fn an_agent_without_an_at_prompts_nobody_and_a_name_in_the_text_is_no_at() {
     let n = node(X);
     let id = n.post(&on(X), &worker(), intent_main(), &format!("done; <@agent:{LEAD}> please look, @manager"), Routing::default(), AuthorTurn(None)).unwrap();
     assert_eq!((n.full(&id).recipient, n.full(&id).recipient_side), (None, None));
-    assert_eq!(n.next(&lead()), None);
-    assert_eq!(n.next(&manager()), None);
+    for (side, source) in [(on(X), Source::Machine), (Side::Project, Source::Machine)] {
+        assert_eq!(n.read(|v| n.chat.addressed(v, &side, source, None, 10)).unwrap(), vec![]);
+    }
 }
 
 #[test]
@@ -79,7 +80,8 @@ fn the_ord_goes_with_the_side_the_unit_writes_for() {
     let local = n.post(&on(X), &lead(), intent_main(), "team", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
     let input = n.post(&Side::Project, &user(), intent_main(), "input", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
     assert_eq!((n.full(&local).ord, n.full(&input).ord.is_some()), (None, true));
-    assert_eq!(n.next(&worker()).unwrap().key.message, input, "an input precedes the team's messages");
+    let arrived = |source| n.read(|v| n.chat.addressed(v, &on(X), source, None, 10)).unwrap().into_iter().map(|a| a.message).collect::<Vec<_>>();
+    assert_eq!((arrived(Source::Project), arrived(Source::Machine)), (vec![input], vec![local]), "an input arrives by its ord, the team's message as it came");
 }
 
 #[test]
@@ -150,21 +152,4 @@ fn the_turn_of_a_post_is_the_authors_or_none() {
     assert_eq!(n.full(&id).author_turn, None);
     assert_eq!(refused(n.post(&on(X), &worker(), intent_main(), "x", Routing::default(), certain(LEAD, 1, 1))), Refusal::TurnOfAnother);
     assert_eq!(refused(n.post(&Side::Project, &user(), project_main(), "x", to_manager(), certain(LEAD, 1, 1))), Refusal::TurnOfAnother);
-}
-
-#[test]
-fn an_answer_that_names_no_place_goes_where_its_bound_delivery_is() {
-    let n = node(X);
-    let place = |t: &Turn| n.read(|v| n.chat.answer_place(v, &worker(), t)).unwrap();
-    assert_eq!(place(&turn(WORKER, 1, 3)), None);
-    let root = n.make_task(&on(X), "t1", false).unwrap();
-    let ask = n.post(&on(X), &lead(), in_thread(&root), "please do it", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
-    let p = n.next(&worker()).unwrap();
-    assert_eq!(p.key.message, ask);
-    assert_eq!(n.accept(&on(X), &p.key, &worker(), 1, Accept::Accepted), Ok(Taken::Accepted));
-    assert_eq!(place(&turn(WORKER, 1, 3)), None, "accepted, not yet bound to a turn: not certain");
-    n.confirm(&on(X), &p.key, &turn(WORKER, 1, 3)).unwrap();
-    assert_eq!(place(&turn(WORKER, 1, 3)), Some(in_thread(&root)));
-    assert_eq!(place(&turn(WORKER, 1, 4)), None, "another turn of the same agent is not that delivery's");
-    assert_eq!(refused(n.read(|v| n.chat.answer_place(v, &lead(), &turn(WORKER, 1, 3)))), Refusal::TurnOfAnother);
 }

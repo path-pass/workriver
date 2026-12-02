@@ -22,6 +22,7 @@ pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 
 pub mod stand;
 pub mod world;
+pub mod deliver;
 
 pub use stand::Stand;
 
@@ -49,7 +50,7 @@ fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
 /// The modules' schema as `node` puts it together: chat's whole share is one call.
 pub fn schema() -> Schema {
     let tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat();
-    Schema::new(vec![Version { tables, step: v1 }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
+    Schema::new(vec![Version { tables, step: v1 }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap().with_part(workriver::delivery::sqlite::part()).unwrap()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests

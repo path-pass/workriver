@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use node::*;
 use workriver::access::chat::{self, Channel, Hub, Place, PlaceFacts, Places, Recipient, Routing, Scope};
 use workriver::access::{self, AccessChanged, AccessStore, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
-use workriver_chat::AuthorTurn;
 use workriver::ids::{AgentId, Fresh, IntentId, ProjectId, TaskId};
 use workriver_unit::{Backend, Side};
 
@@ -369,17 +368,17 @@ fn a_blind_worker_names_its_teamlead_or_nobody() {
 }
 
 #[test]
-fn a_post_that_names_its_place_keeps_it_and_one_with_no_place_and_no_turn_is_refused() {
+fn a_post_that_names_its_place_keeps_it_and_one_with_no_place_and_no_message_of_its_turn_is_refused() {
     let w = chat_world();
     let n = &w.n;
     let worker = scope(n, &n.agent_caller(&w.worker, None)).unwrap();
-    let named = n.b.read(|v| chat::post_place(n.chat, v, &worker, Some(w.thread()), &AuthorTurn(None))).unwrap();
+    let named = n.b.read(|v| chat::post_place(n.chat, v, &worker, Some(w.thread()), None)).unwrap();
     assert_eq!(named, w.thread());
-    let r = n.b.read(|v| chat::post_place(n.chat, v, &worker, None, &AuthorTurn(None)));
+    // No message `delivery` knows the turn was taken in: the place is not known for certain.
+    let r = n.b.read(|v| chat::post_place(n.chat, v, &worker, None, None));
     assert!(matches!(&r, Err(Error::Invalid(why)) if why.contains("name the place")), "{r:?}");
-    // A turn bound to no delivery: chat does not know the place for certain.
-    let turn = workriver_chat::Turn { agent: w.worker.id.clone(), generation: 1, n: 7 };
-    let r = n.b.read(|v| chat::post_place(n.chat, v, &worker, None, &AuthorTurn(Some(turn.clone()))));
+    // A message that is not here, or not one the author may read, gives no place either.
+    let r = n.b.read(|v| chat::post_place(n.chat, v, &worker, None, Some(&node::message_id())));
     assert!(matches!(&r, Err(Error::Invalid(why)) if why.contains("name the place")), "{r:?}");
 }
 

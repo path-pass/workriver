@@ -1,0 +1,363 @@
+//! The SQLite adapter of `delivery`: the only code of `delivery` that names the store, SQL,
+//! a table or a column. Its share of the schema is [`part`]: `delivery` and `counter`
+//! (registered for either kind of stream: P's rows for the page machine's side, a machine's
+//! for its own; data.md 6.2) and the local derived `delivery_seen` (data.md 6.3).
+//!
+//! `counter` is the inputs' table (data.md 6.2: `ord` and `arrival`); its slice is not built,
+//! so `delivery` registers it with its `arrival` rows until `inputs` owns it.
+
+use workriver_chat::{Recipient, Reply, Source};
+use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
+use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
+use workriver_unit::{Fault, FaultKind, MachineId, Side};
+
+use super::store::{Delivery, DeliveryChanged, Origin, Own, Port};
+use super::table::{Kind, Reason, Sender, State};
+use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
+
+const DELIVERY: Table = Table {
+    name: "delivery",
+    columns: &[
+        "thing_id", "owner", "created_at", "updated_at", "kind", "origin", "by", "recipient", "project_id", "intent_id", "agent_id", "generation", "turn", "request", "order_no", "arrival_no", "state",
+        "reason", "handed_to", "not_made", "reply",
+    ],
+    key: &["thing_id", "owner"],
+    streams: Streams::Either,
+};
+
+const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either };
+
+/// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
+/// step that makes them, and its derived table.
+pub fn part() -> Part {
+    Part { versions: vec![Version { tables: vec![DELIVERY, COUNTER], step: create }], derived: &["delivery_seen"] }
+}
+
+/// Creates the tables and indexes (the step of schema version 1).
+fn create(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(
+        "CREATE TABLE delivery(
+             thing_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+             kind TEXT NOT NULL, origin TEXT NOT NULL, by TEXT NOT NULL, recipient TEXT,
+             project_id TEXT NOT NULL, intent_id TEXT, agent_id TEXT,
+             generation INTEGER, turn INTEGER, request TEXT,
+             order_no INTEGER NOT NULL, arrival_no INTEGER NOT NULL,
+             state TEXT NOT NULL, reason TEXT, handed_to INTEGER, not_made INTEGER NOT NULL DEFAULT 0, reply TEXT,
+             PRIMARY KEY (thing_id, owner));
+         CREATE INDEX delivery_waiting ON delivery(owner, agent_id, order_no, arrival_no) WHERE state = 'waiting';
+         CREATE INDEX delivery_progress ON delivery(owner, agent_id) WHERE state IN ('handed', 'taken');
+         CREATE INDEX delivery_unclaimed ON delivery(owner, recipient, project_id, intent_id, arrival_no) WHERE state = 'unclaimed';
+         CREATE INDEX delivery_unknown ON delivery(owner, agent_id, handed_to) WHERE state = 'unknown';
+         CREATE INDEX delivery_turn ON delivery(owner, agent_id, handed_to, turn) WHERE kind = 'message' AND turn IS NOT NULL;
+         CREATE TABLE counter(name TEXT NOT NULL, owner TEXT NOT NULL, next INTEGER NOT NULL, PRIMARY KEY (name, owner));
+         CREATE TABLE delivery_seen(source TEXT NOT NULL PRIMARY KEY, mark INTEGER NOT NULL);",
+    )
+}
+
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+const COLUMNS: &str = "thing_id, owner, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, order_no, arrival_no, state, reason, handed_to, not_made, reply";
+
+fn owner(side: &Side) -> String {
+    match side {
+        Side::Project => Stream::PROJECT.owner().to_string(),
+        Side::Machine(id) => Stream::machine(id).owner().to_string(),
+    }
+}
+
+fn broken(what: &str) -> Fault {
+    Fault::new(FaultKind::Broken, format!("a delivery row with {what} that delivery does not write"))
+}
+
+fn side_of(owner: &str) -> Result<Side, Fault> {
+    if owner == Stream::PROJECT.owner() {
+        return Ok(Side::Project);
+    }
+    MachineId::parse(owner).map(Side::Machine).map_err(|_| broken("an owner that is no side"))
+}
+
+fn parsed<T, E>(s: &str, parse: impl Fn(&str) -> Result<T, E>, what: &str) -> Result<T, Fault> {
+    parse(s).map_err(|_| broken(what))
+}
+
+const REPLIES: [(Reply, &str); 3] = [(Reply::Answered, "answered"), (Reply::NotAnswered, "not_answered"), (Reply::Ended, "ended")];
+
+fn reply_code(r: Reply) -> &'static str {
+    REPLIES.iter().find(|(x, _)| *x == r).map(|(_, c)| *c).unwrap_or("")
+}
+
+/// A row's values before their codes are checked, in [`COLUMNS`]' order.
+struct Raw {
+    thing: String,
+    owner: String,
+    kind: String,
+    origin: String,
+    by: String,
+    recipient: Option<String>,
+    project: String,
+    intent: Option<String>,
+    agent: Option<String>,
+    generation: Option<u32>,
+    turn: Option<u32>,
+    request: Option<String>,
+    order_no: u32,
+    arrival_no: i64,
+    state: String,
+    reason: Option<String>,
+    handed_to: Option<u32>,
+    not_made: u32,
+    reply: Option<String>,
+}
+
+fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
+    Ok(Raw {
+        thing: r.get(0)?,
+        owner: r.get(1)?,
+        kind: r.get(2)?,
+        origin: r.get(3)?,
+        by: r.get(4)?,
+        recipient: r.get(5)?,
+        project: r.get(6)?,
+        intent: r.get(7)?,
+        agent: r.get(8)?,
+        generation: r.get(9)?,
+        turn: r.get(10)?,
+        request: r.get(11)?,
+        order_no: r.get(12)?,
+        arrival_no: r.get(13)?,
+        state: r.get(14)?,
+        reason: r.get(15)?,
+        handed_to: r.get(16)?,
+        not_made: r.get(17)?,
+        reply: r.get(18)?,
+    })
+}
+
+fn delivery(r: Raw) -> Result<Delivery, Fault> {
+    Ok(Delivery {
+        kind: Kind::from_code(&r.kind).ok_or_else(|| broken("a kind"))?,
+        thing: parsed(&r.thing, ThingId::parse, "a thing id")?,
+        side: side_of(&r.owner)?,
+        origin: match r.origin.as_str() {
+            "row" => Origin::Row,
+            "local" => Origin::Local,
+            _ => return Err(broken("an origin")),
+        },
+        by: Sender::from_code(&r.by).ok_or_else(|| broken("a sender"))?,
+        recipient: r.recipient.as_deref().map(|c| Recipient::from_code(c).ok_or_else(|| broken("a recipient"))).transpose()?,
+        project: parsed(&r.project, ProjectId::parse, "a project id")?,
+        intent: r.intent.as_deref().map(|i| parsed(i, IntentId::parse, "an intent id")).transpose()?,
+        agent: r.agent.as_deref().map(|a| parsed(a, AgentId::parse, "an agent id")).transpose()?,
+        generation: r.generation,
+        turn: r.turn,
+        request: r.request,
+        order_no: r.order_no,
+        arrival_no: r.arrival_no,
+        state: State::from_code(&r.state).ok_or_else(|| broken("a state"))?,
+        reason: r.reason.as_deref().map(|c| Reason::from_code(c).ok_or_else(|| broken("a reason"))).transpose()?,
+        handed_to: r.handed_to,
+        not_made: r.not_made,
+        reply: r.reply.as_deref().map(|c| REPLIES.iter().find(|(_, x)| *x == c).map(|(r, _)| *r).ok_or_else(|| broken("a reply"))).transpose()?,
+    })
+}
+
+fn rows(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Delivery>, Fault> {
+    let mut st = conn.prepare_cached(sql).map_err(fault)?;
+    let raws = st.query_map(args, raw).map_err(fault)?.collect::<rusqlite::Result<Vec<_>>>().map_err(fault)?;
+    raws.into_iter().map(delivery).collect()
+}
+
+fn source_code(s: Source) -> &'static str {
+    match s {
+        Source::Project => "message:project",
+        Source::Machine => "message:machine",
+    }
+}
+
+impl Port for Sqlite {
+    fn put(&self, _: Own, unit: &mut Unit<'_>, d: &Delivery) -> Result<(), Fault> {
+        if *unit.side() != d.side {
+            return Err(Fault::new(FaultKind::Refused, "a delivery row is written by the side that keeps it"));
+        }
+        let me = unit.owner().to_string();
+        unit.conn()
+            .prepare_cached(&format!(
+                "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id,
+                                      generation, turn, request, order_no, arrival_no, state, reason, handed_to, not_made, reply)
+                 VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"
+            ))
+            .and_then(|mut st| {
+                st.execute(params![
+                    d.thing.as_str(),
+                    me,
+                    d.kind.code(),
+                    if d.origin == Origin::Row { "row" } else { "local" },
+                    d.by.code(),
+                    d.recipient.as_ref().map(Recipient::code),
+                    d.project.as_str(),
+                    d.intent.as_ref().map(|i| i.as_str()),
+                    d.agent.as_ref().map(|a| a.as_str()),
+                    d.generation,
+                    d.turn,
+                    d.request,
+                    d.order_no,
+                    d.arrival_no,
+                    d.state.code(),
+                    d.reason.map(Reason::code),
+                    d.handed_to,
+                    d.not_made,
+                    d.reply.map(reply_code),
+                ])
+            })
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn update(&self, _: Own, unit: &mut Unit<'_>, d: &Delivery) -> Result<(), Fault> {
+        if *unit.side() != d.side {
+            return Err(Fault::new(FaultKind::Refused, "a delivery row is changed by the side that keeps it"));
+        }
+        let me = unit.owner().to_string();
+        let n = unit
+            .conn()
+            .prepare_cached(&format!(
+                "UPDATE delivery SET state = ?3, reason = ?4, agent_id = ?5, turn = ?6, handed_to = ?7, not_made = ?8, reply = ?9,
+                                     updated_at = CASE WHEN state = ?3 THEN updated_at ELSE {NOW} END
+                  WHERE thing_id = ?1 AND owner = ?2"
+            ))
+            .and_then(|mut st| {
+                st.execute(params![
+                    d.thing.as_str(),
+                    me,
+                    d.state.code(),
+                    d.reason.map(Reason::code),
+                    d.agent.as_ref().map(|a| a.as_str()),
+                    d.turn,
+                    d.handed_to,
+                    d.not_made,
+                    d.reply.map(reply_code),
+                ])
+            })
+            .map_err(fault)?;
+        if n != 1 {
+            return Err(Fault::new(FaultKind::Broken, format!("an update of the delivery of {} changed {n} rows", d.thing)));
+        }
+        Ok(())
+    }
+
+    fn get(&self, _: Own, view: &View<'_>, side: &Side, thing: &ThingId) -> Result<Option<Delivery>, Fault> {
+        Ok(rows(view.conn(), &format!("SELECT {COLUMNS} FROM delivery WHERE thing_id = ?1 AND owner = ?2"), params![thing.as_str(), owner(side)])?.pop())
+    }
+
+    fn next_arrival(&self, _: Own, unit: &mut Unit<'_>) -> Result<i64, Fault> {
+        let me = unit.owner().to_string();
+        unit.conn()
+            .prepare_cached("INSERT INTO counter(name, owner, next) VALUES ('arrival', ?1, 2) ON CONFLICT(name, owner) DO UPDATE SET next = next + 1 RETURNING next - 1")
+            .and_then(|mut st| st.query_row([me], |r| r.get(0)))
+            .map_err(fault)
+    }
+
+    fn waiting(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId, after: Option<(u32, i64)>, limit: u32) -> Result<Vec<Delivery>, Fault> {
+        let (o, a) = after.map_or((-1, i64::MIN), |(o, a)| (i64::from(o), a));
+        rows(
+            view.conn(),
+            &format!(
+                "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_waiting
+                  WHERE owner = ?1 AND agent_id = ?2 AND state = 'waiting' AND (order_no, arrival_no) > (?3, ?4)
+                  ORDER BY order_no, arrival_no LIMIT ?5"
+            ),
+            params![owner(side), agent.as_str(), o, a, limit],
+        )
+    }
+
+    fn in_progress(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
+        rows(
+            view.conn(),
+            &format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_progress WHERE owner = ?1 AND agent_id = ?2 AND state IN ('handed', 'taken') ORDER BY order_no, arrival_no"),
+            params![owner(side), agent.as_str()],
+        )
+    }
+
+    fn unknown(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
+        rows(
+            view.conn(),
+            &format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_unknown WHERE owner = ?1 AND agent_id = ?2 AND handed_to = ?3 AND state = 'unknown'"),
+            params![owner(side), agent.as_str(), generation],
+        )
+    }
+
+    fn unclaimed(&self, _: Own, view: &View<'_>, side: &Side, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault> {
+        rows(
+            view.conn(),
+            &format!(
+                "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_unclaimed
+                  WHERE owner = ?1 AND recipient = ?2 AND project_id = ?3 AND intent_id IS ?4 AND state = 'unclaimed' AND arrival_no > ?5
+                  ORDER BY arrival_no LIMIT ?6"
+            ),
+            params![owner(side), role.code(), project.as_str(), intent.map(|i| i.as_str()), after.unwrap_or(i64::MIN), limit],
+        )
+    }
+
+    fn turn_message(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId, generation: u32, turn: u32) -> Result<Option<Delivery>, Fault> {
+        Ok(rows(
+            view.conn(),
+            &format!(
+                "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_turn
+                  WHERE owner = ?1 AND agent_id = ?2 AND handed_to = ?3 AND turn = ?4 AND kind = 'message' AND turn IS NOT NULL LIMIT 1"
+            ),
+            params![owner(side), agent.as_str(), generation, turn],
+        )?
+        .pop())
+    }
+
+    fn seen(&self, _: Own, view: &View<'_>, source: Source) -> Result<Option<i64>, Fault> {
+        view.conn()
+            .prepare_cached("SELECT mark FROM delivery_seen WHERE source = ?1")
+            .and_then(|mut st| st.query_row([source_code(source)], |r| r.get(0)).optional())
+            .map_err(fault)
+    }
+
+    fn put_seen(&self, _: Own, unit: &mut Unit<'_>, source: Source, mark: i64) -> Result<(), Fault> {
+        unit.conn()
+            .prepare_cached("INSERT INTO delivery_seen(source, mark) VALUES (?1, ?2) ON CONFLICT(source) DO UPDATE SET mark = max(mark, excluded.mark)")
+            .and_then(|mut st| st.execute(params![source_code(source), mark]))
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn unit_side(&self, _: Own, unit: &Unit<'_>) -> Side {
+        unit.side().clone()
+    }
+
+    fn watch(&self, _: Own, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>) {
+        self.on_commit(move |tables| {
+            if tables.iter().any(|t| t.eq_ignore_ascii_case("delivery")) {
+                f(DeliveryChanged { deliveries: true });
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(sql: &str) -> String {
+        let c = Connection::open_in_memory().unwrap();
+        create(&c).unwrap();
+        let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let unbound = vec![rusqlite::types::Value::Null; st.parameter_count()];
+        let rows: Vec<String> = st.query_map(rusqlite::params_from_iter(unbound), |r| r.get::<_, String>(3)).unwrap().map(Result::unwrap).collect();
+        rows.join("\n")
+    }
+
+    #[test]
+    fn the_reads_search_their_indexes_in_order() {
+        let next = format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_waiting WHERE owner = ?1 AND agent_id = ?2 AND state = 'waiting' AND (order_no, arrival_no) > (?3, ?4) ORDER BY order_no, arrival_no LIMIT ?5");
+        let p = plan(&next);
+        assert!(p.contains("SEARCH delivery USING INDEX delivery_waiting"), "{p}");
+        assert!(!p.contains("TEMP B-TREE"), "{p}");
+        let p = plan(&format!("SELECT {COLUMNS} FROM delivery INDEXED BY delivery_progress WHERE owner = ?1 AND agent_id = ?2 AND state IN ('handed', 'taken')"));
+        assert!(p.contains("SEARCH delivery USING INDEX delivery_progress"), "{p}");
+    }
+}
