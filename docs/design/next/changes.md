@@ -1,7 +1,165 @@
 # next: changes
 
-The main document is [README.md](README.md), "R" below. First revision 3.4 (several
-repositories); then revisions 3.3, 3.2 and 3.1; then revision 3's ledger.
+The main document is [README.md](README.md), "R" below. First revision 3.5 (one mechanism
+for everything sent to an agent); then revision 3.4 (several repositories); then revisions
+3.3, 3.2 and 3.1; then revision 3's ledger.
+
+# Revision 3.5
+
+One thing: the user's decisions 102 to 125. **Everything sent to an agent (a message, an
+answer, a stop, a close) goes through one mechanism with one set of states**, written in
+[delivery.md](delivery.md), a new file.
+
+**Why a layer was removed.** One sentence stood in the design as the user's: a message
+never interrupts a running turn. (It was not his: decision 116 corrects the record. It
+came from the manager's proposal of 2026-11-30.) Around it, review rounds had built a layer nobody had asked for: the daemon
+accepted a message only for an agent it saw idle, walked the waiting inputs to find the
+next one, ordered them "P first", and kept a delivery's progress and result in two columns
+with their own codes; the sidecar kept a queue of its own. The user asked why the daemon
+looks at an agent's idleness at all, said that the real fault was that delivery had no
+explicit state management, and had one message's life traced from first principles. The
+layer below is removed because it came from review rounds, not from the user, and because
+the state machine makes each part of it unnecessary. Nothing of it is kept beside the new
+mechanism.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| Where the mechanism is written | In four files: inputs.md §1.2 to §1.4, chat.md §3 and §4, runtime.md §12, sidecar.md §4.4 | One file. The others say what is their own and point to it | delivery.md |
+| A thing sent to an agent | A message had a `chat_delivery` row; an answer an `approval_receipt`; a stop and a close an `order_receipt`. Each had `progress` and `result` and its own rules | One row in `delivery`, one `state` of nine, for all four kinds, whoever wrote it | delivery.md §3; data.md §6.2 |
+| The states | `accepted`, `not_accepted`; `confirmed`, `unconfirmed`; a fixed list of reason codes read together with them | `unclaimed`, `waiting`, `handed`, `taken`, `effect`, `no_effect`, `unknown`, `taken_back`, `moot`; a reason on an end | delivery.md §3 |
+| Who changes a state | Described per kind, in prose, in several places | One table, rows 1 to 25 (with 6a, 6b, 6c, 14a, 17a, 18a), one actor per row. A state changes by a row of it or not at all | delivery.md §4 |
+| When the daemon acts | It accepted a message when it saw the agent idle, and looked again when the agent became idle | **Arrival asks nothing about any agent.** The sidecar sends `take` with its situation; the daemon commits `handed` and then gives one | delivery.md §2; runtime.md §12.1 |
+| What decides the next | The consumer walked the waiting inputs; chat's `next_for` chose by "P first, then channel heads, then `created_at` and `id`" | One query: the smallest order number, then the smallest arrival number, among those that fit the `take`. One partial index | delivery.md §6; data.md §6.2 |
+| The order | A rule in code over channels and streams | Two stored integers. `order_no`: close 100, stop 200, answer 300, messages 1000 (the user, the system), 2000 (a manager), 3000 (a teamlead), 4000 (a worker), computed once when the thing is written. `arrival_no`: a counter of the side that keeps the delivery | delivery.md §6 |
+| Where a message waits | In the database, and one more in the sidecar's memory (a held prompt, `busy`) | In the database only. The sidecar holds nothing it has not been given to act on now | sidecar.md §3, §4.4, §15 |
+| "Took effect" for a message | At the prompt's echo (`confirmed`) | At the model's first output in the turn the message started (decision 107). The echo is `taken`. A turn that ends with no output: `no_effect` | delivery.md §5; sidecar.md §5.2 |
+| A refusal by the harness | In doubt (`no_echo`), shown "cannot be confirmed" | `no_effect`, `refused`: known, shown "did not take effect" | delivery.md §5.1; sidecar.md §3.3 |
+| A dead sidecar | The receipt stayed, and a rule per kind said what it became | The daemon reads the file of the dead generation and writes what the evidence shows, before the agent is started again. A file that cannot be read is no evidence: `unknown`, and the agent is started all the same | delivery.md §5.2; sidecar.md §4.2 |
+| A close with no living sidecar | Settled by the launch's failure or by the sweep, per case | Not an exception: an attempt is made by whatever can touch the object, and what a dead generation left only the daemon can reach. `handed` first, then the sweep, then `effect` | delivery.md §9 |
+| A role's message whose holder goes | Stayed accepted for the old holder | Back to `unclaimed` with its arrival number; the next holder gets it (decision 112) | delivery.md rows 3, 9 |
+| After the user's stop | Not said | The agent takes the next waiting delivery by the ordinary rule (decision 110) | delivery.md §7 |
+| Taking back | "Void": offered while there was no receipt | "Take back": offered for a waiting message only (decision 111); decided by the side that keeps it | delivery.md §4.2; inputs.md §1.5 |
+| A failed message of an agent or of the system | Shown in the channel only | Whoever sent it is told by one system message, the user as an agent is; a message the system wrote has no sender (decisions 114, 117, 125; 115 is replaced) | delivery.md §10 |
+| Waiting, on the page | "Not delivered" | "Not delivered", with the message's place in the line and how long it has waited; an agent held at an unconfirmed message says so (decision 109) | chat.md §3.2 |
+| Resending | Once per message (decision 71) | **Not done** (decision 113). No transition, no route, no command, no button. The built `resend`, `resendable`, the port's `resent` and the column `message.resend_of` stay and are not offered | delivery.md §11; permissions.md W31 |
+| Who owns it in the code | Chat owned `chat_delivery` and the hand-over; `inputs` the receipts; `agents` the walk | A module `delivery` in the binary owns the `delivery` table and is the only writer of a state. Chat knows no agent state; `agents` carries frames | code.md §2, §4.3 |
+
+**Removed, by name.** Tables: `chat_delivery`, `approval_receipt`; the derived
+`chat_settled` and `chat_settled_input`; the index `chat_delivery_busy`. `order_receipt`
+stays for a sweep only; `gate_receipt` stays. Chat's interface: `waiting`, `next_for`,
+`accept`, `reconciling`, `confirm`, `end_unconfirmed`, `turn_ended`, `in_progress`,
+`answer_place`, and the types `Inputs`, `Target`, `Accept`, `Taken`, `Pending`,
+`InProgress`. Chat's port: `receipt`, `put_receipt`, `bound_to`, `held`, `busy`,
+`first_input`, `spoken_channels`, `head`, `settle`, `inputs_for`, `in_progress`.
+**Stay** in the port: `posted_in` (a turn's reply reads it), `order_arrived` and
+`place_arrived` (publication). Chat's indexes: `chat_delivery_agent`,
+`chat_delivery_busy`, `chat_delivery_turn`, `chat_delivery_open` go with the table;
+`message_spoken` and `message_timed` go with the hand-over order they served;
+`message_side` **stays** (what names a side, after a mark: `addressed`). Protocol: the frame
+`busy`; the held-prompt queue; a fresh `owed` that withdraws, and `Unwritten::Withdrawn`.
+Codes: `not_issued`, `no_echo`, `agent_gone` as a delivery's reasons; `accepted`,
+`not_accepted`, `confirmed`, `unconfirmed` as a delivery's states (a gate answer's and a
+sweep's receipt keep their two columns). The acceptance items that tested the old layer
+(R §9.1 items 17, 18, 19, 23, 24, 26, 27) are rewritten on the table. perf.md's ceiling
+"late message bodies" is gone with the search it measured.
+
+**Built code this changes**, so that the implementation is planned whole. The sidecar's
+crate, file by file: sidecar.md §15.6; among it one piece of new work that is easy to
+miss, **a reader of a dead generation's event rows in `file.rs`**. The agents module (its
+branch, not merged): besides the walk (`hand_over`, `walk`, `waiting_page`,
+`waiting_inputs`, `hand_inputs`, `hand_one`, `hand_key`, `hand_next`) and the pass
+(`begin_paged`, `pass`, `pass_agents`), these belong to the old layer or change with it:
+`Consumer::dispatch` (it becomes `owed`, `more`, `ask`), `step`, the `Lost` arm of `Owed`
+with `receipt_targets`, `confirmed`, `end_delivery`, `settle_gone` (it becomes "settle
+the dead generation from its file"), the trait's store-facing `owed` and `evidence`, the
+types `Handed`, `Waiting`, `Walked`, `delivery_side`, `recipient`; in the stand-in:
+`busy`, `holds`, `pending`, the `busy` field of `Effect::Prompt`, `prompt` beside
+`write_prompt`, `dedupes_prompts`. New: the module `delivery` (code.md §4.3).
+
+**Added.** The table `delivery`, the counter row `arrival`, the local `delivery_seen`;
+the column `order_no` on `message`, `approval_answer` and `agent_order`; the frames
+`take`, `more`, `used`; the outcome `refused`; doors 39 and 40 (R §3.3); permission rows
+X5 to X8 rewritten.
+
+**The sidecar's protocol stays version 1 and its file format 1.** Nothing has shipped, so
+the changes are made in place; each one is listed in sidecar.md §15: what stays, what is
+added, what changes meaning, what is removed, what becomes unused.
+
+**Earlier decisions are not reopened.** Decisions 86 to 101, and 33, 83 and 85, are
+expressed on the new mechanism where they touch it (delivery.md §7, §12). Decision 83's
+"the queue is the sidecar's" is the one that changes: the sidecar still subscribes, and
+holds no queue. Decision 71 is set aside by 113.
+
+**Written as a whole, from base rules.** The user: «不要补丁式的不断叠加规则»; «不要有个
+特殊情况就加个if，应该从整体思考基础规则是怎样的，用第一性原理». delivery.md was first written
+as rules per situation, then patched by its review and by decisions 116 to 118. It is now
+written once from seven base rules (what a delivery is, what its state means, who keeps
+it, when an attempt is recorded, who may make it, the order, who learns). The 31 rows of
+the transition table each name the base rule they are an instance of; the cases are one
+table of consequences. The list of points "the page did not cover" is gone: each is a
+consequence, or was cut. Three cells of the confirmed table do not follow from the base
+rules and are marked as such (delivery.md §7.1).
+
+**Decisions 116 to 118.** 116: "never interrupts a running turn" was not the user's
+decision; "between turns" is the condition under which the sidecar asks, a message handed
+is written also when a turn runs by then, and the later direction is that the condition
+goes. 117 and 118 replace 115: whoever sent it learns that it did not get through.
+
+**Decision 119: the base rule on attempts changed.** "At most one attempt" became "at
+most one attempt that may have reached the object". Re-derived from it: row 14a and row
+17's "no mark" (a message provably not written goes back to `waiting` with its numbers;
+it was `no_effect`, `not_written`, and that reason is gone); no notice to its sender for
+it; `handed_to` is cleared then. Not changed: what was written with an outcome not known
+stays `unknown`; resending stays not done. One place did not derive then ("not written: not supported"; decision 122 removed it). One cost is known and accepted
+(decision 123): after a loss of power that loses the sidecar's mark, one message can be
+written twice (sidecar.md §4.1). It is not handled.
+
+**Decision 120.** A stop that was written while its turn ended another way ends
+`no_effect`, `ended_otherwise` (it was `moot`, `turn_ended`): row 14 and section 5.1 of
+delivery.md. A stop not written because the turn had ended stays `moot`.
+
+**Decision 121.** A stop may end `unknown` (written, then the harness died, the outcome
+is in doubt, or the dead generation's file cannot be read); it was `moot`, `turn_ended`.
+Rows 15, 17, 17a and 25 of delivery.md now cover a stop. A stop never written stays `moot`.
+
+**Decision 122.** The sidecar states in `hello` what it can carry out (`carries`: kinds of
+request, shapes of answer), and the daemon hands it nothing else: such a delivery waits
+and the page says why. Removed: the outcome "not written: not supported"
+(`How::not_supported`, the `no_effect` reason `not_supported`, its row in sidecar.md
+3.2's table, where a request the sidecar cannot read is now a fault that is logged). With
+it nothing in delivery.md's table is left that does not follow from the base rules.
+
+**Decision 124.** What the user sent and did not get through leaves "needs you" when the
+user has read it; no condition by kind; nothing is deleted. Where "read" is recorded is
+open: `chat_read` cannot carry it as it stands (delivery.md §10), and no table was added.
+
+**Decision 125.** The user is told as an agent is: one system message to the sender, by
+row 24, which now covers every kind and both senders. "Needs you" has three kinds again;
+a failed thing is there only as its unread notice, and `chat_read` is unchanged. The
+place of the notice for an answer, a stop or a close is proposed.
+
+**After the review of the base rules.** Its findings were applied as changes of the base
+rules, not as rows. B5 gained "only when no other attempt of that kind on that object is
+in progress, which the keeper knows from its own rows" (a second stop of one turn now
+waits; the four condition cells keep only the object's condition). B1: the other three
+kinds' object is gone when a close of the agent's present generation has arrived, so a
+close that waits was not attempted and can be taken back; a role is gone when its intent
+is; a role's object is fixed at the claim. B4: that an attempt was recorded and not made
+stays known (`handed_to` kept, `not_made` counted), and the delivery waits for a later
+generation, never the one that reported; so a sidecar reports a request it cannot read
+("not written: cannot read"). B3 says that "to known true only" is a choice. A turn whose
+end was not seen and showed no output is `unknown` whoever ended the harness (the reason
+`closed` of `no_effect` is gone). Row 6c also from `waiting`; row 9 also from `unclaimed`.
+`carries`: what changes an attempt is a new name, never a field. The claim "no endless
+loop" now says what is shown: none within a generation; across generations the returns
+are not bounded, and stay so for now (the user's decision 126).
+
+**Rows of the transition table beyond the page's**: 6c (a close of a generation already
+closed), 14a (a message handed and not written: back to `waiting`), 17a (a new page machine that cannot read
+the old one's file), 18a (the daemon's own close ends on `Swept`; row 18 is now only its
+`handed`). Changed: 7 and 3 read a take-back first; 16 also for a message that met a
+close; 17 (an unreadable file is `unknown` and never holds the agent); 24 (a message an
+agent sent); 25 (only `used` or an answer's proof; no arrow back to `taken`).
 
 # Revision 3.4
 
@@ -570,7 +728,7 @@ record in runtime.md §2).
 | 30 | Install and upgrade manual; versions on the machine page; a mismatch stops only sync; a daemon restart stops no agent; autostart is the user's; after a reboot the team is gone until the daemon starts | As decided | runtime.md §1, §10; sync.md §3, §6; R §10 |
 | 31 | Cutover complete and direct; nothing for old data | Stated; nothing in any table or module for it | data.md §6.4; R §1; code.md §5 item 12 |
 | 32 | English | Done; glossary | R §2 |
-| 33 | An @ never interrupts a running turn; "not delivered: busy"; the same between agents | As decided | chat.md §3.2; inputs.md §4.2 |
+| 33 | An @ never interrupts a running turn; "not delivered: busy"; the same between agents | As decided. **Corrected by decision 116 (revision 3.5): the user never said this. It came from the manager's proposal of 2026-11-30 and the design rounds. What stands is a condition, not a principle** | chat.md §3.2; inputs.md §4.2; delivery.md §8 |
 | 34 | `react-virtuoso` approved, only it; measure a 10,000-message channel first | As decided | chat.md §9; R §9.2 N4 |
 | 35 | Emergency activation voids the whole unsynced tail; what synced stays; outside facts are not undone; the confirmation shows the watermark | As decided; receipts whose input is gone are listed | sync.md §5.2, §5.3; inputs.md §4.11 |
 | 36 | Only the teamlead decides findings; chores removed; no "mark as to-do" | As decided. The manager's own `todo` list stays; it is not a user's to-do | R §5.5, §11.9; data.md §6 |
