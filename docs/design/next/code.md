@@ -561,7 +561,7 @@ The keys that can change, and what a reading does about them:
 - **An intent's rank** (R4; the tail of the merge queue). A reading in rank order leaves out
   the intents ranked or made after it began (`intent.ranked_no` above the highest there was
   then): an intent ranked anew during a reading is left out of the rest of it, with its
-  requests in the tail.
+  requests in the tail. **A to-do's rank** (R21) is read the same way, by `todo.ranked_no`.
 - **A request's place in the queue** (R9). A request queued while the queue is read is seen
   at the end of the queue while the reading is there, and may be missed once the reading is
   in the tail. One sent back keeps its number and its place; a turn, a withdrawal or a
