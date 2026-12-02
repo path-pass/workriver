@@ -67,7 +67,7 @@ All require the state "page machine, serving". Agents here are managers.
 | W6 | `project start-again` | project.start_manager · the project | user | — | its manager is closed or stopped |
 | W7 | `machine add`, `machine remove` | machine.register · the machine | user | — | — |
 | W8 | `intent add` | intent.make · the new intent in a project | user; manager | its project | project open |
-| W9 | `intent edit` (title, goal, brief) | intent.edit · the intent | user; manager | its project | draft or delegated |
+| W9 | `intent edit` (title, goal, brief, size) | intent.edit · the intent | user; manager | its project | draft or delegated |
 | W10 | `intent edit --lead-harness/--lead-model` | intent.lead_model · the intent | user; manager | its project | draft |
 | W11 | `intent rank` | intent.rank · the intent | user; manager | its project | draft or delegated |
 | W12 | `intent delegate --machine` | intent.delegate · the intent and the machine | user; manager | the intent is in its project | draft; the machine registered and active. (Nothing about repositories is checked here: which ones an intent needs is not known yet; T2 refuses a line in a local-path repository of another machine) |
@@ -76,7 +76,8 @@ All require the state "page machine, serving". Agents here are managers.
 | W15 | `intent supersede` | intent.supersede · the old intent and the new one | user; manager | its project | the old one draft or delegated; one transaction abandons it with W14's message and makes its successor with a new id and the same display number. Task numbers in the new intent begin at 1 |
 | W16 | `intent split` | intent.make with `split_from` · the new intent, the source | user; manager | its project | the source delegated; the new intent gets a new display number |
 | W17 | `intent done` | intent.done · the intent and its team as synced | user; manager | its project | delegated; README section 5.1's conditions |
-| W18 | `todo add`, `todo done` | todo.write · the to-do | user; manager | its project | — |
+| W18 | `todo add` (title, text, size), `todo edit`, `todo rank`, `todo drop` | todo.write · the to-do | user; manager | its project | project open; edit, rank, drop: the to-do `open` |
+| W18a | `todo start` | todo.start · the to-do, and the new intent in its project | user; manager | its project | the to-do `open`; W8's state. **One transaction**: the intent as W8 makes it, with the to-do's title, text (as the goal) and size; the to-do `started`, naming it |
 | W19 | `merge queue` (**not in the command line in this version**) | merge.queue · the merge request as synced | user; manager | the request's intent is in its project | the request `requested`, not withdrawn here, no result here, no `merge` row yet. Writes the `merge` row with the next `queue_no` of the project stream, in the same transaction: the order of the queue is the order of these calls |
 | W20 | `merge turn` (**not in the command line in this version**) | merge.turn · that request's `merge` row | user; manager | the same | `queued` or `returned`; the request not withdrawn here and with no result here. Writes a message in the intent's channel to the teamlead, in the same transaction. **Whether another request has the turn already, whether the user was asked: not checked** |
 | W21 | `merge return` (**not in the command line in this version**) | merge.return · that request's `merge` row | user; manager | the same | `queued` or `turn`; no result here. With a note; a message to the teamlead |
@@ -123,7 +124,7 @@ agents or turns is fenced by it.**
 | # | Operation | Action · canonical target | Allowed | Scope | State required |
 |---|---|---|---|---|---|
 | T1 | `team finish` | team.finish · the team | teamlead | its intent | working; README section 5.2's conditions |
-| T2 | `line add`, `line edit` | line.write · the line, and the repository it names | teamlead | its intent; the repository is of that intent's project | team working; the repository `active`; **a local-path repository: only when this machine is its machine**. The repository of a line is not changed after it is made |
+| T2 | `line add`, `line edit` | line.write · the line, and the repository it names | teamlead | its intent; the repository is of that intent's project | team working; the repository `active`; **a local-path repository: only when this machine is its machine**. The repository of a line is not changed after it is made. **The branch, when written: not its base; `feat/`, `fix/`, `chore/` or `spike/` and a name** (README section 5.3; the refusal says how to name it) |
 | T3 | `line close`, `line drop` | line.end · the line | teamlead | its intent | team working; the line open; close: a handoff text |
 | T4 | `line reopen` | line.reopen · the line | teamlead | its intent | team working; the line closed |
 | T5 | `task add`, `task edit` | task.write · the task | teamlead | its intent | team working. `task.blind` is set at `task add` and cannot be edited. A blind review is made with no agent: its worker is T6a's |
@@ -134,7 +135,7 @@ agents or turns is fenced by it.**
 | T9 | `task deliver` | task.deliver · the task | worker: its task. blind worker: its blind task. **teamlead: a task of its intent whose `agent_id` it is** | as said | team working (a closed teamlead does not change that: its workers deliver what they hold); `doing`; a note; a review: its findings and the commit |
 | T10 | `evidence add`, `note add` | task.annotate · the task | worker: its task. blind worker: its blind task, also after it delivered. teamlead: any task of its intent | as said | not dropped |
 | T11 | `finding decide` | finding.decide · the finding | teamlead | the finding's task is in its intent | `open` |
-| T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed; **the line names a repository** |
+| T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed; **the line names a repository**; **its branch is not `spike/…`** (a spike is never merged) |
 | T13 | `merge withdraw` | merge.withdraw · the merge request | teamlead | its intent | `requested`; no result |
 | T13a | `merge done --sha --how`, `merge failed --note` | merge.result · the merge request | teamlead | its intent | team working; the request `requested`, with no result yet. Writes `merge_result` and a message in the intent's channel to the manager, in one transaction. **Whether it has the turn is not checked**: a result without a turn is recorded as such. **Whether it had the turn is recorded**: `merge_result.with_turn`, from the `merge` row as it is on this machine in that transaction; nothing changes it afterwards. The teamlead may have a worker do the merge; the teamlead records it |
 | T14 | `agent start` | agent.start_worker · the new agent in its intent | teamlead | its intent | team working; **the harness is installed on this machine** (else refused with the list of what is); the name free. It assigns no task: that is T6. It makes no blind worker and has no option for one: that is T6a |
@@ -151,7 +152,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 
 | # | Read | Target · what is returned | Allowed | Scope |
 |---|---|---|---|---|
-| R1 | The sidebar | Open projects; intents under way with state, machine, needs-you and unread counts | user | — |
+| R1 | The sidebar | Open projects; intents under way (drafts too) with state, machine, size, needs-you and unread counts | user | — |
 | R2 | A project | Title, state, approvals, model settings | user; manager | its project |
 | R2a | A project's repositories | Each one's name, source kind, source, its machine for a local path, state | user; manager; teamlead; worker | its project / the project of its intent (blind worker: refused) |
 | R3 | Machines, harnesses and quota | Name, state, version, `machine_harness` rows | user; manager; teamlead; worker | — (blind worker: refused) |
@@ -172,7 +173,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R18 | `workriver brief` | The caller's own brief ([runtime.md](runtime.md) section 7). **It includes, and this row grants, exactly:** for a teamlead, the handoff message of the intent it supersedes or was split from (that one message, not that channel); for a worker, the delivery notes of the tasks its task comes after (those messages). A blind worker's: its task and its thread only | manager; teamlead; worker; blind worker | itself |
 | R19 | Leftover processes | Per machine: process, start, the agent its marker names, kind | user; teamlead | teamlead: those whose marker names an agent of its intent |
 | R20 | Machine load | Samples and alerts, fetched by P12 | user; manager | — |
-| R21 | To-dos | The project's `todo` rows | user; manager | its project |
+| R21 | To-dos | The project's `open` `todo` rows in rank order, in pages; one `todo` row in any state | user; manager | its project |
 | R22 | The change stream | What changed, for the page | user | — (agents: refused) |
 | R23 | `workriver guide` | The embedded guides | any authenticated principal | — |
 | R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), as the five words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it | user | — |
@@ -311,6 +312,10 @@ Each runs as `workriver`, reads the present state, and is safe to run again
   killed after its unit (found again, one interrupt).
 - **No fallback**: with an agent's token set and refused, the command line does not use the
   user's.
+- **To-dos and branches**: `todo start` twice on one to-do (one intent; the second
+  refused); a manager starting, or reading, a to-do of another project; a teamlead calling
+  W18 or R21; `line add` with its base as its branch, with `main`, with `feat/` and no
+  name (each refused with its sentence); `merge request` on a closed `spike/` line.
 - **Blind**: every row of sections 5 and 6 as a blind worker, **once before its review is
   delivered and once after: the same answers**; T6 naming a blind review; T6 naming a blind
   worker for another task; T6a on a task that is not blind or a review already assigned (even to a closed worker); T6a with a harness that is not
