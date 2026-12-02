@@ -312,7 +312,10 @@ is the user's alone. A teamlead does the first two to its own workers with a loc
 runs; a close always fits. **With no sidecar connected a stop waits, and a close waits
 unless the generation is known dead: then the daemon carries it out.** A teamlead's
 command writes its delivery row itself (`origin` `local`), with the fence for a close, in
-the command's own unit, and answers from it at once.
+the command's own unit, and answers from it at once. The fence records that a close of
+that generation has arrived: from then the other deliveries of the agent have no object
+([delivery.md](delivery.md) B1). It is not part of the close's attempt; a close that waits can
+be taken back, and the fence goes with the last such close.
 
 **A sweep is not a delivery.** It names processes, not an agent's sidecar; the machine's
 daemon carries it out and writes `order_receipt`.
@@ -461,7 +464,7 @@ is handed first is decided afterwards, by the order numbers.
 | Approval answer | `moot`: the request was answered: `already_answered`. Withdrawn, or its agent restarted or closed: `request_ended`. No such request: `no_target` | "not delivered: …"; the card is already closed | Nothing | Nothing |
 | Operation | **Stop**: `moot`: the agent closed → `agent_closed`; restarted → `agent_restarted`; the turn over → `turn_ended`; unknown → `no_target`. **Close**: already closed → `effect` at arrival (row 6c); newer generation → `moot`, `agent_restarted`; unknown → `moot`, `no_target`. **Sweep**: `confirmed`; a named process that is gone is `ended`, one that no longer matches is not signalled and is `unverifiable` | The outcome or the reason | Signals nothing that does not match exactly | Nothing; or acts on the present generation |
 
-### 4.6 A take-back racing the hand-over
+### 4.6 A take-back racing the hand
 
 The page shows "take-back requested" until the row says which it was. The button exists
 for a waiting message only (1.5); the other rows are the rule.

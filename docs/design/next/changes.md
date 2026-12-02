@@ -138,6 +138,22 @@ row 24, which now covers every kind and both senders. "Needs you" has three kind
 a failed thing is there only as its unread notice, and `chat_read` is unchanged. The
 place of the notice for an answer, a stop or a close is proposed.
 
+**After the review of the base rules.** Its findings were applied as changes of the base
+rules, not as rows. B5 gained "only when no other attempt of that kind on that object is
+in progress, which the keeper knows from its own rows" (a second stop of one turn now
+waits; the four condition cells keep only the object's condition). B1: the other three
+kinds' object is gone when a close of the agent's present generation has arrived, so a
+close that waits was not attempted and can be taken back; a role is gone when its intent
+is; a role's object is fixed at the claim. B4: that an attempt was recorded and not made
+stays known (`handed_to` kept, `not_made` counted), and the delivery waits for a later
+generation, never the one that reported; so a sidecar reports a request it cannot read
+("not written: cannot read"). B3 says that "to known true only" is a choice. A turn whose
+end was not seen and showed no output is `unknown` whoever ended the harness (the reason
+`closed` of `no_effect` is gone). Row 6c also from `waiting`; row 9 also from `unclaimed`.
+`carries`: what changes an attempt is a new name, never a field. The claim "no endless
+loop" now says what is shown: none within a generation; across generations the returns
+are not bounded, and whether to bound them is the user's.
+
 **Rows of the transition table beyond the page's**: 6c (a close of a generation already
 closed), 14a (a message handed and not written: back to `waiting`), 17a (a new page machine that cannot read
 the old one's file), 18a (the daemon's own close ends on `Swept`; row 18 is now only its

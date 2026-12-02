@@ -487,7 +487,8 @@ the two numbers.
 | `arrival_no` INTEGER | From this side's `arrival` counter | At arrival. Never changes, also when a role's message goes back to `unclaimed` |
 | `state` | `unclaimed` / `waiting` / `handed` / `taken` / `effect` / `no_effect` / `unknown` / `taken_back` / `moot` | The side that keeps it, by the rows of [delivery.md](delivery.md) section 4 and no other way |
 | `reason?` | Why, for `no_effect` and `moot` ([delivery.md](delivery.md) sections 4.1, 5.1) | With the state |
-| `handed_to?` INTEGER | The generation it was handed to | With `handed` (row 7), in the unit that commits before anything is sent. Cleared when the delivery goes back to `waiting` (row 14a) |
+| `handed_to?` INTEGER | The generation it was handed to | With `handed` (row 7), in the unit that commits before anything is sent. **Kept** when the delivery goes back to `waiting` (row 14a): it is then the last generation an attempt was recorded for and not made, and the delivery is handed only to a later one |
+| `not_made` INTEGER, default 0 | How many times an attempt was recorded for it and shown not made ([delivery.md](delivery.md) B4, row 14a). The page shows it | Row 14a, plus one |
 | `created_at`, `updated_at` | The table's own two times (section 6): `created_at` is the arrival, `updated_at` the last change of `state`. **"How long it has waited" is read from `created_at`; "held at an unconfirmed message for how long" from `updated_at` of the `handed` row.** For display only, on the keeper's clock; they order nothing | The store |
 | `reply?` | A message only, after its turn ended: `answered` / `not_answered` / `ended` ([chat.md](chat.md) section 3.2). A fact about the turn, not a state | At the turn's end |
 

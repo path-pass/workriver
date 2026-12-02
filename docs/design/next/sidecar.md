@@ -349,19 +349,22 @@ upgrade, so a daemon meets sidecars of earlier versions.
   |---|---|---|
   | A field it does not know | Ignores it | Ignores it |
   | A method it does not know | Ignores it and logs | With a `seq`: **moves the position past it** (3.5), changes nothing else, logs. Without one: ignores it and logs |
-  | A request (`owed`, `ask`) whose `what` it does not know, or a known one whose content it cannot read | **A fault, not an outcome**: the daemon hands a sidecar only what its `hello` stated (`carries`, 3.3), so this is a defect of one of the two programs. The sidecar logs it and records nothing; it gives no outcome. The delivery stays `handed`, with no evidence ([delivery.md](delivery.md) section 7) | — |
+  | A request (`owed`, `ask`) whose `what` it does not know, or a known one whose content it cannot read | The daemon hands a sidecar only what its `hello` stated (`carries`, 3.3), so this is a defect of one of the two programs. **It records the request and gives it the outcome "not written: cannot read"** (the row `accepted`, the outcome set, the notice sent) and logs it. The delivery waits for a later generation and is never given to this one again ([delivery.md](delivery.md) B4, row 14a). A frame in which it cannot read even the action id: logged, nothing else | — |
   | A value it does not know of `state` or of `how` in a notice it knows | — | Moves the position past the notice, changes nothing, logs |
   | A `kind` it does not know in `pending_added` or in `hello.pending` | — | **Not the row above: `kind` is an open set** (`question` and `denied` are the first two beyond the approvals, 5.5). The request is opened and shown as any other; the page draws what it can of a kind it has no card for (the summary, the options or the form, the request whole) |
   | `refused` with a `then` it does not know, or none | As `close` (below). A `then` that is not a string is one it does not know; a `reason` or a `speaks` it cannot read never makes it ignore the frame | — |
 
   There is no outcome "not supported" (the user's decision 122): what a sidecar cannot
-  carry out is not handed to it.
+  carry out is not handed to it. "Not written: cannot read" is not that: it ends nothing,
+  and says only that this generation made no attempt.
 - **`hello.carries` is part of version 1 from the start [one-way]**: `{"what": [...],
   "answers": [...]}`, the kinds of request (`prompt`, `stop`, `answer`, `close`, as `what`
   is spelled in 3.4) and the shapes of answer (`option`, `form`, 5.5) this binary can
   carry out. The daemon keeps it with the binding and hands only what is in it. A name in
   it the daemon does not know is ignored. A kind or a shape added later is a new name
-  here and not a new version.
+  here and not a new version. **Anything added later that changes what an attempt does is
+  a new name in `carries`, never a field of a `what` already named** [one-way]: a sidecar
+  ignores a field it does not know (the table above), and would report the attempt done.
 - A daemon lists the versions it speaks. For a `hello` with another, it sends
   `refused {reason: "protocol", speaks: […], then}`, closes, and binds nothing; the row
   is what the observation says (`lost`).
@@ -417,7 +420,7 @@ to carry:
 |---|---|
 | Done | `{"done":{"prompted":{"turn":1}}}`, `{"done":{"interrupted":{"turn":1}}}`, `{"done":"already_ended"}`, `{"done":"answered"}` |
 | Refused (+) | The bare string `"refused"`: the harness refused it outright (an error reply to the write). The error's text is a `notice` event |
-| Not written | `{"not_written":"closed"}`, and in that place `"harness_gone"`, `"request_ended"`. `{"not_written":"withdrawn"}` was the record's word for a held request a fresh `owed` no longer held; nothing writes it now (section 15) |
+| Not written | `{"not_written":"closed"}`, and in that place `"harness_gone"`, `"request_ended"`, `"cannot_read"`. `{"not_written":"withdrawn"}` was the record's word for a held request a fresh `owed` no longer held; nothing writes it now (section 15) |
 | In doubt | `{"in_doubt":"no_echo"}`, `{"in_doubt":"gone"}` |
 
 ### 3.4 Daemon → sidecar
@@ -809,8 +812,8 @@ the close of its generation. Nothing in it waits for a later moment to be writte
   the running turn, where it is echoed and is `taken` (5.3). After a close was read it
   is "not written: closed" (the delivery: `moot`, `agent_closed`); with the harness not
   up, "not written: harness gone" (the delivery waits again, in the daemon's database,
-  for the next generation: [delivery.md](delivery.md) row 14a; this sidecar is ending, so
-  it is never given that action id a second time). **It is never kept to be written
+  for a later generation: [delivery.md](delivery.md) row 14a; a delivery is never handed
+  again to the generation that reported it not made). **It is never kept to be written
   later.**
   This is the user's decision 116: "between turns" is the condition under which the
   sidecar asks, not a principle, and nothing checks it again at the write
@@ -1889,7 +1892,7 @@ of N2 uses it, and it stays false for Codex.
 | D7 | A request's id is its event's `seq`. Its known option ids are `accept`, `accept_session`, `decline`, `cancel`, `amend_exec_policy`, `amend_network`, `grant_turn`, `grant_session`, `deny`, `approve_retry`; an option with no id of ours is `other:<n>` (5.5) | `approval.request` is stored and synced. The option ids are in stored requests, notices and answers. The page uses them for its labels |
 | D8 | The marker's form and its tag (6.2) | Processes carry it across upgrades |
 | D9 | `seq` is the order of what a sidecar reports, and the daemon applies by position; a sidecar reports only its own generation's rows (3.5) | The file's order becomes the order of record; a second source of notices could not be added beside it |
-| D10 | What a version-1 sidecar does with what it does not know (3.2's table): `hello.carries` and that an unknown request is a fault that gives no outcome; `refused` is followed by its `then`, which is `close` when absent or unknown, and the three values of `then`. (Two sentences that stood here went with the held prompt, section 15: "a refused sidecar writes no held prompt" and the outcome `withdrawn`) | It is the behaviour of a binary that is already running when the first later version arrives. Whatever is not said now, that binary does for ever |
+| D10 | What a version-1 sidecar does with what it does not know (3.2's table): `hello.carries` and that an unknown request is reported "not written: cannot read"; `refused` is followed by its `then`, which is `close` when absent or unknown, and the three values of `then`. (Two sentences that stood here went with the held prompt, section 15: "a refused sidecar writes no held prompt" and the outcome `withdrawn`) | It is the behaviour of a binary that is already running when the first later version arrives. Whatever is not said now, that binary does for ever |
 | D11 | The names that are read across versions (below) | The reader and the writer are binaries of different versions |
 
 **Names, one by one.** One-way, because a later version reads what an earlier one wrote
@@ -2176,11 +2179,11 @@ new version.
 | What | Why nothing changes |
 |---|---|
 | `hello` and all its fields; `state`, `stopped`, `quota`, `pending_added`, `pending_settled`, `notice`, `compacted`, `head`, `closed` | They report what is so of the agent and its requests. None is about a delivery |
-| `outcome {seq, action, how, again?}` and the spelling of `done`, `not_written` (`closed`, `harness_gone`, `request_ended`; `not_supported` is removed) and `in_doubt` (`no_echo`, `gone`) | The reports of 5.1 of delivery.md are these, read anew by the daemon: prompted is "taken", not "delivered" |
+| `outcome {seq, action, how, again?}` and the spelling of `done`, `not_written` (`closed`, `harness_gone`, `request_ended`, `cannot_read`; `not_supported` is removed) and `in_doubt` (`no_echo`, `gone`) | The reports of 5.1 of delivery.md are these, read anew by the daemon: prompted is "taken", not "delivered" |
 | `turn_ended {seq, turn, how, by_action?, stopped_by?, posts}` | It is the evidence of rows 13, 14 (a stop), 22 and 23 |
 | `events {after}`, the position, the replay (3.5) | Unchanged |
 | `refused {reason, speaks?, then?}` and the three `then` | Unchanged. What a refused sidecar does with a held prompt has no object any more |
-| `Request {action, generation, what}` and `what`: `prompt`, `stop`, `answer`, `close`, and an unknown one | A delivery handed is this request. An unknown one is a fault now, with no outcome (3.2) |
+| `Request {action, generation, what}` and `what`: `prompt`, `stop`, `answer`, `close`, and an unknown one | A delivery handed is this request. An unknown one is a fault, reported "not written: cannot read" (3.2) |
 | The action id's text (3.4): `prompt:<message id>/<recipient code>`, `order:<id>` for a stop and an answer, `close:<agent id>/<generation>` | The id of a delivery's thing fits where the input's id stood. One close per generation whatever asked it, so two closes of one generation have one action |
 | The file: `event` and `action`, their columns, `format`, `raw`, every event kind and body of 4.3 | The file was always the record of what the sidecar did and saw. It is now named as that: evidence |
 | `action.state` `accepted` / `possibly_issued` / `done`, and the five steps of 4.2 | It is how far the sidecar's own write went. It was never the daemon's state, and it is not the delivery's |

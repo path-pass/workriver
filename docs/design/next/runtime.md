@@ -972,9 +972,12 @@ is idle. Two things decide, each in one place:
   `taken` there. "Not written" is only for a harness that is not up or gone, and for a
   close read first. "Between turns" is the condition under which the sidecar asks, not a
   principle (decision 116, [delivery.md](delivery.md) section 8).
-- **No later message passes a message in progress.** While one is `handed` or `taken`,
-  no other message of that agent is handed. A stop, an answer and a close are
-  ([delivery.md](delivery.md) section 7).
+- **One attempt of a kind on an object at a time** ([delivery.md](delivery.md) B5). While a
+  message is `handed` or `taken`, no other message of that agent is handed; while an
+  answer to a request, a stop of a turn or a close of a generation is `handed`, no other
+  of the same is. The daemon knows this from its own rows, and sends `more` when such an
+  attempt ends while another waits. A stop, an answer and a close are handed past a
+  message in progress.
 - **A close and a message**: a close that arrives ends every waiting message of the agent
   in the same unit, so none is handed after it. One handed before it is the sidecar's:
   written before the close was read, the close ends its turn; not yet written, the
@@ -1131,9 +1134,11 @@ say `hello`); a stand-in's death. The invariants test checks after every step:
   quiet; **a delivery's state changes only by a row of [delivery.md](delivery.md) section
   4, checked against a model of that table after every step**;
 - nothing is handed that does not fit the last `take`; no second message while one is
-  `handed` or `taken`; nothing that may have been written is handed again, to any
-  generation: a delivery leaves `handed` for `waiting` only by row 14a, and no sidecar is
-  given one action id twice by `ask`;
+  `handed` or `taken`, and no second answer to a request, stop of a turn or close of a
+  generation while one is `handed`; nothing that may have been written is handed again,
+  to any generation: a delivery leaves `handed` for `waiting` only by row 14a, keeps
+  `handed_to` and counts in `not_made`, and no sidecar is given one action id twice by
+  `ask`;
 - for one agent, what is handed follows the order number, then the arrival number, among
   what fitted at each `take`;
 - the agent's row is what applying that sidecar's notices in their order by 12.3 gives, and

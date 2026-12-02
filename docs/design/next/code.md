@@ -77,7 +77,7 @@ SQLite adapter uses read-only connections.
    reads what it needs; a delivery is handed once (its `handed` is committed before it is
    given) and its sidecar acts once per action id ([runtime.md](runtime.md) section 12.1). **`agents`' own reactions never run twice
    at once**: they are the pass of the daemon's one consumer, which takes "rows changed"
-   from the daemon's one queue (12.1 item 4). **No reaction looks for an idle agent or walks
+   from the daemon's one queue (12.1 item 4). **No reaction looks for an idle agent to hand a delivery, or walks
    waiting messages**: which delivery an agent gets is decided when its sidecar takes
    ([delivery.md](delivery.md) section 2).
 
