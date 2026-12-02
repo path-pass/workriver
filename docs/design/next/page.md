@@ -550,7 +550,13 @@ conversation stays the one that was open.
 - **A thread replaces the channel** in this column, with "← i14 channel" at the top
   (PROPOSED 1): one conversation is visible at a time. Opening: "reply in thread" on a message, a
   task's node in the flow, a row of "needs you", an address.
-- **A task's thread** starts with the task's facts: its name `i14#5`, kind, title, state,
+- **Any message's thread is Slack's** (chat.md section 1), and most threads are not a
+  task's: a teamlead @s the user in the intent channel, and the user replies under that
+  message. Such a thread has no head: the root message, then the replies, each with its
+  state line, then the input box, whose recipient is the channel's owner by default
+  (chat.md section 2). The mock's screen 10 draws one.
+- **A task's thread** is the same mechanism: its root is the system message posted when
+  the task was made (chat.md section 1), and only a task's thread has a head. It starts with the task's facts: its name `i14#5`, kind, title, state,
   its line (branch and colour), its agent (a chip), its dependencies, what it was started with and what the harness
   reported it ran ("not reported"), its evidence. Then the root (the task made), and the
   replies: the worker's questions, the delivery card (its note **expanded whole** by
