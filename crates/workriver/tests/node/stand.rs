@@ -134,9 +134,13 @@ impl agents::Others<Sqlite> for Stand {
         self.flag(view, &format!("void:{}", d.thing))
     }
 
-    /// The stand-in `inputs`: every answer is the option `accept`.
-    fn answer(&self, _: &View<'_>, d: &workriver::delivery::Delivery) -> Result<Option<workriver::delivery::Answer>, Fault> {
-        Ok(d.request.map(|_| workriver::delivery::Answer::Option("accept".into())))
+    /// The stand-in `inputs`: an answer is the option a test set (`option:<thing>:<id>`), or
+    /// `accept`.
+    fn answer(&self, view: &View<'_>, d: &workriver::delivery::Delivery) -> Result<Option<workriver::delivery::Answer>, Fault> {
+        let prefix = format!("option:{}:", d.thing);
+        let set: Option<String> = view.conn().query_row("SELECT name FROM stand_flag WHERE substr(name, 1, length(?1)) = ?1", [&prefix], |r| r.get(0)).optional().map_err(fault)?;
+        let option = set.map_or_else(|| "accept".to_string(), |n| n[prefix.len()..].to_string());
+        Ok(d.request.map(|_| workriver::delivery::Answer::Option(option)))
     }
 
     /// The stand-in `inputs`: a request ended (`ended:<n>`) or answered (`answered:<n>`).

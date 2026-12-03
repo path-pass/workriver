@@ -23,6 +23,7 @@ pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 pub mod stand;
 pub mod world;
 pub mod deliver;
+pub mod daemon;
 pub mod doc;
 
 pub use stand::Stand;
