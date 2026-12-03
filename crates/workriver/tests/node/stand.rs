@@ -38,6 +38,9 @@ pub struct Stand {
     /// While set, the next `agents::Others::current` panics (in the unit that asks it): a
     /// panic inside a unit of the agents' consumer.
     pub panic_once: std::sync::atomic::AtomicBool,
+    /// While above 0, the next post's order number panics (in the unit that posts) and the
+    /// count goes down by one: a report whose unit panics every time.
+    pub panic_posts: std::sync::atomic::AtomicU32,
 }
 
 /// One message as chat stored it, for the tests' checks.
@@ -206,6 +209,9 @@ impl Others<Sqlite> for Stand {
 
 impl Counter<Sqlite> for Stand {
     fn next_ord(&self, unit: &mut Unit<'_>) -> Result<Ord, Fault> {
+        if self.panic_posts.try_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            panic!("the stand was told to panic as a post is ordered");
+        }
         unit.conn().query_row("INSERT INTO stand_counter(k, n) VALUES (1, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1 RETURNING n", [], |r| r.get(0)).map_err(fault)
     }
 }

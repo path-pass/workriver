@@ -126,10 +126,22 @@ pub trait Port: Backend {
     #[allow(clippy::too_many_arguments)]
     fn turn_messages(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32, turn: u32, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
     /// What the rows on the side owe and only the daemon's pass acts on for want of a bound
-    /// sidecar (runtime.md 12.1 item 4): the (agent, generation) pairs with something other
-    /// than a close in progress handed to them, or a close of them that waits or is handed; at
-    /// most `limit`, in (agent, generation) order after `after`.
-    fn owing(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<(&AgentId, u32)>, limit: u32) -> Result<Vec<(AgentId, u32)>, Fault>;
+    /// sidecar (runtime.md 12.1 item 4): every agent and generation with a delivery that has
+    /// not ended whose object the rows may show gone: something other than a close in progress
+    /// handed to it, a close of it that waits or is handed, an answer or a stop of it that
+    /// waits; and every agent with a message that waits for it (no generation: a message waits
+    /// for the agent). At most `limit`, in (agent, generation, none first) order after `after`.
+    fn owing(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault>;
+    /// Whether something of `agent` waits on the side: an answer or a stop of `generation`
+    /// when one is given; anything when none is.
+    fn waits(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: Option<u32>) -> Result<bool, Fault>;
+    /// The close of `agent`'s `generation` that governs (runtime.md 12.4): among those that
+    /// arrived and were not withdrawn (waiting, handed or carried out), the user's first, then
+    /// the first to arrive. One read over all of them.
+    fn governing_close(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32) -> Result<Option<Delivery>, Fault>;
+    /// Whether the user closed a manager of `project` on the side (P) by a close that stands
+    /// (waiting, handed or carried out) and recorded a start counter at or above `start_try`.
+    fn user_closed(&self, own: Own, view: &Self::View<'_>, side: &Side, project: &ProjectId, start_try: i64) -> Result<bool, Fault>;
     /// The channels (role, project, intent) with an `unclaimed` message on the side: at most
     /// `limit`, in that order after `after`.
     fn roles_unclaimed(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault>;

@@ -54,11 +54,12 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX delivery_waiting ON delivery(owner, agent_id, order_no, arrival_no) WHERE state = 'waiting';
          CREATE INDEX delivery_object ON delivery(owner, agent_id, kind, generation, turn, request, state, arrival_no);
          CREATE INDEX delivery_handed ON delivery(owner, agent_id, handed_to, state, arrival_no) WHERE handed_to IS NOT NULL;
-         CREATE INDEX delivery_unclaimed ON delivery(owner, recipient, project_id, intent_id, arrival_no) WHERE state = 'unclaimed';
+         CREATE INDEX delivery_unclaimed ON delivery(owner, recipient, project_id, ifnull(intent_id, ''), arrival_no) WHERE state = 'unclaimed';
          CREATE INDEX delivery_turn ON delivery(owner, agent_id, handed_to, taken_in, arrival_no) WHERE taken_in IS NOT NULL;
          CREATE INDEX delivery_movable ON delivery(owner, arrival_no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
          CREATE INDEX delivery_in_progress ON delivery(owner, agent_id, handed_to) WHERE state IN ('handed', 'taken');
          CREATE INDEX delivery_open_close ON delivery(owner, agent_id, generation) WHERE kind = 'close' AND state IN ('waiting', 'handed');
+         CREATE INDEX delivery_user_close ON delivery(owner, project_id, closed_try) WHERE kind = 'close' AND by = 'human' AND state IN ('waiting', 'handed', 'effect');
          CREATE TABLE delivery_attempt(
              thing_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
              PRIMARY KEY (thing_id, owner, agent_id, generation));
@@ -352,10 +353,10 @@ impl Port for Sqlite {
             view.conn(),
             &format!(
                 "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_unclaimed
-                  WHERE owner = ?1 AND recipient = ?2 AND project_id = ?3 AND intent_id IS ?4 AND state = 'unclaimed' AND arrival_no > ?5
+                  WHERE owner = ?1 AND recipient = ?2 AND project_id = ?3 AND ifnull(intent_id, '') = ?4 AND state = 'unclaimed' AND arrival_no > ?5
                   ORDER BY arrival_no LIMIT ?6"
             ),
-            params![owner(side), role.code(), project.as_str(), intent.map(|i| i.as_str()), after.unwrap_or(i64::MIN), limit],
+            params![owner(side), role.code(), project.as_str(), intent.map_or("", |i| i.as_str()), after.unwrap_or(i64::MIN), limit],
         )
     }
 
@@ -371,15 +372,17 @@ impl Port for Sqlite {
         )
     }
 
-    fn owing(&self, _: Own, view: &View<'_>, side: &Side, after: Option<(&AgentId, u32)>, limit: u32) -> Result<Vec<(AgentId, u32)>, Fault> {
-        let (a, g) = after.map_or((String::new(), -1), |(a, g)| (a.to_string(), i64::from(g)));
+    fn owing(&self, _: Own, view: &View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault> {
+        let (a, g) = after.map_or((String::new(), -2), |(a, g)| (a.to_string(), g.map_or(-1, i64::from)));
         let mut st = view
             .conn()
             .prepare_cached(
                 "SELECT agent_id, g FROM (
                    SELECT agent_id, handed_to AS g FROM delivery WHERE owner = ?1 AND state IN ('handed', 'taken') AND kind <> 'close' AND handed_to IS NOT NULL
                    UNION
-                   SELECT agent_id, generation AS g FROM delivery WHERE owner = ?1 AND kind = 'close' AND state IN ('waiting', 'handed'))
+                   SELECT agent_id, generation AS g FROM delivery WHERE owner = ?1 AND kind = 'close' AND state IN ('waiting', 'handed')
+                   UNION
+                   SELECT agent_id, ifnull(generation, -1) AS g FROM delivery INDEXED BY delivery_waiting WHERE owner = ?1 AND state = 'waiting')
                  WHERE agent_id IS NOT NULL AND g IS NOT NULL AND (agent_id, g) > (?2, ?3)
                  ORDER BY agent_id, g LIMIT ?4",
             )
@@ -389,30 +392,82 @@ impl Port for Sqlite {
             .map_err(fault)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(fault)?;
-        pairs.into_iter().map(|(a, g)| Ok((parsed(&a, AgentId::parse, "an agent id")?, u32::try_from(g).map_err(|_| broken("a generation"))?))).collect()
+        pairs
+            .into_iter()
+            .map(|(a, g)| Ok((parsed(&a, AgentId::parse, "an agent id")?, if g == -1 { None } else { Some(u32::try_from(g).map_err(|_| broken("a generation"))?) })))
+            .collect()
+    }
+
+    fn waits(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId, generation: Option<u32>) -> Result<bool, Fault> {
+        let sql = match generation {
+            Some(_) => "SELECT EXISTS(SELECT 1 FROM delivery INDEXED BY delivery_waiting WHERE owner = ?1 AND agent_id = ?2 AND state = 'waiting' AND kind IN ('answer', 'stop') AND generation = ?3)",
+            None => "SELECT EXISTS(SELECT 1 FROM delivery INDEXED BY delivery_waiting WHERE owner = ?1 AND agent_id = ?2 AND state = 'waiting' AND ?3 IS NULL)",
+        };
+        view.conn().prepare_cached(sql).and_then(|mut st| st.query_row(params![owner(side), agent.as_str(), generation], |r| r.get(0))).map_err(fault)
+    }
+
+    fn governing_close(&self, _: Own, view: &View<'_>, side: &Side, agent: &AgentId, generation: u32) -> Result<Option<Delivery>, Fault> {
+        Ok(rows(
+            view.conn(),
+            &format!(
+                "SELECT {COLUMNS} FROM delivery INDEXED BY delivery_object
+                  WHERE owner = ?1 AND agent_id = ?2 AND kind = 'close' AND generation = ?3 AND state IN ('waiting', 'handed', 'effect')
+                  ORDER BY by <> 'human', arrival_no LIMIT 1"
+            ),
+            params![owner(side), agent.as_str(), generation],
+        )?
+        .pop())
+    }
+
+    fn user_closed(&self, _: Own, view: &View<'_>, side: &Side, project: &ProjectId, start_try: i64) -> Result<bool, Fault> {
+        view.conn()
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM delivery INDEXED BY delivery_user_close
+                  WHERE owner = ?1 AND project_id = ?2 AND closed_try >= ?3 AND kind = 'close' AND by = 'human' AND state IN ('waiting', 'handed', 'effect'))",
+            )
+            .and_then(|mut st| st.query_row(params![owner(side), project.as_str(), start_try], |r| r.get(0)))
+            .map_err(fault)
     }
 
     fn roles_unclaimed(&self, _: Own, view: &View<'_>, side: &Side, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault> {
-        let (r, p, i) = after.map_or((String::new(), String::new(), String::new()), |(r, p, i)| (r.code().to_string(), p.to_string(), i.as_ref().map_or(String::new(), |i| i.to_string())));
-        let mut st = view
-            .conn()
-            .prepare_cached(
-                "SELECT DISTINCT recipient, project_id, intent_id FROM delivery
-                  WHERE owner = ?1 AND state = 'unclaimed' AND recipient IS NOT NULL AND (recipient, project_id, ifnull(intent_id, '')) > (?2, ?3, ?4)
-                  ORDER BY recipient, project_id, ifnull(intent_id, '') LIMIT ?5",
-            )
-            .map_err(fault)?;
-        let rows = st
-            .query_map(params![owner(side), r, p, i, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))
-            .map_err(fault)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(fault)?;
+        // Two seeks on the index's own columns (code.md 4.6): the rest of the channel's
+        // (role, project), by the intent as `ifnull(intent_id, '')`; then the (role, project)
+        // pairs after it. SQLite's row-value range on the index reaches no expression column,
+        // so one seek over all three would scan the project's keys before the cursor.
+        let read = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<Vec<(Option<String>, String, String)>, Fault> {
+            let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
+            st.query_map(p, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(fault)?.collect::<rusqlite::Result<Vec<_>>>().map_err(fault)
+        };
+        let me = owner(side);
+        let mut rows = Vec::new();
+        let (r, p) = match after {
+            Some((r, p, i)) => {
+                let (r, p, i) = (r.code().to_string(), p.to_string(), i.as_ref().map_or(String::new(), |i| i.to_string()));
+                rows = read(
+                    "SELECT DISTINCT recipient, project_id, ifnull(intent_id, '') FROM delivery INDEXED BY delivery_unclaimed
+                      WHERE owner = ?1 AND state = 'unclaimed' AND recipient = ?2 AND project_id = ?3 AND ifnull(intent_id, '') > ?4
+                      ORDER BY ifnull(intent_id, '') LIMIT ?5",
+                    params![me, r, p, i, limit],
+                )?;
+                (r, p)
+            }
+            None => (String::new(), String::new()),
+        };
+        let left = limit.saturating_sub(rows.len() as u32);
+        if left > 0 {
+            rows.extend(read(
+                "SELECT DISTINCT recipient, project_id, ifnull(intent_id, '') FROM delivery INDEXED BY delivery_unclaimed
+                  WHERE owner = ?1 AND state = 'unclaimed' AND (recipient, project_id) > (?2, ?3)
+                  ORDER BY recipient, project_id, ifnull(intent_id, '') LIMIT ?4",
+                params![me, r, p, left],
+            )?);
+        }
         rows.into_iter()
             .map(|(r, p, i)| {
                 Ok((
-                    Recipient::from_code(&r).ok_or_else(|| broken("a recipient"))?,
+                    r.as_deref().and_then(Recipient::from_code).ok_or_else(|| broken("a recipient"))?,
                     parsed(&p, ProjectId::parse, "a project id")?,
-                    i.as_deref().map(|i| parsed(i, IntentId::parse, "an intent id")).transpose()?,
+                    if i.is_empty() { None } else { Some(parsed(&i, IntentId::parse, "an intent id")?) },
                 ))
             })
             .collect()

@@ -359,8 +359,8 @@ the unit that gives it its row:
 
 - the row records `closed_try`: the start counter of its intent, or of its project for a
   manager, as it stands then; who closed is the row's sender;
-- for a manager the page machine also writes `project.manager_closed_try` in the project
-  stream (a second transaction), so it moves with the role.
+- a manager's close row is in P (the project side keeps a manager's deliveries), so it moves
+  with the role; nothing else is written of it.
 
 From then on (the agent row's `closed_generation` and `close_outcome` are written only when
 the close is accounted for):
@@ -372,14 +372,15 @@ the close is accounted for):
   goes back to its role ([delivery.md](delivery.md), row 9).
 - **What the user closed, only the user starts again**, and only by a start request of the
   user newer than the close: `intent.human_try` above `closed_try` (for a manager,
-  `project.start_try` above `manager_closed_try`). A start request saved before the close
+  `project.start_try` above the `closed_try` of the user's close row that stands, read from
+  the rows each time: a close taken back leaves nothing behind). A start request saved before the close
   does not count. The manager's `intent start-again` is refused for a teamlead the user
   closed.
 - **The user's close counts over one that is not the user's.** When workriver's or an
   agent's close of that generation waits or was handed and is not yet accounted for, the
   user's close gets its row too, with the counter as it stands then; who closed is read as
-  the user's (the user's close row first), its `closed_try` that row's, and for a manager
-  `project.manager_closed_try` follows from it. The close is carried
+  the user's (the user's close row first, one read over all of them), its `closed_try` that
+  row's. The close is carried
   out once, and every close of that generation takes effect from its one outcome.
 - **Nothing starts the agent while its close is not accounted for**: a new generation is claimed only
   after the close is accounted for, and a start request that arrives meanwhile is kept, not
@@ -544,7 +545,7 @@ service can leave deliveries `handed` or `taken`.
 | Message | To a team: unchanged. To A's manager, already at an end in P: unchanged. **To `manager` (the role)**: `unclaimed`, or `waiting` for A's manager → back to `unclaimed` with its arrival number (row 9: the holder was replaced), then claimed for B's manager (row 3). **To A's manager by name: never B's manager**; `moot`, `agent_closed`. **Left `handed` or `taken` by a killed service: B ends it `unknown` (row 17a).** B cannot read A's file, so it claims neither "not written" nor "took effect" | On B, each message's own state | A's facts come from A's own stream; nothing is guessed. What B ended `unknown`: its sender learns of it ([delivery.md](delivery.md) section 10) | Writes again or not. To reach the manager by name: @ the new one |
 | Gate answer | Unchanged: existing receipts stand; an outstanding answer is taken up by the team's machine whichever machine wrote P | On B, the same state as on A | Receipts flow to B | Nothing |
 | Approval answer | For a team's agent: unchanged. For a request of A's manager: an end stands; a waiting one is `moot`, `request_ended`; one left `handed`: `unknown` | The outcome | A marks its closed managers' requests gone | Nothing |
-| Operation | For a team's agent: unchanged. For A's manager: an end stands; a waiting stop is `moot`; a waiting close takes effect from A's recorded close. For a teamlead or worker on A: A keeps it and answers as any machine does | The outcome | A manager the user had closed stays closed on B (`manager_closed_try` is in P) | Nothing |
+| Operation | For a team's agent: unchanged. For A's manager: an end stands; a waiting stop is `moot`; a waiting close takes effect from A's recorded close. For a teamlead or worker on A: A keeps it and answers as any machine does | The outcome | A manager the user had closed stays closed on B (the user's close row is in P) | Nothing |
 
 While no page service runs anywhere, no input can be written.
 

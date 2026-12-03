@@ -39,8 +39,6 @@ pub struct Project {
     pub approvals: Approvals,
     /// Raised when the user starts the manager again.
     pub start_try: i64,
-    /// The `start_try` at which the user closed the manager.
-    pub manager_closed_try: Option<i64>,
 }
 
 /// A repository's own code source.

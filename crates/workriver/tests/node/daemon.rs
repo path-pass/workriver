@@ -135,6 +135,10 @@ pub struct T {
     pub marked: RefCell<HashSet<String>>,
     /// Every sweep the consumer started: under which action id, of what.
     pub sweeps: RefCell<Vec<(ActionId, SweepTarget)>>,
+    /// How many handlings panicked (each caught as the daemon's loop catches it).
+    pub panics: Cell<usize>,
+    /// The page the consumer is begun with.
+    pub page: Cell<u32>,
 }
 
 impl T {
@@ -168,6 +172,8 @@ impl T {
             auto_end: Cell::new(true),
             marked: RefCell::default(),
             sweeps: RefCell::default(),
+            panics: Cell::new(0),
+            page: Cell::new(agents::MOST_PER_PAGE),
         };
         // Every change of a delivery's state, logged behind the module's back.
         t.k.w.n.raw().execute_batch(
@@ -197,7 +203,7 @@ impl T {
 
     /// A consumer begun as at the daemon's start: its queue empty.
     pub fn begin(&self) {
-        let (c, h) = Consumer::begin(&self.ag()).unwrap();
+        let (c, h) = Consumer::begin_paged(&self.ag(), self.page.get()).unwrap();
         *self.consumer.borrow_mut() = c;
         self.queue.borrow_mut().clear();
         self.after(h);
@@ -208,6 +214,21 @@ impl T {
         self.deadlines.borrow_mut().extend(h.deadlines);
         if h.walk_on || h.pass_again {
             self.changed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// One event handled as the daemon's loop handles it: a panic is caught, the consumer
+    /// told what it was doing (`Consumer::panicked`), every connection hung up and a new
+    /// consumer begun (runtime.md 12.7).
+    pub fn handle(&self, e: Event) {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.consumer.borrow_mut().handle(&self.ag(), e)));
+        match r {
+            Ok(h) => self.after(h),
+            Err(_) => {
+                self.panics.set(self.panics.get() + 1);
+                self.consumer.borrow().panicked(&self.ag());
+                self.restart_quiet();
+            }
         }
     }
 
@@ -243,8 +264,7 @@ impl T {
                 self.tell(Event::Changed);
             }
             let Some(e) = self.queue.borrow_mut().pop_front() else { return };
-            let h = self.consumer.borrow_mut().handle(&self.ag(), e);
-            self.after(h);
+            self.handle(e);
         }
         panic!("the daemon does not settle");
     }
@@ -259,8 +279,7 @@ impl T {
                 self.tell(Event::Changed);
             }
             let Some(e) = self.queue.borrow_mut().pop_front() else { return };
-            let h = self.consumer.borrow_mut().handle(&self.ag(), e);
-            self.after(h);
+            self.handle(e);
         }
     }
 
@@ -470,6 +489,12 @@ impl T {
     /// The daemon dies and starts again: its queue and memory are gone, and every connection
     /// with them; the sidecars that live say `hello` to the new one.
     pub fn restart(&self) {
+        self.restart_quiet();
+        self.run();
+    }
+
+    /// As [`T::restart`], without running what follows.
+    pub fn restart_quiet(&self) {
         let mut cars = self.cars.borrow_mut();
         for car in cars.values_mut() {
             if car.conn.take().is_some() && !car.gone {
@@ -479,7 +504,6 @@ impl T {
         drop(cars);
         self.m.out.lock().unwrap().clear();
         self.begin();
-        self.run();
     }
 
     /// The deadline the consumer set for `a`, fired.

@@ -169,10 +169,11 @@ pub enum Life {
     Closed,
 }
 
-/// A close accepted for the agent's present generation (runtime.md 12.4): who closed it and
-/// at which try is decided by it, whatever the state says meanwhile.
+/// A close that arrived for the agent's present generation (runtime.md 12.4: its delivery
+/// row, the user's first): who closed it and at which try is decided by it, whatever the
+/// state says meanwhile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fence {
+pub struct CloseArrived {
     pub by_human: bool,
     /// The intent's `start_try` (a manager's: the project's) when the close was accepted.
     pub at_try: Option<i64>,
@@ -185,7 +186,8 @@ pub struct Fence {
 pub struct AgentFacts {
     pub agent: AgentRef,
     pub life: Life,
-    pub fence: Option<Fence>,
+    /// A close arrived for its present generation and was not withdrawn.
+    pub close: Option<CloseArrived>,
     /// What it was started with.
     pub asked: Model,
     /// What the harness reports it really runs; none when not reported.
@@ -202,12 +204,12 @@ impl AgentFacts {
 
     /// A close is accepted and not yet accounted for: nothing may start the agent.
     pub fn close_owed(&self) -> bool {
-        self.fence.is_some_and(|f| !f.accounted)
+        self.close.is_some_and(|c| !c.accounted)
     }
 
     /// The user closed it: the try it was closed at.
     pub fn closed_by_human(&self) -> Option<Option<i64>> {
-        self.fence.filter(|f| f.by_human).map(|f| f.at_try)
+        self.close.filter(|c| c.by_human).map(|c| c.at_try)
     }
 }
 
@@ -616,8 +618,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if by.agent.is_some() && lead.as_ref().is_some_and(|l| l.closed_by_human().is_some()) {
                 return Err(Error::Invalid(format!("{row}: the user closed the teamlead; only the user starts it again")));
             }
-            // Closed is the fence, whatever the state says meanwhile (runtime.md 12.4).
-            let lead_ended = lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed | Life::Stopped) || l.fence.is_some());
+            // A close that arrived decides it, whatever the state says meanwhile (runtime.md 12.4).
+            let lead_ended = lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed | Life::Stopped) || l.close.is_some());
             if team.state != TeamState::Failed && !lead_ended {
                 return Err(Error::Invalid(format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)));
             }
@@ -779,7 +781,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                             self.b.update_team(O, unit, &t)?;
                             return Ok(None);
                         }
-                        Some(l) if l.fence.is_none() && matches!(l.life, Life::Starting | Life::Running) => {
+                        Some(l) if l.close.is_none() && matches!(l.life, Life::Starting | Life::Running) => {
                             t.tried = intent.start_try;
                             self.b.update_team(O, unit, &t)?;
                             return Ok(None);

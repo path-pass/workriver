@@ -1,5 +1,5 @@
 //! `projects` through its outward functions over the real SQLite backend: permissions.md
-//! W1-W7, W18, L1, L2-L4's `hub` row, X24, and the reads R1, R2, R2a, R3, R21, each
+//! W1-W7, W18, L1, L2-L4's `hub` row, and the reads R1, R2, R2a, R3, R21, each
 //! allowed in its state, refused for other principals, outside its scope and outside its
 //! state; and data.md 2's writer of each record (README 9.1 items 7, 8, 25, 31).
 
@@ -100,7 +100,7 @@ fn w1_the_user_makes_a_project_on_the_page_machine_in_the_project_stream() {
     let p = rd::show_project(&n, &n.user_caller(), &id).unwrap();
     assert_eq!((p.title.as_str(), p.state), ("one", ProjectState::Open));
     let counters = rd::project(&n, &id);
-    assert_eq!((counters.start_try, counters.manager_closed_try), (0, None));
+    assert_eq!(counters.start_try, 0);
     assert_eq!(rd::open_projects(&n, &n.user_caller()).unwrap(), vec![p]);
 }
 
@@ -177,37 +177,7 @@ fn w6_starts_the_manager_again_only_when_it_is_closed_or_stopped() {
     for p in w.others() {
         not_allowed(projects::start_manager_again(w.n.b, &w.here, &p, &w.project, ended(true)));
     }
-    // X24, then the user's start-again: the manager is wanted again only then (X12).
-    projects::remember_manager_closed(w.n.b, &w.here, &Caller::workriver(), &w.project, 0).unwrap();
-    let p = rd::project(&w.n, &w.project);
-    assert_eq!(p.manager_closed_try, Some(0));
-    assert!(!projects::manager_wanted(&p));
     assert_eq!(projects::start_manager_again(w.n.b, &w.here, &w.user, &w.project, ended(true)), Ok(1));
-    assert!(projects::manager_wanted(&rd::project(&w.n, &w.project)));
-}
-
-#[test]
-fn x24_is_workriver_s_alone_and_never_lowers_the_fence() {
-    let w = world();
-    not_allowed(projects::remember_manager_closed(w.n.b, &w.here, &w.user, &w.project, 0));
-    not_allowed(projects::remember_manager_closed(w.n.b, &w.here, &w.manager, &w.project, 0));
-    invalid(projects::remember_manager_closed(w.n.b, &w.n.not_serving(), &Caller::workriver(), &w.project, 0), "page machine");
-    projects::remember_manager_closed(w.n.b, &w.here, &Caller::workriver(), &w.project, 3).unwrap();
-    projects::remember_manager_closed(w.n.b, &w.here, &Caller::workriver(), &w.project, 1).unwrap();
-    assert_eq!(rd::project(&w.n, &w.project).manager_closed_try, Some(3));
-}
-
-#[test]
-fn x12_a_project_s_manager_is_wanted_unless_the_user_closed_it_and_did_not_start_it_again() {
-    let w = world();
-    let mut p = rd::project(&w.n, &w.project);
-    assert!(projects::manager_wanted(&p));
-    p.manager_closed_try = Some(p.start_try);
-    assert!(!projects::manager_wanted(&p));
-    p.start_try += 1;
-    assert!(projects::manager_wanted(&p));
-    p.state = ProjectState::Archived;
-    assert!(!projects::manager_wanted(&p));
 }
 
 #[test]

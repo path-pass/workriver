@@ -525,7 +525,7 @@ impl Sim {
         let mut done = self.k.on(&self.me(), |d, u| d.dead(u, a, g, &|_| f.clone()));
         done.sweep.extend(self.k.on(&self.me(), |d, u| d.daemon_take(u, a, g)).sweep);
         for s in &done.sweep {
-            self.k.on(&self.me(), |d, u| d.swept(u, &s.agent, s.generation));
+            self.k.on(&self.me(), |d, u| d.swept(u, &s.agent, s.generation, &s.action));
         }
         self.swept = Some((a.clone(), g));
         self.daemon = true;

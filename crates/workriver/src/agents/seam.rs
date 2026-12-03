@@ -63,6 +63,15 @@ pub fn position(frame: &Decoded<ToDaemon>) -> Option<u64> {
     }
 }
 
+/// The identity of the report a frame is (sidecar.md 3.5): its `seq` whatever it moves, an
+/// outcome given again included. What a binding that ended on it is counted by.
+pub fn seq(frame: &Decoded<ToDaemon>) -> Option<u64> {
+    match frame {
+        Decoded::Known(f) => f.seq(),
+        Decoded::Unknown { seq, .. } => *seq,
+    }
+}
+
 /// `how` in delivery's terms (delivery.md 5.1).
 pub fn report(how: p::How) -> Report {
     match how {

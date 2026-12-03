@@ -3,25 +3,30 @@
 //! that binds a connection, publishes and spawns.
 //!
 //! What a bound sidecar says goes two ways, both from one frame: what it says of the agent
-//! (runtime.md 12.3's table, in a unit of the agent's machine, `Agents::rule`), and what it
-//! says of a delivery, which is the delivery module's entry ([`seam::entry`]), applied in a
-//! unit of the side that keeps the agent's deliveries together with the frame's event
-//! position (sidecar.md 3.5): whole or not at all. The agent's part goes first and is
-//! idempotent, so a frame whose delivery entry rolls back ("not yet", data.md 5.5) is applied
-//! again whole. What the delivery module hands is published after its unit commits: the `ask`
-//! of a `take`, `more` to the sidecars its `Done` names, the sweep of a dead generation.
+//! (runtime.md 12.3's table, `Agents::rule`) and what it says of a delivery, which is the
+//! delivery module's entry ([`seam::entry`]). Each stream the frame writes has its own event
+//! position (sidecar.md 3.5), written in that stream's unit and applied only above it: an
+//! agent's frame is one unit of its machine; a manager's is a unit of its machine (the
+//! agent's part, the M position), then a unit of P (the entry, the P position), so whichever
+//! of the two failed is the only one done again. A live frame is applied only while its
+//! generation is the row's and that generation's close is not accounted for; otherwise it
+//! only moves the position. What the delivery module hands is published after its unit
+//! commits: the `ask` of a `take`, `more` to the sidecars its `Done` names, the sweep of a
+//! dead generation.
 //!
 //! A frame whose entry cannot be applied yet is held, and the frames of its connection after
 //! it are held behind it, in order: the next pass ("rows changed", which every commit of the
 //! store's owners gives) tries them again. A connection with [`SHARE`] held is hung up: its
-//! sidecar says `hello` again and sends from the position, which did not move.
+//! sidecar says `hello` again and sends from the positions, which did not move. A binding
+//! that ends on one report three times in a row (a panic while it is applied included) has
+//! that report passed over (`agent_stuck`, a row the daemon's start keeps).
 //!
 //! [`Consumer::handle`] is a plain function of one event; the daemon's thread
 //! ([`super::Daemon`]) is a loop around it, and the tests are the queue. Its memory (per
 //! agent: the binding, the frames held, the child held, a spawn made, an exit kept, the
 //! generation whose leftovers it settled; the connections' map; the generations found
-//! `starting` when it began) is no record: a consumer begun again reads the rows and observes
-//! first.
+//! `starting` when it began; where arrival's fair progress stopped) is no record: a consumer
+//! begun again reads the rows and observes first.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, SystemTime};
@@ -142,11 +147,18 @@ pub struct Consumer {
     /// rows say a sweep is owed (a close handed to a dead generation), this says it is
     /// started in this consumer's life, so none is started twice (runtime.md 12.2).
     sweeping: HashSet<String>,
+    /// The report of a bound sidecar it is applying now: the agent, its generation and the
+    /// report's `seq`. A panic of its handling is counted on it ([`Consumer::panicked`]).
+    applying: Option<(AgentId, u32, u64)>,
+    /// Where arrival's fair progress stopped in each (side, source) whose bound waits at a
+    /// message that cannot arrive yet: the next pass goes on from there (runtime.md 12.1 item
+    /// 4). Memory only: the bound is the record.
+    progress: Vec<(Side, workriver_chat::Source, i64)>,
 }
 
 impl Default for Consumer {
     fn default() -> Consumer {
-        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), unread: HashSet::new(), page: MOST_PER_PAGE, sweeping: HashSet::new() }
+        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), unread: HashSet::new(), page: MOST_PER_PAGE, sweeping: HashSet::new(), applying: None, progress: Vec::new() }
     }
 }
 
@@ -166,8 +178,6 @@ impl Consumer {
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        // sidecar.md 3.5: what three bindings ended on is tried again by a daemon that starts.
-        ag.b.write(&ag.mine(), |unit| Ok::<_, Error>(ag.b.clear_stuck(O, unit)?))?;
         let ids = ag.b.read(|view| Ok::<_, Error>(ag.b.open(O, view, ag.me())?))?;
         let mut c = Consumer { page: page.clamp(1, MOST_PER_PAGE), ..Consumer::default() };
         let mut out = Handled::default();
@@ -195,6 +205,18 @@ impl Consumer {
         c.pass(ag, &mut out, &mut more);
         c.tell_more(ag, &more);
         Ok((c, out))
+    }
+
+    /// The daemon's loop caught a panic of this consumer's handling (runtime.md 12.7), before it
+    /// lets the consumer go: a binding that ended on a report by a panic is counted as one
+    /// that ended on it by a failure (sidecar.md 3.5).
+    pub fn panicked<B>(&self, ag: &Agents<'_, B>)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        if let Some((agent, generation, seq)) = &self.applying {
+            self.ended_on(ag, agent, *generation, *seq, &Error::Invalid("the daemon's consumer panicked as it applied it".into()));
+        }
     }
 
     /// The connection bound now for `agent`, and its generation.
@@ -256,6 +278,7 @@ impl Consumer {
                 let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
                 e.bound = None;
                 e.held.clear();
+                self.ended_normally(ag, &agent);
                 let r = self.observe(ag, &agent, &mut out, &mut more);
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
@@ -355,7 +378,7 @@ impl Consumer {
         tracing::warn!(agent = %agent, error = %e, "an event of the agent failed; its binding is ended and it is observed again");
         out.failures.push(format!("{agent}: {e}"));
         let entry = self.entry(agent);
-        let ended_on = entry.bound.as_ref().zip(entry.held.front()).and_then(|(b, f)| Some((b.generation, seam::position(f)?)));
+        let ended_on = entry.bound.as_ref().zip(entry.held.front()).and_then(|(b, f)| Some((b.generation, seam::seq(f)?)));
         if let Some((generation, seq)) = ended_on {
             self.ended_on(ag, agent, generation, seq, &e);
         }
@@ -368,9 +391,10 @@ impl Consumer {
         out.deadlines.push(agent.clone());
     }
 
-    /// A binding of `agent` ended on the report `seq` (sidecar.md 3.5): the count of bindings
-    /// in a row that ended on it, a row. A failure to write it is logged; the next binding
-    /// that ends on it counts again.
+    /// A binding of `agent` ended on the report `seq` (sidecar.md 3.5), by a failure or a
+    /// panic: the count of bindings in a row that ended on that report (its identity, whether
+    /// or not it would move a position), a row that a daemon's start keeps. A failure to write
+    /// it is logged; the next binding that ends on it counts again.
     fn ended_on<B>(&self, ag: &Agents<'_, B>, agent: &AgentId, generation: u32, seq: u64, e: &Error)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -378,16 +402,33 @@ impl Consumer {
         let r = ag.b.write(&ag.mine(), |unit| {
             let was = ag.b.stuck(O, B::view(unit), agent)?;
             let bindings = match was {
-                Some(s) if (s.generation, s.seq) == (generation, seq) => s.bindings + 1,
+                Some(s) if (s.generation, s.seq) == (generation, seq) => s.bindings.saturating_add(1),
                 _ => 1,
             };
             ag.b.put_stuck(O, unit, agent, &Stuck { generation, seq, bindings, error: e.to_string() })?;
             Ok::<_, Error>(bindings)
         });
         match r {
-            Ok(n) if n >= Stuck::BINDINGS => tracing::error!(agent = %agent, generation, seq, error = %e, "a report of the agent's sidecar cannot be applied: its events are not asked until the daemon starts again"),
+            Ok(n) if n >= Stuck::BINDINGS => tracing::error!(agent = %agent, generation, seq, error = %e, "a report of the agent's sidecar cannot be applied: it is passed over from now on"),
             Ok(_) => {}
             Err(f) => tracing::warn!(agent = %agent, seq, error = %f, "the count of bindings ended on one report is not written"),
+        }
+    }
+
+    /// A binding of `agent` ended normally (its connection ended, nothing failed): it breaks the
+    /// streak of bindings that ended on one report, unless that report is already passed over.
+    fn ended_normally<B>(&self, ag: &Agents<'_, B>, agent: &AgentId)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        let r = ag.b.write(&ag.mine(), |unit| {
+            if ag.b.stuck(O, B::view(unit), agent)?.is_some_and(|s| s.bindings < Stuck::BINDINGS) {
+                ag.b.drop_stuck(O, unit, agent)?;
+            }
+            Ok::<_, Error>(())
+        });
+        if let Err(e) = r {
+            tracing::warn!(agent = %agent, error = %e, "the end of a streak of failed bindings is not written");
         }
     }
 
@@ -440,10 +481,7 @@ impl Consumer {
                 // sidecar.md 8.2: a quota notice at or below the position was applied, and its
                 // message posted, before: the row is `waiting_quota` with its `until`, nothing
                 // posted. One above it comes in the replay, as a `quota` frame.
-                let at = match ag.b.position(O, B::view(unit), id)? {
-                    Some((g, seq)) if g == generation => seq.min(hello.head),
-                    _ => 0,
-                };
+                let at = at(ag, B::view(unit), id, &ag.mine(), generation)?.min(hello.head);
                 if let Some(q) = hello.quota.as_ref().filter(|q| q.seq <= at) {
                     if a.state != AgentState::WaitingQuota {
                         a.state = AgentState::WaitingQuota;
@@ -457,6 +495,10 @@ impl Consumer {
             }
             if a != was {
                 ag.b.update_agent(O, unit, &a)?;
+            }
+            // sidecar.md 3.5: a file behind the position is not the one it was written for.
+            if at(ag, B::view(unit), id, &ag.mine(), generation)? > hello.head {
+                ag.b.put_position(O, unit, id, &ag.mine(), generation, hello.head)?;
             }
             Ok::<_, Error>(Ok(a))
         });
@@ -478,20 +520,16 @@ impl Consumer {
             .b
             .write(&side, |unit| {
                 let (_, done) = ag.delivery.take(unit, id, generation, &seam::binding(), &carries)?;
-                let at = match ag.b.position(O, B::view(unit), id)? {
-                    Some((g, seq)) if g == generation => seq,
-                    _ => 0,
-                };
-                if hello.head < at {
-                    ag.b.put_position(O, unit, id, generation, hello.head)?;
+                if at(ag, B::view(unit), id, &side, generation)? > hello.head {
+                    ag.b.put_position(O, unit, id, &side, generation, hello.head)?;
                 }
-                Ok::<_, Step>((done, at.min(hello.head)))
+                Ok::<_, Step>(done)
             })
-            .and_then(|(done, after)| {
-                let (owed, stuck) = ag.b.read(|view| Ok::<_, Step>((ag.delivery.owed(view, &side, id, generation)?, ag.b.stuck(O, view, id)?)))?;
-                Ok((done, after, owed, stuck))
+            .and_then(|done| {
+                let (owed, after) = ag.b.read(|view| Ok::<_, Step>((ag.delivery.owed(view, &side, id, generation)?, lowest(ag, view, &a, generation)?)))?;
+                Ok((done, owed, after))
             });
-        let (done, after, owed, stuck) = match bound {
+        let (done, owed, after) = match bound {
             Ok(x) => x,
             Err(e) => {
                 ag.runtime.hang_up(conn);
@@ -506,14 +544,10 @@ impl Consumer {
         }
         self.conns.insert(conn, id.clone());
         ag.runtime.publish(conn, FromDaemon::Owed { requests: owed.iter().map(seam::request).collect() });
-        // sidecar.md 3.5: after three bindings that ended on one report, its events are not
-        // asked; the binding stands, and the agent shows the report (`Agents::stuck`).
-        match stuck {
-            Some(s) if s.holds(generation, after) => tracing::warn!(agent = %id, seq = s.seq, error = s.error, "its events are not asked: a report of its sidecar cannot be applied"),
-            _ => {
-                ag.runtime.publish(conn, FromDaemon::Events { after });
-            }
-        }
+        // sidecar.md 3.5: the cursor is always given, from the lowest of its streams'
+        // positions; a report three bindings ended on is passed over when it comes
+        // ([`Consumer::apply`]), so a close is taken and its outcome applied all the same.
+        ag.runtime.publish(conn, FromDaemon::Events { after });
         self.effects(ag, done, more);
         Ok(())
     }
@@ -542,7 +576,10 @@ impl Consumer {
     {
         while let Some(frame) = self.entry(id).held.front().cloned() {
             let Some(b) = self.agents.get(id).and_then(|e| e.bound.clone()) else { return Ok(()) };
-            let after = self.apply(ag, id, b.generation, &b.carries, &frame, true)?;
+            self.applying = seam::seq(&frame).map(|s| (id.clone(), b.generation, s));
+            let after = self.apply(ag, id, b.generation, &b.carries, &frame, true);
+            self.applying = None;
+            let after = after?;
             self.entry(id).held.pop_front();
             if let Some(ask) = after.ask {
                 ag.runtime.publish(b.conn, FromDaemon::Ask { request: seam::request(&ask) });
@@ -555,26 +592,48 @@ impl Consumer {
     /// One frame of `id`'s `generation`, a live one or one read from its file (`live` false):
     /// what it says of the agent (12.3), its delivery entry and its position, in one unit of
     /// the side that keeps the agent's deliveries when that is the agent's own machine; for a
-    /// manager, whose deliveries are P's, the agent's part in a unit of its machine first, then
-    /// the entry and the position in one of P (a close the row shows carried out is the pass's
-    /// to end if the second fails: [`Consumer::owed`]). A live frame is applied only while its
-    /// generation is the row's present one, read in each unit: else the unit is refused and
-    /// the binding ends. A frame at or below the position was applied: it changes nothing. An
-    /// outcome given again from the record is applied and neither checked against the
-    /// position nor moves it.
+    /// manager, whose deliveries are P's, the agent's part with M's position in a unit of its
+    /// machine, then the entry with P's position in one of P. Each stream keeps its own
+    /// position, and a frame is applied to a stream only above it (sidecar.md 3.5), so the
+    /// two units are each idempotent whichever failed. A live frame is applied only while its
+    /// generation is the row's present one and its close is not accounted for, read in each
+    /// unit: a frame of a generation the row has left is refused and the binding ends; one
+    /// after the close is accounted for is evidence of nothing and only moves the position.
+    /// An outcome given again from the record is applied, neither checked against a position
+    /// nor moving one. The report three bindings in a row ended on is passed over: not
+    /// applied, the positions moved past it.
     #[allow(clippy::too_many_arguments)]
     fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, carries: &delivery::Carries, frame: &Decoded<ToDaemon>, live: bool) -> Result<After, Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let seq = seam::position(frame);
-        let applied = |view: &B::View<'_>| -> Result<bool, Fault> {
+        let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(After::default()) };
+        let side = keeper(&a);
+        let own = side == ag.mine();
+        let applied = |view: &B::View<'_>, stream: &Side| -> Result<bool, Fault> {
             Ok(match seq {
-                Some(s) => ag.b.position(O, view, id)?.is_some_and(|(g, at)| g == generation && s <= at),
+                Some(s) => s <= at(ag, view, id, stream, generation)?,
                 None => false,
             })
         };
-        if ag.b.read(|view| applied(view))? {
+        let moved = |unit: &mut B::Unit<'_>, stream: &Side| -> Result<(), Fault> {
+            match seq {
+                Some(s) if at(ag, B::view(unit), id, stream, generation)? < s => ag.b.put_position(O, unit, id, stream, generation, s),
+                _ => Ok(()),
+            }
+        };
+        if let Some(s) = seam::seq(frame)
+            && ag.b.read(|view| Ok::<_, Error>(ag.b.stuck(O, view, id)?))?.is_some_and(|st| st.holds(generation, s))
+        {
+            tracing::warn!(agent = %id, generation, seq = s, "a report of the agent's sidecar is passed over: three bindings ended on it");
+            if !own {
+                ag.b.write(&ag.mine(), |unit| Ok::<_, Error>(moved(unit, &ag.mine())?))?;
+            }
+            ag.b.write(&side, |unit| Ok::<_, Error>(moved(unit, &side)?))?;
+            return Ok(After::default());
+        }
+        if ag.b.read(|view| Ok::<_, Error>(applied(view, &ag.mine())? && applied(view, &side)?))? {
             return Ok(After::default());
         }
         let known = match frame {
@@ -585,37 +644,43 @@ impl Consumer {
             }
         };
         let entry = known.map_or(seam::Entry::Nothing, seam::entry);
-        // permissions.md 7.1 and runtime.md 12.3, in the writing unit.
-        let present = |view: &B::View<'_>| -> Result<(), Step> {
+        // permissions.md 7.1 and runtime.md 12.3, in the writing unit: whether the frame is
+        // evidence; a live one of a generation the row has left fails.
+        let eligible = |view: &B::View<'_>| -> Result<bool, Step> {
             let a = ag.row(view, id)?;
             if live && a.generation != generation {
                 return Err(Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one"))));
             }
-            Ok(())
+            Ok(!(live && a.accounted()))
         };
-        let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
-        let Some(side) = side else { return Ok(After::default()) };
-        let own = side == ag.mine();
-        if !own && let Some(f) = known {
+        if !own {
             ag.b.write(&ag.mine(), |unit| {
-                present(B::view(unit))?;
-                ag.rule_in(unit, id, generation, f)?;
+                if applied(B::view(unit), &ag.mine())? {
+                    return Ok(());
+                }
+                if eligible(B::view(unit))?
+                    && let Some(f) = known
+                {
+                    ag.rule_in(unit, id, generation, f)?;
+                }
+                moved(unit, &ag.mine())?;
                 Ok::<_, Step>(())
             })?;
         }
         ag.b.write(&side, |unit| {
-            if applied(B::view(unit))? {
+            if applied(B::view(unit), &side)? {
                 return Ok(After::default());
             }
-            present(B::view(unit))?;
-            if own && let Some(f) = known {
-                ag.rule_in(unit, id, generation, f)?;
+            let mut after = After::default();
+            if eligible(B::view(unit))? {
+                if own && let Some(f) = known {
+                    ag.rule_in(unit, id, generation, f)?;
+                }
+                let (ask, done) = seam::apply(ag.delivery, unit, id, generation, carries, &entry)?;
+                after = After { ask, done };
             }
-            let (ask, done) = seam::apply(ag.delivery, unit, id, generation, carries, &entry)?;
-            if let Some(s) = seq {
-                ag.b.put_position(O, unit, id, generation, s)?;
-            }
-            Ok::<_, Step>(After { ask, done })
+            moved(unit, &side)?;
+            Ok::<_, Step>(after)
         })
     }
 
@@ -671,7 +736,6 @@ impl Consumer {
         let mut reactions: Vec<(&str, Result<(), Error>)> = vec![
             ("close a stopped team's agents", targets(ag.close_for_stopped(&ids), out, more)),
             ("recover", targets(ag.recover(), out, more)),
-            ("remember a manager's close", targets(ag.remember_manager_closes(), out, more)),
             ("start the managers", targets(ag.start_managers(), out, more)),
             ("stop the managers", targets(ag.stop_managers(false), out, more)),
         ];
@@ -699,10 +763,12 @@ impl Consumer {
         self.unsure.retain(|(a, _)| ids.contains(a));
     }
 
-    /// The arrival of what this machine keeps (delivery.md 4.1, 4.2), one unit per thing, at
-    /// most a page of each side. A thing that cannot arrive yet holds itself only: the bound
-    /// of its source stops at it, the things after it and the other side arrive. When a full
-    /// page made progress the arrival goes on behind the events in the queue.
+    /// The arrival of what this machine keeps (delivery.md 4.1, 4.2), one unit per thing. For
+    /// each side and source, two reads of at most a page each, every record read counted:
+    /// from the durable bound, which moves over what arrives in a row and stops at a message
+    /// that cannot arrive yet (holes are retried there); and, while it waits at one, from
+    /// where the last pass's progress stopped, so a later message is tried however many before
+    /// it wait. When a read was full the arrival goes on behind the events in the queue.
     fn arrive<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled, more: &mut More)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -715,38 +781,28 @@ impl Consumer {
             }
         };
         for side in sides {
-            let list = match ag.b.read(|view| ag.delivery.to_arrive(view, &side, current, self.page)) {
-                Ok(l) => l,
-                Err(delivery::Error::NotYet(what)) => {
-                    tracing::info!(what, "arrival waits for a stream");
+            for &source in Deliveries::<B>::sources(current) {
+                let bound = match ag.b.read(|view| ag.delivery.arrived_to(view, &side, source)) {
+                    Ok(b) => b,
+                    Err(f) => {
+                        out.failures.push(format!("arrival: {f}"));
+                        continue;
+                    }
+                };
+                let Some((held, last)) = self.arrive_from(ag, &side, source, bound, true, out, more) else { continue };
+                let kept = self.progress.iter().position(|(s, so, _)| *s == side && *so == source);
+                let was = kept.map(|k| self.progress.remove(k).2);
+                if !held {
                     continue;
                 }
-                Err(delivery::Error::Fault(f)) => {
-                    out.failures.push(format!("arrival: {f}"));
-                    continue;
-                }
-            };
-            // The sources whose bound stopped at a thing held (two at most: a Vec).
-            let mut held: Vec<workriver_chat::Source> = Vec::new();
-            let mut progressed = false;
-            for t in &list {
-                let bound = !held.contains(&t.source);
-                match ag.b.write(&side, |unit| ag.delivery.arrive_message(unit, t, bound)) {
-                    Ok(done) => {
-                        progressed |= !t.here;
-                        self.effects(ag, done, more);
-                    }
-                    Err(delivery::Error::NotYet(what)) => {
-                        tracing::info!(message = %t.addressed.message, what, "a message's arrival waits for a stream");
-                        held.push(t.source);
-                    }
-                    Err(delivery::Error::Fault(f)) => {
-                        out.failures.push(format!("the arrival of {}: {f}", t.addressed.message));
-                        held.push(t.source);
-                    }
+                let from = match (was, last) {
+                    (Some(w), Some(l)) => Some(w.max(l)),
+                    (w, l) => w.or(l),
+                };
+                if let Some((_, Some(end))) = self.arrive_from(ag, &side, source, from, false, out, more) {
+                    self.progress.push((side.clone(), source, end));
                 }
             }
-            out.walk_on |= progressed && list.iter().filter(|t| !t.here).count() >= self.page as usize;
             let back = match ag.b.read(|view| ag.delivery.withdrawn(view, &side, self.page)) {
                 Ok(b) => b,
                 Err(f) => {
@@ -769,11 +825,50 @@ impl Consumer {
         }
     }
 
+    /// One read of arrival on `side` in `source` after `from` (at most a page of records),
+    /// each message in its own unit; the bound moves with each when `bound` and nothing before
+    /// it in this read waits. Returns whether one waits, and the mark the read ended at when it
+    /// was full (none: it reached the end); none when the read failed.
+    #[allow(clippy::too_many_arguments)]
+    fn arrive_from<B>(&mut self, ag: &Agents<'_, B>, side: &Side, source: workriver_chat::Source, from: Option<i64>, bound: bool, out: &mut Handled, more: &mut More) -> Option<(bool, Option<i64>)>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        let list = match ag.b.read(|view| ag.delivery.to_arrive(view, side, source, from, self.page)) {
+            Ok(l) => l,
+            Err(delivery::Error::NotYet(what)) => {
+                tracing::info!(what, "arrival waits for a stream");
+                return None;
+            }
+            Err(delivery::Error::Fault(f)) => {
+                out.failures.push(format!("arrival: {f}"));
+                return None;
+            }
+        };
+        let mut held = false;
+        for t in &list {
+            match ag.b.write(side, |unit| ag.delivery.arrive_message(unit, t, bound && !held)) {
+                Ok(done) => self.effects(ag, done, more),
+                Err(delivery::Error::NotYet(what)) => {
+                    tracing::info!(message = %t.addressed.message, what, "a message's arrival waits for a stream");
+                    held = true;
+                }
+                Err(delivery::Error::Fault(f)) => {
+                    out.failures.push(format!("the arrival of {}: {f}", t.addressed.message));
+                    held = true;
+                }
+            }
+        }
+        let full = list.len() >= self.page as usize;
+        out.walk_on |= full;
+        Some((held, list.last().filter(|_| full).map(|t| t.addressed.mark.0)))
+    }
+
     /// What the keeper's rows on each side this machine keeps say is owed and no bound sidecar
     /// will take (runtime.md 12.1 item 4, delivery.md B3 and B5), each in its own units: for
-    /// each (agent, generation) the rows name ([`Consumer::owed`]); and each role's
-    /// `unclaimed` messages, claimed by a holder that is there now or ended by row 9
-    /// ([`Deliveries::claim`] resolves each). Nothing here is remembered between passes.
+    /// each agent and generation with a delivery not ended ([`Consumer::owed`] reads whether
+    /// its object is gone); and each role's `unclaimed` messages ([`Consumer::claim`]). Nothing
+    /// here is remembered between passes.
     fn dues<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled, more: &mut More)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -786,7 +881,7 @@ impl Consumer {
             }
         };
         for side in sides {
-            let mut after: Option<(AgentId, u32)> = None;
+            let mut after: Option<(AgentId, Option<u32>)> = None;
             loop {
                 let page = match ag.b.read(|view| ag.delivery.owing(view, &side, after.as_ref().map(|(a, g)| (a, *g)))) {
                     Ok(p) => p,
@@ -814,11 +909,7 @@ impl Consumer {
                     }
                 };
                 for (role, project, intent) in &page {
-                    match ag.b.write(&side, |unit| ag.delivery.claim(unit, role, project, intent.as_ref())) {
-                        Ok(done) => self.effects(ag, done, more),
-                        Err(delivery::Error::NotYet(what)) => tracing::info!(what, "a role's claim waits for a stream"),
-                        Err(delivery::Error::Fault(f)) => out.failures.push(format!("the claim of {role:?} in {project}: {f}")),
-                    }
+                    self.claim(ag, &side, role, project, intent.as_ref(), out, more);
                 }
                 match page.last() {
                     Some(last) => after = Some(last.clone()),
@@ -828,27 +919,62 @@ impl Consumer {
         }
     }
 
-    /// What the rows on `side` owe `id`'s generation `g` when no sidecar of it is bound:
-    /// a close not ended whose generation the agent's row shows closed takes effect from the
-    /// recorded outcome (rows 6c, 13); and when `g` is known dead (the row has left it, or is
-    /// `stopped` or `closed`), what is in progress handed to it is settled by its file
-    /// (delivery.md 5.2), a close handed to it is its sweep in progress (started again only by
-    /// a consumer that has not started it), and the daemon makes its attempt at a close that
-    /// waits (row 18).
-    fn owed<B>(&mut self, ag: &Agents<'_, B>, side: &Side, id: &AgentId, g: u32, more: &mut More) -> Result<(), Step>
+    /// A role's `unclaimed` messages in one channel, each claimed by a holder that is there now
+    /// or ended by row 9 in its own unit with its own notice ([`Deliveries::claim_one`]): one
+    /// that cannot be yet holds only itself.
+    #[allow(clippy::too_many_arguments)]
+    fn claim<B>(&mut self, ag: &Agents<'_, B>, side: &Side, role: &workriver_chat::Recipient, project: &ProjectId, intent: Option<&IntentId>, out: &mut Handled, more: &mut More)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if self.bound(id).is_some_and(|(_, b)| b == g) {
-            return Ok(());
+        let mut after = None;
+        loop {
+            let things = match ag.b.read(|view| ag.delivery.unclaimed(view, side, role, project, intent, after, self.page)) {
+                Ok(t) => t,
+                Err(f) => {
+                    out.failures.push(format!("the unclaimed messages of {role:?} in {project}: {f}"));
+                    return;
+                }
+            };
+            for d in &things {
+                match ag.b.write(side, |unit| ag.delivery.claim_one(unit, &d.thing)) {
+                    Ok(done) => self.effects(ag, done, more),
+                    Err(delivery::Error::NotYet(what)) => tracing::info!(thing = %d.thing, what, "a role's message waits for a stream"),
+                    Err(delivery::Error::Fault(f)) => out.failures.push(format!("the claim of {}: {f}", d.thing)),
+                }
+            }
+            match things.last() {
+                Some(last) if things.len() >= self.page as usize => after = Some(last.arrival_no),
+                _ => return,
+            }
         }
+    }
+
+    /// What the rows on `side` owe `id`'s generation `g` (its present one when none: a message
+    /// waits for the agent) whose object the agent's row shows gone (runtime.md 12.1 item 4,
+    /// 12.6): when that generation's close is accounted for, the agent is closed, one event:
+    /// its closes that have not ended take effect and what waits for it ends by row 9
+    /// ([`Deliveries::closed`]), whether or not its sidecar is still bound. Then, with no
+    /// sidecar of `g` bound and `g` known dead (the row has left it, or is `stopped` or
+    /// `closed`): what is in progress handed to it is settled by its file (delivery.md 5.2),
+    /// what waits of its answers and stops went with its harness, a close handed to it is its
+    /// sweep in progress (started again only by a consumer that has not started it), and the
+    /// daemon makes its attempt at a close that waits (row 18).
+    fn owed<B>(&mut self, ag: &Agents<'_, B>, side: &Side, id: &AgentId, g: Option<u32>, more: &mut More) -> Result<(), Step>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
         if &a.machine != ag.me() {
             return Ok(());
         }
-        if a.closed_generation == Some(g) && a.close_outcome.is_some() {
+        let g = g.unwrap_or(a.generation);
+        if g == a.generation && a.accounted() {
             let done = ag.b.write(side, |unit| Ok::<_, Step>(ag.delivery.closed(unit, id, g)?))?;
             self.effects(ag, done, more);
+        }
+        if self.bound(id).is_some_and(|(_, b)| b == g) {
+            return Ok(());
         }
         let dead = g < a.generation || matches!(a.state, AgentState::Stopped | AgentState::Closed);
         if !dead {
@@ -856,6 +982,9 @@ impl Consumer {
         }
         if ag.b.read(|view| ag.delivery.in_progress(view, side, id, g))? {
             self.dead(ag, id, g, more)?;
+        } else if ag.b.read(|view| ag.delivery.waits_of(view, side, id, g))? {
+            let done = ag.b.write(side, |unit| Ok::<_, Step>(ag.delivery.harness_gone(unit, id, g)?))?;
+            self.effects(ag, done, more);
         }
         for s in ag.b.read(|view| ag.delivery.sweeps(view, side, id, g))? {
             self.sweep(ag, s);
@@ -928,9 +1057,9 @@ impl Consumer {
                 Ok(())
             }
             Observed::Dead => {
-                if running(&a) {
-                    ag.dead(id, g)?;
-                }
+                // S2's "known dead" is written, from any state but a launch of its own the
+                // consumer settles below (runtime.md 12.2).
+                ag.dead(id, g)?;
                 self.dead(ag, id, g, more)?;
                 if a.state != AgentState::Starting || ag.closes_now(&a)?.closed() {
                     return Ok(());
@@ -964,10 +1093,10 @@ impl Consumer {
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let none = delivery::Carries::default();
-        let position = |view: &B::View<'_>| -> Result<u64, Fault> { Ok(ag.b.position(O, view, id)?.filter(|(pg, _)| *pg == g).map_or(0, |(_, s)| s)) };
         loop {
-            let at = ag.b.read(|view| Ok::<_, Error>(position(view)?))?;
-            let page = match ag.runtime.notices(id, g, at, NOTICES) {
+            let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(()) };
+            let from = ag.b.read(|view| Ok::<_, Error>(lowest(ag, view, &a, g)?))?;
+            let page = match ag.runtime.notices(id, g, from, NOTICES) {
                 Ok(p) => p,
                 Err(why) => {
                     tracing::info!(agent = %id, generation = g, why, "a dead generation's notices cannot be read");
@@ -978,16 +1107,16 @@ impl Consumer {
                 let after = self.apply(ag, id, g, &none, &Decoded::Known(n.clone()), false)?;
                 self.effects(ag, after.done, more);
             }
-            let Some(last) = page.last.filter(|l| *l > at) else { break };
-            // Rows of that generation that are no notices move the position too.
-            let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
-            let Some(side) = side else { break };
-            ag.b.write(&side, |unit| {
-                if last > position(B::view(unit))? {
-                    ag.b.put_position(O, unit, id, g, last)?;
-                }
-                Ok::<_, Error>(())
-            })?;
+            let Some(last) = page.last.filter(|l| *l > from) else { break };
+            // Rows of that generation that are no notices move each stream's position too.
+            for stream in streams(ag, &a) {
+                ag.b.write(&stream, |unit| {
+                    if last > at(ag, B::view(unit), id, &stream, g)? {
+                        ag.b.put_position(O, unit, id, &stream, g, last)?;
+                    }
+                    Ok::<_, Error>(())
+                })?;
+            }
         }
         let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
         let Some(side) = side else { return Ok(()) };
@@ -997,11 +1126,13 @@ impl Consumer {
         Ok(())
     }
 
-    /// A dead generation's marker was swept for its close (row 18a): the close takes effect,
-    /// and the agent's row is closed with what the sweep found, only if that generation still
-    /// owes that close (read again in the writing unit); one unit when the agent's deliveries
-    /// are its machine's. For a manager the row first (M), then the close (P): a close the row
-    /// shows carried out is the pass's to end if the second fails ([`Consumer::owed`]).
+    /// A dead generation's marker was swept for its close (row 18a): only while the close the
+    /// sweep's action id names is still handed to that generation (B3: evidence names its
+    /// delivery), read again in each writing unit, the close takes effect and the agent's row
+    /// is closed with what the sweep found; one unit when the agent's deliveries are its
+    /// machine's. For a manager the row first (M), then the close (P): a close the row shows
+    /// carried out is the pass's to end if the second fails ([`Consumer::owed`]). An end that
+    /// matches no such close changes nothing.
     fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept, more: &mut More) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -1009,23 +1140,23 @@ impl Consumer {
         let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
         let Some(side) = side else { return Ok(()) };
         let outcome = s.as_close();
+        let action = &s.action.0;
         let account = |unit: &mut B::Unit<'_>| -> Result<(), Error> {
             let a = ag.row(B::view(unit), id)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
-            if !(a.generation == g && closes(ag.b, B::view(unit), &a)?.owed()) {
+            if a.generation != g || !ag.delivery.sweeping(B::view(unit), &side, id, g, action)? {
                 return Ok(());
             }
             ag.closed_in(unit, a, g, &outcome).map(drop)
         };
         let done = if side == ag.mine() {
             ag.b.write(&side, |unit| {
-                let done = ag.delivery.swept(unit, id, g)?;
                 account(unit)?;
-                Ok::<_, Step>(done)
+                Ok::<_, Step>(ag.delivery.swept(unit, id, g, action)?)
             })?
         } else {
             ag.b.write(&ag.mine(), |unit| account(unit))?;
-            ag.b.write(&side, |unit| Ok::<_, Step>(ag.delivery.swept(unit, id, g)?))?
+            ag.b.write(&side, |unit| Ok::<_, Step>(ag.delivery.swept(unit, id, g, action)?))?
         };
         self.effects(ag, done, more);
         Ok(())
@@ -1154,6 +1285,27 @@ const SPEAKS: &[u32] = &[workriver_sidecar::protocol::PROTOCOL];
 /// What a sidecar refused for its protocol does next: `close`, sidecar.md 3.2's recommended
 /// value for OPEN 4 (its generation becomes known dead and is recovered on this version).
 const REFUSED_THEN: &str = "close";
+
+/// The streams a sidecar's frames write (sidecar.md 3.5): its agent's machine's; and P too
+/// for a manager, whose deliveries are P's.
+fn streams<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, a: &Agent) -> Vec<Side> {
+    let k = keeper(a);
+    if k == ag.mine() { vec![k] } else { vec![ag.mine(), k] }
+}
+
+/// `id`'s position of `generation` on `stream`: 0 when the row is of another generation.
+fn at<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, id: &AgentId, stream: &Side, generation: u32) -> Result<u64, Fault> {
+    Ok(ag.b.position(O, view, id, stream)?.filter(|(g, _)| *g == generation).map_or(0, |(_, s)| s))
+}
+
+/// The lowest of `a`'s streams' positions of `generation`: where its replay starts.
+fn lowest<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<u64, Fault> {
+    let mut low = u64::MAX;
+    for stream in streams(ag, a) {
+        low = low.min(at(ag, view, &a.id, &stream, generation)?);
+    }
+    Ok(low)
+}
 
 fn running(a: &Agent) -> bool {
     a.state.running() || a.state == AgentState::Lost
@@ -1336,19 +1488,25 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         })
     }
 
-    /// Observed dead (12.2): a running or lost row of that generation becomes `stopped`; it is
-    /// told of unless a close is owed (the close says what it found).
+    /// Observed dead (12.2), recorded: a running or lost row of that generation becomes
+    /// `stopped`, and so does one `starting` whose close arrived (nothing of it will run; a
+    /// launch with no close is X11's to fail or 12.4's to claim again). It is told of unless a
+    /// close is owed (the close says what it found).
     fn dead(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let mut a = self.row(B::view(unit), id)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
-            if a.generation != generation || !running(&a) || a.accounted() {
+            if a.generation != generation || a.accounted() {
+                return Ok(());
+            }
+            let closed = closes(self.b, B::view(unit), &a)?;
+            if !(running(&a) || (a.state == AgentState::Starting && closed.closed())) {
                 return Ok(());
             }
             a.state = AgentState::Stopped;
             a.state_since = SystemTime::now();
             self.b.update_agent(O, unit, &a)?;
-            if !closes(self.b, B::view(unit), &a)?.owed() {
+            if !closed.owed() {
                 self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))?;
             }
             Ok::<_, Error>(())

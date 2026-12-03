@@ -5,17 +5,18 @@
 //! 6.2) and the local `agent_position`. Its commands are permissions.md T14-T17 (a worker's
 //! start by its teamlead, a stop of a turn, a close, a resume); its reactions X10 (recover a
 //! manager or teamlead), X11 (complete or fail a launch), X12 (managers), X13 (harnesses), X14
-//! (idle reminders), X18 (a sidecar's frames), X24 (remember a manager the user closed) and X25
+//! (idle reminders), X18 (a sidecar's frames) and X25
 //! (spawn a claimed launch), with `agents`' part of X2 (close a stopped team's agents); its
 //! read R12, and R3's harness rows.
 //!
 //! Everything sent to an agent is a delivery (delivery.md): the delivery module is the only
 //! writer of a delivery's state. `agents` answers its seam of objects ([`AgentObjects`]: an
-//! agent's generation, its fence, its turn, a role's holder) and is its consumer: every frame
+//! agent's generation, the closes that arrived for it, its turn, a role's holder) and is its
+//! consumer: every frame
 //! of a bound sidecar is read into the delivery entry it is, and every delivery handed is
 //! written as the frame the sidecar reads, in one place ([`seam`]). A teamlead's stop or close
 //! and workriver's own close arrive as deliveries in the unit that writes them (delivery.md
-//! 4.1); the fence is the close's arrival.
+//! 4.1); that a close arrived is that delivery's row.
 //!
 //! - **One queue, one consumer** (runtime.md 12.1 item 4, [`Consumer`]): every sidecar's
 //!   `hello` and frames, a connection's end, a child's exit, "rows changed", a deadline and a
@@ -67,8 +68,8 @@ use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recip
 use crate::delivery::{self, Deliveries, Delivery, DeliveryStore, NewThing, Order, Origin, Reason, Sender, State};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
 use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, ThingId};
-use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore};
-use crate::work::{self, AgentFacts, Fence, Life, Task as WorkTask, TeamState, WorkStore};
+use crate::projects::{self, Here, MachineState, Model, Project, ProjectState, ProjectsStore};
+use crate::work::{self, AgentFacts, CloseArrived, Life, Task as WorkTask, TeamState, WorkStore};
 /// `agents`' storage port, as a bound: every backend that implements the port, inside
 /// `agents`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
 /// takes a witness whose constructor is visible only inside `agents`.
@@ -187,8 +188,8 @@ pub fn work_facts(a: &Agent, c: &Closes) -> AgentFacts {
         AgentState::Lost => Life::Lost,
         AgentState::Closed => Life::Closed,
     };
-    let fence = c.closed().then(|| Fence { by_human: c.by() == By::Human, at_try: c.at_try(), accounted: c.accounted });
-    AgentFacts { agent: reference(a), life, fence, asked: Model { harness: a.harness.clone(), model: a.model.clone() }, runs_model: a.runs_model.clone(), blind: a.blind.clone() }
+    let close = c.closed().then(|| CloseArrived { by_human: c.by() == By::Human, at_try: c.at_try(), accounted: c.accounted });
+    AgentFacts { agent: reference(a), life, close, asked: Model { harness: a.harness.clone(), model: a.model.clone() }, runs_model: a.runs_model.clone(), blind: a.blind.clone() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -303,8 +304,7 @@ pub fn closes<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Age
 
 /// The closes of `generation` of `a`, read on the side that keeps its deliveries.
 pub fn closes_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<Closes, Fault> {
-    let rows = delivery::arrived_closes(b, view, &keeper(a), &a.id, generation)?;
-    let arrived = rows.iter().find(|d| d.by == Sender::User).or(rows.first()).map(|d| (by_of(&d.by), d.closed_try));
+    let arrived = delivery::governing_close(b, view, &keeper(a), &a.id, generation)?.map(|d| (by_of(&d.by), d.closed_try));
     Ok(Closes { arrived, accounted: a.closed_generation == Some(generation) && a.close_outcome.is_some() })
 }
 
@@ -315,10 +315,18 @@ pub fn claimable(a: &Agent, c: &Closes) -> bool {
 }
 
 /// A new generation of `a` may be claimed: its present one is [`claimable`], and the keeper's
-/// rows have nothing unsettled of it (nothing handed to it in progress, no close of it waiting
-/// or handed: runtime.md 12.4). Read in the claiming unit.
+/// rows have nothing unsettled of it (runtime.md 12.4: nothing handed to it in progress, no
+/// close of it waiting or handed, no answer or stop of it waiting; and, once it is closed,
+/// nothing waiting for the agent, which row 9 ends first). Read in the claiming unit.
 pub fn may_claim<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
-    Ok(claimable(a, &closes(b, view, a)?) && !delivery::unsettled(b, view, &keeper(a), &a.id, a.generation)?)
+    Ok(claimable(a, &closes(b, view, a)?) && !delivery::unsettled(b, view, &keeper(a), &a.id, a.generation, a.accounted())?)
+}
+
+/// X12's predicate: the project's manager is to run, its project open, unless the user closed
+/// it and has not started it again: a close of the user's on P that stands, at a start counter
+/// not below the project's (read from the rows; a close taken back leaves nothing behind).
+fn manager_wanted<B: DeliveryStore>(b: &B, view: &B::View<'_>, project: &Project) -> Result<bool, Fault> {
+    Ok(project.state == ProjectState::Open && !delivery::user_closed_manager(b, view, &project.id, project.start_try)?)
 }
 
 // --- facts for other modules, in their own unit or view ---
@@ -385,7 +393,7 @@ pub fn keeper(a: &Agent) -> Side {
 /// What a close's arrival came to, read from its row.
 fn closing(d: &Delivery) -> Result<CloseAccepted, Error> {
     Ok(match (d.state, d.reason) {
-        (State::Waiting, _) => CloseAccepted::Fenced,
+        (State::Waiting, _) => CloseAccepted::Waits,
         (State::Effect, _) => CloseAccepted::AlreadyClosed,
         (State::Moot, Some(Reason::AgentRestarted)) => CloseAccepted::Restarted,
         (State::Moot, _) => CloseAccepted::NoTarget,
@@ -574,9 +582,10 @@ pub enum Stopping {
 /// What a close came to at its arrival (delivery.md 4.1, rows 6, 6a, 6c).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloseAccepted {
-    /// It waits: the fence is down for that generation (or was, and the user's close took it
-    /// over). For a manager the user closed, X24 follows from the row.
-    Fenced,
+    /// It waits: a close of that generation arrived (this one, or an earlier one it joins); the
+    /// sidecar, or the daemon for a generation known dead, carries it out. For a manager the
+    /// user closed, X12 reads it from the row.
+    Waits,
     /// That generation is already closed, its close accounted for (row 6c).
     AlreadyClosed,
     /// No such agent or generation here: `no_target`.
@@ -737,7 +746,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// T16 `agent close --generation G`: the teamlead, a worker of its intent; that
     /// generation, or already closed (an older one is refused: the teamlead never saw the
     /// newer); also while it is `starting` (the user's decision 86). The close arrives as a
-    /// delivery written on its side, and its arrival is the fence (delivery.md 4.1).
+    /// delivery written on its side, and its arrival is all there is of it (delivery.md 4.1).
     pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<(CloseAccepted, More), Error> {
         let me = self.me();
         self.b.write(&self.mine(), |unit| {
@@ -800,7 +809,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         Ok(ids.iter().map(|id| each("close a stopped team's agent", id.clone(), one(id))).collect())
     }
 
-    // --- X10, X12, X24 ---
+    // --- X10, X12 ---
 
     /// X10: recovers each manager or teamlead of this machine whose process died (`stopped`,
     /// never `lost`) and for which no close is accepted: a new generation, to be spawned by
@@ -824,7 +833,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         _ => return Ok(false),
                     },
                     (Role::Manager, None) => match projects::project(self.b, view, &a.project)? {
-                        Some(pr) if projects::serving(self.b, view, self.here)? && projects::manager_wanted(&pr) => Some(pr.start_try),
+                        Some(pr) if projects::serving(self.b, view, self.here)? && manager_wanted(self.b, view, &pr)? => Some(pr.start_try),
                         _ => return Ok(false),
                     },
                     _ => return Ok(false),
@@ -842,8 +851,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     }
 
     /// X12, the start: on the page machine while it serves, each open project's manager is
-    /// claimed unless the user closed it and has not started it again (`manager_closed_try`
-    /// not below `start_try`, and its last close's `closed_try` likewise): a new manager row, or
+    /// claimed unless the user closed it and has not started it again (a close of the user's
+    /// on P that stands, its `closed_try` not below `start_try`: [`manager_wanted`]): a new manager row, or
     /// a new generation of a closed one once its close is accounted for, or of one whose
     /// launch failed once `project start-again` raised the try past that launch's. One that
     /// runs, starts, is lost, owes a close or died, or whose last generation has deliveries
@@ -857,7 +866,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 let view = B::view(unit);
                 authorize(&p, Action::StartStopManagers, &Target::project(project))?;
                 let Some(pr) = projects::project(self.b, view, project)? else { return Ok(None) };
-                if !projects::serving(self.b, view, self.here)? || pr.state != ProjectState::Open || !projects::manager_wanted(&pr) {
+                if !projects::serving(self.b, view, self.here)? || !manager_wanted(self.b, view, &pr)? {
                     return Ok(None);
                 }
                 let again = |m: Agent, unit: &mut B::Unit<'_>| -> Result<Option<AgentId>, Error> {
@@ -919,31 +928,6 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             })
         };
         Ok(live.iter().map(|m| each("stop a manager", m.id.clone(), one(m))).collect())
-    }
-
-    /// X24: for each manager of this machine closed by the user (the user's close arrived for
-    /// its present generation) whose `closed_try` is above the project's `manager_closed_try`, the project
-    /// remembers it, read from the row, also at the daemon's start; on the page machine while
-    /// it serves.
-    pub fn remember_manager_closes(&self) -> Result<Each<ProjectId, ()>, Error> {
-        let closed = self.b.read(|view| {
-            if !projects::serving(self.b, view, self.here)? {
-                return Ok::<_, Error>(Vec::new());
-            }
-            let mut out = Vec::new();
-            for a in self.b.managers(O, view, self.me())? {
-                let c = closes(self.b, view, &a)?;
-                if c.by() == By::Human
-                    && let Some(t) = c.at_try()
-                    && projects::project(self.b, view, &a.project)?.is_some_and(|pr| pr.manager_closed_try.is_none_or(|m| m < t))
-                {
-                    out.push((a.project.clone(), t));
-                }
-            }
-            Ok(out)
-        })?;
-        let workriver = Caller::workriver();
-        Ok(closed.into_iter().map(|(project, at)| each("remember a manager's close", project.clone(), projects::remember_manager_closed(self.b, self.here, &workriver, &project, at))).collect())
     }
 
     // --- the entry's part (X18) ---
@@ -1015,16 +999,15 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         Ok(())
     }
 
-    /// "A report of its sidecar cannot be applied" (sidecar.md 3.5): the report its bindings
-    /// ended on, with the seq and the error, while its events are not asked; none otherwise.
+    /// "A report of its sidecar cannot be applied" (sidecar.md 3.5): the report three bindings
+    /// in a row of its present generation ended on, with the seq and the error, which is passed
+    /// over; while that generation is the row's and its close is not accounted for. None
+    /// otherwise.
     pub fn stuck(&self, id: &AgentId) -> Result<Option<Stuck>, Error> {
         self.b.read(|view| {
             let Some(s) = self.b.stuck(O, view, id)? else { return Ok(None) };
-            let position = match self.b.position(O, view, id)? {
-                Some((g, seq)) if g == s.generation => seq,
-                _ => 0,
-            };
-            Ok(s.holds(s.generation, position).then_some(s))
+            let Some(a) = self.b.agent(O, view, id)? else { return Ok(None) };
+            Ok((s.generation == a.generation && !a.accounted() && s.bindings >= Stuck::BINDINGS).then_some(s))
         })
     }
 

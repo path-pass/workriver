@@ -7,7 +7,7 @@
 
 use std::time::SystemTime;
 
-use workriver_unit::{Backend, Fault};
+use workriver_unit::{Backend, Fault, Side};
 
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
@@ -205,22 +205,23 @@ pub trait Port: Backend {
     fn put_reminder(&self, own: Own, unit: &mut Self::Unit<'_>, reminder: &Reminder) -> Result<(), Fault>;
 
     /// Calls `f` after every committed change to these records, outside the unit.
-    /// The event position of an agent's sidecar (sidecar.md 3.5): the generation and the
-    /// `seq` of the last event row applied. A local table (data.md 6.3): written in the unit
-    /// of whichever side the notice's entry needs.
-    fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<(u32, u64)>, Fault>;
+    /// The event position of an agent's sidecar on one stream it writes (sidecar.md 3.5): the
+    /// generation and the `seq` of the last event row applied to that stream. A local table
+    /// (data.md 6.3), one row per (agent, stream): written in the unit of that stream.
+    fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, stream: &Side) -> Result<Option<(u32, u64)>, Fault>;
+    fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stream: &Side, generation: u32, seq: u64) -> Result<(), Fault>;
     /// The report of `agent`'s sidecar that its bindings ended on (sidecar.md 3.5), if any.
     fn stuck(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault>;
     fn put_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stuck: &Stuck) -> Result<(), Fault>;
-    /// Every count of [`AgentsStore::stuck`] starts again (a daemon's start).
-    fn clear_stuck(&self, own: Own, unit: &mut Self::Unit<'_>) -> Result<(), Fault>;
-    fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, generation: u32, seq: u64) -> Result<(), Fault>;
+    /// The streak of `agent`'s bindings ends: its row goes.
+    fn drop_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
     fn watch(&self, own: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>);
 }
 
-/// A report of a sidecar that could not be applied, and how many bindings in a row ended on
-/// it (sidecar.md 3.5): from the third, its events are not asked again until the daemon
-/// starts again. A local row, `agents`' own, beside the position.
+/// A report of a sidecar that could not be applied, by its identity (its generation and
+/// `seq`, also when it is an outcome given again), and how many bindings in a row ended on
+/// it (sidecar.md 3.5). A local row, `agents`' own, beside the positions; a daemon's start
+/// keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stuck {
     pub generation: u32,
@@ -230,11 +231,12 @@ pub struct Stuck {
 }
 
 impl Stuck {
-    /// Bindings in a row that ended on one report before its events are not asked.
+    /// Bindings in a row that ended on one report before it is passed over.
     pub const BINDINGS: u32 = 3;
 
-    /// Whether the events of `generation`'s bindings from `position` are not asked.
-    pub fn holds(&self, generation: u32, position: u64) -> bool {
-        self.generation == generation && self.seq > position && self.bindings >= Stuck::BINDINGS
+    /// Whether the report `seq` of `generation` is passed over when it comes: it is the one
+    /// three bindings in a row ended on.
+    pub fn holds(&self, generation: u32, seq: u64) -> bool {
+        self.generation == generation && self.seq == seq && self.bindings >= Stuck::BINDINGS
     }
 }

@@ -257,7 +257,7 @@ fn a_dead_generation_is_ended_by_its_file_and_its_close_by_the_daemon() {
     let done = k.on(&k.me(), |d, u| d.daemon_take(u, &c.x.id, 1));
     assert_eq!(done.sweep, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }], "the daemon makes the close's attempt, swept under its action id");
     assert_eq!((k.row(&k.me(), &close).state, k.row(&k.me(), &close).handed_to), (State::Handed, Some(1)));
-    k.on(&k.me(), |d, u| d.swept(u, &c.x.id, 1));
+    k.on(&k.me(), |d, u| d.swept(u, &c.x.id, 1, &format!("close:{close}")));
     assert_eq!(k.row(&k.me(), &close).state, State::Effect);
 }
 

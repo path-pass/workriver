@@ -325,7 +325,6 @@ the unit that gives a delivery its row ([delivery.md](delivery.md) section 4.1).
 | `lead_harness`, `lead_model?` | Default for an intent's teamlead |
 | `approvals` | `ask` / `auto`: the approval mode agents of this project are started with |
 | `start_try` INTEGER | Raised when the user starts the manager again |
-| `manager_closed_try?` | The `start_try` at which the user closed the manager ([inputs.md](inputs.md) section 2.4) |
 
 **`project_machine`** `+u` — key: `project_id`, `machine_id`, `owner`. `approvals?`: an
 approval mode for this project on that machine, when it differs from the project's.
@@ -547,7 +546,8 @@ Indexes (the SQLite backend's; **[two-way]**):
 | `approval` (the request, `pending` / `settled`) | **Stays**: a request goes from the agent to the user and is not a delivery |
 | The fence in `agent` (`closed_by`, `closed_try`, and `closed_generation` written at a close's arrival) | **Gone** (the manager's decision from the base rules, 2026-12-03; [README](README.md) 3.4). "A close of (agent, generation) arrived and was not withdrawn" is the keeper's own close rows in `waiting`, `handed` or `effect`; who sent it is that row's sender (the user's first), its `start_try` that row's `closed_try` |
 | `closed_generation` and `close_outcome` in `agent` | **Stay**, as what a close left: written together, once per generation, when the close is accounted for |
-| `agent_position` | **Stays** |
+| `agent_position` | **Stays**, one row per stream an agent's sidecar writes |
+| `project.manager_closed_try` | **Gone**: the user's close of a manager is its close row in P, read each time (X12) |
 
 **`agent`** `+u`
 
@@ -607,8 +607,8 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `token` | [runtime.md](runtime.md) section 4 |
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
-| `agent_position` | `agents`' own, from N2: per agent (`agent_id`), the `generation` and the `seq` of the last sidecar notice applied, written in the last unit that notice needs. A notice at or below it is not applied again, and a new binding asks the sidecar for what follows it ([sidecar.md](sidecar.md) section 3.5). A new generation starts at 0, while the sidecar's file and its `seq` run on across generations: a sidecar sends only the rows of its own generation, so a position of 0 never brings an earlier generation's `stopped` or `closed` |
-| `agent_stuck` | `agents`' own: per agent (`agent_id`), the `generation` and `seq` of the sidecar report its bindings ended on, how many `bindings` in a row did, and the `error`. From the third, the bindings of that generation ask for no events while the position is below that `seq`, and the agent shows the report ([sidecar.md](sidecar.md) section 3.5). A daemon that starts sets every count to 0. A row, not the consumer's memory, so that a binding's end that the consumer forgets still counts |
+| `agent_position` | `agents`' own, from N2: per agent and stream it writes (`agent_id`, `stream`: `machine` or `project`), the `generation` and the `seq` of the last sidecar notice applied to that stream, written in the unit of that stream. A notice is applied to a stream only above that stream's position, so a manager's M unit and P unit are each done once whichever of them failed; a new binding asks the sidecar for what follows the lowest of them ([sidecar.md](sidecar.md) section 3.5). A new generation starts at 0, while the sidecar's file and its `seq` run on across generations: a sidecar sends only the rows of its own generation, so a position of 0 never brings an earlier generation's `stopped` or `closed` |
+| `agent_stuck` | `agents`' own: per agent (`agent_id`), the `generation` and `seq` of the sidecar report its bindings ended on (its `seq`, also for an outcome given again below the position), how many `bindings` in a row did, and the `error`. A binding that ends on it, a panic while it is applied included, counts one; a binding that ends normally breaks the streak (the row goes). From the third that one report is passed over, live or from the file: not applied, each stream's position moved past it, everything else applied, and the agent shows the report while that generation is the present one and its close is not accounted for ([sidecar.md](sidecar.md) section 3.5). A daemon that starts keeps the row. A row, not the consumer's memory, so that a binding's end that the consumer forgets still counts |
 | `delivery_seen` | The SQLite adapter of `delivery`: how far arrival has looked, so that it reads no history again. **A take-back is not behind this bound**: `void_at` is an update of a row that may have arrived long ago, and it is read by the two reads of delivery.md section 4.2. One row per synced table that holds things (`message`, `approval_answer`, `agent_order`) and source: for what was written in P, the `ord` through which every thing that names this side has its delivery row; for messages of a machine stream, the local rowid of `message` through which the same holds. A row above the bound that names this side and has no delivery row is what arrives next, in that order |
 
 `delivery` registers `delivery_seen` as derived. It decides nothing: a whole-content apply

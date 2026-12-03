@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind};
+use workriver_unit::{Fault, FaultKind, Side};
 
 use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Quota, Reminder, Stuck};
 use crate::access::Role;
@@ -56,7 +56,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE reminder(
             subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL, owner TEXT NOT NULL,
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since, owner));
-         CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, seq INTEGER NOT NULL);
+         CREATE TABLE agent_position(agent_id TEXT NOT NULL, stream TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (agent_id, stream));
          CREATE TABLE agent_stuck(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, seq INTEGER NOT NULL, bindings INTEGER NOT NULL, error TEXT NOT NULL);",
     )
 }
@@ -123,6 +123,15 @@ fn by_text(b: &By) -> String {
         By::Human => "human".into(),
         By::Workriver => "workriver".into(),
         By::Agent(a) => a.to_string(),
+    }
+}
+
+/// The name of a stream in `agent_position`: an agent writes its own machine's stream, and a
+/// manager P's too.
+fn stream_name(s: &Side) -> &'static str {
+    match s {
+        Side::Machine(_) => "machine",
+        Side::Project => "project",
     }
 }
 
@@ -491,20 +500,23 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn position(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<(u32, u64)>, Fault> {
+    fn position(&self, _: Own, view: &View<'_>, agent: &AgentId, stream: &Side) -> Result<Option<(u32, u64)>, Fault> {
         view.conn()
-            .prepare_cached("SELECT generation, seq FROM agent_position WHERE agent_id = ?1")
-            .and_then(|mut st| st.query_row(params![agent.as_str()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional())
+            .prepare_cached("SELECT generation, seq FROM agent_position WHERE agent_id = ?1 AND stream = ?2")
+            .and_then(|mut st| st.query_row(params![agent.as_str(), stream_name(stream)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional())
             .map_err(fault)?
             .map(|(g, s)| Ok((u32::try_from(g).map_err(|_| broken("agent_position", "a generation"))?, u64::try_from(s).map_err(|_| broken("agent_position", "a seq"))?)))
             .transpose()
     }
 
-    fn put_position(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, generation: u32, seq: u64) -> Result<(), Fault> {
+    fn put_position(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, stream: &Side, generation: u32, seq: u64) -> Result<(), Fault> {
         let seq = i64::try_from(seq).map_err(|_| Fault::new(FaultKind::Refused, format!("an event position {seq} past what is stored")))?;
         unit.conn()
-            .prepare_cached("INSERT INTO agent_position(agent_id, generation, seq) VALUES (?1, ?2, ?3) ON CONFLICT(agent_id) DO UPDATE SET generation = excluded.generation, seq = excluded.seq")
-            .and_then(|mut st| st.execute(params![agent.as_str(), generation, seq]))
+            .prepare_cached(
+                "INSERT INTO agent_position(agent_id, stream, generation, seq) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(agent_id, stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq",
+            )
+            .and_then(|mut st| st.execute(params![agent.as_str(), stream_name(stream), generation, seq]))
             .map_err(fault)?;
         Ok(())
     }
@@ -533,8 +545,8 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn clear_stuck(&self, _: Own, unit: &mut Unit<'_>) -> Result<(), Fault> {
-        unit.conn().execute("UPDATE agent_stuck SET bindings = 0", []).map_err(fault)?;
+    fn drop_stuck(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId) -> Result<(), Fault> {
+        unit.conn().prepare_cached("DELETE FROM agent_stuck WHERE agent_id = ?1").and_then(|mut st| st.execute(params![agent.as_str()])).map_err(fault)?;
         Ok(())
     }
 
