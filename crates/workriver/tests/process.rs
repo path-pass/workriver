@@ -378,11 +378,16 @@ impl Case {
         // Only the team runs here: the manager was closed by the user, at a try no start
         // since has passed.
         w.n.set_life(&w.manager.id, "closed", true, Some(i64::from(u32::MAX)));
+        let manager = w.manager.id.clone();
         let page = w.n.remembered.lock().unwrap().clone().unwrap();
         let World { n, .. } = w;
         let node = up.opened.start().unwrap();
         let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None, page }, _owner: owner };
         c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
+        // The manager closed by the user stays closed: no generation of it is claimed, so no
+        // sidecar of it runs or holds a connection, whatever its directory is on this machine.
+        let m = c.agent(&manager);
+        assert_eq!((m.generation, m.state), (1, AgentState::Closed), "the user's close of the manager stands");
         c.names.write(&data);
         c
     }
@@ -512,6 +517,7 @@ impl Case {
             .map(Result::unwrap)
             .collect();
         out.push_str(&format!("\ndeliveries:\n{}", ds.join("\n")));
+        out.push_str(&format!("\nconnections held: {}; hellos: {:?}", self.rt.connections(), guard(&self.spy.hellos)));
         if let Ok(dirs) = std::fs::read_dir(self.data.join("agents")) {
             for d in dirs.flatten() {
                 let harness = std::fs::read_to_string(d.path().join("harness.log")).unwrap_or_default();
