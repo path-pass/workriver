@@ -95,19 +95,86 @@ pub fn running(pid: u32, start: u64) -> Result<bool, String> {
     Ok(stat.starttime * 1_000_000 / procfs::ticks_per_second() == start && stat.state != 'Z' && stat.state != 'X')
 }
 
-/// For a child between fork and exec (`pre_exec`): every descriptor above the standard three
-/// is closed at exec, so the program run inherits only its standard streams, whatever its
-/// parent was given open (sidecar.md 2.2, 2.4). System calls only: safe between fork and exec.
-pub fn only_standard_streams() -> io::Result<()> {
-    // SAFETY: getdtablesize has no arguments or failure mode.
-    let most = unsafe { libc::getdtablesize() };
-    for fd in 3..most {
-        // SAFETY: fcntl on a descriptor number; one that is not open answers EBADF, passed over.
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
-            // SAFETY: as above, on an open descriptor of this process.
-            unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+/// What a child keeps of its parent's descriptors: its standard streams only (sidecar.md
+/// 2.2, 2.4). Made in the parent before the spawn; [`StandardStreams::apply`] runs in the
+/// child between fork and exec, with system calls only and no allocation. The descriptors are
+/// found by listing what is open, not by the descriptor limit (a process may hold one above a
+/// limit it lowered later).
+pub struct StandardStreams {
+    /// The room the list of open descriptors is read into, made in the parent.
+    #[cfg(target_os = "macos")]
+    room: Vec<libc::proc_fdinfo>,
+}
+
+/// Descriptors that may be opened between the measure and the fork, beyond those open then.
+#[cfg(target_os = "macos")]
+const SLACK: usize = 1024;
+
+impl StandardStreams {
+    #[cfg(target_os = "macos")]
+    pub fn new() -> io::Result<StandardStreams> {
+        // SAFETY: with no buffer, proc_pidinfo answers the size the list needs.
+        let bytes = unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        if bytes < 0 {
+            return Err(io::Error::last_os_error());
         }
+        let n = bytes as usize / std::mem::size_of::<libc::proc_fdinfo>() + SLACK;
+        Ok(StandardStreams { room: vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; n] })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn new() -> io::Result<StandardStreams> {
+        Ok(StandardStreams {})
+    }
+
+    /// In the child, between fork and exec: every open descriptor above the standard three is
+    /// marked close-on-exec. An error, which fails the spawn, when the list cannot be read or
+    /// did not fit, or a descriptor cannot be marked.
+    #[cfg(target_os = "macos")]
+    pub fn apply(&mut self) -> io::Result<()> {
+        let size = std::mem::size_of::<libc::proc_fdinfo>();
+        let room = (self.room.len() * size) as libc::c_int;
+        // SAFETY: the buffer and its size are this struct's own; a system call, no allocation.
+        let bytes = unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, self.room.as_mut_ptr().cast(), room) };
+        if bytes <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if bytes >= room {
+            // The list may be cut short: some descriptor might not be in it.
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
+        }
+        for info in &self.room[..bytes as usize / size] {
+            let fd = info.proc_fd;
+            if fd <= 2 {
+                continue;
+            }
+            mark(fd)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn apply(&mut self) -> io::Result<()> {
+        // The kernel marks every open descriptor from 3 on, whatever the limit (Linux 5.11).
+        // SAFETY: a system call on this process's own descriptors.
+        if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+/// Descriptor `fd`, open, marked close-on-exec; an error if it cannot be.
+#[cfg(target_os = "macos")]
+fn mark(fd: libc::c_int) -> io::Result<()> {
+    // SAFETY: fcntl on a descriptor of this process.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    if flags & libc::FD_CLOEXEC == 0 && unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }

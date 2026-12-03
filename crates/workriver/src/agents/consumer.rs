@@ -117,6 +117,14 @@ pub struct Handled {
     pub failures: Vec<String>,
 }
 
+/// What a launch deadline came to.
+enum Due {
+    /// Done with: the kill sent, no child held, or the row no longer starting in it.
+    Settled,
+    /// Its kill could not be done now: owed again.
+    Again,
+}
+
 /// Why a step wrote nothing.
 #[derive(Debug)]
 enum Step {
@@ -394,11 +402,12 @@ impl Consumer {
             }
             Event::LaunchDue { agent, generation } => {
                 let r = self.launch_due(ag, &agent, generation);
-                if r.is_err() {
-                    // Not settled: the deadline comes again after the pause (2.7).
+                if !matches!(r, Ok(Due::Settled)) {
+                    // Not settled: the deadline comes again after the pause, and its row and
+                    // generation are read again then (2.7).
                     out.launches_again.push((agent.clone(), generation));
                 }
-                self.failed(ag, &agent, r, &mut out);
+                self.failed(ag, &agent, r.map(drop), &mut out);
             }
             Event::Swept(s) => {
                 // Its end came back: if it is not applied, the rows still say a sweep is owed
@@ -1457,16 +1466,20 @@ impl Consumer {
     /// exit and the observation then fail the launch. A runtime that holds none (a daemon's
     /// restart) does nothing: nothing of the daemon ends a sidecar it did not start (decision
     /// 88).
-    fn launch_due<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32) -> Result<(), Step>
+    fn launch_due<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32) -> Result<Due, Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let Some(a) = self.read(ag, id)? else { return Ok(()) };
+        let Some(a) = self.read(ag, id)? else { return Ok(Due::Settled) };
         if a.state == AgentState::Starting && a.generation == g {
             tracing::info!(agent = %id, generation = g, "the launch deadline: its sidecar child is ended");
-            ag.runtime.kill(id, g);
+            if let Killed::NotNow(why) = ag.runtime.kill(id, g) {
+                // The child is held and could not be signalled now: the kill stays owed.
+                tracing::warn!(agent = %id, generation = g, why, "the launch deadline's kill cannot be done now; asked again after the pause");
+                return Ok(Due::Again);
+            }
         }
-        Ok(())
+        Ok(Due::Settled)
     }
 
     /// X11's failure the consumer keeps for `id`, written; let go once its unit commits.

@@ -1,9 +1,11 @@
 //! `node` (code.md 4.3): assembly only, no decision and no recovery logic. In this order
 //! (sidecar.md 14.1.1): `<data>/lock` (2.1: a second daemon on that directory says so and
-//! stops); the store; the queue's handle; the runtime, made by its caller's function from that
+//! stops); the store; the listener, bound (a daemon that cannot have its port starts nothing
+//! that could act); the queue's handle; the runtime, made by its caller's function from that
 //! handle (`node` has no default runtime); the store's change notice into the handle; the
-//! consumer's thread; the listener and `http`. A stop closes the listener and joins the
-//! thread; no child is signalled. What `agents` needs of modules not built yet (`inputs`,
+//! consumer's thread; then `http` serves (frames that come before the consumer takes them
+//! wait in the queue). A stop closes the listener and joins the thread; no child is
+//! signalled. What `agents` needs of modules not built yet (`inputs`,
 //! `sync`) is its caller's too, until they exist ([`Unbuilt`]).
 //!
 //! The process that runs it is not built in this slice: `main.rs` is still the present
@@ -82,7 +84,8 @@ pub struct Opened {
     parts: Parts,
     handle: Handle,
     runtime: &'static Arc<dyn Attach>,
-    port: u16,
+    /// Bound at the open, served at the start.
+    listener: std::net::TcpListener,
     timings: Timings,
     lock: File,
 }
@@ -98,7 +101,7 @@ pub struct Node {
     _lock: File,
 }
 
-/// The data directory, the owner's alone (sidecar.md 14.1.1): made with mode 700 if it is not
+/// The data directory, the owner's alone (sidecar.md 2.1): made with mode 700 if it is not
 /// there; one that is there is refused, before its lock or its store is opened, unless it is a
 /// directory (not a link) of this account that no one else may enter.
 fn private_data(data: &Path) -> anyhow::Result<()> {
@@ -124,6 +127,30 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The store's files that are there (the database, its WAL and SHM): each a file of this
+/// account that no one else may read or write, checked before the lock or the store is opened
+/// (2.1). An ACL is the user's own configuration and is not read.
+fn private_store(data: &Path) -> anyhow::Result<()> {
+    for name in ["workriver.sqlite", "workriver.sqlite-wal", "workriver.sqlite-shm"] {
+        let path = data.join(name);
+        let m = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(anyhow!("{} cannot be read: {e}", path.display())),
+        };
+        // SAFETY: geteuid has no arguments or failure mode.
+        if !m.is_file() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+            return Err(anyhow!(
+                "{} must be a file of this account that only it may read (owner {}, mode {:o}): fix it with `chmod 600` if it is yours",
+                path.display(),
+                m.uid(),
+                m.mode() & 0o7777
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn leak<T>(t: T) -> &'static T {
     // The assembly lives as long as the process that runs it (one per process in the product).
     Box::leak(Box::new(t))
@@ -139,12 +166,19 @@ impl Node {
     /// the store, the queue's handle, the runtime made by `runtime` from it, the modules.
     /// `unbuilt` is given the store and chat.
     pub fn open(s: Settings, schema: Schema, unbuilt: impl FnOnce(&'static Sqlite, &'static Chat<Sqlite>) -> Unbuilt, runtime: impl FnOnce(&Handle) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
+        // Whatever this daemon makes under its data directory is the owner's alone (2.1).
+        // SAFETY: umask sets this process's mask; it has no failure mode.
+        unsafe { libc::umask(0o077) };
         private_data(&s.data)?;
+        private_store(&s.data)?;
         let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(s.data.join("lock")).context("the data directory's lock cannot be opened")?;
         if let Err(e) = lock.try_lock() {
             return Err(anyhow!("another daemon runs on {} ({e})", s.data.display()));
         }
         let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &s.me, &schema).context("the store cannot be opened")?);
+        // Before anything that could act: a daemon that cannot have its port stops here.
+        let listener = std::net::TcpListener::bind(("127.0.0.1", s.port)).with_context(|| format!("127.0.0.1:{} cannot be listened on", s.port))?;
+        listener.set_nonblocking(true).context("the listener cannot be made non-blocking")?;
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i)));
         let handle = Handle::new();
@@ -161,7 +195,7 @@ impl Node {
         let agents = Agents { b, here, data, runtime, chat, others: un.others, delivery: deliveries };
         let wake = handle.clone();
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
-        Ok(Opened { parts: Parts { b, chat, agents, deliveries, facts }, handle, runtime: rt, port: s.port, timings: s.timings, lock })
+        Ok(Opened { parts: Parts { b, chat, agents, deliveries, facts }, handle, runtime: rt, listener, timings: s.timings, lock })
     }
 
 }
@@ -176,13 +210,16 @@ impl Opened {
         &self.handle
     }
 
-    /// The consumer's thread, then the listener on 127.0.0.1 and `http`.
+    /// The listener's runtime, the consumer's thread, then `http` on the bound listener.
     pub fn start(self) -> anyhow::Result<Node> {
-        let Opened { parts, handle, runtime: rt, port, timings, lock } = self;
-        let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
+        let Opened { parts, handle, runtime: rt, listener, timings, lock } = self;
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
-        let listener = server.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port))).with_context(|| format!("127.0.0.1:{port} cannot be listened on"))?;
+        let listener = {
+            let _in = server.enter();
+            tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?
+        };
         let addr = listener.local_addr()?;
+        let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
         let entry = Arc::new(crate::http::Entry { b: parts.b, agents: parts.agents, facts: parts.facts, runtime: Arc::clone(rt) });
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         server.spawn(async move {

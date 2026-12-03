@@ -23,7 +23,7 @@ pub mod fake {
     use std::path::PathBuf;
 
     use serde_json::{Value, json};
-    use crate::adapter::{Adapter, Asked, Command, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Span, Wrote};
+    use crate::adapter::{Adapter, Asked, Command, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Span};
     use crate::launch::Launch;
 
     fn line(v: Value) -> Vec<u8> {
@@ -68,13 +68,9 @@ pub mod fake {
             out.write(line(json!({"t": "prompt", "id": action, "text": text})));
         }
 
-        fn stop(&mut self, span: &Span, out: &mut Out) -> Wrote {
-            match &span.harness_turn {
-                Some(h) => {
-                    out.write(line(json!({"t": "stop", "turn": h})));
-                    Wrote::Yes
-                }
-                None => Wrote::No,
+        fn stop(&mut self, span: &Span, out: &mut Out) {
+            if let Some(h) = &span.harness_turn {
+                out.write(line(json!({"t": "stop", "turn": h})));
             }
         }
 
@@ -377,7 +373,7 @@ impl Rig {
         self.step(Input::Connected);
         self.owed(vec![]);
         self.frame(FromDaemon::Events { after: 0 });
-        self.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+        self.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
         self.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
     }
 
@@ -438,11 +434,22 @@ pub mod program {
     /// it is up; when the one named by `FAKE_MUTE` exists it never says it is up, and exits as
     /// soon as the `FAKE_DOWN` file appears.
     /// With `FAKE_LOG` it appends every line it reads, whole or cut short, to that file: what
-    /// the harness itself received.
+    /// the harness itself received. When the file named by `FAKE_END` appears it exits at once:
+    /// a test's way to end it with no signal.
     pub fn fake_harness() -> i32 {
         let exists = |var: &str| std::env::var(var).is_ok_and(|p| Path::new(&p).exists());
         if exists("FAKE_DOWN") {
             return 1;
+        }
+        if std::env::var("FAKE_END").is_ok() {
+            std::thread::spawn(move || {
+                loop {
+                    if exists("FAKE_END") {
+                        std::process::exit(0);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
         }
         let mute = exists("FAKE_MUTE");
         if mute {

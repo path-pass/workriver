@@ -65,7 +65,8 @@ pub enum Input {
     /// One line of the harness's errors: a `notice` event (2.4).
     Stderr(String),
     /// The harness was started: what `harness.json` records of it.
-    Spawned { pid: u32, start: u64, pgid: u32, sid: u32 },
+    /// `start`: none when it could not be read.
+    Spawned { pid: u32, start: Option<u64>, pgid: u32, sid: u32 },
     /// The harness could not be started; `group`: what its failed start ended of its group,
     /// and what it left, when it was already running (2.8).
     SpawnFailed { reason: String, group: CloseOutcome },
@@ -258,7 +259,7 @@ pub struct Core {
     open: BTreeMap<u64, Open>,
 
     harness: Harness,
-    spawned: Option<(u32, u64, u32, u32)>,
+    spawned: Option<(u32, Option<u64>, u32, u32)>,
     session: Option<String>,
     model: Option<String>,
     version: Option<String>,
@@ -915,8 +916,8 @@ impl Core {
             return self.outcome(id, How::NotWritten(Unwritten::NothingToStop));
         };
         let mut out = Out::default();
-        let wrote = self.adapter.stop(&crate::adapter::Span { turn, harness_turn: Some(running.clone()) }, &mut out);
-        if wrote == crate::adapter::Wrote::Yes && !out.writes.is_empty() {
+        self.adapter.stop(&crate::adapter::Span { turn, harness_turn: Some(running.clone()) }, &mut out);
+        if !out.writes.is_empty() {
             let s = self.span.as_mut().expect("span");
             s.interrupt = Some(id.to_owned());
             s.interrupt_turn = Some(running);
@@ -924,7 +925,9 @@ impl Core {
             self.commit();
             self.out(out, Some(id));
         } else {
-            // The adapter made no attempt: the same "not written".
+            // An adapter that wrote nothing for a named harness turn breaks section 10: no
+            // attempt was made, the same "not written", and it is logged.
+            self.log(format!("the adapter wrote nothing to stop harness turn {running}: an adapter's breach"));
             self.out(out, None);
             self.outcome(id, How::NotWritten(Unwritten::NothingToStop));
         }

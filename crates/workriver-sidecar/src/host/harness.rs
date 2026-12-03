@@ -24,7 +24,8 @@ pub const LINE: usize = 64 * 1024 * 1024;
 pub struct Harness {
     pub child: Child,
     pub pid: u32,
-    pub start: u64,
+    /// Its start time; none when it could not be read (an identity not known, never 0).
+    pub start: Option<u64>,
     input: Pipe,
 }
 
@@ -89,19 +90,21 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     for v in &command.remove {
         cmd.env_remove(v);
     }
-    // SAFETY: setsid and fcntl are async-signal-safe and touch no memory of the parent.
+    let mut streams = process::StandardStreams::new().map_err(|e| (format!("cannot list the descriptors a harness must not inherit: {e}"), CloseOutcome::default()))?;
+    // SAFETY: setsid, proc_pidinfo and fcntl are system calls; nothing is allocated between
+    // fork and exec (the list's room was made above).
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
-            process::only_standard_streams()
+            streams.apply()
         });
     }
     let mut child = cmd.spawn().map_err(|e| (format!("cannot start {}: {e}", command.program.display()), CloseOutcome::default()))?;
     let pid = child.id();
-    let start = process::start(pid).unwrap_or(0);
-    match ready(&mut child, dir, launch, ev, fail) {
+    let start = process::start(pid);
+    match ready(&mut child, dir, launch, start, ev, fail) {
         Ok(input) => Ok(Harness { child, pid, start, input }),
         // Until everything the harness needs exists, a failure ends it here, as an end does
         // (2.8), and the start failed: a harness whose pipes nobody reads, or whose exit
@@ -112,10 +115,11 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
 
 /// What a running harness needs before it counts as started: `harness.json` naming it, its
 /// input, and the threads that read its output and errors and wait for its exit.
-fn ready(child: &mut Child, dir: &Path, launch: &Launch, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Pipe, String> {
+fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Pipe, String> {
     let pid = child.id();
-    let start = process::start(pid).unwrap_or(0);
-    save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start: Some(start), pgid: Some(pid), sid: Some(pid) }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
+    // A start that could not be read is left out: the daemon reads such a record as an
+    // identity it cannot check, never as a process that is gone (2.6).
+    save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start, pgid: Some(pid), sid: Some(pid) }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
     let stdin = child.stdin.take().expect("piped");
@@ -169,7 +173,7 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, ev: UnboundedSender<Ev>
 /// end's time is up, and then the leader is reaped. The outcome is what an end reports, by
 /// the same conversion: what was seen and is gone, what is still there, a group that could
 /// not be listed.
-fn end_group(child: &mut Child, start: u64, marker: &str) -> CloseOutcome {
+fn end_group(child: &mut Child, start: Option<u64>, marker: &str) -> CloseOutcome {
     let pid = child.id();
     let others = |m: io::Result<Vec<u32>>| m.ok().map(|m| m.into_iter().filter(|x| *x != pid).collect::<Vec<_>>());
     let mut last = others(process::members(pid));

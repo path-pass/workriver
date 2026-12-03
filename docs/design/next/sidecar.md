@@ -85,9 +85,17 @@ flowchart LR
   there; one that is there and is not a directory of this account (a link among them), or
   that others may enter, is refused before its lock or its store is opened, and the refusal
   says how to fix it (`chmod 700`).
+- Whatever the daemon makes under it is the owner's alone too: its file mode creation mask
+  is 077 from its start. The store's files that are there (the database, its WAL and SHM)
+  must each be a file of this account that no one else may read or write; any other is
+  refused before the lock, and the refusal says how to fix it (`chmod 600`). **An access
+  control list is not read**: one the user put on their own tree is the user's
+  configuration, and what this promises is about what workriver creates and these modes.
 - The daemon takes `<data>/lock` (an exclusive, non-blocking file lock, `File::try_lock`
   of the standard library) before it opens the store, and holds it while it runs. A second
   daemon on that directory says so and exits.
+- Its listener is bound right after the store is opened, before anything that could act
+  starts: a daemon that cannot have its port stops there (14.1.1's order).
 - It reads the user's login shell's PATH once: it runs the login shell (`$SHELL -l -c`)
   with a command that prints the PATH between two marker lines, and takes what is between
   them only when both markers came, within 64 KiB, and the shell exited with success, all
@@ -104,7 +112,8 @@ In this order, without waiting for the child:
    Each is opened without following a link and used only if it is a directory of this
    account; its mode is set to 700 through that handle. Anything else is `Failed`, and
    nothing is changed or written where it points. Every file below is opened in that
-   directory and never through a link.
+   directory, never through a link and never with a wait: only a regular file is used, and
+   anything else under its name fails the spawn.
 2. Write `launch.json` there (to a temporary name made new, exclusively, whatever was left
    under it removed first; then renamed), with no secret in it:
 
@@ -122,8 +131,10 @@ In this order, without waiting for the child:
    of its own (`setsid`), standard input from `/dev/null`, output and errors appended to
    `sidecar.log` there (moved to `sidecar.log.1` first when over 10 MiB; a link under that
    name is removed and the log made new). It inherits only its standard streams: every
-   other descriptor of the daemon is closed at its exec (and the sidecar does the same for
-   the harness, 2.4). Its environment is the daemon's, plus:
+   other descriptor of the daemon, found by listing what the daemon holds open (not by its
+   descriptor limit, which may have been lowered below one it holds), is marked to close
+   at its exec; a list that cannot be read whole, or a descriptor that cannot be marked,
+   fails the spawn (and the sidecar does the same for the harness, 2.4). Its environment is the daemon's, plus:
 
    | Variable | |
    |---|---|
@@ -138,8 +149,10 @@ In this order, without waiting for the child:
    the system reap its children (SIGCHLD ignored, or `SA_NOCLDWAIT`) starts none (`Failed`),
    since a pid it holds could then be another process's. The handle goes once the exit is
    recorded. `kill` signals only that child, while it has not exited, after checking just
-   before that it is still this process's child; when that cannot be shown it sends nothing
-   and logs it.
+   before that it is still this process's child, and says what it did: no such child held
+   (nothing to do), signalled, or **not now** (it holds the child but cannot show that it is
+   still its own, or the signal failed: nothing is sent, it is logged, and the kill stays
+   owed, 2.7).
 
 While a spawn is under way (it may be handed to a thread, runtime.md 12.1) and while the
 runtime holds a child of that generation that has not exited, `observe` answers `NotKnown`
@@ -173,7 +186,7 @@ The sidecar finds the daemon by `launch.json`'s `daemon`, at every connection.
 
 - Started by the adapter's command line (section 5.1) in `dir`, **as the leader of a new
   session and process group** (`setsid`), with pipes for its input, output and errors and
-  no other descriptor of the sidecar's. Its
+  no other descriptor of the sidecar's (found and marked as 2.2 does it). Its
   errors go into the output as `notice` events.
 - Its environment is the sidecar's own (the daemon's), changed so:
 
@@ -187,7 +200,8 @@ The sidecar finds the daemon by `launch.json`'s `daemon`, at every connection.
 - **Before** it starts the harness the sidecar writes `harness.json` (temporary name,
   renamed) with `generation` alone: "a harness of this generation is being started". Right
   after the start it writes it again with `generation`, `pid`, `start` (the process's
-  start time), `pgid`, `sid`. It is what `observe` reads (2.6).
+  start time; left out when it could not be read, never written as 0), `pgid`, `sid`. It
+  is what `observe` reads (2.6).
 - **The sidecar sets no time limit on the harness's start.** What ends a start that fails
   is an event: the harness's exit, or the adapter's `Failed` (an error reply to the
   handshake or to the thread's start). Then the sidecar ends what is left as a close does
@@ -226,8 +240,8 @@ The sidecar finds the daemon by `launch.json`'s `daemon`, at every connection.
 | The runtime has a spawn of that generation under way (the sweep before it included, 2.2), or holds its child and the child has not exited (2.2) | `NotKnown`, without looking |
 | The instance lock cannot be taken (it tries; if it got it, it holds it across the look and releases it after) | `NotKnown` |
 | The lock is free, and `harness.json` is absent, names another generation, or names a process (`pid`, `start`) that is not running (no process of this account with that pid and start, or one that has exited and is not reaped) | `Dead` |
-| The directory, `harness.json` or the process cannot be read or looked at, or the file makes no sense | `NotKnown`, the reason logged; looked at again as a running harness is. **`Dead` only on evidence** |
-| The lock is free and `harness.json` names this generation with no process yet (the sidecar died while it started the harness) | `NotKnown` while that file is younger than the forced end of a close (6.1): the harness, if it was started, loses its pipes and goes. After that `Dead` |
+| The directory, `harness.json` or the process cannot be read or looked at; the file makes no sense, or is not a regular file of at most 64 KiB (it is opened without a wait and without following a link); or it names a process only in part (a `pid` without its `start`, or any of the four without the others) | `NotKnown`, the reason logged; looked at again as a running harness is. **`Dead` only on evidence** |
+| The lock is free and `harness.json` names this generation alone, as the record made before the harness's start has it (no `pid`, `start`, `pgid` or `sid`: the sidecar died while it started the harness) | `NotKnown` while that file is younger than the forced end of a close (6.1): the harness, if it was started, loses its pipes and goes. After that `Dead` |
 | The lock is free and that process still runs | `NotKnown`; observed again |
 | The directory is missing, and no spawn is under way | `Dead`: nothing was ever spawned for that agent here (the claim was committed and the daemon stopped before the spawn) |
 
@@ -245,7 +259,9 @@ an agent's close is not accounted for and it has no binding:
 - The lock is free and the recorded harness process still runs: no event comes from a
   process that is not ours, on every system, without code of each system's own; the
   runtime tells the consumer to look again after 250 ms, doubling to 5 s (**[two-way]**; an exit event of
-  the system, `kqueue` or a pid file descriptor, can replace this later). A harness lives
+  the system, `kqueue` or a pid file descriptor, can replace this later). The doubling
+  starts again from 250 ms when the generation binds, or when a look answers anything but
+  "the recorded harness runs". A harness lives
   a moment longer than its pipes, so this ends by itself in all but the second case below,
   **and there the daemon ends that one process itself** (the user's decision 88; 6.5):
   each of these observations is where it checks and signals.
@@ -304,7 +320,7 @@ generation is known dead, and the daemon carries the close out as any close of a
 | `spawn` fails | X11 fails it at once (runtime.md 12.1 item 5) |
 | The child exits before "up" | Its exit is kept; the launch fails when `observe` says `Dead` (12.1 item 5) |
 | The harness exits, or refuses its handshake or its thread, before "up" | The sidecar reports `state stopped` with the reason (2.4); X11 fails it |
-| **The row is still `starting` at the launch deadline** (the sidecar never said `hello`; or it said it and no "up" came: the harness neither came up nor exited; or the sidecar went silent) | **`T_launch` after the spawn, one deadline for the whole launch up to the harness being up** (120 s in the first version; decision 87; **for a generation above the first it is counted from the claim**, so that it also covers the sweep the spawn waits for, section 9): **the consumer has the runtime kill the sidecar child it holds for that generation** (`Runtime::kill`, section 12: KILL through the child's handle, so the process is certain; a runtime that holds no such child does nothing). The exit follows the second row. **With no spawn made yet** (the sweep before it never reported: its thread hangs or died) the launch fails as a failed `spawn` does, first row: nothing was spawned, which the consumer knows because it alone calls `spawn`; that sweep no longer counts as a spawn under way, and its `Swept`, if it still comes, starts nothing (section 9). If that sidecar had started a harness, the harness loses its pipes; one that still does not go is ended by the daemon (6.5), and what else outlives it is a leftover (6.3). A start has no event that says "it will never come up", so this deadline stays |
+| **The row is still `starting` at the launch deadline** (the sidecar never said `hello`; or it said it and no "up" came: the harness neither came up nor exited; or the sidecar went silent) | **`T_launch` after the spawn, one deadline for the whole launch up to the harness being up** (120 s in the first version; decision 87; **for a generation above the first it is counted from the claim**, so that it also covers the sweep the spawn waits for, section 9): **the consumer has the runtime kill the sidecar child it holds for that generation** (`Runtime::kill`, section 12: KILL through the child's handle, so the process is certain; a runtime that holds no such child does nothing). **A kill that cannot be done now** (the runtime holds the child but cannot show that it is still its own, or the signal failed: 2.2) sends nothing, and the deadline stays owed until the row is settled: it comes again after the pause of an unsettled step, and the row's state and generation are read again then. An uncertain signal is never sent. The exit follows the second row. **With no spawn made yet** (the sweep before it never reported: its thread hangs or died) the launch fails as a failed `spawn` does, first row: nothing was spawned, which the consumer knows because it alone calls `spawn`; that sweep no longer counts as a spawn under way, and its `Swept`, if it still comes, starts nothing (section 9). If that sidecar had started a harness, the harness loses its pipes; one that still does not go is ended by the daemon (6.5), and what else outlives it is a leftover (6.3). A start has no event that says "it will never come up", so this deadline stays |
 | After a daemon restart: `starting`, no child of this daemon, `Dead` | Carry out a close that waits or was handed, by the marker sweep. With none, claim a new generation (runtime.md 12.2) |
 | After a daemon restart, or after the consumer started again from a panic: a row found `starting`, `NotKnown` | The deadline was in the consumer's memory and is gone, so **it is set again**: `T_launch` from the moment the row is found. Its `hello` binds if it lives, and its "up" completes the launch. At the deadline, still `starting`: if the runtime still holds the child (a panic keeps the runtime and its handles), the consumer kills it as above. If it holds none (a restart), nothing of the daemon ends it (decision 88: a sidecar that holds its lock is ended only by the user's sweep): the page shows "starting: it did not come up" with its processes. Only beside a close does the page offer "end its processes" (6.4). Once the sweep leaves the generation dead, the close takes effect and the agent stays closed |
 
@@ -346,8 +362,9 @@ the consumer's start for a row found `starting`. Its length is a constant of the
 
 `GET /api/sidecar`, upgraded to a WebSocket, on the daemon's local listener, with
 `Authorization: Bearer <sidecar token>`. The entry turns the token into
-`sidecar(agent, generation)` before the upgrade; an ended or unknown token gets 401 and no
-upgrade. **The address, the listener and this way of authenticating are [one-way]**: a
+`sidecar(agent, generation)` before the upgrade; an ended or unknown token, or one that is
+not a sidecar's, gets 401 and no upgrade. A read that fails (the store) is not a refusal:
+503, no upgrade, and the sidecar tries again as after a connection that failed. **The address, the listener and this way of authenticating are [one-way]**: a
 sidecar of an earlier version connects again with them after its daemon's upgrade.
 Every frame is one JSON-RPC 2.0 notification in a text frame
 (`{"jsonrpc":"2.0","method":…,"params":…}`): **no frame has an id and none is answered.**
@@ -356,7 +373,7 @@ What a side does with something it does not know is 3.2.
 | Bound | Value **[two-way]** | Its expiry means |
 |---|---|---|
 | One frame | 64 MiB | The connection is closed. A lost connection |
-| The daemon's end of a connection | in order | A refusal or other frame published before a `hang_up` is written, then the close: the writer is given 2 s for that, then cut. A connection dropped for a full buffer is cut at once. A reader waiting for room in the queue does not hold its end up. Each connection's end is told once (`Disconnected`), whatever ended it |
+| The daemon's end of a connection | in order | A refusal or other frame published before a `hang_up` is written, then the close. At the `hang_up` the reader stops at once (nothing of that connection is read, authenticated or queued after it), and the writer is given 2 s **from that moment**, then cut. A connection dropped for a full buffer is cut at once. A reader waiting for room in the queue does not hold its end up. Each connection's end is told once (`Disconnected`), whatever ended it, a panic in its handling among it: a guard made when the connection's line is made takes the line away, cuts the writer and tells the end when it goes |
 | The first frame after the upgrade must be `hello` | 10 s | The connection is closed. Nothing was bound, nothing changes |
 | Ping, by both sides | Every 15 s | — |
 | Nothing received (no frame, no pong) | 45 s | The side closes the connection. For the daemon this is `Disconnected`: it observes, and the answer is `NotKnown` or `Dead` by section 2.6. **Never `dead` from the connection.** A connection that closes is an event and needs no bound: both ends are on one computer, and a process that dies closes its socket. This bound is for the one case that gives no event, a process that hangs with its socket open |
@@ -818,7 +835,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 
 | Kind | Body | Its notice |
 |---|---|---|
-| `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the guide the session holds, 5.1), `pid`, `start`, `pgid`, `sid` | — (the first `state` carries what X11 needs) |
+| `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the guide the session holds, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid` | — (the first `state` carries what X11 needs) |
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs | `state` |
 | `prompt` | `action`, `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
 | `message` | `item`, `text`, `phase?` | — |
@@ -1979,9 +1996,10 @@ pub trait Adapter {
     /// The first writes of a session. "Up" comes back as a fact.
     fn begin(&mut self, out: &mut Out);
     fn prompt(&mut self, action: &ActionId, text: &str, out: &mut Out);
-    /// End what is under way in the running span, in the harness's own way. Says
-    /// whether it wrote anything.
-    fn stop(&mut self, span: &Span, out: &mut Out) -> Wrote;
+    /// End what is under way in the running span, in the harness's own way. Called only
+    /// for a harness turn the harness named (`span.harness_turn` is set), and it always
+    /// writes.
+    fn stop(&mut self, span: &Span, out: &mut Out);
     fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out);
     /// Ask the harness to exit in its own way, before the core closes its input (6.1
     /// step 4). Codex: nothing is written.
@@ -2300,12 +2318,11 @@ library; a real `Runtime`; an executable that runs a sidecar; any caller of
 
 | Where | Built | Rules it follows |
 |---|---|---|
-| `http` (new; [code.md](code.md) 4.3) | **One route, `GET /api/sidecar`**, on the local listener. Before the upgrade: the bearer token through `access`; unknown, ended, or not a sidecar's: refused, no upgrade. After it: the socket and the caller go to the runtime's `attach`, one function of `agents`; the handler holds nothing | 3.1; [permissions.md](permissions.md) 7.1, the entry's half |
+| `http` (new; [code.md](code.md) 4.3) | **One route, `GET /api/sidecar`**, on the local listener. Before the upgrade: the bearer token through `access`; unknown, ended, or not a sidecar's: refused (401), no upgrade; a read that fails: 503, no upgrade. After it: the socket and the caller go to the runtime's `attach`, one function of `agents`; the handler holds nothing | 3.1; [permissions.md](permissions.md) 7.1, the entry's half |
 | `agents`: a connection (in `attach`) | Its number from one counter of the process (3.6). A reader: the first frame is `hello` within its bound; each frame decoded (3.2), authenticated by `Agents::frame` (S1 to S8 by the frame's kind) and put in the queue against the connection's share; a frame that does not authenticate ends the connection; the socket's end is `Disconnected`. A writer: the frames `publish` gave, through a buffer of 256; a full buffer ends the connection and `publish` answers `false`. Ping, and the silence bound | 3.1's table; runtime.md 12.1 item 4 |
 | `agents`: the real `Runtime` | Made with: the data directory, the port, the login shell's PATH (2.1), the machine's tag for the marker (6.2), **the command line that starts a sidecar** (in the product: this executable, `host`, `--dir`), the queue's handle, the bounds. `spawn`: 2.2 whole (the directory, `launch.json`, the child in its own session with the three variables, `sidecar.log`), and a thread that waits for the child and sends `ChildExited`. `kill` (12.1). `publish`, `hang_up`, `hang_up_all` on its connections. `observe`: 2.6's table and the look it owes with each `NotKnown` (one thread blocked on the lock of a sidecar that is not its child; its timer while a recorded harness runs, or for a young `harness.json`); **it sends no signal**: 6.5 is N2.3's. `evidence` and `notices`: the sidecar crate's reader on `<data>/agents/<agent id>/output.sqlite`; a missing or unreadable file is "unreadable". `sweep`: **it reports `Swept` with `failed` at once**; the sweep itself is N2.3's | 2.1, 2.2, 2.6; 12.1, 12.2 |
 | `agents`: the consumer and its shell | "Look at this agent again" as one event from the shell's timer and from the runtime (today's `Deadline`). The launch timer: asked for when a generation is first met `starting`, its event `LaunchDue {agent, generation}`; at it, a row still `starting` at that generation gets `Runtime::kill`. No timer after `NotKnown`. A failed `Swept` asks for a pass again. `Launch.harness_path`. The queue's handle apart from the thread's start | 2.6, 2.7; 12.1, 12.2 |
-| `node` (new; [code.md](code.md) 4.3) | Assembly only, in this order: `<data>/lock` (2.1); the store; the queue's handle; the runtime, **made by its caller's function** from that handle (`node` has no default runtime); the store's change notice into the handle; the consumer's thread; the listener and `http`. A stop: the listener closes, the thread is joined, **no child is signalled**. What `agents` needs of modules not built (`inputs`, `sync`) is its caller's too, until they exist. Its `run` returns when the consumer's thread ended (12.2) | [code.md](code.md) 4.3: no decision and no recovery logic |
-| The sidecar's executable | **A subcommand, not a second binary**: `workriver host --dir <dir>` of the one executable, hidden from the help, which calls `host::run` with the adapters' table. The table is empty until N2.4, so in the product a sidecar exits before its `hello` ("no adapter for this harness") and the launch fails with that reason. Turned down: a `[[bin]]` of the sidecar crate. 2.2 and 2.4 rest on one binary (the token variables are two-way because of it; the agent's `workriver` is found beside the sidecar's own executable) | 2.2, 2.4 |
+| `node` (new; [code.md](code.md) 4.3) | Assembly only, in this order: the file mode creation mask and the data directory's and store's files (2.1); `<data>/lock` (2.1); the store; **the listener, bound** (a daemon that cannot have its port starts nothing that could act); the queue's handle; the runtime, **made by its caller's function** from that handle (`node` has no default runtime); the store's change notice into the handle; the consumer's thread; then `http` serves on that listener (a frame that comes before the consumer takes it waits in the queue). A stop: the listener closes, the thread is joined, **no child is signalled**. What `agents` needs of modules not built (`inputs`, `sync`) is its caller's too, until they exist. Its `run` returns when the consumer's thread ended (12.2) | [code.md](code.md) 4.3: no decision and no recovery logic |
 | `workriver-sidecar` | **Decision 137 in the core** (4.4, 4.5), four changes: (1) the situation's `turn` is the span's number only while a named harness turn runs in it (`running` is set), so the naming of the harness turn and its end change the situation and bring a `take`; `free`, the state and the span itself are as before (a span still begins at the write, and the agent is `working` from then). (2) A stop read for the running span with no harness turn in it is "not written: nothing to stop" (`Unwritten`'s new value, 15.2): no outcome `already_ended`, no span ended by it, the adapter not called. (3) Nothing puts a prompt "in doubt" but the harness's death and a close: the two calls that did (the stop that wrote nothing; the reply "nothing to interrupt") go. (4) `already_ended` is left with one source, a turn that is not the running span. Tests in `tests/core.rs`, and the fixture `to_daemon/outcome_nothing_to_stop.json`. A merged test that reaches a prompt's "in doubt" through a stop (the late echo after it among them) reaches it through the harness's death, or goes. **The fake harness's protocol gets one script, `late`** (below). **The fake harness's program and the role "run the sidecar's loop with the fake adapter" move from `tests/process.rs` into `testing`**, so both crates' process tests run the same two | 4.4, 4.5; 12.2 |
 
 **How the fake harness gets in.** The runtime starts whatever command line it was made
@@ -2326,7 +2343,12 @@ reads `FAKE_LOG` (the prompt was read, no `stop` line) and the delivery's row (t
 is `waiting`). The fake adapter's `stop` writes only for a span with a harness turn, as
 it does today; with the core's change it is not called otherwise.
 
-**Not in N2.2.** Any route but `/api/sidecar`: T15 and T16 are called as functions by the
+**Not in N2.2.** The sidecar's executable as a subcommand of the product's binary,
+`workriver host --dir <dir>` (hidden from the help, calling `host::run` with the adapters'
+table; turned down: a `[[bin]]` of the sidecar crate): its place is the cutover, when
+`main.rs` runs `node`; until then only the tests' binary starts a sidecar (`--host`). 2.2 and 2.4 rest on one
+binary (the token variables are two-way because of it; the agent's `workriver` is found
+beside the sidecar's own executable). Any route but `/api/sidecar`: T15 and T16 are called as functions by the
 tests, which then put `More` in the queue as a route will; the page; the command line.
 `inputs` and `sync` (an answer arrives through the tests' own `Others`). The sweep itself,
 `machine.sqlite`, the marker scan, 6.5's signals, the sweep before a recovery, the second

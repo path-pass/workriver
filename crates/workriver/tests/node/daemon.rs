@@ -14,7 +14,7 @@ use std::time::Duration;
 use super::deliver::{Crew, Keeper, thing};
 use serde_json::{Value, json};
 use workriver::access::Role;
-use workriver::agents::{self, ActionId, AgentObjects, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Launch, Observed, Runtime, SweepTarget, Swept};
+use workriver::agents::{self, ActionId, AgentObjects, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
 use workriver::delivery::{self, Deliveries, Delivery, NewThing, Order, Origin, Reason, Sender, State};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
@@ -56,8 +56,9 @@ impl Runtime for Machine {
         Ok(child)
     }
 
-    fn kill(&self, agent: &AgentId, generation: u32) {
+    fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
         self.out.lock().unwrap().push(Out::Kill(agent.clone(), generation));
+        Killed::Signalled
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -374,7 +375,7 @@ impl T {
                             *self.writes.borrow_mut().entry(action).or_default() += 1;
                         }
                         Effect::StartHarness(_) => {
-                            car.r.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+                            car.r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
                             car.r.harness(json!({"t": "up", "session": format!("s{}", car.g), "model": "m", "version": "v"}));
                         }
                         Effect::EndHarness if self.auto_end.get() => {

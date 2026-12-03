@@ -141,7 +141,7 @@ impl Ending {
 /// What a finished end reports (6.1 step 7): the group's members, and the leader (`leader`,
 /// started at `leader_start`), in the outcome's three lists. `start_of` reads a member's start
 /// now. The loop and the tests use this one conversion.
-pub fn outcome(f: &Finished, leader: u32, leader_start: u64, marker: &str, start_of: &dyn Fn(u32) -> Option<u64>) -> CloseOutcome {
+pub fn outcome(f: &Finished, leader: u32, leader_start: Option<u64>, marker: &str, start_of: &dyn Fn(u32) -> Option<u64>) -> CloseOutcome {
     let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.to_owned() };
     // A group that could not be listed at the end: what was seen and not known gone cannot
     // be told, so it is unverifiable, never "ended".
@@ -152,9 +152,9 @@ pub fn outcome(f: &Finished, leader: u32, leader_start: u64, marker: &str, start
         unverifiable: unverifiable.iter().map(|m| proc_of(*m, start_of(*m))).collect(),
     };
     if f.leader.is_some() {
-        group.ended.insert(0, proc_of(leader, Some(leader_start)));
+        group.ended.insert(0, proc_of(leader, leader_start));
     } else {
-        group.alive.insert(0, proc_of(leader, Some(leader_start)));
+        group.alive.insert(0, proc_of(leader, leader_start));
     }
     group
 }

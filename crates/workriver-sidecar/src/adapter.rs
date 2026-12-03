@@ -48,13 +48,6 @@ pub struct Span {
     pub harness_turn: Option<String>,
 }
 
-/// Whether an adapter wrote anything for a stop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wrote {
-    Yes,
-    No,
-}
-
 /// One option of a harness's request: workriver's id for it (D7), the harness's own text
 /// when it has no id of workriver's, and the harness's own answer for it as it came.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,9 +173,10 @@ pub trait Adapter {
     /// The first writes of a session. "Up" comes back as a fact.
     fn begin(&mut self, out: &mut Out);
     fn prompt(&mut self, action: &str, text: &str, out: &mut Out);
-    /// End what is under way in the running span, in the harness's own way. Says whether it
-    /// wrote anything.
-    fn stop(&mut self, span: &Span, out: &mut Out) -> Wrote;
+    /// End what is under way in the running span, in the harness's own way. It is given a
+    /// stop only for a harness turn the harness named (`span.harness_turn` is set), and it
+    /// always writes one (section 10).
+    fn stop(&mut self, span: &Span, out: &mut Out);
     /// `payload`: the chosen option's own payload, or, for a request with a form, the
     /// answer as the daemon sent it, whole.
     fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out);

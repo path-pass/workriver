@@ -670,8 +670,6 @@ fn close_ends_a_marked_process_that_left_the_agents_group() {
         let ok = ["escaped-pid", "escaped-system-pid"].iter().all(|n| fs::read_to_string(host.root().join("cwd").join(n)).is_ok_and(|s| !s.trim().is_empty()));
         ok.then(|| (read("escaped-pid"), read("escaped-system-pid")))
     });
-    // Its start time while it runs: it is killed below only while it is still that process.
-    let system_start = workriver_sidecar::process::start(system as u32);
     let instance: Value = serde_json::from_slice(&fs::read(host.dir.join("instance.json")).unwrap()).unwrap();
     let leader = instance["agentGroup"].as_i64().unwrap() as libc::pid_t;
     assert_ne!(unsafe { libc::getpgid(escaped) }, leader, "it left the agent's group");
@@ -686,10 +684,7 @@ fn close_ends_a_marked_process_that_left_the_agents_group() {
     if cfg!(target_os = "macos") {
         assert!(process_state(system).is_some(), "a system binary's environment is withheld: it is not found");
     }
-    if system_start.is_some() && workriver_sidecar::process::start(system as u32) == system_start {
-        // SAFETY: the fixture's process, just checked by its start time.
-        unsafe { libc::kill(system, libc::SIGKILL) };
-    }
+    // It is not this test's child: it exits by itself (23 s), and nothing signals it.
 }
 
 #[test]

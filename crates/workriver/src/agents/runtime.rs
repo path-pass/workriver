@@ -217,8 +217,8 @@ pub trait Runtime: Send + Sync {
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail>;
     /// Ends the sidecar child this runtime holds for that generation, by its handle (KILL), and
     /// returns without waiting; the exit comes as [`Event::ChildExited`]. It holds none (after a
-    /// daemon's restart): nothing (sidecar.md 12.1; decision 88).
-    fn kill(&self, agent: &AgentId, generation: u32);
+    /// daemon's restart): nothing (sidecar.md 12.1; decision 88). Says what it did.
+    fn kill(&self, agent: &AgentId, generation: u32) -> Killed;
     /// Writes one frame to a connection and returns. `false`: that connection is gone.
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool;
     /// Ends a connection (runtime.md 12.1 item 4, 12.3); its sidecar says `hello` again.
@@ -240,6 +240,18 @@ pub trait Runtime: Send + Sync {
     /// effect). It always ends in exactly one [`Event::Swept`], its failure included (sidecar.md
     /// 12.2).
     fn sweep(&self, action: &ActionId, target: &SweepTarget);
+}
+
+/// What [`Runtime::kill`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Killed {
+    /// It holds no child of that generation that has not exited: nothing was sent.
+    NoChild,
+    /// The signal was sent to its child; the exit comes as an event.
+    Signalled,
+    /// It holds such a child but cannot show now that it is still its own, or the signal
+    /// failed: nothing was sent, and the kill is owed again (sidecar.md 2.7).
+    NotNow(String),
 }
 
 /// What this machine shows of a generation with no connection (runtime.md 12.2). `alive` is

@@ -57,7 +57,7 @@ use std::time::{Duration, SystemTime};
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, LAUNCH, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, Event, Fail, Launch, Observed, Process, ProcessOutcome, Runtime, SweepTarget, Swept};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, Event, Fail, Killed, Launch, Observed, Process, ProcessOutcome, Runtime, SweepTarget, Swept};
 pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};
 
 use store::{Own, Port};

@@ -2,13 +2,13 @@
 //! what `spawn` touches before the child exists (2.2) and the login shell's PATH (2.1).
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use workriver::access::Role;
 use workriver::agents::sidecars::{Bounds, Settings, Sidecars, login_path_of};
-use workriver::agents::{Fail, Handle, Launch, Observed, Runtime};
+use workriver::agents::{Fail, Handle, Killed, Launch, Observed, Runtime};
 use workriver::ids::{AgentId, Fresh, ProjectId};
 use workriver::projects::Approvals;
 
@@ -99,12 +99,65 @@ fn observe_answers_dead_only_on_evidence() {
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "a recorded process that exited, not reaped yet, is not running");
     assert!(child.wait().unwrap().success());
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "reaped");
+    // An identity that is only half there, however old the file: not known (Dead only on
+    // evidence); only the record made before the harness's start (its generation alone) ages
+    // into Dead.
+    for (body, what) in [(serde_json::json!({"generation": 1, "pid": 1}), "a pid with no start"), (serde_json::json!({"generation": 1, "start": 5}), "a start with no pid")] {
+        fs::write(&file, body.to_string()).unwrap();
+        age(&file);
+        assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "{what}");
+    }
+    fs::write(&file, r#"{"generation":1}"#).unwrap();
+    age(&file);
+    assert_eq!(rt.observe(&agent, 1), Observed::Dead, "the record before the start, older than a close's end");
+    // Not a small regular file: never read.
+    fs::write(&file, format!("{{\"generation\":1{}}}", " ".repeat(1 << 20))).unwrap();
+    age(&file);
+    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a file too large for what it is");
+    fs::remove_file(&file).unwrap();
+    fifo(&file);
+    assert_eq!(within(Duration::from_secs(3), &file, || rt.observe(&agent, 1)), Some(Observed::NotKnown), "a named pipe: no wait");
+    fs::remove_file(&file).unwrap();
     // A directory that cannot be looked into: its parent shut.
     let agents = dir.parent().unwrap().to_owned();
     fs::set_permissions(&agents, fs::Permissions::from_mode(0o000)).unwrap();
     let seen = rt.observe(&agent, 1);
     fs::set_permissions(&agents, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(seen, Observed::NotKnown, "a directory that cannot be looked at is no evidence");
+}
+
+/// The file's time set an hour back.
+fn age(p: &Path) {
+    let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+    let t = libc::timeval { tv_sec: (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 3600) as libc::time_t, tv_usec: 0 };
+    // SAFETY: a NUL-terminated path and two timevals.
+    assert_eq!(unsafe { libc::utimes(c.as_ptr(), [t, t].as_ptr()) }, 0);
+}
+
+/// A named pipe at `p`.
+fn fifo(p: &Path) {
+    let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+}
+
+/// What `f` answers within `bound`, or none. A call that waits on the named pipe at `pipe`
+/// is let go after the bound (the pipe opened from the other side), so no thread is left.
+fn within<T: Send + 'static>(bound: Duration, pipe: &Path, f: impl FnOnce() -> T + Send) -> Option<T> {
+    std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.spawn(move || {
+            let _ = tx.send(f());
+        });
+        let got = rx.recv_timeout(bound).ok();
+        if got.is_none() {
+            // Both ends opened once, so whatever waits on the pipe goes on.
+            let _r = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(pipe);
+            let _w = fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(pipe);
+            let _ = rx.recv_timeout(bound);
+        }
+        got
+    })
 }
 
 /// An instance directory that is a link is refused before anything is changed or written
@@ -164,20 +217,6 @@ fn shell(dir: &Path, name: &str, body: &str) -> PathBuf {
     p
 }
 
-/// Ends the `sleep` whose pid the stub wrote at `bg`, only if that pid is a `sleep` of this
-/// account that started after `since` (its start time read just before the signal).
-fn end_sleep(bg: &Path, since: Instant) {
-    let Some(pid) = fs::read_to_string(bg).ok().and_then(|t| t.trim().parse::<u32>().ok()) else { return };
-    let me = workriver_sidecar::process::start(std::process::id()).unwrap();
-    let Some(start) = workriver_sidecar::process::start(pid) else { return };
-    let name = std::process::Command::new("/bin/ps").args(["-o", "comm=", "-p", &pid.to_string()]).output().unwrap();
-    let ours = start >= me && since.elapsed() < Duration::from_secs(6) && String::from_utf8_lossy(&name.stdout).trim().ends_with("sleep");
-    if ours && workriver_sidecar::process::start(pid) == Some(start) {
-        // SAFETY: the stub's own `sleep`, just checked by its name and start time.
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-    }
-}
-
 const BOTH: &str = r"printf '\n__workriver_path__\n/review/fake\n__workriver_path__\n'";
 
 /// 2.1: both markers, a successful exit, within 5 s for the whole read; else no PATH.
@@ -191,13 +230,12 @@ fn the_login_path_needs_both_markers_a_successful_exit_and_the_bound() {
     assert!(login_path_of(&failed).is_err(), "an exit that is not a success");
     let half = shell(dir.path(), "half", r"printf '\n__workriver_path__\n/review/fake'");
     assert!(login_path_of(&half).is_err(), "no second marker");
-    // Its background job keeps the output open for 6.5 s after the shell exits.
-    let bg = dir.path().join("bg");
-    let holds = shell(dir.path(), "holds", &format!("/bin/sleep 6.5 & echo $! > '{}'; {BOTH}", bg.display()));
+    // Its background job keeps the output open for 6.5 s after the shell exits, and then
+    // exits by itself.
+    let holds = shell(dir.path(), "holds", &format!("/bin/sleep 6.5 & {BOTH}"));
     let t = Instant::now();
     let r = login_path_of(&holds);
     let took = t.elapsed();
-    end_sleep(&bg, t);
     assert!(took < Duration::from_millis(5500), "the whole read is bounded: {took:?} ({r:?})");
     // One marker, then the shell holds the output open past the bound: the read ends at it.
     let stalls = shell(dir.path(), "stalls", r"printf '\n__workriver_path__\n/review/fake'; exec /bin/sleep 6.5");
@@ -224,4 +262,39 @@ fn an_exited_childs_entry_goes() {
     }
     assert_eq!(rt.held(), 0, "the exited child's entry is still held");
     assert_eq!(rt.child_pid(&agent, 1), None);
+}
+
+/// Y5: a log that is not a regular file refuses the spawn, with no wait.
+#[test]
+fn a_log_that_is_not_a_file_refuses_the_spawn() {
+    let _one = one_at_a_time();
+    let data = tempfile::tempdir().unwrap();
+    let rt = runtime(data.path());
+    let agent = AgentId::new();
+    let dir = rt.dir(&agent);
+    private(&dir);
+    let log = dir.join("sidecar.log");
+    fifo(&log);
+    let r = within(Duration::from_secs(3), &log, || rt.spawn(&launch(&agent)));
+    assert!(matches!(r, Some(Err(Fail::Failed(_)))), "{r:?}");
+    assert_eq!(rt.held(), 0, "no child");
+}
+
+/// Y4: what a kill did: no child held, or the held child signalled.
+#[test]
+fn a_kill_says_what_it_did() {
+    let _one = one_at_a_time();
+    let data = tempfile::tempdir().unwrap();
+    let s = Settings { data: data.path().to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec!["/bin/sh".into(), "-c".into(), "exec /bin/sleep 30".into(), "sh".into()], bounds: Bounds::default() };
+    let rt = Sidecars::new(s, Handle::new());
+    let agent = AgentId::new();
+    assert_eq!(rt.kill(&agent, 1), Killed::NoChild);
+    rt.spawn(&launch(&agent)).unwrap();
+    assert_eq!(rt.kill(&agent, 1), Killed::Signalled);
+    let until = Instant::now() + Duration::from_secs(10);
+    while rt.held() > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(rt.held(), 0, "it exited, and its entry went");
+    assert_eq!(rt.kill(&agent, 1), Killed::NoChild);
 }

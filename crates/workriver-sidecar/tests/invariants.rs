@@ -444,7 +444,7 @@ impl History {
                 self.h.rd = Some(rd);
                 self.h.leader = true;
                 self.h.up = true;
-                self.input(Input::Spawned { pid: LEADER, start: 1, pgid: LEADER, sid: LEADER });
+                self.input(Input::Spawned { pid: LEADER, start: Some(1), pgid: LEADER, sid: LEADER });
                 self.line(json!({"t": "up", "session": "s", "model": "m", "version": "v"}));
             }
             Effect::Commit(tx) => {
@@ -612,7 +612,7 @@ impl History {
             self.violate("kill", "the end finished with its group running and never sent KILL");
         }
         // What the loop reports, by its own conversion: what still runs is never left out.
-        let group = ending::outcome(&f, LEADER, 1, "", &|_| Some(1));
+        let group = ending::outcome(&f, LEADER, Some(1), "", &|_| Some(1));
         let has = |l: &[workriver_sidecar::protocol::Process], pid| l.iter().any(|p| p.pid == pid);
         if self.h.member && !has(&group.alive, MEMBER) && !has(&group.unverifiable, MEMBER) {
             self.violate("group", "the end reported its group without a member of it that still ran");

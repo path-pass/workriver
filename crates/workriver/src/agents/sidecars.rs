@@ -36,7 +36,7 @@ use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::protocol::{Decoded, FromDaemon, PROTOCOL, ToDaemon};
 
-use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Launch, Observed, Runtime, SweepTarget, Swept};
+use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
 use super::daemon::Handle;
 use crate::access::Role;
 use crate::ids::AgentId;
@@ -125,7 +125,38 @@ struct Held {
 /// One connection's way out: its buffer, and its end.
 struct Line {
     out: mpsc::Sender<FromDaemon>,
+    /// Cut at once (a buffer that overflowed).
     end: Arc<Notify>,
+    /// Ended in order (a hang-up): the reader stops, the writer writes out (3.1).
+    order: Arc<Notify>,
+}
+
+/// A connection's one end, whatever ends it, a panic among it (3.1): when it goes, the line
+/// goes, the writer is cut and `Disconnected` is told, once. An ordered write-out runs before.
+struct Ended<'a> {
+    rt: &'a Sidecars,
+    conn: Conn,
+    writer: tokio::task::AbortHandle,
+}
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        lock(&self.rt.conns).remove(&self.conn);
+        self.writer.abort();
+        self.rt.queue.put(Event::Disconnected { conn: self.conn });
+    }
+}
+
+/// How a connection's reader stopped.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// Cut: the writer goes at once.
+    Cut,
+    /// Its writer ended by itself.
+    Written,
+    /// Ended in order, or by the peer, a bound or a refusal: the writer writes what is left,
+    /// then the close, within [`WRITE_OUT`].
+    WriteOut,
 }
 
 /// The real runtime.
@@ -180,7 +211,7 @@ fn private_dir(path: &Path) -> Result<File, String> {
     }
     let d = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
         .map_err(|e| format!("{} is not a directory that can be opened as itself (a link is not followed): {e}", path.display()))?;
     let m = d.metadata().map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
@@ -198,17 +229,27 @@ fn c_name(name: &str) -> std::io::Result<CString> {
     CString::new(name).map_err(|_| std::io::Error::other("a name with a NUL"))
 }
 
-/// `name` in the directory `dir`, opened with `flags` and never through a link.
+/// `name` in the directory `dir`, opened with `flags`, never through a link and never with a
+/// wait (2.2): only a regular file is given back, blocking as files do.
 fn open_in(dir: &File, name: &str, flags: libc::c_int) -> std::io::Result<File> {
     let n = c_name(name)?;
     // SAFETY: a valid directory descriptor and a NUL-terminated name; the descriptor returned
     // is owned by the File made of it.
-    let fd = unsafe { libc::openat(dir.as_raw_fd(), n.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600 as libc::c_uint) };
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), n.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK, 0o600 as libc::c_uint) };
     if fd < 0 {
         return Err(std::io::Error::last_os_error());
     }
     // SAFETY: `fd` was just opened and is owned by no one else.
-    Ok(unsafe { File::from_raw_fd(fd) })
+    let f = unsafe { File::from_raw_fd(fd) };
+    if !f.metadata()?.is_file() {
+        return Err(std::io::Error::other(format!("{name} is not a regular file")));
+    }
+    // SAFETY: fcntl on the descriptor just opened: the flags it has, without O_NONBLOCK.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(f)
 }
 
 /// Removes `name` from `dir` (a link itself, never what it names); not there is no error.
@@ -251,6 +292,8 @@ fn approvals(a: Approvals) -> &'static str {
 thread_local! {
     /// A unit test's way to make every helper thread fail to start, in its own thread.
     static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A unit test's way to make a child's parent unreadable, in its own thread.
+    static NO_PARENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Starts a helper thread of the runtime.
@@ -304,6 +347,15 @@ fn watch(mut child: std::process::Child, held: &Held) -> Option<String> {
             Err(e) => Some(format!("the sidecar's exit cannot be read: {e}")),
         },
     }
+}
+
+/// The parent of `pid`, as the system says it (a unit test can make it unreadable).
+fn parent_of(pid: u32) -> Option<u32> {
+    #[cfg(test)]
+    if NO_PARENT.with(std::cell::Cell::get) {
+        return None;
+    }
+    process::parent(pid)
 }
 
 fn executable(p: &Path) -> bool {
@@ -489,14 +541,16 @@ impl Runtime for Sidecars {
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(errors);
-        // SAFETY: `setsid` and `fcntl` are async-signal-safe; the child leads a session of its
-        // own (2.2) and inherits only its standard streams.
+        let mut streams = process::StandardStreams::new().map_err(|e| Fail::Failed(format!("the descriptors a sidecar must not inherit cannot be listed: {e}")))?;
+        // SAFETY: `setsid`, `proc_pidinfo` and `fcntl` are system calls and nothing is
+        // allocated between fork and exec (the list's room was made above); the child leads a
+        // session of its own (2.2) and inherits only its standard streams.
         unsafe {
-            c.pre_exec(|| {
+            c.pre_exec(move || {
                 if libc::setsid() == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
-                process::only_standard_streams()
+                streams.apply()
             });
         }
         let child = c.spawn().map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
@@ -511,21 +565,26 @@ impl Runtime for Sidecars {
         Ok(id)
     }
 
-    fn kill(&self, agent: &AgentId, generation: u32) {
-        let Some(h) = lock(&self.children).get(&(agent.clone(), generation)).cloned() else { return };
+    fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
+        let Some(h) = lock(&self.children).get(&(agent.clone(), generation)).cloned() else { return Killed::NoChild };
         let exited = lock(&h.exited);
         if *exited {
-            return;
+            return Killed::NoChild;
         }
         // Its identity, shown just before the signal: still this process's child (not reaped
         // while `exited` is false and this lock is held, and no system reaping, checked at its
-        // spawn). Refused when that cannot be shown.
-        if process::parent(h.pid as u32) != Some(std::process::id()) {
-            tracing::error!(agent = %agent, generation, pid = h.pid, "a held sidecar is not shown to be this process's child; it is not signalled");
-            return;
+        // spawn). Nothing is sent when that cannot be shown, and the kill is owed again.
+        let parent = parent_of(h.pid as u32);
+        if parent != Some(std::process::id()) {
+            let why = format!("its parent reads {parent:?}, not this process");
+            tracing::warn!(agent = %agent, generation, pid = h.pid, why, "a held sidecar is not shown to be this process's child; it is not signalled now");
+            return Killed::NotNow(why);
         }
         // SAFETY: this process's unreaped child, just checked.
-        unsafe { libc::kill(h.pid, libc::SIGKILL) };
+        if unsafe { libc::kill(h.pid, libc::SIGKILL) } != 0 {
+            return Killed::NotNow(format!("the signal failed: {}", std::io::Error::last_os_error()));
+        }
+        Killed::Signalled
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -547,13 +606,18 @@ impl Runtime for Sidecars {
     }
 
     /// Ended in order: its line goes, so its writer writes what was published before (a
-    /// refusal among it), then the close, and ends; the reader ends with it (3.1, 3.2).
+    /// refusal among it), then the close; its reader stops at once and gives the writer
+    /// [`WRITE_OUT`] from now, then cuts it (3.1, 3.2).
     fn hang_up(&self, conn: Conn) {
-        lock(&self.conns).remove(&conn);
+        if let Some(line) = lock(&self.conns).remove(&conn) {
+            line.order.notify_one();
+        }
     }
 
     fn hang_up_all(&self) {
-        lock(&self.conns).clear();
+        for (_, line) in lock(&self.conns).drain() {
+            line.order.notify_one();
+        }
     }
 
     /// 2.6's table, and the look it owes with each `NotKnown`. `Dead` only on evidence: what
@@ -561,8 +625,13 @@ impl Runtime for Sidecars {
     /// look arranged. The lock, when it is taken, is held across the look.
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         let key = (agent.clone(), generation);
+        // An answer that is not a repeated look: the repeat starts again at its first pause.
+        let fresh = || {
+            lock(&self.pauses).remove(&key);
+        };
         if lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) {
             // Its child runs: the exit is the event.
+            fresh();
             return Observed::NotKnown;
         }
         let not_known = |why: &str| {
@@ -583,6 +652,7 @@ impl Runtime for Sidecars {
         let _held = match lock::try_once(&dir) {
             Ok(l) => l,
             Err(lock::Refused::Held) => {
+                fresh();
                 self.wait_lock(agent, generation, dir);
                 return Observed::NotKnown;
             }
@@ -593,6 +663,21 @@ impl Runtime for Sidecars {
             Ok(_) => return dead(),
             Err(why) => return not_known(&why),
         };
+        if h.before_start() {
+            // The record made before the harness's start, and none since: the sidecar died
+            // while it started it. Dead once it is older than a close's forced end.
+            let age = match std::fs::symlink_metadata(dir.join(wl::HARNESS_FILE)).and_then(|m| m.modified()) {
+                Ok(t) => SystemTime::now().duration_since(t).unwrap_or_default(),
+                Err(e) => return not_known(&format!("{}: {e}", wl::HARNESS_FILE)),
+            };
+            fresh();
+            return if age < self.s.bounds.young {
+                self.look_after(agent, self.s.bounds.young - age);
+                Observed::NotKnown
+            } else {
+                dead()
+            };
+        }
         match (h.pid, h.start) {
             (Some(pid), Some(start)) => match process::running(pid, start) {
                 Ok(true) => {
@@ -602,18 +687,9 @@ impl Runtime for Sidecars {
                 Ok(false) => dead(),
                 Err(why) => not_known(&why),
             },
-            _ => {
-                let age = match std::fs::symlink_metadata(dir.join(wl::HARNESS_FILE)).and_then(|m| m.modified()) {
-                    Ok(t) => SystemTime::now().duration_since(t).unwrap_or_default(),
-                    Err(e) => return not_known(&format!("{}: {e}", wl::HARNESS_FILE)),
-                };
-                if age < self.s.bounds.young {
-                    self.look_after(agent, self.s.bounds.young - age);
-                    Observed::NotKnown
-                } else {
-                    dead()
-                }
-            }
+            // A process named without the start that identifies it, or the other way round:
+            // nothing shows it is gone.
+            _ => not_known(&format!("{} names a process it does not identify whole", wl::HARNESS_FILE)),
         }
     }
 
@@ -654,8 +730,8 @@ impl Sidecars {
         let b = self.s.bounds;
         let conn = Conn(self.next_conn.fetch_add(1, Ordering::SeqCst));
         let (out, mut rx) = mpsc::channel::<FromDaemon>(b.buffer.max(1));
-        let end = Arc::new(Notify::new());
-        lock(&self.conns).insert(conn, Line { out, end: Arc::clone(&end) });
+        let (end, order) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        lock(&self.conns).insert(conn, Line { out, end: Arc::clone(&end), order: Arc::clone(&order) });
         let (mut sink, mut stream) = socket.split();
         // The writer: what `publish` gave, in order, with its pings. When the line goes (the
         // connection is ended in order) it writes what is left, then the close, and ends.
@@ -673,35 +749,38 @@ impl Sidecars {
             }
             let _ = sink.close().await;
         });
+        let ended = Ended { rt: self, conn, writer: writer.abort_handle() };
         let first_by = Instant::now() + b.first;
         let mut hello = false;
-        // How it ended: cut (an overflowing buffer), or the writer done.
-        let (mut cut, mut written) = (false, false);
-        loop {
+        let how = loop {
             let bound = if hello { b.silence } else { first_by.saturating_duration_since(Instant::now()) };
+            // An end comes before a frame that is there at the same moment: nothing of a
+            // connection that is ended is read after it.
             let next = tokio::select! {
+                biased;
+                () = end.notified() => break How::Cut,
+                () = order.notified() => break How::WriteOut,
+                _ = &mut writer => break How::Written,
                 m = tokio::time::timeout(bound, stream.next()) => m,
-                () = end.notified() => { cut = true; break }
-                _ = &mut writer => { written = true; break }
             };
             let msg = match next {
                 Err(_) => {
                     tracing::info!(?conn, hello, "a sidecar's connection is closed: nothing came within its bound");
-                    break;
+                    break How::WriteOut;
                 }
-                Ok(None) => break,
+                Ok(None) => break How::WriteOut,
                 Ok(Some(Err(e))) => {
                     tracing::info!(?conn, error = %e, "a sidecar's connection failed");
-                    break;
+                    break How::WriteOut;
                 }
                 Ok(Some(Ok(m))) => m,
             };
             let text = match msg {
                 Message::Text(t) => t,
-                Message::Close(_) => break,
+                Message::Close(_) => break How::WriteOut,
                 Message::Binary(_) => {
                     tracing::info!(?conn, "a binary frame from a sidecar: its connection is closed");
-                    break;
+                    break How::WriteOut;
                 }
                 // A ping or a pong: something was received.
                 _ => continue,
@@ -709,35 +788,39 @@ impl Sidecars {
             let frame = ToDaemon::decode(text.as_str());
             if !hello && !matches!(frame, Decoded::Known(ToDaemon::Hello(_))) {
                 tracing::info!(?conn, "a sidecar's first frame is not hello: its connection is closed");
-                break;
+                break How::WriteOut;
             }
             match authenticate(conn, frame) {
                 Ok(event) => {
+                    if let Event::Connected { agent, generation, .. } = &event {
+                        // Bound: its next repeated look starts again at the first pause (2.6).
+                        lock(&self.pauses).remove(&(agent.clone(), *generation));
+                    }
                     hello = true;
                     // Waiting for room in the queue does not hold the connection's end up.
                     tokio::select! {
+                        biased;
+                        () = end.notified() => break How::Cut,
+                        () = order.notified() => break How::WriteOut,
+                        _ = &mut writer => break How::Written,
                         () = self.queue.tell(event) => {}
-                        () = end.notified() => { cut = true; break }
-                        _ = &mut writer => { written = true; break }
                     }
                 }
                 Err(why) => {
                     tracing::info!(?conn, why, "a sidecar's frame is refused: its connection is ended");
-                    break;
+                    break How::WriteOut;
                 }
             }
-        }
-        lock(&self.conns).remove(&conn);
-        if !written {
-            if cut {
-                writer.abort();
-            } else if tokio::time::timeout(WRITE_OUT, &mut writer).await.is_err() {
-                // A writer that cannot write out within the bound: the socket stalls.
-                writer.abort();
+        };
+        if how == How::WriteOut {
+            // Its line goes: the writer writes what is left, then the close, within the bound
+            // from now; a writer that cannot (the peer reads nothing) is cut.
+            lock(&self.conns).remove(&conn);
+            if tokio::time::timeout(WRITE_OUT, &mut writer).await.is_err() {
+                tracing::info!(?conn, "a sidecar's connection could not be written out within its bound: cut");
             }
         }
-        // Its one end, whatever ended it.
-        self.queue.put(Event::Disconnected { conn });
+        drop(ended);
     }
 }
 
@@ -862,6 +945,40 @@ mod tests {
         assert_eq!(rt.held(), 0);
         std::thread::sleep(Duration::from_millis(300));
         assert!(!ran.exists(), "the sidecar's command ran");
+    }
+
+    /// A kill whose child's identity cannot be shown now sends nothing and says so (Y4).
+    #[test]
+    fn a_kill_that_cannot_show_its_child_says_not_now() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exec /bin/sleep 30".into(), "sh".into()]);
+        let agent = AgentId::new();
+        rt.spawn(&launch(&agent)).unwrap();
+        NO_PARENT.with(|n| n.set(true));
+        let k = rt.kill(&agent, 1);
+        NO_PARENT.with(|n| n.set(false));
+        assert!(matches!(k, Killed::NotNow(_)), "{k:?}");
+        assert_eq!(rt.held(), 1, "not signalled: still held");
+        assert_eq!(rt.kill(&agent, 1), Killed::Signalled);
+    }
+
+    /// A generation's pause of repeated looks goes when a look answers anything but "the
+    /// recorded harness runs": its next repeat starts again at the first pause (2.6).
+    #[test]
+    fn a_pause_goes_when_the_harness_is_not_seen_running() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let agent = AgentId::new();
+        for _ in 0..3 {
+            rt.look_again(&agent, 1);
+        }
+        assert!(lock(&rt.pauses).contains_key(&(agent.clone(), 1)));
+        let dir = rt.dir(&agent);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(dir.join(wl::HARNESS_FILE), r#"{"generation":1}"#).unwrap();
+        assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a young record before the start");
+        assert!(!lock(&rt.pauses).contains_key(&(agent.clone(), 1)), "its pause went");
     }
 
     /// A lock's thread that cannot start leaves no pending mark behind, and the look it owes
