@@ -19,6 +19,18 @@ cargo build --release
 If mise is not activated in your shell, prefix the commands with `mise exec --`. The web UI
 is built into the binary, which is why it is built first.
 
+On Linux the build also needs clang and libclang (rusqlite's session feature runs bindgen);
+on Ubuntu: `sudo apt-get install clang libclang-dev`.
+
+Running the tests (`cargo test --workspace`) needs more than a build. The service's own
+tests leave each test's service open until the run ends: raise the open-file limit first
+(`ulimit -n 65536`; the run holds nearly 3,000 descriptors at its peak), and on Linux the
+number of file watchers too, one per service (`fs.inotify.max_user_instances`; its default
+of 128 is reached about a minute into the run). Run them in a terminal that stays open: the
+hosted agents' host refuses a caller whose session leader is gone, so a run started with
+`nohup … &` from an ssh session that then closed fails its hosted tests with "Connection
+reset by peer".
+
 The binary is `target/release/workriver`. Nothing is installed for you; pick one:
 
 - add the folder to your PATH in your shell's startup file:

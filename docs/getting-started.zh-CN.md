@@ -18,6 +18,15 @@ cargo build --release
 
 如果 shell 里没有启用 mise，在命令前加 `mise exec --`。网页界面会打进二进制文件里，所以要先构建界面。
 
+在 Linux 上构建还需要 clang 和 libclang（rusqlite 的 session 特性会运行 bindgen）；Ubuntu 上：
+`sudo apt-get install clang libclang-dev`。
+
+跑测试（`cargo test --workspace`）比构建要求多一些。服务自己的测试会让每个测试起的服务一直开着，直到整轮
+测试结束：先调高打开文件数上限（`ulimit -n 65536`；整轮最多时占用将近 3000 个描述符）；在 Linux 上还要
+调高文件监视器的数量，每个服务一个（`fs.inotify.max_user_instances`，默认 128，测试开始约一分钟就会用完）。
+请在一直开着的终端里跑：托管 agent 的 host 会拒绝会话首进程已经不在的调用方，所以从 ssh 会话里用
+`nohup … &` 启动、之后 ssh 会话关掉的那种运行，hosted 测试会以 “Connection reset by peer” 失败。
+
 二进制文件在 `target/release/workriver`。我们不替你安装，下面任选一种：
 
 - 在 shell 的启动文件里把这个目录加进 PATH：
