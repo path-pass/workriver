@@ -71,12 +71,18 @@ pub(in crate::server) type Watcher = std::sync::Arc<std::sync::Mutex<Option<noti
 /// A close after a write stays: the end of a change.
 pub(in crate::server) struct Changes(notify_debouncer_mini::notify::RecommendedWatcher);
 
+/// Whether a raw event of the system's watcher is only a read, which [`Changes`] drops: an
+/// access of a file (an open, a read, a close of what was only read). A close after a write,
+/// every other kind, a rescan and an error are kept.
+pub(in crate::server) fn only_a_read(e: &notify_debouncer_mini::notify::Result<notify_debouncer_mini::notify::Event>) -> bool {
+    use notify_debouncer_mini::notify::event::{AccessKind, AccessMode, EventKind};
+    matches!(e, Ok(ev) if matches!(ev.kind, EventKind::Access(k) if k != AccessKind::Close(AccessMode::Write)))
+}
+
 impl notify_debouncer_mini::notify::Watcher for Changes {
     fn new<F: notify_debouncer_mini::notify::EventHandler>(mut handler: F, config: notify_debouncer_mini::notify::Config) -> notify_debouncer_mini::notify::Result<Self> {
-        use notify_debouncer_mini::notify::event::{AccessKind, AccessMode, EventKind};
         let changes = move |e: notify_debouncer_mini::notify::Result<notify_debouncer_mini::notify::Event>| {
-            let read = matches!(&e, Ok(ev) if matches!(ev.kind, EventKind::Access(k) if k != AccessKind::Close(AccessMode::Write)));
-            if !read {
+            if !only_a_read(&e) {
                 handler.handle_event(e);
             }
         };
