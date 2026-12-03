@@ -24,7 +24,7 @@ mod store;
 use std::fmt;
 use std::marker::PhantomData;
 
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
 pub use inventory::{Action, AgentRef, PeerFacts, Row, Scope, Section, TaskRef, Target, authorize, rows};
 /// An agent's role, as its row says: chat's, one type for both.
@@ -338,12 +338,16 @@ fn live<'a>(agent: &AgentId, generation: u32, row: Option<&'a AgentRow>) -> Resu
 }
 
 /// The facts a binding needs of records `access` does not own, read in the operation's
-/// view. `agents` and `work` provide them where the backend is put together (`node`).
+/// view. `agents` and `work` provide them where the backend is put together (`node`). Each
+/// read of a record another stream writes has three answers ([`Read`]): here, not here yet,
+/// or a fault when it is here and wrong.
 pub trait Facts<B: Backend>: Send + Sync {
-    /// The agent's row, if it is here.
-    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault>;
-    /// The undelivered blind review the agent holds, if one.
-    fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault>;
+    /// The agent's row.
+    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault>;
+    /// The blind review the agent's row was made for, for its whole life: none when the row
+    /// names none; not here when the row or that task is not; a fault when the task is here
+    /// and is not a blind review.
+    fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault>;
     /// The machine is registered.
     fn registered(&self, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault>;
 }
@@ -419,13 +423,13 @@ impl<'a, B: Backend> Caller<'a, B> {
         match &c.0 {
             Bound::User => principal(c, Binding::User),
             Bound::Agent { agent, .. } => {
-                let row = facts.agent(view, agent)?;
-                let blind = facts.blind(view, agent)?;
-                principal(c, Binding::Agent { row: row.as_ref(), blind })
+                let row = facts.agent(view, agent)?.here_or(not_here)?;
+                let blind = facts.blind(view, agent)?.here_or(not_here)?;
+                principal(c, Binding::Agent { row: Some(&row), blind })
             }
             Bound::Sidecar { agent, .. } => {
-                let row = facts.agent(view, agent)?;
-                principal(c, Binding::Sidecar { row: row.as_ref(), on_hello_connection: connection.on_hello })
+                let row = facts.agent(view, agent)?.here_or(not_here)?;
+                principal(c, Binding::Sidecar { row: Some(&row), on_hello_connection: connection.on_hello })
             }
             Bound::Peer => {
                 let machine = connection.peer.clone().ok_or_else(|| Error::NotAuthenticated("a peer's connection names no machine".into()))?;
@@ -434,6 +438,11 @@ impl<'a, B: Backend> Caller<'a, B> {
             }
         }
     }
+}
+
+/// A binding to a record that is not here yet: no principal, until it is.
+fn not_here(what: String) -> Error {
+    Error::NotAuthenticated(format!("{what} is not here yet"))
 }
 
 fn kind(bound: &Bound) -> &'static str {

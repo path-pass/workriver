@@ -184,28 +184,6 @@ fn a_notice_reaches_on_commit_after_the_commit_and_not_after_a_rollback() {
 }
 
 #[test]
-fn the_hook_before_a_unit_runs_outside_it_and_its_own_units_do_not_call_it_again() {
-    let a = Arc::new(node(A));
-    let calls = Arc::new(Mutex::new(0));
-    {
-        let (n, a2) = (Arc::clone(&calls), Arc::downgrade(&a));
-        a.b.before_unit(move || {
-            *n.lock().unwrap() += 1;
-            // Another writer commits between two units; its unit does not call the hook.
-            let a = a2.upgrade().unwrap();
-            if notes::read(&a.b, "other").unwrap().is_none() {
-                notes::write(&a.b, &Side::Project, &note("other", "between")).unwrap();
-            }
-        });
-    }
-    // The hook's write is committed before the unit that follows it begins.
-    let seen = a.b.read(|v| a.b.note(v, "other")).unwrap();
-    assert_eq!(seen, Some(note("other", "between")));
-    notes::write(&a.b, &Side::Project, &note("n1", "one")).unwrap();
-    assert_eq!(*calls.lock().unwrap(), 2);
-}
-
-#[test]
 fn a_listener_panic_preserves_the_write_and_the_next_notice() {
     let a = node(A);
     let (tx, rx) = mpsc::channel();

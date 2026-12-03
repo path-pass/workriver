@@ -5,7 +5,6 @@
     "seq": 56,
     "turn": 1,
     "how": "interrupted",
-    "by_action": "prompt:m12/manager",
     "stopped_by": "order:o3",
     "posts": "unknown"
   }

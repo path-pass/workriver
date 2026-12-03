@@ -1,51 +1,67 @@
 //! The daemon's one consumer (runtime.md 12.1 item 4): it takes the events of the daemon's
-//! one queue one at a time and handles each in units that read the agent's row and write by
-//! runtime.md 12.3's table. It is the only writer of what a sidecar says is so, the only one
-//! that binds a connection, publishes (the dispatch, its own step) and spawns.
+//! one queue one at a time. It is the only writer of what a sidecar says is so, the only one
+//! that binds a connection, publishes and spawns.
+//!
+//! What a bound sidecar says goes two ways, both from one frame: what it says of the agent
+//! (runtime.md 12.3's table, in a unit of the agent's machine, `Agents::rule`), and what it
+//! says of a delivery, which is the delivery module's entry ([`seam::entry`]), applied in a
+//! unit of the side that keeps the agent's deliveries together with the frame's event
+//! position (sidecar.md 3.5): whole or not at all. The agent's part goes first and is
+//! idempotent, so a frame whose delivery entry rolls back ("not yet", data.md 5.5) is applied
+//! again whole. What the delivery module hands is published after its unit commits: the `ask`
+//! of a `take`, `more` to the sidecars its `Done` names, the sweep of a dead generation.
+//!
+//! A frame whose entry cannot be applied yet is held, and the frames of its connection after
+//! it are held behind it, in order: the next pass ("rows changed", which every commit of the
+//! store's owners gives) tries them again. A connection with [`SHARE`] held is hung up: its
+//! sidecar says `hello` again and sends from the position, which did not move.
 //!
 //! [`Consumer::handle`] is a plain function of one event; the daemon's thread
-//! ([`super::Daemon`]) is a loop around it, and the tests are the queue: they choose the next
-//! event and call it. Its memory (per agent: the binding and what was published on it, the
-//! child held, a spawn made, an exit kept, a sweep under way; the connections' map; the
-//! generations found `starting` when it began) is no record: a consumer begun again, at the
-//! daemon's start or after a panic, reads the rows and observes first.
+//! ([`super::Daemon`]) is a loop around it, and the tests are the queue. Its memory (per
+//! agent: the binding, the frames held, the child held, a spawn made, an exit kept, the
+//! generation whose leftovers it settled; the connections' map; the generations found
+//! `starting` when it began) is no record: a consumer begun again reads the rows and observes
+//! first.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, SystemTime};
 
-use workriver_chat::{Reason, Turn};
+use workriver_sidecar::protocol::{FromDaemon, Hello, Live};
 
 use super::*;
+
+/// How many notices of a dead generation's file one read takes (sidecar.md 4.2 step 1).
+const NOTICES: usize = 64;
+
+/// The connection bound for an agent, its generation, and what its sidecar carries.
+#[derive(Clone, Debug)]
+struct Binding {
+    conn: Conn,
+    generation: u32,
+    carries: delivery::Carries,
+}
 
 /// One agent's entry in the consumer's memory (runtime.md 12.1 item 4).
 #[derive(Debug, Default)]
 struct Entry {
-    /// The connection bound by the last `hello` it took, and that sidecar's generation.
-    bound: Option<(Conn, u32)>,
-    /// The requests published on that binding, each with whether its outcome was applied.
-    published: HashMap<ActionId, bool>,
+    bound: Option<Binding>,
+    /// Frames of the bound connection whose entry waits for a stream (the first) and those
+    /// that came after it, in order.
+    held: VecDeque<Decoded<ToDaemon>>,
     /// The sidecar child it holds, and its generation.
     child: Option<(ChildId, u32)>,
     /// The generation it spawned in its life, whether or not its child still runs.
     spawned: Option<u32>,
-    /// How this generation's launch failed, known to the consumer and not yet written: the
-    /// child it spawned exited before its harness was reported up (kept while the generation
-    /// is not known dead, runtime.md 12.1 item 5), or the spawn could not start it (a missing
-    /// harness among them). Kept until the failure's unit commits or the generation is
-    /// superseded, so a failed write is tried again at the agent's deadline.
+    /// How this generation's launch failed, known to the consumer and not yet written.
     failed_launch: Option<FailedLaunch>,
-    /// The sweep of a dead generation's marker under way for its close: the generation and
-    /// the close's action id (runtime.md 12.2).
-    sweeping: Option<(u32, ActionId)>,
-    /// The generation whose owed close it has observed once with no sidecar bound.
-    looked_at_close: Option<u32>,
+    /// The generation known dead whose leftovers (delivery.md 5.2) it settled.
+    settled: Option<u32>,
 }
 
 impl Entry {
-    /// Nothing of it is left to track: no binding, no child, no launch failure to write, no
-    /// sweep under way.
+    /// Nothing of it is left to track.
     fn idle(&self) -> bool {
-        self.bound.is_none() && self.child.is_none() && self.failed_launch.is_none() && self.sweeping.is_none()
+        self.bound.is_none() && self.child.is_none() && self.failed_launch.is_none() && self.held.is_empty()
     }
 }
 
@@ -63,74 +79,93 @@ struct FailedLaunch {
 pub struct Handled {
     /// The agents whose deadline is (re)set: observe each again at [`OBSERVE_AGAIN`].
     pub deadlines: Vec<AgentId>,
-    /// The pass could not read its rows, or a reaction or an acceptance of its own failed: one
-    /// more "rows changed" after a pause, coalesced with any already waiting.
+    /// The pass could not read its rows, or a reaction of its own failed: one more "rows
+    /// changed" after a pause, coalesced with any already waiting.
     pub pass_again: bool,
-    /// The walk of waiting inputs stopped at a page and goes on: one more "rows changed"
-    /// behind the events now in the queue.
+    /// The arrival goes on: one more "rows changed" behind the events now in the queue.
     pub walk_on: bool,
-    /// The acceptances of X8 this handling's pass made, in the order they committed.
-    pub accepted: Vec<(AgentId, DeliveryKey)>,
     /// When the next idle reminder is due (X14), if one is.
     pub remind_at: Option<SystemTime>,
-    /// What failed in this handling (logged, and left for the next event): for the machine
-    /// page and the tests.
+    /// What failed in this handling (logged, and left for the next event).
     pub failures: Vec<String>,
 }
 
-/// What an in-progress delivery owed to the sidecar turned out to be when it was read.
-enum Owed {
-    Request(Request),
-    /// Its message left P: chat ends it `input_lost` (chat.md 3.2).
-    Lost(Side, DeliveryKey),
+/// Why a step wrote nothing.
+#[derive(Debug)]
+enum Step {
+    /// A stream the entry needs is not here as it will be (data.md 5.5): its unit rolled back;
+    /// it is tried again when the store changes.
+    NotYet(String),
+    Failed(Error),
+}
+
+impl From<Error> for Step {
+    fn from(e: Error) -> Step {
+        Step::Failed(e)
+    }
+}
+
+impl From<Fault> for Step {
+    fn from(f: Fault) -> Step {
+        Step::Failed(f.into())
+    }
+}
+
+impl From<delivery::Error> for Step {
+    fn from(e: delivery::Error) -> Step {
+        match e {
+            delivery::Error::NotYet(what) => Step::NotYet(what),
+            delivery::Error::Fault(f) => Step::Failed(f.into()),
+        }
+    }
+}
+
+/// What applying one frame left to do after its units committed.
+#[derive(Default)]
+struct After {
+    ask: Option<delivery::Ask>,
+    done: delivery::Done,
 }
 
 /// The daemon's one consumer.
 #[derive(Debug)]
 pub struct Consumer {
     agents: HashMap<AgentId, Entry>,
-    /// Which agent and generation each bound connection is: only the consumer writes it.
-    conns: HashMap<Conn, (AgentId, u32)>,
+    /// Which agent each bound connection is: only the consumer writes it.
+    conns: HashMap<Conn, AgentId>,
     /// The generations found `starting` when it began: an earlier consumer may have spawned
     /// them, so each is observed before any spawn (runtime.md 12.2).
     unsure: HashSet<(AgentId, u32)>,
-    /// The agents whose row it could not read when it began: the generation it finds
-    /// `starting` when it first reads the row is taken as found `starting` at its beginning.
+    /// The agents whose row it could not read when it began.
     unread: HashSet<AgentId>,
-    /// Where X8's walk of waiting inputs goes on in the next pass (runtime.md 12.1 item 4).
-    walk: Option<workriver_chat::Ord>,
-    /// How many waiting inputs one pass examines at most (chat.md 4, `waiting`'s `limit`).
+    /// How many things one arrival of a pass takes at most.
     page: u32,
 }
 
 impl Default for Consumer {
     fn default() -> Consumer {
-        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), unread: HashSet::new(), walk: None, page: MOST_PER_PAGE }
+        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), unread: HashSet::new(), page: MOST_PER_PAGE }
     }
 }
 
 impl Consumer {
     /// A consumer begun as at the daemon's start (runtime.md 12.7): it reads the rows of the
-    /// agents whose close is not accounted for, each on its own, takes every `starting`
-    /// generation as one to observe before any spawn, observes each, and runs a pass. A failure
-    /// to read which agents those are fails the beginning (the loop tries again after a
-    /// pause); one agent's failure, its row's included, is that agent's (its deadline is set),
-    /// and an old row, closed and accounted for, is not read.
+    /// agents whose close is not accounted for, takes every `starting` generation as one to
+    /// observe before any spawn, observes each, and runs a pass.
     pub fn begin<B>(ag: &Agents<'_, B>) -> Result<(Consumer, Handled), Error>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         Consumer::begin_paged(ag, MOST_PER_PAGE)
     }
 
-    /// As [`Consumer::begin`], examining at most `page` waiting inputs in one pass (clamped to
-    /// 1..=[`MOST_PER_PAGE`]; [`Timings::page`]).
+    /// As [`Consumer::begin`], taking at most `page` things in one arrival.
     pub fn begin_paged<B>(ag: &Agents<'_, B>, page: u32) -> Result<(Consumer, Handled), Error>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let ids = ag.b.read(|view| Ok::<_, Error>(ag.b.open(O, view, ag.me())?))?;
-        let mut c = Consumer { page, ..Consumer::default() };
+        let mut c = Consumer { page: page.clamp(1, MOST_PER_PAGE), ..Consumer::default() };
         let mut out = Handled::default();
         let mut read = Vec::new();
         for id in ids {
@@ -144,26 +179,28 @@ impl Consumer {
                 Ok(None) => {}
                 Err(e) => {
                     c.unread.insert(id.clone());
-                    c.failed(ag, &id, Err(e), &mut out);
+                    c.failed(ag, &id, Err(Step::Failed(e)), &mut out);
                 }
             }
         }
+        let mut more = More::new();
         for id in &read {
-            let r = c.observe(ag, id, &mut out);
+            let r = c.observe(ag, id, &mut out, &mut more);
             c.failed(ag, id, r, &mut out);
         }
-        c.pass(ag, &mut out);
+        c.pass(ag, &mut out, &mut more);
+        c.tell_more(ag, &more);
         Ok((c, out))
     }
 
     /// The connection bound now for `agent`, and its generation.
     pub fn bound(&self, agent: &AgentId) -> Option<(Conn, u32)> {
-        self.agents.get(agent).and_then(|e| e.bound)
+        self.agents.get(agent).and_then(|e| e.bound.as_ref()).map(|b| (b.conn, b.generation))
     }
 
-    /// Whether it holds a sweep under way for that agent's close.
-    pub fn sweeping(&self, agent: &AgentId) -> bool {
-        self.agents.get(agent).is_some_and(|e| e.sweeping.is_some())
+    /// How many frames of `agent`'s connection are held.
+    pub fn held(&self, agent: &AgentId) -> usize {
+        self.agents.get(agent).map_or(0, |e| e.held.len())
     }
 
     fn entry(&mut self, agent: &AgentId) -> &mut Entry {
@@ -174,7 +211,7 @@ impl Consumer {
     /// read when it began.
     fn read<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<Option<Agent>, Error>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let a = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))?;
         if let Some(a) = &a
@@ -187,36 +224,35 @@ impl Consumer {
     }
 
     /// Handles one event of the daemon's one queue. A failure of a unit is that agent's: it
-    /// is logged, the agent's binding is ended (runtime.md 12.3) and its deadline set; the
-    /// consumer goes on with the next event (runtime.md 12.1 item 4).
+    /// is logged, the agent's binding is ended (runtime.md 12.3) and its deadline set.
     pub fn handle<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Handled
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let mut out = Handled::default();
+        let mut more = More::new();
         match event {
             Event::Connected { conn, agent, generation, hello } => {
-                let r = self.connected(ag, conn, &agent, generation, &hello);
+                let r = self.connected(ag, conn, &agent, generation, &hello, &mut more);
                 self.failed(ag, &agent, r, &mut out);
             }
-            Event::Notice { conn, notice } => {
-                let Some((agent, generation)) = self.conns.get(&conn).cloned().filter(|(a, g)| self.bound(a) == Some((conn, *g))) else {
-                    // Not the connection bound now: dropped, and that connection is hung up
-                    // (its sidecar says `hello` again).
-                    tracing::info!(?conn, "a notice of a connection that is not bound now is dropped");
+            Event::Frame { conn, frame } => {
+                let Some(agent) = self.conns.get(&conn).cloned().filter(|a| self.bound(a).map(|(c, _)| c) == Some(conn)) else {
+                    // Not the connection bound now: it changes nothing, and it is hung up.
+                    tracing::info!(?conn, "a frame of a connection that is not bound now is dropped");
                     self.conns.remove(&conn);
                     ag.runtime.hang_up(conn);
                     return out;
                 };
-                let r = self.notice(ag, &agent, generation, &notice);
+                let r = self.frame(ag, &agent, frame, &mut more);
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Disconnected { conn } => {
-                let Some((agent, _)) = self.conns.remove(&conn) else { return out };
-                let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.map(|(c, _)| c) == Some(conn)) else { return out };
+                let Some(agent) = self.conns.remove(&conn) else { return out };
+                let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
                 e.bound = None;
-                e.published.clear();
-                let r = self.observe(ag, &agent, &mut out);
+                e.held.clear();
+                let r = self.observe(ag, &agent, &mut out, &mut more);
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
             }
@@ -224,25 +260,23 @@ impl Consumer {
                 let held = self.agents.get(&agent).and_then(|e| e.child);
                 if held == Some((child, generation)) {
                     self.entry(&agent).child = None;
-                    let r = self.exited(ag, &agent, generation, error, &mut out);
+                    let r = self.exited(ag, &agent, generation, error, &mut out, &mut more);
                     self.failed(ag, &agent, r, &mut out);
                 } else if held.is_none() && self.bound(&agent).is_none() {
-                    // A child it does not hold (spawned before a consumer's panic): its exit
-                    // is observed when the generation is the row's and no sidecar is bound,
-                    // since no other event may come for it. An observation changes nothing by
-                    // itself. The exit of a superseded child changes nothing.
+                    // A child it does not hold (spawned before a consumer's panic): observed
+                    // when the generation is the row's and no sidecar is bound.
                     let r = match self.read(ag, &agent) {
-                        Ok(Some(a)) if a.generation == generation && !a.accounted() => self.observe(ag, &agent, &mut out),
+                        Ok(Some(a)) if a.generation == generation && !a.accounted() => self.observe(ag, &agent, &mut out, &mut more),
                         Ok(_) => Ok(()),
-                        Err(e) => Err(e),
+                        Err(e) => Err(Step::Failed(e)),
                     };
                     self.failed(ag, &agent, r, &mut out);
                 }
                 self.retire(ag, &agent);
             }
-            Event::Changed => self.pass(ag, &mut out),
+            Event::Changed => self.pass(ag, &mut out, &mut more),
             Event::Deadline { agent } => {
-                let r = if self.bound(&agent).is_some() { self.dispatch(ag, &agent, false) } else { self.observe(ag, &agent, &mut out) };
+                let r = if self.bound(&agent).is_some() { self.release(ag, &agent, &mut more) } else { self.observe(ag, &agent, &mut out, &mut more) };
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Swept(s) => {
@@ -251,20 +285,54 @@ impl Consumer {
                     tracing::info!(action = %s.action, "a user's sweep completed");
                     return out;
                 };
-                let r = self.swept(ag, &agent, generation, &s);
+                let r = self.swept(ag, &agent, generation, &s, &mut more);
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
             }
+            Event::More { agents } => more.extend(agents),
         }
+        self.known_dead(ag, &more, &mut out);
+        self.tell_more(ag, &more);
         out
     }
 
-    /// Lets go of what it keeps of `id` once there is nothing left to track: no binding, no
-    /// child, no launch failure to write, no sweep under way, and the agent's close is
-    /// accounted for (or its row is gone). A late event of it creates nothing again.
+    /// Something arrived for an agent with no sidecar bound whose generation is known dead:
+    /// only the daemon can touch what that generation left (delivery.md 9, row 18), so its
+    /// leftovers are settled again (5.2), which hands a close that waits.
+    fn known_dead<B>(&mut self, ag: &Agents<'_, B>, more: &More, out: &mut Handled)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        let named: Vec<AgentId> = more.iter().filter(|a| self.bound(a).is_none()).cloned().collect();
+        let mut again = More::new();
+        for id in named {
+            let r = match self.read(ag, &id) {
+                Ok(Some(a)) if &a.machine == ag.me() && !a.accounted() && matches!(a.state, AgentState::Stopped | AgentState::Closed) => self.dead(ag, &id, a.generation, &mut again),
+                Ok(_) => Ok(()),
+                Err(e) => Err(Step::Failed(e)),
+            };
+            self.failed(ag, &id, r, out);
+        }
+        self.tell_more(ag, &again);
+    }
+
+    /// `more` to the bound sidecar of each agent named (delivery.md 1: "there is something").
+    fn tell_more<B>(&self, ag: &Agents<'_, B>, more: &More)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        for a in more {
+            if let Some((conn, _)) = self.bound(a) {
+                ag.runtime.publish(conn, FromDaemon::More);
+            }
+        }
+    }
+
+    /// Lets go of what it keeps of `id` once there is nothing left to track and the agent's
+    /// close is accounted for (or its row is gone).
     fn retire<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         if !self.agents.get(id).is_none_or(Entry::idle) {
             return;
@@ -282,29 +350,40 @@ impl Consumer {
         self.unread.remove(id);
     }
 
-    /// A unit of `agent` failed: logged; its binding ended; its deadline set.
-    fn failed<B>(&mut self, ag: &Agents<'_, B>, agent: &AgentId, r: Result<(), Error>, out: &mut Handled)
+    /// A unit of `agent` failed: logged; its binding ended; its deadline set. "Not yet" is no
+    /// failure: what waits is tried again when the store changes.
+    fn failed<B>(&mut self, ag: &Agents<'_, B>, agent: &AgentId, r: Result<(), Step>, out: &mut Handled)
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let Err(e) = r else { return };
+        let e = match r {
+            Ok(()) => return,
+            Err(Step::NotYet(what)) => {
+                tracing::info!(agent = %agent, what, "an entry waits for a stream");
+                return;
+            }
+            Err(Step::Failed(e)) => e,
+        };
         tracing::warn!(agent = %agent, error = %e, "an event of the agent failed; its binding is ended and it is observed again");
         out.failures.push(format!("{agent}: {e}"));
         let entry = self.entry(agent);
-        entry.published.clear();
-        if let Some((conn, _)) = entry.bound.take() {
-            self.conns.remove(&conn);
-            ag.runtime.hang_up(conn);
+        entry.held.clear();
+        if let Some(b) = entry.bound.take() {
+            self.conns.remove(&b.conn);
+            ag.runtime.hang_up(b.conn);
         }
         out.deadlines.push(agent.clone());
     }
 
-    /// S1: a `hello` binds its connection, in one unit with what it carries; then `owed`.
-    /// A later `hello` of the agent takes the binding from an earlier connection, which is
-    /// ended.
-    fn connected<B>(&mut self, ag: &Agents<'_, B>, conn: Conn, id: &AgentId, generation: u32, hello: &Hello) -> Result<(), Error>
+    /// S1: a `hello` binds its connection, in one unit of the agent's machine with what it
+    /// says of the agent; then, in one unit of the side that keeps its deliveries, a close that
+    /// waits is handed (delivery.md 7: in the unit that binds, first in `owed`) and the event
+    /// position is set back to the sidecar's `head` when its file is behind it; then `owed`
+    /// (row 12) and `events` from the position. A later `hello` of the agent takes the binding
+    /// from an earlier connection, which is ended.
+    fn connected<B>(&mut self, ag: &Agents<'_, B>, conn: Conn, id: &AgentId, generation: u32, hello: &Hello, more: &mut More) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let taken = ag.b.write(&ag.mine(), |unit| {
             let Some(mut a) = ag.b.agent(O, B::view(unit), id)? else { return Ok(Err(format!("no agent {id} here"))) };
@@ -329,7 +408,7 @@ impl Consumer {
                 a.runs_version = hello.runs_version.clone();
             }
             // A row `starting` stays so: the launch completes on the first report that the
-            // harness is up, after `owed` (12.1 item 5).
+            // harness is up (12.1 item 5).
             if running(&a)
                 && let Some(state) = hello.state
             {
@@ -338,108 +417,166 @@ impl Consumer {
             if a != was {
                 ag.b.update_agent(O, unit, &a)?;
             }
-            Ok::<_, Error>(Ok(()))
+            Ok::<_, Error>(Ok(a))
         });
-        match taken {
-            Ok(Ok(())) => {
-                let e = self.entry(id);
-                if let Some((old, _)) = e.bound.replace((conn, generation)) {
-                    self.conns.remove(&old);
-                    ag.runtime.hang_up(old);
-                }
-                self.entry(id).published.clear();
-                self.conns.insert(conn, (id.clone(), generation));
-                self.dispatch(ag, id, true)
-            }
+        let a = match taken {
+            Ok(Ok(a)) => a,
             Ok(Err(why)) => {
                 tracing::info!(agent = %id, generation, why, "a hello is refused");
                 ag.runtime.hang_up(conn);
-                Ok(())
+                return Ok(());
             }
             Err(e) => {
                 ag.runtime.hang_up(conn);
-                Err(e)
+                return Err(e.into());
             }
-        }
-    }
-
-    /// A notice of the bound connection, applied by runtime.md 12.3; a close owed of a
-    /// generation the notice says is dead starts its marker sweep.
-    fn notice<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, notice: &Notice) -> Result<(), Error>
-    where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
-    {
-        let dead_close = ag.apply(id, generation, notice)?;
-        let e = self.entry(id);
-        match notice {
-            Notice::Outcome { action, .. } => {
-                if let Some(seen) = e.published.get_mut(action) {
-                    *seen = true;
-                }
-            }
-            Notice::Closed { .. } => e.published.clear(),
-            _ => {}
-        }
-        if dead_close {
-            self.sweep(ag, id, generation);
-        }
-        Ok(())
-    }
-
-    /// The dispatch (runtime.md 12.1 item 4): what is owed to `id`'s present generation, read
-    /// in a unit, written after it to that agent's bound connection and no other. On a new
-    /// binding the whole set (`owed`); after that each request not yet published on this
-    /// binding (`ask`), and a fresh `owed` when one it published is owed no more with no
-    /// outcome applied (it was withdrawn). A close first whenever it is owed.
-    fn dispatch<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, first: bool) -> Result<(), Error>
-    where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
-    {
-        let Some((conn, generation)) = self.bound(id) else { return Ok(()) };
-        let mut owed = Vec::new();
-        for o in ag.owed(id, generation)? {
-            match o {
-                Owed::Request(r) => owed.push(r),
-                Owed::Lost(side, key) => ag.b.write(&side, |unit| Ok::<_, Error>(ag.chat.reconciling(unit, key.clone())?))?,
-            }
-        }
-        let e = self.entry(id);
-        let now: HashSet<&ActionId> = owed.iter().map(|r| &r.action).collect();
-        let withdrawn = e.published.iter().any(|(a, seen)| !seen && !now.contains(a));
-        e.published.retain(|a, _| now.contains(a));
-        let sent = if first || withdrawn {
-            e.published = owed.iter().map(|r| (r.action.clone(), false)).collect();
-            ag.runtime.publish(conn, Publish::Owed(owed))
-        } else {
-            let mut ok = true;
-            for r in owed {
-                if e.published.contains_key(&r.action) {
-                    continue;
-                }
-                e.published.insert(r.action.clone(), false);
-                ok = ag.runtime.publish(conn, Publish::Ask(r));
-                if !ok {
-                    break;
-                }
-            }
-            ok
         };
-        if !sent {
-            // The connection is gone: its end comes as an event and is observed then.
-            tracing::info!(agent = %id, ?conn, "what is owed could not be published");
+        let carries = seam::carries(&hello.carries);
+        let side = keeper(&a);
+        let bound = ag
+            .b
+            .write(&side, |unit| {
+                let (_, done) = ag.delivery.take(unit, id, generation, &seam::binding(), &carries)?;
+                let at = match ag.b.position(O, B::view(unit), id)? {
+                    Some((g, seq)) if g == generation => seq,
+                    _ => 0,
+                };
+                if hello.head < at {
+                    ag.b.put_position(O, unit, id, generation, hello.head)?;
+                }
+                Ok::<_, Step>((done, at.min(hello.head)))
+            })
+            .and_then(|(done, after)| Ok((done, after, ag.b.read(|view| ag.delivery.owed(view, &side, id, generation).map_err(Step::from))?)));
+        let (done, after, owed) = match bound {
+            Ok(x) => x,
+            Err(e) => {
+                ag.runtime.hang_up(conn);
+                return Err(e);
+            }
+        };
+        let e = self.entry(id);
+        e.held.clear();
+        if let Some(old) = e.bound.replace(Binding { conn, generation, carries }) {
+            self.conns.remove(&old.conn);
+            ag.runtime.hang_up(old.conn);
+        }
+        self.conns.insert(conn, id.clone());
+        ag.runtime.publish(conn, FromDaemon::Owed { requests: owed.iter().map(seam::request).collect() });
+        ag.runtime.publish(conn, FromDaemon::Events { after });
+        self.effects(ag, done, more);
+        Ok(())
+    }
+
+    /// One frame of `id`'s bound connection, in order behind any held.
+    fn frame<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, frame: Decoded<ToDaemon>, more: &mut More) -> Result<(), Step>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        let e = self.entry(id);
+        let waiting = !e.held.is_empty();
+        if e.held.len() >= SHARE {
+            return Err(Step::Failed(Error::Invalid(format!("{SHARE} frames held behind one that waits for a stream"))));
+        }
+        e.held.push_back(frame);
+        if waiting {
+            return Ok(());
+        }
+        self.release(ag, id, more)
+    }
+
+    /// Applies the held frames of `id`'s bound connection, in order, until one waits.
+    fn release<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, more: &mut More) -> Result<(), Step>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        while let Some(frame) = self.entry(id).held.front().cloned() {
+            let Some(b) = self.agents.get(id).and_then(|e| e.bound.clone()) else { return Ok(()) };
+            let after = self.apply(ag, id, b.generation, &b.carries, &frame)?;
+            self.entry(id).held.pop_front();
+            if let Some(ask) = after.ask {
+                ag.runtime.publish(b.conn, FromDaemon::Ask { request: seam::request(&ask) });
+            }
+            self.effects(ag, after.done, more);
         }
         Ok(())
     }
 
-    /// "Rows changed" (runtime.md 12.1 item 4): `agents`' reactions, then, for each agent of
-    /// this machine whose close is not accounted for or that has a receipt in progress, in
-    /// that agent's own unit, whatever is owed: the spawn of a claim, the dispatch, the close
-    /// owed with no sidecar, what a dead generation leaves. One target's fault is that
-    /// target's (code.md 2 rule 7).
-    fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
+    /// One frame of `id`'s `generation`, a live one or one read from its file: what it says of
+    /// the agent (12.3), then its delivery entry with its position, in one unit of the side
+    /// that keeps the agent's deliveries. A frame at or below the position was applied: it
+    /// changes nothing. An outcome given again from the record is applied and neither checked
+    /// against the position nor moves it.
+    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, carries: &delivery::Carries, frame: &Decoded<ToDaemon>) -> Result<After, Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
+        let seq = seam::position(frame);
+        let applied = |view: &B::View<'_>| -> Result<bool, Fault> {
+            Ok(match seq {
+                Some(s) => ag.b.position(O, view, id)?.is_some_and(|(g, at)| g == generation && s <= at),
+                None => false,
+            })
+        };
+        if ag.b.read(|view| applied(view))? {
+            return Ok(After::default());
+        }
+        let entry = match frame {
+            Decoded::Known(f) => {
+                ag.rule(id, generation, f)?;
+                seam::entry(f)
+            }
+            Decoded::Unknown { method, .. } => {
+                tracing::info!(agent = %id, method, "a frame the daemon cannot read moves the position only");
+                seam::Entry::Nothing
+            }
+        };
+        let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
+        let Some(side) = side else { return Ok(After::default()) };
+        ag.b.write(&side, |unit| {
+            if applied(B::view(unit))? {
+                return Ok(After::default());
+            }
+            let (ask, done) = seam::apply(ag.delivery, unit, id, generation, carries, &entry)?;
+            if let Some(s) = seq {
+                ag.b.put_position(O, unit, id, generation, s)?;
+            }
+            Ok::<_, Step>(After { ask, done })
+        })
+    }
+
+    /// What a delivery entry's `Done` asks after its unit committed: `more` to the sidecars it
+    /// names, and the sweep of each dead generation the daemon handed a close to (row 18).
+    fn effects<B>(&self, ag: &Agents<'_, B>, done: delivery::Done, more: &mut More)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        more.extend(done.more);
+        for (agent, g) in done.sweep {
+            ag.runtime.sweep(&sweep_action(&agent, g), &SweepTarget::Marker { agent, generation: g });
+        }
+    }
+
+    /// "Rows changed" (runtime.md 12.1 item 4): the frames held are tried again; what this
+    /// machine keeps arrives (delivery.md 4.1) and what was taken back ends (4.2); what each
+    /// agent's dead generation left is settled (5.2) before `agents`' reactions may claim a new
+    /// one; the reactions; then each agent's step.
+    fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled, more: &mut More)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        let waiting: Vec<AgentId> = self.agents.iter().filter(|(_, e)| !e.held.is_empty()).map(|(a, _)| a.clone()).collect();
+        for id in waiting {
+            let r = self.release(ag, &id, more);
+            self.failed(ag, &id, r, out);
+        }
+        let failed_before = out.failures.len();
+        match self.arrive(ag, out, more) {
+            Ok(()) | Err(Step::NotYet(_)) => {}
+            Err(Step::Failed(e)) => {
+                tracing::warn!(error = %e, "the arrival is left for the next pass");
+                out.failures.push(format!("arrival: {e}"));
+            }
+        }
         let ids = match ag.pass_agents() {
             Ok(ids) => ids,
             Err(e) => {
@@ -449,26 +586,17 @@ impl Consumer {
                 return;
             }
         };
-        // `agents`' reactions over many agents, each target in its own unit (X2's part,
-        // X10, X12, X24, X8, X14). What fails is left for the next pass, which comes after a
-        // pause.
-        let failed_before = out.failures.len();
-        let mut reactions: Vec<(&str, Result<(), Error>)> = vec![
-            ("close a stopped team's agents", targets(ag.close_for_stopped(&ids), out)),
-            ("recover", targets(ag.recover(), out)),
-            ("remember a manager's close", targets(ag.remember_manager_closes(), out)),
-            ("start the managers", targets(ag.start_managers(), out)),
-            ("stop the managers", targets(ag.stop_managers(false), out)),
-        ];
-        match ag.walk(self.walk, self.page) {
-            Ok(w) => {
-                self.walk = w.next;
-                out.walk_on |= w.next.is_some();
-                out.accepted.extend(w.accepted);
-                out.failures.extend(w.failures.into_iter().map(|f| format!("hand over {f}")));
-            }
-            Err(e) => reactions.push(("hand over", Err(e))),
+        for id in &ids {
+            let r = self.settle(ag, id, out, more);
+            self.failed(ag, id, r, out);
         }
+        let mut reactions: Vec<(&str, Result<(), Error>)> = vec![
+            ("close a stopped team's agents", targets(ag.close_for_stopped(&ids), out, more)),
+            ("recover", targets(ag.recover(), out, more)),
+            ("remember a manager's close", targets(ag.remember_manager_closes(), out, more)),
+            ("start the managers", targets(ag.start_managers(), out, more)),
+            ("stop the managers", targets(ag.stop_managers(false), out, more)),
+        ];
         match ag.remind(SystemTime::now()) {
             Ok(r) => out.remind_at = r.next,
             Err(e) => reactions.push(("remind", Err(e))),
@@ -480,14 +608,12 @@ impl Consumer {
             }
         }
         out.pass_again |= out.failures.len() > failed_before;
-        // The rows again: a reaction may have claimed or fenced.
+        // The rows again: a reaction may have claimed or closed.
         let ids = ag.pass_agents().unwrap_or(ids);
         for id in &ids {
-            let r = self.step(ag, id, out);
+            let r = self.step(ag, id, out, more);
             self.failed(ag, id, r, out);
         }
-        // An agent the pass does not go over has its close accounted for and nothing in
-        // progress: what it keeps of one with nothing left to track goes.
         let gone: Vec<AgentId> = self.agents.iter().filter(|(id, e)| e.idle() && !ids.contains(id)).map(|(id, _)| id.clone()).collect();
         for id in gone {
             self.forget(&id);
@@ -495,41 +621,68 @@ impl Consumer {
         self.unsure.retain(|(a, _)| ids.contains(a));
     }
 
-    /// What the pass owes one agent, in its own units.
-    fn step<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Error>
+    /// The arrival of what this machine keeps, each side in its own unit, at most a page of
+    /// each. Every arrival commits rows, whose notice runs the next pass: what is left arrives
+    /// there.
+    fn arrive<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled, more: &mut More) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        let (sides, current) = ag.b.read(|view| Ok::<_, Error>((ag.sides(view)?, ag.others.current(view)?)))?;
+        for side in sides {
+            let page = self.page;
+            let done = ag.b.write(&side, |unit| {
+                let mut done = ag.delivery.arrive_messages(unit, current, page)?;
+                let back = ag.delivery.take_backs(unit, page)?;
+                done.more.extend(back.more);
+                Ok::<_, Step>(done)
+            })?;
+            out.walk_on |= !done.more.is_empty();
+            self.effects(ag, done, more);
+        }
+        Ok(())
+    }
+
+    /// What a dead generation of `id` left, settled once it is known dead and no sidecar of it
+    /// is bound (delivery.md 5.2).
+    fn settle<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled, more: &mut More) -> Result<(), Step>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        if self.bound(id).is_some() {
+            return Ok(());
+        }
+        let Some(a) = self.read(ag, id)? else { return Ok(()) };
+        if &a.machine != ag.me() || !matches!(a.state, AgentState::Stopped | AgentState::Closed) || self.entry(id).settled == Some(a.generation) {
+            return Ok(());
+        }
+        self.observe(ag, id, out, more)
+    }
+
+    /// What the pass owes one agent: the spawn of a claim; a generation to observe.
+    fn step<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled, more: &mut More) -> Result<(), Step>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if &a.machine != ag.me() {
+        if &a.machine != ag.me() || self.bound(id).is_some_and(|(_, g)| g == a.generation) {
             return Ok(());
         }
         let g = a.generation;
-        if self.bound(id).is_some_and(|(_, bg)| bg == g) {
-            // What an earlier generation, known dead, left is settled from its file too.
-            self.dispatch(ag, id, false)?;
-            return self.settle_gone(ag, id);
-        }
         if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
             if a.fenced() {
-                // Claimed during this consumer's life and never spawned: nothing of it ran.
-                ag.account(id, g, &CloseOutcome::default())?;
-            } else {
-                self.spawn(ag, &a)?;
+                // Claimed during this consumer's life and never spawned: nothing of it ran, so
+                // it is known dead at once (12.2), and its close is the daemon's (row 18).
+                self.entry(id).spawned = Some(g);
+                self.dead(ag, id, g, more)?;
+                return Ok(());
             }
-            return Ok(());
+            return self.spawn(ag, &a);
         }
-        // A close owed with no sidecar: observed once when first seen, then by 12.2.
-        if a.close_owed() && self.entry(id).looked_at_close != Some(g) {
-            self.entry(id).looked_at_close = Some(g);
-            return self.observe(ag, id, out);
-        }
-        self.settle_gone(ag, id)
+        self.settle(ag, id, out, more)
     }
 
-    /// Whether the consumer may spawn that generation: it spawned none for it in its life
-    /// (no child held, no exit kept, no spawn made) and did not find it `starting` when it
-    /// began.
+    /// Whether the consumer may spawn that generation.
     fn may_spawn(&mut self, id: &AgentId, g: u32) -> bool {
         let unsure = self.unsure.contains(&(id.clone(), g));
         let e = self.entry(id);
@@ -537,97 +690,122 @@ impl Consumer {
     }
 
     /// With no sidecar bound (12.2): what the machine shows of the agent's generation, and
-    /// what follows; then what a dead generation leaves is settled from its file.
-    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Error>
+    /// what follows. A generation known dead has what it left settled first (delivery.md 5.2),
+    /// before anything claims a new one.
+    fn observe<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled, more: &mut More) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         if self.bound(id).is_some() {
             return Ok(());
         }
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if &a.machine != ag.me() || a.accounted() {
-            return self.settle_gone(ag, id);
+        if &a.machine != ag.me() {
+            return Ok(());
         }
         let g = a.generation;
-        match a.state {
-            AgentState::Starting => {
-                if self.entry(id).child.is_some_and(|(_, c)| c == g) {
-                    // Its child runs: its `hello`, or its exit, comes as an event.
+        if a.state == AgentState::Starting && self.entry(id).child.is_some_and(|(_, c)| c == g) {
+            // Its child runs: its `hello`, or its exit, comes as an event.
+            return Ok(());
+        }
+        if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
+            // Claimed during this consumer's life: the pass spawns it.
+            return self.step(ag, id, out, more);
+        }
+        if self.entry(id).settled == Some(g) {
+            return Ok(());
+        }
+        match ag.runtime.observe(id, g) {
+            Observed::NotKnown => {
+                if a.state.running() {
+                    ag.lost(id, g)?;
+                }
+                out.deadlines.push(id.clone());
+                Ok(())
+            }
+            Observed::Dead => {
+                if running(&a) {
+                    ag.dead(id, g)?;
+                }
+                self.dead(ag, id, g, more)?;
+                if a.state != AgentState::Starting || a.fenced() {
                     return Ok(());
                 }
-                if self.may_spawn(id, g) {
-                    // Claimed during this consumer's life: the pass spawns it.
-                    return self.step(ag, id, out);
-                }
-                match ag.runtime.observe(id, g) {
-                    Observed::NotKnown => out.deadlines.push(id.clone()),
-                    Observed::Dead if a.close_owed() => self.sweep(ag, id, g),
+                if self.entry(id).failed_launch.as_ref().is_some_and(|f| f.generation == g) {
                     // The child it spawned exited before its harness came up, or its spawn
-                    // failed, and the generation is now known dead: the launch fails with that
-                    // (X11).
-                    Observed::Dead if self.entry(id).failed_launch.as_ref().is_some_and(|f| f.generation == g) => self.fail_launch(ag, id)?,
-                    // Found `starting` when it began, and known dead: a new generation, then its
-                    // spawn, as for any claim (12.4).
-                    Observed::Dead if self.unsure.contains(&(id.clone(), g)) => {
-                        if ag.reclaim(id, g)? {
-                            return self.step(ag, id, out);
-                        }
-                    }
-                    // A spawn of its own known dead with no exit kept: the exit is on its way.
-                    Observed::Dead => out.deadlines.push(id.clone()),
+                    // failed, and the generation is now known dead: the launch fails (X11).
+                    return self.fail_launch(ag, id);
                 }
+                if self.unsure.contains(&(id.clone(), g)) {
+                    // Found `starting` when it began, and known dead: a new generation, then
+                    // its spawn, as for any claim (12.4).
+                    if ag.reclaim(id, g)? {
+                        return self.step(ag, id, out, more);
+                    }
+                    return Ok(());
+                }
+                // A spawn of its own known dead with no exit kept: the exit is on its way.
+                self.entry(id).settled = None;
+                out.deadlines.push(id.clone());
+                Ok(())
             }
-            AgentState::Idle | AgentState::Working | AgentState::Blocked | AgentState::WaitingQuota | AgentState::Lost => match ag.runtime.observe(id, g) {
-                Observed::Dead => {
-                    if ag.dead(id, g)? {
-                        self.sweep(ag, id, g);
-                    }
-                }
-                Observed::NotKnown => {
-                    ag.lost(id, g)?;
-                    out.deadlines.push(id.clone());
-                }
-            },
-            // Known dead: a close owed finds it dead and sweeps its marker.
-            AgentState::Stopped if a.close_owed() => self.sweep(ag, id, g),
-            AgentState::Stopped | AgentState::Closed => {}
         }
-        self.settle_gone(ag, id)
     }
 
-    /// Starts the sweep of a dead generation's marker for its close, once (12.2): the close
-    /// stays owed until its `Swept`.
-    fn sweep<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32)
+    /// Delivery.md 5.2 for `id`'s `g`, known dead: (1) the notices its file holds above the
+    /// position, applied as if its sidecar had sent them; (2) the delivery module's `dead`,
+    /// which reads the file for what is still in progress, ends the harness (3) and hands a
+    /// close that waits to the daemon (row 18), whose sweep starts after the unit.
+    fn dead<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, more: &mut More) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let action = ActionId::close(id, g);
-        let e = self.entry(id);
-        if e.sweeping.as_ref().is_some_and(|(sg, _)| *sg == g) {
-            return;
+        let none = delivery::Carries::default();
+        let position = |view: &B::View<'_>| -> Result<u64, Fault> { Ok(ag.b.position(O, view, id)?.filter(|(pg, _)| *pg == g).map_or(0, |(_, s)| s)) };
+        loop {
+            let at = ag.b.read(|view| Ok::<_, Error>(position(view)?))?;
+            let page = match ag.runtime.notices(id, g, at, NOTICES) {
+                Ok(p) => p,
+                Err(why) => {
+                    tracing::info!(agent = %id, generation = g, why, "a dead generation's notices cannot be read");
+                    break;
+                }
+            };
+            for n in &page.notices {
+                let after = self.apply(ag, id, g, &none, &Decoded::Known(n.clone()))?;
+                self.effects(ag, after.done, more);
+            }
+            let Some(last) = page.last.filter(|l| *l > at) else { break };
+            // Rows of that generation that are no notices move the position too.
+            let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
+            let Some(side) = side else { break };
+            ag.b.write(&side, |unit| {
+                if last > position(B::view(unit))? {
+                    ag.b.put_position(O, unit, id, g, last)?;
+                }
+                Ok::<_, Error>(())
+            })?;
         }
-        e.sweeping = Some((g, action.clone()));
-        ag.runtime.sweep(&action, &SweepTarget::Marker { agent: id.clone(), generation: g });
+        let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
+        let Some(side) = side else { return Ok(()) };
+        let file = |d: &Delivery| seam::file(ag.runtime.evidence(id, g, &d.action()));
+        let done = ag.b.write(&side, |unit| Ok::<_, Step>(ag.delivery.dead(unit, id, g, &file)?))?;
+        self.entry(id).settled = Some(g);
+        self.effects(ag, done, more);
+        Ok(())
     }
 
-    /// A dead generation's marker was swept for its close: `closed`, with what the sidecar
-    /// recorded of its close before it died joined with what the sweep found (each process
-    /// once, the sweep's verdict the later), only if that generation still owes that close
-    /// (read again in the writing unit).
-    fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Error>
+    /// A dead generation's marker was swept for its close (row 18a): the close takes effect,
+    /// and the agent's row is closed with what the sweep found, only if that generation still
+    /// owes that close (read again in the writing unit).
+    fn swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept, more: &mut More) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let Some(e) = self.agents.get_mut(id).filter(|e| e.sweeping.as_ref() == Some(&(g, s.action.clone()))) else { return Ok(()) };
-        e.sweeping = None;
-        let recorded = match ag.runtime.recorded(id, g, &s.action) {
-            RecordRead::Found(Recorded::Closed(o)) => o,
-            _ => CloseOutcome::default(),
-        };
-        // What the sidecar recorded is kept; for a process the sweep names too, the sweep's
-        // later verdict replaces it.
-        let outcome = recorded.joined(s.as_close());
+        let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
+        let Some(side) = side else { return Ok(()) };
+        let done = ag.b.write(&side, |unit| Ok::<_, Step>(ag.delivery.swept(unit, id, g)?))?;
+        let outcome = s.as_close();
         ag.b.write(&ag.mine(), |unit| {
             let a = ag.row(B::view(unit), id)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
@@ -636,14 +814,15 @@ impl Consumer {
             }
             ag.closed_in(unit, a, g, &outcome).map(drop)
         })?;
-        self.settle_gone(ag, id)
+        self.effects(ag, done, more);
+        Ok(())
     }
 
     /// X25: the spawn of a claimed launch, from the unit that issues the generation's tokens,
     /// the last before it (12.1 item 5); then the child, outside the unit.
-    fn spawn<B>(&mut self, ag: &Agents<'_, B>, a: &Agent) -> Result<(), Error>
+    fn spawn<B>(&mut self, ag: &Agents<'_, B>, a: &Agent) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let (id, g) = (&a.id, a.generation);
         let launch = ag.b.write(&ag.mine(), |unit| {
@@ -654,7 +833,6 @@ impl Consumer {
                 return Ok(None);
             }
             let approvals = projects::approvals_for(ag.b, view, &now.project, ag.me())?;
-            // One live pair per generation: issuing ends any earlier pair of it.
             access::end(ag.b, unit, id, End::Reissued(g))?;
             let agent_token = access::issue(ag.b, unit, &access::Bound::Agent { agent: id.clone(), generation: g })?;
             let sidecar_token = access::issue(ag.b, unit, &access::Bound::Sidecar { agent: id.clone(), generation: g })?;
@@ -688,11 +866,10 @@ impl Consumer {
         }
     }
 
-    /// X11's failure the consumer keeps for `id`, written; it is let go once its unit
-    /// commits, and kept when it fails (the agent's deadline tries again).
-    fn fail_launch<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Error>
+    /// X11's failure the consumer keeps for `id`, written; let go once its unit commits.
+    fn fail_launch<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(f) = self.entry(id).failed_launch.clone() else { return Ok(()) };
         ag.fail_launch(id, f.generation, &f.why, f.missing)?;
@@ -701,13 +878,11 @@ impl Consumer {
     }
 
     /// The child it spawned exited: before its harness was reported up the launch fails
-    /// (X11), once the machine shows that generation dead; the exit and its error are kept
-    /// until it does, and the launch then fails with them, never claiming a new generation in
-    /// its place (runtime.md 12.1 item 5). Else what the machine shows is observed, unless a
-    /// sidecar is still bound.
-    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, out: &mut Handled) -> Result<(), Error>
+    /// (X11), once the machine shows that generation dead; else what the machine shows is
+    /// observed, unless a sidecar is still bound.
+    fn exited<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, error: Option<String>, out: &mut Handled, more: &mut More) -> Result<(), Step>
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let a = self.read(ag, id)?;
         if let Some(a) = a
@@ -717,64 +892,49 @@ impl Consumer {
         {
             let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
             self.entry(id).failed_launch = Some(FailedLaunch { generation, why, missing: false });
-            if ag.runtime.observe(id, generation) == Observed::NotKnown {
-                out.deadlines.push(id.clone());
-                return Ok(());
-            }
-            return self.fail_launch(ag, id);
         }
-        self.observe(ag, id, out)
-    }
-
-    /// Deliveries of a generation known dead, still in progress, are settled from its file by
-    /// the "gone" branch of inputs.md 1.4 (12.2): never while its sidecar is bound, and an
-    /// unreadable file decides nothing.
-    fn settle_gone<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<(), Error>
-    where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore,
-    {
-        let bound = self.bound(id).map(|(_, g)| g);
-        let gone = ag.b.read(|view| {
-            let Some(a) = ag.b.agent(O, view, id)? else { return Ok(Vec::new()) };
-            let dead = |g: u32| g < a.generation || (g == a.generation && (a.state == AgentState::Stopped || a.accounted()));
-            let mut out = Vec::new();
-            for side in ag.sides(view)? {
-                for d in ag.chat.in_progress(view, &side)? {
-                    if let Some((who, g)) = &d.receipt.target
-                        && who == id
-                        && dead(*g)
-                        && bound != Some(*g)
-                    {
-                        out.push((side.clone(), d.key.clone(), *g));
-                    }
-                }
-            }
-            Ok::<_, Error>(out)
-        })?;
-        for (side, key, g) in gone {
-            let t = Turn { agent: id.clone(), generation: g, n: 0 };
-            match ag.runtime.recorded(id, g, &ActionId::delivery(&key)) {
-                RecordRead::Unreadable => {}
-                RecordRead::Found(Recorded::Done(How::Done(Done::Prompted { turn }))) => {
-                    let t = Turn { n: turn, ..t };
-                    ag.b.write(&side, |unit| ag.confirmed(ag.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed)))?;
-                }
-                RecordRead::Found(Recorded::PossiblyIssued | Recorded::Done(How::InDoubt { .. })) => ag.end_delivery(&side, &key, Reason::AgentGone)?,
-                RecordRead::Found(Recorded::Accepted | Recorded::Done(_) | Recorded::Closed(_)) | RecordRead::Absent => ag.end_delivery(&side, &key, Reason::NotIssued)?,
-            }
-        }
-        Ok(())
+        self.observe(ag, id, out, more)
     }
 }
 
-/// A reaction's targets: each one's failure is reported (each was logged where it failed).
-fn targets<K: std::fmt::Display, T>(r: Result<Each<K, T>, Error>, out: &mut Handled) -> Result<(), Error> {
+/// The action id a dead generation's marker sweep is started under (delivery.md 9: the sweep
+/// is idempotent under it).
+fn sweep_action(agent: &AgentId, generation: u32) -> ActionId {
+    ActionId(format!("sweep:{agent}/{generation}"))
+}
+
+/// A reaction's targets: each one's failure is reported; what each arrival asks to tell.
+fn targets<K: std::fmt::Display, T: Telling>(r: Result<Each<K, T>, Error>, out: &mut Handled, more: &mut More) -> Result<(), Error> {
     for (k, r) in r? {
-        if let Err(e) = r {
-            out.failures.push(format!("{k}: {e}"));
+        match r {
+            Ok(t) => t.tell(more),
+            Err(e) => out.failures.push(format!("{k}: {e}")),
         }
     }
     Ok(())
+}
+
+/// What a reaction's target leaves to tell the sidecars.
+trait Telling {
+    fn tell(self, more: &mut More);
+}
+
+impl Telling for Option<More> {
+    fn tell(self, more: &mut More) {
+        more.extend(self.into_iter().flatten());
+    }
+}
+
+impl Telling for bool {
+    fn tell(self, _: &mut More) {}
+}
+
+impl Telling for () {
+    fn tell(self, _: &mut More) {}
+}
+
+impl Telling for Option<AgentId> {
+    fn tell(self, _: &mut More) {}
 }
 
 /// How long the loop waits before it runs a pass again whose rows it could not read.
@@ -785,236 +945,118 @@ fn running(a: &Agent) -> bool {
     a.state.running() || a.state == AgentState::Lost
 }
 
-impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agents<'_, B> {
-    /// What is owed to `agent`'s sidecar of `generation`, read from the rows in one view:
-    /// the close first, then its deliveries in progress, then `inputs`' stops and answers.
-    fn owed(&self, agent: &AgentId, generation: u32) -> Result<Vec<Owed>, Error> {
-        self.b.read(|view| {
-            let Some(a) = self.b.agent(O, view, agent)? else { return Ok(Vec::new()) };
-            if a.generation != generation || a.accounted() {
-                return Ok(Vec::new());
-            }
-            let mut out = Vec::new();
-            if a.close_owed() {
-                out.push(Owed::Request(Request { action: ActionId::close(agent, generation), generation, what: Asked::Close }));
-            }
-            // The recipient's scope was asked once, when the delivery was accepted (chat.md 3.2
-            // and 5): publication does not ask it again, and reads the message as workriver.
-            let scope = access_chat::scope(self.b, view, &Principal::workriver())?;
-            for side in self.sides(view)? {
-                for d in self.chat.in_progress(view, &side)? {
-                    if d.receipt.target.as_ref() != Some(&(agent.clone(), generation)) {
-                        continue;
-                    }
-                    if !d.message_here {
-                        out.push(Owed::Lost(side.clone(), d.key));
-                        continue;
-                    }
-                    let m = self.chat.full(view, &scope, d.key.message.clone())?;
-                    let role = match &m.author {
-                        workriver_chat::Author::Agent(by) => self.b.agent(O, view, by)?.map(|r| r.role),
-                        _ => None,
-                    };
-                    out.push(Owed::Request(Request { action: ActionId::delivery(&d.key), generation, what: Asked::Prompt { text: m.form(role) } }));
-                }
-            }
-            out.extend(self.others.owed(view, agent, generation)?.into_iter().map(Owed::Request));
-            Ok(out)
-        })
-    }
-
-    /// Applies one notice of `generation`'s bound sidecar: runtime.md 12.3's table in one
-    /// unit of the agent's machine, then the delivery it settles in that delivery's side.
-    /// Whether it said a generation that owes a close is dead: that close's marker sweep is
-    /// then the consumer's to start (12.2).
-    fn apply(&self, agent: &AgentId, generation: u32, notice: &Notice) -> Result<bool, Error> {
-        let applied = self.b.write(&self.mine(), |unit| {
-            let a = self.row(B::view(unit), agent)?;
+impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Agents<'_, B> {
+    /// What a frame of `generation`'s sidecar says of the agent (runtime.md 12.3), in one unit
+    /// of the agent's machine, for a row of that generation whose close is not accounted for.
+    /// Every arm is idempotent: a frame applied again changes nothing more.
+    fn rule(&self, agent: &AgentId, generation: u32, f: &ToDaemon) -> Result<(), Error> {
+        use AgentState as S;
+        use workriver_sidecar::protocol::{Done as P, How};
+        if !matches!(f, ToDaemon::State { .. } | ToDaemon::Stopped { .. } | ToDaemon::Quota { .. } | ToDaemon::Outcome { .. } | ToDaemon::TurnEnded { .. } | ToDaemon::Closed { .. }) {
+            return Ok(());
+        }
+        self.b.write(&self.mine(), |unit| {
+            let mut a = self.row(B::view(unit), agent)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             // permissions.md 7.1, in the writing unit: its generation the present one, its
             // close not accounted for.
             if a.generation != generation || a.accounted() {
-                return Ok(None);
+                return Ok(());
             }
-            let dead_close = matches!(notice, Notice::Stopped { .. }) && a.close_owed();
-            self.rule(unit, a, notice)?;
-            Ok::<_, Error>(Some(dead_close))
-        })?;
-        let Some(dead_close) = applied else {
-            tracing::info!(agent = %agent, generation, "a notice of a generation left, or closed, is dropped");
-            return Ok(false);
-        };
-        match notice {
-            Notice::Outcome { action, how } => {
-                let Some(key) = action.delivery_key() else { return Ok(dead_close) };
-                let side = self.delivery_side(agent, &key)?;
-                // The receipt must name this agent and generation.
-                if !self.receipt_targets(&side, &key, agent, generation)? {
-                    tracing::info!(agent = %agent, %action, "an outcome settles no receipt of this agent's");
-                    return Ok(dead_close);
-                }
-                match how {
-                    How::Done(Done::Prompted { turn }) => {
-                        let t = Turn { agent: agent.clone(), generation, n: *turn };
-                        self.b.write(&side, |unit| self.confirmed(self.chat.confirm(unit, key.clone(), t.clone(), workriver_chat::Confirm::Handed)))?;
+            match f {
+                // S2, the first report that the harness is up: X11 completes the launch, unless
+                // a close is owed (a fenced launch is never completed). Then S2 as for any state.
+                ToDaemon::State { state, turn, session, runs_model, runs_version, .. } => {
+                    if a.state == S::Starting {
+                        if a.close_owed() {
+                            return Ok(());
+                        }
+                        a.session = session.clone().or(a.session.take());
+                        a.runs_model = runs_model.clone().or(a.runs_model.take());
+                        a.runs_version = runs_version.clone().or(a.runs_version.take());
+                        self.settle_launch(unit, a.clone(), Ok(()))?;
+                        a = self.row(B::view(unit), &a.id)?;
                     }
-                    How::Done(other) => tracing::warn!(agent = %agent, %action, ?other, "a delivery's outcome that is not a prompt's"),
-                    How::NotWritten(_) => self.end_delivery(&side, &key, Reason::NotIssued)?,
-                    How::InDoubt { gone } => self.end_delivery(&side, &key, if *gone { Reason::AgentGone } else { Reason::NoEcho })?,
-                }
-            }
-            Notice::TurnEnded { turn, by_action, posts, .. } => {
-                if let Some(key) = by_action.as_ref().and_then(ActionId::delivery_key) {
-                    let side = self.delivery_side(agent, &key)?;
-                    let t = Turn { agent: agent.clone(), generation, n: *turn };
-                    self.b.write(&side, |unit| Ok::<_, Error>(self.chat.turn_ended(unit, t.clone(), Some(key.clone()), *posts)?))?;
-                }
-            }
-            _ => {}
-        }
-        Ok(dead_close)
-    }
-
-    /// runtime.md 12.3's table, in the notice's writing unit, for a row of the notice's
-    /// generation whose close is not accounted for.
-    fn rule(&self, unit: &mut B::Unit<'_>, mut a: Agent, notice: &Notice) -> Result<(), Error> {
-        use AgentState as S;
-        match notice {
-            // S2, the first report that the harness is up: X11 completes the launch, unless a
-            // close is owed (a fenced launch is never completed). Then S2 as for any state.
-            Notice::State { state, turn, session, runs_model, runs_version } => {
-                if a.state == S::Starting {
-                    if a.close_owed() {
-                        return Ok(());
+                    if running(&a) && s2(&mut a, *state, *turn) {
+                        self.b.update_agent(O, unit, &a)?;
                     }
-                    a.session = session.clone().or(a.session.take());
-                    a.runs_model = runs_model.clone().or(a.runs_model.take());
-                    a.runs_version = runs_version.clone().or(a.runs_version.take());
-                    self.settle_launch(unit, a.clone(), Ok(()))?;
-                    a = self.row(B::view(unit), &a.id)?;
                 }
-                if running(&a) && s2(&mut a, *state, *turn) {
-                    self.b.update_agent(O, unit, &a)?;
-                }
-            }
-            // S2 `stopped`: with a close owed the row is known dead and the close follows
-            // 12.2's sweep (`Swept` records it); a row `starting`: X11 fails the launch; a
-            // running row becomes `stopped`.
-            Notice::Stopped { reason } => {
-                if a.close_owed() {
-                    if a.state != S::Stopped {
+                // S2 `stopped`: a row `starting` with no close owed fails its launch (X11); a
+                // running one, or one starting whose close is owed, becomes `stopped`, told of
+                // unless a close is owed (the close says what it found).
+                ToDaemon::Stopped { reason, .. } => {
+                    if a.state == S::Starting && !a.close_owed() {
+                        let why = reason.clone().unwrap_or_else(|| "the harness did not come up".to_string());
+                        self.settle_launch(unit, a, Err(why))?;
+                    } else if running(&a) || a.state == S::Starting {
                         a.state = S::Stopped;
                         a.state_since = SystemTime::now();
                         self.b.update_agent(O, unit, &a)?;
+                        if !a.close_owed() {
+                            self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?;
+                        }
                     }
-                } else if a.state == S::Starting {
-                    let why = reason.clone().unwrap_or_else(|| "the harness did not come up".to_string());
-                    self.settle_launch(unit, a, Err(why))?;
-                } else if running(&a) {
-                    a.state = S::Stopped;
-                    a.state_since = SystemTime::now();
-                    self.b.update_agent(O, unit, &a)?;
-                    self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?;
                 }
-            }
-            // S2 `quota`: a row idle, working or blocked becomes `waiting_quota` and one
-            // message goes; a row already `waiting_quota` takes `quota_until` and the harness
-            // columns from the later notice and posts nothing.
-            Notice::Quota { until } => {
-                let entering = matches!(a.state, S::Idle | S::Working | S::Blocked);
-                if !entering && a.state != S::WaitingQuota {
-                    return Ok(());
-                }
-                if entering {
-                    a.state = S::WaitingQuota;
-                    a.state_since = SystemTime::now();
-                }
-                if until.is_some() || entering {
-                    a.quota_until = until.clone().or(a.quota_until.take());
-                }
-                self.b.update_agent(O, unit, &a)?;
-                if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| h.harness == a.harness) {
-                    self.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(SystemTime::now()), ..h })?;
-                }
-                if entering {
-                    let text = match &a.quota_until {
-                        Some(t) => format!("Agent {} ({}) is waiting for quota until {t}.", a.name, a.id),
-                        None => format!("Agent {} ({}) is waiting for quota.", a.name, a.id),
-                    };
-                    self.tell(unit, &a, &text)?;
-                }
-            }
-            // S5 `busy`: nothing; the sidecar keeps the prompt.
-            Notice::Busy { .. } => {}
-            // S5 `outcome`: the row's `turn` and `working`, only when a prompt's outcome names
-            // a turn above the row's; the receipt is X7's (after this unit). Another action's
-            // outcome is `inputs`' evidence.
-            Notice::Outcome { action, how } => {
-                if action.delivery_key().is_none() {
-                    let g = a.generation;
-                    self.others.evidence(unit, &a.id, g, notice)?;
-                }
-                if let How::Done(Done::Prompted { turn }) = how
-                    && a.state.running()
-                    && *turn > a.turn
-                {
-                    a.turn = *turn;
-                    a.state = S::Working;
-                    a.state_since = SystemTime::now();
-                    self.b.update_agent(O, unit, &a)?;
-                }
-            }
-            // S6 `turn_ended`: `turn` upward only; `idle` only when that turn is not below the
-            // row's and the row is working or blocked. Its evidence goes on whatever the row.
-            Notice::TurnEnded { turn, .. } => {
-                let g = a.generation;
-                self.others.evidence(unit, &a.id, g, notice)?;
-                if running(&a) && *turn >= a.turn {
-                    let was = (a.state, a.turn);
-                    a.turn = *turn;
-                    if matches!(a.state, S::Working | S::Blocked) {
-                        a.state = S::Idle;
+                // S2 `quota`: a row idle, working or blocked becomes `waiting_quota` and one
+                // message goes; a row already `waiting_quota` takes `quota_until` from the
+                // later frame and posts nothing.
+                ToDaemon::Quota { until, .. } => {
+                    let entering = matches!(a.state, S::Idle | S::Working | S::Blocked);
+                    if !entering && a.state != S::WaitingQuota {
+                        return Ok(());
+                    }
+                    if entering {
+                        a.state = S::WaitingQuota;
                         a.state_since = SystemTime::now();
                     }
-                    if (a.state, a.turn) != was {
+                    if until.is_some() || entering {
+                        a.quota_until = until.clone().or(a.quota_until.take());
+                    }
+                    self.b.update_agent(O, unit, &a)?;
+                    if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| h.harness == a.harness) {
+                        self.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(SystemTime::now()), ..h })?;
+                    }
+                    if entering {
+                        let text = match &a.quota_until {
+                            Some(t) => format!("Agent {} ({}) is waiting for quota until {t}.", a.name, a.id),
+                            None => format!("Agent {} ({}) is waiting for quota.", a.name, a.id),
+                        };
+                        self.tell(unit, &a, &text)?;
+                    }
+                }
+                // An echo: the row's `turn` and `working`, only when it names a turn above the
+                // row's.
+                ToDaemon::Outcome { how: How::Done(P::Prompted { turn }), .. } => {
+                    if a.state.running() && *turn > a.turn {
+                        a.turn = *turn;
+                        a.state = S::Working;
+                        a.state_since = SystemTime::now();
                         self.b.update_agent(O, unit, &a)?;
                     }
                 }
+                // S6 `turn_ended`: `turn` upward only; `idle` only when that turn is not below
+                // the row's and the row is working or blocked.
+                ToDaemon::TurnEnded { turn, .. } => {
+                    if running(&a) && *turn >= a.turn {
+                        let was = (a.state, a.turn);
+                        a.turn = *turn;
+                        if matches!(a.state, S::Working | S::Blocked) {
+                            a.state = S::Idle;
+                            a.state_since = SystemTime::now();
+                        }
+                        if (a.state, a.turn) != was {
+                            self.b.update_agent(O, unit, &a)?;
+                        }
+                    }
+                }
+                // S7 `closed`: recorded once per generation.
+                ToDaemon::Closed { outcome, .. } => {
+                    let g = a.generation;
+                    self.closed_in(unit, a, g, &seam::close_outcome(outcome))?;
+                }
+                _ => {}
             }
-            // S7 `closed`: recorded once per generation.
-            Notice::Closed { outcome } => {
-                let g = a.generation;
-                self.closed_in(unit, a, g, outcome)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether the receipt of `key` on `side` names this agent and generation.
-    fn receipt_targets(&self, side: &Side, key: &DeliveryKey, agent: &AgentId, generation: u32) -> Result<bool, Error> {
-        self.b.read(|view| Ok::<_, Error>(self.chat.in_progress(view, side)?.into_iter().find(|d| &d.key == key).is_none_or(|d| d.receipt.target == Some((agent.clone(), generation)))))
-    }
-
-    /// A confirmation chat refused (the receipt is another turn's, or final) is logged: it is
-    /// evidence the receipt does not take. A fault of the store is a fault.
-    fn confirmed(&self, r: Result<(), workriver_chat::Error>) -> Result<(), Error> {
-        match r {
-            Ok(()) => Ok(()),
-            Err(workriver_chat::Error::Refused(why)) => {
-                tracing::info!(%why, "an echo confirms nothing");
-                Ok(())
-            }
-            Err(workriver_chat::Error::Fault(f)) => Err(f.into()),
-        }
-    }
-
-    /// A delivery in progress ends without a confirmation, in its side's unit.
-    fn end_delivery(&self, side: &Side, key: &DeliveryKey, reason: Reason) -> Result<(), Error> {
-        self.b.write(side, |unit| {
-            if matches!(reason, Reason::NoEcho | Reason::AgentGone) {
-                self.chat.reconciling(unit, key.clone())?;
-            }
-            Ok::<_, Error>(self.chat.end_unconfirmed(unit, key.clone(), reason)?)
+            Ok::<_, Error>(())
         })
     }
 
@@ -1046,8 +1088,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
     }
 
     /// X11's failure, in its own unit, while the row is still `starting` for that generation
-    /// with no close owed: a spawn that could not start, or a child that exited first. A
-    /// missing harness's row is updated with it.
+    /// with no close owed. A missing harness's row is updated with it.
     fn fail_launch(&self, id: &AgentId, generation: u32, why: &str, missing: bool) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let a = self.row(B::view(unit), id)?;
@@ -1071,36 +1112,32 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
             if now.state != AgentState::Starting || now.generation != generation || now.fenced() {
                 return Ok(false);
             }
-            // Known dead: claimable as a stopped row is.
             now.state = AgentState::Stopped;
             new_generation(self.b, unit, now)?;
             Ok::<_, Error>(true)
         })
     }
 
-    /// Observed dead (12.2): a running or lost row of that generation becomes `stopped`.
-    /// Whether a close of it is owed: the consumer then starts its marker sweep, and `Swept`
-    /// records the close (nobody is told it stopped: the close says what it found).
-    fn dead(&self, id: &AgentId, generation: u32) -> Result<bool, Error> {
+    /// Observed dead (12.2): a running or lost row of that generation becomes `stopped`; it is
+    /// told of unless a close is owed (the close says what it found).
+    fn dead(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let mut a = self.row(B::view(unit), id)?;
             authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
             if a.generation != generation || !running(&a) || a.accounted() {
-                return Ok(false);
+                return Ok(());
             }
             a.state = AgentState::Stopped;
             a.state_since = SystemTime::now();
             self.b.update_agent(O, unit, &a)?;
-            if a.close_owed() {
-                return Ok(true);
+            if !a.close_owed() {
+                self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))?;
             }
-            self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))?;
-            Ok::<_, Error>(false)
+            Ok::<_, Error>(())
         })
     }
 
-    /// Observed "not known" (12.2): a running row of that generation becomes `lost`; a row
-    /// already `lost` stays. Never `idle` or `working`.
+    /// Observed "not known" (12.2): a running row of that generation becomes `lost`.
     fn lost(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(&self.mine(), |unit| {
             let mut a = self.row(B::view(unit), id)?;
@@ -1115,20 +1152,9 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         })
     }
 
-    /// A close of `generation` known done (the generation never ran, or it is known dead):
-    /// `closed` with its outcome, in its own unit.
-    fn account(&self, id: &AgentId, generation: u32, outcome: &CloseOutcome) -> Result<(), Error> {
-        self.b.write(&self.mine(), |unit| {
-            let a = self.row(B::view(unit), id)?;
-            authorize(&Principal::workriver(), Action::RecordSidecarNotice, &Target::agent(reference(&a)))?;
-            self.closed_in(unit, a, generation, outcome).map(drop)
-        })
-    }
-
-    /// S7 in the caller's unit: `closed`, its outcome, its tokens ended, once per generation
-    /// (an earlier generation's outcome in the row does not count). A close nobody accepted
-    /// (the sidecar's own `closed`) is written as workriver's, its fence with it (N2 confirms a
-    /// close by hand).
+    /// S7 in the caller's unit: `closed`, its outcome, its tokens ended, once per generation.
+    /// A close nobody sent (the sidecar's own `closed`) is written as workriver's, its fence
+    /// with it.
     fn closed_in(&self, unit: &mut B::Unit<'_>, mut a: Agent, generation: u32, outcome: &CloseOutcome) -> Result<bool, Error> {
         if a.generation != generation || a.accounted() {
             return Ok(false);
@@ -1151,24 +1177,34 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore> Agent
         Ok(true)
     }
 
-    /// The agents a pass goes over (runtime.md 12.1 item 4): this machine's agents whose
-    /// close is not accounted for, and every agent with a delivery in progress on a side this
-    /// machine answers for, even after its close was accounted for, in one view. Only their
-    /// ids are read: each row is read in that agent's own step, which leaves an agent of
-    /// another machine alone, so one row that cannot be read is that agent's failure.
+    /// The agents a pass goes over: this machine's agents whose close is not accounted for.
     fn pass_agents(&self) -> Result<Vec<AgentId>, Error> {
-        self.b.read(|view| {
-            let mut ids = self.b.open(O, view, self.me())?;
-            for side in self.sides(view)? {
-                for d in self.chat.in_progress(view, &side)? {
-                    if let Some((who, _)) = d.receipt.target
-                        && !ids.contains(&who)
-                    {
-                        ids.push(who);
-                    }
-                }
-            }
-            Ok::<_, Error>(ids)
-        })
+        self.b.read(|view| Ok::<_, Error>(self.b.open(O, view, self.me())?))
     }
+}
+
+/// S2's rule for a state of a running row (runtime.md 12.3): the frame's turn is not below
+/// the row's; with the row's own turn, `working` or `blocked` only while the row does not say
+/// that turn ended. Returns whether the row changed.
+fn s2(a: &mut Agent, state: Live, turn: u32) -> bool {
+    if turn < a.turn {
+        return false;
+    }
+    let to = match state {
+        Live::Idle => AgentState::Idle,
+        Live::Working => AgentState::Working,
+        Live::Blocked => AgentState::Blocked,
+    };
+    if turn == a.turn && to != AgentState::Idle && a.state == AgentState::Idle {
+        return false;
+    }
+    if (a.state, a.turn) == (to, turn) {
+        return false;
+    }
+    if a.state != to {
+        a.state_since = SystemTime::now();
+    }
+    a.state = to;
+    a.turn = turn;
+    true
 }

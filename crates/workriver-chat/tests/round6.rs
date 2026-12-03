@@ -9,7 +9,8 @@ use workriver_store::{Replace, Stream};
 use workriver_unit::Side;
 
 /// P3-2: the order among messages the orderer has not placed is a function of the rows (time,
-/// then id), so applying the same whole content again changes nothing of it.
+/// then id), so applying the same whole content again changes nothing of it: a page shows
+/// them the same way each time.
 #[test]
 fn p3_2_an_identical_whole_content_keeps_the_order_of_the_unplaced() {
     let h = node(H);
@@ -21,12 +22,13 @@ fn p3_2_an_identical_whole_content_keeps_the_order_of_the_unplaced() {
     g.carry(&h, &Stream::machine(&mid(G)));
     // The earlier by time, then id (one millisecond may hold both).
     let rank = |m: &MessageId| (h.full(m).created_at, m.clone());
-    let first = if rank(&a) < rank(&b) { a.clone() } else { b.clone() };
-    assert_eq!(h.next(&manager()).unwrap().key.message, first);
+    let (first, second) = if rank(&a) < rank(&b) { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
+    let ids = || h.page(&user(), project_main()).messages.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    assert_eq!(ids(), vec![first.clone(), second.clone()]);
     for _ in 0..3 {
         let whole = x.b.read_handle().build_whole(&Stream::machine(&mid(X))).unwrap();
         h.b.apply_whole(&whole, Replace::Ordinary).unwrap();
-        assert_eq!(h.next(&manager()).unwrap().key.message, first, "the same rows, the same first");
+        assert_eq!(ids(), vec![first.clone(), second.clone()], "the same rows, the same order");
     }
     let _ = Side::Project;
 }

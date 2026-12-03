@@ -270,7 +270,7 @@ impl Daemon {
     /// observes, runs a pass) and then takes events.
     pub fn start<B>(agents: Agents<'static, B>) -> Daemon
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + 'static,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
         Agents<'static, B>: Send,
     {
         Daemon::start_with(agents, Timings::default())
@@ -278,7 +278,7 @@ impl Daemon {
 
     pub fn start_with<B>(agents: Agents<'static, B>, timings: Timings) -> Daemon
     where
-        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + 'static,
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
         Agents<'static, B>: Send,
     {
         let shared = Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) });
@@ -301,14 +301,14 @@ impl Daemon {
 
     /// As [`Daemon::tell`], without waiting: the event back when its connection's share is
     /// full.
-    pub fn try_tell(&self, event: Event) -> Result<(), Event> {
+    pub fn try_tell(&self, event: Event) -> Result<(), Box<Event>> {
         match conn_of(&event) {
             Some(conn) => match self.shared.share(conn).try_acquire_owned() {
                 Ok(share) => {
                     self.shared.push(event, Some(share));
                     Ok(())
                 }
-                Err(_) => Err(event),
+                Err(_) => Err(Box::new(event)),
             },
             None => {
                 self.put(event);
@@ -354,7 +354,7 @@ impl Drop for Daemon {
 
 fn conn_of(e: &Event) -> Option<Conn> {
     match e {
-        Event::Connected { conn, .. } | Event::Notice { conn, .. } => Some(*conn),
+        Event::Connected { conn, .. } | Event::Frame { conn, .. } => Some(*conn),
         _ => None,
     }
 }
@@ -363,7 +363,7 @@ fn conn_of(e: &Event) -> Option<Conn> {
 /// begins or as it handles, is caught here and the consumer begun again the one way.
 fn run<B>(shared: &Shared, agents: Agents<'static, B>, t: Timings)
 where
-    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + 'static,
+    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
     let mut consumer: Option<Consumer> = None;
     let mut pause = t.begin_again;
@@ -417,7 +417,7 @@ where
 /// consumer, which publishes what is owed from the rows); then a pause.
 fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: &mut Duration)
 where
-    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + 'static,
+    B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
     shared.drop_all();
     agents.runtime.hang_up_all();

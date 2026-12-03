@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use workriver_unit::{Backend, Fault};
 
 use crate::access::Role;
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId};
+use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
 /// The witness of a call from inside `agents`.
 #[derive(Clone, Copy)]
@@ -92,6 +92,9 @@ pub struct Agent {
     /// a failed launch waits for a newer `project start-again` (runtime.md 7). DEVIATION:
     /// data.md 6.2 has no column for "its row keeps the project's start try for that launch".
     pub launch_try: Option<i64>,
+    /// The blind review its row was made for (T6a): written when the row is made, never
+    /// changed.
+    pub blind: Option<TaskId>,
 }
 
 impl Agent {
@@ -214,5 +217,10 @@ pub trait Port: Backend {
     fn put_reminder(&self, own: Own, unit: &mut Self::Unit<'_>, reminder: &Reminder) -> Result<(), Fault>;
 
     /// Calls `f` after every committed change to these records, outside the unit.
+    /// The event position of an agent's sidecar (sidecar.md 3.5): the generation and the
+    /// `seq` of the last event row applied. A local table (data.md 6.3): written in the unit
+    /// of whichever side the notice's entry needs.
+    fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<(u32, u64)>, Fault>;
+    fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, generation: u32, seq: u64) -> Result<(), Fault>;
     fn watch(&self, own: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>);
 }

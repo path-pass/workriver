@@ -1,4 +1,4 @@
-# next, revision 3.4: a request's path, reactions, the division of the code
+# next, revision 3.5: a request's path, reactions, the division of the code
 
 The main document is [README.md](README.md).
 
@@ -48,20 +48,21 @@ SQLite adapter uses read-only connections.
    nothing.
 3. **Rows that arrive as history trigger nothing by arriving.** While a backlog or a whole
    content of the project stream is being applied, the reactions that depend on the project
-   stream wait (accepting an input, starting a team from a delegation); when the machine is
+   stream wait (the arrival of an input, starting a team from a delegation); when the machine is
    in step they run once against what is there now. Reactions on the machine's own work do
    not wait.
 4. A reaction that writes uses its own module's write, in its own unit of work, in its own
-   stream. **One that wants something done by an agent writes the request as a row and
+   stream. **One that wants something done by an agent writes the thing as a row and
    stops there**: no reaction calls a sidecar and waits, and none has a second step that
-   acts on what a first one read. The agent's sidecar subscribes to what is owed and
-   carries it out; the outcome comes back as a notice
-   ([runtime.md](runtime.md) section 12.1).
+   acts on what a first one read. The thing arrives as a delivery; the agent's sidecar
+   takes it when it fits and carries it out; the outcome comes back as a notice
+   ([delivery.md](delivery.md); [runtime.md](runtime.md) section 12.1).
 5. **The principal of a reaction is "workriver itself"**, with its own rows in the
    permission inventory ([permissions.md](permissions.md) section 7.3). It borrows nobody's
    rights.
-6. What waits is a row, not memory: a message to deliver is "a recipient without a
-   delivery"; an input to take up is "mine, without a receipt". **The same holds for an
+6. What waits is a row, not memory: a thing that has not arrived is "mine, without a row
+   of mine"; a thing sent to an agent that waits is a `delivery` row `waiting`, **in the
+   database and nowhere else** (no queue in the daemon's memory, none in the sidecar). **The same holds for an
    effect outside the database**: a process to spawn is "an agent row `starting` with no
    spawn made for it"; an agent to close is "not `closed`, in a team that is `stopped`".
    What a write returns to its caller (the teamlead it claimed, the agents it found) only
@@ -69,35 +70,39 @@ SQLite adapter uses read-only connections.
    lost finds the same work in the rows. `work` finds what follows from a team's state.
    `agents` finds what follows from an agent's row.
 7. **A pass treats each target on its own.** A reaction that goes over several rows (the
-   claims to spawn, the closes owed, the idle agents) decides for each from that row as
+   claims to spawn, the things that arrived, the agents to remind) decides for each from that row as
    read in the unit that acts on it, never from the list. A fault or a refusal for one is
    logged and leaves that one for the next run; the others are still done. Two runs of a
-   reaction cannot act twice on an agent: each only writes a request's row in a unit that
-   reads what it needs, and the effect is ordered by that agent's sidecar, once per action
-   id ([runtime.md](runtime.md) section 12.1). **`agents`' own reactions never run twice
+   reaction cannot act twice on an agent: each only writes a row in a unit that
+   reads what it needs; a delivery is handed once (its `handed` is committed before it is
+   given) and its sidecar acts once per action id ([runtime.md](runtime.md) section 12.1). **`agents`' own reactions never run twice
    at once**: they are the pass of the daemon's one consumer, which takes "rows changed"
-   from the daemon's one queue (12.1 item 4). The pass also takes agents of this machine
-   with receipts in progress after their close was accounted for, to settle those receipts.
+   from the daemon's one queue (12.1 item 4). **No reaction looks for an idle agent to hand a delivery, or walks
+   waiting messages**: which delivery an agent gets is decided when its sidecar takes
+   ([delivery.md](delivery.md) section 2).
 
 | Module | Looks at | Does |
 |---|---|---|
 | `work` | **With project state current**, also at the daemon's start: an intent delegated to this machine with no team, or with `start_try` above `team.tried` (and, when the user closed the teamlead, `human_try` above its `closed_try`). **Not while a close of the teamlead is owed or its row is `lost`: then nothing, and `tried` is left** ([runtime.md](runtime.md) section 12.4) | Writes `team`; writes the teamlead's row `starting` (the launch's claim) through `agents`, in the same unit. **It spawns nothing: the claim is found by `agents`** (below). While the teamlead's row is already `starting` it only takes `tried` up: no second claim |
 | | **With project state current**: a live team whose intent is abandoned, or is no longer in P | `team.stopped`, and nothing else in that unit |
 | | Also at the daemon's start, with no condition on project state: a `stopped` team with an agent that is not `closed` | Asks `agents` to close each; writes nothing. Run again it names only those still not closed |
-| | A finished team whose teamlead is idle and has no request pending | Closes the teamlead |
+| | A finished team whose teamlead is idle, has no request pending and has no delivery waiting or in progress | Closes the teamlead |
 | | A gate whose predecessors are all delivered, its intent delegated here and its team `working` | Makes it wait and posts to the user |
-| `inputs` | **With project state current and settled**: inputs that name this side and have no receipt (a message written in P included) | Accepts in `ord` ([inputs.md](inputs.md) 1.6) |
+| `inputs` | **With project state current and settled**: gate answers and sweeps that name this side and have no receipt | Takes them up in `ord` ([inputs.md](inputs.md) 1.6) |
 | | The approvals of an agent that closed or changed generation | Marks them gone |
 | `workriver-chat` | Messages of another stream in a channel this machine orders, with no order row | Writes the order row, in `ord` order |
-| `agents` | An agent idle with a waiting message on this side, and no earlier delivery to it in progress. No close accepted for it; its team not `stopped` | Accepts one delivery: the request's row, in one unit, under [runtime.md](runtime.md) section 12.5. **The consumer's pass walks the waiting inputs in `ord`, not the agents, and accepts each in its own unit; only the consumer walks, so two walks never overlap and acceptances commit in `ord` across agents.** When each sidecar writes is its own: two agents' prompts are not ordered with each other |
-| | What is owed of an agent whose sidecar is connected: a delivery, a stop or an answer in progress, a close with no outcome (the dispatch: the consumer's step, on "rows changed" and at each `hello`) | Publishes after the unit, to that agent's connection alone, close first; refreshes the whole set when a held request is withdrawn (12.1 items 2 and 4). `busy` changes nothing: the sidecar keeps the prompt |
+| `delivery` | **Arrival.** With project state current and settled: a message, an answer, a stop or a close written in P that names this side and has no delivery row, in `ord`. With no condition: a message of a machine stream that names this side and has none | Gives it its row and its arrival number, one unit each: `waiting`, `unclaimed`, `moot` or `taken_back`; for a close the fence (through `agents`) and the end of what waits for that agent ([delivery.md](delivery.md) section 4.1). It asks nothing about any agent's state |
+| | A role that got a holder with `unclaimed` messages; a holder closed or replaced with role messages still `waiting`; a waiting answer or stop whose request or turn ended; a take-back on something that still waits ("rows changed" of a table of things: the things with `void_at` set, by their partial index) | Rows 3, 9, 4 and 8 of delivery.md, each in the unit that records the fact it follows from |
+| `agents` | A delivery that became `waiting` for an agent whose sidecar is bound (the consumer, after the unit) | Sends `more`. Nothing is written |
+| | A `take` from a bound sidecar (the consumer) | Asks `delivery` to hand at most one that fits, in one unit; sends `ask` after the commit (12.1 item 3) |
+| | A `hello` that binds (the consumer) | In S1's unit a waiting close of that generation is handed; after it, `owed`: what was handed to that generation and has not ended, close first, to that agent's connection alone |
 | | An agent row `starting` for a generation for which the consumer has spawned none in its life (no child held, exit kept or spawn under way). Its team, if any, is not `stopped`; no fence (the consumer's pass) | Issues the tokens and, after the unit commits, starts the sidecar child (12.1 item 5). After a daemon restart it observes first (12.2) |
 | | For a row `starting`, the first report after `owed` that the harness is up; a spawn error, `state stopped` or the present child's exit before that report | Completes or fails the launch (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
-| | A close owed for a generation with no sidecar connected | Observes when the close is first seen, then by runtime.md §12.2. If known dead, starts the marker sweep once under the close's action id. On `Swept`, reads the row again and writes `closed` with its outcome if the same close is still owed. While death is unknown or the sweep is under way the close stays owed |
-| | A manager or teamlead whose row is `stopped` (known dead; never `lost`) and for which no close is accepted | Recovers it unless its last launch failed; X10 leaves that to start-again |
+| | A generation observed known dead (the consumer) | Has `delivery` settle from the agent's file what was handed to it (row 17; a file that cannot be read: `unknown`). A close of it that waits: `handed` is committed first, the daemon's own hand (row 18). Then, for a close of it that is `handed`: starts the marker sweep once under the close's action id; on `Swept`, reads the row again and writes `closed` with its outcome, and the close takes effect (row 18a). While death is unknown the close stays as it is |
+| | A manager or teamlead whose row is `stopped` (known dead; never `lost`), for which no close has arrived and whose handed deliveries are settled | Recovers it unless its last launch failed; X10 leaves that to start-again |
 | | An agent recorded as running, at the daemon's start and when its connection ends (the consumer) | Observes: `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2) |
 | | A manager's row closed by the user whose `closed_try` is above `project.manager_closed_try` | Writes `project.manager_closed_try` (X24) |
-| | A sidecar's notices (the daemon's one consumer, from its one queue, each connection's in the order they arrive; never the connection's thread) | Writes `agent`, `machine_harness`, each notice as far as [runtime.md](runtime.md) section 12.3 lets it; gives approvals and evidence to `inputs`; ends turns in chat |
+| | A sidecar's notices (the daemon's one consumer, from its one queue, each connection's in the order they arrive; never the connection's thread) | Writes `agent`, `machine_harness`, each notice as far as [runtime.md](runtime.md) section 12.3 lets it; gives approvals to `inputs`; gives every report about an action to `delivery`, which writes the state and asks chat for a turn's `reply` |
 | | This machine's harnesses, at the daemon's start | Writes `machine_harness` |
 | `sync` | New packets | Pushes, or sends "changed" |
 | | A higher page machine seen in a `hello` or an applied `hub` row | Remembers it first; stops this machine's page service if it was serving |
@@ -105,7 +110,7 @@ SQLite adapter uses read-only connections.
 
 Every reaction, its target, the state it needs and what it may write is a row of
 [permissions.md](permissions.md) section 7.3. "Project state is current" is one predicate
-([inputs.md](inputs.md) section 1.6); it holds back accepting an input and starting a team
+([inputs.md](inputs.md) section 1.6); it holds back the arrival of an input and starting a team
 from a delegation, and nothing else.
 
 ## 3. The present code: material, and what goes (direction)
@@ -145,7 +150,7 @@ new structure; where it does not fit, it is rewritten.
 | `server/access/{caller,pins}.rs`, the process-chain rules, `runtime/acp/host/peer.rs`, `host.key` | Identity is the token |
 | `runtime/follow.rs`, the tunnels and `publish` of `ssh.rs`, `machine_router`, `x-workriver-pid` | One connection; agents' commands stay on their machine |
 | Workspaces, seats, units, the template library | Not in the new model |
-| `server/app/` (`App` and its 51 fields, the poll, `progress.rs`'s merge reminder) | Rows without receipts and each module's reactions replace them. The merge reminder is workflow ([runtime.md](runtime.md) section 6) |
+| `server/app/` (`App` and its 51 fields, the poll, `progress.rs`'s merge reminder) | Rows and each module's reactions replace them. The merge reminder is workflow ([runtime.md](runtime.md) section 6) |
 | `workriver ask`, threads of questions, discussions, ratings, `choices/` | Not in this version; chat is channels |
 | `server/commands/`, the page's `commands/` | No "Run a command" |
 | `work/chores.rs`, backlog findings, `skills/workriver-backlog-import/` | An agent asks the user by @; a finding not done is `deferred` |
@@ -170,8 +175,12 @@ the other layers; a module otherwise. Each says what state it owns and who may c
    functions, not from a read connection of its own on the other's tables.
 4. **Chat's tables are reachable only through the chat crate**: it exports no table name.
    Its port and the port's adapters are the crate's own; nobody outside implements it.
-5. **One module settles approvals**: `inputs` owns `approval` and its receipts. The agent
+5. **One module settles approvals**: `inputs` owns `approval`. The agent
    runtime hands it the harness's events and does not write those rows.
+5a. **One module writes a delivery's state**: `delivery` owns the `delivery` table. Nobody
+   else writes it, and `delivery` writes it only by a row of
+   [delivery.md](delivery.md) section 4: its one function that changes a state takes the
+   row's number, and a test holds the table against the document.
 6. **Storage is behind ports** (section 4.5; the user's decisions 67 and 70). An owner's
    logic depends on its own port only, and names no backend. `rusqlite`, SQL, the main
    database's table names and the store's API are seen only by the owners' `sqlite`
@@ -198,7 +207,7 @@ door; the review checks it (section 5 row 17). The first use: the
 |---|---|---|---|---|
 | `workriver-store` | The write rule must exist once and be unavoidable | The database file; `meta`, `packet`, `stream_progress` | Open, with the checks of [data.md](data.md) section 4 item 8; register a synced table's shape and, through `Schema::with_derived`, the local tables every whole-content apply empties; `write(stream, f)` giving a `WriteTx`; a read handle; what each commit changed; build and apply an increment or a whole content; trim packets. **And the SQLite backend** over these: `Sqlite`, its unit, its view and its `on_commit` hook (section 4.5 item 3) | **Only** the `sqlite` submodules of the owners and of `workriver-chat`, `sync`, and `node` (section 4.5) |
 | `workriver-unit` | Every owner's port and every backend must name the same unit of work, and a backend must not need another backend's crate | None | `Backend` with its `Unit` and `View`, `Side`, `Fault` (section 4.5); and the ids two crates name, one type each: `MachineId`, `AgentId`, `MessageId`, `ProjectId`, `IntentId` (parsed, never a bare string, so the chat crate and the binary need no conversion between them). No row, no query | Every owner's port and logic; every backend and adapter |
-| `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its four synced tables and the two local tables its SQLite adapter derives ([data.md](data.md) section 6.3) | [chat.md](chat.md) section 4, generic over the backend; its module `sqlite` gives `node` the derived table names through `sqlite::derived()` | The page service, the local API, `work`, `merges`, `inputs`, `agents` |
+| `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its three synced tables: `message`, `chat_order`, `chat_read` | [chat.md](chat.md) section 4, generic over the backend | The page service, the local API, `work`, `merges`, `inputs`, `delivery` |
 | `workriver-sidecar` | Another process with one protocol; it must not know the main database | The instance directory, the output file, the harness child | The protocol's types; the `host` entry; a read-only reader of an output file | The binary's `host` entry; `agents` |
 | `workriver-scan` | It exists and is independent | None | As today | The page's code view |
 
@@ -215,9 +224,10 @@ binary depends on all five.
 | `projects` | `hub`, `machine`, `project`, `repository`, `project_machine`, `todo`, `route` | The project-level commands; reads for the sidebar and the machine page | The entry; `sync` (who the page machine is); `access` (the page machine, for a chat scope's `hub`) |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
 | `merges` | `merge_request`, `merge`, `merge_result` | Request, withdraw, result (the team's); queue, turn, return (the manager's; built, and not in the command line in this version); what a merge request shows | The entry; `work` (a team's finish) |
-| `inputs` | `counter` (the inputs' `ord`), `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `approval_receipt`, `agent_order`, `order_receipt` | Write an input (taking its `ord`); request a void; the gate predicate; take inputs up in order; record outcomes and reconcile receipts; settle an approval from the runtime's events; a stop's and a close's receipt, the teamlead's local ones included (the fence itself is `agents`': its columns, written through `agents`' function in the accepting unit) | The entry; its own reactions; `agents` |
+| `inputs` | `counter` (the inputs' `ord`), `gate_answer`, `gate_receipt`, `approval`, `approval_answer`, `agent_order`, `order_receipt` (a sweep's) | Write an input (taking its `ord`, and its order number for an answer, a stop and a close); request a take-back; the gate predicate; take up gate answers and sweeps in order; settle an approval from the runtime's events; for `delivery`: the answers, stops and closes that name a side, in `ord` | The entry; its own reactions; `agents`; `delivery` |
+| `delivery` | `delivery`; `counter` (`arrival`); the local `delivery_seen` | **Everything sent to an agent** ([delivery.md](delivery.md)): arrival; the claim of a role's message; hand one to a `take`; write the state a report gives; settle a dead generation from its file; the failure notice (through chat's `post`); the reads the page needs (a thing's state, a waiting message's place and wait, an agent's hold); a teamlead's local stop and close. It names no harness and no connection | `agents` (the consumer); the entry (T15, T16; the page's reads); its own reactions |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
-| `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children; the daemon's one queue of events and its one consumer, the only writer of what a sidecar says is so, with the dispatch as its step ([runtime.md](runtime.md) section 12.1) | Start, resume; the fence; publishing what is owed to the agent's sidecar and applying its notices; accepting a delivery; an agent's facts for `work` (state, the fence, whether its close is accounted for); read output; leftovers; the reminders | `work`, `inputs`, the entry (the sidecar's WebSocket; output reads), `metrics` |
+| `agents` | `agent`, `machine_harness`, `reminder`; the connections to sidecars; the sidecar children; the daemon's one queue of events and its one consumer, the only writer of what a sidecar says is so, with the dispatch as its step ([runtime.md](runtime.md) section 12.1) | Start, resume; the fence; `owed`, `more` and `ask` to the agent's sidecar and applying its notices; an agent's facts for `work` (state, the fence, whether its close is accounted for); read output; leftovers; the reminders | `work`, `inputs`, `delivery`, the entry (the sidecar's WebSocket; output reads), `metrics` |
 | `sync` | `sync_state`; the sessions with peers; `meta.seen_hub_n`, `seen_hub_machine` | The page machine's pull and push; a peer's answers; the page machine number and what `workriver serve` checks | The entry (`/api/peer`), `link`, the user's commands |
 | `link` | The ssh children | Open the connection to a machine; open a fetch channel | `sync`; the entry's fetches |
 | `metrics` | Its own sample files | Sampling, alerts, history | The entry |
@@ -496,7 +506,7 @@ exchange, so they are in the SQLite adapters and in no port's signature.
 
 What a port keeps is the fact of the model under them: **who is responsible for a record**,
 said in the model's terms. The team that took an intent writes its results; the side an
-input names writes its receipt; the page machine's side (the user and the managers) writes
+input names writes its delivery or its receipt; the page machine's side (the user and the managers) writes
 the project's decisions. [data.md](data.md) section 2 is that table; its "Stream" column is
 how the SQLite adapter stores the answer.
 
@@ -504,7 +514,7 @@ how the SQLite adapter stores the answer.
 |---|---|
 | The stream a transaction writes (P, M(machine)) | `Side` is `Project` (the page machine's side) or `Machine(id)` (a team's machine). A local-only unit opens for `Machine(this machine)`, using the id `node` gives to `access` and `projects`. The SQLite backend maps the side to the stream and refuses a machine other than this one |
 | A row's `owner`; that it never changes; its exact-text comparison; keys that contain it | Not a field of a port's record. Where the model needs the machine (an agent's, a team's, who receipted), the record has a field named for that fact; the adapter may back it by `owner` |
-| A receipt's key (the input's id and `owner`), read only from the side the input names ([data.md](data.md) section 1) | `receipt_of(input)` returns the receipt of the responsible side, or none. A row written by another side is never returned |
+| A receipt's key (the input's id and `owner`), read only from the side the input names ([data.md](data.md) section 1) | `receipt_of(input)` returns the receipt of the responsible side, or none. A row written by another side is never returned. `delivery`'s port reads a delivery the same way, by its thing |
 | A stream's progress and watermark, `base_schema`, a copy "not based" ([data.md](data.md) section 5.5) | One predicate, "project state is current", which `sync` answers and `node` hands to `work` and `inputs` ([inputs.md](inputs.md) section 1.6), and "this record's side is stale" for the page. No number in either |
 | A packet, a changeset, `seq`, `Commit` | Nothing. The owner's change notice (item 3) |
 | The streams a table allows (`Project`, `Machine`, `Either`) | Nothing: the port's method says which records a side writes; the adapter registers the rule |
@@ -551,7 +561,7 @@ The keys that can change, and what a reading does about them:
 - **An intent's rank** (R4; the tail of the merge queue). A reading in rank order leaves out
   the intents ranked or made after it began (`intent.ranked_no` above the highest there was
   then): an intent ranked anew during a reading is left out of the rest of it, with its
-  requests in the tail.
+  requests in the tail. **A to-do's rank** (R21) is read the same way, by `todo.ranked_no`.
 - **A request's place in the queue** (R9). A request queued while the queue is read is seen
   at the end of the queue while the reading is there, and may be missed once the reading is
   in the tail. One sent back keeps its number and its place; a turn, a withdrawal or a
@@ -575,7 +585,7 @@ Every implementation task's review goes through this. It looks at ownership and 
 | 1 | Each mutable state has exactly one owner (section 4); other code goes through its functions. One port per owner; no port serves two |
 | 2 | State that can be read from the database is not kept a second time in memory. A derived table in the database belongs to the same owner, behind its port. It is local, registered as derived and listed in [data.md](data.md) section 6.3. It decides nothing and is written in the unit that writes the record it follows. A stated invariant holds under increments and local writes. Emptying it costs only time. Measurements show why an index or a different query cannot meet the same bound |
 | 3 | No structure that holds everything: a structure's fields belong to one state. The present `App` with 51 fields is the counter-example |
-| 4 | To wait for something, subscribe to it. A timer is a deadline that something owns, never a way to look again. **Nothing in the daemon calls a sidecar and waits**: what is asked of an agent is a row, the sidecar subscribes to what is owed, and the outcome is a notice ([runtime.md](runtime.md) section 12.1) |
+| 4 | To wait for something, subscribe to it. A timer is a deadline that something owns, never a way to look again. **Nothing in the daemon calls a sidecar and waits**: what is sent to an agent is a delivery row, the sidecar takes it when it fits, and the outcome is a notice ([delivery.md](delivery.md); [runtime.md](runtime.md) section 12.1). **Nothing in the daemon waits for an agent to be idle either** |
 | 5 | A lock where single ownership with a channel will not do, with the state it guards named; never held across an await. **No step is decided in one unit and carried out after a wait.** What a sidecar says is so is written by the daemon's one consumer, from the daemon's one queue; a command or a reaction writes a request and its receipt, never that. No handling of the consumer waits for another process, and there is no task per agent |
 | 6 | Every write is in a unit of work and goes through its owner's port. In the SQLite adapters: only on the store's write connection; a session per transaction; one stream per transaction |
 | 7 | No write transaction across an external wait: accept, act, record |

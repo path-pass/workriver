@@ -12,7 +12,9 @@
 //! read, decodes as `Unknown` with the `seq` its params carry, so the daemon can move its
 //! position past it (3.2); a request whose `what` is unknown, or whose content cannot be
 //! read, decodes as [`What::Unsupported`], which the sidecar records and ends "not written:
-//! not supported".
+//! cannot read". The daemon hands a sidecar only what its `hello` states it carries
+//! ([`Carries`]), so that is a defect of one of the two programs, not a way to say "not
+//! supported" (decision 122).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,12 +32,17 @@ pub enum Live {
     Blocked,
 }
 
-/// A request's one outcome (runtime.md 12.8, `How`; sidecar.md 3.2 adds `not_supported`).
+/// A request's one outcome (runtime.md 12.8, `How`; sidecar.md 3.3). It is evidence about
+/// the request's attempt, never the delivery's state: the daemon writes that from it
+/// (delivery.md 5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum How {
     /// What the harness confirmed.
     Done(Done),
+    /// The harness refused it outright (an error reply to the write); the error is a
+    /// `notice` event. Spelled as the bare string `"refused"`.
+    Refused,
     /// Known not given to the harness, and why.
     NotWritten(Unwritten),
     /// Possibly given, and not given again (inputs.md 1.3).
@@ -46,11 +53,15 @@ pub enum How {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Done {
-    /// The prompt was given and is in this turn (the sidecar's span, 4.5).
+    /// The echo was read: the harness took the prompt, in this turn (the sidecar's span,
+    /// 4.5). "Taken", not "took effect": that is [`ToDaemon::Used`].
     Prompted { turn: u32 },
-    /// The interrupt of that turn was issued. Whether it stopped it is the turn's end.
+    /// The interrupt of that turn was written. Whether it stopped it is the turn's end
+    /// (`turn_ended`'s `stopped_by`).
     Interrupted { turn: u32 },
-    /// The stop's turn was not running, or the sidecar had read a close first.
+    /// Nothing was written for the stop: its turn was not running when the stop was read
+    /// (its object went first). A reply "nothing to interrupt" to an interrupt that was
+    /// written is not this: that stop is `Interrupted`, and its turn's end decides.
     AlreadyEnded,
     /// The harness took the answer.
     Answered,
@@ -62,14 +73,18 @@ pub enum Done {
 pub enum Unwritten {
     /// The sidecar had read a close of its generation.
     Closed,
-    /// The harness is gone.
+    /// The harness is not up: gone, or not yet up.
     HarnessGone,
-    /// The request it answers has ended (or has an answer already written).
+    /// The request it answers has ended.
     RequestEnded,
-    /// A fresh `owed` no longer held it: the daemon ended it. Only in the record, never sent.
-    Withdrawn,
-    /// This sidecar does not know the request's kind or cannot read its content (3.2).
-    NotSupported,
+    /// This sidecar cannot read the request: its kind, or its content (3.2). It made no
+    /// attempt; the delivery waits for a later generation (delivery.md row 14a).
+    CannotRead,
+    /// Another attempt of its kind on its object is written here and has not ended: a second
+    /// answer to one request, a second stop of one turn. The keeper never hands one (B5);
+    /// given all the same, no attempt is made and its object is not gone, so it waits again
+    /// (B4, row 14a).
+    InProgress,
 }
 
 /// A request possibly given and not confirmed.
@@ -89,7 +104,8 @@ pub enum Doubt {
 pub enum TurnHow {
     Finished,
     Interrupted,
-    /// Never sent by a version-1 sidecar: no sidecar restarts into a generation.
+    /// The harness died or was closed while the span ran: how its last turn ended is not
+    /// known (delivery.md 5.1, row 23).
     Unknown,
 }
 
@@ -176,6 +192,24 @@ pub struct QuotaMark {
     pub until: Option<String>,
 }
 
+/// What this binary can carry out (`hello.carries`, 3.2): the kinds of request, as `what`
+/// is spelled, and the shapes of answer. The daemon hands a sidecar only what it stated.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Carries {
+    #[serde(default)]
+    pub what: Vec<String>,
+    #[serde(default)]
+    pub answers: Vec<String>,
+}
+
+impl Carries {
+    /// What a version-1 sidecar carries out: the four kinds, and an answer that names an
+    /// option or is a form's own.
+    pub fn this_binary() -> Carries {
+        Carries { what: ["prompt", "stop", "answer", "close"].map(str::to_owned).to_vec(), answers: ["option", "form"].map(str::to_owned).to_vec() }
+    }
+}
+
 /// The first frame of every connection (3.3). `agent` and `generation` decide nothing: the
 /// token does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +228,9 @@ pub struct Hello {
     pub runs_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_version: Option<String>,
+    /// What this binary can carry out.
+    #[serde(default)]
+    pub carries: Carries,
     #[serde(default)]
     pub pending: Vec<Pending>,
     /// The `seq` of the file's last committed row (0 for an empty file).
@@ -210,7 +247,7 @@ pub struct Added {
     pub pending: Pending,
 }
 
-/// What a sidecar sends (3.3). Every one but `hello`, `busy` and `head` is an event row of
+/// What a sidecar sends (3.3). Every one but `hello`, `take` and `head` is an event row of
 /// its file first and carries that row's `seq`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
@@ -238,8 +275,18 @@ pub enum ToDaemon {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<String>,
     },
-    /// Not an event: the prompt is held.
-    Busy { action: String },
+    /// The sidecar asks for one delivery and states its situation (delivery.md section 2).
+    /// Not an event, never replayed: a lost one is made good by the next.
+    Take {
+        /// A message can be written now (4.4).
+        free: bool,
+        /// The running span; absent between spans.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<u32>,
+        /// The ids of the open requests.
+        #[serde(default)]
+        open: Vec<u64>,
+    },
     Outcome {
         seq: u64,
         action: String,
@@ -248,16 +295,22 @@ pub enum ToDaemon {
         #[serde(default, skip_serializing_if = "is_false")]
         again: bool,
     },
+    /// A span's end. It names no prompt: it is evidence for every delivery taken in that
+    /// turn, a message by the turn its echo named, a stop by the turn it stops (delivery.md
+    /// B3). `stopped_by` names the stop whose interrupt ended it, if one did; `how` is
+    /// `unknown` when the harness died or was closed while the span ran.
     TurnEnded {
         seq: u64,
         turn: u32,
         how: TurnHow,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        by_action: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         stopped_by: Option<String>,
         posts: Posts,
     },
+    /// The model's first output after that prompt's echo, in the harness turn of the echo
+    /// (5.2): the message took effect (decision 107). At most one per prompt; `turn` is the
+    /// span.
+    Used { seq: u64, action: String, turn: u32 },
     PendingAdded(Added),
     PendingSettled { seq: u64, request: u64, how: Settled },
     Notice { seq: u64, text: String, level: String },
@@ -275,8 +328,9 @@ impl ToDaemon {
     /// The event row this notice is, if it is one.
     pub fn seq(&self) -> Option<u64> {
         match self {
-            ToDaemon::Hello(_) | ToDaemon::Busy { .. } | ToDaemon::Head { .. } => None,
+            ToDaemon::Hello(_) | ToDaemon::Take { .. } | ToDaemon::Head { .. } => None,
             ToDaemon::State { seq, .. }
+            | ToDaemon::Used { seq, .. }
             | ToDaemon::Stopped { seq, .. }
             | ToDaemon::Quota { seq, .. }
             | ToDaemon::Outcome { seq, .. }
@@ -306,6 +360,10 @@ impl ToDaemon {
 pub struct Request {
     pub action: String,
     pub generation: u32,
+    /// Read apart from the request's identity: a `what` that is absent, or that this version
+    /// cannot read, is [`What::Unsupported`], so that a request it can name always gets its
+    /// outcome, "not written: cannot read" (3.2, decision 122).
+    #[serde(default)]
     pub what: What,
 }
 
@@ -320,7 +378,7 @@ pub enum What {
     Answer { request: u64, answer: Value },
     Close,
     /// A `what` this version does not know, or a known one whose content it cannot read, as
-    /// it came: recorded and ended "not written: not supported" (3.2, D10).
+    /// it came: recorded and ended "not written: cannot read" (3.2).
     Unsupported(Value),
 }
 
@@ -331,6 +389,13 @@ enum KnownWhat {
     Stop { turn: u32 },
     Answer { request: u64, answer: Value },
     Close,
+}
+
+impl Default for What {
+    /// No `what` at all: a request this version cannot read.
+    fn default() -> What {
+        What::Unsupported(Value::Null)
+    }
 }
 
 impl What {
@@ -381,9 +446,14 @@ impl<'de> Deserialize<'de> for What {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum FromDaemon {
-    /// The whole set of what is owed, close first. After each `hello`, first.
+    /// Once per binding, after its `hello`, first: every delivery handed to this generation
+    /// that has not ended, close first. Nothing that only waits is in it, and it is never
+    /// sent to withdraw anything. A request the sidecar has no row for is acted on as an
+    /// `ask`.
     Owed { requests: Vec<Request> },
-    /// One more.
+    /// "Something waits for your agent." No content: the sidecar answers with a `take`.
+    More,
+    /// One delivery, in answer to a `take`, sent after its `handed` is committed.
     Ask { request: Request },
     /// Once per binding, after its first `owed`: send what follows this position (3.5).
     Events { after: u64 },

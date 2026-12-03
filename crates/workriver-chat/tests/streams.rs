@@ -49,7 +49,8 @@ fn the_team_machine_orders_what_arrives_from_p_in_ord_order_and_delivery_does_no
     // Another machine's intent arrives too; X does not order it.
     h.post(&Side::Project, &user(), main_of(HOME_INTENT), "not X's", to_manager(), AuthorTurn(None)).unwrap();
     h.carry(&x, &p());
-    assert_eq!(x.next(&worker()).map(|p| p.key.message), Some(a.clone()), "served before the orderer placed it");
+    let arrived = x.read(|v| x.chat.addressed(v, &on(X), Source::Project, None, 10)).unwrap();
+    assert_eq!(arrived.iter().map(|a| a.message.clone()).collect::<Vec<_>>(), vec![a.clone(), b.clone()], "it arrives before the orderer placed it, in ord order");
     let page = x.page(&user(), intent_main());
     assert_eq!(page.messages.iter().map(|m| (m.id.clone(), m.pos)).collect::<Vec<_>>(), vec![(own.clone(), Some(1)), (a.clone(), None), (b.clone(), None)]);
     assert_eq!(x.order_arrived(&on(X), 1), 1, "at most the limit per unit");
@@ -76,41 +77,20 @@ fn only_the_ordering_machines_order_is_read() {
 }
 
 #[test]
-fn a_delivery_to_the_manager_is_p_and_to_a_worker_its_machines() {
+fn a_message_to_the_manager_names_p_and_one_to_a_worker_its_machine() {
     let h = node(H);
     let x = node(X);
     let q = x.post(&on(X), &lead(), intent_main(), "please merge", to_manager(), AuthorTurn(None)).unwrap();
     x.carry(&h, &m(X));
-    let d = h.next(&manager()).unwrap().key;
-    assert_eq!(d.message, q);
-    let before = h.packets(&p());
-    assert_eq!(h.accept(&Side::Project, &d, &manager(), 1, Accept::Accepted), Ok(Taken::Accepted));
-    assert_eq!(h.packets(&p()), before + 1);
-    h.carry(&x, &p());
-    assert_eq!(x.receipt(&q).unwrap().progress, Progress::Accepted);
+    let at_p = h.read(|v| h.chat.addressed(v, &Side::Project, Source::Machine, None, 10)).unwrap();
+    assert_eq!(at_p.iter().map(|a| (a.message.clone(), a.side.clone())).collect::<Vec<_>>(), vec![(q, Side::Project)]);
 
     let w = h.post(&Side::Project, &user(), intent_main(), "for the worker", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
     h.carry(&x, &p());
-    let before = x.packets(&m(X));
-    x.accept(&on(X), &key(&w, WORKER), &worker(), 1, Accept::Accepted).unwrap();
-    assert_eq!(x.packets(&m(X)), before + 1);
+    let at_x = x.read(|v| x.chat.addressed(v, &on(X), Source::Project, None, 10)).unwrap();
+    assert_eq!(at_x.iter().map(|a| a.message.clone()).collect::<Vec<_>>(), vec![w]);
     let u = x.post(&on(X), &lead(), intent_main(), "for the user", to_user(), AuthorTurn(None)).unwrap();
-    assert_eq!(x.receipt(&u), None, "the user as recipient has no delivery");
-}
-
-#[test]
-fn a_receipt_written_by_another_side_is_not_read() {
-    let h = node(H);
-    let x = node(X);
-    let w = h.post(&Side::Project, &user(), intent_main(), "for the worker", to(WORKER, on(X)), AuthorTurn(None)).unwrap();
-    h.carry(&x, &p());
-    let d = key(&w, WORKER);
-    assert!(h.accept(&on(H), &d, &worker(), 1, Accept::Accepted).is_err(), "H cannot write X's receipt");
-    x.accept(&on(X), &d, &worker(), 1, Accept::Accepted).unwrap();
-    x.carry(&h, &m(X));
-    assert_eq!(h.receipt(&w).unwrap().progress, Progress::Accepted);
-    assert_eq!(h.in_progress(&on(H)), vec![], "H lists only its own receipts");
-    assert_eq!(x.in_progress(&on(X)).len(), 1);
+    assert_eq!(x.read(|v| x.chat.addressed_one(v, &u)).unwrap(), None, "the user as recipient has no delivery");
 }
 
 #[test]

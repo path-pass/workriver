@@ -7,6 +7,18 @@
     "generation": 2,
     "harness": "codex",
     "turn": 0,
+    "carries": {
+      "what": [
+        "prompt",
+        "stop",
+        "answer",
+        "close"
+      ],
+      "answers": [
+        "option",
+        "form"
+      ]
+    },
     "pending": [],
     "head": 41
   }

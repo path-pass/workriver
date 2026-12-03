@@ -10,7 +10,7 @@
 use workriver::access::chat::{self, Place, Scope};
 use workriver::access::{AgentRef, AgentRow, BlindTask, Caller, Connection, Error, Facts, Principal, Role};
 use workriver::agents::{self, AccessFacts};
-use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
+use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use workriver::inputs::Counter;
 use workriver_chat::{self as wc, Chat, Ord};
 use workriver::merges::Merges;
@@ -18,7 +18,7 @@ use workriver::projects::{Here, Model};
 use workriver::work::{AgentFacts, Life, Others, Work};
 use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
 use workriver_store::{Sqlite, Unit, View, fault};
-use workriver_unit::{Backend, Fault, FaultKind, Side};
+use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
 use super::{Calling, Node};
 
@@ -26,10 +26,8 @@ use super::{Calling, Node};
 pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
-         CREATE TABLE stand_order(
-            id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
-            turn INTEGER NOT NULL, state TEXT NOT NULL, result TEXT);
-         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);",
+         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);
+         CREATE TABLE stand_fence(agent_id TEXT NOT NULL, generation INTEGER NOT NULL, PRIMARY KEY (agent_id, generation));",
     )
 }
 
@@ -79,6 +77,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'sta
         (Some("merge"), _) if text.starts_with("Your turn") => "merge_turn",
         (Some("merge"), _) => "merge_returned",
         (Some("merge_result"), _) => "merge_result",
+        (Some("delivery_failed"), _) => "delivery_failed",
         (Some(other), _) => panic!("a record kind no post writes: {other}"),
         (None, _) => "text",
     }
@@ -105,11 +104,11 @@ impl Stand {
 }
 
 impl Facts<Sqlite> for Stand {
-    fn agent(&self, view: &View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
+    fn agent(&self, view: &View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault> {
         AccessFacts { b: self.b }.agent(view, id)
     }
 
-    fn blind(&self, view: &View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
+    fn blind(&self, view: &View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
         AccessFacts { b: self.b }.blind(view, agent)
     }
 
@@ -130,33 +129,26 @@ impl agents::Others<Sqlite> for Stand {
         self.flag(view, &format!("waits:{agent}"))
     }
 
-    /// The stand-in `inputs`' stops in progress for that generation: owed to its sidecar.
-    fn owed(&self, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<agents::Request>, Fault> {
-        let mut st = view.conn().prepare("SELECT id, turn FROM stand_order WHERE agent_id = ?1 AND generation = ?2 AND state = 'accepted' ORDER BY rowid").map_err(fault)?;
-        let rows = st.query_map(rusqlite::params![agent.as_str(), generation], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
-        Ok(rows.into_iter().map(|(id, turn)| agents::Request { action: agents::ActionId::order(&id), generation, what: agents::Asked::Stop { turn } }).collect())
+    /// The stand-in `inputs`: a take-back asked of a thing with a row (`void:<thing>`).
+    fn void(&self, view: &View<'_>, d: &workriver::delivery::Delivery) -> Result<bool, Fault> {
+        self.flag(view, &format!("void:{}", d.thing))
     }
 
-    /// The stand-in `inputs`' local `order_receipt` of a teamlead's stop, `accepted`.
-    fn accept_stop(&self, unit: &mut Unit<'_>, agent: &AgentId, generation: u32, turn: u32) -> Result<agents::ActionId, Fault> {
-        let id = workriver_unit::new_id();
-        unit.conn()
-            .execute("INSERT INTO stand_order(id, agent_id, generation, turn, state) VALUES (?1, ?2, ?3, ?4, 'accepted')", rusqlite::params![id, agent.as_str(), generation, turn])
-            .map_err(fault)?;
-        Ok(agents::ActionId::order(&id))
+    /// The stand-in `inputs`: every answer is the option `accept`.
+    fn answer(&self, _: &View<'_>, d: &workriver::delivery::Delivery) -> Result<Option<workriver::delivery::Answer>, Fault> {
+        Ok(d.request.map(|_| workriver::delivery::Answer::Option("accept".into())))
     }
 
-    /// The stand-in `inputs` takes a stop's outcome: no longer owed, with the outcome as said;
-    /// a turn's end that names the stop says it stopped the turn.
-    fn evidence(&self, unit: &mut Unit<'_>, _: &AgentId, _: u32, notice: &agents::Notice) -> Result<(), Fault> {
-        let (action, result) = match notice {
-            agents::Notice::Outcome { action, how } => (action, format!("{how:?}")),
-            agents::Notice::TurnEnded { stopped_by: Some(action), .. } => (action, "stopped".to_string()),
-            _ => return Ok(()),
-        };
-        let Some(id) = action.as_str().strip_prefix("order:") else { return Ok(()) };
-        unit.conn().execute("UPDATE stand_order SET state = 'done', result = coalesce(result, ?2) WHERE id = ?1", rusqlite::params![id, result]).map_err(fault)?;
-        Ok(())
+    /// The stand-in `inputs`: a request ended (`ended:<n>`) or answered (`answered:<n>`).
+    fn request_gone(&self, view: &View<'_>, d: &workriver::delivery::Delivery) -> Result<Option<workriver::delivery::Reason>, Fault> {
+        let Some(r) = d.request else { return Ok(None) };
+        Ok(if self.flag(view, &format!("answered:{r}"))? {
+            Some(workriver::delivery::Reason::AlreadyAnswered)
+        } else if self.flag(view, &format!("ended:{r}"))? {
+            Some(workriver::delivery::Reason::RequestEnded)
+        } else {
+            None
+        })
     }
 }
 
@@ -247,6 +239,14 @@ impl Node {
         a
     }
 
+    /// T6a's part that is `agents`': a worker's row made for a blind review, which names it
+    /// for the row's whole life (a fixture of `agents`' table).
+    pub fn put_blind_worker(&self, project: &ProjectId, intent: &IntentId, task: &TaskId, model: &Model) -> AgentRef {
+        let a = self.put_agent(Role::Worker, project, Some(intent), &self.me.clone(), model);
+        self.local("UPDATE agent SET blind_task_id = ?2 WHERE id = ?1", &[&a.id.as_str(), &task.as_str()]);
+        a
+    }
+
     /// An agent's caller from a real token, bound with the stand-ins' facts (its row and
     /// blind review as they are when the call binds).
     pub fn caller_of(&self, a: &AgentRef) -> Calling {
@@ -332,16 +332,6 @@ impl Node {
     /// The teamlead rows `agents` holds for an intent: (id, generation, life).
     pub fn teamleads(&self, intent: &IntentId) -> Vec<(AgentId, u32, Life)> {
         self.b.read(|v| agents::facts_of(self.b, v, intent)).unwrap().into_iter().filter(|a| a.agent.role == Role::Teamlead).map(|a| (a.agent.id, a.agent.generation, a.life)).collect()
-    }
-
-    /// The stand-in `inputs`' stops: (action, state, result, agent, generation).
-    pub fn orders(&self) -> Vec<(agents::ActionId, String, Option<String>, AgentId, u32)> {
-        let raw = self.raw();
-        let mut st = raw.prepare("SELECT id, state, result, agent_id, generation FROM stand_order ORDER BY rowid").unwrap();
-        st.query_map([], |r| Ok((agents::ActionId::order(&r.get::<_, String>(0)?), r.get(1)?, r.get(2)?, AgentId::parse(&r.get::<_, String>(3)?).unwrap(), r.get(4)?)))
-            .unwrap()
-            .collect::<SqlResult<Vec<_>>>()
-            .unwrap()
     }
 
     /// A write to the stand-ins' local tables, in a unit of this machine.

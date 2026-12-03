@@ -14,7 +14,7 @@ use workriver_chat::Chat;
 use workriver::projects::{self, Here, How, Machine, PageMachine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite::{self, Result as SqlResult};
 use workriver_store::{Schema, Sqlite, Stream, Version, View};
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault, Read, Side};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
 pub const B: &str = "0193a000-0000-7000-8000-00000000000b";
@@ -22,6 +22,8 @@ pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 
 pub mod stand;
 pub mod world;
+pub mod deliver;
+pub mod doc;
 
 pub use stand::Stand;
 
@@ -50,7 +52,7 @@ fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
 /// The modules' schema as `node` puts it together: chat's whole share is one call.
 pub fn schema() -> Schema {
     let tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1, workriver::agents::sqlite::V1].concat();
-    Schema::new(vec![Version { tables, step: v1 }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap()
+    Schema::new(vec![Version { tables, step: v1 }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap().with_part(workriver::delivery::sqlite::part()).unwrap()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests
@@ -63,12 +65,12 @@ pub struct TestFacts {
 }
 
 impl Facts<Sqlite> for TestFacts {
-    fn agent(&self, _: &View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
-        Ok(self.agents.lock().unwrap().get(id).cloned())
+    fn agent(&self, _: &View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault> {
+        Ok(self.agents.lock().unwrap().get(id).cloned().map_or_else(|| Read::NotHere(format!("agent {id}")), Read::Here))
     }
 
-    fn blind(&self, _: &View<'_>, agent: &AgentId) -> Result<Option<BlindTask>, Fault> {
-        Ok(self.blind.lock().unwrap().get(agent).cloned())
+    fn blind(&self, v: &View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
+        self.agent(v, agent)?.and_then(|_| Ok(Read::Here(self.blind.lock().unwrap().get(agent).cloned())))
     }
 
     fn registered(&self, _: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {

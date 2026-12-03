@@ -2,10 +2,10 @@
   "jsonrpc": "2.0",
   "method": "outcome",
   "params": {
-    "seq": 53,
-    "action": "order:o6",
+    "seq": 57,
+    "action": "order:o4",
     "how": {
-      "not_written": "not_supported"
+      "not_written": "in_progress"
     }
   }
 }

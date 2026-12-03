@@ -314,10 +314,6 @@ pub trait Port: Backend {
     fn implementations_page(&self, own: Own, view: &Self::View<'_>, line: &LineId, after: Option<(i64, &TaskId)>, limit: u32) -> Result<Vec<Task>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.
     fn last_task_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
-    /// The blind tasks `agent` holds that are not delivered or dropped.
-    /// Needs: read in a unit, no other unit gives it one before that unit commits (at most
-    /// one).
-    fn blind_held(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
     /// The tasks `agent` holds that are `doing`, by id.
     fn doing_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
     /// The tasks `agent` holds that are `todo` or `doing`, by id.

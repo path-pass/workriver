@@ -27,12 +27,8 @@ use crate::write::WriteTx;
 
 type Listener = dyn Fn(&[&str]) + Send + Sync;
 
-type Before = dyn Fn() + Send + Sync;
-
 thread_local! {
     static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
-    /// The thread runs the hook of [`Sqlite::before_unit`]: its own units call it no more.
-    static IN_BEFORE: Cell<bool> = const { Cell::new(false) };
 }
 
 struct Callback(bool);
@@ -47,15 +43,6 @@ impl Callback {
             return Err(Fault::new(FaultKind::Refused, "use the unit or view supplied to this callback"));
         }
         Ok(())
-    }
-}
-
-/// Ends [`Sqlite::before_unit`]'s hook on its thread, also when it panics.
-struct Reset;
-
-impl Drop for Reset {
-    fn drop(&mut self) {
-        IN_BEFORE.set(false);
     }
 }
 
@@ -76,7 +63,6 @@ pub struct Sqlite {
     /// apply).
     derived: Arc<[&'static str]>,
     listeners: RwLock<Vec<Arc<Listener>>>,
-    before: RwLock<Option<Arc<Before>>>,
 }
 
 /// One write of the SQLite backend: the store's write transaction, the side it was opened
@@ -138,7 +124,6 @@ impl Backend for Sqlite {
     /// which must be this machine's. Runs `f` once.
     fn write<T, E: From<Fault>>(&self, side: &Side, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
         Callback::check()?;
-        self.before();
         let stream = match side {
             Side::Project => Stream::PROJECT,
             Side::Machine(id) => Stream::machine(id),
@@ -161,7 +146,6 @@ impl Backend for Sqlite {
     /// A reader of its own, in one read transaction: it runs beside the writes.
     fn read<T, E: From<Fault>>(&self, f: impl Fn(&View<'_>) -> Result<T, E>) -> Result<T, E> {
         Callback::check()?;
-        self.before();
         let fault = |e: Error| E::from(Fault::from(e));
         let conn = self.read.reader().map_err(fault)?;
         let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Deferred).map_err(|e| fault(e.into()))?;
@@ -183,7 +167,7 @@ impl Sqlite {
     pub fn open(path: &Path, machine: &MachineId, schema: &Schema) -> Result<Sqlite> {
         let store = Store::open(path, machine, schema)?;
         let (read, me, version, derived) = (store.read_handle(), store.machine().clone(), store.schema_version(), Arc::clone(&store.derived));
-        Ok(Sqlite { store: Mutex::new(store), read, me, version, derived, listeners: RwLock::new(Vec::new()), before: RwLock::new(None) })
+        Ok(Sqlite { store: Mutex::new(store), read, me, version, derived, listeners: RwLock::new(Vec::new()) })
     }
 
     /// Whether `table` is registered as derived in this store: an adapter that keeps derived
@@ -197,24 +181,6 @@ impl Sqlite {
     /// (also when it made no packet). A listener only passes the notice on.
     pub fn on_commit(&self, f: impl Fn(&[&str]) + Send + Sync + 'static) {
         self.listeners.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(f));
-    }
-
-    /// Calls `f` as each unit, read or write, is about to begin: on the calling thread,
-    /// outside the store's lock and outside any unit, so `f` may commit units of its own (its
-    /// units do not call it again). The boundary between two units is where another writer
-    /// may commit; a test puts its writes there. Replaces the one set before.
-    pub fn before_unit(&self, f: impl Fn() + Send + Sync + 'static) {
-        *self.before.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(f));
-    }
-
-    fn before(&self) {
-        if IN_BEFORE.get() {
-            return;
-        }
-        let Some(f) = self.before.read().unwrap_or_else(PoisonError::into_inner).clone() else { return };
-        IN_BEFORE.set(true);
-        let _reset = Reset;
-        f();
     }
 
     /// This machine's own stream.

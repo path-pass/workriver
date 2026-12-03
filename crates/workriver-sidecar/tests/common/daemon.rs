@@ -18,7 +18,7 @@ use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
 #[derive(Clone, Debug)]
 pub enum Got {
     Connected(u64),
-    Frame(u64, ToDaemon),
+    Frame(u64, Box<ToDaemon>),
     /// A frame it could not read, as it came.
     Unknown(u64, String),
     Closed(u64),
@@ -137,7 +137,7 @@ impl Daemon {
                             match m {
                                 Message::Text(t) => {
                                     let _ = got.send(match ToDaemon::decode(&t) {
-                                        Decoded::Known(f) => Got::Frame(conn, f),
+                                        Decoded::Known(f) => Got::Frame(conn, Box::new(f)),
                                         Decoded::Unknown { .. } => Got::Unknown(conn, t.to_string()),
                                     });
                                 }
@@ -187,14 +187,14 @@ impl Daemon {
     /// Waits for a frame that matches `pred`.
     pub fn frame(&mut self, within: Duration, pred: impl Fn(&ToDaemon) -> bool) -> Option<ToDaemon> {
         match self.wait(within, |g| matches!(g, Got::Frame(_, f) if pred(f)))? {
-            Got::Frame(_, f) => Some(f),
+            Got::Frame(_, f) => Some(*f),
             _ => None,
         }
     }
 
     pub fn frames(&self) -> Vec<ToDaemon> {
         self.log.iter().filter_map(|g| match g {
-            Got::Frame(_, f) => Some(f.clone()),
+            Got::Frame(_, f) => Some((**f).clone()),
             _ => None,
         }).collect()
     }

@@ -14,6 +14,11 @@
 //! core returned, what its file holds, what the harness itself read and said, what signals its
 //! processes got, and what the process table shows. None of them names a scenario: each says
 //! what must always hold.
+//!
+//! The daemon here hands a new prompt only in answer to a `take` that said `free`, as the
+//! keeper does (delivery.md, B4); some of those it delivers late, after the situation may
+//! have changed. Every other request it sends when it likes: a stop, an answer, a close, one
+//! asked again, a set of `owed`.
 
 mod common;
 
@@ -161,9 +166,22 @@ struct History {
     cursor: Option<u64>,
     next_id: u32,
     asked: Vec<Request>,
+    /// Prompts handed in answer to a free `take` and not yet delivered.
+    in_flight: Vec<Request>,
+    /// The input being given came from `owed`, or delivered a prompt in flight: a prompt it
+    /// writes may join a running turn (sidecar.md 15.6).
+    late_ask: bool,
+    /// Refused with a `then` other than `stay`: it takes nothing again.
+    no_take: bool,
+    /// The present connection was refused: it binds nothing, and carries nothing more.
+    refused_here: bool,
+    /// The `ask` being given answered a `take` that said `free`.
+    ask_free: bool,
     // What was checked.
     close_read: bool,
     prompt_writes: HashMap<String, usize>,
+    /// The stops whose interrupt was written.
+    stop_writes: HashSet<String>,
     possibly: HashSet<String>,
     /// The harness turns the stops written in each span named.
     stop_turn: HashMap<String, Vec<String>>,
@@ -256,8 +274,14 @@ impl History {
             cursor: None,
             next_id: 0,
             asked: Vec::new(),
+            in_flight: Vec::new(),
+            late_ask: false,
+            no_take: false,
+            refused_here: false,
+            ask_free: false,
             close_read: false,
             prompt_writes: HashMap::new(),
+            stop_writes: HashSet::new(),
             possibly: HashSet::new(),
             stop_turn: HashMap::new(),
             outcomes_seen: 0,
@@ -615,7 +639,7 @@ impl History {
         self.next_id += 1;
         let g = self.generation;
         let id = self.next_id;
-        let req = match self.rng.u8(..20) {
+        match self.rng.u8(..20) {
             0..=9 => {
                 let text = if self.focus || self.rng.bool() { "p".repeat(self.rng.usize(70_000..200_000)) } else { "p".into() };
                 prompt(&format!("prompt:m{id}/human"), g, &text)
@@ -637,9 +661,26 @@ impl History {
             17 => Request { action: format!("order:u{id}"), generation: g, what: What::Unsupported(json!({"rewind": {}})) },
             18 => prompt(&format!("prompt:m{id}/human"), g + 1, "other generation"),
             _ => close(g),
-        };
-        self.asked.push(req.clone());
-        req
+        }
+    }
+
+    /// The latest `take` of the present connection said `free`.
+    fn free(&self) -> bool {
+        self.r.sent[self.since.min(self.r.sent.len())..].iter().rev().find_map(|f| match f {
+            ToDaemon::Take { free, .. } => Some(*free),
+            _ => None,
+        }) == Some(true)
+    }
+
+    fn ask(&mut self, req: Request, late: bool) {
+        if !self.asked.iter().any(|q| q.action == req.action) {
+            self.asked.push(req.clone());
+        }
+        self.late_ask = late;
+        self.ask_free = late || self.free();
+        self.input(Input::Frame(FromDaemon::Ask { request: req }));
+        self.late_ask = false;
+        self.ask_free = false;
     }
 
     fn connect(&mut self, owed: Vec<Request>) {
@@ -647,7 +688,9 @@ impl History {
         self.check_hello();
         self.connected = true;
         self.since = self.r.sent.len();
+        self.late_ask = true;
         self.input(Input::Frame(FromDaemon::Owed { requests: owed }));
+        self.late_ask = false;
         let head = Reader::open(&self.r.path).map(|r| r.head().unwrap()).unwrap_or(0);
         let after = if head == 0 { 0 } else { self.rng.u64(0..=head) };
         self.after = Some(after);
@@ -710,17 +753,39 @@ impl History {
                 let req = if self.focus && pending && self.rng.u8(..3) == 0 {
                     close(self.generation)
                 } else if !self.asked.is_empty() && self.rng.u8(..5) == 0 { self.asked[self.rng.usize(..self.asked.len())].clone() } else { self.new_request() };
-                self.input(Input::Frame(FromDaemon::Ask { request: req }));
+                let new = !self.asked.iter().any(|q| q.action == req.action);
+                if new && matches!(req.what, What::Prompt { .. }) && req.generation == self.generation {
+                    // A new prompt is handed only to a free `take`; now, or delivered later.
+                    if self.free() {
+                        if self.rng.u8(..4) == 0 {
+                            self.in_flight.push(req);
+                        } else {
+                            self.ask(req, false);
+                        }
+                    }
+                } else {
+                    self.ask(req, false);
+                }
             }
             25..=27 if self.connected => {
                 let owed: Vec<Request> = self.asked.iter().filter(|_| self.rng.bool()).cloned().collect();
+                self.late_ask = true;
                 self.input(Input::Frame(FromDaemon::Owed { requests: owed }));
+                self.late_ask = false;
+            }
+            52..=54 if self.connected && self.events_sent && !self.in_flight.is_empty() => {
+                let req = self.in_flight.remove(0);
+                self.ask(req, true);
             }
             28 if self.rng.u8(..8) == 0 => self.harness_dies(),
             29 if self.rng.u8(..10) == 0 => self.input(Input::Signal),
             30 if self.rng.u8(..4) == 0 && self.connected && self.events_sent => {
                 let then = ["close", "after_turn", "stay", "unknown"][self.rng.usize(..4)];
                 self.input(Input::Frame(FromDaemon::Refused { reason: "protocol".into(), speaks: Some(vec![2]), then: Some(then.into()) }));
+                self.refused_here = true;
+                if then != "stay" {
+                    self.no_take = true;
+                }
                 self.disconnect();
             }
             31 if self.rng.u8(..12) == 0 && self.h.leader && !self.h.closed_its_input && self.fence.is_none() => {
@@ -745,7 +810,7 @@ impl History {
                 // The daemon publishes again what it knows, many at once.
                 for _ in 0..self.rng.usize(50..300) {
                     let req = self.asked[self.rng.usize(..self.asked.len())].clone();
-                    self.input(Input::Frame(FromDaemon::Ask { request: req }));
+                    self.ask(req, false);
                 }
             }
             51 if self.rng.u8(..4) == 0 && self.h.up && self.h.leader => {
@@ -980,13 +1045,16 @@ impl History {
                         if !self.possibly.contains(a) {
                             self.violate("record", &format!("{a} written without its possibly_issued committed"));
                         }
-                        // Never a prompt while a harness turn runs or a request is open,
-                        // as the harness told the core.
-                        if self.h.running.is_some() || !self.h.requests.is_empty() {
-                            self.violate("busy", &format!("a prompt written while {:?} runs and {:?} are open", self.h.running, self.h.requests));
+                        // A prompt joins a running turn, or comes while a request is open, only
+                        // when it was handed before the situation changed or `owed` gave it
+                        // (sidecar.md 15.6): never on an `ask` that answered a `take` saying
+                        // `free` while the core knew it was not.
+                        if (self.h.running.is_some() || !self.h.requests.is_empty()) && !self.late_ask && !self.ask_free {
+                            self.violate("busy", &format!("a prompt written while {:?} runs and {:?} are open, on an ask that answered no free take", self.h.running, self.h.requests));
                         }
                     }
                     if v["t"] == "stop" {
+                        self.stop_writes.insert(a.clone());
                         // The span this stop's write is in: the last one begun.
                         let span = all_rows(&self.r).iter().filter(|r| r.generation == self.generation && r.kind == "turn" && r.body["phase"] == "started").map(|r| r.turn).max().unwrap_or(0);
                         self.stop_turn.entry(span.to_string()).or_default().push(v["turn"].as_str().unwrap().to_owned());
@@ -1071,10 +1139,12 @@ impl History {
         let want: Vec<Value> = rows.iter().filter(|r| r.generation == self.generation && r.seq > from && r.seq <= head).filter_map(expected_notice).collect();
         let sent: Vec<Value> = self.r.sent[self.since..]
             .iter()
-            .filter(|f| !matches!(f, ToDaemon::Outcome { again: true, .. } | ToDaemon::Hello(_) | ToDaemon::Busy { .. } | ToDaemon::Head { .. }))
+            .filter(|f| !matches!(f, ToDaemon::Outcome { again: true, .. } | ToDaemon::Hello(_) | ToDaemon::Take { .. } | ToDaemon::Head { .. }))
             .map(|f| shape(&serde_json::from_str::<Value>(&f.encode()).unwrap()))
             .collect();
-        let cut = matches!((self.exit_at, self.budget), (Some(x), Some(b)) if x >= b);
+        // A refused connection is no binding: it carries nothing after its refusal, and the
+        // rest comes at the next binding's `events` (3.2).
+        let cut = matches!((self.exit_at, self.budget), (Some(x), Some(b)) if x >= b) || std::mem::take(&mut self.refused_here);
         let ok = if cut { want.starts_with(&sent) } else { sent == want };
         if !ok {
             self.violate("replay", &format!("the connection carried\n{sent:?}\nwhere the file says\n{want:?}\n(after {after}, floor {floor}, head {head}, exit {:?} before the close's time was up: {})", self.exit_at.map(|x| x.duration_since(self.budget.unwrap_or(x))), !cut));
@@ -1124,26 +1194,16 @@ impl History {
             match serde_json::from_value::<How>(r.body["how"].clone()).unwrap() {
                 How::Done(Done::Answered) => self.check_answer_evidence(&action, &rows),
                 How::Done(Done::Interrupted { turn }) => {
-                    // A stop of a span is interrupted only if an interrupt written in that span
-                    // named a harness turn the harness reported interrupted.
+                    // "The interrupt was written" (delivery.md 5.1): this stop's own, in that
+                    // span.
                     let named = self.stop_turn.get(&turn.to_string()).cloned().unwrap_or_default();
-                    if !named.iter().any(|t| self.h.interrupted.contains(t)) {
-                        self.violate("interrupt", &format!("{action} claims span {turn} interrupted; its interrupts named {named:?}, the harness reported {:?}", self.h.interrupted));
+                    if !self.stop_writes.contains(&action) || named.is_empty() {
+                        self.violate("interrupt", &format!("{action} claims its interrupt of span {turn} was written; the stops written there named {named:?}"));
                     }
                 }
-                How::Done(Done::AlreadyEnded) if !self.close_read && self.ending.is_none() && self.h.leader => {
-                    // A stop whose interrupt named the harness turn that still runs has not
-                    // found that turn ended.
-                    let span = self.asked.iter().find(|q| q.action == action).and_then(|q| match q.what {
-                        What::Stop { turn } => Some(turn),
-                        _ => None,
-                    });
-                    let named = span.and_then(|s| self.stop_turn.get(&s.to_string())).cloned().unwrap_or_default();
-                    if let Some(t) = &self.h.running
-                        && named.contains(t)
-                    {
-                        self.violate("stop", &format!("{action} says its turn already ended while the harness turn {t} its interrupt named still runs"));
-                    }
+                How::Done(Done::AlreadyEnded) if self.stop_writes.contains(&action) => {
+                    // "Nothing was written": not for a stop whose interrupt was.
+                    self.violate("stop", &format!("{action} says nothing was written, and its interrupt was"));
                 }
                 _ => {}
             }
@@ -1187,6 +1247,8 @@ impl History {
         {
             self.violate("fence", &format!("the harness read {} bytes; {fence} were in its pipe when the file first said a close was under way", self.h.read_bytes));
         }
+        self.check_holds();
+        self.check_take();
     }
 
     /// An answer is taken as given only on the harness's evidence (5.5): `proved` after it
@@ -1229,7 +1291,6 @@ impl History {
         if self.r.exited.is_none() {
             let owed: Vec<Request> = self.asked.iter().filter(|r| r.what != What::Close).cloned().collect();
             self.connect(owed);
-            self.check_held();
             self.input(Input::Frame(FromDaemon::Owed { requests: vec![close(self.generation)] }));
             for _ in 0..400 {
                 if self.r.exited.is_some() {
@@ -1271,29 +1332,68 @@ impl History {
         }
     }
 
-    /// With a compatible daemon bound, the harness up and nothing under way, no prompt the
-    /// daemon owes is left unwritten.
-    fn check_held(&self) {
-        if !self.h.leader || self.ending.is_some() || self.h.quota || self.close_read || self.r.exited.is_some() {
-            return;
+    /// The sidecar holds nothing that waits (decision 104): after every step, each request
+    /// of this generation it read has an outcome or its mark. So every `ask` ends in exactly
+    /// one report or in a recorded mark.
+    fn check_holds(&self) {
+        let Ok(conn) = rusqlite::Connection::open(&self.r.path) else { return };
+        let held: Vec<String> = conn
+            .prepare("SELECT id FROM action WHERE generation = ?1 AND state = 'accepted' AND outcome IS NULL")
+            .and_then(|mut s| s.query_map([self.generation], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+            .unwrap_or_default();
+        if !held.is_empty() {
+            self.violate("holds", &format!("requests read and held: {held:?}"));
         }
+    }
+
+    /// The situation as the file and the harness show it: free, the open span, the open
+    /// requests. None when the harness is not up for the core.
+    fn situation(&self) -> Option<(bool, Option<u32>, Vec<u64>)> {
         let rows = all_rows(&self.r);
         let mine: Vec<&Row> = rows.iter().filter(|r| r.generation == self.generation).collect();
-        let started = mine.iter().filter(|r| r.kind == "turn" && r.body["phase"] == "started").count();
-        let ended: HashSet<u32> = mine.iter().filter(|r| r.kind == "turn" && r.body["phase"] == "ended").map(|r| r.turn).collect();
-        if started > ended.len() {
+        // Up as the core knows it: it said up, and no close was read and no end begun by the
+        // core (a harness that died is up for it until it hears so).
+        let up = mine.iter().any(|r| r.kind == "launch") && !mine.iter().any(|r| r.kind == "stopped" || r.kind == "closed") && !self.close_read;
+        if !up {
+            return None;
+        }
+        let mut turn = None;
+        for r in &mine {
+            match (r.kind.as_str(), r.body["phase"].as_str()) {
+                ("turn", Some("started")) => turn = Some(r.turn),
+                ("turn", Some("ended")) if Some(r.turn) == turn => turn = None,
+                _ => {}
+            }
+        }
+        let settled: HashSet<u64> = mine.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
+        let open: Vec<u64> = mine.iter().filter(|r| r.kind == "request" && !settled.contains(&r.seq)).map(|r| r.seq).collect();
+        let quota = mine.iter().rev().find(|r| r.kind == "quota").is_some_and(|_| self.h.quota);
+        Some((turn.is_none() && !quota, turn, open))
+    }
+
+    /// A take follows every change of situation: bound, with room in the window, the latest
+    /// `take` of the connection says the situation as it is.
+    fn check_take(&self) {
+        if !self.connected || !self.events_sent || self.no_take || self.r.exited.is_some() || (!self.r.drains && self.handed - self.taken >= workriver_sidecar::core::WINDOW as u64) {
             return;
         }
-        let conn = rusqlite::Connection::open(&self.r.path).unwrap();
-        let held: Vec<String> = conn
-            .prepare("SELECT id FROM action WHERE generation = ?1 AND kind = 'prompt' AND state = 'accepted' AND outcome IS NULL")
-            .unwrap()
-            .query_map([self.generation], |r| r.get(0))
-            .unwrap()
-            .filter_map(Result::ok)
-            .collect();
-        if !held.is_empty() {
-            self.violate("held", &format!("prompts held while nothing is under way and the daemon is bound: {held:?}"));
+        // A sidecar that said its last word (`stopped`, `closed`) takes nothing more.
+        if all_rows(&self.r).iter().any(|r| r.generation == self.generation && (r.kind == "stopped" || r.kind == "closed")) {
+            return;
+        }
+        let want = self.situation().unwrap_or((false, None, Vec::new()));
+        let last = self.r.sent[self.since.min(self.r.sent.len())..].iter().rev().find_map(|f| match f {
+            ToDaemon::Take { free, turn, open } => Some((*free, *turn, open.clone())),
+            _ => None,
+        });
+        if last.as_ref() != Some(&want) {
+            if std::env::var("SIDECAR_SEED").is_ok() {
+                for f in &self.r.sent[self.r.sent.len().saturating_sub(12)..] {
+                    eprintln!("sent {f:?}");
+                }
+                eprintln!("handed {} taken {} close_read {} ending {}", self.handed, self.taken, self.close_read, self.ending.is_some());
+            }
+            self.violate("take", &format!("the latest take is {last:?} where the situation is {want:?}"));
         }
     }
 }
@@ -1307,12 +1407,13 @@ fn expected_notice(r: &Row) -> Option<Value> {
         "stopped" => json!({"method": "stopped", "seq": r.seq}),
         "quota" => json!({"method": "quota", "seq": r.seq}),
         "outcome" => json!({"method": "outcome", "seq": r.seq, "action": b["action"], "how": b["how"]}),
-        "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn, "by_action": b["by_action"], "stopped_by": b["stopped_by"]}),
+        "turn" if b["phase"] == "ended" => json!({"method": "turn_ended", "seq": r.seq, "turn": r.turn, "stopped_by": b["stopped_by"]}),
         "request" => json!({"method": "pending_added", "seq": r.seq, "request": r.seq, "kind": b["kind"]}),
         "settled" => json!({"method": "pending_settled", "seq": r.seq, "request": b["request"], "how": b["how"]}),
         "notice" if b["show"] == true => json!({"method": "notice", "seq": r.seq}),
         "compacted" => json!({"method": "compacted", "seq": r.seq}),
         "closed" => json!({"method": "closed", "seq": r.seq}),
+        "used" => json!({"method": "used", "seq": r.seq, "action": b["action"], "turn": b["turn"]}),
         _ => return None,
     })
 }
@@ -1324,9 +1425,10 @@ fn shape(f: &Value) -> Value {
     match method {
         "state" => json!({"method": method, "seq": p["seq"], "state": p["state"], "turn": p["turn"]}),
         "outcome" => json!({"method": method, "seq": p["seq"], "action": p["action"], "how": p["how"]}),
-        "turn_ended" => json!({"method": method, "seq": p["seq"], "turn": p["turn"], "by_action": p["by_action"], "stopped_by": p["stopped_by"]}),
+        "turn_ended" => json!({"method": method, "seq": p["seq"], "turn": p["turn"], "stopped_by": p["stopped_by"]}),
         "pending_added" => json!({"method": method, "seq": p["seq"], "request": p["request"], "kind": p["kind"]}),
         "pending_settled" => json!({"method": method, "seq": p["seq"], "request": p["request"], "how": p["how"]}),
+        "used" => json!({"method": method, "seq": p["seq"], "action": p["action"], "turn": p["turn"]}),
         _ => json!({"method": method, "seq": p["seq"]}),
     }
 }
@@ -1356,6 +1458,7 @@ fn rows_of(r: &Rig, raw: bool) -> Vec<Row> {
         out.extend(page.into_iter().map(|i| match i {
             Item::Row(r) => r,
             Item::Large { .. } => panic!("a row too large for a page in a test"),
+            Item::Unreadable { seq } => panic!("row {seq} unreadable in a test"),
         }));
     }
     out
