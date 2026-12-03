@@ -119,8 +119,13 @@ impl Instance {
 
     /// The harness's process, as `harness.json` names it.
     fn harness_pid(&self) -> Option<u32> {
+        self.harness().map(|h| h.0)
+    }
+
+    /// The harness's pid and start time, as harness.json names them.
+    fn harness(&self) -> Option<(u32, u64)> {
         let v: Value = serde_json::from_slice(&std::fs::read(self.dir.join("harness.json")).ok()?).ok()?;
-        v["pid"].as_u64().map(|p| p as u32)
+        Some((u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?))
     }
 
     fn rows(&self) -> Vec<Row> {
@@ -273,8 +278,21 @@ fn outcome(d: &mut Daemon, action: &str) -> How {
 
 fn kill(child: &mut Started, sig: i32) {
     child.own();
-    // SAFETY: signals one child of this process.
-    unsafe { libc::kill(child.id() as i32, sig) };
+    // Only while it is not reaped: its pid is still its own.
+    if child.try_wait().unwrap().is_none() {
+        // SAFETY: signals one child of this process, not reaped.
+        unsafe { libc::kill(child.id() as i32, sig) };
+    }
+}
+
+/// Kills the process named by pid and start time only while it is that process: its start
+/// time read again just before the signal. Whether it was.
+fn kill_named(pid: u32, start: u64) -> bool {
+    if workriver_sidecar::process::start(pid) != Some(start) {
+        return false;
+    }
+    // SAFETY: a process this test started, just checked by its start time.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) == 0 }
 }
 
 // ---- the tests --------------------------------------------------------------------------
@@ -786,16 +804,14 @@ fn a_start_that_fails_ends_the_harness_group() {
         bind(&mut d, vec![]);
         d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })).unwrap_or_else(|| panic!("{point}: no stopped"));
         assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0), "{point}");
-        let member: u32 = std::fs::read_to_string(i.dir.join("member")).unwrap().parse().unwrap();
+        let named = std::fs::read_to_string(i.dir.join("member")).unwrap();
+        let mut named = named.split_whitespace().map(|n| n.parse::<u64>().unwrap());
+        let (member, start) = (named.next().unwrap() as u32, named.next().unwrap());
         let until = Instant::now() + WAIT;
-        while alive(member) && Instant::now() < until {
+        while workriver_sidecar::process::start(member) == Some(start) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let left = alive(member);
-        if left {
-            // SAFETY: the member this test's harness started, named in its file.
-            unsafe { libc::kill(member as i32, libc::SIGKILL) };
-        }
+        let left = kill_named(member, start);
         assert!(!left, "{point}: the member {member} of the harness's group outlived the failed start");
         let stopped = i.rows().into_iter().find(|r| r.kind == "stopped").unwrap();
         assert!(stopped.body["group"]["ended"].as_array().unwrap().iter().any(|p| p["pid"] == member), "{point}: {}", stopped.body);
@@ -813,16 +829,12 @@ fn a_dead_sidecars_guard_ends_its_reparented_harness() {
     // A harness that ignores TERM and outlives its input.
     d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "chatty") });
     assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
-    let harness = i.harness_pid().expect("the harness");
+    let (harness, start) = i.harness().expect("the harness");
     kill(&mut child, libc::SIGKILL);
     child.wait().unwrap();
-    assert!(alive(harness), "the harness went with its sidecar: nothing to test");
+    assert!(workriver_sidecar::process::start(harness) == Some(start), "the harness went with its sidecar: nothing to test");
     drop(child);
-    let left = alive(harness);
-    if left {
-        // SAFETY: the harness this test's sidecar started, as harness.json names it.
-        unsafe { libc::kill(harness as i32, libc::SIGKILL) };
-    }
+    let left = kill_named(harness, start);
     assert!(!left, "the guard left its dead sidecar's harness {harness} running");
 }
 

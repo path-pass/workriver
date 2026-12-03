@@ -73,6 +73,9 @@ stand-in = ["workriver-sidecar/testing"]
 [dev-dependencies]
 jsonschema = { version = "0.61.2", default-features = false }
 workriver = { path = ".", features = ["stand-in"] }
+# A WebSocket client for the entry's refusals and bounds (tests/process.rs, A2 and A3): the one
+# the sidecar's client already brings (0.29.0, MIT, in the lock).
+tokio-tungstenite = "0.29.0"
 
 # N2.2's acceptance through real sidecar processes (sidecar.md 14.1.1): one test binary with a
 # main of its own, which is also the sidecar, the fake harness and a daemon that is killed.

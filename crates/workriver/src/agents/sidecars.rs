@@ -239,19 +239,44 @@ impl Sidecars {
     fn wait_for(&self, mut child: std::process::Child, held: Arc<Held>, agent: AgentId, generation: u32) {
         let queue = self.queue.clone();
         let spawned = std::thread::Builder::new().name("sidecar-child".into()).spawn(move || {
+            let mut reaped = None;
             loop {
                 // SAFETY: waits for one child of this process without reaping it.
                 let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
                 let r = unsafe { libc::waitid(libc::P_PID, held.pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-                if r == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                if r == 0 {
+                    if !matches!(info.si_code, libc::CLD_STOPPED | libc::CLD_CONTINUED | libc::CLD_TRAPPED) {
+                        break;
+                    }
+                    // macOS reports a stop or a continue here too, though only `WEXITED` was
+                    // asked: a stopped child has not exited, and is still the one to kill. The
+                    // report is taken by a wait that asks for no exit, or it comes back at
+                    // once; under the lock `kill` takes, in case that wait reaps after all.
+                    let mut exited = lock(&held.exited);
+                    let mut taken: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                    // SAFETY: as above; it asks for no exit and does not block.
+                    unsafe { libc::waitid(libc::P_PID, held.pid as libc::id_t, &mut taken, libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG) };
+                    if matches!(taken.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
+                        *exited = true;
+                        // SAFETY: `taken` was filled by `waitid` for a child's exit.
+                        reaped = Some((taken.si_code, unsafe { taken.si_status() }));
+                        break;
+                    }
+                    continue;
+                }
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
                     break;
                 }
             }
             *lock(&held.exited) = true;
-            let error = match child.wait() {
-                Ok(s) if s.success() => None,
-                Ok(s) => Some(format!("the sidecar exited: {s}")),
-                Err(e) => Some(format!("the sidecar's exit cannot be read: {e}")),
+            let error = match reaped {
+                Some((libc::CLD_EXITED, 0)) => None,
+                Some((code, status)) => Some(format!("the sidecar exited: code {code}, status {status}")),
+                None => match child.wait() {
+                    Ok(s) if s.success() => None,
+                    Ok(s) => Some(format!("the sidecar exited: {s}")),
+                    Err(e) => Some(format!("the sidecar's exit cannot be read: {e}")),
+                },
             };
             queue.put(Event::ChildExited { agent, child: held.child, generation, error });
         });
@@ -364,14 +389,17 @@ impl Runtime for Sidecars {
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
-        let conns = lock(&self.conns);
+        let mut conns = lock(&self.conns);
         let Some(line) = conns.get(&to) else { return false };
         match line.out.try_send(frame) {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
-                // A sidecar that does not take what it is sent: its connection is dropped (3.1).
+                // A sidecar that does not take what it is sent: its connection is dropped (3.1),
+                // and gone from here at once, so no later frame is taken for it while its task
+                // ends.
                 tracing::warn!(?to, "a sidecar's buffer is full; its connection is ended");
                 line.end.notify_one();
+                conns.remove(&to);
                 false
             }
             Err(mpsc::error::TrySendError::Closed(_)) => false,

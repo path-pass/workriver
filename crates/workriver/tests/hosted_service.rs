@@ -347,7 +347,7 @@ fn a_leftover_process_is_listed_and_ended_only_by_the_user() {
         escaped = std::fs::read_to_string(cwd.join("escaped-pid")).unwrap_or_default().trim().to_string();
         !escaped.is_empty()
     });
-    let system: String = std::fs::read_to_string(cwd.join("escaped-system-pid")).unwrap_or_default().trim().into();
+    let system = named(&cwd.join("escaped-system-pid"));
     let listed = |user: &mut Shell| user.ok("\"$W\" agent processes");
     let running_part = |out: &str| out.split("left over").next().unwrap_or_default().to_string();
     let out = listed(&mut user);
@@ -372,9 +372,7 @@ fn a_leftover_process_is_listed_and_ended_only_by_the_user() {
     assert!(out.contains(&escaped) && out.contains("exited"), "{out}");
     eventually("the leftover is gone", || !Command::new("kill").args(["-0", &escaped]).status().unwrap().success());
     // The system binary's environment is withheld (macOS): it was never listed.
-    if !system.is_empty() {
-        let _ = Command::new("kill").args(["-KILL", &system]).status();
-    }
+    kill_named(system);
 }
 
 #[test]
@@ -394,16 +392,31 @@ fn a_close_receipt_reports_each_marked_process_to_the_user() {
         escaped = std::fs::read_to_string(cwd.join("escaped-pid")).unwrap_or_default().trim().to_string();
         !escaped.is_empty() && user.ok("\"$W\" agent processes").contains(&format!("  {escaped} "))
     });
+    let system = named(&cwd.join("escaped-system-pid"));
     let receipt = user.ok("\"$W\" agent close w --wait");
-    #[cfg(target_os = "macos")]
-    if let Ok(system) = std::fs::read_to_string(cwd.join("escaped-system-pid")) {
-        // macOS withholds this fixture's system binary environment.
-        let _ = Command::new("kill").args(["-KILL", system.trim()]).status();
-    }
+    // macOS withholds this fixture's system binary environment: the close does not find it.
+    kill_named(system);
     let process = format!("process {escaped}: exited");
     assert!(receipt.contains("closed: ended") && receipt.contains(&process), "{receipt}");
     assert!(show(&mut user, "w").contains(&process));
     assert!(w.kinds("agent.closed")[0]["body"]["processes"].as_array().unwrap().contains(&json!({
         "pid": escaped.parse::<u32>().unwrap(), "outcome": "exited",
     })));
+}
+
+/// A fixture's process named by the pid in `path`, with its start time read at once, while it
+/// runs (it was just started and lives for seconds).
+fn named(path: &Path) -> Option<(u32, u64)> {
+    let pid: u32 = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+    Some((pid, workriver_sidecar::process::start(pid)?))
+}
+
+/// Kills that process only while it is that process: its start time read again just before.
+fn kill_named(p: Option<(u32, u64)>) {
+    if let Some((pid, start)) = p
+        && workriver_sidecar::process::start(pid) == Some(start)
+    {
+        // SAFETY: the fixture's process, just checked by its start time.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    }
 }

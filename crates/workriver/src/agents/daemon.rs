@@ -305,6 +305,16 @@ impl Handle {
         Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) }) }
     }
 
+    /// [`Daemon::passes`], for what holds the handle and not the daemon (a runtime of a test).
+    pub fn passes(&self) -> u64 {
+        self.shared.passes.load(Ordering::SeqCst)
+    }
+
+    /// [`Daemon::begun`], likewise.
+    pub fn begun(&self) -> u64 {
+        self.shared.begun.load(Ordering::SeqCst)
+    }
+
     /// A frame a connection's reader authenticated (`Connected`, `Frame`): it waits while
     /// that connection has [`SHARE`] events in the queue. Other events go in at once.
     pub async fn tell(&self, event: Event) {

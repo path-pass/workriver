@@ -432,10 +432,30 @@ pub mod program {
     /// turn that opens a request with the options `accept` and `decline`, and proves the
     /// answer it reads, then ends), `late` (it reads the prompt and says nothing until the file
     /// named by `FAKE_RELEASE` exists, reading on meanwhile; then it says `started` and the
-    /// echo and runs as `hold`: the window before the harness names its turn, decision 137).
+    /// echo and runs as `hold`: the window before the harness names its turn, decision 137),
+    /// `released` (a turn that runs until the file `FAKE_RELEASE` exists, then the model says
+    /// something and it ends). When the file named by `FAKE_DOWN` exists it exits at once, before
+    /// it is up; when the one named by `FAKE_MUTE` exists it never says it is up, and exits as
+    /// soon as the `FAKE_DOWN` file appears.
     /// With `FAKE_LOG` it appends every line it reads, whole or cut short, to that file: what
     /// the harness itself received.
     pub fn fake_harness() -> i32 {
+        let exists = |var: &str| std::env::var(var).is_ok_and(|p| Path::new(&p).exists());
+        if exists("FAKE_DOWN") {
+            return 1;
+        }
+        let mute = exists("FAKE_MUTE");
+        if mute {
+            std::thread::spawn(move || {
+                let until = Instant::now() + Duration::from_secs(60);
+                while Instant::now() < until {
+                    if exists("FAKE_DOWN") {
+                        std::process::exit(1);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+        }
         let stdin = std::io::stdin();
         let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
         let say = |v: Value| {
@@ -444,11 +464,13 @@ pub mod program {
             let _ = o.flush();
         };
         // With FAKE_MEMBER it starts at once a process of its own group that outlives it, and
-        // names it in that file.
+        // names it in that file by pid and start time.
         if let Ok(path) = std::env::var("FAKE_MEMBER") {
             let mut member = Command::new("/bin/sleep").arg("60").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
             let tmp = format!("{path}.tmp");
-            std::fs::write(&tmp, member.id().to_string()).unwrap();
+            // Its pid and start time: whoever ends it later checks it is still this process.
+            let start = crate::process::start(member.id()).map(|s| s.to_string()).unwrap_or_default();
+            std::fs::write(&tmp, format!("{} {start}", member.id())).unwrap();
             std::fs::rename(&tmp, &path).unwrap();
             // Reaped here if it ends while the harness lives; it outlives the harness otherwise.
             std::thread::spawn(move || {
@@ -473,6 +495,7 @@ pub mod program {
             }
             let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
             match v["t"].as_str().unwrap_or_default() {
+                "begin" if mute => {}
                 "begin" => say(json!({"t": "up", "session": format!("s{}", std::process::id()), "model": "fake-1", "version": "0.1"})),
                 "prompt" => {
                     n += 1;
@@ -582,6 +605,22 @@ pub mod program {
                                 let mut o = out.lock().unwrap();
                                 let _ = writeln!(o, "{}", json!({"t": "started", "turn": t}));
                                 let _ = writeln!(o, "{}", json!({"t": "echo", "id": id, "turn": t}));
+                                let _ = o.flush();
+                            });
+                        }
+                        "released" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            let release = std::env::var("FAKE_RELEASE").unwrap();
+                            let out = out.clone();
+                            std::thread::spawn(move || {
+                                let until = Instant::now() + Duration::from_secs(60);
+                                while !Path::new(&release).exists() && Instant::now() < until {
+                                    std::thread::sleep(Duration::from_millis(10));
+                                }
+                                let mut o = out.lock().unwrap();
+                                let _ = writeln!(o, "{}", json!({"t": "output", "turn": t, "text": "hi"}));
+                                let _ = writeln!(o, "{}", json!({"t": "ended", "turn": t, "how": "completed"}));
                                 let _ = o.flush();
                             });
                         }

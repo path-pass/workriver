@@ -16,20 +16,23 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use node::world::World;
 use serde_json::json;
 use workriver::access::{self, Bound, Role};
-use workriver::agents::sidecars::{self, Bounds, Sidecars};
-use workriver::agents::{self, AgentState, Detected, Event, NewWorker, Runtime as _, Timings};
+use workriver::agents::sidecars::{self, Attach, Authenticate, Bounds, Sidecars};
+use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Launch, NewWorker, Observed, Runtime, SweepTarget, Timings};
 use workriver::delivery::{Delivery, NewThing, Order, Origin, Reason, Sender, State};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings, Unbuilt};
 use workriver::projects::PageMachine;
 use workriver_chat::{AuthorTurn, Channel, Place, Places, Recipient, Routing, Scope, Who};
+use workriver_sidecar::file::{Evidence, Notices};
 use workriver_sidecar::launch::HarnessFile;
+use workriver_sidecar::protocol::FromDaemon;
 use workriver_sidecar::testing::program;
 use workriver_store::Sqlite;
 use workriver_unit::{Backend, Side};
@@ -65,6 +68,8 @@ fn host(args: &[String]) -> i32 {
     unsafe {
         std::env::set_var("FAKE_LOG", dir.join("harness.log"));
         std::env::set_var("FAKE_RELEASE", dir.join("release"));
+        std::env::set_var("FAKE_DOWN", dir.join("down"));
+        std::env::set_var("FAKE_MUTE", dir.join("mute"));
     }
     if let Some(i) = args.iter().position(|a| a == "--hold") {
         let hold = PathBuf::from(&args[i + 1]);
@@ -76,12 +81,17 @@ fn host(args: &[String]) -> i32 {
     program::host(&dir)
 }
 
-/// A daemon until it is killed. With `--world <text>`: it makes the world first, and when
-/// its worker is idle it posts `<text>` to it and writes `ready` in the data directory.
+/// A daemon until it is killed. With `--world <texts>`: it makes the world first, then
+/// posts each of the texts (`,` between them) to its worker when it is idle, or, with
+/// `--to-lead`, from its worker to the lead; with `--starting` it starts its worker instead
+/// with its sidecar held (the file `<data>.hold`) and posts nothing. Then it writes `ready` in
+/// the data directory: the things posted, or the worker's id, a line each.
 fn daemon(args: &[String]) -> i32 {
     let data = PathBuf::from(&args[0]);
     let port: u16 = args[1].parse().unwrap();
-    let o = Opts::default();
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let hold = data.with_extension("hold");
+    let o = Opts { hold: Some(hold.clone()), ..Opts::default() };
     let world = args.iter().position(|a| a == "--world").map(|i| args[i + 1].clone());
     let up = match open(&data, port, &o) {
         Ok(up) => up,
@@ -91,11 +101,28 @@ fn daemon(args: &[String]) -> i32 {
         }
     };
     match world {
-        Some(text) => {
+        Some(texts) => {
             let mut c = Case::build(up, data.clone(), port, None, false);
-            c.start_x();
-            let m = c.post(&c.x(), &text);
-            std::fs::write(data.join("ready"), thing(&m).as_str()).unwrap();
+            let ready: Vec<String> = if flag("--starting") {
+                std::fs::write(&hold, "").unwrap();
+                let x = c.start_x_held();
+                vec![x.as_str().to_owned()]
+            } else {
+                c.start_x();
+                let x = c.x();
+                let lead = c.names.lead.clone();
+                texts
+                    .split(',')
+                    .filter(|t| !t.is_empty())
+                    .map(|t| {
+                        let m = if flag("--to-lead") { c.post_as(Who::Agent { id: x.clone(), role: Role::Worker }, Recipient::Agent(lead.clone()), t) } else { c.post(&x, t) };
+                        thing(&m).as_str().to_owned()
+                    })
+                    .collect()
+            };
+            let tmp = data.join("ready.tmp");
+            std::fs::write(&tmp, ready.join("\n")).unwrap();
+            std::fs::rename(&tmp, data.join("ready")).unwrap();
             std::mem::forget(c);
         }
         None => {
@@ -107,6 +134,12 @@ fn daemon(args: &[String]) -> i32 {
     loop {
         std::thread::sleep(Duration::from_secs(60));
     }
+}
+
+/// What a daemon of its own wrote in `ready`, once it did.
+fn ready(data: &Path) -> Vec<String> {
+    let text = until("the daemon's world", || std::fs::read_to_string(data.join("ready")).ok());
+    text.lines().map(str::to_owned).collect()
 }
 
 // ---- the daemon, as the cases put it together ------------------------------------------
@@ -128,6 +161,7 @@ impl Default for Opts {
 struct Up {
     opened: Opened,
     rt: Arc<Sidecars>,
+    spy: Arc<Spy>,
     stand: &'static node::Stand,
     remembered: Arc<Mutex<Option<PageMachine>>>,
 }
@@ -139,6 +173,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     let remembered: Arc<Mutex<Option<PageMachine>>> = Arc::default();
     let mut stand = None;
     let mut rt = None;
+    let spy = Arc::new(Spy::default());
     let mut command = vec![std::env::current_exe().unwrap().into_os_string(), "--host".into()];
     if let Some(h) = &o.hold {
         command.push("--hold".into());
@@ -156,10 +191,10 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         |h| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
-            r
+            Arc::new(Spied { inner: r, spy: Arc::clone(&spy), handle: h.clone() })
         },
     )?;
-    Ok(Up { opened, rt: rt.unwrap(), stand: stand.unwrap(), remembered })
+    Ok(Up { opened, rt: rt.unwrap(), spy, stand: stand.unwrap(), remembered })
 }
 
 /// The ids a case needs, kept in the data directory for a daemon started on it again.
@@ -194,6 +229,7 @@ struct Case {
     data: PathBuf,
     port: u16,
     rt: Arc<Sidecars>,
+    spy: Arc<Spy>,
     node: Option<daemon_node::Node>,
     n: node::Node,
     names: Names,
@@ -241,13 +277,7 @@ impl Case {
         let parts = up.opened.parts();
         let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, Arc::clone(&up.remembered));
         if moves {
-            n.raw()
-            .execute_batch(
-                "CREATE TABLE IF NOT EXISTS stand_moves(seq INTEGER PRIMARY KEY, thing TEXT NOT NULL, to_state TEXT NOT NULL);
-                 CREATE TRIGGER IF NOT EXISTS stand_moved_in AFTER INSERT ON delivery BEGIN INSERT INTO stand_moves(thing, to_state) VALUES (new.thing_id, new.state); END;
-                 CREATE TRIGGER IF NOT EXISTS stand_moved AFTER UPDATE OF state ON delivery WHEN old.state IS NOT new.state BEGIN INSERT INTO stand_moves(thing, to_state) VALUES (new.thing_id, new.state); END;",
-            )
-            .unwrap();
+            log_moves(&n);
         }
         let w = World::on(n);
         let exe = std::env::current_exe().unwrap().display().to_string();
@@ -264,7 +294,7 @@ impl Case {
         let page = w.n.remembered.lock().unwrap().clone().unwrap();
         let World { n, .. } = w;
         let node = up.opened.start().unwrap();
-        let c = Case { data: data.clone(), port, rt: up.rt, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None, page }, _dir: dir };
+        let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None, page }, _dir: dir };
         c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
         c.names.write(&data);
         c
@@ -295,6 +325,39 @@ impl Case {
         self.names.x = Some(x.clone());
         self.names.write(&self.data);
         self.until("the worker is up", || self.state(&x) == AgentState::Idle);
+    }
+
+    /// The lead starts its worker `x` while sidecars are held (a hold file exists): it stays
+    /// `starting`, its sidecar started and waiting before it takes its lock.
+    fn start_x_held(&mut self) -> AgentId {
+        let work = self.data.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let new = NewWorker { name: "x".into(), harness: "codex".into(), model: None, dir: Some(work.display().to_string()) };
+        let x = self.parts().agents.start_worker(&self.tl(), &self.names.intent, &new).unwrap();
+        self.names.x = Some(x.clone());
+        self.names.write(&self.data);
+        self.until("its sidecar is started and holds", || sidecar_of(&self.dir(&x)).is_some());
+        x
+    }
+
+    /// A daemon in this process on the directory and port a daemon of its own left: nothing is
+    /// made, the names are read back. `moves`: as in `build` (no daemon opens it after).
+    fn again(data: &Path, port: u16, dir: Option<tempfile::TempDir>, o: &Opts, moves: bool) -> Case {
+        let up = open(data, port, o).unwrap_or_else(|e| panic!("{e:#}"));
+        let names = Names::read(data);
+        *up.remembered.lock().unwrap() = Some(names.page.clone());
+        let parts = up.opened.parts();
+        let n = node::Node::over(tempfile::tempdir_in(data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, Arc::clone(&up.remembered));
+        if moves {
+            log_moves(&n);
+        }
+        let node = up.opened.start().unwrap();
+        Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, _dir: dir }
+    }
+
+    /// A raw read of one number of the store.
+    fn count(&self, sql: &str) -> i64 {
+        self.n.raw().query_row(sql, [], |r| r.get(0)).unwrap()
     }
 
     /// The lead's caller, for its present generation.
@@ -472,6 +535,17 @@ impl Case {
     }
 }
 
+/// Every change of a delivery's state, logged behind the module's back.
+fn log_moves(n: &node::Node) {
+    n.raw()
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS stand_moves(seq INTEGER PRIMARY KEY, thing TEXT NOT NULL, to_state TEXT NOT NULL);
+             CREATE TRIGGER IF NOT EXISTS stand_moved_in AFTER INSERT ON delivery BEGIN INSERT INTO stand_moves(thing, to_state) VALUES (new.thing_id, new.state); END;
+             CREATE TRIGGER IF NOT EXISTS stand_moved AFTER UPDATE OF state ON delivery WHEN old.state IS NOT new.state BEGIN INSERT INTO stand_moves(thing, to_state) VALUES (new.thing_id, new.state); END;",
+        )
+        .unwrap();
+}
+
 fn thing(m: &MessageId) -> ThingId {
     ThingId::parse(m.as_str()).unwrap()
 }
@@ -500,11 +574,254 @@ fn free_port() -> u16 {
     }
 }
 
+// ---- the runtime as a case sees it ------------------------------------------------------
+
+/// What a case sees of the real runtime, and the few holds it puts on it: it calls the real
+/// one for everything, and records or waits around the calls only.
+#[derive(Default)]
+struct Spy {
+    /// Each spawn: the agent's name, its id, the generation, and how many passes had ended.
+    spawns: Mutex<Vec<(String, AgentId, u32, u64)>>,
+    /// Each observation and what it answered.
+    observed: Mutex<Vec<(AgentId, u32, Observed)>>,
+    kills: Mutex<Vec<(AgentId, u32)>>,
+    sweeps: Mutex<Vec<Instant>>,
+    /// The spawn of the agent of this name waits until `go`; `holding` once it does.
+    hold: Mutex<Option<String>>,
+    holding: AtomicBool,
+    go: AtomicBool,
+    /// The last spawn of these names waits until the runtime holds this many connections;
+    /// `late_met` once it saw them.
+    late: Mutex<Option<(Vec<String>, usize)>>,
+    late_met: AtomicBool,
+    /// `hang_up_all` panics.
+    panic_hang_up: AtomicBool,
+}
+
+fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Spy {
+    fn spawns_of(&self, a: &AgentId) -> usize {
+        guard(&self.spawns).iter().filter(|s| &s.1 == a).count()
+    }
+
+    fn observed_of(&self, a: &AgentId, o: Observed) -> usize {
+        guard(&self.observed).iter().filter(|s| &s.0 == a && s.2 == o).count()
+    }
+
+    fn kills_of(&self, a: &AgentId) -> usize {
+        guard(&self.kills).iter().filter(|k| &k.0 == a).count()
+    }
+}
+
+struct Spied {
+    inner: Arc<Sidecars>,
+    spy: Arc<Spy>,
+    handle: Handle,
+}
+
+/// Waits for `f` at most `BOUND`; whether it came.
+fn waits(mut f: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + BOUND;
+    while !f() {
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
+impl Runtime for Spied {
+    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
+        if guard(&self.spy.hold).as_deref() == Some(launch.name.as_str()) {
+            self.spy.holding.store(true, Ordering::SeqCst);
+            waits(|| self.spy.go.load(Ordering::SeqCst));
+        }
+        let late = guard(&self.spy.late).clone();
+        if let Some((names, n)) = late
+            && names.contains(&launch.name)
+            && guard(&self.spy.spawns).iter().filter(|s| names.contains(&s.0)).count() + 1 == names.len()
+            && waits(|| self.inner.connections() >= n)
+        {
+            // Their `hello` read and put in the queue, as a reader does at once.
+            std::thread::sleep(Duration::from_millis(200));
+            self.spy.late_met.store(true, Ordering::SeqCst);
+        }
+        guard(&self.spy.spawns).push((launch.name.clone(), launch.agent.clone(), launch.generation, self.handle.passes()));
+        self.inner.spawn(launch)
+    }
+
+    fn kill(&self, agent: &AgentId, generation: u32) {
+        guard(&self.spy.kills).push((agent.clone(), generation));
+        self.inner.kill(agent, generation)
+    }
+
+    fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        self.inner.publish(to, frame)
+    }
+
+    fn hang_up(&self, conn: Conn) {
+        self.inner.hang_up(conn)
+    }
+
+    fn hang_up_all(&self) {
+        if self.spy.panic_hang_up.load(Ordering::SeqCst) {
+            panic!("the test's runtime panics in hang_up_all");
+        }
+        self.inner.hang_up_all()
+    }
+
+    fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
+        let o = self.inner.observe(agent, generation);
+        guard(&self.spy.observed).push((agent.clone(), generation, o));
+        o
+    }
+
+    fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence {
+        self.inner.evidence(agent, generation, action)
+    }
+
+    fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String> {
+        self.inner.notices(agent, generation, after, limit)
+    }
+
+    fn sweep(&self, action: &ActionId, target: &SweepTarget) {
+        guard(&self.spy.sweeps).push(Instant::now());
+        self.inner.sweep(action, target)
+    }
+}
+
+impl Attach for Spied {
+    fn attach(&self, socket: axum::extract::ws::WebSocket, authenticate: Authenticate) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        self.inner.attach(socket, authenticate)
+    }
+
+    fn bounds(&self) -> Bounds {
+        self.inner.bounds()
+    }
+}
+
+// ---- a sidecar's connection, by hand -------------------------------------------------------
+
+type Stream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A WebSocket to `/api/sidecar` that the case drives frame by frame.
+struct Ws {
+    rt: tokio::runtime::Runtime,
+    s: Stream,
+}
+
+enum Next {
+    Text(String),
+    Closed,
+    Nothing,
+}
+
+impl Ws {
+    fn connect(port: u16, token: &str) -> Ws {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut req = format!("ws://127.0.0.1:{port}/api/sidecar").into_client_request().unwrap();
+        req.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let (s, _) = rt.block_on(async { tokio::time::timeout(BOUND, tokio_tungstenite::connect_async(req)).await }).expect("the upgrade in time").expect("the upgrade");
+        Ws { rt, s }
+    }
+
+    fn send(&mut self, text: String) -> bool {
+        use futures_util::SinkExt as _;
+        let s = &mut self.s;
+        self.rt.block_on(async { tokio::time::timeout(BOUND, s.send(tokio_tungstenite::tungstenite::Message::Text(text.into()))).await.is_ok_and(|r| r.is_ok()) })
+    }
+
+    /// The next text the daemon sent within `within`; pings and the like are passed over.
+    fn next(&mut self, within: Duration) -> Next {
+        use futures_util::StreamExt as _;
+        use tokio_tungstenite::tungstenite::Message;
+        let s = &mut self.s;
+        self.rt.block_on(async {
+            let end = tokio::time::Instant::now() + within;
+            loop {
+                match tokio::time::timeout_at(end, s.next()).await {
+                    Err(_) => return Next::Nothing,
+                    Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_)))) => return Next::Closed,
+                    Ok(Some(Ok(Message::Text(t)))) => return Next::Text(t.to_string()),
+                    Ok(Some(Ok(_))) => {}
+                }
+            }
+        })
+    }
+
+    /// Whether the daemon ended the connection within `within`, whatever it sent before.
+    fn closed_within(&mut self, within: Duration) -> bool {
+        let end = Instant::now() + within;
+        loop {
+            match self.next(end.saturating_duration_since(Instant::now())) {
+                Next::Closed => return true,
+                Next::Nothing => return false,
+                Next::Text(_) => {}
+            }
+        }
+    }
+
+    /// The first text within `within` that contains `what`.
+    fn text_with(&mut self, what: &str, within: Duration) -> Option<String> {
+        let end = Instant::now() + within;
+        loop {
+            match self.next(end.saturating_duration_since(Instant::now())) {
+                Next::Text(t) if t.contains(what) => return Some(t),
+                Next::Text(_) => {}
+                Next::Closed | Next::Nothing => return None,
+            }
+        }
+    }
+}
+
+impl Ws {
+    /// Binds as a sidecar does: a `hello` naming `agent`'s generation `g` with one notice in
+    /// its file, and at the daemon's `events` that notice (its harness up, idle) and the head.
+    fn bind(&mut self, agent: &AgentId, g: u32) {
+        assert!(self.send(hello(agent, g)));
+        assert!(self.text_with("\"events\"", BOUND).is_some(), "the daemon's `events`");
+        let state = json!({"jsonrpc": "2.0", "method": "state", "params": {"seq": 1, "state": "idle", "turn": 0, "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1"}});
+        assert!(self.send(state.to_string()));
+        assert!(self.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 1}}).to_string()));
+    }
+}
+
+/// A `hello` for `agent`'s generation `g`, one notice in its file.
+fn hello(agent: &AgentId, g: u32) -> String {
+    json!({"jsonrpc": "2.0", "method": "hello", "params": {
+        "protocol": 1, "agent": agent.as_str(), "generation": g, "harness": "codex", "state": "idle", "turn": 0,
+        "session": "s-by-hand", "runs_model": "fake-1", "runs_version": "0.1",
+        "carries": {"what": ["prompt", "stop", "answer", "close"], "answers": ["option", "form"]},
+        "pending": [], "head": 1, "file": "by-hand"
+    }})
+    .to_string()
+}
+
+fn take() -> String {
+    json!({"jsonrpc": "2.0", "method": "take", "params": {"free": true, "open": []}}).to_string()
+}
+
 // ---- processes ---------------------------------------------------------------------------
 
 /// A process named by its pid and start time, alive with that start time.
 fn alive(pid: u32, start: u64) -> bool {
     workriver_sidecar::process::start(pid) == Some(start)
+}
+
+/// Sends `sig` to the process named by pid and start time only while it is that process: its
+/// start time is read again just before the signal, so a pid used again by another process is
+/// never signalled. False, and nothing sent, when it is not.
+fn signal(p: (u32, u64), sig: i32) -> bool {
+    if !alive(p.0, p.1) {
+        return false;
+    }
+    // SAFETY: a signal to the process just checked to be the one this case started.
+    unsafe { libc::kill(p.0 as i32, sig) == 0 }
 }
 
 /// The sidecar of `dir` and its start time, as its role wrote them.
@@ -527,9 +844,7 @@ fn end_all(data: &Path) {
     let mut ended = Vec::new();
     for d in dirs.flatten() {
         for p in [sidecar_of(&d.path()), harness_of(&d.path())].into_iter().flatten() {
-            if alive(p.0, p.1) {
-                // SAFETY: a signal to a process this case started, named by pid and start time.
-                unsafe { libc::kill(p.0 as i32, libc::SIGKILL) };
+            if signal(p, libc::SIGKILL) {
                 ended.push(p);
             }
         }
@@ -542,6 +857,17 @@ fn end_all(data: &Path) {
     assert!(left.is_empty(), "processes left behind: {left:?}");
 }
 
+/// Ends every sidecar and harness under a data directory when it goes: the guard of a case
+/// whose daemon runs in a process of its own (declared before that daemon, so it goes after
+/// it).
+struct Ends(PathBuf);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        end_all(&self.0);
+    }
+}
+
 /// A daemon in a process of its own, ended by its guard.
 struct DaemonProcess {
     child: Option<Child>,
@@ -549,25 +875,27 @@ struct DaemonProcess {
 }
 
 impl DaemonProcess {
-    fn spawn(data: &Path, port: u16, world: Option<&str>) -> DaemonProcess {
+    fn spawn(data: &Path, port: u16, args: &[&str]) -> DaemonProcess {
         std::fs::create_dir_all(data).unwrap();
         let log = std::fs::OpenOptions::new().create(true).append(true).open(data.with_extension("daemon.log")).unwrap();
         let mut c = Command::new(std::env::current_exe().unwrap());
         c.arg("--daemon").arg(data).arg(port.to_string());
-        if let Some(w) = world {
-            c.args(["--world", w]);
-        }
+        c.args(args);
         let child = c.stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap();
         let start = until("the daemon's start time", || workriver_sidecar::process::start(child.id()));
         DaemonProcess { child: Some(child), start }
     }
 
+    /// Stops it (SIGSTOP): it handles nothing until it is killed.
+    fn pause(&self) {
+        let c = self.child.as_ref().unwrap();
+        assert!(signal((c.id(), self.start), libc::SIGSTOP), "the daemon stopped");
+    }
+
     fn kill(&mut self) {
         if let Some(mut c) = self.child.take() {
-            if alive(c.id(), self.start) {
-                // SAFETY: the child this guard started, named by pid and start time.
-                unsafe { libc::kill(c.id() as i32, libc::SIGKILL) };
-            }
+            // Not reaped before this wait: its pid is still its own.
+            signal((c.id(), self.start), libc::SIGKILL);
             let _ = c.wait();
         }
     }
@@ -637,9 +965,14 @@ fn settled(c: &Case, a: &AgentId, request: u64) -> bool {
 }
 
 fn rows(c: &Case, a: &AgentId) -> Vec<workriver_sidecar::file::Row> {
+    file_rows(&c.dir(a))
+}
+
+/// The rows of the file in an instance directory.
+fn file_rows(dir: &Path) -> Vec<workriver_sidecar::file::Row> {
     use workriver_sidecar::file::{Page, Read, Reader};
-    let rd = Reader::open(&c.dir(a).join("output.sqlite")).unwrap();
-    rd.read(&Read { raw: false, ..Read::page(Page::After(0), 500) }).unwrap().into_iter().filter_map(|i| i.row().cloned()).collect()
+    let Ok(rd) = Reader::open(&dir.join("output.sqlite")) else { return Vec::new() };
+    rd.read(&Read { raw: false, ..Read::page(Page::After(0), 500) }).map(|r| r.into_iter().filter_map(|i| i.row().cloned()).collect()).unwrap_or_default()
 }
 
 /// E3: a teamlead's stop of a turn that runs.
@@ -768,10 +1101,9 @@ fn r1() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     let port = free_port();
-    let mut d = DaemonProcess::spawn(&data, port, Some("hold"));
-    let ready = data.join("ready");
-    let m = until("the first daemon's world and its message", || std::fs::read_to_string(&ready).ok().filter(|s| !s.is_empty()));
-    let m = ThingId::parse(&m).unwrap();
+    let _ends = Ends(data.clone());
+    let mut d = DaemonProcess::spawn(&data, port, &["--world", "hold"]);
+    let m = ThingId::parse(&ready(&data)[0]).unwrap();
     let names = Names::read(&data);
     let x = names.x.clone().unwrap();
     let xdir = data.join("agents").join(x.as_str());
@@ -782,12 +1114,7 @@ fn r1() {
     let g: u32 = raw().query_row("SELECT generation FROM agent WHERE id = ?1", [x.as_str()], |r| r.get(0)).unwrap();
     d.kill();
     // A daemon on that directory and port.
-    let up = open(&data, port, &Opts::default()).unwrap_or_else(|e| panic!("{e:#}"));
-    *up.remembered.lock().unwrap() = Some(names.page.clone());
-    let parts = up.opened.parts();
-    let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, Arc::clone(&up.remembered));
-    let node = up.opened.start().unwrap();
-    let c = Case { data: data.clone(), port, rt: up.rt, node: Some(node), n, names, _dir: Some(dir) };
+    let c = Case::again(&data, port, Some(dir), &Opts::default(), false);
     c.until("both sidecars bound again", || c.rt.connections() == 2 && c.state(&x) == AgentState::Working);
     let until_t = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until_t {
@@ -806,7 +1133,7 @@ fn r1() {
 /// R3: a second daemon on the directory of a running one.
 fn r3() {
     let c = Case::new();
-    let mut d = DaemonProcess::spawn(&c.data, free_port(), None);
+    let mut d = DaemonProcess::spawn(&c.data, free_port(), &[]);
     let mut child = d.child.take().unwrap();
     let status = until("the second daemon's exit", || child.try_wait().unwrap());
     assert_eq!(status.code(), Some(3));
@@ -884,11 +1211,12 @@ fn k1() {
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
     let dir = c.dir(&lead);
     let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
-    // SAFETY: the sidecar this case's daemon started, named by pid and start time.
-    assert!(alive(sidecar.0, sidecar.1));
-    unsafe { libc::kill(sidecar.0 as i32, libc::SIGKILL) };
+    let session = c.agent(&lead).session.expect("the harness's session");
+    assert!(signal(sidecar, libc::SIGKILL), "the sidecar: still the one this case started");
     c.until("the harness gone with its sidecar", || !alive(harness.0, harness.1));
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
+    assert_eq!(c.spy.spawns_of(&lead), 2, "generation 2 spawned once");
+    assert_eq!(launch_of(&dir)["resume"], session.as_str(), "it resumes the session");
     assert_eq!(c.dstate(&first).0, State::Unknown, "what was taken by the dead generation");
     let action = c.delivery(&first).action();
     assert_eq!(c.prompts_of(&lead, &action), 1, "not given again");
@@ -903,10 +1231,9 @@ fn c2() {
     let x = c.x();
     let g = c.agent(&x).generation;
     let p = sidecar_of(&c.dir(&x)).unwrap();
-    // SAFETY: the sidecar this case's daemon started, named by pid and start time.
-    unsafe { libc::kill(p.0 as i32, libc::SIGSTOP) };
+    assert!(signal(p, libc::SIGSTOP), "the sidecar: still the one this case started");
     c.until("the row lost", || c.state(&x) == AgentState::Lost);
-    unsafe { libc::kill(p.0 as i32, libc::SIGCONT) };
+    assert!(signal(p, libc::SIGCONT), "the sidecar: still the one this case started");
     c.until("bound again", || c.state(&x) == AgentState::Idle);
     assert_eq!(c.agent(&x).generation, g);
     assert!(alive(p.0, p.1));
@@ -914,8 +1241,464 @@ fn c2() {
     c.until("the message's effect", || c.dstate(&m).0 == State::Effect);
 }
 
+/// What the runtime wrote in the instance directory for the present generation.
+fn launch_of(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(dir.join("launch.json")).unwrap()).unwrap()
+}
+
+/// The store of a data directory, read only, while a daemon of its own holds it.
+fn ro(data: &Path) -> workriver_store::rusqlite::Connection {
+    workriver_store::rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
+}
+
+fn ro_state(data: &Path, t: &ThingId) -> Option<String> {
+    ro(data).query_row("SELECT state FROM delivery WHERE thing_id = ?1", [t.as_str()], |r| r.get(0)).ok()
+}
+
+fn ro_agent(data: &Path, a: &AgentId) -> Option<(u32, String)> {
+    ro(data).query_row("SELECT generation, state FROM agent WHERE id = ?1", [a.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).ok()
+}
+
+fn ro_position(data: &Path, a: &AgentId) -> Option<(u32, u64)> {
+    ro(data).query_row("SELECT generation, seq FROM agent_position WHERE agent_id = ?1", [a.as_str()], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, i64>(1)? as u64))).ok()
+}
+
+fn head_of(dir: &Path) -> u64 {
+    workriver_sidecar::file::Reader::open(&dir.join("output.sqlite")).unwrap().head().unwrap()
+}
+
+/// R2: as R1, and the turn ends while no daemon runs; then a second start with nothing new.
+fn r2() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let port = free_port();
+    let _ends = Ends(data.clone());
+    let mut d = DaemonProcess::spawn(&data, port, &["--world", "released"]);
+    let m = ThingId::parse(&ready(&data)[0]).unwrap();
+    let x = Names::read(&data).x.unwrap();
+    let xdir = data.join("agents").join(x.as_str());
+    until("the message taken", || (ro_state(&data, &m).as_deref() == Some("taken")).then_some(()));
+    d.kill();
+    std::fs::write(xdir.join("release"), "").unwrap();
+    until("the turn's end in the file", || file_rows(&xdir).iter().any(|r| r.kind == "turn" && r.body["phase"] == "ended").then_some(()));
+    let head = head_of(&xdir);
+    let messages = |data: &Path| ro(data).query_row("SELECT COUNT(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap();
+    let before = messages(&data);
+    // The first start after it applies the end from the file.
+    let mut d2 = DaemonProcess::spawn(&data, port, &[]);
+    until("the message's effect", || (ro_state(&data, &m).as_deref() == Some("effect")).then_some(()));
+    until("the position at the file's head", || (ro_position(&data, &x) == Some((1, head))).then_some(()));
+    until("the worker idle", || (ro_agent(&data, &x).is_some_and(|a| a.1 == "idle")).then_some(()));
+    let after = messages(&data);
+    assert!(after - before <= 1, "one system message at most: {before} then {after}");
+    d2.kill();
+    // A second start with nothing new: nothing applied.
+    let c = Case::again(&data, port, Some(dir), &Opts::default(), true);
+    c.until("both sidecars bound", || c.rt.connections() == 2);
+    c.settle();
+    c.holds("nothing applied again", || {
+        c.moves(&m).is_empty() && c.count("SELECT COUNT(*) FROM message") == after && c.position(&x) == Some((1, head)) && c.state(&x) == AgentState::Idle && c.agent(&x).turn == 1
+    });
+    assert_eq!(c.dstate(&m).0, State::Effect);
+}
+
+/// K1, the child's exit alone: the recovered agent's sidecar has no connection any more (it
+/// was stopped past the silence bound: `lost`, looked at, not known) when it is killed; only
+/// its exit can bring the next look.
+fn k1x() {
+    let c = Case::new();
+    let lead = c.names.lead.clone();
+    let g = c.agent(&lead).generation;
+    let dir = c.dir(&lead);
+    let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+    assert!(signal(sidecar, libc::SIGSTOP), "the sidecar: still the one this case started");
+    c.until("the row lost", || c.state(&lead) == AgentState::Lost);
+    c.until("its connection ended by the silence bound", || c.rt.connections() == 1);
+    c.until("looked at: not known, the runtime holds the child", || c.spy.observed_of(&lead, Observed::NotKnown) > 0);
+    // A stopped child has not exited: the runtime still holds it, and its exit is the event.
+    assert_eq!(c.rt.child_pid(&lead, g), Some(sidecar.0), "a stopped sidecar is still the runtime's child");
+    assert!(signal(sidecar, libc::SIGKILL), "the sidecar: still the one this case started");
+    c.until("the harness gone with its sidecar", || !alive(harness.0, harness.1));
+    c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
+}
+
+/// K2: a worker's sidecar killed while a turn runs; its teamlead's resume.
+fn k2() {
+    let c = Case::new();
+    let x = c.x();
+    let g = c.agent(&x).generation;
+    let first = thing(&c.post(&x, "hold"));
+    c.until("the first is taken", || c.dstate(&first).0 == State::Taken);
+    let second = thing(&c.post(&x, "reply"));
+    c.settle();
+    assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
+    let session = c.agent(&x).session.expect("the harness's session");
+    let dir = c.dir(&x);
+    let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+    assert!(signal(sidecar, libc::SIGKILL), "the sidecar: still the one this case started");
+    c.until("the harness gone with its sidecar", || !alive(harness.0, harness.1));
+    c.until("the row stopped", || c.state(&x) == AgentState::Stopped);
+    c.holds("no generation claimed before the resume", || c.agent(&x).generation == g && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 1);
+    assert_eq!(c.dstate(&first).0, State::Unknown, "what was taken by the dead generation");
+    assert_eq!(c.position(&x), Some((g, head_of(&dir))), "the dead generation's file read to its end");
+    let g2 = c.parts().agents.resume(&c.tl(), &x).unwrap();
+    assert_eq!(g2, g + 1);
+    c.until("the next generation up", || c.agent(&x).generation == g2 && c.state(&x) == AgentState::Idle);
+    assert_eq!(c.spy.spawns_of(&x), 2, "generation 2 spawned once");
+    assert_eq!(launch_of(&dir)["resume"], session.as_str(), "it resumes the session");
+    let action = c.delivery(&first).action();
+    assert_eq!(c.prompts_of(&x, &action), 1, "not given again");
+    c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
+    let action = c.delivery(&second).action();
+    assert_eq!(c.prompts_of(&x, &action), 1);
+}
+
+/// K3: the daemon restarted while a sidecar lives; that sidecar stopped past the silence
+/// bound (`lost`: the lock held, not known), then killed.
+fn k3() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let port = free_port();
+    let _ends = Ends(data.clone());
+    let mut d = DaemonProcess::spawn(&data, port, &["--world", ""]);
+    ready(&data);
+    let x = Names::read(&data).x.unwrap();
+    d.kill();
+    let c = Case::again(&data, port, Some(dir), &Opts::default(), false);
+    c.until("both bound again", || c.rt.connections() == 2 && c.state(&x) == AgentState::Idle);
+    let p = sidecar_of(&c.dir(&x)).unwrap();
+    assert!(signal(p, libc::SIGSTOP), "the sidecar: still the one this case started");
+    c.until("the row lost", || c.state(&x) == AgentState::Lost);
+    c.until("looked at: the lock held, not known", || c.spy.observed_of(&x, Observed::NotKnown) > 0);
+    assert!(signal(p, libc::SIGKILL), "the sidecar: still the one this case started");
+    // No timer brings it within the bound: the consumer's own is 30 s (`OBSERVE_AGAIN`).
+    c.until("stopped by itself", || c.state(&x) == AgentState::Stopped);
+    assert!(c.spy.observed_of(&x, Observed::Dead) > 0);
+    assert!(agents::OBSERVE_AGAIN > BOUND);
+}
+
+/// The world of a daemon of its own with its worker `x` started and its harness never up
+/// (`mute`): its sidecar holds its lock and is bound; then that daemon killed. Returns the
+/// worker, its directory, its sidecar and its harness.
+fn starting_left(data: &Path, port: u16) -> (AgentId, PathBuf, (u32, u64), (u32, u64)) {
+    let mut d = DaemonProcess::spawn(data, port, &["--world", "", "--starting"]);
+    let x = AgentId::parse(&ready(data)[0]).unwrap();
+    let xdir = data.join("agents").join(x.as_str());
+    std::fs::write(xdir.join("mute"), "").unwrap();
+    std::fs::remove_file(data.with_extension("hold")).unwrap();
+    let harness = until("its harness started", || harness_of(&xdir));
+    let sidecar = sidecar_of(&xdir).unwrap();
+    assert_eq!(ro_agent(data, &x).map(|a| a.1).as_deref(), Some("starting"));
+    d.kill();
+    (x, xdir, sidecar, harness)
+}
+
+/// K4: real files: with no daemon running, a harness that exits before it is up; the
+/// sidecar writes `stopped` and exits; a daemon starts.
+fn k4() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let port = free_port();
+    let _ends = Ends(data.clone());
+    let (x, xdir, sidecar, harness) = starting_left(&data, port);
+    std::fs::write(xdir.join("down"), "").unwrap();
+    until("the harness and its sidecar gone", || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
+    let reason = file_rows(&xdir).iter().find(|r| r.kind == "stopped").and_then(|r| r.body["reason"].as_str().map(str::to_owned)).expect("the file's `stopped`");
+    let c = Case::again(&data, port, Some(dir), &Opts::default(), false);
+    c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
+    assert_eq!(c.agent(&x).start_error.as_deref(), Some(reason.as_str()), "the file's reason");
+    assert_eq!(c.position(&x), Some((1, head_of(&xdir))), "its file read to its end");
+    c.holds("no second launch", || c.agent(&x).generation == 1 && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 0);
+}
+
+/// B1 (`daemon_first`) and B2: the daemon and the recovered agent's sidecar both killed, in
+/// either order (B2: the daemon stopped first, so it cannot handle the exit); a daemon
+/// started.
+fn both(daemon_first: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let port = free_port();
+    let _ends = Ends(data.clone());
+    let mut d = DaemonProcess::spawn(&data, port, &["--world", "hold,reply", "--to-lead"]);
+    let r = ready(&data);
+    let (first, second) = (ThingId::parse(&r[0]).unwrap(), ThingId::parse(&r[1]).unwrap());
+    let lead = Names::read(&data).lead;
+    let ldir = data.join("agents").join(lead.as_str());
+    until("the first taken", || (ro_state(&data, &first).as_deref() == Some("taken")).then_some(()));
+    let g = ro_agent(&data, &lead).unwrap().0;
+    let (sidecar, harness) = (sidecar_of(&ldir).unwrap(), harness_of(&ldir).unwrap());
+    if daemon_first {
+        d.kill();
+    } else {
+        d.pause();
+    }
+    assert!(signal(sidecar, libc::SIGKILL), "the sidecar: still the one this case started");
+    until("the harness gone with its sidecar", || (!alive(harness.0, harness.1)).then_some(()));
+    d.kill();
+    // A stopped daemon cannot reap its child: the sidecar is gone once it is.
+    until("the sidecar gone", || (!alive(sidecar.0, sidecar.1)).then_some(()));
+    let c = Case::again(&data, port, Some(dir), &Opts::default(), false);
+    c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
+    assert!(c.spy.observed_of(&lead, Observed::Dead) > 0, "dead by the free lock and the harness that is gone");
+    assert_eq!(c.spy.spawns_of(&lead), 1, "generation 2 spawned once");
+    assert_eq!(c.dstate(&first).0, State::Unknown);
+    let action = c.delivery(&first).action();
+    assert_eq!(c.prompts_of(&lead, &action), 1, "not given again");
+    c.until("the one that waited is given to the next", || c.dstate(&second).0 == State::Effect);
+    let action = c.delivery(&second).action();
+    assert_eq!(c.prompts_of(&lead, &action), 1);
+}
+
+fn b1() {
+    both(true)
+}
+
+fn b2() {
+    both(false)
+}
+
+/// S1: a pass that spawns eight agents, the first ones' `hello` already in the queue when it
+/// ends.
+fn s1() {
+    let c = Case::lead(Opts::default());
+    let work = c.data.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let new = |name: &str| NewWorker { name: name.into(), harness: "codex".into(), model: None, dir: Some(work.display().to_string()) };
+    // A pass held in the spawn of `y` while the eight are made: the next pass meets them all.
+    *guard(&c.spy.hold) = Some("y".into());
+    c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new("y")).unwrap();
+    c.until("a pass held in a spawn", || c.spy.holding.load(Ordering::SeqCst));
+    let names: Vec<String> = (0..8).map(|i| format!("w{i}")).collect();
+    // The last of the eight spawns once the first ones are connected (the lead, `y` and two).
+    *guard(&c.spy.late) = Some((names.clone(), 4));
+    let ids: Vec<AgentId> = names.iter().map(|n| c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new(n)).unwrap()).collect();
+    c.spy.go.store(true, Ordering::SeqCst);
+    for a in &ids {
+        c.until(&format!("{a} up"), || c.state(a) == AgentState::Idle);
+    }
+    let spawns: Vec<_> = guard(&c.spy.spawns).iter().filter(|s| names.contains(&s.0)).cloned().collect();
+    assert_eq!(spawns.len(), 8, "{spawns:?}");
+    assert!(spawns.iter().all(|s| s.3 == spawns[0].3), "one pass spawned the eight: {spawns:?}");
+    assert!(c.spy.late_met.load(Ordering::SeqCst), "the first ones' `hello` came before that pass ended");
+    c.holds("no launch fails, no second generation", || {
+        ids.iter().all(|a| {
+            let r = c.agent(a);
+            r.generation == 1 && r.start_error.is_none() && r.state == AgentState::Idle && c.spy.spawns_of(a) == 1
+        })
+    });
+}
+
+/// S2: an agent looked at again while its sidecar has not yet taken its lock: the consumer
+/// begun again after a panic holds no child, the runtime does.
+fn s2() {
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let dir = c.dir(&x);
+    let p = sidecar_of(&dir).unwrap();
+    assert!(!dir.join("output.sqlite").exists(), "the role has not begun its loop: no lock, no file");
+    let h = c.node.as_ref().unwrap().handle().clone();
+    let begun = h.begun();
+    c.n.stand.panic_once.store(true, Ordering::SeqCst);
+    c.until("the consumer begun again", || {
+        h.changed();
+        h.begun() > begun
+    });
+    c.until("looked at: not known", || c.spy.observed_of(&x, Observed::NotKnown) > 0);
+    c.holds("no launch fails, nothing claimed", || c.state(&x) == AgentState::Starting && c.agent(&x).start_error.is_none() && c.spy.spawns_of(&x) == 1 && alive(p.0, p.1));
+    std::fs::remove_file(&hold).unwrap();
+    c.until("it comes up", || c.state(&x) == AgentState::Idle);
+    assert_eq!((c.agent(&x).generation, c.spy.spawns_of(&x)), (1, 1));
+    assert_eq!(sidecar_of(&dir), Some(p));
+}
+
+/// L2: a sidecar that says `hello` and whose harness never comes up.
+fn l2() {
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), launch: Duration::from_secs(4), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let dir = c.dir(&x);
+    std::fs::write(dir.join("mute"), "").unwrap();
+    std::fs::remove_file(&hold).unwrap();
+    let p = sidecar_of(&dir).unwrap();
+    c.until("its sidecar bound", || c.rt.connections() == 2);
+    let harness = until("its harness started", || harness_of(&dir));
+    assert_eq!(c.state(&x), AgentState::Starting);
+    c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
+    assert!(c.agent(&x).start_error.is_some(), "{:?}", c.agent(&x));
+    assert_eq!(c.spy.kills_of(&x), 1, "the runtime killed its child at the deadline");
+    c.until("the sidecar and the harness gone", || !alive(p.0, p.1) && !alive(harness.0, harness.1));
+    c.holds("nothing of it runs", || c.agent(&x).generation == 1 && c.spy.spawns_of(&x) == 1);
+}
+
+/// L3: a row found `starting` at the daemon's start, its sidecar alive and silent.
+fn l3() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let port = free_port();
+    let _ends = Ends(data.clone());
+    let (x, xdir, sidecar, _harness) = starting_left(&data, port);
+    assert!(signal(sidecar, libc::SIGSTOP), "the sidecar: still the one this case started");
+    let launch = Duration::from_secs(2);
+    let c = Case::again(&data, port, Some(dir), &Opts { launch, ..Opts::default() }, false);
+    c.until("its deadline came", || c.spy.kills_of(&x) > 0);
+    c.holds("nothing signalled, the row stays starting", || c.state(&x) == AgentState::Starting && alive(sidecar.0, sidecar.1) && c.spy.spawns_of(&x) == 0);
+    // Its next launch's harness comes up.
+    std::fs::remove_file(xdir.join("mute")).unwrap();
+    assert!(signal(sidecar, libc::SIGKILL), "the sidecar: still the one this case started");
+    c.until("the lock's look: dead", || c.spy.observed_of(&x, Observed::Dead) > 0);
+    c.until("the launch claimed again, and up", || c.spy.spawns_of(&x) == 1 && c.state(&x) == AgentState::Idle);
+    assert_eq!(c.agent(&x).generation, 2, "a new generation claimed");
+}
+
+/// L4: a close accepted while `starting`, and the sidecar never connects.
+fn l4() {
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), launch: Duration::from_secs(2), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let (accepted, more) = c.parts().agents.close(&c.tl(), &x, 1).unwrap();
+    assert_eq!(accepted, agents::CloseAccepted::Waits);
+    c.more(more);
+    let close = c.thing_of("close", &x);
+    c.until("the sweep asked three times", || guard(&c.spy.sweeps).len() >= 3);
+    let at = guard(&c.spy.sweeps).clone();
+    for w in at.windows(2) {
+        let gap = w[1] - w[0];
+        assert!(gap >= agents::PASS_AGAIN.mul_f64(0.9), "asked again only at the pause, never two at once: {gap:?}");
+    }
+    assert_eq!(c.spy.kills_of(&x), 1, "its child killed at the deadline");
+    assert_eq!(c.dstate(&close).0, State::Handed, "the daemon handed the close itself; in N2.2 it stays handed");
+    assert!(!matches!(c.state(&x), AgentState::Idle | AgentState::Working | AgentState::Blocked), "{:?}", c.state(&x));
+    assert_eq!(c.spy.spawns_of(&x), 1, "nothing starts the agent meanwhile");
+    std::fs::remove_file(&hold).unwrap();
+}
+
+/// A2: the entry's refusals after the upgrade, frame by frame. Its agent's own sidecar is
+/// held, so the test is the only one to speak for it.
+fn a2() {
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let bounds = Bounds { frame: 64 * 1024, ..Opts::default().bounds };
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), bounds, ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let lead = c.names.lead.clone();
+    let g = c.agent(&x).generation;
+    let token = c.sidecar_token(&x);
+    let first = c.rt.bounds().first;
+    // A first frame that is not `hello`.
+    let mut w = Ws::connect(c.port, &token);
+    assert!(w.send(take()));
+    assert!(w.closed_within(BOUND), "a first frame not hello: closed");
+    c.until("nothing bound", || c.rt.connections() == 1);
+    // None within the bound.
+    let t = Instant::now();
+    let mut w = Ws::connect(c.port, &token);
+    assert!(w.closed_within(BOUND), "no first frame: closed");
+    assert!(t.elapsed() >= first.mul_f64(0.9), "closed at the bound, not before: {:?}", t.elapsed());
+    c.until("nothing bound", || c.rt.connections() == 1);
+    // A first frame over the size bound.
+    let mut w = Ws::connect(c.port, &token);
+    let mut big: serde_json::Value = serde_json::from_str(&hello(&x, g)).unwrap();
+    big["params"]["pad"] = json!("x".repeat(100 * 1024));
+    w.send(big.to_string());
+    assert!(w.closed_within(BOUND), "a frame over the bound: closed");
+    c.until("nothing bound", || c.rt.connections() == 1);
+    assert_eq!(c.state(&x), AgentState::Starting, "nothing bound for x");
+    // A `hello` that names another agent: the binding is the token's agent. A message waits
+    // for `x`; the connection that took it is `x`'s.
+    let m = thing(&c.post(&x, "reply"));
+    let mut w = Ws::connect(c.port, &token);
+    w.bind(&lead, g);
+    c.until("x bound by its token", || c.state(&x) == AgentState::Idle);
+    assert!(w.send(take()));
+    let action = c.delivery(&m).action();
+    assert!(w.text_with(&action, BOUND).is_some(), "x's message handed on that connection");
+    assert_eq!(c.state(&lead), AgentState::Idle, "the lead's own binding untouched");
+    // A frame after its token was ended: the connection ended. Its tokens end the way they
+    // do, when its close is accounted for: the lead closes x, the close is handed on this
+    // connection, and it reports `closed`.
+    let (_, more) = c.parts().agents.close(&c.tl(), &x, g).unwrap();
+    c.more(more);
+    assert!(w.send(take()));
+    assert!(w.text_with("\"close\"", BOUND).is_some(), "the close handed on that connection");
+    let closed = json!({"jsonrpc": "2.0", "method": "closed", "params": {"seq": 2, "outcome": {"ended": [], "alive": [], "unverifiable": []}}});
+    assert!(w.send(closed.to_string()));
+    assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
+    c.until("the close accounted for", || c.state(&x) == AgentState::Closed);
+    assert!(!w.closed_within(LOOK), "the connection is not ended for its `closed` alone");
+    assert!(w.send(take()));
+    assert!(w.closed_within(BOUND), "a frame after its token ended: the connection ended");
+    std::fs::remove_file(&hold).unwrap();
+}
+
+/// A3: more frames than the buffer holds to a sidecar that reads nothing.
+fn a3() {
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
+    w.bind(&x, c.agent(&x).generation);
+    c.until("x bound", || c.state(&x) == AgentState::Idle);
+    // Its connection is the last one the runtime numbered: the highest that takes a frame.
+    let conn = (1..64).rev().map(Conn).find(|k| c.rt.publish(*k, FromDaemon::More)).expect("a connection");
+    // From here the test reads nothing on it.
+    let end = Instant::now() + BOUND;
+    let mut sent = 0u64;
+    while c.rt.publish(conn, FromDaemon::More) {
+        sent += 1;
+        assert!(Instant::now() < end, "the buffer never filled after {sent} frames");
+    }
+    assert!(sent >= c.rt.bounds().buffer as u64, "{sent}");
+    assert_eq!(c.rt.connections(), 1, "the connection it ended is gone at once");
+    assert!(!c.rt.publish(conn, FromDaemon::More), "that connection is ended");
+    c.until("that connection gone", || c.rt.connections() == 1);
+    // Another agent's frames go on.
+    let lead = c.names.lead.clone();
+    let m = thing(&c.post_as(Who::Agent { id: x.clone(), role: Role::Worker }, Recipient::Agent(lead.clone()), "reply"));
+    c.until("the lead's message's effect", || c.dstate(&m).0 == State::Effect);
+    assert!(w.closed_within(BOUND), "the reader sees its end, after what was buffered");
+    std::fs::remove_file(&hold).unwrap();
+}
+
+/// A4: the consumer's thread ended by a panic in the runtime's `hang_up_all` (begun again
+/// after a panic, it hangs up every connection first): `node`'s `run` returns the error.
+fn a4() {
+    let mut c = Case::lead(Opts::default());
+    c.spy.panic_hang_up.store(true, Ordering::SeqCst);
+    c.n.stand.panic_once.store(true, Ordering::SeqCst);
+    let mut node = c.node.take().unwrap();
+    let h = node.handle().clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let runs = std::thread::spawn(move || {
+        let r = node.run();
+        let _ = tx.send(r);
+        node
+    });
+    let end = Instant::now() + BOUND;
+    let r = loop {
+        h.changed();
+        if let Ok(r) = rx.recv_timeout(Duration::from_millis(50)) {
+            break r;
+        }
+        assert!(Instant::now() < end, "waited {BOUND:?} for: node's run to return");
+    };
+    let mut node = runs.join().unwrap();
+    node.stop();
+    let e = r.expect_err("the thread ended by a panic");
+    assert!(e.contains("hang_up_all"), "{e}");
+}
+
 /// The cases, by name.
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
