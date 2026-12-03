@@ -623,7 +623,7 @@ spans two units of work with a wait between them.
 
    | Step | On | In one unit | Then |
    |---|---|---|---|
-   | **Arrival** | "Rows changed", and the daemon's start | **One unit per thing**: a thing that cannot arrive yet (a stream it needs is not here) holds itself only; the bound of its source stops at it, the things after it and the other side arrive. Each pass reads, per side and source, at most a page of records from the bound (every record read counts, those that arrived before included) and, while the bound waits at a hole, at most a page more from where the last pass's progress stopped (a mark in memory, never the record), so a later thing is tried however many before it wait. Gives a row to each thing that names this side and has none: `waiting`, `unclaimed`, `moot` or `taken_back`, with its arrival number; ends by row 9 what a newly arrived close, a settled request or an ended turn makes moot; applies a take-back to what still waits: "rows changed" of a table of things makes it read the things with `void_at` set whose delivery here is `unclaimed` or `waiting` ([delivery.md](delivery.md) section 4.2; rows 3, 4, 6, 6a, 6b, 6c, 8, 9). One unit per thing, a bounded number per pass; if more remain it gives the queue a turn and goes on | Sends `more` to the bound sidecar of each agent that got a waiting delivery |
+   | **Arrival** | "Rows changed", and the daemon's start | **One unit per thing**: a thing that cannot arrive yet (a stream it needs is not here) holds itself only; the bound of its source stops at it, the things after it and the other side arrive. Each pass reads, per side and source, at most a page of records from the bound (every record read counts, those that arrived before included) and, while the bound waits at a hole, at most a page more from where the last pass's progress stopped (a mark in memory, never the record), so a later thing is tried however many before it wait. Gives a row to each thing that names this side and has none: `waiting`, `unclaimed`, `moot` or `taken_back`, with its arrival number; ends by row 9 what a newly arrived close, a settled request or an ended turn makes moot; applies a take-back to what still waits: "rows changed" of a table of things makes it read the things with `void_at` set whose delivery here is `unclaimed` or `waiting` ([delivery.md](delivery.md) section 4.2; rows 3, 4, 6, 6a, 6b, 6c, 8, 9). One unit per thing, a bounded number per pass; if more remain that a pass can reach it gives the queue a turn and goes on: a full page from the bound that stops at a hole is not such (what follows the hole is the progress read's), and a full progress read is | Sends `more` to the bound sidecar of each agent that got a waiting delivery |
    | **A take** | `take` on the bound connection | Hands at most one (item 3; row 7). The unit reads the thing's `void_at` first: a thing taken back is `taken_back` and is not handed | Sends `ask` |
    | **A report** | A notice on the bound connection (12.3) | **One unit** on the agent's own side: what it says of the agent (12.3), its delivery entry ([delivery.md](delivery.md) section 5.1; rows 11, 13 to 16 with 14a, 21 to 25, with what follows: a request settled, the failure notice of row 24) and the position of that stream (sidecar.md 3.5). The unit checks, inside, that the connection's generation is the row's present one, for every live frame (a `take` and a frame it does not know included); else it is refused and the binding ends. A live frame whose generation's close is accounted for changes no delivery: it only moves the position. For a manager, whose deliveries are P's, the agent's part and the M position in a unit of its machine, then the entry and the P position in one of P; each is applied only above its own stream's position, so either is done once whichever failed | — |
    | **A death** | An observation that says a generation is known dead (12.2), from any state of its row (`starting` included: a launch whose close arrived is recorded `stopped`) | Settles from its file what was handed to it (row 17; a file that cannot be read: `unknown`, and nothing waits for it) | Its close is carried out by the pass (next table) |
@@ -635,7 +635,12 @@ spans two units of work with a wait between them.
    stop waiting) and by agent alone (a message waiting), also after the agent moved on, and
    reads the agent's row to know whether its object is gone. It is settled before the next
    holder takes or the next generation is claimed: a claim reads, in its unit, that nothing
-   of the present generation is unsettled (12.4). For each:
+   of the present generation is unsettled (12.4). The read seeks, in each kind's own index,
+   the next (agent, generation) after the last one read, so a page costs its keys and not
+   the deliveries behind them; a pass reads a few pages and the next pass, which runs at
+   once, goes on from where it stopped. The same holds for the roles' channels. The pass also
+   reads on each dead generation's file not yet read to its end (`agent_unread`, 12.4). For
+   each:
 
    | The rows show | The pass, each in its own unit |
    |---|---|
@@ -704,7 +709,7 @@ spans two units of work with a wait between them.
    **The consumer's memory** is its own and no record (12.7): per agent, the bound
    connection; the child it holds for the row's
    generation or a spawn under way; a child's exit not yet settled (item 5); the action ids
-   of the marker sweeps it started (so the pass starts each once; what is owed is the rows'); its deadline; and the generations
+   of the marker sweeps it started (so the pass starts each once; what is owed is the rows'); where the last pass's reads of what is owed stopped; its deadline; and the generations
    it found `starting` when it began (it observes those before any spawn, 12.2). A
    `starting` generation it meets later was claimed during its life. It spawns only if
    it has spawned none for that generation in its life: a child held, an exit kept or
@@ -934,9 +939,13 @@ sidecar reports the outcomes again. Then, per kind:
 ### 12.4 One generation at a time, and the closes
 
 - **A new generation is claimed only when the present one is known dead with no close of it
-  owed, or closed with its close accounted for, and the keeper's rows have nothing of it
-  unsettled: no delivery in progress handed to it, and no close of it `waiting` or
-  `handed`.** Known dead: the row is `stopped`, or it is `starting` and liveness answers
+  owed, or closed with its close accounted for, its file was read to its end if it is known
+  dead, and the keeper's rows have nothing of it unsettled: no delivery in progress handed
+  to it, and no close of it `waiting` or `handed`.** Read to its end: no `agent_unread` row
+  of the agent ([data.md](data.md) 6.3; [delivery.md](delivery.md) 5.2), which the unit
+  that records the death writes and the pass's read of the file ends; its notices (a close
+  the sidecar did by itself among them) are applied before any claim, also when one of them
+  waits for a stream. Known dead: the row is `stopped`, or it is `starting` and liveness answers
   `dead` for its spawn. Accounted for: `closed_generation` is the present generation and
   `close_outcome` is set. Every claim checks it in the claiming unit, reading the keeper's
   delivery rows (P for a manager): X1, X10, X12, T17, and a launch that replaces a spawn

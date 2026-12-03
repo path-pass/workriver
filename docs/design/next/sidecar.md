@@ -400,7 +400,7 @@ and carries that row's `seq` (section 3.5). Fields beyond N1's `Notice` are mark
 
 | Method | Params | Notes |
 |---|---|---|
-| `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `carries` (+: `{what, answers}`, what this binary can carry out: 3.2), `pending` (+: the open requests, each as in `pending_added`), `head` (+: its last `seq`), `quota?` (+: `{seq, until?}`, present while the sidecar knows the quota is used up; `seq` is its `quota` event's; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
+| `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `carries` (+: `{what, answers}`, what this binary can carry out: 3.2), `pending` (+: the open requests, each as in `pending_added`), `head` (+: its last `seq`), `file` (+: the file's identity, 3.5), `quota?` (+: `{seq, until?}`, present while the sidecar knows the quota is used up; `seq` is its `quota` event's; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
 | `state` | `seq`, `state`, `turn`, `session?`, `runs_model?`, `runs_version?` | The first after "up" carries the three (X11) |
 | `stopped` | `seq`, `reason?` | The harness died or never came up |
 | `quota` | `seq`, `until?` | Section 8.2 |
@@ -467,9 +467,14 @@ generation are two actions; the sidecar carries out the first, and its `closed` 
   suffix of this generation's rows, in order.
 - **The daemon keeps what it applied, one position per stream it writes**: a local table
   `agent_position` (key `agent_id` and `stream`, `machine` or `project`; `generation`,
-  `seq`; [data.md](data.md) section 6.3), `agents`' own. A new generation starts at 0
-  whatever the file's `seq` is (so a file that was lost and made again cannot hold a
-  generation back).
+  `file`, `seq`; [data.md](data.md) section 6.3), `agents`' own. **A position is a position
+  in one file of one generation**: `file` is the file's identity, 128 random bits made with
+  the file (`meta.file`, 4.1) and kept by every later open, given in every `hello` and with
+  every page of notices the daemon reads from the file. A stream whose position names
+  another generation or another file is at that one's start, 0: so a new generation starts
+  at 0 whatever the file's `seq` is, and a file that was lost and made again in its place
+  (another identity) is read from its start on each stream, whichever of the two a failed
+  unit left behind. No position is ever set back.
 - **A notice with a `seq` is applied to a stream only if it is above that stream's
   position**, and that position is written **in the same unit**. An agent's notice is one
   unit of its machine; a manager's is a unit of its machine (the agent's part, the M
@@ -483,22 +488,28 @@ generation are two actions; the sidecar carries out the first, and its `closed` 
   bind again and replay the same notice without end. A binding that ends on a report counts
   one by that report's `seq` (an outcome given again included, though it is below the
   cursor), and so does a panic while it is applied; a binding that ends normally breaks the
-  streak. The count is a row, `agent_stuck` ([data.md](data.md) 6.3), not the consumer's
-  memory, and a daemon's start keeps it. From the third binding in a row on the same `seq`
-  of the same generation, **that one report is passed over**, live or from the file: it is
+  streak, and so does a binding a later `hello` replaced, once that `hello` is taken. Each
+  binding ends once, under one of these causes. The count is a row, `agent_stuck`
+  ([data.md](data.md) 6.3), not the consumer's memory, and a daemon's start keeps it. From
+  the third binding in a row on the same `seq` of the same generation in the same file,
+  **that one report is passed over**, live or from the file: it is
   not applied and each stream's position moves past it, as for a refused notice above.
   Everything else of that sidecar is applied: its events are still asked for, `take`
   works, and a close's outcome is recorded. The agent shows "a report of its sidecar cannot
   be applied" with the `seq` and the error while that generation is the present one and
   its close is not accounted for. What the report said is not applied and is not made up;
   the user can close the agent.
-- **`hello.head` below the recorded position** means the file is not the one the position
-  was written for (it was replaced). The consumer does not ask for events from a position
-  the file does not have: the agent shows "its output file was replaced" and the position
-  is set to `head`, so that what is written from now on is applied. What the lost rows
-  said is not known and is not made up.
-- At a binding the consumer reads the positions in S1's unit (a head reset is per stream)
-  and publishes `owed`, then, always, `events {after}` from the lowest of them.
+- **A `hello` whose `file` is not the one a position names** is of a file that replaced
+  it: that stream is at the new file's start, and every row of the generation in it is
+  applied above 0. What the lost rows said is not known and is not made up. A `hello` of
+  the same file with a `head` below a position changes nothing: its rows up to the position
+  were applied. (The agent's note "its output file was replaced" is not built yet.)
+- **A live frame of a generation the row has left ends its binding**, before any other
+  exit (a report already applied, or one passed over) and again in every unit that moves a
+  position; a frame read from a dead generation's file moves a position only while that
+  generation is the row's.
+- At a binding the consumer reads the positions in this `hello`'s file and publishes
+  `owed`, then, always, `events {after}` from the lowest of them.
 - **`hello` is a snapshot and replay is history, and they agree by 12.3's rows**: the row
   takes `hello`'s state and turn; a replayed `state` of that turn or an earlier one moves
   nothing (S2), a replayed `turn_ended` settles the delivery it names and nothing else
@@ -537,7 +548,7 @@ message that was written is written a second time by the next generation; nothin
 damaged and nothing is lost. It is not handled.
 
 ```sql
-meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 2
+meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 2; file = its identity (3.5)
 event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
       generation INTEGER NOT NULL, turn INTEGER NOT NULL,
       kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,   -- body is JSON

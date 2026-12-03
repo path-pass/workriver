@@ -204,26 +204,55 @@ pub trait Port: Backend {
     fn reminded(&self, own: Own, view: &Self::View<'_>, reminder: &Reminder) -> Result<bool, Fault>;
     fn put_reminder(&self, own: Own, unit: &mut Self::Unit<'_>, reminder: &Reminder) -> Result<(), Fault>;
 
-    /// Calls `f` after every committed change to these records, outside the unit.
     /// The event position of an agent's sidecar on one stream it writes (sidecar.md 3.5): the
-    /// generation and the `seq` of the last event row applied to that stream. A local table
-    /// (data.md 6.3), one row per (agent, stream): written in the unit of that stream.
-    fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, stream: &Side) -> Result<Option<(u32, u64)>, Fault>;
-    fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stream: &Side, generation: u32, seq: u64) -> Result<(), Fault>;
+    /// generation, the file and the `seq` of the last event row applied to that stream. A
+    /// local table (data.md 6.3), one row per (agent, stream): written in the unit of that
+    /// stream.
+    fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, stream: &Side) -> Result<Option<Position>, Fault>;
+    fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stream: &Side, position: &Position) -> Result<(), Fault>;
     /// The report of `agent`'s sidecar that its bindings ended on (sidecar.md 3.5), if any.
     fn stuck(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault>;
     fn put_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stuck: &Stuck) -> Result<(), Fault>;
     /// The streak of `agent`'s bindings ends: its row goes.
     fn drop_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
+    /// The generation of `agent` known dead whose file is not yet read to its end (runtime.md
+    /// 12.2, delivery.md 5.2): what the daemon owes it before any new generation. A local row,
+    /// written in the unit that records the death and gone once the file is read to its end.
+    fn unread(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<u32>, Fault>;
+    /// Every such row on this machine, page by page after `after`.
+    fn unread_page(&self, own: Own, view: &Self::View<'_>, after: Option<&AgentId>, limit: u32) -> Result<Vec<(AgentId, u32)>, Fault>;
+    fn put_unread(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault>;
+    /// `agent`'s `generation`'s file is read to its end: its row goes (a row of another
+    /// generation stays).
+    fn drop_unread(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault>;
+    /// Calls `f` after every committed change to these records, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>);
 }
 
-/// A report of a sidecar that could not be applied, by its identity (its generation and
-/// `seq`, also when it is an outcome given again), and how many bindings in a row ended on
-/// it (sidecar.md 3.5). A local row, `agents`' own, beside the positions; a daemon's start
-/// keeps it.
+/// Where a sidecar's events were applied on one stream: a `seq` is a position in one file of
+/// one generation (sidecar.md 3.5). A stream whose position names another generation or
+/// another file is at that one's start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub generation: u32,
+    pub file: String,
+    pub seq: u64,
+}
+
+impl Position {
+    /// The `seq` this position gives in `file` of `generation`: 0 when it is of another.
+    pub fn in_file(&self, generation: u32, file: &str) -> u64 {
+        if self.generation == generation && self.file == file { self.seq } else { 0 }
+    }
+}
+
+/// A report of a sidecar that could not be applied, by its identity (its file, its
+/// generation and its `seq`, also when it is an outcome given again), and how many bindings
+/// in a row ended on it (sidecar.md 3.5). A local row, `agents`' own, beside the positions; a
+/// daemon's start keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stuck {
+    pub file: String,
     pub generation: u32,
     pub seq: u64,
     pub bindings: u32,
@@ -234,9 +263,15 @@ impl Stuck {
     /// Bindings in a row that ended on one report before it is passed over.
     pub const BINDINGS: u32 = 3;
 
-    /// Whether the report `seq` of `generation` is passed over when it comes: it is the one
-    /// three bindings in a row ended on.
-    pub fn holds(&self, generation: u32, seq: u64) -> bool {
-        self.generation == generation && self.seq == seq && self.bindings >= Stuck::BINDINGS
+    /// Whether it is the report `seq` of `generation` in `file`.
+    pub fn is(&self, file: &str, generation: u32, seq: u64) -> bool {
+        self.file == file && self.generation == generation && self.seq == seq
+    }
+
+    /// Whether the report `seq` of `generation` in `file` is passed over when it comes: it is
+    /// the one three bindings in a row ended on. Another file's report at that `seq` is
+    /// another report.
+    pub fn holds(&self, file: &str, generation: u32, seq: u64) -> bool {
+        self.is(file, generation, seq) && self.bindings >= Stuck::BINDINGS
     }
 }

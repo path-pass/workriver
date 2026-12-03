@@ -387,9 +387,10 @@ fn a_new_generation_sends_no_row_of_an_earlier_one() {
         assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::Closed { .. })));
     }
     let head = Reader::open(&path).unwrap().head().unwrap();
+    let file = Reader::open(&path).unwrap().file().unwrap();
     let mut r = Rig::on(&path, 3);
     r.step(Input::Connected);
-    assert!(matches!(&r.sent[..], [ToDaemon::Hello(h)] if h.head == head));
+    assert!(matches!(&r.sent[..], [ToDaemon::Hello(h)] if h.head == head && h.file == file && !file.is_empty()), "the hello names the file its seqs are of");
     r.owed(vec![]);
     // The daemon's position for a new generation is 0 whatever the file holds.
     r.frame(FromDaemon::Events { after: 0 });

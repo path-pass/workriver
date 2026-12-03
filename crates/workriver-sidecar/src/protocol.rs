@@ -235,6 +235,9 @@ pub struct Hello {
     pub pending: Vec<Pending>,
     /// The `seq` of the file's last committed row (0 for an empty file).
     pub head: u64,
+    /// The file's identity, made with the file (4.1): a `seq` is a position in this file.
+    #[serde(default)]
+    pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota: Option<QuotaMark>,
 }

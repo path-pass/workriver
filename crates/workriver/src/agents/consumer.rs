@@ -5,28 +5,35 @@
 //! What a bound sidecar says goes two ways, both from one frame: what it says of the agent
 //! (runtime.md 12.3's table, `Agents::rule`) and what it says of a delivery, which is the
 //! delivery module's entry ([`seam::entry`]). Each stream the frame writes has its own event
-//! position (sidecar.md 3.5), written in that stream's unit and applied only above it: an
-//! agent's frame is one unit of its machine; a manager's is a unit of its machine (the
-//! agent's part, the M position), then a unit of P (the entry, the P position), so whichever
-//! of the two failed is the only one done again. A live frame is applied only while its
-//! generation is the row's and that generation's close is not accounted for; otherwise it
-//! only moves the position. What the delivery module hands is published after its unit
-//! commits: the `ask` of a `take`, `more` to the sidecars its `Done` names, the sweep of a
-//! dead generation.
+//! position (sidecar.md 3.5), a position in one file of one generation (the file's identity
+//! is in every `hello`), written in that stream's unit and applied only above it: an agent's
+//! frame is one unit of its machine; a manager's is a unit of its machine (the agent's part,
+//! the M position), then a unit of P (the entry, the P position), so whichever of the two
+//! failed is the only one done again. A stream whose position names another file is at this
+//! file's start; nothing resets a position. A live frame of a generation the row has left
+//! ends its binding, before any other exit and in every unit that moves a position; one after
+//! that generation's close is accounted for only moves the position. What the delivery
+//! module hands is published after its unit commits: the `ask` of a `take`, `more` to the
+//! sidecars its `Done` names, the sweep of a dead generation.
 //!
 //! A frame whose entry cannot be applied yet is held, and the frames of its connection after
 //! it are held behind it, in order: the next pass ("rows changed", which every commit of the
 //! store's owners gives) tries them again. A connection with [`SHARE`] held is hung up: its
-//! sidecar says `hello` again and sends from the positions, which did not move. A binding
-//! that ends on one report three times in a row (a panic while it is applied included) has
-//! that report passed over (`agent_stuck`, a row the daemon's start keeps).
+//! sidecar says `hello` again and sends from the positions, which did not move. Every binding
+//! ends once, under its cause: normally (its connection's end, or a new `hello` that replaced
+//! it), or on a report, by a failure or a panic; one that ends on the same report of the same
+//! file three times in a row has that report passed over (`agent_stuck`, a row the daemon's
+//! start keeps). A generation known dead is owed a read of its file to its end
+//! (`agent_unread`, written with the death): the pass reads it, and no new generation of that
+//! agent is claimed before.
 //!
 //! [`Consumer::handle`] is a plain function of one event; the daemon's thread
 //! ([`super::Daemon`]) is a loop around it, and the tests are the queue. Its memory (per
-//! agent: the binding, the frames held, the child held, a spawn made, an exit kept, the
-//! generation whose leftovers it settled; the connections' map; the generations found
-//! `starting` when it began; where arrival's fair progress stopped) is no record: a consumer
-//! begun again reads the rows and observes first.
+//! agent: the binding and its file, the frames held, the child held, a spawn made, a launch
+//! failure not yet written; the connections' map; the generations found `starting` when it
+//! began and the agents whose row it could not read then; the sweeps it started; the report
+//! it is applying; where arrival's fair progress stopped; where the last pass's reads of what
+//! is owed stopped) is no record: a consumer begun again reads the rows and observes first.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, SystemTime};
@@ -37,12 +44,17 @@ use super::*;
 
 /// How many notices of a dead generation's file one read takes (sidecar.md 4.2 step 1).
 const NOTICES: usize = 64;
+/// How many pages of what is owed, and of the roles' channels, one pass reads on each side:
+/// the rest is the next pass's, which runs at once.
+const DUE_PAGES: usize = 4;
 
 /// The connection bound for an agent, its generation, and what its sidecar carries.
 #[derive(Clone, Debug)]
 struct Binding {
     conn: Conn,
     generation: u32,
+    /// The identity of the file its sidecar writes: its `seq`s are positions in it.
+    file: String,
     carries: delivery::Carries,
 }
 
@@ -147,18 +159,24 @@ pub struct Consumer {
     /// rows say a sweep is owed (a close handed to a dead generation), this says it is
     /// started in this consumer's life, so none is started twice (runtime.md 12.2).
     sweeping: HashSet<String>,
-    /// The report of a bound sidecar it is applying now: the agent, its generation and the
-    /// report's `seq`. A panic of its handling is counted on it ([`Consumer::panicked`]).
-    applying: Option<(AgentId, u32, u64)>,
+    /// The report of a bound sidecar it is applying now: the agent, its generation, its file
+    /// and the report's `seq`. A panic of its handling is counted on it
+    /// ([`Consumer::panicked`]).
+    applying: Option<(AgentId, u32, String, u64)>,
     /// Where arrival's fair progress stopped in each (side, source) whose bound waits at a
     /// message that cannot arrive yet: the next pass goes on from there (runtime.md 12.1 item
     /// 4). Memory only: the bound is the record.
     progress: Vec<(Side, workriver_chat::Source, i64)>,
+    /// Where the last pass's read of what is owed on each side stopped, when its pages ran out
+    /// before the keys did ([`Consumer::dues`]): the next pass goes on from there. Memory only.
+    owing_after: HashMap<Side, (AgentId, Option<u32>)>,
+    /// The same for the roles' channels with a message unclaimed.
+    roles_after: HashMap<Side, (workriver_chat::Recipient, ProjectId, Option<IntentId>)>,
 }
 
 impl Default for Consumer {
     fn default() -> Consumer {
-        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), unread: HashSet::new(), page: MOST_PER_PAGE, sweeping: HashSet::new(), applying: None, progress: Vec::new() }
+        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), unread: HashSet::new(), page: MOST_PER_PAGE, sweeping: HashSet::new(), applying: None, progress: Vec::new(), owing_after: HashMap::new(), roles_after: HashMap::new() }
     }
 }
 
@@ -214,8 +232,8 @@ impl Consumer {
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if let Some((agent, generation, seq)) = &self.applying {
-            self.ended_on(ag, agent, *generation, *seq, &Error::Invalid("the daemon's consumer panicked as it applied it".into()));
+        if let Some((agent, generation, file, seq)) = &self.applying {
+            self.ended_on(ag, agent, file, *generation, *seq, &Error::Invalid("the daemon's consumer panicked as it applied it".into()));
         }
     }
 
@@ -378,9 +396,9 @@ impl Consumer {
         tracing::warn!(agent = %agent, error = %e, "an event of the agent failed; its binding is ended and it is observed again");
         out.failures.push(format!("{agent}: {e}"));
         let entry = self.entry(agent);
-        let ended_on = entry.bound.as_ref().zip(entry.held.front()).and_then(|(b, f)| Some((b.generation, seam::seq(f)?)));
-        if let Some((generation, seq)) = ended_on {
-            self.ended_on(ag, agent, generation, seq, &e);
+        let ended_on = entry.bound.as_ref().zip(entry.held.front()).and_then(|(b, f)| Some((b.generation, b.file.clone(), seam::seq(f)?)));
+        if let Some((generation, file, seq)) = ended_on {
+            self.ended_on(ag, agent, &file, generation, seq, &e);
         }
         let entry = self.entry(agent);
         entry.held.clear();
@@ -391,21 +409,21 @@ impl Consumer {
         out.deadlines.push(agent.clone());
     }
 
-    /// A binding of `agent` ended on the report `seq` (sidecar.md 3.5), by a failure or a
-    /// panic: the count of bindings in a row that ended on that report (its identity, whether
-    /// or not it would move a position), a row that a daemon's start keeps. A failure to write
-    /// it is logged; the next binding that ends on it counts again.
-    fn ended_on<B>(&self, ag: &Agents<'_, B>, agent: &AgentId, generation: u32, seq: u64, e: &Error)
+    /// A binding of `agent` ended on the report `seq` of `generation` in `file` (sidecar.md
+    /// 3.5), by a failure or a panic: the count of bindings in a row that ended on that report
+    /// (its identity, whether or not it would move a position), a row that a daemon's start
+    /// keeps. A failure to write it is logged; the next binding that ends on it counts again.
+    fn ended_on<B>(&self, ag: &Agents<'_, B>, agent: &AgentId, file: &str, generation: u32, seq: u64, e: &Error)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let r = ag.b.write(&ag.mine(), |unit| {
             let was = ag.b.stuck(O, B::view(unit), agent)?;
             let bindings = match was {
-                Some(s) if (s.generation, s.seq) == (generation, seq) => s.bindings.saturating_add(1),
+                Some(s) if s.is(file, generation, seq) => s.bindings.saturating_add(1),
                 _ => 1,
             };
-            ag.b.put_stuck(O, unit, agent, &Stuck { generation, seq, bindings, error: e.to_string() })?;
+            ag.b.put_stuck(O, unit, agent, &Stuck { file: file.to_string(), generation, seq, bindings, error: e.to_string() })?;
             Ok::<_, Error>(bindings)
         });
         match r {
@@ -435,11 +453,12 @@ impl Consumer {
     /// S1: a `hello` of a protocol this daemon does not speak is refused first (sidecar.md 3.2:
     /// `refused`, the connection closed, nothing bound, nothing owed, the row left as the
     /// observation says). Otherwise it binds its connection, in one unit of the agent's machine
-    /// with what it says of the agent (its quota taken: sidecar.md 8.2); then, in one unit of the side that keeps its deliveries, a close that
-    /// waits is handed (delivery.md 7: in the unit that binds, first in `owed`) and the event
-    /// position is set back to the sidecar's `head` when its file is behind it; then `owed`
-    /// (row 12) and `events` from the position. A later `hello` of the agent takes the binding
-    /// from an earlier connection, which is ended.
+    /// with what it says of the agent (its quota taken, at the position in this `hello`'s
+    /// file: sidecar.md 8.2); then, in one unit of the side that keeps its deliveries, a close
+    /// that waits is handed (delivery.md 7: in the unit that binds, first in `owed`); then
+    /// `owed` (row 12) and `events` from the lowest position in this file (0 for a stream whose
+    /// position names another: no position is written here). A later `hello` of the agent,
+    /// once taken, ends the binding of an earlier connection, normally.
     fn connected<B>(&mut self, ag: &Agents<'_, B>, conn: Conn, id: &AgentId, generation: u32, hello: &Hello, more: &mut More) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -481,7 +500,7 @@ impl Consumer {
                 // sidecar.md 8.2: a quota notice at or below the position was applied, and its
                 // message posted, before: the row is `waiting_quota` with its `until`, nothing
                 // posted. One above it comes in the replay, as a `quota` frame.
-                let at = at(ag, B::view(unit), id, &ag.mine(), generation)?.min(hello.head);
+                let at = at(ag, B::view(unit), id, &ag.mine(), generation, &hello.file)?.min(hello.head);
                 if let Some(q) = hello.quota.as_ref().filter(|q| q.seq <= at) {
                     if a.state != AgentState::WaitingQuota {
                         a.state = AgentState::WaitingQuota;
@@ -495,10 +514,6 @@ impl Consumer {
             }
             if a != was {
                 ag.b.update_agent(O, unit, &a)?;
-            }
-            // sidecar.md 3.5: a file behind the position is not the one it was written for.
-            if at(ag, B::view(unit), id, &ag.mine(), generation)? > hello.head {
-                ag.b.put_position(O, unit, id, &ag.mine(), generation, hello.head)?;
             }
             Ok::<_, Error>(Ok(a))
         });
@@ -514,19 +529,25 @@ impl Consumer {
                 return Err(e.into());
             }
         };
+        // The `hello` is taken: a binding it replaces ended normally, here and once (its
+        // connection's later end finds it no more), whatever comes of this one.
+        let e = self.entry(id);
+        e.held.clear();
+        if let Some(old) = e.bound.take() {
+            self.conns.remove(&old.conn);
+            ag.runtime.hang_up(old.conn);
+            self.ended_normally(ag, id);
+        }
         let carries = seam::carries(&hello.carries);
         let side = keeper(&a);
         let bound = ag
             .b
             .write(&side, |unit| {
                 let (_, done) = ag.delivery.take(unit, id, generation, &seam::binding(), &carries)?;
-                if at(ag, B::view(unit), id, &side, generation)? > hello.head {
-                    ag.b.put_position(O, unit, id, &side, generation, hello.head)?;
-                }
                 Ok::<_, Step>(done)
             })
             .and_then(|done| {
-                let (owed, after) = ag.b.read(|view| Ok::<_, Step>((ag.delivery.owed(view, &side, id, generation)?, lowest(ag, view, &a, generation)?)))?;
+                let (owed, after) = ag.b.read(|view| Ok::<_, Step>((ag.delivery.owed(view, &side, id, generation)?, lowest(ag, view, &a, generation, &hello.file)?)))?;
                 Ok((done, owed, after))
             });
         let (done, owed, after) = match bound {
@@ -536,12 +557,7 @@ impl Consumer {
                 return Err(e);
             }
         };
-        let e = self.entry(id);
-        e.held.clear();
-        if let Some(old) = e.bound.replace(Binding { conn, generation, carries }) {
-            self.conns.remove(&old.conn);
-            ag.runtime.hang_up(old.conn);
-        }
+        self.entry(id).bound = Some(Binding { conn, generation, file: hello.file.clone(), carries });
         self.conns.insert(conn, id.clone());
         ag.runtime.publish(conn, FromDaemon::Owed { requests: owed.iter().map(seam::request).collect() });
         // sidecar.md 3.5: the cursor is always given, from the lowest of its streams'
@@ -576,8 +592,8 @@ impl Consumer {
     {
         while let Some(frame) = self.entry(id).held.front().cloned() {
             let Some(b) = self.agents.get(id).and_then(|e| e.bound.clone()) else { return Ok(()) };
-            self.applying = seam::seq(&frame).map(|s| (id.clone(), b.generation, s));
-            let after = self.apply(ag, id, b.generation, &b.carries, &frame, true);
+            self.applying = seam::seq(&frame).map(|s| (id.clone(), b.generation, b.file.clone(), s));
+            let after = self.apply(ag, id, b.generation, &b.file, &b.carries, &frame, true);
             self.applying = None;
             let after = after?;
             self.entry(id).held.pop_front();
@@ -589,21 +605,22 @@ impl Consumer {
         Ok(())
     }
 
-    /// One frame of `id`'s `generation`, a live one or one read from its file (`live` false):
-    /// what it says of the agent (12.3), its delivery entry and its position, in one unit of
-    /// the side that keeps the agent's deliveries when that is the agent's own machine; for a
-    /// manager, whose deliveries are P's, the agent's part with M's position in a unit of its
-    /// machine, then the entry with P's position in one of P. Each stream keeps its own
-    /// position, and a frame is applied to a stream only above it (sidecar.md 3.5), so the
-    /// two units are each idempotent whichever failed. A live frame is applied only while its
-    /// generation is the row's present one and its close is not accounted for, read in each
-    /// unit: a frame of a generation the row has left is refused and the binding ends; one
-    /// after the close is accounted for is evidence of nothing and only moves the position.
-    /// An outcome given again from the record is applied, neither checked against a position
-    /// nor moving one. The report three bindings in a row ended on is passed over: not
-    /// applied, the positions moved past it.
+    /// One frame of `id`'s `generation` in `file`, a live one or one read from its file
+    /// (`live` false): what it says of the agent (12.3), its delivery entry and its position,
+    /// in one unit of the side that keeps the agent's deliveries when that is the agent's own
+    /// machine; for a manager, whose deliveries are P's, the agent's part with M's position in
+    /// a unit of its machine, then the entry with P's position in one of P. Each stream keeps
+    /// its own position in a file, and a frame is applied to a stream only above it
+    /// (sidecar.md 3.5): a stream whose position names another file is at this one's start,
+    /// so the two units are each idempotent whichever failed. A live frame of a generation the
+    /// row has left is refused and the binding ends, before any other exit and in every unit
+    /// that writes; one after the close is accounted for is evidence of nothing and only moves
+    /// the position. A frame read from the file moves a position only while its generation is
+    /// the row's. An outcome given again from the record is applied, neither checked against a
+    /// position nor moving one. The report three bindings in a row ended on is passed over:
+    /// not applied, the positions moved past it.
     #[allow(clippy::too_many_arguments)]
-    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, carries: &delivery::Carries, frame: &Decoded<ToDaemon>, live: bool) -> Result<After, Step>
+    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, carries: &delivery::Carries, frame: &Decoded<ToDaemon>, live: bool) -> Result<After, Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -611,26 +628,48 @@ impl Consumer {
         let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(After::default()) };
         let side = keeper(&a);
         let own = side == ag.mine();
+        let left = || Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one")));
+        // permissions.md 7.1 and runtime.md 12.3: whether the row is still of this
+        // generation, read where it is used. A live frame of another fails; one read from the
+        // file writes nothing of it.
+        let present = |view: &B::View<'_>| -> Result<bool, Step> {
+            let a = ag.row(view, id)?;
+            if a.generation == generation {
+                Ok(true)
+            } else if live {
+                Err(left())
+            } else {
+                Ok(false)
+            }
+        };
         let applied = |view: &B::View<'_>, stream: &Side| -> Result<bool, Fault> {
             Ok(match seq {
-                Some(s) => s <= at(ag, view, id, stream, generation)?,
+                Some(s) => s <= at(ag, view, id, stream, generation, file)?,
                 None => false,
             })
         };
-        let moved = |unit: &mut B::Unit<'_>, stream: &Side| -> Result<(), Fault> {
+        let moved = |unit: &mut B::Unit<'_>, stream: &Side| -> Result<(), Step> {
+            if !present(B::view(unit))? {
+                return Ok(());
+            }
             match seq {
-                Some(s) if at(ag, B::view(unit), id, stream, generation)? < s => ag.b.put_position(O, unit, id, stream, generation, s),
+                Some(s) if at(ag, B::view(unit), id, stream, generation, file)? < s => {
+                    Ok(ag.b.put_position(O, unit, id, stream, &Position { generation, file: file.to_string(), seq: s })?)
+                }
                 _ => Ok(()),
             }
         };
+        if live && a.generation != generation {
+            return Err(left());
+        }
         if let Some(s) = seam::seq(frame)
-            && ag.b.read(|view| Ok::<_, Error>(ag.b.stuck(O, view, id)?))?.is_some_and(|st| st.holds(generation, s))
+            && ag.b.read(|view| Ok::<_, Error>(ag.b.stuck(O, view, id)?))?.is_some_and(|st| st.holds(file, generation, s))
         {
             tracing::warn!(agent = %id, generation, seq = s, "a report of the agent's sidecar is passed over: three bindings ended on it");
             if !own {
-                ag.b.write(&ag.mine(), |unit| Ok::<_, Error>(moved(unit, &ag.mine())?))?;
+                ag.b.write(&ag.mine(), |unit| moved(unit, &ag.mine()))?;
             }
-            ag.b.write(&side, |unit| Ok::<_, Error>(moved(unit, &side)?))?;
+            ag.b.write(&side, |unit| moved(unit, &side))?;
             return Ok(After::default());
         }
         if ag.b.read(|view| Ok::<_, Error>(applied(view, &ag.mine())? && applied(view, &side)?))? {
@@ -644,15 +683,9 @@ impl Consumer {
             }
         };
         let entry = known.map_or(seam::Entry::Nothing, seam::entry);
-        // permissions.md 7.1 and runtime.md 12.3, in the writing unit: whether the frame is
-        // evidence; a live one of a generation the row has left fails.
-        let eligible = |view: &B::View<'_>| -> Result<bool, Step> {
-            let a = ag.row(view, id)?;
-            if live && a.generation != generation {
-                return Err(Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one"))));
-            }
-            Ok(!(live && a.accounted()))
-        };
+        // Whether the frame is evidence, in the writing unit: of the present generation, and,
+        // live, before that generation's close is accounted for.
+        let eligible = |view: &B::View<'_>| -> Result<bool, Step> { Ok(present(view)? && !(live && ag.row(view, id)?.accounted())) };
         if !own {
             ag.b.write(&ag.mine(), |unit| {
                 if applied(B::view(unit), &ag.mine())? {
@@ -663,8 +696,7 @@ impl Consumer {
                 {
                     ag.rule_in(unit, id, generation, f)?;
                 }
-                moved(unit, &ag.mine())?;
-                Ok::<_, Step>(())
+                moved(unit, &ag.mine())
             })?;
         }
         ag.b.write(&side, |unit| {
@@ -724,6 +756,7 @@ impl Consumer {
         let failed_before = out.failures.len();
         self.arrive(ag, out, more);
         self.dues(ag, out, more);
+        self.dead_files(ag, out, more);
         let ids = match ag.pass_agents() {
             Ok(ids) => ids,
             Err(e) => {
@@ -860,15 +893,19 @@ impl Consumer {
             }
         }
         let full = list.len() >= self.page as usize;
-        out.walk_on |= full;
+        // A full read asks for another pass only where that pass can advance: the durable
+        // bound stops at a message that waits, and what comes after it is the fair read's,
+        // which goes on from its own mark.
+        out.walk_on |= full && !(bound && held);
         Some((held, list.last().filter(|_| full).map(|t| t.addressed.mark.0)))
     }
 
     /// What the keeper's rows on each side this machine keeps say is owed and no bound sidecar
     /// will take (runtime.md 12.1 item 4, delivery.md B3 and B5), each in its own units: for
     /// each agent and generation with a delivery not ended ([`Consumer::owed`] reads whether
-    /// its object is gone); and each role's `unclaimed` messages ([`Consumer::claim`]). Nothing
-    /// here is remembered between passes.
+    /// its object is gone); and each role's `unclaimed` messages ([`Consumer::claim`]). A pass
+    /// reads at most [`DUE_PAGES`] pages of each; where they ran out before the keys did, the
+    /// next pass goes on from there, at once.
     fn dues<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled, more: &mut More)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -881,12 +918,13 @@ impl Consumer {
             }
         };
         for side in sides {
-            let mut after: Option<(AgentId, Option<u32>)> = None;
-            loop {
-                let page = match ag.b.read(|view| ag.delivery.owing(view, &side, after.as_ref().map(|(a, g)| (a, *g)))) {
+            let mut after = self.owing_after.remove(&side);
+            for _ in 0..DUE_PAGES {
+                let page = match ag.b.read(|view| ag.delivery.owing(view, &side, after.as_ref().map(|(a, g)| (a, *g)), self.page)) {
                     Ok(p) => p,
                     Err(e) => {
                         out.failures.push(format!("what the rows owe: {e}"));
+                        after = None;
                         break;
                     }
                 };
@@ -894,27 +932,36 @@ impl Consumer {
                     let r = self.owed(ag, &side, id, *g, more);
                     self.failed(ag, id, r, out);
                 }
-                match page.last() {
-                    Some(last) => after = Some(last.clone()),
-                    None => break,
+                after = page.last().filter(|_| page.len() >= self.page as usize).cloned();
+                if after.is_none() {
+                    break;
                 }
             }
-            let mut after = None;
-            loop {
-                let page = match ag.b.read(|view| ag.delivery.roles_unclaimed(view, &side, after.as_ref())) {
+            if let Some(a) = after {
+                self.owing_after.insert(side.clone(), a);
+                out.walk_on = true;
+            }
+            let mut after = self.roles_after.remove(&side);
+            for _ in 0..DUE_PAGES {
+                let page = match ag.b.read(|view| ag.delivery.roles_unclaimed(view, &side, after.as_ref(), self.page)) {
                     Ok(p) => p,
                     Err(e) => {
                         out.failures.push(format!("the roles' unclaimed messages: {e}"));
+                        after = None;
                         break;
                     }
                 };
                 for (role, project, intent) in &page {
                     self.claim(ag, &side, role, project, intent.as_ref(), out, more);
                 }
-                match page.last() {
-                    Some(last) => after = Some(last.clone()),
-                    None => break,
+                after = page.last().filter(|_| page.len() >= self.page as usize).cloned();
+                if after.is_none() {
+                    break;
                 }
+            }
+            if let Some(a) = after {
+                self.roles_after.insert(side.clone(), a);
+                out.walk_on = true;
             }
         }
     }
@@ -1085,17 +1132,30 @@ impl Consumer {
     }
 
     /// Delivery.md 5.2 for `id`'s `g`, known dead: (1) the notices its file holds above the
-    /// position, applied as if its sidecar had sent them; (2) the delivery module's `dead`,
-    /// which reads the file for what is still in progress and ends the harness (3). The
+    /// position in that file, applied as if its sidecar had sent them, while `g` is the row's
+    /// generation (an earlier one's file was read to its end before the next was claimed);
+    /// (2) the delivery module's `dead`, which reads the file for what is still in progress
+    /// and ends the harness (3). Only when both are done is the generation's file read to its
+    /// end (`agent_unread` goes): a notice that waits for a stream leaves it owed, and the
+    /// pass reads on from the position when the store changes ([`Consumer::dead_files`]). The
     /// daemon's attempt at a close that waits is the pass's ([`Consumer::owed`]).
     fn dead<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, more: &mut More) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let none = delivery::Carries::default();
+        // The file the positions name, until a read says which file is there.
+        let mut file = None::<String>;
         loop {
             let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(()) };
-            let from = ag.b.read(|view| Ok::<_, Error>(lowest(ag, view, &a, g)?))?;
+            if a.generation != g {
+                break;
+            }
+            let named = match &file {
+                Some(f) => f.clone(),
+                None => ag.b.read(|view| Ok::<_, Error>(ag.b.position(O, view, id, &ag.mine())?))?.filter(|p| p.generation == g).map_or_else(String::new, |p| p.file),
+            };
+            let from = ag.b.read(|view| Ok::<_, Error>(lowest(ag, view, &a, g, &named)?))?;
             let page = match ag.runtime.notices(id, g, from, NOTICES) {
                 Ok(p) => p,
                 Err(why) => {
@@ -1103,16 +1163,28 @@ impl Consumer {
                     break;
                 }
             };
+            if page.file != named {
+                if file.is_some() {
+                    // The file changed between two reads of a dead generation: read again
+                    // when the store changes.
+                    return Err(Step::NotYet("the dead generation's file changed while it was read".into()));
+                }
+                // Another file than the positions name: read it from its own start.
+                file = Some(page.file);
+                continue;
+            }
+            file = Some(named.clone());
             for n in &page.notices {
-                let after = self.apply(ag, id, g, &none, &Decoded::Known(n.clone()), false)?;
+                let after = self.apply(ag, id, g, &named, &none, &Decoded::Known(n.clone()), false)?;
                 self.effects(ag, after.done, more);
             }
             let Some(last) = page.last.filter(|l| *l > from) else { break };
-            // Rows of that generation that are no notices move each stream's position too.
+            // Rows of that generation that are no notices move each stream's position too,
+            // while it is the row's generation.
             for stream in streams(ag, &a) {
                 ag.b.write(&stream, |unit| {
-                    if last > at(ag, B::view(unit), id, &stream, g)? {
-                        ag.b.put_position(O, unit, id, &stream, g, last)?;
+                    if ag.row(B::view(unit), id)?.generation == g && last > at(ag, B::view(unit), id, &stream, g, &named)? {
+                        ag.b.put_position(O, unit, id, &stream, &Position { generation: g, file: named.clone(), seq: last })?;
                     }
                     Ok::<_, Error>(())
                 })?;
@@ -1120,10 +1192,43 @@ impl Consumer {
         }
         let side = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?.map(|a| keeper(&a))))?;
         let Some(side) = side else { return Ok(()) };
-        let file = |d: &Delivery| seam::file(ag.runtime.evidence(id, g, &d.action()));
-        let done = ag.b.write(&side, |unit| Ok::<_, Step>(ag.delivery.dead(unit, id, g, &file)?))?;
+        let evidence = |d: &Delivery| seam::file(ag.runtime.evidence(id, g, &d.action()));
+        let done = ag.b.write(&side, |unit| Ok::<_, Step>(ag.delivery.dead(unit, id, g, &evidence)?))?;
         self.effects(ag, done, more);
+        ag.b.write(&ag.mine(), |unit| Ok::<_, Error>(ag.b.drop_unread(O, unit, id, g)?))?;
         Ok(())
+    }
+
+    /// The generations known dead whose file is not read to its end (`agent_unread`), page by
+    /// page: each read on from its position ([`Consumer::dead`]) while no sidecar of it is
+    /// bound. What waits for a stream stays owed, and holds every claim of that agent
+    /// ([`super::may_claim`]). There are as many as agents died since the last read, each
+    /// read on to its end once.
+    fn dead_files<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled, more: &mut More)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        let mut after: Option<AgentId> = None;
+        loop {
+            let page = match ag.b.read(|view| Ok::<_, Error>(ag.b.unread_page(O, view, after.as_ref(), self.page)?)) {
+                Ok(p) => p,
+                Err(e) => {
+                    out.failures.push(format!("the dead generations' files not read to their end: {e}"));
+                    return;
+                }
+            };
+            for (id, g) in &page {
+                if self.bound(id).is_some_and(|(_, b)| b == *g) {
+                    continue;
+                }
+                let r = self.dead(ag, id, *g, more);
+                self.failed(ag, id, r, out);
+            }
+            match page.last() {
+                Some((last, _)) if page.len() >= self.page as usize => after = Some(last.clone()),
+                _ => return,
+            }
+        }
     }
 
     /// A dead generation's marker was swept for its close (row 18a): only while the close the
@@ -1293,16 +1398,17 @@ fn streams<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore 
     if k == ag.mine() { vec![k] } else { vec![ag.mine(), k] }
 }
 
-/// `id`'s position of `generation` on `stream`: 0 when the row is of another generation.
-fn at<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, id: &AgentId, stream: &Side, generation: u32) -> Result<u64, Fault> {
-    Ok(ag.b.position(O, view, id, stream)?.filter(|(g, _)| *g == generation).map_or(0, |(_, s)| s))
+/// `id`'s position on `stream` in `file` of `generation`: 0 when the row names another
+/// generation or another file (that one's start; sidecar.md 3.5).
+fn at<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, id: &AgentId, stream: &Side, generation: u32, file: &str) -> Result<u64, Fault> {
+    Ok(ag.b.position(O, view, id, stream)?.map_or(0, |p| p.in_file(generation, file)))
 }
 
-/// The lowest of `a`'s streams' positions of `generation`: where its replay starts.
-fn lowest<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<u64, Fault> {
+/// The lowest of `a`'s streams' positions in `file` of `generation`: where its replay starts.
+fn lowest<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, a: &Agent, generation: u32, file: &str) -> Result<u64, Fault> {
     let mut low = u64::MAX;
     for stream in streams(ag, a) {
-        low = low.min(at(ag, view, &a.id, &stream, generation)?);
+        low = low.min(at(ag, view, &a.id, &stream, generation, file)?);
     }
     Ok(low)
 }
@@ -1446,6 +1552,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 a.state = AgentState::Stopped;
                 a.start_error = Some(why.clone());
                 self.b.update_agent(O, unit, &a)?;
+                // Its sidecar may have written rows before it ended: read them first.
+                self.b.put_unread(O, unit, &a.id, a.generation)?;
                 self.tell(unit, &a, &format!("Agent {} ({}) could not start: {why}", a.name, a.id))?;
             }
         }
@@ -1506,6 +1614,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             a.state = AgentState::Stopped;
             a.state_since = SystemTime::now();
             self.b.update_agent(O, unit, &a)?;
+            // Known dead: its file is owed a read to its end before any new generation.
+            self.b.put_unread(O, unit, &a.id, generation)?;
             if !closed.owed() {
                 self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))?;
             }

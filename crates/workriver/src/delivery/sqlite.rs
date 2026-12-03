@@ -59,6 +59,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX delivery_movable ON delivery(owner, arrival_no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
          CREATE INDEX delivery_in_progress ON delivery(owner, agent_id, handed_to) WHERE state IN ('handed', 'taken');
          CREATE INDEX delivery_open_close ON delivery(owner, agent_id, generation) WHERE kind = 'close' AND state IN ('waiting', 'handed');
+         CREATE INDEX delivery_waiting_key ON delivery(owner, agent_id, ifnull(generation, -1)) WHERE state = 'waiting';
          CREATE INDEX delivery_user_close ON delivery(owner, project_id, closed_try) WHERE kind = 'close' AND by = 'human' AND state IN ('waiting', 'handed', 'effect');
          CREATE TABLE delivery_attempt(
              thing_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
@@ -78,6 +79,59 @@ const D_COLUMNS: &str = "d.thing_id, d.owner, d.kind, d.origin, d.by, d.recipien
 /// A list of states as SQL, from their codes (constants of this module, never input).
 fn states_sql(states: &[State]) -> String {
     states.iter().map(|s| format!("'{}'", s.code())).collect::<Vec<_>>().join(", ")
+}
+
+/// One arm of what is owed (`owing`): the same agent's next key above a key, and the first
+/// key of the next agent, each a seek in the arm's partial index ordered by (agent, key).
+struct Arm {
+    same: &'static str,
+    later: &'static str,
+}
+
+/// The arms of `owing`: what is in progress handed to a generation (a close's is the close
+/// arm's), a close open for a generation, and what waits (an answer's or a stop's generation,
+/// a message's none, as -1).
+const OWING: [Arm; 3] = [
+    Arm {
+        same: "SELECT agent_id, handed_to FROM delivery INDEXED BY delivery_in_progress
+                WHERE owner = ?1 AND state IN ('handed', 'taken') AND agent_id = ?2 AND handed_to > ?3 AND kind <> 'close'
+                ORDER BY handed_to LIMIT 1",
+        later: "SELECT agent_id, handed_to FROM delivery INDEXED BY delivery_in_progress
+                 WHERE owner = ?1 AND state IN ('handed', 'taken') AND agent_id > ?2 AND handed_to IS NOT NULL AND kind <> 'close'
+                 ORDER BY agent_id, handed_to LIMIT 1",
+    },
+    Arm {
+        same: "SELECT agent_id, generation FROM delivery INDEXED BY delivery_open_close
+                WHERE owner = ?1 AND kind = 'close' AND state IN ('waiting', 'handed') AND agent_id = ?2 AND generation > ?3
+                ORDER BY generation LIMIT 1",
+        later: "SELECT agent_id, generation FROM delivery INDEXED BY delivery_open_close
+                 WHERE owner = ?1 AND kind = 'close' AND state IN ('waiting', 'handed') AND agent_id > ?2 AND generation IS NOT NULL
+                 ORDER BY agent_id, generation LIMIT 1",
+    },
+    Arm {
+        same: "SELECT agent_id, ifnull(generation, -1) FROM delivery INDEXED BY delivery_waiting_key
+                WHERE owner = ?1 AND state = 'waiting' AND agent_id = ?2 AND ifnull(generation, -1) > ?3
+                ORDER BY ifnull(generation, -1) LIMIT 1",
+        later: "SELECT agent_id, ifnull(generation, -1) FROM delivery INDEXED BY delivery_waiting_key
+                 WHERE owner = ?1 AND state = 'waiting' AND agent_id > ?2
+                 ORDER BY agent_id, ifnull(generation, -1) LIMIT 1",
+    },
+];
+
+/// `arm`'s first key above `after`: the same agent's, else the next agent's.
+fn next_key(conn: &Connection, arm: &Arm, owner: &str, after: &(String, i64)) -> Result<Option<(String, i64)>, Fault> {
+    let one = |sql: &str, g: Option<i64>| -> Result<Option<(String, i64)>, Fault> {
+        let mut st = conn.prepare_cached(sql).map_err(fault)?;
+        let r = match g {
+            Some(g) => st.query_row(params![owner, after.0, g], |r| Ok((r.get(0)?, r.get(1)?))),
+            None => st.query_row(params![owner, after.0], |r| Ok((r.get(0)?, r.get(1)?))),
+        };
+        r.optional().map_err(fault)
+    };
+    match one(arm.same, Some(after.1))? {
+        Some(k) => Ok(Some(k)),
+        None => one(arm.later, None),
+    }
 }
 
 fn owner(side: &Side) -> String {
@@ -373,25 +427,21 @@ impl Port for Sqlite {
     }
 
     fn owing(&self, _: Own, view: &View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault> {
-        let (a, g) = after.map_or((String::new(), -2), |(a, g)| (a.to_string(), g.map_or(-1, i64::from)));
-        let mut st = view
-            .conn()
-            .prepare_cached(
-                "SELECT agent_id, g FROM (
-                   SELECT agent_id, handed_to AS g FROM delivery WHERE owner = ?1 AND state IN ('handed', 'taken') AND kind <> 'close' AND handed_to IS NOT NULL
-                   UNION
-                   SELECT agent_id, generation AS g FROM delivery WHERE owner = ?1 AND kind = 'close' AND state IN ('waiting', 'handed')
-                   UNION
-                   SELECT agent_id, ifnull(generation, -1) AS g FROM delivery INDEXED BY delivery_waiting WHERE owner = ?1 AND state = 'waiting')
-                 WHERE agent_id IS NOT NULL AND g IS NOT NULL AND (agent_id, g) > (?2, ?3)
-                 ORDER BY agent_id, g LIMIT ?4",
-            )
-            .map_err(fault)?;
-        let pairs = st
-            .query_map(params![owner(side), a, g, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-            .map_err(fault)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(fault)?;
+        let owner = owner(side);
+        let start: (String, i64) = after.map_or((String::new(), -2), |(a, g)| (a.to_string(), g.map_or(-1, i64::from)));
+        // Each arm's next key after the cursor, by seeks in its own index; only the arm whose
+        // key was taken is read again. The cost of a page is its keys', not the rows'.
+        let mut next: Vec<Option<(String, i64)>> = OWING.iter().map(|arm| next_key(view.conn(), arm, &owner, &start)).collect::<Result<_, _>>()?;
+        let mut pairs = Vec::new();
+        while pairs.len() < limit as usize {
+            let Some(key) = next.iter().flatten().min().cloned() else { break };
+            for (arm, n) in OWING.iter().zip(next.iter_mut()) {
+                if n.as_ref() == Some(&key) {
+                    *n = next_key(view.conn(), arm, &owner, &key)?;
+                }
+            }
+            pairs.push(key);
+        }
         pairs
             .into_iter()
             .map(|(a, g)| Ok((parsed(&a, AgentId::parse, "an agent id")?, if g == -1 { None } else { Some(u32::try_from(g).map_err(|_| broken("a generation"))?) })))

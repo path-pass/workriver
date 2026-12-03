@@ -367,8 +367,14 @@ its file ([sidecar.md](sidecar.md) section 4.2), in order:
 3. The harness of the generation is gone with it: the one entry of section 5.1 (rows 9,
    10).
 
-This is done before the agent starts again, and it never waits: what cannot be read is
-`unknown`. A close of the dead generation is rows 18 and 18a and needs no file.
+This is done before the agent starts again. What cannot be read is `unknown`; but a report
+of step 1 whose entry waits for a stream (what it names is not in this copy yet) waits, and
+so does the rest. Until the file is read to its end (steps 1 and 2 done, or the file found
+unreadable) the generation is owed that read: a local row records it with the death
+(`agent_unread`, [data.md](data.md) 6.3), the daemon's pass reads on from the position in
+that file each time the rows change, and no new generation of the agent is claimed. It is no
+cancellation: what waits for the agent goes on to its next generation. A close of the dead
+generation is rows 18 and 18a and needs no file.
 
 ## 6. The order
 

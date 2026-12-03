@@ -1154,8 +1154,8 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// delivery that has not ended (in progress, a close open, an answer or a stop waiting),
     /// and each agent with a message waiting (no generation). The pass reads the agent's row
     /// to know whether its object is gone.
-    pub fn owing(&self, view: &B::View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>) -> Result<Vec<(AgentId, Option<u32>)>, Fault> {
-        self.b.owing(O, view, side, after, PAGE)
+    pub fn owing(&self, view: &B::View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault> {
+        self.b.owing(O, view, side, after, limit.min(PAGE))
     }
 
     /// Whether something other than a close is in progress handed to `agent`'s `generation` on
@@ -1177,8 +1177,8 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     }
 
     /// The channels with a role's message `unclaimed` on `side`, page by page after `after`.
-    pub fn roles_unclaimed(&self, view: &B::View<'_>, side: &Side, after: Option<&(Recipient, ProjectId, Option<IntentId>)>) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault> {
-        self.b.roles_unclaimed(O, view, side, after, PAGE)
+    pub fn roles_unclaimed(&self, view: &B::View<'_>, side: &Side, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault> {
+        self.b.roles_unclaimed(O, view, side, after, limit.min(PAGE))
     }
 
     /// Row 17a: what was handed to the agent's `generation` on a former page machine cannot

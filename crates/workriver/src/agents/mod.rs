@@ -57,7 +57,7 @@ pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, Event, Fail, Launch, Observed, Process, ProcessOutcome, Runtime, SweepTarget, Swept};
-pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Quota, Reminder, Stuck};
+pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
@@ -314,12 +314,15 @@ pub fn claimable(a: &Agent, c: &Closes) -> bool {
     (a.state == AgentState::Stopped && !c.owed()) || (a.state == AgentState::Closed && c.accounted)
 }
 
-/// A new generation of `a` may be claimed: its present one is [`claimable`], and the keeper's
-/// rows have nothing unsettled of it (runtime.md 12.4: nothing handed to it in progress, no
-/// close of it waiting or handed, no answer or stop of it waiting; and, once it is closed,
-/// nothing waiting for the agent, which row 9 ends first). Read in the claiming unit.
+/// A new generation of `a` may be claimed: its present one is [`claimable`], its file was
+/// read to its end if it is known dead (no `agent_unread` row: its notices come before any
+/// claim, delivery.md 5.2), and the keeper's rows have nothing unsettled of it (runtime.md
+/// 12.4: nothing handed to it in progress, no close of it waiting or handed, no answer or stop
+/// of it waiting; and, once it is closed, nothing waiting for the agent, which row 9 ends
+/// first). Read in the claiming unit. What waits for a stopped agent is no bar: it goes on
+/// to the next generation.
 pub fn may_claim<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
-    Ok(claimable(a, &closes(b, view, a)?) && !delivery::unsettled(b, view, &keeper(a), &a.id, a.generation, a.accounted())?)
+    Ok(claimable(a, &closes(b, view, a)?) && b.unread(O, view, &a.id)?.is_none() && !delivery::unsettled(b, view, &keeper(a), &a.id, a.generation, a.accounted())?)
 }
 
 /// X12's predicate: the project's manager is to run, its project open, unless the user closed

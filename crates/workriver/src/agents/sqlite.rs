@@ -8,7 +8,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
-use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Quota, Reminder, Stuck};
+use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -56,8 +56,9 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE reminder(
             subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL, owner TEXT NOT NULL,
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since, owner));
-         CREATE TABLE agent_position(agent_id TEXT NOT NULL, stream TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (agent_id, stream));
-         CREATE TABLE agent_stuck(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, seq INTEGER NOT NULL, bindings INTEGER NOT NULL, error TEXT NOT NULL);",
+         CREATE TABLE agent_position(agent_id TEXT NOT NULL, stream TEXT NOT NULL, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (agent_id, stream));
+         CREATE TABLE agent_stuck(agent_id TEXT NOT NULL PRIMARY KEY, file TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, bindings INTEGER NOT NULL, error TEXT NOT NULL);
+         CREATE TABLE agent_unread(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL);",
     )
 }
 
@@ -500,35 +501,38 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn position(&self, _: Own, view: &View<'_>, agent: &AgentId, stream: &Side) -> Result<Option<(u32, u64)>, Fault> {
+    fn position(&self, _: Own, view: &View<'_>, agent: &AgentId, stream: &Side) -> Result<Option<Position>, Fault> {
         view.conn()
-            .prepare_cached("SELECT generation, seq FROM agent_position WHERE agent_id = ?1 AND stream = ?2")
-            .and_then(|mut st| st.query_row(params![agent.as_str(), stream_name(stream)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional())
+            .prepare_cached("SELECT generation, file, seq FROM agent_position WHERE agent_id = ?1 AND stream = ?2")
+            .and_then(|mut st| st.query_row(params![agent.as_str(), stream_name(stream)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).optional())
             .map_err(fault)?
-            .map(|(g, s)| Ok((u32::try_from(g).map_err(|_| broken("agent_position", "a generation"))?, u64::try_from(s).map_err(|_| broken("agent_position", "a seq"))?)))
+            .map(|(g, file, s)| {
+                let bad = |what| broken("agent_position", what);
+                Ok(Position { generation: u32::try_from(g).map_err(|_| bad("a generation"))?, file, seq: u64::try_from(s).map_err(|_| bad("a seq"))? })
+            })
             .transpose()
     }
 
-    fn put_position(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, stream: &Side, generation: u32, seq: u64) -> Result<(), Fault> {
-        let seq = i64::try_from(seq).map_err(|_| Fault::new(FaultKind::Refused, format!("an event position {seq} past what is stored")))?;
+    fn put_position(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, stream: &Side, p: &Position) -> Result<(), Fault> {
+        let seq = i64::try_from(p.seq).map_err(|_| Fault::new(FaultKind::Refused, format!("an event position {} past what is stored", p.seq)))?;
         unit.conn()
             .prepare_cached(
-                "INSERT INTO agent_position(agent_id, stream, generation, seq) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(agent_id, stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq",
+                "INSERT INTO agent_position(agent_id, stream, generation, file, seq) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(agent_id, stream) DO UPDATE SET generation = excluded.generation, file = excluded.file, seq = excluded.seq",
             )
-            .and_then(|mut st| st.execute(params![agent.as_str(), stream_name(stream), generation, seq]))
+            .and_then(|mut st| st.execute(params![agent.as_str(), stream_name(stream), p.generation, p.file, seq]))
             .map_err(fault)?;
         Ok(())
     }
 
     fn stuck(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault> {
         view.conn()
-            .prepare_cached("SELECT generation, seq, bindings, error FROM agent_stuck WHERE agent_id = ?1")
-            .and_then(|mut st| st.query_row(params![agent.as_str()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?))).optional())
+            .prepare_cached("SELECT file, generation, seq, bindings, error FROM agent_stuck WHERE agent_id = ?1")
+            .and_then(|mut st| st.query_row(params![agent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))).optional())
             .map_err(fault)?
-            .map(|(g, s, b, error)| {
+            .map(|(file, g, s, b, error)| {
                 let bad = |what| broken("agent_stuck", what);
-                Ok(Stuck { generation: u32::try_from(g).map_err(|_| bad("a generation"))?, seq: u64::try_from(s).map_err(|_| bad("a seq"))?, bindings: u32::try_from(b).map_err(|_| bad("a count"))?, error })
+                Ok(Stuck { file, generation: u32::try_from(g).map_err(|_| bad("a generation"))?, seq: u64::try_from(s).map_err(|_| bad("a seq"))?, bindings: u32::try_from(b).map_err(|_| bad("a count"))?, error })
             })
             .transpose()
     }
@@ -537,16 +541,53 @@ impl Port for Sqlite {
         let seq = i64::try_from(s.seq).map_err(|_| Fault::new(FaultKind::Refused, format!("an event position {} past what is stored", s.seq)))?;
         unit.conn()
             .prepare_cached(
-                "INSERT INTO agent_stuck(agent_id, generation, seq, bindings, error) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(agent_id) DO UPDATE SET generation = excluded.generation, seq = excluded.seq, bindings = excluded.bindings, error = excluded.error",
+                "INSERT INTO agent_stuck(agent_id, file, generation, seq, bindings, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(agent_id) DO UPDATE SET file = excluded.file, generation = excluded.generation, seq = excluded.seq, bindings = excluded.bindings, error = excluded.error",
             )
-            .and_then(|mut st| st.execute(params![agent.as_str(), s.generation, seq, s.bindings, s.error]))
+            .and_then(|mut st| st.execute(params![agent.as_str(), s.file, s.generation, seq, s.bindings, s.error]))
             .map_err(fault)?;
         Ok(())
     }
 
     fn drop_stuck(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId) -> Result<(), Fault> {
         unit.conn().prepare_cached("DELETE FROM agent_stuck WHERE agent_id = ?1").and_then(|mut st| st.execute(params![agent.as_str()])).map_err(fault)?;
+        Ok(())
+    }
+
+    fn unread(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<u32>, Fault> {
+        view.conn()
+            .prepare_cached("SELECT generation FROM agent_unread WHERE agent_id = ?1")
+            .and_then(|mut st| st.query_row(params![agent.as_str()], |r| r.get::<_, i64>(0)).optional())
+            .map_err(fault)?
+            .map(|g| u32::try_from(g).map_err(|_| broken("agent_unread", "a generation")))
+            .transpose()
+    }
+
+    fn unread_page(&self, _: Own, view: &View<'_>, after: Option<&AgentId>, limit: u32) -> Result<Vec<(AgentId, u32)>, Fault> {
+        let mut st = view.conn().prepare_cached("SELECT agent_id, generation FROM agent_unread WHERE agent_id > ?1 ORDER BY agent_id LIMIT ?2").map_err(fault)?;
+        let rows = st
+            .query_map(params![after.map_or("", |a| a.as_str()), limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .map_err(fault)?
+            .collect::<SqlResult<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter()
+            .map(|(a, g): (String, i64)| Ok((AgentId::parse(&a).map_err(|_| broken("agent_unread", "an agent id"))?, u32::try_from(g).map_err(|_| broken("agent_unread", "a generation"))?)))
+            .collect()
+    }
+
+    fn put_unread(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault> {
+        unit.conn()
+            .prepare_cached("INSERT INTO agent_unread(agent_id, generation) VALUES (?1, ?2) ON CONFLICT(agent_id) DO UPDATE SET generation = excluded.generation")
+            .and_then(|mut st| st.execute(params![agent.as_str(), generation]))
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn drop_unread(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault> {
+        unit.conn()
+            .prepare_cached("DELETE FROM agent_unread WHERE agent_id = ?1 AND generation = ?2")
+            .and_then(|mut st| st.execute(params![agent.as_str(), generation]))
+            .map_err(fault)?;
         Ok(())
     }
 
