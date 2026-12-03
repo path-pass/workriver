@@ -12,6 +12,7 @@
 //!   situation, turns as spans, the notices in `seq` order of this generation.
 //! - [`adapter`]: the interface a harness's adapter implements (section 10).
 //! - [`host`]: the loop around the core, the process `workriver host` runs (2.3 to 2.8).
+//! - [`dir`]: a directory that is this account's alone, the one check of it (2.1 to 2.3).
 //! - `testing` (feature `testing`): the fake harness's adapter and a rig over the real core,
 //!   for this crate's tests and the daemon's.
 //!
@@ -19,6 +20,7 @@
 
 pub mod adapter;
 pub mod core;
+pub mod dir;
 pub mod file;
 pub mod host;
 pub mod launch;

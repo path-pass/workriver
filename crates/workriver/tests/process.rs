@@ -1930,6 +1930,16 @@ fn private_data() {
     std::fs::write(in_it.data.join("workriver.sqlite"), "").unwrap();
     std::fs::set_permissions(in_it.data.join("workriver.sqlite"), std::fs::Permissions::from_mode(0o644)).unwrap();
     open(&in_it.data, free_port(), &Opts::default()).map(drop).expect("a store file of mode 644 in a private directory");
+    // An owner-only directory that is not 700 keeps others out too: used, its mode kept.
+    let owner_only = Owner::new();
+    std::fs::create_dir_all(&owner_only.data).unwrap();
+    std::fs::set_permissions(&owner_only.data, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let used = open(&owner_only.data, free_port(), &Opts::default()).map(drop);
+    let kept = std::fs::metadata(&owner_only.data).unwrap().permissions().mode() & 0o777;
+    // Readable again, so that its guard can list and remove it.
+    std::fs::set_permissions(&owner_only.data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    used.expect("an owner-only data directory of mode 300");
+    assert_eq!(kept, 0o300, "its mode is not changed: {kept:o}");
     let why = format!("{:#}", refused.expect_err("a data directory others may enter is refused"));
     assert!(why.contains("700"), "the refusal says how to fix it: {why}");
     assert!(!other.data.join("lock").exists() && !other.data.join("workriver.sqlite").exists(), "nothing opened in it");

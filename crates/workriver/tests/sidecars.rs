@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use workriver::access::Role;
-use workriver::agents::sidecars::{Bounds, Settings, Sidecars, login_path_of};
+use workriver::agents::sidecars::{Bounds, Settings, Sidecars};
 use workriver::agents::{Fail, Handle, Killed, Launch, Observed, Runtime};
 use workriver::ids::{AgentId, Fresh, ProjectId};
+use workriver::node::login_path_of;
 use workriver::projects::Approvals;
 
 /// Taken by every test here: they fork, and a child forked by one test's thread keeps a copy

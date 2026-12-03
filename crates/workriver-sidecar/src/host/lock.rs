@@ -5,7 +5,7 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -29,11 +29,7 @@ pub enum Refused {
 }
 
 fn open(dir: &Path) -> Result<File, Refused> {
-    let meta = std::fs::symlink_metadata(dir).map_err(|e| Refused::Directory(format!("{}: {e}", dir.display())))?;
-    // SAFETY: geteuid has no arguments or failure mode.
-    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o777 != 0o700 {
-        return Err(Refused::Directory(format!("{} must be a directory of this account with mode 700", dir.display())));
-    }
+    crate::dir::private(dir, crate::dir::Policy::Exact).map_err(Refused::Directory)?;
     OpenOptions::new()
         .read(true)
         .write(true)

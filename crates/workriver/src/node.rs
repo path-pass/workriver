@@ -13,11 +13,14 @@
 //! subcommand of the one binary, `workriver host --dir <dir>`, which calls
 //! `workriver_sidecar::host::run` with the adapters' table (sidecar.md 14.1.1).
 
-use std::fs::{DirBuilder, File, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::fs::{File, OpenOptions};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use workriver_chat::Chat;
@@ -109,22 +112,7 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
     }
-    match DirBuilder::new().mode(0o700).create(data) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(anyhow!("the data directory {} cannot be made: {e}", data.display())),
-    }
-    let m = std::fs::symlink_metadata(data).with_context(|| format!("the data directory {} cannot be read", data.display()))?;
-    // SAFETY: geteuid has no arguments or failure mode.
-    let me = unsafe { libc::geteuid() };
-    if !m.is_dir() || m.uid() != me || m.mode() & 0o077 != 0 {
-        return Err(anyhow!(
-            "the data directory {} must be a directory of this account that only it may enter (owner {}, mode {:o}): fix it with `chmod 700` if it is yours",
-            data.display(),
-            m.uid(),
-            m.mode() & 0o7777
-        ));
-    }
+    workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow!("the data directory {e}"))?;
     Ok(())
 }
 
@@ -249,5 +237,85 @@ impl Node {
 impl Drop for Node {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// The login shell's PATH is read within this, the whole read (2.1).
+const LOGIN_WITHIN: Duration = Duration::from_secs(5);
+
+/// The user's login shell's PATH, read once (sidecar.md 2.1): `$SHELL -l -c` printing it
+/// between two marker lines, at most 64 KiB, within 5 s. On any failure, this process's own,
+/// with a log line.
+pub fn login_path() -> String {
+    let own = std::env::var("PATH").unwrap_or_default();
+    let read = || -> Result<String, String> {
+        let shell = std::env::var_os("SHELL").ok_or_else(|| "SHELL is not set".to_string())?;
+        login_path_of(Path::new(&shell))
+    };
+    match read() {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(error = e, "the login shell's PATH is not read; the daemon's own is used");
+            own
+        }
+    }
+}
+
+/// The PATH login shell `shell` prints, as [`login_path`] reads it: between both markers, at
+/// most 64 KiB, the shell's exit a success, all within 5 s; why not, on any failure (2.1).
+pub fn login_path_of(shell: &Path) -> Result<String, String> {
+    const MARK: &str = "\n__workriver_path__\n";
+    const MOST: usize = 64 * 1024;
+    let until = Instant::now() + LOGIN_WITHIN;
+    let mut child = Command::new(shell)
+        .args(["-l", "-c", "printf '\n__workriver_path__\n%s\n__workriver_path__\n' \"$PATH\""])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let ended = |child: &mut std::process::Child, why: String| {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(why)
+    };
+    let Some(mut out) = child.stdout.take() else { return ended(&mut child, "no output".into()) };
+    // The reader stops at the second marker: a process the shell left behind may hold the
+    // output open for longer, and is not waited for.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reading = std::thread::Builder::new().name("login-path".into()).spawn(move || {
+        let (mut buf, mut chunk) = (Vec::new(), [0u8; 4096]);
+        while buf.len() < MOST {
+            match out.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+            if String::from_utf8_lossy(&buf).matches(MARK).count() >= 2 {
+                break;
+            }
+        }
+        buf.truncate(MOST);
+        let _ = tx.send(buf);
+    });
+    if let Err(e) = reading {
+        return ended(&mut child, format!("the reader cannot start: {e}"));
+    }
+    let text = match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(_) => return ended(&mut child, "the login shell did not answer within 5 s".into()),
+    };
+    let parts: Vec<&str> = text.split(MARK).collect();
+    let Some(path) = parts.get(1).filter(|p| parts.len() >= 3 && !p.is_empty()) else {
+        return ended(&mut child, "the login shell printed no PATH between two markers".into());
+    };
+    let path = (*path).to_owned();
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => return Ok(path),
+            Ok(Some(s)) => return Err(format!("the login shell failed: {s}")),
+            Ok(None) if Instant::now() >= until => return ended(&mut child, "the login shell did not exit within 5 s".into()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return ended(&mut child, e.to_string()),
+        }
     }
 }
