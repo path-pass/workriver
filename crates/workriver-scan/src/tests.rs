@@ -93,12 +93,9 @@ fn ssh_command_is_quoted_and_never_asks() {
 /// a repository in a folder with a space and a quote, a file with a space.
 #[test]
 fn reads_a_repository_over_ssh() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
-    let fake = tmp.path().join("fake-ssh");
     // Drops the options and the target, as ssh would, and runs the rest in a shell.
-    std::fs::write(&fake, "#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nexec sh -c \"$1\"\n").unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let fake = fake_ssh(tmp.path(), "while [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nexec sh -c \"$1\"\n");
     let repo = tmp.path().join("it's a repo");
     std::fs::create_dir(&repo).unwrap();
     let repo = repo.as_path();
@@ -114,7 +111,7 @@ fn reads_a_repository_over_ssh() {
     std::os::unix::fs::symlink("a.txt", repo.join("to a")).unwrap();
     std::fs::write(repo.join("d.bin"), [0u8, 7]).unwrap();
 
-    let at = Runner::Ssh { program: fake.to_string_lossy().into_owned(), options: vec!["-o".into(), "BatchMode=yes".into()], target: "box".into() };
+    let at = Runner::Ssh { program: "/bin/sh".into(), options: vec![fake, "-o".into(), "BatchMode=yes".into()], target: "box".into() };
     assert_eq!(std::fs::canonicalize(toplevel(&at, repo).unwrap()).unwrap(), std::fs::canonicalize(repo).unwrap());
     let list: Vec<String> = names(&at, repo, "main", "f").unwrap().into_iter().map(|c| c.hash).collect();
     assert_eq!(list.len(), 1);
@@ -756,7 +753,6 @@ fn a_name_with_a_line_break_is_the_name_git_has() {
 /// changes keep what was read of them.
 #[test]
 fn a_checkout_gone_during_the_scan_leaves_the_others() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
@@ -765,22 +761,31 @@ fn a_checkout_gone_during_the_scan_leaves_the_others() {
     assert_eq!(git_changed(&repo), ["module", "other.txt"]);
     // An ssh stand-in that runs each command line in a shell and, right after git lists the
     // changes, moves the checkout away.
-    let fake = tmp.path().join("fake-ssh");
     let away = tmp.path().join("away");
     let script = format!(
-        "#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nsh -c \"$1\"; code=$?\ncase \"$1\" in *\"'diff' 'HEAD'\"*) mv '{}' '{}';; esac\nexit $code\n",
+        "while [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nsh -c \"$1\"; code=$?\ncase \"$1\" in *\"'diff' 'HEAD'\"*) mv '{}' '{}';; esac\nexit $code\n",
         repo.join("module").display(),
         away.display()
     );
-    std::fs::write(&fake, script).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let at = Runner::Ssh { program: fake.to_string_lossy().into_owned(), options: vec![], target: "box".into() };
+    let fake = fake_ssh(tmp.path(), &script);
+    let at = Runner::Ssh { program: "/bin/sh".into(), options: vec![fake], target: "box".into() };
     let now = live_in(&at, &repo);
-    assert!(away.exists(), "the checkout was moved during the scan");
+    assert!(away.exists(), "the checkout was moved during the scan: {:?}", now.as_ref().err());
     let mut now: Vec<_> = now.unwrap().into_iter().map(|f| (f.path, f.after, f.before_id, is_null(&f.after_id))).collect();
     now.sort();
     let s = |x: &str| x.to_string();
     assert_eq!(now, vec![(s("module"), None, pointer, true), (s("other.txt"), Some(s("o2\n")), other, true)]);
+}
+
+/// An ssh stand-in, `script`, written in `dir`; its path, to be run by `/bin/sh` (the
+/// runner's program) and never executed itself. Linux refuses to execute a file that some
+/// process holds open for writing (ETXTBSY): a child forked by another test of this process
+/// between the write's open and its close keeps the descriptor until that child's own exec,
+/// and the stand-in's start then fails now and then.
+fn fake_ssh(dir: &Path, script: &str) -> String {
+    let fake = dir.join("fake-ssh");
+    std::fs::write(&fake, script).unwrap();
+    fake.to_string_lossy().into_owned()
 }
 
 /// What `git diff --no-renames --name-only` gives, sorted.

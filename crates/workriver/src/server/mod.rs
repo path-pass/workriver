@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context;
-use notify_debouncer_mini::{DebounceEventResult, new_debouncer};
+use notify_debouncer_mini::DebounceEventResult;
 use tokio::sync::{broadcast, watch};
 use workriver_core::ports::WorkStore;
 use workriver_core::runtime::Runtime;
@@ -246,7 +246,7 @@ pub(super) async fn serve_over(listener: tokio::net::TcpListener, store: Box<dyn
     }
     let tx = changed.clone();
     let marks = app.marks.clone();
-    let debouncer = new_debouncer(Duration::from_millis(300), move |res: DebounceEventResult| {
+    let debouncer = views::watch_changes(Duration::from_millis(300), move |res: DebounceEventResult| {
         let told = match res {
             Ok(events) => noticed(&marks, events.iter().map(|e| e.path.as_path())),
             // What changed is not known: everything is read again.

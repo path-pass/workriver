@@ -389,7 +389,9 @@ crates/workriver/
 │   │   │   │                         # watcher's marks (Marks: paths, folders followed) and the one
 │   │   │   │                         # way a folder is followed (register); take_marks maps paths
 │   │   │   │                         # to units (work tree, own index/HEAD, branch ref); the
-│   │   │   │                         # units whose texts are held (TEXT_UNITS).
+│   │   │   │                         # units whose texts are held (TEXT_UNITS); the watcher
+│   │   │   │                         # itself (Changes, watch_changes: an open or a read is
+│   │   │   │                         # no change; Linux reports them).
 │   │   │   ├── task.rs               # Builds the task view (its shape is common/wire/task.rs, its
 │   │   │   │                         # text the CLI's display.rs).
 │   │   │   ├── trace.rs              # A task's trace: harness, model, and where each harness keeps the

@@ -279,16 +279,26 @@ impl Node {
         let (generation, outcome) = if life == "closed" { (Some(self.stand_agent(id).generation), Some("{}")) } else { (None, None) };
         self.local("UPDATE agent SET state = ?2, closed_generation = ?3, close_outcome = ?4 WHERE id = ?1", &[&id.as_str(), &state, &generation, &outcome]);
         // Who closed it and at which try are the close's own row, carried out (there is no
-        // other record of a close); an earlier one counts no more (withdrawn: rows only grow).
-        self.local("UPDATE delivery SET state = 'taken_back' WHERE kind = 'close' AND agent_id = ?1", &[&id.as_str()]);
-        if life == "closed" {
-            let by = if by_human { "human" } else { "workriver" };
-            self.local(
-                "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, intent_id, agent_id, generation, order_no, arrival_no, state, closed_try)
-                 SELECT ?2, owner, created_at, created_at, 'close', 'local', ?3, project_id, intent_id, id, generation, 0, 0, 'effect', ?4 FROM agent WHERE id = ?1",
-                &[&id.as_str(), &workriver::ids::ThingId::new().as_str(), &by, &closed_try],
-            );
-        }
+        // other record of a close), on the side that keeps the agent's deliveries (a manager's
+        // on P); an earlier one counts no more (withdrawn: rows only grow).
+        let keeper = if self.stand_agent(id).role == Role::Manager { Side::Project } else { Side::Machine(self.me.clone()) };
+        self.b
+            .write(&keeper, |u| {
+                u.conn().execute("UPDATE delivery SET state = 'taken_back' WHERE kind = 'close' AND agent_id = ?1", [id.as_str()]).map_err(fault)?;
+                if life == "closed" {
+                    let by = if by_human { "human" } else { "workriver" };
+                    let owner = u.owner().to_owned();
+                    u.conn()
+                        .execute(
+                            "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, intent_id, agent_id, generation, order_no, arrival_no, state, closed_try)
+                             SELECT ?2, ?5, created_at, created_at, 'close', 'local', ?3, project_id, intent_id, id, generation, 0, 0, 'effect', ?4 FROM agent WHERE id = ?1",
+                            rusqlite::params![id.as_str(), workriver::ids::ThingId::new().as_str(), by, closed_try, owner],
+                        )
+                        .map_err(fault)?;
+                }
+                Ok::<_, Fault>(())
+            })
+            .unwrap();
     }
 
     pub fn set_runs_model(&self, id: &AgentId, runs: Option<&str>) {

@@ -601,7 +601,7 @@ fn a_late_work_tree_is_registered_by_the_read_that_finds_it() {
     let marks = cache.marks.clone();
     marks.lock().unwrap().watched.clear();
     let (tx, rx) = std::sync::mpsc::channel();
-    let d = notify_debouncer_mini::new_debouncer(Duration::from_millis(100), move |res: notify_debouncer_mini::DebounceEventResult| {
+    let d = watch_changes(Duration::from_millis(100), move |res: notify_debouncer_mini::DebounceEventResult| {
         if let Ok(events) = res
             && crate::server::app::noticed(&marks, events.iter().map(|e| e.path.as_path()))
         {
@@ -617,6 +617,89 @@ fn a_late_work_tree_is_registered_by_the_read_that_finds_it() {
     let now = read_all(&units, &mut cache);
     assert_eq!(cache.read_live, ["u1"]);
     assert!(now[0].iter().any(|f| f.path == "late.txt"));
+}
+
+/// The watcher's filter, one raw event at a time: an open, a read or a close of what was only
+/// read is dropped; whatever changes something, a rescan and an error are kept.
+#[test]
+fn only_a_read_is_dropped() {
+    use notify_debouncer_mini::notify::event::{AccessKind, AccessMode, CreateKind, DataChange, EventKind, Flag, MetadataKind, ModifyKind, RemoveKind, RenameMode};
+    use notify_debouncer_mini::notify::{Error, Event};
+    let at = |kind: EventKind| Ok(Event::new(kind).add_path("/w/one.txt".into()));
+    for kind in [
+        EventKind::Access(AccessKind::Open(AccessMode::Any)),
+        EventKind::Access(AccessKind::Open(AccessMode::Read)),
+        EventKind::Access(AccessKind::Read),
+        EventKind::Access(AccessKind::Close(AccessMode::Read)),
+        EventKind::Access(AccessKind::Any),
+    ] {
+        assert!(only_a_read(&at(kind)), "dropped: {kind:?}");
+    }
+    for kind in [
+        EventKind::Access(AccessKind::Close(AccessMode::Write)),
+        EventKind::Create(CreateKind::File),
+        EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+        EventKind::Modify(ModifyKind::Any),
+        EventKind::Remove(RemoveKind::File),
+        EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+        EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+        EventKind::Modify(ModifyKind::Name(RenameMode::Both)),
+        EventKind::Modify(ModifyKind::Metadata(MetadataKind::Permissions)),
+        EventKind::Any,
+        EventKind::Other,
+    ] {
+        assert!(!only_a_read(&at(kind)), "kept: {kind:?}");
+    }
+    // The queue lost events: a rescan with no path.
+    assert!(!only_a_read(&Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan))), "kept: a rescan");
+    assert!(!only_a_read(&Err(Error::generic("the backend failed"))), "kept: an error");
+}
+
+/// The service's watcher, end to end: the filter is in its chain. The setup is behind a
+/// barrier, a file of its own the watcher is waited for by name; then the reads of one.txt,
+/// then a write of two.txt, waited for by name. Events reach the debouncer in the order the
+/// system reports them and a path is told once quiet for its timeout, so whatever came of the
+/// reads is told by the time two.txt is: one.txt is not among it. On Linux this proves that
+/// the opens inotify reports are dropped; FSEvents reports no reads, so on macOS it proves only
+/// that the chain still reports a write (the filter itself: `only_a_read_is_dropped`).
+#[test]
+fn a_read_of_a_work_tree_is_not_a_change() {
+    use notify_debouncer_mini::notify::RecursiveMode;
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let one = dir.join("one.txt");
+    std::fs::write(&one, "one\n").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut d = watch_changes(Duration::from_millis(100), move |res: notify_debouncer_mini::DebounceEventResult| {
+        let _ = tx.send(res.map(|events| events.into_iter().map(|e| e.path).collect::<Vec<_>>()).map_err(|e| e.to_string()));
+    })
+    .unwrap();
+    d.watcher().watch(&dir, RecursiveMode::Recursive).unwrap();
+    // Every path told up to and including the one that names `path`, within 10 s.
+    let until = |path: &std::path::Path| {
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut told = vec![];
+        while !told.iter().any(|p: &std::path::PathBuf| p == path) {
+            let left = end.saturating_duration_since(Instant::now());
+            let paths = rx.recv_timeout(left).unwrap_or_else(|_| panic!("{} is not told within 10 s; told: {told:?}", path.display()));
+            told.extend(paths.unwrap_or_else(|e| panic!("the watcher failed: {e}")));
+        }
+        told
+    };
+    // The setup's own events (FSEvents may tell the moments before the watch, one.txt's
+    // creation among them) are all told by the time the barrier is.
+    let barrier = dir.join("barrier");
+    std::fs::write(&barrier, "").unwrap();
+    until(&barrier);
+    for _ in 0..3 {
+        std::fs::read(&one).unwrap();
+        std::fs::read_dir(&dir).unwrap().for_each(drop);
+    }
+    let two = dir.join("two.txt");
+    std::fs::write(&two, "two\n").unwrap();
+    let told = until(&two);
+    assert!(!told.contains(&one), "a read of one.txt told as a change: {told:?}");
 }
 
 /// A change whose committed side is over the size limit reads the same on the board and in
@@ -764,7 +847,7 @@ fn a_work_tree_made_again_is_read_again() {
     }
     // Hold a real watcher, with no callbacks passed into Marks during registration, as
     // when filesystem edits precede restart of that root's watch.
-    let d = notify_debouncer_mini::new_debouncer(std::time::Duration::from_millis(300), |_: notify_debouncer_mini::DebounceEventResult| {}).unwrap();
+    let d = watch_changes(std::time::Duration::from_millis(300), |_: notify_debouncer_mini::DebounceEventResult| {}).unwrap();
     *cache.watcher.lock().unwrap() = Some(d);
     cache.bare = true;
     let first = read_all(&units, &mut cache);
