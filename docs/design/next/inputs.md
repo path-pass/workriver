@@ -132,9 +132,12 @@ delivery's state:
   short: what waits, waits; what was handed is repeated to the same sidecar and answered
   from its file; what was handed to a dead generation is settled from its file before the
   agent starts again.
-- **A sweep**: a recorded outcome is kept. Otherwise it runs again on the same list: each
-  named process is checked again (pid, start time, marker, account) at the signal, and only
-  one that still matches is signalled; per process `ended` / `alive` / `unverifiable`.
+- **A sweep**: a recorded outcome is kept. One that was cut short goes on with the set
+  its record holds; otherwise it runs on the same list: each named process is checked
+  again (pid, start time, boot, marker, account) at the signal, by what it was listed as
+  and under its fence ([sidecar.md](sidecar.md) 6.4), and only one that still matches is
+  signalled; per process `ended` / `alive` / `unverifiable`, the last with its reason
+  (`superseded`: the agent was started again since the entry was listed).
 - **A gate answer**: one transaction, whole or not at all.
 
 **What the user sent and did not get through** (an end `no_effect`, `unknown` or `moot`)
@@ -331,7 +334,7 @@ daemon carries it out and writes `order_receipt`.
 | `order_no?` | 200 for a stop, 100 for a close; none for a sweep |
 | `agent_id?`, `generation?` | **Required for `stop` and `close`**: the generation the user saw |
 | `turn?` | **Required for `stop`** |
-| `processes?` | **Required for `sweep`, not empty**: the list the page showed (pid, start time, marker). There is no "all" |
+| `processes?` | **Required for `sweep`, not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, the marker as `name=value`, as what it was listed, its agent, and the fence (the generation the machine's `launch.json` named when it was listed). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
 
 **`order_receipt`** (M) — **a sweep's only.** Key: `order_id`, `owner`. The list as named,
 `progress`, `reason?`, `result?`, `detail?`.

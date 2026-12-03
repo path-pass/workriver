@@ -718,11 +718,11 @@ spans two units of work with a wait between them.
 
    **The consumer's memory** is its own and no record (12.7): per agent, its binding (the
    connection, the generation, the binding's file and what it carries) and the frames held
-   for it; the child it holds for the row's generation or a spawn under way; a launch
+   for it; the child it holds for the row's generation; a launch
    failure not yet written (a child's exit, item 5). The connections' map. The generations
    it found `starting` when it began (it observes those before any spawn, 12.2) and the
-   agents whose row it could not read then. The action ids of the marker sweeps it started
-   (so the pass starts each once; what is owed is the rows'). The report it is applying (a
+   agents whose row it could not read then. (It keeps no set of the sweeps it asked for: one execution per action id is the
+   runtime's, sidecar.md 6.0.) The report it is applying (a
    panic counts it, sidecar.md 3.5). The walk under way: where each of its reads on each side
    stands (arrival's fair progress among them), and whether a change came meanwhile. A
    `starting` generation it meets later was claimed during its life. It spawns only if

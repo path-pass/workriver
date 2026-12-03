@@ -101,18 +101,25 @@ flowchart LR
   them only when both markers came, within 64 KiB, and the shell exited with success, all
   within 5 s for the whole read (a process the shell left behind that holds the output open
   is not waited for). On any failure it keeps its own PATH and logs it.
-- **The daemon carries no agent's marker.** Started with `WORKRIVER_AGENT` in its
-  environment (an agent was asked to start it from its shell), it executes itself again
-  without that variable before it does anything else: a system shows the environment a
-  process was started with, so removing the variable in the running process would change
-  nothing a scan reads (asserted on both systems, 14.1.2). Otherwise that agent's close
-  would find the daemon by its marker and end it (6.0, A4).
+- **The daemon is a named identity, and hands no one's marker on** (6.0, rule A item 2).
+  Once it holds `<data>/lock` it writes its pid, start time and boot into that file
+  (truncated and written whole; the lock's holder is its only writer), before its
+  listener is bound and before anything of it can act. Whatever builds a set of
+  processes to end reads it there and drops that process and what stands under it: a
+  daemon that an agent was asked to start from its shell is under that agent's harness,
+  in its session perhaps, and may carry its second marker, and no tie may take it.
+  **A stated limit**: between its start and that write, a few file operations, it is not
+  yet named. And it removes `WORKRIVER_AGENT` and every adapter's second-marker variable
+  from its own environment before it starts a thread or a process, so what it starts
+  inherits neither. That does not change what the system shows of the daemon's own
+  environment (the one it was started with), which is why the first half is needed.
 - Its runtime is made with a sender into the one queue: a child's exit and a sweep's
   completion come back through it (the trait needs no method for this).
 
 ### 2.2 Starting a sidecar (`Runtime::spawn`)
 
-In this order, without waiting for the child:
+In this order, without waiting for the child, **and with the agent's lock held from step
+2 on** (6.0, rule B):
 
 1. Make `<data>/agents/` and `<data>/agents/<agent id>/` (mode 700) if they are not there.
    Each is opened without following a link and used only if it is a directory of this
@@ -120,8 +127,12 @@ In this order, without waiting for the child:
    nothing is changed or written where it points. Every file below is opened in that
    directory, never through a link and never with a wait: only a regular file is used, and
    anything else under its name fails the spawn.
-2. Write `launch.json` there (to a temporary name made new, exclusively, whatever was left
-   under it removed first; then renamed), with no secret in it:
+2. **Hold the lock**, `<that directory>/lock`: the runtime has it already, kept since the
+   sweep before this spawn (section 9; 6.0, B3). A spawn the runtime holds no lock for
+   is refused (`Failed`), and so is one whose launch is past its deadline (2.7). Then
+   write `launch.json` there (to a temporary name made new, exclusively, whatever was left
+   under it removed first; then renamed), with no secret in it. **This write is the
+   count of the agent's spawns** (6.0, B5):
 
    | Field | |
    |---|---|
@@ -136,7 +147,11 @@ In this order, without waiting for the child:
 3. Start `workriver host --dir <that directory>`: the daemon's own executable, in a session
    of its own (`setsid`), standard input from `/dev/null`, output and errors appended to
    `sidecar.log` there (moved to `sidecar.log.1` first when over 10 MiB; a link under that
-   name is removed and the log made new). It inherits only its standard streams: every
+   name is removed and the log made new). **It inherits its standard streams and the
+   locked descriptor** (named to it by `--lock-fd`; the mark that would close it at the
+   exec is cleared in the child only, after the fork, so no other process the daemon
+   starts gets it), and the daemon closes its own copy once the child is made: from the
+   fork on the child holds the lock, whatever becomes of the daemon. Every
    other descriptor of the daemon, found by listing what the daemon holds open (not by its
    descriptor limit, which may have been lowered below one it holds), is marked to close
    at its exec; a list that cannot be read whole, or a descriptor that cannot be marked,
@@ -160,27 +175,24 @@ In this order, without waiting for the child:
    still its own, or the signal failed: nothing is sent, it is logged, and the kill stays
    owed, 2.7).
 
-While a spawn is under way (it may be handed to a thread, runtime.md 12.1) and while the
-runtime holds a child of that generation that has not exited, `observe` answers `NotKnown`
-for it without looking (2.6): the runtime knows more than the directory shows. **From the
-moment the sweep before a generation's spawn (section 9) is asked until that spawn is
-made or the launch has failed, it answers `NotStarted` for that generation** (6.0, B4):
-it is the runtime, not the consumer, that keeps this, so it holds between the `Swept`
-being sent and being handled, after a `Swept` that failed, and across a consumer that
-started again. **`spawn` and `kill` are made under the agent's hand, and a spawn is
-counted there** (6.0, B3).
+**The runtime keeps no memory of a spawn for `observe` to answer from**: the lock is held
+from before `launch.json` is written until the sidecar's death, so a look finds it held
+(2.6). What it does keep is the lock itself, from the sweep before a spawn until that
+spawn or until the launch has failed (`kill` lets it go), and for that generation it
+answers `NotStarted`: across a `Swept` sent and not yet handled, a `Swept` that failed,
+and a consumer that started again.
 
 `spawn` fails with `HarnessMissing` when `harness_path` is not an executable file, and with
 `Failed` when the directory, the file or the process cannot be made.
 
 ### 2.3 What the sidecar does first
 
-1. Takes `<dir>/lock` (exclusive, non-blocking) **before anything else**. Not taken: it
-   tries again every 50 ms for 2 s (**[two-way]**), then logs and exits with a status of
-   its own (75): at most one sidecar and one harness of an agent. The retry is for a
-   holder that is about to let go (the daemon's own `observe`, which takes the lock and
-   releases it at once; the sidecar of the generation before, still exiting); a holder
-   that stays makes it exit as before.
+1. **Locks the descriptor it was given** (`--lock-fd`), exclusive and without a wait,
+   **before anything else**: the same open file the daemon locked, so the call succeeds
+   and shows that it holds `<dir>/lock`. Started by hand with no descriptor, it opens
+   that file and makes the same call. Not taken: it logs and exits with a status of its
+   own (75): at most one sidecar and one harness of an agent. It tries once: nothing
+   takes this lock for a moment only against a sidecar that was born with it.
 2. Reads `launch.json`; opens `output.sqlite` (section 4.1); removes the two token
    variables from its own environment after reading them.
 3. Connects, says `hello` with no state (the harness is not up), and waits for `owed`.
@@ -210,10 +222,12 @@ The sidecar finds the daemon by `launch.json`'s `daemon`, at every connection.
   renamed) with `generation` alone: "a harness of this generation is being started". Right
   after the start it writes it again with `generation`, `pid`, `start` (the process's
   start time; left out when it could not be read, never written as 0), `pgid`, `sid`,
-  and `boot`: what names this run of the machine (Linux: the kernel's boot id; macOS:
-  the boot time), **[one-way]** as the other names are. The `launch` row has `boot` too,
+  and `boot`: the system's name for this run of the machine (6.0, rule A item 3: Linux
+  `/proc/sys/kernel/random/boot_id`, macOS `kern.bootsessionuuid`; a text, compared
+  whole), **[one-way]** as the other names are. A boot that cannot be read is left out,
+  and such a file is not whole (2.6). The `launch` row has `boot` too,
   for what that generation's rows record (4.3). **An identity read from a file is
-  compared only under its boot** (6.0, A2). It is what `observe` reads (2.6).
+  compared only under its boot** (6.0, A3). It is what `observe` reads (2.6).
 - **The sidecar sets no time limit on the harness's start.** What ends a start that fails
   is an event: the harness's exit, or the adapter's `Failed` (an error reply to the
   handshake or to the thread's start). Then the sidecar ends what is left as a close does
@@ -249,14 +263,13 @@ The sidecar finds the daemon by `launch.json`'s `daemon`, at every connection.
 
 | Sees | Answers |
 |---|---|
-| The sweep before that generation's spawn was asked and the spawn is not made (2.2) | `NotStarted`, without looking: nothing of it runs, and it is not dead. The consumer leaves the row as it is, claims nothing over it, and asks for that sweep (section 9) |
-| The runtime has a spawn of that generation under way, or holds its child and the child has not exited (2.2) | `NotKnown`, without looking |
-| The instance lock cannot be taken (it tries; if it got it, it holds it across the look and releases it after) | `NotKnown` |
+| The runtime keeps the agent's lock for that generation's spawn (2.2) | `NotStarted`, without looking: nothing of it runs, and it is not dead. The consumer leaves the row as it is, claims nothing over it, and asks for the sweep before its spawn (section 9) |
+| The instance lock cannot be taken (it tries; if it got it, it holds it across the look and releases it after). A sidecar holds it, from before its `launch.json` was written (6.0, B1); or an execution of this runtime does, and the look comes again at its end | `NotKnown` |
 | The lock is free, and `harness.json` is absent, names another generation, or names a process (`pid`, `start`, under `boot`) that is not running (another boot; no process of this account with that pid and start; or one that has exited and is not reaped) | `Dead` |
-| The directory, `harness.json` or the process cannot be read or looked at; the file makes no sense, or is not a regular file of at most 64 KiB (it is opened without a wait and without following a link); or it names a process but not whole: an identity is `pid`, `start`, `pgid`, `sid` and `boot` all there, and a `start` of 0 (what an older sidecar wrote when it could not read one) is no start | `NotKnown`, the reason logged; looked at again as a running harness is. **`Dead` only on evidence** |
+| The directory, `harness.json` or the process cannot be read or looked at; the file makes no sense, or is not a regular file of at most 64 KiB (it is opened without a wait and without following a link); or it names a process but not whole: an identity is `pid`, `start`, `pgid`, `sid` and `boot` all there, and the boot of this run could be read to compare, and a `start` of 0 (what an older sidecar wrote when it could not read one) is no start | `NotKnown`, the reason logged; looked at again as a running harness is. **`Dead` only on evidence** |
 | The lock is free and `harness.json` names this generation alone, as the record made before the harness's start has it (no `pid`, `start`, `pgid` or `sid`: the sidecar died while it started the harness) | `NotKnown` while that file is younger than the forced end of a close (6.1): the harness, if it was started, loses its pipes and goes. After that `Dead` |
 | The lock is free and that process still runs | `NotKnown`; observed again |
-| The directory is missing, and no spawn is under way | `Dead`: nothing was ever spawned for that agent here (the claim was committed and the daemon stopped before the spawn) |
+| The directory is missing | `Dead`: nothing was ever spawned for that agent here (the claim was committed and the daemon stopped before the spawn) |
 
 **When an unbound agent is observed again: on an event, not on a clock.** For as long as
 an agent's close is not accounted for and it has no binding:
@@ -264,8 +277,11 @@ an agent's close is not accounted for and it has no binding:
 - A sidecar that is this daemon's child: its exit is the event (2.2).
 - A sidecar that is not (the daemon restarted): the runtime keeps one thread per such
   generation blocked in a wait for the instance lock. The wait returns when the holder is
-  gone; the thread releases the lock at once and sends "the lock is free" for that agent
+  gone; the thread gives the lock to the execution that was put aside for it (6.0, B6),
+  or with none releases it at once, and sends "the lock is free" for that agent
   and generation through the one queue, as a child's exit is sent; the consumer observes.
+  It is the one waiter of that agent's lock in the daemon, started by whatever found the
+  lock held and needs it.
   The thread ends there. So a `lost` agent whose sidecar dies later becomes `stopped` by
   itself, when it dies. A thread that cannot be started leaves no mark that one waits, and
   the repeated look below takes its place.
@@ -312,7 +328,10 @@ its own timer is for a step of its own that did not complete (section 12).
    was owed goes on as in case 1. The page shows "its sidecar is gone; its harness
    process is still running" while observations still find that process. The grace periods
    and the next observation determine how long the line stays visible (6.5). If the signal could
-   not be sent or did not end it, the user's sweep is the way out, as in case 1.
+   not be sent or did not end it, the user's force-end is the way out, and here it needs
+   no sidecar to act: the lock is free, so the daemon is the hand (6.4). Where the system
+   lets nothing be signalled safely, the page names the pid to end by hand, and the next
+   look answers `Dead` once it is gone.
 
 The page shows case 1's line when the row has had no binding for 45 s while its lock is
 held (the silence bound of 3.1, the one time no event can replace), and case 2's while
@@ -335,30 +354,33 @@ generation is known dead, and the daemon carries the close out as any close of a
 | `spawn` fails | X11 fails it at once (runtime.md 12.1 item 5) |
 | The child exits before "up" | Its exit is kept; the launch fails when `observe` says `Dead` (12.1 item 5) |
 | The harness exits, or refuses its handshake or its thread, before "up" | The sidecar reports `state stopped` with the reason (2.4); X11 fails it |
-| **The row is still `starting` at the launch deadline** (the sidecar never said `hello`; or it said it and no "up" came: the harness neither came up nor exited; or the sidecar went silent) | **`T_launch` after the spawn, one deadline for the whole launch up to the harness being up** (120 s in the first version; decision 87; **for a generation above the first it is counted from the claim**, so that it also covers the sweep the spawn waits for, section 9): **the consumer has the runtime kill the sidecar child it holds for that generation** (`Runtime::kill`, section 12: KILL through the child's handle, so the process is certain; a runtime that holds no such child does nothing). **A kill that cannot be done now** (the runtime holds the child but cannot show that it is still its own, or the signal failed: 2.2) sends nothing, and the deadline stays owed until the row is settled: it comes again after the pause of an unsettled step, and the row's state and generation are read again then. An uncertain signal is never sent. The exit follows the second row. **With no spawn made yet** (the runtime says `NotStarted`: the sweep before it has not reported, or failed and is asked again) the launch fails as a failed `spawn` does, first row: nothing was spawned; the runtime is told, answers `NotStarted` for it no longer, and that sweep's worker, if it still runs, has lost its right at the next spawn (6.0, B3), and its `Swept`, if it still comes, starts nothing (section 9). If that sidecar had started a harness, the harness loses its pipes; one that still does not go is ended by the daemon (6.5), and what else outlives it is a leftover (6.3). A start has no event that says "it will never come up", so this deadline stays |
+| **The row is still `starting` at the launch deadline** (the sidecar never said `hello`; or it said it and no "up" came: the harness neither came up nor exited; or the sidecar went silent) | **`T_launch` after the claim, one deadline for the whole launch up to the harness being up** (120 s in the first version; decision 87; it covers the sweep every spawn waits for, section 9): **the consumer has the runtime kill the sidecar child it holds for that generation** (`Runtime::kill`, section 12: KILL through the child's handle, so the process is certain; a runtime that holds no such child does nothing). **A kill that cannot be done now** (the runtime holds the child but cannot show that it is still its own, or the signal failed: 2.2) sends nothing, and the deadline stays owed until the row is settled: it comes again after the pause of an unsettled step, and the row's state and generation are read again then. An uncertain signal is never sent. The exit follows the second row. **With no spawn made yet** (the runtime says `NotStarted`: the sweep before it has not reported, is put aside for the lock, or failed and is asked again) the launch fails as a failed `spawn` does, first row: nothing was spawned; the runtime is told (`kill`), lets the lock go if it keeps it, and answers `NotStarted` no longer; that sweep's worker, if it still runs, finds another fence at the next start (6.0, B5), and its `Swept`, if it still comes, starts nothing (section 9). If that sidecar had started a harness, the harness loses its pipes; one that still does not go is ended by the daemon (6.5), and what else outlives it is a leftover (6.3). A start has no event that says "it will never come up", so this deadline stays |
 | After a daemon restart: `starting`, no child of this daemon, `Dead` | Carry out a close that waits or was handed, by the marker sweep. With none, claim a new generation (runtime.md 12.2) |
-| After a daemon restart, or after the consumer started again from a panic: a row found `starting`, `NotKnown` | The deadline was in the consumer's memory and is gone, so **it is set again**: `T_launch` from the moment the row is found. Its `hello` binds if it lives, and its "up" completes the launch. At the deadline, still `starting`: if the runtime still holds the child (a panic keeps the runtime and its handles), the consumer kills it as above. If it holds none (a restart), nothing of the daemon ends it (decision 88: a sidecar that holds its lock is ended only by the user's sweep): the page shows "starting: it did not come up" with its processes. Only beside a close does the page offer "end its processes" (6.4). Once the sweep leaves the generation dead, the close takes effect and the agent stays closed |
+| After a daemon restart, or after the consumer started again from a panic: a row found `starting`, `NotKnown` | **The deadline is the recorded one** (below), not a new one. Its `hello` binds if it lives, and its "up" completes the launch for as long as the launch has not been failed, before the deadline or after it: the deadline gives the right to end a launch, it ends none by itself. At the deadline, or found past it, still `starting`: if the runtime still holds the child (a panic keeps the runtime and its handles), the consumer kills it as above. If it holds none (a restart), nothing of the daemon ends it (decision 88: a sidecar that holds its lock is ended only by the user's sweep): the page shows "starting: it did not come up" with its processes. Only beside a close does the page offer "end its processes" (6.4). Once the sweep leaves the generation dead, the close takes effect and the agent stays closed |
 
-**The deadline is a time, and the timer only brings the consumer to it** (6.0, B5). For a
-generation above the first it is the claim's time, which the row keeps (`state_since` of
-`starting`), plus `T_launch`: the same after a consumer started again, with no new 120 s.
-**The step that would spawn at a `Swept` reads the time first** and past the deadline
-fails the launch instead, so a `Swept` handled before a timer that is due cannot start a
-launch that has no deadline left. (The last row's "set again" is for a row found
-`starting` with a sidecar that may live, `NotKnown`; a generation the runtime says was
-not started keeps the claim's time.)
+**The deadline is a time kept with the launch, and the timer only brings the consumer to
+it** (6.0, B8). When the sweep before a spawn is first asked (at the claim), the runtime
+writes the deadline into that action's record in `machine.sqlite`: the boot, and
+`T_launch` ahead on the boot's own clock, the one that goes on while the machine sleeps
+and that no setting of the calendar moves (Linux `CLOCK_BOOTTIME`, macOS
+`CLOCK_MONOTONIC`). Asked again, the record keeps the time it has. So it is one time for
+every reader: the consumer that started again, the daemon that started again (under
+another boot nothing of that launch runs any more, and the look says `Dead`). **It is
+read where the effect is made**: `spawn`, holding the lock, refuses a launch that is past
+it, so nothing that delays the consumer between a `Swept` and the spawn can start a
+launch late. The consumer asks the runtime for the time (`Runtime::deadline`) wherever it
+arms its timer; it keeps none of its own.
 
 The launch deadline is one timer per generation, kept by the shell around the consumer
 (runtime.md 12.1 item 4) and asked for by the consumer **when it first meets the row
-`starting` at that generation in its life**. That one moment is the spawn for a first
-generation, the claim for one above the first (before the sweep its spawn waits for), and
-the consumer's start for a row found `starting`. Its length is a constant of the daemon. The sidecar has no deadline of its own for the start (2.4).
+`starting` at that generation in its life**: at the claim, or at the consumer's start for
+a row found `starting`; its time is the recorded one. `T_launch` is a constant of the daemon. The sidecar has no deadline of its own for the start (2.4).
 
 ### 2.8 When the harness dies and the sidecar lives
 
 1. The sidecar sees the exit while it holds the leader unreaped (`waitid` with `WNOWAIT`),
    ends the members of the harness's group (TERM, then KILL, in the forced end of 6.1),
-   **each by a signal of its own and none that shows another start's marker** (6.0, A5),
+   **each by a signal of its own and none that rule A's item 2 drops** (6.0),
    so that what is in that group goes with it, then reaps. It runs no marker sweep: no close was
    asked, and what a tool shell detached is a leftover for the user (6.3). Measured in
    N2.0 for Codex: the group holds the harness alone. An stdio MCP server leads a group
@@ -860,13 +882,13 @@ change. The frame itself is beside the body, in `raw` (4.1).
 
 | Kind | Body | Its notice |
 |---|---|---|
-| `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the guide the session holds, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid` | — (the first `state` carries what X11 needs) |
+| `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the guide the session holds, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid`, **`boot`** (2.4; absent when it could not be read, and then nothing this generation recorded ties anything) | — (the first `state` carries what X11 needs) |
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs | `state` |
 | `prompt` | `action`, `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
 | `message` | `item`, `text`, `phase?` | — |
 | `delta` | `item`, `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
-| `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`, and **`pid?`, `start?`, `sid?`**: the command's own process (below) | — |
+| `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`, and **`pid?`, `start?`, `sid?`, `leader?`**: the command's own process (below) | — |
 | `request` | `request`, `kind`, `item?`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as it came) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
 | `settled` | `request`, `how`. Which option was answered is not here: it is the `target` of the answer's row in `action` | `pending_settled` |
 | `outcome` | `action`, `how` | `outcome` |
@@ -875,7 +897,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `quota` | `until?`, `text?` | `quota` (and `hello.quota` while it holds, 8.2) |
 | `notice` | `text`, `level`, `show`: whether the user must see it | `notice`, only where `show` is true |
 | `compacted` | | `compacted` |
-| `stopped` | `reason?`, `group`: what the group signal left | `stopped` |
+| `stopped` | `reason?`, `group`: what the end of the group's members left (2.8) | `stopped` |
 | `closed` | `outcome` | `closed` |
 | `other` | `native`: a frame the adapter has no kind for, whole | — |
 | `frame` | Empty (`{}`): a frame the adapter read and made no event of. The row is there for its `raw` (4.1) | — |
@@ -904,7 +926,12 @@ process is, at that moment, under the harness by the parent walk of 6.1** (the h
 lives then, so the walk is certain): the pid came in a frame, and a number that was
 reused between the frame and the read would otherwise put another process's session
 into the record. **This walk is what makes a recorded session evidence** (6.0, A1); the
-rows are read under the `boot` of that generation's `launch` row. Decision 97 names one
+rows are read under the `boot` of that generation's `launch` row. **A start time is
+written as the merged code reads it** (macOS: microseconds of the calendar at the
+process's start; Linux: microseconds since the boot, made from the kernel's ticks and
+the system's tick rate), in `harness.json`, the `launch` row and here alike, and compared
+as that number. A row written before this rule has no `leader` and no `boot` above it,
+and ties nothing. Decision 97 names one
 field, the process id. `start`, `sid` and `leader` are this
 design's additions to it: `start` because the decision asks for a check by start time,
 `sid` because not every harness's tool shell need lead its own session, `leader` because
@@ -1521,79 +1548,132 @@ is looked at again when the recorded version (`adapter/codex/VERSION`) changes.
 Everything in this section that can end a process follows from two rules. A case that
 seems to need a rule of its own shows that one of these is read wrongly.
 
-**Rule A. Ownership is proved, never matched.** A process is signalled only when both
-hold.
+**Rule A. Ownership is proved, never matched.**
 
-1. **A tie that was evidence when it was read.** There are four, each with what makes it
-   certain:
+1. **A tie is a fact that was read when it was true.** A process is taken into a set
+   only by a fact about it that the kernel gave, or that our own process wrote, at a
+   moment when the fact could not be otherwise:
 
-   | Tie | Certain while |
+   | Tie | True at the read because |
    |---|---|
+   | **We made it** | It is the child the reader holds unreaped (the harness for its sidecar, a sidecar for the daemon). Or its maker wrote its identity down when it made it: `harness.json`, written by the sidecar under the agent's lock (rule B) with the generation and the boot |
    | The parent chain down from the harness | The harness lives: each link is taken with its start time and read again after its child |
-   | The harness's session (its group is inside it) | The sidecar holds the leader unreaped: the number is the leader's pid |
-   | A marker | The value was read from the process's own environment at this scan: ours, exactly; the second marker within 6.2's limits |
-   | The session of a recorded command | It was recorded by the sidecar when the command's process was under the harness by the parent chain, with the session's leader and that leader's start; and that leader, read again now, is the same process |
+   | The harness's session | The sidecar holds the leader unreaped: the number is the leader's pid |
+   | A marker | The value is read from the process's own environment at this scan: ours, exactly; the second marker within 6.2's limits |
+   | The session of a recorded command | It was recorded by the sidecar when the command's process was under the harness by the parent chain, with the session's leader and that leader's start; and that leader, read now, is the same process |
 
-   **A number that only matches proves nothing**: a recorded pid, a session number whose
-   leader is gone, a time that lies before or after another. A process found only so is
-   reported `unverifiable`, which shows it to the user, and is not signalled.
-2. **An identity read again at the signal, in a form that survives reuse.** An identity is
-   pid and start time; one that was written down and may be read after a restart of the
-   machine carries the boot as well (2.4), and under another boot it names nothing.
+   **A number that only matches proves nothing**: a recorded pid without its maker's
+   record, a session number whose leader is gone, a time that lies before or after
+   another. A process found only so is reported `unverifiable`, which shows it to the
+   user, and is not signalled.
+
+   **The tie is asked once, when the process is taken into the set.** From then on the
+   set holds identities, and what is read again before each signal is the identity
+   (item 3) and the evidence against (item 2), not the tie: a set's own TERM may end the
+   process that proved it (a session's leader), and what was taken while it lived is
+   still ended. A process first seen after the tie's condition has ended is not taken.
+2. **Evidence that a process is another's beats every tie.** Two things say so: a
+   readable marker of ours for another start (another agent, another generation, or
+   another data directory's tag), and being the daemon. A candidate is dropped, whatever
+   tied it, when it is one of these or when one of these stands among its ancestors, as
+   the same read of the table gives them, below this launch's own sidecar and harness.
+   So a subtree that belongs to another start, or that the daemon started, is in no set:
+   the session of a recorded command and the second marker reach into it no more than
+   the parent chain does. The candidate's own marker and the daemon's identity are read
+   again before each signal. And **never the process that acts**.
+   - **The daemon is a named identity**: it writes its pid, start and boot into
+     `<data>/lock` once it holds that lock (2.1), and whatever builds a set reads it
+     there, at the scan and again at each of its moments. One that names a process no
+     longer there names nothing.
+   - The daemon also hands no one's marker on: it removes `WORKRIVER_AGENT` and every
+     adapter's second-marker variable from its own environment when it starts, so nothing
+     it starts inherits them. (This does not change what the system shows of the daemon
+     itself, which is why it is named.)
+3. **An identity is read again at the signal, in a form that survives reuse**: pid, start
+   time and the boot.
+   - **The boot is the system's name for this run of the machine, one that does not move
+     with the calendar**: on Linux the content of `/proc/sys/kernel/random/boot_id`; on
+     macOS `kern.bootsessionuuid`. (Not the boot time: on macOS it is recomputed when the
+     clock is set.) An identity under another boot names nothing.
    - Linux: the process is held by a pid descriptor from before the read to the signal,
      and the signal is sent through it. Where the system gives no descriptor, nothing is
      sent and the process is `unverifiable`: there is no send by number.
    - macOS has no such hold for a process that is not one's own child. A child held
-     unreaped (the harness for its sidecar, a sidecar for the daemon) is held. For any
-     other process the read and the signal are two adjacent calls. **A stated limit**:
-     the process would have to exit, and its number be given to a new process of this
-     account, between the two; macOS gives numbers out in rising order and comes back to
-     one only after the whole range.
-3. **A read keeps its answers apart.** Of one variable of one process: its value; the
-   environment is readable and has none; the environment cannot be read (macOS withholds
-   its own binaries'; Linux refuses a process that is not dumpable); the process is gone.
-   Only the first is a tie. "Cannot be read" is unknown: it is never taken for "has no
-   marker", so never for "not another start's", and never for "gone".
-4. **Never the process that acts**, at the choice and again at the send. And the daemon
-   carries no agent's marker (2.1), so no sidecar's scan finds it.
-5. **One process a signal.** A group is a way to find processes, never a thing to signal:
-   it can hold a process that must be spared.
+     unreaped is held. For any other process the read and the signal are two adjacent
+     calls. **A stated limit**: the process would have to exit, and its number be given
+     to a new process of this account, between the two.
+4. **A read keeps its answers apart, and one that failed is never an answer.** Of one
+   variable of one process: its value; the environment is readable and has none; the
+   environment cannot be read (macOS withholds its own binaries'; Linux refuses a process
+   that is not dumpable; an environment with nothing in it is this too); the process is
+   gone. Only the first is a tie, and only the first is evidence against. **What a set
+   needs and could not read makes the result `incomplete`, by name**: the boot (nothing
+   compares); the daemon's identity (nothing but the held child is signalled); the
+   agent's file of a generation that ran (no second marker and no recorded session for
+   it); the table. An execution that could not look everywhere says where it could not,
+   in its outcome beside the three lists, and never reports as one that looked and found
+   nothing. A generation that never ran has no file and nothing to read: that is known,
+   and complete.
+5. **One process a signal.** A group is a way to find processes, never a thing to signal.
 
-**Rule B. One hand per agent on its processes.** The runtime, which outlives a consumer,
-has for each agent one hand: a lock of its own, taken for every effect on that agent's
-processes that the daemon makes (a spawn; the kill of its child; each signal of a sweep,
-whichever kind; 6.5's signal).
+**Rule B. One hand per agent on its processes: whoever holds the agent's instance lock.**
+The lock is `<data>/agents/<agent id>/lock`, an exclusive lock of the open file (`flock`),
+so it passes to a child with the descriptor and lives as long as any holder of that
+descriptor does.
 
-1. **One execution per action id.** The runtime knows which actions run. One asked for
-   again while it runs starts nothing; its end comes. One whose outcome is recorded
-   (`machine.sqlite`) is answered from the record. One that failed has no record and runs
-   again when asked. So the consumer keeps no memory of sweeps: the rows say what is
-   owed, the runtime says what runs, and a consumer that started again asks and gets the
-   end whether or not the first event was lost with its queue.
-2. **Every execution ends in exactly one event, whatever happened**, and one owner sees to
+1. **A sidecar is born holding it.** The daemon takes the lock before it writes
+   `launch.json` and starts the sidecar with that descriptor (2.2); the sidecar holds it
+   for its whole life. So there is no moment at which a sidecar exists and the lock is
+   free, whether the daemon lives or not: **a free lock is proof that no sidecar of that
+   agent runs or is about to**, and a held one that the daemon does not hold itself is a
+   live sidecar. The live sidecar is the hand: its close (6.1) signals what its launch
+   ties.
+2. **The daemon signals what a sidecar could signal only while it holds the lock itself**:
+   the harness a dead sidecar recorded (6.5); what carries the second marker; the
+   sessions of recorded commands; what carries the marker of the generation
+   `launch.json` names. What carries the exact marker of any other generation is in no
+   sidecar's set (A2 drops it from every close), so the lock says nothing of it, and the
+   daemon ends it under item 4 alone.
+3. **From the sweep before a spawn to the spawn, the lock is not let go.** Every spawn
+   has that sweep (section 9; for a first generation it names nothing and ends at once):
+   the execution takes the lock, the runtime keeps it when the sweep has ended, and the
+   sidecar inherits it. Nothing can start or signal for that agent in between, so a
+   sweep that ended cannot be followed by anything it did not see. While the runtime
+   keeps the lock for a generation, it answers `NotStarted` for it (2.6).
+4. **In the daemon, one execution at a time per agent, and one per action id.** One asked
+   for again while it runs starts nothing; its end comes. One whose record is `done` is
+   answered from the record. **The record (`machine.sqlite`) is written before the first
+   signal and holds what the execution acts on**: the set as identities with their ties,
+   and the fence (item 5). An execution that was cut short (the daemon stopped, the
+   write of `done` failed) has such a record without `done`; asked again, it goes on
+   **with the recorded set and no new scan**: each identity that is gone is `ended`, each
+   that is still the same process gets the sequence again. A signal is not a message: a
+   second TERM to the same process asks nothing the first did not. Nothing outside the
+   recorded set is signalled under that action; what a new scan would find is a leftover
+   in the list (6.3). The consumer keeps no memory of sweeps: the rows say what is owed,
+   the runtime says what runs.
+5. **A right is fenced by the generation `launch.json` names**, which is the durable
+   count of this agent's spawns: it is written under the lock, before the sidecar is
+   made. An action records the fence it was asked under, and its execution, holding the
+   lock, compares: the sweep before generation g asks that the file names one below g; a
+   dead generation's close, 6.5 and a user's entry ask that it names what it named when
+   they were asked. Otherwise a start has happened since, the right is gone, nothing is
+   sent, and the outcome says `superseded`. A worker that was held up therefore cannot
+   act on a later start, in this daemon or after another one took over.
+6. **The lock is never waited for with anything held, and "held" is never "no right".**
+   The daemon takes an agent's lock in one place, without a wait. Held by a sidecar: the
+   execution is put aside until the lock's event (2.6: the one thread per agent that
+   waits for it) and then tried again, so a sidecar that has said `stopped` and not yet
+   exited delays its generation's sweep and does not cancel it. Held by the runtime's
+   own execution: the next one of that agent waits its turn (item 4). The consumer waits
+   for neither: `observe` tries; `kill` needs no lock for a child it holds.
+7. **Every execution ends in exactly one event, whatever happened**, and one owner sees to
    it: what registers the action as running. A worker that could not be started, an
-   error and a panic are three of its ends (`failed`).
-3. **The right is read again under the hand, immediately before each effect**, and with no
-   right nothing is sent (the process is `unverifiable`, and the end says so):
-   - no spawn of that agent was made since the action was asked. A spawn is made under
-     the hand and counted, so a worker that was held up cannot act on a later start;
-   - what the request says of the agent's generations still shows on the machine. **The
-     live generation of an agent, as the machine shows it**: its instance lock is held,
-     or the runtime holds its child; it is the generation `launch.json` names. A dead
-     generation's sweep, the sweep before a spawn, and a leftover by the second marker
-     ask that none lives: the instance lock is taken and held across the effect, as 6.5
-     does. A leftover by our marker asks that its generation is not the live one. A
-     process of a live generation (the user's force-end) asks that this generation is
-     still the live one.
-4. **A claim that waits has one owner.** From the moment the sweep before a spawn is asked
-   until that spawn is made, the runtime answers `NotStarted` for that generation (2.6):
-   it knows that nothing of it was ever started. The consumer, also one that started
-   again, takes such a generation as its own claim.
-5. **A deadline is a time, not a timer** (2.7): a step that would carry a launch forward
-   reads the time first.
-
-The live sidecar's own close is under neither a hand nor a recheck of right: it holds
-the instance lock for as long as it lives, so it is the hand.
+   error and a panic are three of its ends (`failed`: no `done` is written, and item 4
+   says what asking again does).
+8. **A deadline is a time kept with what it bounds** (2.7): the launch's is written with
+   its action's record, in the boot's own clock, and read by whoever makes the spawn,
+   with the lock held.
 
 ### 6.1 A close, at the sidecar
 
@@ -1627,10 +1707,13 @@ TERM gives no event, so this one deadline stays.
    Each is kept as (pid, start time) with the ways it is tied. **The parent relation is
    there only now**: a process whose parent has exited has parent 1, so once the harness
    is gone nothing says any more that the tool shell was its child, and a shell that leads
-   its own session with its environment withheld would be in no list at all. A process
-   under the harness with a readable marker value different from this launch's exact value is
-   excluded with its subtree. A daemon using another data directory can reuse the agent
-   id and generation with a different tag. **When the harness is already gone at the close
+   its own session with its environment withheld would be in no list at all. **What rule A's item 2
+   drops is dropped here, from every tie at once**: a process with a readable marker
+   value different from this launch's exact value (a daemon using another data directory
+   can reuse the agent id and generation with a different tag), and the daemon, as
+   `<data>/lock` names it, each with what stands under it in this read. With that file
+   unreadable the set is the held leader alone, and the rest of what was tied is
+   `unverifiable` in an outcome that says `incomplete`. **When the harness is already gone at the close
    (2.8), the tree is gone with it and the snapshot is the two markers alone**: the
    parent relation gives nothing, and the session's number is no longer held once the
    leader is reaped, so it ties nothing either.
@@ -1668,11 +1751,12 @@ TERM gives no event, so this one deadline stays.
      the snapshot or found by a new scan at each of the two moments, after pid, start
      time, account and that marker's value are read again.
 
-   **Never the sidecar itself** (A4): it carries this generation's marker (2.2) and must
+   **Never the sidecar itself** (rule A, item 2): it carries this generation's marker (2.2) and must
    live to write step 8. The leader is in the set by its hold, not by its marker. A
    process tied in several ways is one entry and is signalled once. A subtree the
-   snapshot excluded (another marker, step 3) is never signalled, in the harness's group
-   or out of it. **A stated limit of the exclusion**: a process of that other start that
+   snapshot excluded (another marker, or the daemon: step 3) is never signalled, in the
+   harness's group or out of it, and a marker scan at a later moment drops by the same
+   rule. **A stated limit of the exclusion**: a process of that other start that
    left its subtree (its parent is 1) and shows no marker is tied by the session like any
    other and is ended.
    **A close does not take the sessions of recorded command processes** (6.4): that is
@@ -1686,7 +1770,10 @@ TERM gives no event, so this one deadline stays.
    `alive` and `unverifiable` on the closed agent with pid, start and the command's
    name. The user's sweep (6.4) checks a marker, so it can end only those of them that
    carry one; the others are the user's to end by hand. What 6.0 leaves `unverifiable`
-   without a look at a marker (no pid descriptor on Linux) is listed the same way. This is what is left of a case
+   without a look at a marker (no pid descriptor on Linux) is listed the same way.
+   **Beside the three lists the outcome has `incomplete`**: the names of what the close
+   needed and could not read (6.0, rule A item 4); empty for a close that looked
+   everywhere. This is what is left of a case
    that was the ordinary one before decision 93.
 
    **What no close reaches or lists**, and the page says so in one plain sentence on the
@@ -1722,11 +1809,10 @@ computer never take each other's processes.
 | System | Environment | Start time |
 |---|---|---|
 | macOS | `sysctl` `KERN_PROCARGS2`, parsed past the arguments. **No variable at all is "cannot be read", not "no marker"** (the system withholds its own binaries' environment: N0, `/bin/sleep`, `/bin/sh`) | `proc_pidinfo` |
-| Linux | `/proc/<pid>/environ`. **A refusal is "cannot be read"** (the kernel refuses the read of a process that is not dumpable, the same account's included), and so is a file that is there and empty for a process that has a command line | `/proc/<pid>/stat`: clock ticks since the boot, which is why an identity that is written down carries the boot (2.4) |
+| Linux | `/proc/<pid>/environ`. **A refusal is "cannot be read"** (the kernel refuses the read of a process that is not dumpable, the same account's included), and so is a file that is there and empty for a process that has a command line | `/proc/<pid>/stat`: a time since the boot, which is why an identity that is written down carries the boot (2.4) |
 
-A start time is kept and compared in the system's own unit, whole (macOS: seconds and
-microseconds; Linux: ticks), never rounded to a second: two processes that started within
-one second are two.
+A start time is kept and compared whole, in the unit of 4.3, never rounded to a second:
+two processes that started within one second are two.
 
 Only the marker's value is ever taken from an environment; nothing else of it is kept,
 logged or shown. A process that clears its environment is not found: the stated limit.
@@ -1775,9 +1861,9 @@ a test daemon run from the agent's shell, and what is under it) is not taken by 
   process of the generation before and one of the present generation carry the same
   value. So it is used only where no later start of that session can have a process:
   at a close of the present generation; at the sweep of a dead generation's close and
-  at the sweep before a spawn, **both only while no generation of the agent lives and
-  no spawn was made since the sweep was asked** (6.0, B3: read again under the hand
-  before each signal, not once when the sweep starts). It is never used to end or to
+  at the sweep before a spawn, **both only with the agent's lock held and the fence
+  unchanged** (6.0, B2 and B5: no sidecar of the agent lives, and none was started since
+  the sweep was asked). It is never used to end or to
   call a leftover a process of a session whose agent has a generation that is starting
   or alive. **At a close of the present generation it also ends what an earlier
   generation of the same session left** and the sweep before this generation's spawn
@@ -1815,27 +1901,22 @@ alive, whichever generation started it (the value cannot say). It is a leftover 
 when no generation of that agent is: the agent is `stopped`, or its close is accounted
 for. A sweep that names it checks that value again where another checks the marker.
 
-**An entry says as what it is listed**: a process of an agent's generation that lives; a
-leftover by our marker; a leftover by the second marker. A sweep carries its entries as
-listed and ends one only while that is still so (6.4): "end this leftover" and "end the
-processes of this agent that does not answer" are two requests, though one input carries
-both. **The daemon is never in the list**: it carries no marker (2.1). A sidecar is, by
-its marker, so that the user can end one that hangs (2.6).
+**An entry holds what a sweep will need of it**: pid, start time and boot; the marker it
+was found by, as `name=value`; **as what it is listed** (a process of the present
+generation; a leftover by our marker; a leftover by the second marker); its agent; and
+**the fence**: the generation `launch.json` named at the read (6.0, B5). A sweep carries
+its entries whole, through the order and into the action's record (inputs.md 2.4), and
+ends one only by what it was listed as (6.4): "end this leftover" and "end the processes
+of this agent that does not answer" are two requests, though one input carries both. An
+entry without these (an order written before this rule) is `unverifiable`. **The daemon is
+never in the list**: it is named (2.1) and dropped. A sidecar is in it, by its marker, so
+that the user can end one that hangs (2.6).
 
-The read shows what carries a readable marker, of either sort, and nothing else. Measured in N2.0: while
-a Codex agent runs a command, the command's process is in its list and the shell around it
-is not (withheld). The page says so once, under the list: "a process whose environment the
-system does not show is not listed here; anything else an agent left running can be ended by
-hand or by restarting the machine".
-
-The page's Close on leftovers, one or all shown, and "end its processes" on an agent that
-does not answer (2.6), are the same input: a sweep that carries the list.
-
-**Processes a generation left when it died and was recovered** are ended before the new
-generation starts (the user's decision 94; section 9). What that sweep could not end, and
-what carries a marker of an earlier generation for any other reason, is a leftover by the
-second row's "a generation its row has left". The agent's own line says so as well: "N
-processes of its previous run are still running", with the same Close.
+**What no marker shows comes from the last outcome, not from this read**: the
+`unverifiable` of a close or a sweep (a recorded command's session whose shell is gone,
+decision 145) and its `incomplete` are kept in `agent.close_outcome` and in the sweep's
+record, and the agent's line shows them from there, with "could not be confirmed as
+this agent's" and the pid.
 
 ### 6.4 A sweep, as an event flow
 
@@ -1848,74 +1929,103 @@ sequenceDiagram
   U->>I: agent_order sweep, the list as shown
   I->>I: order_receipt accepted
   C->>W: Runtime::sweep(action, Processes(list)), whenever the receipt is owed, one execution per action id
-  W->>W: machine.sqlite: accepted, then possibly_issued
-  W->>W: each process, under the agent's hand, check again, TERM, 2 s, check again, KILL, 3 s
+  W->>W: machine.sqlite, accepted, then possibly_issued with the set and the fence
+  W->>W: each process, by its entry's need, check again, TERM, 2 s, check again, KILL, 3 s
   W->>W: machine.sqlite: done, per process ended / alive / unverifiable
   W-->>C: Swept (through the queue)
   C->>I: the receipt confirmed, with the detail
 ```
 
-- **Every sweep runs under the agent's hand** (6.0, rule B): one execution per action id,
-  its right read again before each signal, one `Swept` whatever happened. A user's sweep
-  that names processes of several agents takes each one's hand for that one's.
-- **"Check again"** is rule A's second half and rule B's third: pid, start time (with the
-  boot), account, and the marker the process was listed by (ours, or the second marker's
-  value), then **what the list said of it** (6.3), read from the machine. A process that
-  is gone is `ended`; one that no longer matches, cannot be read, or is no longer what
-  the list said (a leftover by the second marker whose agent has a generation alive
-  again) is `unverifiable` and not signalled.
+- **Every sweep is an execution of rule B** (6.0): one at a time per agent, one per action
+  id, its set and fence recorded before its first signal, one `Swept` whatever happened.
+  A user's sweep that names processes of several agents is carried out agent by agent,
+  each one's lock let go before the next is taken.
+- **"Check again"** before each signal is rule A's items 2 and 3: pid, start time and
+  boot; the account; the process's own marker (not another start's now); not the daemon.
+  A process that is gone is `ended`; one that no longer matches or cannot be read is
+  `unverifiable` and not signalled.
+- **What an entry of the user's sweep needs** follows from as what it was listed (6.3):
+
+  | Listed as | Needs |
+  |---|---|
+  | A leftover by the exact marker of a generation other than the one `launch.json` names | Nothing more (6.0, B2) |
+  | A leftover by the second marker, or by the marker of the generation `launch.json` names (its agent is `stopped` or closed) | The lock, and the fence the entry carries: no start since it was listed |
+  | A process of the present generation, beside a close that cannot complete (2.6) | The fence, and the sequence below |
+
+- **Ending a generation that does not answer is one sequence, and at each step one hand.**
+  1. The lock is tried. **Free** (the sidecar is gone and something it left lives: 2.6
+     case 2): the daemon holds it and is the hand; step 4.
+  2. **Held: the sidecar is the hand, and the daemon's whole part is one signal to it.**
+     TERM to the sidecar's entry (checked again as any entry) is a close by hand (2.5):
+     the sidecar ends its harness and everything its launch ties, writes `closed`, and
+     exits, within `T_close`. The daemon signals nothing else meanwhile. With no entry
+     for the sidecar in the list, nothing can be done and every entry is `unverifiable`
+     ("its sidecar runs and was not named").
+  3. If the lock is still held 1 s after `T_close`: KILL to the sidecar, which cannot
+     then act as the hand; the lock comes free with it. Still held 3 s later: the
+     entries not yet settled are `unverifiable` ("its sidecar still holds the agent").
+  4. **With the lock, the fence is read, then each entry left is checked again**: gone,
+     `ended` (the sidecar's own close ended it); otherwise TERM, 2 s, KILL, 3 s.
+
+  There is one durable close outcome either way: the sidecar's `closed` row if it wrote
+  one; otherwise the generation is dead and its close is carried out by the daemon as
+  any dead generation's (runtime.md 12.2), after this execution, in the agent's turn.
+  **Where the system cannot signal safely** (Linux with no pid descriptor) step 4 sends
+  nothing, and the receipt says so with each pid: "end it by hand". The agent is free
+  when that process is gone, by whatever hand: the next look answers `Dead` (2.6).
 - A sweep asked again (the daemon restarted with the receipt in progress, or the consumer
-  started again): a recorded outcome is returned as it is; one that still runs is left
-  to end; otherwise it runs again on the same list.
-- **The marker sweep of a dead generation's close** is the same thread and record, with
-  `Marker {agent, generation}` in place of a list and the close's action id: it scans for
-  that exact marker and ends what matches, and its `Swept` carries the three lists.
-  **It also ends what carries the second marker of that generation's session** (decision
-  96; by 6.2's rule, so not a process with a readable marker of ours for another start): the runtime reads the harness and the session from that generation's `launch`
-  event in the agent's file and asks the adapter for the variable and the value; a file
-  it cannot read, or a harness with none, leaves the marker alone. **A crash goes by the
-  two markers and by the recorded command processes below, and by nothing else**
-  (decisions 93, 97): this sweep has no harness session and no parent to tie a process to
-  (the leader is gone and its number may be used again; its children have parent 1). An
-  MCP server with neither marker readable that outlived a harness which died with no
-  close is therefore neither ended nor listed.
+  started again): a record that is `done` is returned as it is; one that runs is left to
+  end; one cut short goes on with its recorded set (6.0, B4).
+- **The marker sweep of a dead generation's close** is the same execution and record, with
+  `Marker {agent, generation}` in place of a list and the close's action id. It ends
+  what carries that exact marker. **With the lock and its fence** (`launch.json` still
+  names that generation) it also ends what carries the second marker of that generation's
+  session (decision 96; by 6.2's rule) and the sessions of its recorded commands, below:
+  the runtime reads the harness and the session from that generation's `launch` row in
+  the agent's file and asks the adapter for the variable and the value. **A file of a
+  generation that ran and cannot be read makes the outcome `incomplete`** ("its record
+  could not be read: what carries no marker of ours was not looked for"), which is not
+  the outcome of a generation that never ran (no file, or no `launch` row of it:
+  nothing to look for, complete). **A crash goes by the two markers and by the recorded
+  command processes, and by nothing else** (decisions 93, 97): this sweep has no harness
+  session and no parent to tie a process to. An MCP server with neither marker readable
+  that outlived a harness which died with no close is therefore neither ended nor listed.
 - **A crash sweep also takes the session of each command process the dead generation
-  recorded** (decision 97), by rule A's fourth tie. It needs no readable environment.
+  recorded** (decision 97), by rule A's last tie. It needs no readable environment.
   Measured: Codex's tool shell leads a session of its own (pid = pgid = sid), and a
   foreground command was alive 2 s after its app-server was killed. From the agent's file
   the runtime reads that generation's `tool` rows that have `pid`, `start`, `sid` and
   `leader` (4.3), under the boot of its `launch` row. For each such session S with the
   leader's start L: **only if a process with the pid S and the start L runs now, in that
-  boot**, the processes of this account whose session is S are taken, each read again
-  (pid, start time, session) before each signal and signalled alone. While that leader
-  lives, S names the recorded session and no other, and a process is in a session only
-  by being born into it. **With the leader gone, nothing of S is signalled**: the number
-  may have come round to another session whose own leader has exited, and no time and no
-  count tells the two histories apart (a process that started before the command's end
-  may be of either). What then has the session S is reported `unverifiable`, with an
-  empty marker, and so is shown on the agent's line. **This is narrower than decision 97
-  as it was first written here** (three conditions with a bound in time took a
-  leaderless session too): OPEN 13 (14.1.2). A row without `leader` (the command's
-  process was not shown to be under the harness, or the leader could not be read) ties
-  nothing. What this finds: the command that ran at the crash, its shell and what stayed
-  in that shell's session, while the shell lives. **What it does not find**: a job that
-  left the shell's session (the exit probe's survivor) or outlived the shell, unless a
-  marker finds it; and a command whose process was gone before the sidecar could read
-  it. **Not verified**: whether a command that runs after an approval reports its pid
-  before it ends (N2.4's contract test); Linux.
-- **The sweep before a recovery** (decision 94; section 9) is the same again, under an
-  action id of its own, `recover:<agent id>/<generation>`, the generation being the one
-  before the new one (kept in `machine.sqlite` only; no sidecar reads one), with the
-  recorded command sessions as above. **It names every generation of the agent below the
-  new one**, whether it died or was closed (the user's decision 144: before every spawn
-  of an agent, what its earlier generations left is swept). A generation that
-  never ran (claimed, and the daemon stopped before its spawn) has no rows, no `launch`
-  row to give a second marker and a marker nothing carries: it costs nothing. Nothing of
-  the new start exists before its spawn, so naming all of them cannot reach it. It runs
-  before the new generation's spawn, and **its right ends at that spawn** (6.0, B3): from
-  then on the second marker cannot tell the two starts apart (6.2), and a worker of it
-  that was held up sends nothing. **A `Swept` of it that arrives for a generation the row
-  has left, or whose launch has failed, starts no spawn** (2.7).
+  boot**, the processes of this account whose session is S are taken, **whenever they
+  were born** (a process is in a session only by being born into it, so no time is
+  compared), each but what rule A's item 2 drops: a member that shows another start's
+  marker, or stands under one that does, is not taken. They are taken at that one read:
+  what is in the set is ended though the leader goes at the TERM, and what appears in S
+  after the leader has gone is not added. **With the leader gone at the read, nothing of
+  S is signalled** (the user's decision 145): the number may have come round to another
+  session whose own leader has exited, and no time and no count tells the two histories
+  apart. What then has the session S is reported `unverifiable`, with an empty marker,
+  and is shown on the agent's line as "could not be confirmed as this agent's", for the
+  user to end by hand. A row without `leader` (the command's process was not shown to be
+  under the harness, the leader could not be read, or the row is older than this rule)
+  ties nothing. What this finds: the command that ran at the crash, its shell and what
+  stayed in that shell's session, while the shell lives. **What it does not find**: a
+  job that left the shell's session (the exit probe's survivor) or outlived the shell,
+  unless a marker finds it; and a command whose process was gone before the sidecar
+  could read it. **Not verified**: whether a command that runs after an approval reports
+  its pid before it ends (N2.4's contract test); Linux.
+- **The sweep before a spawn** (decisions 94, 144; section 9) is the same again, under an
+  action id of its own, `launch:<agent id>/<generation>`, the generation being the one to
+  be started (kept in `machine.sqlite` only; no sidecar reads one). Its record is also
+  where the launch's deadline is kept (2.7). **It names every generation of the agent
+  below the new one**, whether it died or was closed: for each, what the marker sweep
+  above takes. A generation that never ran costs nothing. It holds the lock from its
+  first read, and the runtime keeps the lock after it for the spawn (6.0, B3), so
+  nothing of the new start exists while it runs and nothing happens between its end and
+  the spawn. **A `Swept` of it that arrives for a generation the row has left, or whose
+  launch has failed, starts no spawn** (2.7); the runtime lets the lock go when it is
+  told so (`kill`, section 12).
 - The waits are the forced end of 6.1, and end early in the same way.
 - A TERM that reaches a living sidecar makes it close its harness (2.5).
 - **What the user's sweep of an agent that does not answer leaves** (the user's decision
@@ -1939,18 +2049,19 @@ sequenceDiagram
 
 The user's rule stands: ending a leftover process is the user's. The one exception the
 user decided is **the harness our own sidecar recorded, when that sidecar is certainly
-gone** (2.6, case 2). Each observation takes the agent's hand and the instance lock and
-holds both through any signal (6.0), so no sidecar of that agent can start during the
-check; the signal is rule A's one send. The tie is the fourth kind of evidence in a
-plain form: our own sidecar wrote this identity when it started the process.
+gone** (2.6, case 2). Both rules hold it as they hold everything else. The tie is rule
+A's first: `harness.json` is the maker's own record of the process it made, written
+under the agent's lock with the generation and the boot. The hand is rule B's: the look
+takes the agent's lock, without a wait, and holds it through any signal; a lock that is
+free proves the sidecar gone (6.0, B1); the fence is that `harness.json` names the
+generation `launch.json` names.
 
-1. When the lock is free and `harness.json` names this generation and a live process
-   (pid, start time), the runtime keeps the first observation time in memory per
+1. When the lock is taken and `harness.json` names this generation and a live process
+   (pid, start time, boot), the runtime keeps the first observation time in memory per
    (agent, generation, pid, start time). This
    gives the harness time to exit after its pipes close. At the first observation at
-   least 1 s later, the runtime rereads the pid's start time and account. If both match
-   the recorded start and this account, it sends TERM and keeps the send time with the
-   first observation time.
+   least 1 s later, the identity is read again (rule A, item 3) and TERM is sent; the
+   send time is kept with the first observation time.
 2. At the first observation at least 5 s after TERM, the runtime repeats the same checks
    before sending KILL to the surviving harness. Observations follow 2.6's backoff.
 3. The answer is `NotKnown` until the process is gone, then `Dead`.
@@ -1961,12 +2072,15 @@ plain form: our own sidecar wrote this identity when it started the process.
 - It is not a sweep and has no receipt or record: a signal to a process that is checked
   first can be sent again. After a daemon restart the first sighting starts the grace
   period again. Each signal is logged.
-- **An identity of another boot names a process that is gone** (`Dead`). One with no
-  `boot` (no version that was released wrote one) is not whole: `NotKnown` while a process
-  has that pid, as 2.6 says of any identity that is not whole. One that names the daemon
-  itself is never signalled (A4).
-- Not this account's, or still there after the KILL: nothing more is tried. The page
-  keeps case 2's line and the user's sweep is the way out.
+- **A record that does not prove, proves nothing**: an identity of another boot names a
+  process that is gone (`Dead`); one that is not whole (no `boot`: no released version
+  wrote such a file) or whose boot cannot be read now is `NotKnown` while a process has
+  that pid; one that names the daemon is never signalled (rule A, item 2).
+- **Where nothing may be sent** (not this account's; no pid descriptor on Linux), or the
+  process is still there after the KILL: nothing more is tried, and the page keeps case
+  2's line with the pid. The user's force-end (6.4) is the way out where a signal can be
+  sent, and ending that process by hand where it cannot; either way the next look
+  answers `Dead` once it is gone.
 - **Never the sidecar** (decision 88): a sidecar that holds its lock, whether it answers
   or not, is ended by the user's sweep alone (2.6 case 1, 2.7).
 
@@ -2105,11 +2219,15 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
     close, makes no difference. When the new generation's row is claimed (it is
     `starting`), the consumer asks for that sweep (6.4: for every generation below the
     new one, its marker, the second marker of its session, and the sessions of its
-    recorded command processes) and calls `spawn` when its `Swept` comes back. **The launch deadline of such a generation is set at the
+    recorded command processes) and calls `spawn` when its `Swept` comes back. **A
+    first generation has the same sweep**: it names nothing and ends at once, and with
+    it the first spawn has the lock and the deadline as every other has. **The launch deadline is set at the
     claim** (2.7), so a sweep that never reports cannot leave the row `starting` for
     ever, nor a close accepted meanwhile (decision 86) unsettled. Until the spawn is
     made the generation is observed `NotStarted` (2.2, 2.6), so nothing claims the next
-    one over it, and a consumer that started again asks for the same sweep. **A `Swept` for a generation the row has left, or whose
+    one over it, and a consumer that started again asks for the same sweep. **A sidecar
+    of the generation before that has said `stopped` and not yet exited holds the lock**:
+    the sweep is put aside until it goes (6.0, B6) and is not counted as done. **A `Swept` for a generation the row has left, or whose
     launch has failed, starts nothing.** The sweep's own end is the forced end of a
     close.
   - It is the crash's sweep (6.4). **What neither a marker nor a recorded command's
@@ -2117,7 +2235,11 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
     page's sentence for it is 6.3's.
   - What it could not end (`alive`, `unverifiable`) does not hold the spawn back: those
     are leftovers (6.3), the agent's line says how many, the restart message says that
-    not everything could be ended (above), and the user closes them.
+    not everything could be ended (above), and the user closes them. **Nor does a sweep
+    that could not look everywhere** (`incomplete`: an earlier generation's record
+    cannot be read): it is not asked again, since a record unreadable now is not
+    expected to be readable in a moment; the agent's line says "its earlier run's record
+    could not be read: what it left could not all be looked for".
   - A daemon that stops after the claim and before the spawn finds the row `starting`
     with nothing spawned and claims the next generation (2.7). That one's sweep names
     the generation that never ran **and, behind it, the one that really died**: it
@@ -2214,7 +2336,7 @@ of N2 uses it, and it stays false for Codex.
 | D2 | The protocol's version rule and version 1's frames (3.2–3.4), with the spelling of `how` and of a request's `what` (3.3, 3.4); where a sidecar connects and how it proves itself: `GET /api/sidecar` on the daemon's local listener, `Authorization: Bearer <sidecar token>` (3.1) | A sidecar outlives its daemon's upgrade: a daemon must speak, or refuse by a rule the old sidecar already knows, every version still running, at the address the old sidecar already has |
 | D3 | The instance directory's lock and `harness.json` are what `dead` is (2.6) | A later version that observed otherwise would call a living old sidecar dead and start a second harness on the same session |
 | D4 | The file: `output.sqlite`'s two tables, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session, model and version, and a `tool` row's `pid`, `start`, `sid`, among them (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
-| D5 | The action id's text (3.4); and `recover:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the daemon's parsing of them |
+| D5 | The action id's text (3.4); and `launch:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the daemon's parsing of them |
 | D6 | A turn is the sidecar's span of activity (4.5) | `agent.turn`, `delivery.turn` and a stop's target are stored and synced |
 | D7 | A request's id is its event's `seq`. Its known option ids are `accept`, `accept_session`, `decline`, `cancel`, `amend_exec_policy`, `amend_network`, `grant_turn`, `grant_session`, `deny`, `approve_retry`; an option with no id of ours is `other:<n>` (5.5) | `approval.request` is stored and synced. The option ids are in stored requests, notices and answers. The page uses them for its labels |
 | D8 | The marker's form and its tag (6.2) | Processes carry it across upgrades |
@@ -2310,9 +2432,9 @@ Additive only:
 | `Notice` | `Take`, `Used`; `Busy` is gone (section 15) |
 | S1 | With `hello.quota` whose `seq` is at or below the position: the row is `waiting_quota` (8.2). Nothing else of S1 changes |
 | What the runtime sends into the one queue | Beside a child's exit and a sweep's end: "look at this agent again" (2.6), for whichever of its reasons: the instance lock came free, its repeat while a recorded harness still runs, a `harness.json` with no process reached 5 s |
-| The consumer | The position read at S1 and written with each notice's last unit; the launch timer it asks the shell for when it first meets a generation `starting` (2.7), and at that timer `Runtime::kill`; an observation at each look the runtime sends, and no timer of its own after `NotKnown` (2.6); the reminder deadlines |
-| The trait | Two methods added: `kill(agent, generation)` (12.1 below), and `processes`, the one read of the machine's processes behind 6.3's list (14.1.2). `SweepTarget` gains `Before`, `Observed` gains `NotStarted` (2.6), and a sweep's entry carries what the list said of it (6.3). The other signatures are as built, and runtime.md 12.8 shows them. The real `observe` may signal the recorded harness during one handling without waiting for its exit (6.5, section 13). A marker sweep of a dead generation is the started one of runtime.md 12.8 (`sweep` with `Marker`, `Swept` back), not a call that returns the outcome; **a sweep that was started always ends in one `Swept`, its failure included** (12.2 below) |
-| X10, a worker's resume and the user's start | A spawn of a generation above the first waits for the `Swept` of the sweep before a recovery (section 9; decisions 94, 144); a `Swept` for a generation the row has left, or whose launch failed, starts none |
+| The consumer | The position read at S1 and written with each notice's last unit; the launch timer it asks the shell for when it first meets a generation `starting`, with the time the runtime recorded (2.7), and at that timer `Runtime::kill`; an observation at each look the runtime sends, and no timer of its own after `NotKnown` (2.6); the reminder deadlines |
+| The trait | Two methods added: `kill(agent, generation)` (12.1 below), and `processes`, the one read of the machine's processes behind 6.3's list (14.1.2). `SweepTarget` gains `Before`, `Observed` gains `NotStarted` (2.6), a sweep's entry is the list's entry whole (6.3), and an outcome gains `incomplete` and `superseded` (6.0). `Runtime::deadline(agent, generation)`: the launch's recorded time (2.7). `kill` also lets go the lock the runtime keeps for that generation's spawn. The other signatures are as built, and runtime.md 12.8 shows them. The real `observe` may signal the recorded harness during one handling without waiting for its exit (6.5, section 13). A marker sweep of a dead generation is the started one of runtime.md 12.8 (`sweep` with `Marker`, `Swept` back), not a call that returns the outcome; **a sweep that was started always ends in one `Swept`, its failure included** (12.2 below) |
+| Every spawn (X10, a worker's resume, the user's start, a first start) | It waits for the `Swept` of the sweep before a recovery (section 9; decisions 94, 144); a `Swept` for a generation the row has left, or whose launch failed, starts none |
 | A `denied` card's time limit (decision 100) | Nothing: S4 and X19 settle it on `pending_settled` `withdrawn` as they settle any request the harness withdrew |
 | X11 | The restart message when it completes a launch of a generation above the first (section 9; decision 90) |
 | data.md 6.3 | The local table `agent_position` |
@@ -2434,7 +2556,7 @@ the new frames (`take`, `more`, `used`). N2.1 is merged; what of it changes is 1
 | **N2.0** (a spike) | Nothing kept: the questions 5.1 still lists (every kind of server request; the session, group and readable environment of Codex's tool shells and MCP servers; the marker for MCP servers; the echo at a 429; the item states that prove an answer and what else can resolve a request before its response; the idle rate-limit push, signed in; what an automatic review's refusal sends; managed settings and shell start-up files) | The fallbacks of 5.1 that still depend on an answer | **Done**: 5.1's second table, 5.5, 6.1 and 6.2 are written from it; it gave decisions 92 and 93 their facts and found the question that decision 91 answers. Two probes followed it: one retry after a denial (5.5), what a normal exit leaves (6.1) |
 | **N2.1** | `workriver-sidecar`: **the core as a function of one input (4.4)** and the loop around it; the file, the record with its five steps, the queue (**removed by section 15**), turns as spans, the notices in `seq` order of the sidecar's own generation, the protocol's types, what it does with what it does not know and the three `then` (3.2); the fake harness; **a test daemon endpoint** (a WebSocket server of the tests that speaks the fixture frames); **the frames as JSON fixtures both sides' tests read**; **a `tool` row's `pid`, `start` and `sid`** (decision 97, added after its first build: the fake adapter gives a pid, the loop reads the other two); **`event.raw` and `frame` rows** (decision 98, the same) | A `tool` row of a living process has the three, and one of a process already gone has `pid` alone; **every line the fake harness wrote, but a delta's, is in exactly one row's `raw`, byte for byte, a line that gives no event and one that is not UTF-8 included; a delta's line is in no `raw` and its text is in a `delta` row; a page read returns no `raw` unless asked, and returns the `seq` it looked up to when every row it passed was a `frame`**; a `tool` row gets `start` and `sid` only for a process under the harness; one effect; the order of 4.2 under a kill at each step (a fail point named in the environment, the real process killed); a stop and a close acting when read; an error reply to a prompt write and a stop with nothing to interrupt each leave the receipt `no_echo` after the span ends (**as built; section 15 makes the first `refused`**); a late confirmation binds and settles the delivery on the matching span; `recorded`'s three answers; **a file that already holds an earlier generation's `closed` and `stopped`: the new generation sends none of them**; an unknown `what` ends "not supported"; each `then`; the lock taken on a retry and refused to a second sidecar; **the file opened read-only after its writer was killed (SIGKILL) mid-write**, and a reader that holds no transaction open | "The protocol's language-neutral tests"; README 9.1 item 23 on disk, the sidecar's half |
 | **N2.2** | The daemon's real runtime and the sidecar's entry, **in full in 14.1.1**: `http` with `GET /api/sidecar` alone; `node`, the assembly; in `agents`, the real `Runtime` and the seam's additions of section 12; `workriver host --dir`; in the sidecar's core, `take.turn` and the stop of decision 137 (4.5) | **The acceptance list of 14.1.1**, with a real sidecar process over the real WebSocket and the fake harness: each kind of delivery end to end; the daemon killed and started again stops no agent and applies nothing twice; a connection cut against a process killed; a sidecar killed, and the next generation only after the old one is settled; both killed; a pass that spawns many; the launch deadline; the entry's refusals and bounds. (N1's invariants test already runs on the real core and the fake harness: it was merged so) | "Connection lost against process dead"; "a daemon restart that stops no agent and applies no event twice"; inputs.md 4.7 |
-| **N2.3** | **In full in 14.1.2.** Close and sweep: 6.1 to 6.4 (**the runtime's sweep itself**: N2.2's only reports that it failed, 14.1.1), the signals of 6.5, `machine.sqlite`, the process read, the signal as a close by hand; **the close ends what is tied by the tree or the session** (decision 93); **the second marker** at a close, at a dead generation's sweep and in the process list, from whatever the adapter names (decision 96; the fake adapter names one); **the sweep before a recovery** (`SweepTarget::Before`, section 12), and the spawn that waits for it (decision 94); the force-end's one end and the start button's state (decision 95) | The close fence against a real spawn (a close in the first `owed` starts nothing; a close mid-turn; a held prompt `not_issued`); leftovers in three kinds, each checked again before a signal, with a process that changed identity between the checks; **the marker still read from a process that called `setsid` and from one that forked twice** (the user's acceptance, 2026-11-28); **a child of the harness that leads its own session with no readable marker, and a process under it, are ended by the close after pid and start time are read again, one whose pid was taken by another process is not signalled, and a subtree with another marker is excluded even when only the tag differs and the agent id and generation match** (6.1); a close whose harness is already gone goes by the markers alone; **a process with the second marker and no marker of ours is ended by a close and by a dead generation's sweep, and is never ended or listed as a leftover while a generation of that session is starting or alive** (6.2); **a crash sweep ends a process in the session of a recorded command with no readable marker, and takes nothing of a session whose number names a process with another start time, nor a process that started after that command's end** (6.4; decision 97); **a recovery ends what the dead generation left before the new spawn, never after it, and spawns all the same when something could not be ended** (section 9); after the user's force-end the agent stays ended, and a manager that crashed is recovered (6.4); a hung sidecar ended by the user's sweep and by nothing else; **a harness that outlives its sidecar ended by the daemon, and not signalled when its pid names another process** (6.5); **a close signals neither its own sidecar nor the leader by the marker, and a process in the harness's group that is also in the snapshot gets one TERM and one KILL** (6.1 step 6); **a process with the second marker and a readable marker of ours for another start is taken by no close, sweep or list** (6.2); **after a daemon stopped between a claim and its spawn, the next recovery's sweep ends what the generation that really died left; a sweep that never reports fails the launch at the deadline counted from the claim, an accepted close then settles, and its late `Swept` starts nothing** (2.7, section 9) | "The close fence against a real spawn"; "leftovers in three kinds"; the Operation cells of inputs.md 4.1, 4.2, 4.5, 4.9, 4.12, 4.13 |
+| **N2.3** | **In full in 14.1.2.** Close and sweep: 6.1 to 6.4 (**the runtime's sweep itself**: N2.2's only reports that it failed, 14.1.1), the signals of 6.5, `machine.sqlite`, the process read, the signal as a close by hand; **the close ends what is tied by the tree or the session** (decision 93); **the second marker** at a close, at a dead generation's sweep and in the process list, from whatever the adapter names (decision 96; the fake adapter names one); **the sweep before a recovery** (`SweepTarget::Before`, section 12), and the spawn that waits for it (decision 94); the force-end's one end and the start button's state (decision 95) | The close fence against a real spawn (a close in the first `owed` starts nothing; a close mid-turn; a held prompt `not_issued`); leftovers in three kinds, each checked again before a signal, with a process that changed identity between the checks; **the marker still read from a process that called `setsid` and from one that forked twice** (the user's acceptance, 2026-11-28); **a child of the harness that leads its own session with no readable marker, and a process under it, are ended by the close after pid and start time are read again, one whose pid was taken by another process is not signalled, and a subtree with another marker is excluded even when only the tag differs and the agent id and generation match** (6.1); a close whose harness is already gone goes by the markers alone; **a process with the second marker and no marker of ours is ended by a close and by a dead generation's sweep, and is never ended or listed as a leftover while a generation of that session is starting or alive** (6.2); **a crash sweep ends a process in the session of a recorded command with no readable marker, and takes nothing of a session whose number names a process with another start time or no process at all, whenever its members were born** (6.4; decisions 97, 145); **a recovery ends what the dead generation left before the new spawn, never after it, and spawns all the same when something could not be ended** (section 9); after the user's force-end the agent stays ended, and a manager that crashed is recovered (6.4); a hung sidecar ended by the user's sweep and by nothing else; **a harness that outlives its sidecar ended by the daemon, and not signalled when its pid names another process** (6.5); **a close signals neither its own sidecar nor the daemon, by whatever tie, and never a group: a process in the harness's group that is also in the snapshot gets one TERM and one KILL of its own** (6.1 step 6); **a process with the second marker and a readable marker of ours for another start is taken by no close, sweep or list** (6.2); **after a daemon stopped between a claim and its spawn, the next recovery's sweep ends what the generation that really died left; a sweep that never reports fails the launch at the deadline recorded at the claim, an accepted close then settles, and its late `Swept` starts nothing** (2.7, section 9) | "The close fence against a real spawn"; "leftovers in three kinds"; the Operation cells of inputs.md 4.1, 4.2, 4.5, 4.9, 4.12, 4.13 |
 | **N2.4** | **First, in the core** (the check of slice N2.1): the core settles an answer by `Proved`, `Resolved`, `Withdrawn` and the harness's death alone, and its own inference (a started item, "the turn went on") goes, with the test that held it; a request that holds nothing, and its time limit (4.5); the way for the adapter to give `guide`, `usage`, `diff` and `expires` (4.3); `leave` (6.1 step 4). Then the Codex adapter, scripted: 5.1 to 5.5, 5.8, with **the question mapped to a `form`** (decision 91), **the `denied` card and its one action** (decision 92) and `second_marker` (decision 96) | **A request that holds nothing leaves the state, the span, a held prompt and `after_turn` as they are, and is in `hello.pending`; with a time limit it is settled `withdrawn` at the timer with nothing written to the harness, is left to its answer's outcome when one is written and unconfirmed at the timer, and an answer read after the limit is "not written (`RequestEnded`)"** (the fake harness, a clock the test moves); **the completed item's frame holds all that its deltas streamed, for each kind of item that streams, and whether the replies to `thread/start` and `thread/resume` give back the tool shell's environment** (4.1); a `question` answered and withdrawn settles by the adapter's word alone; **the retry action against the real binary: the call's shape, `{}` as the confirmation, one write for an answer delivered twice, an error reply "cannot be confirmed" and the card closed, a timed-out review with no card**; **`CODEX_THREAD_ID` equal to the session in a tool's process, at a start and at a resume, recorded per version**; **`processId` in the `tool` rows of a command that runs at once and of one that runs after an approval, and whether the second has it before the command ends** (decision 97); the mapping as a contract test for each kind of request and each option, **each row of 5.5's matrix**, a `cancel` with and without an interrupt of ours, the frames after an answered question, and the effect of a refusal on the turn; **the marker on an stdio MCP server of a user configuration, at a start and at a resume** (6.2); a prompt confirmed by the reply and by the echo; no second write; the join (5.3); **an answer racing an interrupt in both orders of writing, and a `resolved` that comes late after a written answer: "cannot be confirmed" unless an effect proves it (5.5)**; an unknown server request refused; the 429; **what the model is actually sent as developer and user content, at a start and at a resume** (the guide); usage taken from its own notification | "Per real harness, which branch of the action rule it gives" |
 | **N2.5** | Approvals through `inputs` (X19, `pending` in `hello`), output reads (section 7), `head`; **the two new cards**: a `question` (the flat form: text, choices, another answer typed) and a `denied` (the command, its cwd, the rationale, "approve one retry"); a `kind` the page has no card for drawn from what the request has (3.2) | An answer from the page's call to the harness and back; one answer in flight; a request gone with its generation; **a form's answer stored and delivered whole; a `denied` card open while its agent is `idle` or `working`, answered once, "submitted" on `confirmed`, `gone` with its generation, and closed as "not approved in time" when the sidecar settles it at its limit, after which `team finish` and `intent done` are no longer refused for it; its texts chosen by `kind`** (5.5) | The Approval cells of inputs.md 4.1, 4.2, 4.5, 4.7, 4.8, 4.9, 4.12; perf.md item 14 |
 | **N2.6** | Reminders, quota, the restart message in its two texts (decisions 90, 94), detection with models | Each row of runtime.md section 6 by a clock the test moves; no reminder twice; **one restart message for each generation above the first, by `resumed`, in the agent's place, and none for a first generation**; quota in, kept across a reconnect and a daemon restart (`hello.quota`), and out only on `ordinaryUsageAllowed: true` | The idle reminders and quota of the N2 row |
@@ -2554,12 +2676,25 @@ and each test holds one consequence.
 **Merged before it**: N2.2 as 14.1.1 says. Of this slice's matter, already there: the
 sidecar ends the harness's group by a signal to the group (6.1 steps 1, 2, 4, 8; 2.8)
 and takes a signal as a close by hand; a `tool` row keeps `pid`, `start`, `sid`, **read
-without the parent walk 4.3 asks for**; the consumer starts a dead generation's marker
-sweep and applies its `Swept`; every path that learns of a death goes through one
-function that also owes the file its read (12.2), and this slice adds no path beside
-it. **Not there**: steps 3, 6 and 7 of 6.1; any read of an environment in the two new
-crates; `machine.sqlite`; a sweep that does anything; the hand; 6.5's signals; `Before`;
-the process list; a second marker; a boot in any identity.
+without the parent walk 4.3 asks for**; the sidecar takes its lock itself, after it was
+started; the consumer keeps the launch's timer and the set of sweeps it started, starts a
+dead generation's marker sweep and applies its `Swept`; every path that learns of a death
+goes through one function that also owes the file its read (12.2), and this slice adds
+no path beside it. **Not there**: steps 3, 6 and 7 of 6.1; any read of an environment in
+the two new crates; `machine.sqlite`; a sweep that does anything; 6.5's signals; the
+sweep before a spawn; the process list; a second marker; a boot in any identity.
+
+**Taken out by this slice**, each because a rule makes it unnecessary:
+
+| Gone | Why it is not needed |
+|---|---|
+| The sidecar's own taking of the lock after its start, and its 2 s of retries | It is born holding it (6.0, B1) |
+| "A spawn under way" and "the child it holds" as reasons for `NotKnown` without a look | The lock is held from before the spawn, so the look says it |
+| The consumer's set of the sweeps it started | One execution per action id is the runtime's (B4) |
+| The consumer's launch timer as the keeper of the deadline, and the deadline "set again" for a row found `starting` | The deadline is recorded with the launch's action (B8) |
+| "A generation above the first" as a case | Every spawn has the sweep before it (B3; decision 144) |
+| Any signal to a process group | A5 |
+| The send by number where no pid descriptor is to be had | A3 |
 
 **Built, commit by commit.** Each leaves `cargo test --workspace` green on macOS. Names
 of files, types and functions are **[two-way]**. A commit corrects the sentences of this
@@ -2569,29 +2704,29 @@ runtime's file.
 | # | Where | Built | Rule |
 |---|---|---|---|
 | 1 | `agents/sidecars.rs` becomes `agents/sidecars/` | **A move, no behaviour.** `mod.rs`: the settings, the bounds, the type, `Runtime` for it. `connection.rs`: a connection from its upgrade to its end, `publish`, the hang-ups. `files.rs`: what is opened, removed and renamed inside an instance directory, `launch.json`, `sidecar.log`. The login shell's PATH (two functions) moves to `node.rs`. **One private-directory function in `workriver-sidecar`, with two entries, and each caller keeps the policy it has today**: `check` is the data directory's (made 700 when missing; one that is there is used when it is a directory of this account with no group or other bit, whatever the owner's bits, and refused otherwise, before the lock or the store is touched); `repair` is the instance directory's (made, or set to 700 through its handle). No test changes but an import's path; one is added for an owner-only directory that is not 700 (accepted) beside the 755 one (refused) | 2.1, 2.2 |
-| 2 | `workriver-sidecar`, `process` | **Rule A's reads and its one send.** The wait for a held child, one function (macOS reports a stop to a wait that asked for exits only: the report is taken by a wait that asks for no exit; the function says whether the child exited and is still held, or was reaped by that second wait, and the runtime's exit watcher calls it under the lock it has). The boot (Linux: the kernel's boot id; macOS: the boot time). The table: every process of this account as (pid, start, parent, group, session), a session's start read again after `getsid`; one named variable of one process, with A3's four answers; behind one trait, with the real table and, under `testing`, one a test scripts and whose sends it can read. **The send**: one function, the only place of both crates that signals a process it does not hold as a child: never its own pid; identity read again; on Linux through a pid descriptor or not at all. **The set**: entries of (identity, tie, what is read again), signalled one by one, giving the three lists. Carried from the present system's `common/process.rs` by copy (it keeps its own until the cutover), without its send by number | A2 to A5 |
-| 3 | `workriver-sidecar`: `launch`, `host` | **What is written down carries its proof.** `harness.json` and the `launch` row gain `boot`. A `tool` row gets `start`, `sid` and `leader` only after the parent walk shows its process under the harness (4.3; the walk was not built), and `leader` only when the session's leader could be read then | A1, A2 |
-| 4 | `workriver-sidecar`: `adapter`, `core`, `host/tied.rs`, `host/ending.rs`, `testing` | `Adapter::second_marker(&self, session)`, none by default; the fake names `FAKE_SESSION`. **One path for every close**: the core asks for the end whatever became of the harness (never started, running, exited and held, reaped), and the host takes the snapshot with the ties that are certain then (6.1 step 3). The ending machine holds the set and signals it at its two moments, one process a signal, with a new scan for the two markers at each; **no call signals a group any more**, in 2.8 and in a failed start as well. The outcome is the set's three lists. The fake harness: the script `spawn` (below); **a resumed session is reported as the session it was asked to resume** (it reported a new one made from its pid) | A1, A4, A5; 6.1 |
-| 5 | `agents`: `sidecars/processes.rs`, one read in `mod.rs` | `Runtime::processes(second)`: one read of the table: every process whose marker has this directory's tag, and every one with a readable environment, no marker of ours, and one of the (variable, value) pairs asked for. `Agents::processes()` asks with the second markers of this machine's agents that have a session and groups by 6.3; **each entry says as what it is listed**. The runtime is made with one more function, (harness, session) to (variable, value): the adapters' table in the product (empty until N2.4), the fake's in the tests | 6.3; A3 |
-| 6 | `agents`: `sidecars/hand.rs`, `sweep.rs`, `record.rs`; `runtime.rs`; `consumer.rs`; two reads in the sidecar crate's reader; `node.rs` | **The hand** (rule B): per agent, its lock, the count of spawns, the actions that run. `spawn` and `kill` go under it. **The sweep** for `Processes` (entries as listed) and `Marker`: registered as running by the function that owns its one `Swept` (a guard that reports `failed` if it is dropped without an end: a thread that could not be started, an error, a panic); the record `accepted`, `possibly_issued`, `done`; TERM, up to 2 s, KILL, up to 3 s; each signal under the hand after the right is read. `record.rs` is `<data>/agents/machine.sqlite`, the sidecar crate's `action` table by its schema text. For `Marker`: the exact marker; the second marker from the `launch` row; the recorded sessions whose leader lives (6.4), one function of the table and the rows. **The consumer's set of sweeps it started goes**: it asks whenever the rows say one is owed. **The daemon without a marker** (2.1): one function in `node.rs`, called first by whatever runs `node` as a process (today the tests' daemon role) | B1 to B3; A1; A4 |
-| 7 | `agents`: `runtime.rs`, `sidecars/`, `consumer.rs` | `SweepTarget::Before {agent, generation}` and `Observed::NotStarted` (B4). The consumer: a generation above the first that it may spawn, or that the runtime says was never started, gets that sweep, and its spawn at the `Swept` whose action names it, in the unit that already checks the row, a close and the team; **before that spawn it reads the time** (B5): past the launch's deadline it fails the launch instead, as a failed spawn, or as a claim that never ran when a close arrived | B3 to B5; section 9; 2.7 |
-| 8 | `agents/sidecars/mod.rs` (`observe`) | 6.5, under the hand and through commit 2's send: an identity of another boot is a process that is gone; the two times join the runtime's bounds | 6.5; A2, A4 |
+| 2 | `workriver-sidecar`, `process` | **Rule A's reads and its one send.** The wait for a held child, one function (macOS reports a stop to a wait that asked for exits only: the report is taken by a wait that asks for no exit; the function says whether the child exited and is still held, or was reaped by that second wait, and the runtime's exit watcher calls it under the lock it has). **The boot** (A3), from the system's own source on each, a failed read an error and never a value. The table: every process of this account as (pid, start, parent, group, session), a session's start read again after `getsid`; one named variable of one process, with A4's four answers; behind one trait, with the real table and, under `testing`, one a test scripts and whose sends it can read. **The send**: one function, the only place of both crates that signals a process it does not hold as a child: never its own pid, never the daemon's identity; identity read again; on Linux through a pid descriptor or not at all. **The set**: entries of (identity, tie), built from one read of the table with A2's drop by ancestors, signalled one by one, giving the three lists and `incomplete`. Carried from the present system's `common/process.rs` by copy (it keeps its own until the cutover), without its send by number. The start time stays in the unit the merged code writes (4.3) | A2 to A5 |
+| 3 | `workriver-sidecar`: `launch`, `host`; `node.rs` | **What is written down carries its proof.** `harness.json` and the `launch` row gain `boot`. A `tool` row gets `start`, `sid` and `leader` only after the parent walk shows its process under the harness (4.3; the walk was not built), and `leader` only when the session's leader could be read then. **The daemon writes its identity into `<data>/lock`** and removes the marker variables from its environment (2.1), in one function of `node.rs` that whatever runs `node` as a process calls first | A1, A2 |
+| 4 | `agents/sidecars/`, `workriver-sidecar`: `host/lock.rs` | **Born holding the lock** (B1): `spawn` takes the lock (or has it, commit 7), writes `launch.json`, and the child inherits that one descriptor beside its standard streams; the daemon's copy is closed after the start. The sidecar locks the descriptor it was given, with the call it has, and retries nothing. The two rows of `observe` that answered without a look go | B1; 2.2, 2.3, 2.6 |
+| 5 | `workriver-sidecar`: `adapter`, `core`, `host/tied.rs`, `host/ending.rs`, `testing` | `Adapter::second_marker(&self, session)`, none by default; the fake names `FAKE_SESSION`. **One path for every close**: the core asks for the end whatever became of the harness (never started, running, exited and held, reaped), and the host takes the snapshot with the ties that are certain then (6.1 step 3) and the daemon's identity. The ending machine holds the set and signals it at its two moments, one process a signal, with a new scan for the two markers at each; **no call signals a group any more**, in 2.8 and in a failed start as well. The outcome is the set's three lists and `incomplete`. The fake harness: the script `spawn` (below); **a resumed session is reported as the session it was asked to resume** (it reported a new one made from its pid) | A1, A2, A5; 6.1 |
+| 6 | `agents`: `sidecars/processes.rs`, one read in `mod.rs` | `Runtime::processes(second)`: one read of the table: every process whose marker has this directory's tag, and every one with a readable environment, no marker of ours, and one of the (variable, value) pairs asked for. `Agents::processes()` asks with the second markers of this machine's agents that have a session and groups by 6.3. **An entry is what a sweep will need of it**: pid, start, boot, the marker as `name=value`, as what it is listed, its agent, and the generation `launch.json` named at the read (the fence). The runtime is made with one more function, (harness, session) to (variable, value): the adapters' table in the product (empty until N2.4), the fake's in the tests | 6.3; A4; B5 |
+| 7 | `agents`: `sidecars/hand.rs`, `sweep.rs`, `record.rs`; `runtime.rs`; `consumer.rs`; two reads in the sidecar crate's reader | **The hand** (rule B): per agent, the one place the daemon takes the lock, the lock's one waiter, the executions in their turn. **The sweep** for `Processes`, `Marker` and `Before`: registered as running by the function that owns its one `Swept` (a guard that reports `failed` if it is dropped without an end: a thread that could not be started, an error, a panic); the record `accepted` (with the launch's deadline, for `Before`), `possibly_issued` with the set and the fence, `done`; a record cut short goes on with its set. TERM, up to 2 s, KILL, up to 3 s. `record.rs` is `<data>/agents/machine.sqlite`, the sidecar crate's `action` table by its schema text, with the set, the fence and the deadline beside what that table has. The sequence for a generation that does not answer (6.4). After `Before` the runtime keeps the lock, answers `Observed::NotStarted`, and `spawn` uses it. **The consumer**: its set of sweeps goes; every generation it may spawn, or that the runtime says was not started, gets `Before`, and its spawn at the `Swept` whose action names it, in the unit that already checks the row, a close and the team; `spawn` refuses a launch past its deadline, and the consumer's timer is asked with the time the runtime gives | B2 to B8; section 9; 2.7 |
+| 8 | `agents/sidecars/mod.rs` (`observe`) | 6.5, under the lock and through commit 2's send; the two times join the runtime's bounds | 6.5; A1, A3; B1, B5 |
 
 **What is real, what is fake.** Real: every process, signal and kernel read; the sidecar
-as a process; the runtime, the consumer and `node`; both files. Fake: the harness and
-its adapter. No Codex runs: what was measured of Codex is reproduced as shapes of
-processes the fake harness starts. A test may give the runtime a table that holds a
-worker at a named point, refuses one send, or cannot be listed; the choice of what to
-signal is always the product's.
+as a process; the runtime, the consumer and `node`; both files; the lock. Fake: the
+harness and its adapter. No Codex runs: what was measured of Codex is reproduced as
+shapes of processes the fake harness starts. A test may give the runtime a table that
+holds a worker at a named point, refuses one send, cannot be listed, or gives another
+boot; the choice of what to signal is always the product's.
 
 **Whose each cell of 14.1's row is.** The slice proves the machine's half and no more:
 
 | Cell | Here | Elsewhere |
 |---|---|---|
 | The agent stays ended after the user's force-end (decision 95) | The row is `closed` and nothing claims a generation (U1, U2) | The start button: the page (N4) |
-| The user's sweep | The runtime's execution, called by the test as X5 will call it (U1 to U3) | The order, its authorization and its receipt, and that an entry carries what the list said of it: `inputs`' slice |
+| The user's sweep | The runtime's execution, called by the test with entries as `Agents::processes()` gave them (U1 to U4). **What an entry and a receipt hold is fixed here** (6.3; inputs.md 2.4), so that the order can carry it | The order, its authorization and its receipt end to end: `inputs`' slice |
 | inputs.md's Operation cells 4.1, 4.2, 4.5, 4.9, 4.12, 4.13 | What the runtime and the rows do in each | Each cell end to end from the user's entry: `inputs`' slice, and N2.7 with a real sidecar |
-| The lists on the machine page and on an agent's line | `Agents::processes()` (G1) | The page (N4) |
+| The lists on the machine page and on an agent's line | `Agents::processes()` (G1); the `unverifiable` and `incomplete` of the last outcome, in `agent.close_outcome` and the sweep's record | The page (N4) |
 
 **The script `spawn`.** The fake harness reads shapes, one a line, from the file named by
 `FAKE_SPAWN`, starts each, writes shape, pid and start to the file named by
@@ -2603,117 +2738,132 @@ gives) before it acts, and fails on a shape that is not what it says.**
 | Shape | Is |
 |---|---|
 | `child` | A child in the harness's session and group, the marker inherited |
-| `own` | A child that leads a session of its own and whose environment cannot be read, with one process under it. macOS: `/bin/sleep`. Linux: the role made not dumpable |
+| `own` | A child that leads a session of its own and whose environment cannot be read, with one process under it, started before the child became unreadable. macOS: `/bin/sleep` after a fork. Linux: the role made not dumpable |
 | `quiet` | As `own`, but it stays in the harness's session and leaves only its group |
 | `session` | A child that called `setsid`, the marker inherited |
 | `far` | `setsid`, then forked twice: parent 1, the marker inherited |
-| `other` | A child **that stays in the harness's group**, with one process under it, both with a marker of another start: this agent and generation, another directory's tag |
+| `other` | A child **that stays in the harness's group** with a marker of another start (this agent and generation, another directory's tag), and under it one process **started with the marker removed and one unrelated variable** |
 | `second` | As `far`, the marker removed, `FAKE_SESSION` set to the session |
 | `both` | As `second`, with a marker of another start: once another agent of this directory, once another directory's tag |
-| `command` | A child that leads its own session with an unreadable environment and one process under it, reported in a `tool` line `started` with its pid, never `completed` |
+| `command` | A child that leads its own session with an unreadable environment, reported in a `tool` line `started` with its pid, never `completed`. Under it: one process with no marker that ignores TERM; one that shows another agent's marker of this directory; one that shows another directory's tag |
+| `daemon` | A process under the harness, in its session, with `FAKE_SESSION` set and no marker, whose identity the test writes into the data directory's `lock`; one process under it |
 
 **Acceptance.** "Pure": on a scripted table, any system. "Sidecar":
 `crates/workriver-sidecar/tests/process.rs`. "Daemon":
 `crates/workriver/tests/process.rs`. 14.1.1's rules hold. **Both process test files and
-commit 2's unit tests run on Linux as well as macOS** before the slice is delivered. A
-test that says a process was not signalled reads the table's sends or sees the process
-alive afterwards, never only a list.
+commit 2's unit tests run on Linux as well as macOS** before the slice is delivered; a
+Linux run in which the reader may read every process (root) does not count for the cells
+that need a refusal, and each such test asserts the refusal first. A test that says a
+process was not signalled reads the table's sends or sees the process alive afterwards,
+never only a list.
 
 | # | Where | The test | Holds |
 |---|---|---|---|
-| P1 | Unit, both | Commit 2's calls on real children: the table's row of a child, after `setsid`, after two forks; a variable that is there, is not there in a readable environment (started with an empty one), cannot be read (macOS `/bin/sleep`; Linux a live child made not dumpable, the refusal itself asserted first), and of a process that went; a child stopped and continued; an exited child held, then reaped | The four answers are four; a stop is no exit; held and reaped are told apart |
-| P2 | Pure | The send and the set: the acting process carries the marker looked for, beside one that may be signalled; an identity that names another start at the read before the signal; Linux with no pid descriptor; one that survives KILL; one gone; an identity of another boot | The acting process is in no set and no send reaches it; the other is signalled once a moment; `unverifiable` and no send for the second and the third; `alive`; `ended`; the last names nothing |
-| T1 | Sidecar | `own`, a close | Both processes ended, in `ended` with an empty marker |
-| T2 | Sidecar | `other` and `child`, a close | `other` and the process under it live before and after and are in no list; `child` is ended. Pure, the same set: no send but to single processes |
+| P1 | Unit, both | Commit 2's calls on real children: the table's row of a child, after `setsid`, after two forks; of one variable: there; **not there in an environment that has one unrelated variable**; cannot be read (macOS `/bin/sleep`; Linux a live child made not dumpable, the refusal asserted first); **started with no environment at all** (cannot be read, on both); of a process that went. A child stopped and continued; an exited child held, then reaped. **The boot**: read twice gives the same; it is not the boot time | The four answers are four, and "nothing in it" is not "not there"; a stop is no exit; held and reaped are told apart |
+| P2 | Pure | The send and the set: the acting process carries the marker looked for, beside one that may be signalled; the daemon's identity among the candidates, by each tie; an identity that names another start at the read before the signal; Linux with no pid descriptor; one that survives KILL; one gone; the same pid and start under another boot; the same boot with the calendar moved (the boot time differs, the boot does not); **the boot's read fails**; the daemon's identity cannot be read | The acting process and the daemon are in no set and no send reaches them; the other is signalled once a moment; `unverifiable` and no send for the third and the fourth; `alive`; `ended`; another boot names nothing; the moved calendar changes nothing; with no boot nothing compares and nothing is sent; with no daemon identity only a held child is signalled, the rest `unverifiable`, the outcome `incomplete` |
+| P3 | Unit, Linux and macOS | A `launch` row and a `tool` row written by the writer and read by the sweep's reader; a start time as the merged code writes it, read back equal for a live process (Linux: with the system's tick rate); a row written before this slice (no `boot`, no `leader`) | They agree in fields and unit; the old row ties nothing |
+| T1 | Sidecar | `own`, a close | Both processes ended, in `ended` with an empty marker; before the close the test shows that neither has a marker read or the harness's session |
+| T2 | Sidecar | `other` and `child`, a close | `other` and the unmarked process under it live before and after and are in no list; `child` is ended. The table's sends, per process and moment. Pure, the same set: no send but to single processes |
 | T3 | Sidecar | `second`; `both` in its two forms; a close | `second` is ended, listed as `FAKE_SESSION=<session>`; neither `both` is signalled or listed |
 | T4 | Sidecar | **The harness reaped before the close**: `session`, `far` and `quiet`; the harness ends by itself; the test waits for the `stopped` row; the endpoint gives the close in its first `owed`, before `events` | Before the close: each one's marker read directly, and `quiet` in the harness's former session. After: `session` and `far` ended, each by its marker alone; `quiet` alive and in no list |
 | T5 | Sidecar | 14.1.1's E5 run again as the control of T4 | No harness was started; the same close path gives an empty outcome |
-| T6 | Sidecar | A close while the leader has exited and is held (a group member that ignores TERM keeps the end open) | The session still ties; the parent ties nothing |
+| T6 | Sidecar | A close while the leader has exited and is held (a group member that ignores TERM keeps the end open), with `quiet` (in the session, outside the group, no marker) and a process of the test's own whose parent is the dead leader's former child | `quiet` is ended, by the session alone; the other is not signalled: the parent ties nothing then |
 | T7 | Daemon | TERM to the sidecar of a running agent, no close given | The harness, identified before, is gone; the row is `closed`, by workriver |
 | T8 | Sidecar | A `tool` line that names a process under the harness; one that names a live process of the test's own (the existing test gave the harness's own pid) | The first row has `start`, `sid`, `leader`; the second has `pid` alone |
-| G1 | Daemon | The list: `far` and `second` of a running agent; again when it is `stopped`; `both` in its two forms | Running: both the agent's. `stopped`: both leftovers. `both` with another local agent's marker: once, under that agent. With another directory's tag: not listed. Each entry says as what |
+| T9 | Sidecar | **The daemon under the harness**: `daemon`, a close; once more with the data directory's `lock` unreadable | The named process and the one under it live, in no list, though parent, session and second marker each reach them; the rest of the set is ended. Unreadable: only the harness is signalled, the others are `unverifiable`, the outcome `incomplete` |
+| G1 | Daemon | The list: `far` and `second` of a running agent; again when it is `stopped`; `both` in its two forms | Running: both the agent's. `stopped`: both leftovers. `both` with another local agent's marker: once, under that agent. With another directory's tag: not listed. Each entry has as what, its boot and its fence |
+| N1 | Daemon | **Born holding the lock.** The daemon's process killed at a point the test holds: after the child is made and before it runs its first instruction of ours (the child held by the test's hook); a daemon started; the child released | The new daemon sees the lock held and answers `NotKnown`; it claims nothing and replaces no `launch.json`; the child binds as the one generation. And: no moment between two looks at which the lock is free while that child lives |
 | W1 | Daemon | 14.1.1's L4, as it now ends | One sweep; the row `closed`; the close `effect` |
-| W2 | Daemon | A worker with `far`, `second`, `command` and `both` in its two forms; its sidecar killed; its teamlead's close | The first three are ended, each by its own tie; both `both` live; `machine.sqlite` holds the action `done` |
-| W3 | Pure | The recorded sessions: the leader the same process; a command that does not lead its session, its leader alive; **the leader gone, in both histories** (the recorded session's own orphans; a number that came round, whose new leader has exited); a leader's pid with another start; another boot; a row with no `leader` | The members are taken in the first two. In both histories of the third nothing is sent and the members are `unverifiable`. Nothing in the rest |
+| W2 | Daemon | A worker with `far`, `second`, `command` and `both` in its two forms; its sidecar killed; its teamlead's close | `far`, `second`, the command's process and the unmarked one under it are ended, each by its own tie, **the last by KILL after the leader went at the TERM**; both `both` and the two foreign processes inside the command's session live and got no send; `machine.sqlite` holds the action `done` |
+| W3 | Pure | The recorded sessions: the leader the same process; a command that does not lead its session, its leader alive; a member born after the command's row; **the leader gone at the read, in both histories** (the recorded session's own orphans; a number that came round, whose new leader has exited); **the leader gone between TERM and KILL, with a member already in the set and one that appears after**; a leader's pid with another start; another boot; a row with no `leader` | The members are taken in the first three. In both histories of the fourth nothing is sent and the members are `unverifiable`. In the fifth the first member gets KILL and the second gets nothing. Nothing in the rest |
 | W4 | Daemon | W2's action asked again, a new process of that marker started between | The recorded outcome; no send |
-| W5 | Daemon | Three failures, each alone: the worker's thread cannot be started; a panic inside it; a table that cannot be listed | Each: exactly one `Swept`, `failed`; no row changes; one retry after the pause; never two workers of the action |
+| W5 | Daemon | Three failures, each alone: the worker's thread cannot be started; a panic inside it; a table that cannot be listed | Each: exactly one `Swept`, `failed`; the action's record has no `done`; no row changes; one retry after the pause; never two workers of the action |
 | W6 | Daemon | **A worker held between `possibly_issued` and `done`, and the consumer started again** (a panic made by the test). Then the same with the worker ended and its `Swept` lost with the queue | The new consumer asks for the action and no second worker starts. Released: one outcome, applied once. In the second: the recorded outcome is given and applied |
-| W7 | Daemon | **The daemon's process started with the marker of the agent whose dead generation is swept** | Its environment, read by the table, shows no marker (2.1); it lives and reports the `Swept` |
-| V1 | Daemon | A manager with `far`, `second`, `command`; its sidecar killed | The sweep is asked before generation 2's spawn; all three are gone when the spawn is made; **generation 2 reports the session of generation 1** (asserted) |
-| V2 | Daemon | As V1, the table refusing the send to `far`; and once to `second` | Generation 2 is spawned all the same. `far` is a leftover, by generation 1's marker; `second` is among the live agent's processes (6.3) |
-| V3 | Daemon | Generation 2 of V1 starts a `second` and a `far`; the daemon is restarted; then a leftover of generation 1 is swept by the user | No sweep is started for the agent; generation 2's two processes live |
-| V4 | Daemon | The daemon's process killed while the sweep before generation 2 is held; a daemon started | Generation 3 is claimed; its sweep names generations 2 and 1; what generation 1 left is gone before the spawn |
-| V9 | Daemon | **A start after a recorded close** (decision 144): a worker closed with `far` left `alive` (the table refusing its send); its resume refused (it is closed); then the same for an agent the user starts again | The sweep before the new generation names the closed one; `far` is gone at the spawn. With the send still refused: the spawn is made, `far` is a leftover |
-| V5 | Daemon | **A worker held, then released after a later start of the same session.** The sweep before generation 2 is held before its scan; the launch deadline passes; the user starts the agent again; generation 3 comes up on the same session and starts a `second`; the old worker is released. Once more with a close accepted in place of the new start, in both orders of the close and the release | The launch of generation 2 fails once, on time, while its worker is still held. The released worker sends nothing (the table's sends), generation 3's process lives, and its `Swept` changes no row and starts nothing. With the close: the row is `closed` |
+| W7 | Daemon | **The daemon's process killed after the first TERM of a sweep and before `done`**; a process that ignores TERM in the set; a new process of that marker started before the daemon comes back | The action goes on with the recorded set: the survivor gets TERM again and KILL; the new process gets nothing and is a leftover in the list; one `done` |
+| W8 | Daemon | **The daemon started with the marker and the second marker of an agent in its environment**, and it starts a process of the test's (through the PATH read's shell) | That process shows neither variable. The daemon's own, read by the table, still shows what it was started with: that is why it is named (T9, P2), asserted here so that nobody takes the removal for the protection |
+| W9 | Daemon | **A record that cannot be read is not an empty one.** Three dead generations swept, each alone: one whose file was made unreadable after it ran with a `second` alive; one that never ran; one that ran and recorded nothing | The first: `incomplete`, by name, in `Swept` and in `agent.close_outcome`; `second` alive. The other two: complete, nothing found. The three outcomes differ |
+| V1 | Daemon | A manager with `far`, `second`, `command`, and `both` in its two forms; its sidecar killed | The sweep is asked before generation 2's spawn; the first three are gone when the spawn is made, both `both` live and got no send; **generation 2 reports the session of generation 1** (asserted) |
+| V2 | Daemon | As V1, the table refusing every send to `far`; and once to `second` | Generation 2 is spawned all the same. `far` is a leftover, by generation 1's exact marker; `second` is among the live agent's processes, by the second marker (6.3) |
+| V3 | Daemon | Generation 2 of V1 starts a `second` and a `far`; the daemon is restarted; then the user's sweep of a leftover generation 1 left (by its exact marker) | **Two assertions**: no automatic sweep is asked for the agent after the restart (the runtime's actions); the user's sweep is carried out, sends to that one leftover and to nothing of generation 2 |
+| V4 | Daemon | The daemon's process killed while the sweep before generation 2 is held; a daemon started | The lock is free; generation 3 is claimed; its sweep names generations 2 and 1; what generation 1 left is gone before the spawn |
+| V5 | Daemon | **A worker held, then released after a later start of the same session.** The sweep before generation 2 is held before it takes the lock; the launch deadline passes; the user starts the agent again; generation 3 comes up on the same session and starts a `second`; the old worker is released while generation 3 lives, and again after generation 3 was stopped. Once more with a close accepted in place of the new start, in both orders of the close and the release | The launch of generation 2 fails once, on time, while its worker is still held. Released beside a live generation 3 it is put aside (the lock is held); with the lock it reads the fence, sends nothing (the table's sends), ends `superseded`, and its `Swept` changes no row and starts nothing; generation 3's process lives. With the close: the row is `closed` |
 | V6 | Daemon | 14.1.1's K2, with a `far` | The teamlead's resume waits for the same sweep; `far` is gone at the spawn |
-| V7 | Daemon | **The claim keeps its owner**: a look handled before the `Swept` that waits in the queue; a look after a `Swept` that failed, before its retry; the consumer started again while the sweep runs | In each, no generation is claimed and the generation is spawned once |
-| V8 | Daemon | **The deadline is a time**: a pass held so long that the `Swept` is handled after the deadline and before the launch timer | No spawn; the launch fails |
-| U1 | Daemon | A manager's sidecar stopped (SIGSTOP) past the silence bound; a close accepted; the user's sweep of its listed processes | Before the sweep the sidecar is alive and nothing is sent for as long as the test looks. After it: the sidecar gone, `Dead`, the close carried out; the row `closed`; a whole pass of recovery claims no generation |
-| U2 | Daemon | A sidecar that cannot connect (the daemon on another port); a close accepted; the same sweep | The sidecar closes by hand on TERM; the same end, from its file |
-| U3 | Daemon | **As listed, or not at all**: a `second` listed as a leftover of a stopped worker; the worker resumed on that session; then that sweep. Then the same process listed as the live generation's, beside a close accepted | The first sends nothing: `unverifiable`, the process alive. The second ends it |
-| H1 | Daemon | The script `chatty` (it ignores its closed input and TERM); its sidecar killed; a process of the test's own beside it | The harness is the same process after its sidecar is gone; the table's sends show TERM and then KILL, to it alone, at 6.5's times; the other process lives; then `Dead` |
-| H2 | Pure, and Daemon | `harness.json` naming: a live process of the test's with another start; the same numbers under another boot; no `boot`; the daemon itself | No send in any. `Dead`, `Dead`, `NotKnown`, `NotKnown` |
+| V7 | Daemon | **The claim keeps its owner**: a look handled before the `Swept` that waits in the queue; a look after a `Swept` that failed, before its retry; the consumer started again while the sweep runs | In each the answer is `NotStarted`, no generation is claimed and the generation is spawned once |
+| V8 | Daemon | **The deadline is a time kept with the launch**: the `Swept` handled after the deadline and before the timer; the `Swept` handled before it and the spawn held at its last step until after it; the daemon restarted near the deadline with the sidecar alive and not up | No spawn in the first two; the launch fails. In the third the deadline is the recorded one, not a new one: it has passed when the record says so, the page's line follows, and nothing is killed that the daemon does not hold |
+| V9 | Daemon | **A start after a recorded close** (decision 144): a worker closed with `far` left `alive` (the table refusing its send); then the agent started again, once with the refusal lifted and once with it kept | Lifted: the sweep before the new generation names the closed one and `far` is gone at the spawn. Kept: the spawn is made, `far` is a leftover |
+| V10 | Daemon | **A sidecar that said `stopped` and has not exited** (held by the test before its exit), a `far` of its generation alive; the recovery is asked | The sweep is put aside while the lock is held and nothing is spawned; at the sidecar's exit it runs, `far` is gone, then the spawn. Its record is not `done` before the exit |
+| U1 | Daemon | A manager's sidecar stopped (SIGSTOP) past the silence bound; a close accepted; the user's sweep of its listed processes | Before the sweep the sidecar is alive and nothing is sent for as long as the test looks. The sweep: TERM to the sidecar alone; then KILL to it at the second step; only with the lock the harness's entry is checked and ended. After: `Dead`, the close carried out once, the row `closed`; a whole pass of recovery claims no generation |
+| U2 | Daemon | A sidecar that cannot connect (the daemon on another port); a close accepted; the same sweep | The daemon's sends: one TERM, to the sidecar. The sidecar's sends: its harness. The sidecar's `closed` row is the outcome, and the daemon's step 4 finds every entry gone |
+| U3 | Daemon | **As listed, or not at all**: a `second` listed as a leftover of a stopped worker; (a) the worker resumed on that session, then that sweep; (b) the worker resumed, stopped again, **the daemon restarted**, then that sweep (the process is a leftover once more); (c) the same process listed as the live generation's, beside a close accepted | (a) put aside, then (b)'s answer. (b) the fence differs: nothing sent, `superseded`, the process alive. (c) ends it |
+| U4 | Daemon | **The harness without its sidecar, and the daemon without a handle**: a `chatty` harness, its sidecar killed, the daemon restarted with 6.5's sends refused by the table; a close accepted; the user's sweep of the harness's entry. Once more on a table with no pid descriptor | The lock is free, so step 4 at once: the harness is ended, `Dead`, the row `closed`. With no descriptor: nothing is sent, the receipt names the pid to end by hand; the test ends it, and the next look is `Dead` |
+| H1 | Daemon | The script `chatty`, once its turn runs (it ignores its closed input and TERM); its sidecar killed; a process of the test's own beside it | The harness is the same process after its sidecar is gone; the table's sends show TERM and then KILL, to it alone, at 6.5's times; the other process lives; then `Dead` |
+| H2 | Pure, and Daemon | `harness.json` naming: a live process of the test's with another start; the same numbers under another boot; no `boot`; a generation other than `launch.json`'s; the daemon itself; and the boot's read failing | No send in any. `Dead`, `Dead`, `NotKnown`, `Dead` (2.6), `NotKnown`, `NotKnown` |
 
 Already held and not repeated: a close of a running agent (14.1.1's E4, which now reads
 the outcome's lists). "A held prompt `not_issued`" of 14.1's row is void (section 15).
 
-**OPEN, for the user.** One, where rule A makes the automatic end narrower than a
-decision was written:
+**Decided by the user while this was written**: 144 (before every spawn of an agent, what
+its earlier generations left is swept, a start after a recorded close included; what
+cannot be ended does not stop the spawn and is told) and 145 (with the recorded
+command's shell gone, what has its session is shown as "could not be confirmed as this
+agent's" and ended by the user by hand). **OPEN, for the user: nothing.**
 
-| # | The choice | Options | Recommended |
-|---|---|---|---|
-| 13 | **Decision 97, when the recorded command's shell is gone at the crash sweep.** Its session's number then proves nothing (it may have come round to another session), so what has that session is not ended by itself | (a) Such processes are shown on the agent's line as "could not be confirmed as this agent's" and the user ends them by hand. With the shell alive, everything in its session is ended as decided. (b) They are ended too, when they started before the command's end: a job of this account that only shares a recycled session number can then be ended | (a). What is lost is a job that outlived its shell inside the shell's session with no readable marker; what (b) risks is another program's process. The measured case (a foreground command and its shell alive after the harness was killed) is ended under both |
+**Finding by finding, second review**: which rule was incomplete, and where it is
+answered. "Not a rule" is said where the fault was in the plan or a test.
 
-**Decided while this was written** (the user's decision 144): before every spawn of an
-agent, what its earlier generations left is swept, a start by the user after a recorded
-close included; what cannot be ended does not stop the spawn and is told. Section 9 and
-6.4 say it as one rule. It replaces the reading "back to the first generation whose end
-is recorded".
-
-**Finding by finding**: which base rule was wrong or missing, and where it is answered.
-"Not a rule" is said where the fault was in the plan or a test and no rule changes.
-
-| Finding of the review | Rule | Answered in |
+| Finding | Rule, and what it lacked | Answered in |
 |---|---|---|
-| A `tool` row's session was recorded without showing that its process was the harness's | A1 | 4.3 (the walk, `leader`); 6.4; commit 3; T8, W3 |
-| A signal to the harness's group reaches a child of another start that stayed in it | A5 | 6.1 steps 5 and 6; commit 4; T2 |
-| A session whose leader is gone, taken under a bound in time | A1 | 6.4; W3; OPEN 13 |
-| A sweep's worker, held past a failed launch, signals what a later generation started | B3 | 6.0; 6.4; 2.7; commits 6 and 7; V5 |
-| A consumer that started again starts a second worker for one action | B1 | 6.0; commit 6; W6 |
-| The guard on a generation whose sweep runs ended when the `Swept` was sent | B4 | 2.2; 2.6 (`NotStarted`); commit 7; V7 |
-| A worker that could not be started reports nothing | B2 | commit 6; W5 |
-| A send by number when no pid descriptor is to be had; the window on macOS | A2 | 6.0 (no send; the stated limit); commit 2; P2 |
-| A persisted identity on Linux means nothing after a restart of the machine | A2 | 2.4 (`boot`); 2.6; 6.5; commits 3 and 8; P2, H2 |
-| A command's start taken for its session leader's when it does not lead | A1 | 4.3 (`leader`); W3 |
-| Start times compared in whole seconds | A2 | 6.2; commit 2. No comparison of a start with a time is left in 6.4 |
-| On Linux an environment can be refused, and was read as "no marker" | A3 | 6.0; 6.2; P1; the shape `own` |
-| The tests gave each spawn a new fake session and left out the marker conflicts | Not a rule: the tests did not reach B3 and 6.2 | Commit 4 (the fake resumes); V1 asserts it; `both` in two forms in T3, G1, W2; V2 names each tie |
-| A reaped harness and one never started shared the close on nothing | A1 (which ties are certain then), one path | 6.1's end; commit 4; T4, with T5 as its control |
-| The launch deadline was a timer set relative to when it was asked | B5 | 2.7; commit 7; V8, V5 |
-| A leftover sweep that waited acts on a process after its session was resumed | B3 | 6.3 (as what it is listed); 6.4; U3 |
-| The daemon can carry a marker and be chosen | A4 | 2.1; 6.0; 6.5; commits 2 and 6; P2, W7, H2. A sidecar stays in the user's list |
-| Commit 1's one directory check changed the data directory's | Not a rule: a move changes no behaviour | Commit 1 |
-| The test of 6.5 named a script that does not exist and saw no signal | Not a rule | H1: `chatty`, the table's sends, a process beside it |
-| "Left the session only" still had its parent | Not a rule | T4; the shapes `session`, `far`, `quiet`; each relation read before the act |
-| The page's and the receipts' cells counted as proved here | Not a rule: scope | "Whose each cell is", above |
+| A sidecar's close can take the daemon by its parent, its session or the second marker | A2: evidence against a tie, and the daemon as a named identity. The second execution of the daemon is gone | 6.0; 2.1; 6.1 step 3; commits 2, 3, 5; P2, T9, W8 |
+| A recorded command's session takes a member that shows another start's marker | A2: it held for the parent chain only | 6.0; 6.4; the shape `command`; W2, V1 |
+| The boot was a time, which moves with the calendar on macOS | A3: the boot named per system; a failed read is no value | 6.0; 2.4; commit 2; P1, P2, H2 |
+| Between a sidecar's start and its taking the lock, a new daemon sees the agent free | B1: who holds the agent had a gap | 6.0; 2.2; 2.3; 2.6; commit 4; N1 |
+| A force-end puts the daemon and the live sidecar on the same processes | B1, B2: the live sidecar is the hand; the daemon's part is one signal | 6.4's sequence; U1, U2 |
+| The lock's waiter, holding it for a moment, read as a live generation; a wait under a lock | B6: one place takes the lock; held is "later", never "no right" | 6.0; 2.6; commit 7; V10, V5 |
+| The harness a dead sidecar recorded, and a held child, were under none of the four ties | A1: "we made it" is the first tie, not a fifth case | 6.0; 6.5; H1, H2 |
+| A sweep order replayed after a later start had ended | B5: the fence is durable and travels with the entry | 6.0; 6.3; inputs.md 2.4; commit 6; U3 |
+| The force-end is offered where the rule forbade it (the sidecar gone, the harness alive) | B2, B5: the right is the fence and the lock, not "it lives" | 6.4's sequence, step 1; 6.5; 2.6 case 2; U4 |
+| The deadline could pass between its check and the spawn, and began again after a restart | B8: kept with the launch's record, read at the spawn under the lock | 6.0; 2.7; commit 7; V8 |
+| A sweep cut short repeats its effects on another set | B4: the record holds the set; asked again it goes on with it | 6.0; 6.4; commit 7; W7, W5 |
+| The control for "readable, no such variable" was an empty environment, which is "cannot be read" | Not a rule: the test contradicted A4 | P1 |
+| 14.1 still gave a bound in time; the sweep before a spawn had no foreign-marker control | Not a rule | 14.1's row; W3; V1 |
+| The leader must live at every signal, so the sweep's own TERM frees the rest | A1: the tie is asked once, at the read | 6.0; 6.4; W2, W3 |
+| A sidecar that said `stopped` still holds the lock: the sweep found "a live generation" and was done | B6 | 6.0; V10 |
+| An unreadable record gave a sweep that looked complete | A4: a failed read is never an answer; `incomplete` | 6.0; 6.4; section 9; W9 |
+| T2, T6, W7 and V3 could pass without the behaviour | Not a rule | `other`'s unmarked child; T6; W8; V3's two assertions |
+| The event layouts lacked `boot` and `leader`; the unit of a start on Linux | Not a rule: 4.3's table was not carried | 4.3; P3 |
+
+Of the first review's findings the second left six not closed: the bound in time (14.1's
+row and W3 now agree with 6.4), the empty environment (P1), the sweep before a spawn
+without foreign controls (V1), the deadline's effect (V8), the entry's attribution (U3
+(b), inputs.md 2.4), and the daemon as a target (T9).
 
 **A listed marker** is `name=value`, split at the first `=` (a value may hold one); it is
 empty for a process tied without a marker.
 
 **Limits stated, not asked**: macOS has no hold on a process that is not one's child
-(6.0, A2); a kernel without pid descriptors ends nothing but held children; a process
-of another start that left its subtree and shows no marker (6.1 step 6); the second
-marker names a session and not a start, so a close of the present generation also ends
-what an earlier generation of that session left and the sweep before the spawn could
-not end (6.2; with decision 144 that is what every start asks for anyway).
+(6.0, A3); a kernel without pid descriptors ends nothing but held children, and the
+user ends the rest by hand (6.4); a process of another start that left its subtree and
+shows no marker (6.1 step 6); the second marker names a session and not a start (6.2);
+a daemon in its first moments, before its identity is in `<data>/lock`, is not yet
+named (2.1).
+
+**Not verified here** (no code was run for this plan but two probes): that a `flock`
+passes to a child and outlives its taker was run on macOS only (Darwin 25.6.0: held
+after the taker's death while the child lived, free after the child's); for Linux it is
+the manual's statement (flock(2): the lock is on the open file description, duplicates
+by `fork` refer to the same lock, and it is preserved across `execve`), and N1 asserts
+it on both. `kern.bootsessionuuid` was read unprivileged on this machine; that it stays
+when the clock is set is XNU's source, not a test here (P2 holds the product's use of
+it, not the kernel's behaviour). The boot's continuous clock for the deadline (2.7) is
+by the manuals.
 
 **Not in N2.3.** `inputs` and the page (above). `leave`, and Codex's second marker
 (N2.4). The restart message (N2.6). What the daemon's process does when the consumer's
 thread ends (12.2). The present system's `runtime/acp/host/close.rs` (the cutover removes
 it).
 
-**Size**, estimated: about 2,600 lines of source and 3,200 of tests; commits 4, 6 and 7
-are the large ones.
+**Size**, estimated: about 2,900 lines of source and 3,800 of tests; commits 5 and 7 are
+the large ones.
 
 ### 14.2 A real Codex with a real subscription, or a scripted stream
 
@@ -2744,12 +2894,11 @@ which the carried code already uses.
 
 ### 14.4 OPEN, for the user
 
-Two are left: 4 is not to be decided now; 13 is (14.1.2 has its full text).
+One is left, and it is not to be decided now.
 
 | # | The choice | Options | Recommended | N2.1 without it |
 |---|---|---|---|---|
 | 4 | Running agents at an upgrade that changes the sidecar protocol | (a) each is closed at its first reconnect and recovered on the new version (a worker by its teamlead). (b) each finishes its turn first. (c) each stays `lost` until the user ends it | (a). **And not to decide it now**: the refusal carries what to do (`then`, 3.2) and a version-1 sidecar can do all three, so the choice is made when a protocol change is first shipped. If it were built into the sidecar it would be a one-way door of the first binary | Yes: the three are built whatever is chosen |
-| 13 | Decision 97 at a crash sweep, when the recorded command's shell is gone: its session's number then proves nothing (6.0, rule A) | (a) what has that session is shown as "could not be confirmed as this agent's" and ended by the user by hand. (b) ended automatically when it started before the command's end, at the risk of ending another program's process that shares a recycled number | (a) | Not N2.1's |
 
 **No longer open**, each written where it belongs:
 
@@ -2768,6 +2917,7 @@ Two are left: 4 is not to be decided now; 13 is (14.1.2 has its full text).
 | (not an OPEN: the user's requirement) | 98: the file keeps every frame the harness returns whole, in `event.raw`, beside the mapped fields; a read returns it only when asked | 4.1, 4.3, section 7 |
 | (not an OPEN: the user's own idea) | 97: a `tool` row keeps the command's process (`pid`, `start`, `sid`); a crash sweep also takes the session of each recorded command process. No listing by working directory; the page says what is left can be ended by hand or by restarting the machine | 4.3, 6.3, 6.4, section 9 |
 | What a start after a recorded close does with what that close left | 144: before every spawn of an agent, what its earlier generations left is swept; what cannot be ended does not stop the spawn and is told | Section 9, 6.4 |
+| OPEN 13, decision 97 when the recorded command's shell is gone at a crash sweep | 145: what has that session is shown as "could not be confirmed as this agent's" and ended by the user by hand; with the shell alive everything in its session is ended | 6.4, 6.3 |
 | OPEN 12, is anything exempt from decision 98 | 99: what is wanted is the complete output. A streamed delta keeps its mapped text and no `raw`; the completed item's frame, which holds the whole text, is kept whole, like every other frame. An adapter may join deltas into one row | 4.1, 4.3, section 7 |
 | (settles the review's first finding on the write-back of decision 92) | 100: the `denied` card goes the one path of every approval, with a time limit; unanswered at the limit it is settled as declined by the sidecar, and nothing is written to the harness. 1 minute in the first version, adjustable in one place. It never holds its agent | 4.5, 5.5, 14.5; inputs.md 2.3 |
 
@@ -2785,7 +2935,7 @@ a `denied` card is the user's own value, decision 100; it is two-way like the ot
 | The time | What the user sees of it | Can an event replace it? | Now |
 |---|---|---|---|
 | The harness's start, at the sidecar (was `T_up`, 60 s) | A launch that fails | Yes: the harness's exit, or its refusal | **Removed** (2.4) |
-| The launch deadline, `T_launch`, 120 s | "Starting" that ends in a failed launch | No: nothing says "it will never come up" | **Kept**, one for the whole launch; set again for a `starting` row found at the daemon's start (2.7) |
+| The launch deadline, `T_launch`, 120 s | "Starting" that ends in a failed launch | No: nothing says "it will never come up" | **Kept**, one for the whole launch; recorded at the claim and read from that record by every reader (2.7) |
 | A prompt or a stop written and not confirmed (was `T_confirm`, 60 s) | "Cannot be confirmed" | Yes: the confirmation, an error, the turn's end, a death, the user's close (a stop settles no prompt: decision 137) | **Removed**; the page shows how long it has been in progress and that the agent is held at it (4.4) |
 | A close's forced end, `T_close` (was 10 s) | A close that reports what it could not end | Partly: a process's exit is an event and ends each wait early; a process that ignores a signal gives none | **Kept and shortened** to 5 s in all (6.1); a sweep's waits and 2.8 are the same |
 | A request called ended 5 s after its turn's end with no `resolved` | An approval card that closes as withdrawn | Yes: `resolved` itself (measured to come after the turn's end) | **Removed** (5.5) |
