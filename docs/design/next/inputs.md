@@ -337,7 +337,7 @@ daemon carries it out and writes `order_receipt`.
 | `order_no?` | 200 for a stop, 100 for a close; none for a sweep |
 | `agent_id?`, `generation?` | **Required for `stop` and `close`**: the generation the user saw |
 | `turn?` | **Required for `stop`** |
-| `processes?` | **Required for `sweep`, not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, the marker as `name=value`, as what it was listed, its agent, whether the lock's file named it as the sidecar, and the fence (the number the machine's `launch.json` gave when it was listed; attribution and fence are read as one fact). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
+| `processes?` | **Required for `sweep`, not empty**: the list the page showed, each entry whole as the machine gave it ([sidecar.md](sidecar.md) 6.3): pid, start time, boot, how it was found (one field with two forms: the marker read, as `name=value`, or the record its maker wrote, `harness.json`; the second has no marker and needs none), as what it was listed, its agent, whether the list marked it as the sidecar, and the fence (the number the machine's `launch.json` gave when it was listed; attribution and fence are read as one fact). There is no "all". The entry is what gives the right to end the process, so the order carries it unchanged into the receipt and the machine's action record; one without these is `unverifiable` |
 
 **`order_receipt`** (M) — **a sweep's only.** Key: `order_id`, `owner`. The list as named,
 `progress`, `reason?`, `result?`, `detail?`.
