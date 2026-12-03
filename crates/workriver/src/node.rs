@@ -103,7 +103,8 @@ pub struct Node {
 
 /// The data directory, the owner's alone (sidecar.md 2.1): made with mode 700 if it is not
 /// there; one that is there is refused, before its lock or its store is opened, unless it is a
-/// directory (not a link) of this account that no one else may enter.
+/// directory (not a link), owned by the effective user, with no group or other permission bit.
+/// What is in it is not checked: the directory keeps everyone else out of it.
 fn private_data(data: &Path) -> anyhow::Result<()> {
     if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
@@ -127,30 +128,6 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The store's files that are there (the database, its WAL and SHM): each a file of this
-/// account that no one else may read or write, checked before the lock or the store is opened
-/// (2.1). An ACL is the user's own configuration and is not read.
-fn private_store(data: &Path) -> anyhow::Result<()> {
-    for name in ["workriver.sqlite", "workriver.sqlite-wal", "workriver.sqlite-shm"] {
-        let path = data.join(name);
-        let m = match std::fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(anyhow!("{} cannot be read: {e}", path.display())),
-        };
-        // SAFETY: geteuid has no arguments or failure mode.
-        if !m.is_file() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
-            return Err(anyhow!(
-                "{} must be a file of this account that only it may read (owner {}, mode {:o}): fix it with `chmod 600` if it is yours",
-                path.display(),
-                m.uid(),
-                m.mode() & 0o7777
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn leak<T>(t: T) -> &'static T {
     // The assembly lives as long as the process that runs it (one per process in the product).
     Box::leak(Box::new(t))
@@ -166,11 +143,9 @@ impl Node {
     /// the store, the queue's handle, the runtime made by `runtime` from it, the modules.
     /// `unbuilt` is given the store and chat.
     pub fn open(s: Settings, schema: Schema, unbuilt: impl FnOnce(&'static Sqlite, &'static Chat<Sqlite>) -> Unbuilt, runtime: impl FnOnce(&Handle) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
-        // Whatever this daemon makes under its data directory is the owner's alone (2.1).
-        // SAFETY: umask sets this process's mask; it has no failure mode.
-        unsafe { libc::umask(0o077) };
+        // The directory keeps others out of everything in it, whatever each file's own mode:
+        // no process-wide mask is set, which the harness would inherit in the user's project.
         private_data(&s.data)?;
-        private_store(&s.data)?;
         let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(s.data.join("lock")).context("the data directory's lock cannot be opened")?;
         if let Err(e) = lock.try_lock() {
             return Err(anyhow!("another daemon runs on {} ({e})", s.data.display()));

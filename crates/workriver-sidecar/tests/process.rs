@@ -204,11 +204,7 @@ impl Drop for Started {
     fn drop(&mut self) {
         self.own();
         // Still that process (its start time), whoever its parent is now.
-        let harness = self.harness.filter(|(pid, start)| workriver_sidecar::process::start(*pid) == Some(*start)).map(|(pid, _)| pid);
-        if let Some(pid) = harness {
-            // SAFETY: signals the group the harness leads, checked to be that harness just now.
-            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
-        }
+        let harness = self.harness.filter(|(pid, start)| workriver_sidecar::testing::signal_group_checked(*pid, *start, libc::SIGKILL)).map(|(pid, _)| pid);
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(pid) = harness {
@@ -285,14 +281,10 @@ fn kill(child: &mut Started, sig: i32) {
     }
 }
 
-/// Kills the process named by pid and start time only while it is that process: its start
-/// time read again just before the signal. Whether it was.
+/// Kills the process named by pid and start time only while it is that process, through the
+/// one start-time-checked helper (its window accepted there). Whether it was.
 fn kill_named(pid: u32, start: u64) -> bool {
-    if workriver_sidecar::process::start(pid) != Some(start) {
-        return false;
-    }
-    // SAFETY: a process this test started, just checked by its start time.
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) == 0 }
+    workriver_sidecar::testing::signal_checked(pid, start, libc::SIGKILL)
 }
 
 // ---- the tests --------------------------------------------------------------------------

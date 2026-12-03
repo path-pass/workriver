@@ -127,8 +127,18 @@ struct Line {
     out: mpsc::Sender<FromDaemon>,
     /// Cut at once (a buffer that overflowed).
     end: Arc<Notify>,
-    /// Ended in order (a hang-up): the reader stops, the writer writes out (3.1).
+    /// Ended in order (a hang-up): the reader stops (3.1).
     order: Arc<Notify>,
+    /// Ended in order: the writer's 2 s to write out start (3.1), whatever the reader does.
+    write_out: Arc<Notify>,
+}
+
+impl Line {
+    /// Ended in order, from now: the reader stops, the writer's bound starts.
+    fn order(&self) {
+        self.order.notify_one();
+        self.write_out.notify_one();
+    }
 }
 
 /// A connection's one end, whatever ends it, a panic among it (3.1): when it goes, the line
@@ -159,6 +169,21 @@ enum How {
     WriteOut,
 }
 
+/// A generation's repeated look: what it saw, and the pause the next one asks for.
+struct Pause {
+    look: Look,
+    next: Duration,
+}
+
+/// What a repeated look saw: its pause doubles only while it sees the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// The recorded harness runs.
+    Running,
+    /// Something could not be read or identifies nothing.
+    Uncertain,
+}
+
 /// The real runtime.
 pub struct Sidecars {
     s: Settings,
@@ -172,7 +197,7 @@ pub struct Sidecars {
     /// daemon's child).
     waiting: Arc<Mutex<HashSet<(AgentId, u32)>>>,
     /// Per generation, the pause of its next repeated look (2.6: 250 ms doubling to 5 s).
-    pauses: Mutex<HashMap<(AgentId, u32), Duration>>,
+    pauses: Mutex<HashMap<(AgentId, u32), Pause>>,
 }
 
 /// The children held, by agent and generation.
@@ -482,12 +507,17 @@ impl Sidecars {
     }
 
     /// The repeat of 2.6 while a recorded harness runs: 250 ms doubling to 5 s.
-    fn look_again(&self, agent: &AgentId, generation: u32) {
+    fn look_again(&self, agent: &AgentId, generation: u32, look: Look) {
         let after = {
             let mut pauses = lock(&self.pauses);
-            let e = pauses.entry((agent.clone(), generation)).or_insert(self.s.bounds.look_first);
-            let now = *e;
-            *e = (*e * 2).min(self.s.bounds.look_most);
+            let first = Pause { look, next: self.s.bounds.look_first };
+            let e = pauses.entry((agent.clone(), generation)).or_insert(first);
+            if e.look != look {
+                // A look that leaves the observation its pause grew under starts at the first.
+                *e = Pause { look, next: self.s.bounds.look_first };
+            }
+            let now = e.next;
+            e.next = (e.next * 2).min(self.s.bounds.look_most);
             now
         };
         self.look_after(agent, after);
@@ -515,7 +545,7 @@ impl Sidecars {
         if let Err(e) = started {
             tracing::error!(error = %e, "the thread that waits for an instance lock cannot start; looked at again");
             lock(&self.waiting).remove(&key);
-            self.look_again(agent, generation);
+            self.look_again(agent, generation, Look::Uncertain);
         }
     }
 }
@@ -610,13 +640,13 @@ impl Runtime for Sidecars {
     /// [`WRITE_OUT`] from now, then cuts it (3.1, 3.2).
     fn hang_up(&self, conn: Conn) {
         if let Some(line) = lock(&self.conns).remove(&conn) {
-            line.order.notify_one();
+            line.order();
         }
     }
 
     fn hang_up_all(&self) {
         for (_, line) in lock(&self.conns).drain() {
-            line.order.notify_one();
+            line.order();
         }
     }
 
@@ -636,7 +666,7 @@ impl Runtime for Sidecars {
         }
         let not_known = |why: &str| {
             tracing::warn!(agent = %agent, generation, why, "what the machine shows cannot be read; looked at again");
-            self.look_again(agent, generation);
+            self.look_again(agent, generation, Look::Uncertain);
             Observed::NotKnown
         };
         let dead = || {
@@ -678,18 +708,17 @@ impl Runtime for Sidecars {
                 dead()
             };
         }
-        match (h.pid, h.start) {
-            (Some(pid), Some(start)) => match process::running(pid, start) {
-                Ok(true) => {
-                    self.look_again(agent, generation);
-                    Observed::NotKnown
-                }
-                Ok(false) => dead(),
-                Err(why) => not_known(&why),
-            },
-            // A process named without the start that identifies it, or the other way round:
-            // nothing shows it is gone.
-            _ => not_known(&format!("{} names a process it does not identify whole", wl::HARNESS_FILE)),
+        // An identity only when it is whole: anything less shows nothing of a process.
+        let Some((pid, start)) = h.identity() else {
+            return not_known(&format!("{} names a process it does not identify whole", wl::HARNESS_FILE));
+        };
+        match process::running(pid, start) {
+            Ok(true) => {
+                self.look_again(agent, generation, Look::Running);
+                Observed::NotKnown
+            }
+            Ok(false) => dead(),
+            Err(why) => not_known(&why),
         }
     }
 
@@ -730,25 +759,40 @@ impl Sidecars {
         let b = self.s.bounds;
         let conn = Conn(self.next_conn.fetch_add(1, Ordering::SeqCst));
         let (out, mut rx) = mpsc::channel::<FromDaemon>(b.buffer.max(1));
-        let (end, order) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-        lock(&self.conns).insert(conn, Line { out, end: Arc::clone(&end), order: Arc::clone(&order) });
+        let (end, order, write_out) = (Arc::new(Notify::new()), Arc::new(Notify::new()), Arc::new(Notify::new()));
+        lock(&self.conns).insert(conn, Line { out, end: Arc::clone(&end), order: Arc::clone(&order), write_out: Arc::clone(&write_out) });
         let (mut sink, mut stream) = socket.split();
         // The writer: what `publish` gave, in order, with its pings. When the line goes (the
-        // connection is ended in order) it writes what is left, then the close, and ends.
+        // connection is ended in order) it writes what is left, then the close, and ends;
+        // from the moment the end is ordered it has [`WRITE_OUT`] for that, then it stops,
+        // whatever the reader is doing.
+        let bound = Arc::clone(&write_out);
         let mut writer = tokio::spawn(async move {
-            let mut ping = tokio::time::interval(b.ping);
-            ping.tick().await;
-            loop {
-                tokio::select! {
-                    f = rx.recv() => match f {
-                        Some(f) => if sink.send(Message::Text(f.encode().into())).await.is_err() { return },
-                        None => break,
-                    },
-                    _ = ping.tick() => if sink.send(Message::Ping(Default::default())).await.is_err() { return },
+            let write = async move {
+                let mut ping = tokio::time::interval(b.ping);
+                ping.tick().await;
+                loop {
+                    tokio::select! {
+                        f = rx.recv() => match f {
+                            Some(f) => if sink.send(Message::Text(f.encode().into())).await.is_err() { return },
+                            None => break,
+                        },
+                        _ = ping.tick() => if sink.send(Message::Ping(Default::default())).await.is_err() { return },
+                    }
+                }
+                let _ = sink.close().await;
+            };
+            tokio::pin!(write);
+            tokio::select! {
+                () = &mut write => {}
+                () = bound.notified() => {
+                    if tokio::time::timeout(WRITE_OUT, &mut write).await.is_err() {
+                        tracing::info!(?conn, "a sidecar's connection could not be written out within its bound: cut");
+                    }
                 }
             }
-            let _ = sink.close().await;
         });
+        let authenticate = Arc::new(authenticate);
         let ended = Ended { rt: self, conn, writer: writer.abort_handle() };
         let first_by = Instant::now() + b.first;
         let mut hello = false;
@@ -790,7 +834,25 @@ impl Sidecars {
                 tracing::info!(?conn, "a sidecar's first frame is not hello: its connection is closed");
                 break How::WriteOut;
             }
-            match authenticate(conn, frame) {
+            // Judged off this task (it reads the store), so that an end is not held up by it;
+            // what it gives after the end is dropped. A panic in it is this task's.
+            let judge = Arc::clone(&authenticate);
+            let judged = tokio::task::spawn_blocking(move || judge(conn, frame));
+            let judged = tokio::select! {
+                biased;
+                () = end.notified() => break How::Cut,
+                () = order.notified() => break How::WriteOut,
+                j = judged => j,
+            };
+            let judged = match judged {
+                Ok(r) => r,
+                Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+                Err(e) => {
+                    tracing::warn!(?conn, error = %e, "a sidecar's frame could not be judged: its connection is ended");
+                    break How::WriteOut;
+                }
+            };
+            match judged {
                 Ok(event) => {
                     if let Event::Connected { agent, generation, .. } = &event {
                         // Bound: its next repeated look starts again at the first pause (2.6).
@@ -813,12 +875,12 @@ impl Sidecars {
             }
         };
         if how == How::WriteOut {
-            // Its line goes: the writer writes what is left, then the close, within the bound
-            // from now; a writer that cannot (the peer reads nothing) is cut.
-            lock(&self.conns).remove(&conn);
-            if tokio::time::timeout(WRITE_OUT, &mut writer).await.is_err() {
-                tracing::info!(?conn, "a sidecar's connection could not be written out within its bound: cut");
+            // Its line goes (a hang-up took it already, and started the writer's bound then):
+            // the writer writes what is left, then the close, within its bound, and stops.
+            if let Some(line) = lock(&self.conns).remove(&conn) {
+                line.order();
             }
+            let _ = (&mut writer).await;
         }
         drop(ended);
     }
@@ -970,7 +1032,7 @@ mod tests {
         let (rt, _h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
         let agent = AgentId::new();
         for _ in 0..3 {
-            rt.look_again(&agent, 1);
+            rt.look_again(&agent, 1, Look::Running);
         }
         assert!(lock(&rt.pauses).contains_key(&(agent.clone(), 1)));
         let dir = rt.dir(&agent);
@@ -979,6 +1041,27 @@ mod tests {
         std::fs::write(dir.join(wl::HARNESS_FILE), r#"{"generation":1}"#).unwrap();
         assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a young record before the start");
         assert!(!lock(&rt.pauses).contains_key(&(agent.clone(), 1)), "its pause went");
+    }
+
+    /// Looks that could not identify the harness each arrange their retry, and do not lengthen
+    /// the pause of the next look that sees the recorded harness run: it starts at the first.
+    #[test]
+    fn uncertain_looks_leave_the_running_pause_at_its_first() {
+        // The pauses alone: a look through `observe` takes the instance lock, which a fork in
+        // another test of this binary may hold until its exec (macOS), and answers otherwise.
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let agent = AgentId::new();
+        let next = || lock(&rt.pauses).get(&(agent.clone(), 1)).map(|p| p.next);
+        let first = rt.s.bounds.look_first;
+        for _ in 0..3 {
+            rt.look_again(&agent, 1, Look::Uncertain);
+        }
+        assert_eq!(next(), Some(first * 8), "uncertain looks double their own pause");
+        rt.look_again(&agent, 1, Look::Running);
+        assert_eq!(next(), Some(first * 2), "the running look asked for the first pause");
+        rt.look_again(&agent, 1, Look::Uncertain);
+        assert_eq!(next(), Some(first * 2), "and the next uncertain one too");
     }
 
     /// A lock's thread that cannot start leaves no pending mark behind, and the look it owes

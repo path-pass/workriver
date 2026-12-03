@@ -116,4 +116,14 @@ impl HarnessFile {
     pub fn before_start(&self) -> bool {
         self.pid.is_none() && self.start.is_none() && self.pgid.is_none() && self.sid.is_none()
     }
+
+    /// The process the record identifies, when it is whole: `pid`, `start`, `pgid` and `sid`
+    /// all there, and `start` not the 0 an older sidecar wrote for a start it could not read.
+    /// Anything less identifies nothing (2.6).
+    pub fn identity(&self) -> Option<(u32, u64)> {
+        match (self.pid, self.start, self.pgid, self.sid) {
+            (Some(pid), Some(start), Some(_), Some(_)) if start != 0 => Some((pid, start)),
+            _ => None,
+        }
+    }
 }

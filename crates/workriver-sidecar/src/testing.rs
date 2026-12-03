@@ -190,6 +190,33 @@ use crate::protocol::{FromDaemon, How, Request, ToDaemon, What};
 
 pub const AGENT: &str = "a7";
 
+/// The one way a test signals a process that is not its own child: one it can neither reach
+/// through a child handle nor stop through a channel of its own (the present system's hosted
+/// hosts; a harness's group after its sidecar is gone). `pid` is signalled only if its start
+/// time, read again just before, is the one recorded (`start`, never 0); whether it was.
+///
+/// **The window between that read and the send is accepted**, by the manager's decision for
+/// the tests of the present system that predate the sidecar slice: a process that ends in that
+/// window and whose pid is taken by another of this account at once could be signalled. The
+/// tests of the sidecar slice use none of this: a test's own child through its handle while
+/// it is not reaped, every other process through a stop channel its fixture owns.
+pub fn signal_checked(pid: u32, start: u64, sig: libc::c_int) -> bool {
+    if start == 0 || crate::process::start(pid) != Some(start) {
+        return false;
+    }
+    // SAFETY: a process named by pid and start time, just checked (the window above).
+    unsafe { libc::kill(pid as libc::pid_t, sig) == 0 }
+}
+
+/// As [`signal_checked`], to the group that `leader` leads, the leader checked.
+pub fn signal_group_checked(leader: u32, start: u64, sig: libc::c_int) -> bool {
+    if start == 0 || crate::process::start(leader) != Some(start) {
+        return false;
+    }
+    // SAFETY: the group of a leader just checked by its start time (the window above).
+    unsafe { libc::kill(-(leader as libc::pid_t), sig) == 0 }
+}
+
 /// A `launch.json` for the fake harness at `harness`, connecting to `daemon`.
 pub fn launch(generation: u32, harness: &Path, daemon: &str, dir: &Path) -> Launch {
     Launch {

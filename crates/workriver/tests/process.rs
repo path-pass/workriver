@@ -18,7 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -48,10 +48,19 @@ fn main() {
     let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).try_init();
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(String::as_str) {
-        Some("--fake-harness") => program::fake_harness(),
+        Some("--fake-harness") => {
+            // A harness that makes a file and a directory in its working directory, as a
+            // harness does in the user's project, when the case asks for it there.
+            if Path::new("make-here").is_file() {
+                std::fs::write("made-file", "").unwrap();
+                std::fs::create_dir("made-dir").unwrap();
+            }
+            program::fake_harness()
+        }
         Some("--host") => host(&args[2..]),
         Some("--daemon") => daemon(&args[2..]),
         Some("--auto-reap") => auto_reap(&args[2..]),
+        Some("--alone") => alone(),
         _ => cases(&args[1..]),
     };
     std::process::exit(code);
@@ -65,8 +74,9 @@ fn main() {
 fn host(args: &[String]) -> i32 {
     let dir = PathBuf::from(args.last().expect("the instance directory"));
     let me = std::process::id();
-    let start = workriver_sidecar::process::start(me).unwrap_or(0);
-    let _ = std::fs::write(dir.join("sidecar.pid"), format!("{me} {start}"));
+    if let Some(start) = workriver_sidecar::process::start(me) {
+        let _ = std::fs::write(dir.join("sidecar.pid"), format!("{me} {start}"));
+    }
     let data = dir.parent().and_then(Path::parent).expect("the data directory").to_path_buf();
     // SAFETY: one thread runs in this process yet.
     unsafe {
@@ -318,7 +328,10 @@ impl Drop for Case {
         if let Some(mut n) = self.node.take() {
             n.stop();
         }
-        end_all(&self.data);
+        // Its owner, when it has one, ends them as it goes (next).
+        if self._owner.is_none() {
+            end_all(&self.data);
+        }
     }
 }
 
@@ -675,6 +688,10 @@ struct Spy {
     kills_not_now: std::sync::atomic::AtomicU32,
     /// The next frame's authentication panics.
     panic_frame: AtomicBool,
+    /// The next frame's authentication takes this long (ms), as a slow store read would.
+    slow_frame: AtomicU64,
+    /// Set while such a slow authentication runs.
+    in_slow_frame: AtomicBool,
     /// Each `hello` the entry authenticated: its agent and connection.
     hellos: Mutex<Vec<(AgentId, Conn)>>,
     /// The daemon's queue.
@@ -790,6 +807,12 @@ impl Attach for Spied {
         let counted: Authenticate = Box::new(move |conn, frame| {
             if spy.panic_frame.swap(false, Ordering::SeqCst) {
                 panic!("the test's authentication panics");
+            }
+            let slow = spy.slow_frame.swap(0, Ordering::SeqCst);
+            if slow > 0 {
+                spy.in_slow_frame.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(slow));
+                spy.in_slow_frame.store(false, Ordering::SeqCst);
             }
             let r = authenticate(conn, frame);
             if let Ok(Event::Connected { agent, .. }) = &r {
@@ -914,9 +937,8 @@ fn alive(pid: u32, start: u64) -> bool {
     workriver_sidecar::process::start(pid) == Some(start)
 }
 
-/// Sends `sig` to the process named by pid and start time only while it is that process: its
-/// start time is read again just before the signal, so a pid used again by another process is
-/// never signalled. False, and nothing sent, when it is not.
+/// Sends `sig` to this case's own child through its handle, only while it is not reaped (an
+/// unreaped child's pid cannot be another process's). False, and nothing sent, when it is.
 fn signal_own(c: &mut Child, sig: i32) -> bool {
     // Not reaped (checked just before, and only this case waits for it): its pid is its own.
     if !matches!(c.try_wait(), Ok(None)) {
@@ -967,28 +989,54 @@ fn harness_of(dir: &Path) -> Option<(u32, u64)> {
 
 /// Every sidecar and harness under `data` ended through the case's own channel: the file
 /// `end`, which every sidecar's role and every fake harness started on that directory watch;
-/// no signal. Waited for within the bound (by pid and start time, read only); what is left
-/// is reported.
+/// no signal. The end is asked first, whatever can be read of them, and kept until each is
+/// shown gone or the bound passes; what is not shown gone is reported.
 fn end_all(data: &Path) {
-    let Ok(dirs) = std::fs::read_dir(data.join("agents")) else { return };
-    let named: Vec<(u32, u64)> = dirs.flatten().flat_map(|d| [sidecar_of(&d.path()), harness_of(&d.path())]).flatten().filter(|p| alive(p.0, p.1)).collect();
-    if named.is_empty() {
+    if !data.is_dir() {
         return;
     }
     let end_file = data.join("end");
-    if std::fs::write(&end_file, "").is_err() {
-        return report(format!("the end of {named:?} cannot be asked: {} cannot be written", end_file.display()));
+    if let Err(e) = std::fs::write(&end_file, "") {
+        return report(format!("the fixtures' end cannot be asked: {}: {e}", end_file.display()));
     }
-    let end = Instant::now() + BOUND;
-    while named.iter().any(|p| alive(p.0, p.1)) && Instant::now() < end {
+    let dirs: Vec<PathBuf> = match std::fs::read_dir(data.join("agents")) {
+        Ok(d) => d.flatten().map(|e| e.path()).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return report(format!("the fixtures' ends cannot be verified: {e}")),
+    };
+    let until = Instant::now() + BOUND;
+    loop {
+        let left: Vec<String> = dirs.iter().flat_map(|d| unended(d)).collect();
+        if left.is_empty() {
+            let _ = std::fs::remove_file(&end_file);
+            return;
+        }
+        if Instant::now() >= until {
+            return report(format!("the cleanup is not verified within {BOUND:?}: {left:?}"));
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let left: Vec<_> = named.iter().filter(|p| alive(p.0, p.1)).collect();
-    if left.is_empty() {
-        let _ = std::fs::remove_file(&end_file);
-    } else {
-        report(format!("processes left behind: {left:?}"));
+}
+
+/// What of the fixtures of the instance directory `dir` is not shown to have ended: its
+/// sidecar while its instance lock is held (or cannot be tried); its harness, once one ran
+/// there (its log exists), while its record names a process that runs, or names none whole.
+fn unended(dir: &Path) -> Vec<String> {
+    let mut left = Vec::new();
+    if workriver_sidecar::host::lock::try_once(dir).is_err() {
+        left.push(format!("the sidecar of {}: its lock is held or cannot be tried", dir.display()));
     }
+    if dir.join("harness.log").exists() {
+        match HarnessFile::read_checked(dir) {
+            Ok(Some(HarnessFile { pid: Some(pid), start: Some(start), .. })) if start > 0 => {
+                if alive(pid, start) {
+                    left.push(format!("the harness {pid} of {}", dir.display()));
+                }
+            }
+            other => left.push(format!("the harness of {}: its identity cannot be read ({other:?})", dir.display())),
+        }
+    }
+    left
 }
 
 /// A case's directory and the owner of every process started under it: made before the first
@@ -1869,23 +1917,13 @@ fn private_data() {
     made.unwrap();
     let mode = std::fs::metadata(&owner.data).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700, "made under umask 022: {mode:o}");
-    // What the daemon made in it is the owner's alone too.
-    for e in std::fs::read_dir(&owner.data).unwrap().flatten() {
-        let m = e.metadata().unwrap().permissions().mode() & 0o777;
-        assert_eq!(m & 0o077, 0, "{} made {m:o} under umask 022", e.path().display());
-    }
-    // A store others may read is refused before the lock or the store is opened.
-    let open_store = Owner::new();
-    std::fs::create_dir_all(&open_store.data).unwrap();
-    std::fs::set_permissions(&open_store.data, std::fs::Permissions::from_mode(0o700)).unwrap();
-    std::fs::write(open_store.data.join("workriver.sqlite"), "").unwrap();
-    std::fs::set_permissions(open_store.data.join("workriver.sqlite"), std::fs::Permissions::from_mode(0o644)).unwrap();
-    let why = match open(&open_store.data, free_port(), &Opts::default()) {
-        Ok(_) => panic!("a store others may read was opened"),
-        Err(e) => format!("{e:#}"),
-    };
-    assert!(why.contains("600"), "the refusal says how to fix it: {why}");
-    assert!(!open_store.data.join("lock").exists(), "no lock taken");
+    // What is in the directory is not refused for its own mode: the directory keeps others out.
+    let in_it = Owner::new();
+    std::fs::create_dir_all(&in_it.data).unwrap();
+    std::fs::set_permissions(&in_it.data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(in_it.data.join("workriver.sqlite"), "").unwrap();
+    std::fs::set_permissions(in_it.data.join("workriver.sqlite"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    open(&in_it.data, free_port(), &Opts::default()).map(drop).expect("a store file of mode 644 in a private directory");
     let why = format!("{:#}", refused.expect_err("a data directory others may enter is refused"));
     assert!(why.contains("700"), "the refusal says how to fix it: {why}");
     assert!(!other.data.join("lock").exists() && !other.data.join("workriver.sqlite").exists(), "nothing opened in it");
@@ -1925,31 +1963,7 @@ fn sentinel_fd() {
     // The worker's sidecar holds a sentinel of its own across exec.
     let inside = std::fs::canonicalize(&c.data).unwrap().join("sentinel");
     std::fs::write(&inside, "").unwrap();
-    // A sentinel held above the descriptor limit this process has when the worker starts: a
-    // supervisor that lowered its limit after it opened one.
-    let high_path = std::fs::canonicalize(dir.path()).unwrap().join("high");
-    let high_file = std::fs::File::create(&high_path).unwrap();
-    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: reads this process's limit into a local struct.
-    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
-    let high: i32 = 3000;
-    assert!(limit.rlim_cur > high as u64 && limit.rlim_max > high as u64, "{} {}", limit.rlim_cur, limit.rlim_max);
-    // SAFETY: duplicates a descriptor this case owns onto a number no one uses; dup2 leaves
-    // close-on-exec clear on the copy.
-    assert_eq!(unsafe { libc::dup2(high_file.as_raw_fd(), high) }, high);
-    let lowered = libc::rlimit { rlim_cur: 1024, rlim_max: limit.rlim_max };
-    // SAFETY: lowers this process's soft limit; restored below.
-    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lowered) }, 0);
     c.start_x();
-    // SAFETY: as above.
-    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
-    let x = c.x();
-    let xdir = c.dir(&x);
-    for p in [sidecar_of(&xdir).unwrap(), harness_of(&xdir).unwrap()] {
-        assert!(!holds_file(p.0, &high_path), "a descriptor above the limit was inherited by {}", p.0);
-    }
-    // SAFETY: closes the copy this case made.
-    unsafe { libc::close(high) };
     for a in [c.names.lead.clone(), c.x()] {
         let dir = c.dir(&a);
         let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
@@ -2101,6 +2115,36 @@ fn hang_up_writes_out_within_its_bound() {
     std::fs::remove_file(&hold).unwrap();
 }
 
+/// Z3: the writer's 2 s are counted from the hang-up, whatever the reader is doing: an
+/// authentication that is still reading the store does not hold the end up.
+fn hang_up_bound_while_a_frame_is_read() {
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
+    w.bind(&x, c.agent(&x).generation);
+    c.until("x bound", || c.state(&x) == AgentState::Idle);
+    let conn = *c.spy.hellos_of(&x).last().unwrap();
+    // A writer that cannot write out (the peer reads nothing) ...
+    let big = "r".repeat(1 << 20);
+    for _ in 0..48 {
+        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone(), speaks: None, then: None }));
+    }
+    // ... and a frame whose authentication is still reading when the hang-up comes.
+    c.spy.slow_frame.store(4000, Ordering::SeqCst);
+    assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
+    c.until("the slow authentication runs", || c.spy.in_slow_frame.load(Ordering::SeqCst));
+    let t = Instant::now();
+    c.rt.hang_up(conn);
+    c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
+    let took = t.elapsed();
+    assert!(took < Duration::from_millis(2600), "cut 2 s after the hang-up, not after the read: {took:?}");
+    c.until("the slow authentication ended", || !c.spy.in_slow_frame.load(Ordering::SeqCst));
+    std::fs::remove_file(&hold).unwrap();
+}
+
 /// Y4: a kill at the launch deadline that cannot be done now leaves the deadline owed: it
 /// comes again after the pause and ends the launch.
 fn deadline_kill_not_now() {
@@ -2122,8 +2166,105 @@ fn deadline_kill_not_now() {
     std::fs::remove_file(&hold).unwrap();
 }
 
+/// Z1: what the harness makes in the user's project keeps the caller's mask: the daemon sets
+/// no mask of its own (its records are kept private by their directory).
+fn harness_keeps_the_callers_mask() {
+    // SAFETY: umask only changes this process's mask; no case runs beside this one.
+    let old = unsafe { libc::umask(0o022) };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("make-here"), "").unwrap();
+    let mode = |n: &str| std::fs::metadata(work.path().join(n)).map(|m| m.permissions().mode() & 0o777);
+    let c = Case::lead(Opts::default());
+    assert!(!work.path().starts_with(&c.data));
+    let new = NewWorker { name: "x".into(), harness: "codex".into(), model: None, dir: Some(work.path().display().to_string()) };
+    let x = c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new).unwrap();
+    c.until("x idle", || c.state(&x) == AgentState::Idle);
+    let made = (mode("made-file").unwrap(), mode("made-dir").unwrap());
+    drop(c);
+    // SAFETY: as above.
+    unsafe { libc::umask(old) };
+    assert_eq!(made, (0o644, 0o755), "a file and a directory the harness made under the caller's mask 022");
+}
+
+/// Z4: the cleanup asks every fixture's end whatever can be read of them: with every record
+/// of their identities gone, the sidecars and harnesses still end, and the harnesses it can
+/// no longer check are reported.
+fn cleanup_without_identities() {
+    let c = Case::new();
+    let x = c.x();
+    let dirs = [c.dir(&c.names.lead), c.dir(&x)];
+    let named: Vec<(u32, u64)> = dirs.iter().flat_map(|d| [sidecar_of(d).unwrap(), harness_of(d).unwrap()]).collect();
+    for d in &dirs {
+        std::fs::remove_file(d.join("sidecar.pid")).unwrap();
+        std::fs::remove_file(d.join("harness.json")).unwrap();
+    }
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(c)));
+    let why = ended.expect_err("a cleanup it could not verify is reported");
+    let why = why.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(why.contains("identity cannot be read"), "{why}");
+    let until = Instant::now() + BOUND;
+    while named.iter().any(|p| alive(p.0, p.1)) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(named.iter().all(|p| !alive(p.0, p.1)), "every fixture ended: {named:?}");
+}
+
+/// Z4: a descriptor held above the limit the daemon has when a worker starts (a supervisor
+/// that lowered its limit after it opened one) is not inherited. In a process of its own, so
+/// that the limit it lowers is no other case's.
+fn sentinel_above_the_limit() {
+    let mut child = Command::new(std::env::current_exe().unwrap()).arg("--alone").stdin(Stdio::null()).spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if Instant::now() >= until {
+            // This case's own child, not reaped: its handle ends it.
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the case's process did not end within 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "the case in its own process: {status}");
+}
+
+/// The process of `sentinel_above_the_limit`: a free descriptor taken above 1500 (the soft
+/// limit raised to reach it, within the hard one), then the soft limit lowered to 1024, below
+/// it, and a worker started.
+fn alone() -> i32 {
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::fs::canonicalize(dir.path()).unwrap().join("high");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: reads this process's limit into a local struct.
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+    let floor: libc::c_int = 1500;
+    assert!(limit.rlim_max > 2048, "a hard descriptor limit above 2048 is needed: {}", limit.rlim_max);
+    let raised = libc::rlimit { rlim_cur: limit.rlim_cur.max(2048), rlim_max: limit.rlim_max };
+    // SAFETY: this process's own limit, within its hard limit.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) }, 0);
+    // SAFETY: the lowest free descriptor from `floor` on, a copy of one this process owns;
+    // F_DUPFD leaves close-on-exec clear on it.
+    let high = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, floor) };
+    assert!(high >= floor, "a free descriptor above {floor}: {high}");
+    let lowered = libc::rlimit { rlim_cur: 1024, rlim_max: limit.rlim_max };
+    // SAFETY: this process's own soft limit, below the descriptor it holds.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lowered) }, 0);
+    assert!(holds_file(std::process::id(), &path), "the check sees it in this process");
+    let mut c = Case::lead(Opts::default());
+    c.start_x();
+    let xdir = c.dir(&c.x());
+    for p in [sidecar_of(&xdir).unwrap(), harness_of(&xdir).unwrap()] {
+        assert!(!holds_file(p.0, &path), "a descriptor above the limit was inherited by {}", p.0);
+    }
+    drop(c);
+    0
+}
+
 /// The cases, by name.
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

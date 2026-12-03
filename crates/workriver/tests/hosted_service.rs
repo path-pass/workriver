@@ -133,11 +133,25 @@ impl World {
     }
 }
 
+impl World {
+    /// The hosts the service recorded as started, by pid and start time.
+    fn hosts(&self) -> Vec<(u32, u64)> {
+        self.kinds("agent.started").iter().filter_map(|e| Some((e["body"]["host"]["pid"].as_u64()? as u32, e["body"]["host"]["start"].as_u64()?))).collect()
+    }
+}
+
 impl Drop for World {
-    /// Hosts outlive their service by design: a test ends the ones it started (their agents
-    /// read the end of their input and exit with them).
+    /// Hosts outlive their service by design: a test ends the ones its service recorded
+    /// (their agents read the end of their input and exit with them), each by its pid and
+    /// start time through the one checked helper; never by a command line.
     fn drop(&mut self) {
-        let _ = Command::new("pkill").arg("-KILL").arg("-f").arg(format!("workriver host {}", self.home.join("agents").display())).status();
+        let hosts = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.hosts())) {
+            Ok(h) => h,
+            Err(_) => return eprintln!("the hosts to end cannot be read from the records: none is signalled"),
+        };
+        for (pid, start) in hosts {
+            workriver_sidecar::testing::signal_checked(pid, start, libc::SIGKILL);
+        }
     }
 }
 
@@ -357,8 +371,8 @@ fn a_leftover_process_is_listed_and_ended_only_by_the_user() {
     let out = listed(&mut user);
     assert!(running_part(&out).contains(&format!("  {escaped} ")) && out.contains("left over: none"), "{out}");
     // The host dies: its agent is stopped, and what it left is listed, never ended by itself.
-    let host = w.kinds("agent.started")[0]["body"]["host"]["pid"].as_u64().unwrap();
-    assert!(Command::new("kill").args(["-KILL", &host.to_string()]).status().unwrap().success());
+    let (pid, start) = w.hosts()[0];
+    assert!(workriver_sidecar::testing::signal_checked(pid, start, libc::SIGKILL), "the host, still that process");
     eventually("the agent is stopped", || show(&mut user, "w").contains(": stopped"));
     let out = listed(&mut user);
     assert!(out.contains(&format!("  {escaped} ")) && out.contains("its agent's host is gone") && out.contains("running: none"), "{out}");
