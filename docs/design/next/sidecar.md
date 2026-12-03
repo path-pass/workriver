@@ -2302,6 +2302,13 @@ the new frames (`take`, `more`, `used`). N2.1 is merged; what of it changes is 1
 | **N2.6** | Reminders, quota, the restart message in its two texts (decisions 90, 94), detection with models | Each row of runtime.md section 6 by a clock the test moves; no reminder twice; **one restart message for each generation above the first, by `resumed`, in the agent's place, and none for a first generation**; quota in, kept across a reconnect and a daemon restart (`hello.quota`), and out only on `ordinaryUsageAllowed: true` | The idle reminders and quota of the N2 row |
 | **N2.7** | The case table's sidecar cells end to end with a real sidecar and scripted Codex; measurements | Every Message, Approval and Operation cell of 4.1, 4.2, 4.5, 4.7, 4.8, 4.9, 4.12, 4.13; perf.md item 22; **the file's size with `raw`** (4.1); a sidecar's memory and idle CPU (the user asked for a lean sidecar with a budget: reported, with a budget proposed from the number) | "The case table's sidecar cells for real, with kills on disk" |
 
+**N2.5's daemon half is built by N4** ([page.md](page.md) 21.1, 21.3): approvals through
+`inputs` (slice A2), the output reads and `head` (slice A4), on the fake harness, and the
+cards on the page (slice P6). **N2.5 stays, as the acceptance of its row above with a
+real Codex**, after N2.4, A2, A4 and P6: the option sets through the card, a form's
+answer whole, a denied request's minute and what its end releases. It is not closed by
+N4's own acceptance.
+
 N2.1 before N2.2 (the daemon needs a sidecar to talk to); N2.3 and N2.4 after N2.2 in either
 order; N2.5 and N2.6 after N2.4 (quota and the model list are the adapter's); N2.7 last.
 N2.0 runs beside N2.1: nothing N2.1 builds waits for it.

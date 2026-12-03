@@ -230,6 +230,8 @@ binary depends on all five.
 | `sync` | `sync_state`; the sessions with peers; `meta.seen_hub_n`, `seen_hub_machine` | The page machine's pull and push; a peer's answers; the page machine number and what `workriver serve` checks | The entry (`/api/peer`), `link`, the user's commands |
 | `link` | The ssh children | Open the connection to a machine; open a fetch channel | `sync`; the entry's fetches |
 | `metrics` | Its own sample files | Sampling, alerts, history | The entry |
+| `views` (N4; [page.md](page.md) 21.2) | None | What one view of the page reads from several owners, assembled in one read view from their read functions: the left column with its counts, a page of a conversation with its states and names, "needs you", an agent's line with what waits, a line's diff. The five words of [inputs.md](inputs.md) 1.2 are one function here | The entry |
+| `files` (N4) | `attachment`; the bytes on disk | Attach in a post's unit; an attachment's row and bytes by its message's right | The entry |
 | `http` | The listening port; sign-in sessions; the change stream's subscribers | The routes; the static page | — |
 | `cli` | None | The command tree; calls the local API; prints. **`merge queue`, `merge turn` and `merge return` are not in the tree, in its help or in the embedded guides in this version** (the user's decision of 2026-12-02): their code in `cli` is commented out, not removed, and the local API routes stay | — |
 | `node` | None | Assembly only: opens the store, wires the modules, starts them | `main` |
@@ -268,6 +270,13 @@ binary depends on all five.
 `session/`, `content/`, `ui/`, `i18n/`. `app/` → domains → `content/`, `ui/`, `lib/`; only
 `api/` talks. Each view reads its own calls, in pages; the change stream says what changed
 and the page re-reads only that.
+
+**Until the cutover the new page is `frontend/web/src/next/`**, in the same package as the
+old one, with an entry of its own; what both use (`ui/`, `content/`, `lib/`, `i18n/`,
+`attachments/`, `session/`) is one copy. At the cutover the old folders go and `src/next/*`
+moves up one level ([page.md](page.md) 21.4). **The desktop client is `frontend/desktop/`**,
+a Tauri 2 application in a Cargo workspace of its own: the repository's workspace does not
+build it, and it depends on none of the crates of 4.2 ([client.md](client.md)).
 
 ### 4.5 Storage behind ports **[one-way]** (the user's decisions 67 and 70)
 
