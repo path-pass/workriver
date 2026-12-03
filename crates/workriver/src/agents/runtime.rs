@@ -172,8 +172,8 @@ impl Swept {
 
 /// What goes into the daemon's one queue (runtime.md 12.1 item 4, 12.8). The entry makes
 /// `Connected` and `Frame` from an authenticated connection, and `Disconnected`; the runtime
-/// reports a child's exit and a sweep's completion; `Changed` and `Deadline` are the
-/// daemon's own. `Changed` names no agent: the consumer's pass reads the rows.
+/// reports a child's exit and a sweep's completion; `Changed`, `WalkOn` and `Deadline` are
+/// the daemon's own. `Changed` names no agent: the consumer's pass reads the rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// A sidecar said `hello` on `conn`; its agent and generation are its token's, as the
@@ -187,6 +187,9 @@ pub enum Event {
     ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },
     /// Rows were committed: the store's change notice.
     Changed,
+    /// The consumer's walk over what this machine keeps is not at its end: it goes on from
+    /// where it stands (no rows need have changed).
+    WalkOn,
     /// The consumer's deadline for that agent: observe again.
     Deadline { agent: AgentId },
     Swept(Swept),

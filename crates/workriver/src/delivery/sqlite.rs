@@ -57,7 +57,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX delivery_unclaimed ON delivery(owner, recipient, project_id, ifnull(intent_id, ''), arrival_no) WHERE state = 'unclaimed';
          CREATE INDEX delivery_turn ON delivery(owner, agent_id, handed_to, taken_in, arrival_no) WHERE taken_in IS NOT NULL;
          CREATE INDEX delivery_movable ON delivery(owner, arrival_no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
-         CREATE INDEX delivery_in_progress ON delivery(owner, agent_id, handed_to) WHERE state IN ('handed', 'taken');
+         CREATE INDEX delivery_in_progress ON delivery(owner, agent_id, handed_to) WHERE state IN ('handed', 'taken') AND kind <> 'close';
          CREATE INDEX delivery_open_close ON delivery(owner, agent_id, generation) WHERE kind = 'close' AND state IN ('waiting', 'handed');
          CREATE INDEX delivery_waiting_key ON delivery(owner, agent_id, ifnull(generation, -1)) WHERE state = 'waiting';
          CREATE INDEX delivery_user_close ON delivery(owner, project_id, closed_try) WHERE kind = 'close' AND by = 'human' AND state IN ('waiting', 'handed', 'effect');
@@ -89,8 +89,9 @@ struct Arm {
 }
 
 /// The arms of `owing`: what is in progress handed to a generation (a close's is the close
-/// arm's), a close open for a generation, and what waits (an answer's or a stop's generation,
-/// a message's none, as -1).
+/// arm's, and the in-progress index holds no close, so a seek of this arm never passes over
+/// closes), a close open for a generation, and what waits (an answer's or a stop's
+/// generation, a message's none, as -1).
 const OWING: [Arm; 3] = [
     Arm {
         same: "SELECT agent_id, handed_to FROM delivery INDEXED BY delivery_in_progress
@@ -523,15 +524,15 @@ impl Port for Sqlite {
             .collect()
     }
 
-    fn withdrawn(&self, _: Own, view: &View<'_>, side: &Side, limit: u32) -> Result<Vec<Delivery>, Fault> {
+    fn withdrawn(&self, _: Own, view: &View<'_>, side: &Side, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault> {
         rows(
             view.conn(),
             &format!(
                 "SELECT {D_COLUMNS} FROM delivery d INDEXED BY delivery_movable JOIN message m ON m.id = d.thing_id
-                  WHERE d.owner = ?1 AND d.kind = 'message' AND d.state IN ('waiting', 'unclaimed') AND m.void_at IS NOT NULL
-                  ORDER BY d.arrival_no LIMIT ?2"
+                  WHERE d.owner = ?1 AND d.kind = 'message' AND d.state IN ('waiting', 'unclaimed') AND m.void_at IS NOT NULL AND d.arrival_no > ?2
+                  ORDER BY d.arrival_no LIMIT ?3"
             ),
-            params![owner(side), limit],
+            params![owner(side), after.unwrap_or(i64::MIN), limit],
         )
     }
 

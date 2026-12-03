@@ -212,8 +212,11 @@ impl T {
     pub fn after(&self, h: Handled) {
         self.failures.borrow_mut().extend(h.failures);
         self.deadlines.borrow_mut().extend(h.deadlines);
-        if h.walk_on || h.pass_again {
+        if h.pass_again {
             self.changed.store(true, Ordering::SeqCst);
+        }
+        if h.walk_on && !self.queue.borrow().contains(&Event::WalkOn) {
+            self.queue.borrow_mut().push_back(Event::WalkOn);
         }
     }
 

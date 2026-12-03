@@ -258,6 +258,40 @@ pub enum Of {
     Role { role: Recipient, project: ProjectId, intent: Option<IntentId> },
 }
 
+/// One page of a bounded read and where the next one starts: `next` is none only when the read
+/// reached the end. A caller goes on from `next` and never infers the end from how many items
+/// came; a provider that reads fewer than it was asked says so here, never silently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paged<T, C> {
+    pub items: Vec<T>,
+    pub next: Option<C>,
+}
+
+impl<T, C> Paged<T, C> {
+    /// A page from `items` read with one more than `limit` asked: that one, if it came, says
+    /// another page follows `key` of the last kept.
+    pub(crate) fn of(mut items: Vec<T>, limit: u32, key: impl Fn(&T) -> C) -> Paged<T, C> {
+        let next = if items.len() > limit as usize {
+            items.truncate(limit as usize);
+            items.last().map(key)
+        } else {
+            None
+        };
+        Paged { items, next }
+    }
+}
+
+/// A key of what is owed: an agent and a generation (none: a message waiting for the agent).
+pub type OwingKey = (AgentId, Option<u32>);
+
+/// A role's channel with a message unclaimed.
+pub type Channel = (Recipient, ProjectId, Option<IntentId>);
+
+/// How many a bounded read of this module gives in one page, whatever more is asked.
+fn bounded(limit: u32) -> u32 {
+    limit.clamp(1, PAGE)
+}
+
 /// A message addressed to a side, as arrival reads it: from which source, and whether it has
 /// its row there already.
 #[derive(Clone, Debug)]
@@ -558,14 +592,18 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// Every record read counts, those that arrived before included, so a read is bounded
     /// whatever lies behind a message that cannot arrive yet. Each arrives in its own unit
     /// ([`Deliveries::arrive_message`]).
-    pub fn to_arrive(&self, view: &B::View<'_>, side: &Side, source: Source, from: Option<i64>, limit: u32) -> Result<Vec<ToArrive>, Error> {
-        let batch = self.chat.addressed(view, side, source, from.map(workriver_chat::Seen), limit.clamp(1, PAGE)).map_err(chat_fault)?;
+    pub fn to_arrive(&self, view: &B::View<'_>, side: &Side, source: Source, from: Option<i64>, limit: u32) -> Result<Paged<ToArrive, i64>, Error> {
+        let limit = bounded(limit);
+        let mut batch = self.chat.addressed(view, side, source, from.map(workriver_chat::Seen), limit + 1).map_err(chat_fault)?;
+        let more = batch.len() > limit as usize;
+        batch.truncate(limit as usize);
         let mut out = Vec::with_capacity(batch.len());
         for a in batch {
             let here = self.b.get(O, view, side, &message_thing(&a.message)?)?.is_some();
             out.push(ToArrive { source, addressed: a, here });
         }
-        Ok(out)
+        let next = out.last().filter(|_| more).map(|t| t.addressed.mark.0);
+        Ok(Paged { items: out, next })
     }
 
     /// One message's arrival (rows 6 to 6c) on the unit's side, once; the bound of its source
@@ -622,15 +660,15 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         for &source in Self::sources(project_current) {
             let mut from = self.b.seen(O, B::view(unit), &side, source)?;
             while left > 0 {
-                let list = self.to_arrive(B::view(unit), &side, source, from, left.min(PAGE))?;
-                for t in &list {
+                let page = self.to_arrive(B::view(unit), &side, source, from, left.min(PAGE))?;
+                for t in &page.items {
                     let got = self.arrive_message(unit, t, true)?;
                     done.more.extend(got.more);
                 }
-                left -= list.len() as u32;
-                match list.last() {
-                    Some(last) if list.len() == PAGE as usize => from = Some(last.addressed.mark.0),
-                    _ => break,
+                left -= page.items.len() as u32;
+                match page.next {
+                    Some(n) => from = Some(n),
+                    None => break,
                 }
             }
         }
@@ -639,8 +677,10 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
 
     /// The deliveries on `side` whose take-back the reaction has left to do (section 4.2):
     /// at most `limit`, each ended in its own unit ([`Deliveries::take_back`]).
-    pub fn withdrawn(&self, view: &B::View<'_>, side: &Side, limit: u32) -> Result<Vec<ThingId>, Fault> {
-        Ok(self.b.withdrawn(O, view, side, limit.min(PAGE))?.into_iter().map(|d| d.thing).collect())
+    pub fn withdrawn(&self, view: &B::View<'_>, side: &Side, after: Option<i64>, limit: u32) -> Result<Paged<ThingId, i64>, Fault> {
+        let limit = bounded(limit);
+        let page = Paged::of(self.b.withdrawn(O, view, side, after, limit + 1)?, limit, |d| d.arrival_no);
+        Ok(Paged { items: page.items.into_iter().map(|d| d.thing).collect(), next: page.next })
     }
 
     /// Arrival of an answer, a stop or a close (rows 6 to 6c), in the caller's unit of the
@@ -683,8 +723,10 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// A role's `unclaimed` messages in a channel on `side`, at most `limit` after `after`
     /// (their arrival numbers): each is claimed, or ended, in its own unit
     /// ([`Deliveries::claim_one`]).
-    pub fn unclaimed(&self, view: &B::View<'_>, side: &Side, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault> {
-        self.b.unclaimed(O, view, side, role, project, intent, after, limit.min(PAGE))
+    #[allow(clippy::too_many_arguments)]
+    pub fn unclaimed(&self, view: &B::View<'_>, side: &Side, role: &Recipient, project: &ProjectId, intent: Option<&IntentId>, after: Option<i64>, limit: u32) -> Result<Paged<Delivery, i64>, Fault> {
+        let limit = bounded(limit);
+        Ok(Paged::of(self.b.unclaimed(O, view, side, role, project, intent, after, limit + 1)?, limit, |d| d.arrival_no))
     }
 
     /// Every `unclaimed` message of a channel claimed or ended, all in the caller's one unit (a
@@ -695,15 +737,15 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
         let mut after = None;
         loop {
             let page = self.unclaimed(B::view(unit), &side, role, project, intent, after, PAGE)?;
-            for d in &page {
+            for d in &page.items {
                 let got = self.claim_one(unit, &d.thing)?;
                 done.more.extend(got.more);
                 done.sweep.extend(got.sweep);
             }
-            if page.len() < PAGE as usize {
-                return Ok(done);
+            match page.next {
+                Some(n) => after = Some(n),
+                None => return Ok(done),
             }
-            after = page.last().map(|d| d.arrival_no);
         }
     }
 
@@ -823,7 +865,7 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     pub fn take_backs(&self, unit: &mut B::Unit<'_>, limit: u32) -> Result<Done, Error> {
         let side = self.b.unit_side(O, unit);
         let mut done = Done::default();
-        for mut d in self.b.withdrawn(O, B::view(unit), &side, limit.min(PAGE))? {
+        for mut d in self.b.withdrawn(O, B::view(unit), &side, None, limit.min(PAGE))? {
             self.apply(unit, &mut d, &Event::TakeBack, &mut done)?;
         }
         Ok(done)
@@ -1154,8 +1196,9 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     /// delivery that has not ended (in progress, a close open, an answer or a stop waiting),
     /// and each agent with a message waiting (no generation). The pass reads the agent's row
     /// to know whether its object is gone.
-    pub fn owing(&self, view: &B::View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault> {
-        self.b.owing(O, view, side, after, limit.min(PAGE))
+    pub fn owing(&self, view: &B::View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Paged<OwingKey, OwingKey>, Fault> {
+        let limit = bounded(limit);
+        Ok(Paged::of(self.b.owing(O, view, side, after, limit + 1)?, limit, Clone::clone))
     }
 
     /// Whether something other than a close is in progress handed to `agent`'s `generation` on
@@ -1177,8 +1220,9 @@ impl<B: DeliveryStore + ChatStore + ProjectsStore> Deliveries<'_, B> {
     }
 
     /// The channels with a role's message `unclaimed` on `side`, page by page after `after`.
-    pub fn roles_unclaimed(&self, view: &B::View<'_>, side: &Side, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault> {
-        self.b.roles_unclaimed(O, view, side, after, limit.min(PAGE))
+    pub fn roles_unclaimed(&self, view: &B::View<'_>, side: &Side, after: Option<&Channel>, limit: u32) -> Result<Paged<Channel, Channel>, Fault> {
+        let limit = bounded(limit);
+        Ok(Paged::of(self.b.roles_unclaimed(O, view, side, after, limit + 1)?, limit, Clone::clone))
     }
 
     /// Row 17a: what was handed to the agent's `generation` on a former page machine cannot

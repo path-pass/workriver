@@ -84,6 +84,8 @@ pub struct Queue {
     events: VecDeque<Queued>,
     /// The one "rows changed" pending, if any.
     wake: Wake,
+    /// The walk's continuation is in the queue (at most one).
+    walking: bool,
     /// Each connection's share of the queue.
     shares: HashMap<Conn, Arc<Semaphore>>,
     deadlines: HashMap<AgentId, Instant>,
@@ -147,6 +149,9 @@ impl Queue {
             // Cleared before the pass reads: a commit during it queues the next one.
             self.wake = Wake::None;
         }
+        if q.event == Event::WalkOn {
+            self.walking = false;
+        }
         Some(q.event)
     }
 
@@ -179,8 +184,10 @@ impl Queue {
         for agent in &h.deadlines {
             self.deadlines.insert(agent.clone(), now + t.observe_again);
         }
-        if h.walk_on {
-            self.wake();
+        if h.walk_on && !self.walking {
+            // The walk goes on: not a change of rows, which the store's notice alone says.
+            self.walking = true;
+            self.events.push_back(Queued { event: Event::WalkOn, _share: None });
         }
         if h.pass_again {
             if self.wake == Wake::None {
@@ -392,7 +399,7 @@ where
             }
         }
         let Some(event) = shared.next() else { return };
-        let pass = event == Event::Changed;
+        let pass = matches!(event, Event::Changed | Event::WalkOn);
         let c = consumer.as_mut().expect("a consumer has begun");
         match catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event))) {
             Ok(h) => {
@@ -469,5 +476,22 @@ mod tests {
         shared.after(Handled::default(), &t, true);
         shared.after(failed(), &t, true);
         assert!(delay(&shared) <= Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_walk_goes_on_by_its_own_continuation_which_is_no_change_of_rows() {
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) };
+        let t = Timings::default();
+        let walking = || Handled { walk_on: true, ..Handled::default() };
+        shared.after(walking(), &t, true);
+        shared.after(walking(), &t, true);
+        assert_eq!(shared.next(), Some(Event::WalkOn));
+        assert_eq!(shared.lock().events.len(), 0, "one continuation at most");
+        assert_eq!(shared.lock().wake, Wake::None, "no rows-changed pending");
+        // A commit meanwhile is a change of its own.
+        shared.after(walking(), &t, true);
+        shared.lock().changed();
+        assert_eq!(shared.next(), Some(Event::WalkOn));
+        assert_eq!(shared.next(), Some(Event::Changed));
     }
 }

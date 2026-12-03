@@ -376,6 +376,11 @@ that file each time the rows change, and no new generation of the agent is claim
 cancellation: what waits for the agent goes on to its next generation. A close of the dead
 generation is rows 18 and 18a and needs no file.
 
+The wait stays (the manager's decision of 2026-12-03, told to the user; [README.md](README.md)
+3.4): nothing ends it but the read. It is short in practice: a team is on one machine, and the
+sender's row comes from the same machine as its message. A stream known lost for good is the
+emergency takeover's (N6), which will say how such a file is settled.
+
 ## 6. The order
 
 B6: **the smaller order number first; with equal order numbers, the smaller arrival

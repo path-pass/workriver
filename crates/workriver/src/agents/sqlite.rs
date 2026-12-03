@@ -58,7 +58,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since, owner));
          CREATE TABLE agent_position(agent_id TEXT NOT NULL, stream TEXT NOT NULL, generation INTEGER NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (agent_id, stream));
          CREATE TABLE agent_stuck(agent_id TEXT NOT NULL PRIMARY KEY, file TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, bindings INTEGER NOT NULL, error TEXT NOT NULL);
-         CREATE TABLE agent_unread(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL);",
+         CREATE TABLE agent_unread(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0);
+         CREATE INDEX agent_unread_owed ON agent_unread(agent_id) WHERE read = 0;",
     )
 }
 
@@ -556,7 +557,7 @@ impl Port for Sqlite {
 
     fn unread(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<u32>, Fault> {
         view.conn()
-            .prepare_cached("SELECT generation FROM agent_unread WHERE agent_id = ?1")
+            .prepare_cached("SELECT generation FROM agent_unread WHERE agent_id = ?1 AND read = 0")
             .and_then(|mut st| st.query_row(params![agent.as_str()], |r| r.get::<_, i64>(0)).optional())
             .map_err(fault)?
             .map(|g| u32::try_from(g).map_err(|_| broken("agent_unread", "a generation")))
@@ -564,7 +565,7 @@ impl Port for Sqlite {
     }
 
     fn unread_page(&self, _: Own, view: &View<'_>, after: Option<&AgentId>, limit: u32) -> Result<Vec<(AgentId, u32)>, Fault> {
-        let mut st = view.conn().prepare_cached("SELECT agent_id, generation FROM agent_unread WHERE agent_id > ?1 ORDER BY agent_id LIMIT ?2").map_err(fault)?;
+        let mut st = view.conn().prepare_cached("SELECT agent_id, generation FROM agent_unread INDEXED BY agent_unread_owed WHERE read = 0 AND agent_id > ?1 ORDER BY agent_id LIMIT ?2").map_err(fault)?;
         let rows = st
             .query_map(params![after.map_or("", |a| a.as_str()), limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
             .map_err(fault)?
@@ -577,15 +578,18 @@ impl Port for Sqlite {
 
     fn put_unread(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault> {
         unit.conn()
-            .prepare_cached("INSERT INTO agent_unread(agent_id, generation) VALUES (?1, ?2) ON CONFLICT(agent_id) DO UPDATE SET generation = excluded.generation")
+            .prepare_cached(
+                "INSERT INTO agent_unread(agent_id, generation, read) VALUES (?1, ?2, 0)
+                 ON CONFLICT(agent_id) DO UPDATE SET generation = excluded.generation, read = 0 WHERE agent_unread.generation <> excluded.generation",
+            )
             .and_then(|mut st| st.execute(params![agent.as_str(), generation]))
             .map_err(fault)?;
         Ok(())
     }
 
-    fn drop_unread(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault> {
+    fn read_to_end(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, generation: u32) -> Result<(), Fault> {
         unit.conn()
-            .prepare_cached("DELETE FROM agent_unread WHERE agent_id = ?1 AND generation = ?2")
+            .prepare_cached("UPDATE agent_unread SET read = 1 WHERE agent_id = ?1 AND generation = ?2")
             .and_then(|mut st| st.execute(params![agent.as_str(), generation]))
             .map_err(fault)?;
         Ok(())

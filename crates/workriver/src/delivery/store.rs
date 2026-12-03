@@ -148,7 +148,7 @@ pub trait Port: Backend {
     /// At most `limit` message deliveries on the side that can still move (`waiting`,
     /// `unclaimed`) and whose take-back was asked: what the reaction to take-backs has left to
     /// do, so a bounded pass always makes progress.
-    fn withdrawn(&self, own: Own, view: &Self::View<'_>, side: &Side, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    fn withdrawn(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
     /// How far arrival on `side` has looked in a source of messages (`delivery_seen`): a
     /// fact about (side, source).
     fn seen(&self, own: Own, view: &Self::View<'_>, side: &Side, source: Source) -> Result<Option<i64>, Fault>;
