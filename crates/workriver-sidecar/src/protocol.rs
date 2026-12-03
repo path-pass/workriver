@@ -85,6 +85,10 @@ pub enum Unwritten {
     /// given all the same, no attempt is made and its object is not gone, so it waits again
     /// (B4, row 14a).
     InProgress,
+    /// A stop read for the running span while no harness turn the harness has named runs in
+    /// it (decision 137; sidecar.md 4.4, 4.5): there is nothing the sidecar can interrupt now.
+    /// No attempt is made and the object is not gone: it waits again (row 14a).
+    NothingToStop,
 }
 
 /// A request possibly given and not confirmed.

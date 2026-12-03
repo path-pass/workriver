@@ -25,7 +25,15 @@ serde_json.workspace = true
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
-axum = "0.8.9"
+# `ws`: the sidecar's WebSocket (`GET /api/sidecar`, sidecar.md 3.1). It builds on
+# tokio-tungstenite 0.29, the one the sidecar's client already brings, and sha1 (in the lock
+# file already); it adds one crate, base64 0.22.1 (MIT OR Apache-2.0), beside the 0.23 that
+# ureq brings. Turned down: a WebSocket server of our own over hyper's upgrade (the
+# handshake and framing again).
+axum = { version = "0.8.9", features = ["ws"] }
+# The halves of a sidecar's WebSocket (agents/sidecars.rs); already in the lock file, through
+# axum and the sidecar crate. The same version and features as the sidecar's.
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 # axum's body trait (axum names it HttpBody but not its Frame): server/http/drain.rs.
 # Already in the lock file, through axum.
 http-body = "1.0.1"
@@ -66,3 +74,8 @@ stand-in = ["workriver-sidecar/testing"]
 jsonschema = { version = "0.61.2", default-features = false }
 workriver = { path = ".", features = ["stand-in"] }
 
+# N2.2's acceptance through real sidecar processes (sidecar.md 14.1.1): one test binary with a
+# main of its own, which is also the sidecar, the fake harness and a daemon that is killed.
+[[test]]
+name = "process"
+harness = false

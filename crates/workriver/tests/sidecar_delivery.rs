@@ -673,28 +673,6 @@ fn row_22() {
     echo(&w, M1, "h1");
     w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
     w.expect_why("22", M1, Some(Taken), NoEffect, Reason::NoOutput);
-    // A turn's end is evidence for every delivery echoed in it: a late echo of an earlier
-    // message in the same turn, before or after the current one's, takes nothing from it.
-    for late_first in [false, true] {
-        let w = World::idle();
-        w.message(M1, 1);
-        // The user stops the span the write began; the adapter finds nothing to interrupt.
-        w.stop("s1", 1);
-        assert_eq!(w.state(M1), Unknown);
-        w.message(M2, 1);
-        assert_eq!(w.state(M2), Handed);
-        started(&w, "h1");
-        if late_first {
-            echo(&w, M1, "h1");
-            echo(&w, M2, "h1");
-        } else {
-            echo(&w, M2, "h1");
-            echo(&w, M1, "h1");
-        }
-        w.line(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-        w.expect_why("22", M2, Some(Taken), NoEffect, Reason::NoOutput);
-        assert_eq!(w.state(M1), Unknown, "a late echo alone moves nothing");
-    }
     // A stop written, and its turn ended another way (decision 120).
     let w = World::idle();
     started(&w, "h1");
@@ -724,8 +702,9 @@ fn row_23() {
 fn row_25() {
     let w = World::idle();
     w.message(M1, 1);
-    // The user stops the span the write began, and the adapter finds nothing to interrupt.
-    w.stop("s1", 1);
+    // In doubt by a close (a stop settles no prompt, decision 137); the harness is being
+    // ended and what it still says is read.
+    w.close_as("c1");
     assert_eq!(w.state(M1), Unknown);
     started(&w, "h1");
     echo(&w, M1, "h1");
@@ -831,6 +810,11 @@ struct Harness {
     written: usize,
     /// The core knows the quota used up.
     quota: bool,
+    /// The harness turn the harness has named and that runs, by the test's own reading of
+    /// sidecar.md 4.5 (decision 137): a `take` states the span only while there is one; and
+    /// the span each harness turn was first named in.
+    named: Option<String>,
+    named_in: HashMap<String, Option<u32>>,
 }
 
 /// What the sidecar's latest `take` said, as the daemon heard it.
@@ -899,7 +883,37 @@ impl History {
             Some("quota_back") => self.h.quota = false,
             _ => {}
         }
+        let t = v["t"].as_str().unwrap_or_default().to_owned();
+        let known = v["turn"].as_str().map(|h| (h.to_owned(), self.h.named_in.get(h).copied()));
         self.w.line(v);
+        // What names a harness turn (4.5): `started` of a turn that is not of an ended span;
+        // the echo or a request of a turn not seen before. Its `ended` ends it.
+        if let Some((h, seen)) = known {
+            let open = self.open_span();
+            match (t.as_str(), seen) {
+                ("started", Some(span)) if span != open => {}
+                ("started", _) | ("echo" | "request", None) => {
+                    self.h.named_in.entry(h.clone()).or_insert(open);
+                    self.h.named = Some(h);
+                }
+                ("ended", _) if self.h.named.as_deref() == Some(h.as_str()) => self.h.named = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// The span that runs, by the file's rows of the present generation.
+    fn open_span(&self) -> Option<u32> {
+        let rows = all_rows(&self.w.file());
+        let mut turn = None;
+        for r in rows.iter().filter(|r| r.generation == self.w.g.get()) {
+            match (r.kind.as_str(), r.body["phase"].as_str()) {
+                ("turn", Some("started")) => turn = Some(r.turn),
+                ("turn", Some("ended")) if Some(r.turn) == turn => turn = None,
+                _ => {}
+            }
+        }
+        turn
     }
 
     fn turn(&mut self) -> String {
@@ -1084,8 +1098,10 @@ impl History {
         }
         let settled: HashSet<u64> = mine.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
         let open: Vec<u64> = mine.iter().filter(|r| r.kind == "request" && !settled.contains(&r.seq)).map(|r| r.seq).collect();
-        let (turn, open) = if up { (turn, open) } else { (None, Vec::new()) };
-        let want = Take { free: up && turn.is_none() && !self.h.quota, turn, open };
+        let (span, open) = if up { (turn, open) } else { (None, Vec::new()) };
+        // The span is stated only while a harness turn named in it runs (decision 137).
+        let turn = span.filter(|_| self.h.named.as_ref().is_some_and(|h| self.h.named_in.get(h).copied().flatten() == span));
+        let want = Take { free: up && span.is_none() && !self.h.quota, turn, open };
         assert_eq!(self.take(), Some(want), "[take] seed {}: the latest take is not the situation", self.seed);
     }
 

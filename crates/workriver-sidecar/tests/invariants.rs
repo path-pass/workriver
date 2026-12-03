@@ -201,6 +201,11 @@ struct History {
     handed: u64,
     taken: u64,
     early: Option<u64>,
+    /// The harness turn the harness has named and that runs, by the test's own reading of
+    /// 4.5 (decision 137): a `take` states the span only while there is one; and the span
+    /// each harness turn was first named in.
+    named: Option<String>,
+    named_in: HashMap<String, Option<u32>>,
 }
 
 /// Whether a committed transaction says a close is under way (6.1 steps 1 and 2).
@@ -293,6 +298,8 @@ impl History {
             handed: 0,
             taken: 0,
             early: None,
+            named: None,
+            named_in: HashMap::new(),
         }
     }
 
@@ -401,7 +408,22 @@ impl History {
             _ => {}
         }
         self.durable = false;
+        let known = v["turn"].as_str().map(|h| (h.to_owned(), self.named_in.get(h).copied()));
         self.input(Input::Line(line));
+        // What names a harness turn (4.5): `started` of a turn that is not of an ended span;
+        // the echo or a request of a turn not seen before. Its `ended` ends it.
+        if let Some((h, seen)) = known {
+            let open = self.open_span();
+            match (t.as_str(), seen) {
+                ("started", Some(span)) if span != open => {}
+                ("started", _) | ("echo" | "request", None) => {
+                    self.named_in.entry(h.clone()).or_insert(open);
+                    self.named = Some(h);
+                }
+                ("ended", _) if self.named.as_deref() == Some(h.as_str()) => self.named = None,
+                _ => {}
+            }
+        }
         if t == "quota_back" {
             self.check_quota_back();
         }
@@ -1357,18 +1379,26 @@ impl History {
         if !up {
             return None;
         }
+        let span = self.open_span();
+        // The span is stated only while a harness turn named in it runs (decision 137).
+        let turn = span.filter(|_| self.named.as_ref().is_some_and(|h| self.named_in.get(h).copied().flatten() == span));
+        let settled: HashSet<u64> = mine.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
+        let open: Vec<u64> = mine.iter().filter(|r| r.kind == "request" && !settled.contains(&r.seq)).map(|r| r.seq).collect();
+        let quota = mine.iter().rev().find(|r| r.kind == "quota").is_some_and(|_| self.h.quota);
+        Some((span.is_none() && !quota, turn, open))
+    }
+
+    /// The span that runs, by the rows: the last begun and not ended.
+    fn open_span(&self) -> Option<u32> {
         let mut turn = None;
-        for r in &mine {
+        for r in all_rows(&self.r).iter().filter(|r| r.generation == self.generation) {
             match (r.kind.as_str(), r.body["phase"].as_str()) {
                 ("turn", Some("started")) => turn = Some(r.turn),
                 ("turn", Some("ended")) if Some(r.turn) == turn => turn = None,
                 _ => {}
             }
         }
-        let settled: HashSet<u64> = mine.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
-        let open: Vec<u64> = mine.iter().filter(|r| r.kind == "request" && !settled.contains(&r.seq)).map(|r| r.seq).collect();
-        let quota = mine.iter().rev().find(|r| r.kind == "quota").is_some_and(|_| self.h.quota);
-        Some((turn.is_none() && !quota, turn, open))
+        turn
     }
 
     /// A take follows every change of situation: bound, with room in the window, the latest

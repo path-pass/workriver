@@ -138,6 +138,25 @@ impl Node {
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered: Arc::default(), chat, posts, merge_posts }
     }
 
+    /// A node over a store another assembly opened (`workriver::node`'s, in the process
+    /// tests): its data directory, its store and chat, and the stand-in it was given.
+    pub fn over(dir: TempDir, me: MachineId, b: &'static Sqlite, chat: &'static Chat<Sqlite>, stand: &'static Stand, remembered: Arc<Mutex<Option<PageMachine>>>) -> Node {
+        let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
+        let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, counter: stand }));
+        Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered, chat, posts, merge_posts }
+    }
+
+    /// The stand-in for the modules not built yet, over a store and chat.
+    pub fn stand(b: &'static Sqlite, chat: &'static Chat<Sqlite>, data: &std::path::Path) -> &'static Stand {
+        Box::leak(Box::new(Stand { b, chat, data: data.to_path_buf(), panic_once: Default::default(), panic_posts: Default::default() }))
+    }
+
+    /// This machine as `here`, reading what `remembered` holds.
+    pub fn here_of(me: &MachineId, remembered: &Arc<Mutex<Option<PageMachine>>>, service_runs: bool) -> Here<Sqlite> {
+        let remembered = Arc::clone(remembered);
+        Here { me: me.clone(), service_runs, remembered: Box::new(move |_| Ok(remembered.lock().unwrap().clone())) }
+    }
+
     fn here(&self, service_runs: bool) -> Here<Sqlite> {
         let remembered = Arc::clone(&self.remembered);
         Here { me: self.me.clone(), service_runs, remembered: Box::new(move |_| Ok(remembered.lock().unwrap().clone())) }
@@ -211,7 +230,7 @@ impl Node {
 
     /// A second connection that writes behind the store's back: damage, as a test makes it.
     pub fn raw(&self) -> rusqlite::Connection {
-        rusqlite::Connection::open(self.dir.path().join("workriver.sqlite")).unwrap()
+        rusqlite::Connection::open(self.stand.data.join("workriver.sqlite")).unwrap()
     }
 
     /// How many packets each stream has: (P, this machine's).

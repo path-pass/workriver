@@ -53,6 +53,9 @@ pub struct Launch {
     pub intent: Option<IntentId>,
     pub name: String,
     pub harness: String,
+    /// The harness's executable on this machine (`machine_harness.path`), read in the unit that
+    /// issues the tokens: the runtime reads no store (sidecar.md 12.1). None: not installed.
+    pub harness_path: Option<String>,
     pub model: Option<String>,
     pub dir: String,
     pub approvals: Approvals,
@@ -71,6 +74,7 @@ impl fmt::Debug for Launch {
             .field("generation", &self.generation)
             .field("role", &self.role)
             .field("harness", &self.harness)
+            .field("harness_path", &self.harness_path)
             .field("model", &self.model)
             .field("dir", &self.dir)
             .finish_non_exhaustive()
@@ -145,14 +149,17 @@ pub enum SweepTarget {
     Marker { agent: AgentId, generation: u32 },
 }
 
-/// A sweep's completion (runtime.md 12.8), an event of the daemon's one queue. For a close it
-/// names the agent and generation whose marker was swept; a user's sweep names none and
-/// settles that order by its action id (`inputs`').
+/// A sweep's completion (runtime.md 12.8), an event of the daemon's one queue. `of`: the agent
+/// and generation it was for (a close's marker sweep); a user's sweep names none and settles
+/// that order by its action id (`inputs`'). A sweep that was started always ends in exactly
+/// one `Swept` (sidecar.md 12.2): `failed` says why it did not run to its end, and then
+/// `outcome` says nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Swept {
-    pub close: Option<(AgentId, u32)>,
+    pub of: Option<(AgentId, u32)>,
     pub action: ActionId,
     pub outcome: Vec<(Process, ProcessOutcome)>,
+    pub failed: Option<String>,
 }
 
 impl Swept {
@@ -172,8 +179,8 @@ impl Swept {
 
 /// What goes into the daemon's one queue (runtime.md 12.1 item 4, 12.8). The entry makes
 /// `Connected` and `Frame` from an authenticated connection, and `Disconnected`; the runtime
-/// reports a child's exit and a sweep's completion; `Changed`, `WalkOn` and `Deadline` are
-/// the daemon's own. `Changed` names no agent: the consumer's pass reads the rows.
+/// sends a child's exit, a sweep's completion and `Look`; `Changed`, `WalkOn` and `LaunchDue`
+/// are the daemon's own, and so is `Look` from the shell's timer. `Changed` names no agent: the consumer's pass reads the rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// A sidecar said `hello` on `conn`; its agent and generation are its token's, as the
@@ -190,8 +197,12 @@ pub enum Event {
     /// The consumer's walk over what this machine keeps is not at its end: it goes on from
     /// where it stands (no rows need have changed).
     WalkOn,
-    /// The consumer's deadline for that agent: observe again.
-    Deadline { agent: AgentId },
+    /// Look at this agent again: the shell's timer after a step of the consumer's own that did
+    /// not complete, or the runtime's word after `NotKnown` (sidecar.md 2.6: whatever answered
+    /// `NotKnown` owes the next look).
+    Look { agent: AgentId },
+    /// The launch timer of that generation ran out (sidecar.md 2.7).
+    LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
     /// Things arrived for these agents outside the consumer (a command's stop or close): their
     /// bound sidecars are told `more`.
@@ -204,6 +215,10 @@ pub trait Runtime: Send + Sync {
     /// Starts the sidecar child of a claimed launch. Returns when the child is started or
     /// could not be; what the sidecar does, and the child's exit, come as events.
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail>;
+    /// Ends the sidecar child this runtime holds for that generation, by its handle (KILL), and
+    /// returns without waiting; the exit comes as [`Event::ChildExited`]. It holds none (after a
+    /// daemon's restart): nothing (sidecar.md 12.1; decision 88).
+    fn kill(&self, agent: &AgentId, generation: u32);
     /// Writes one frame to a connection and returns. `false`: that connection is gone.
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool;
     /// Ends a connection (runtime.md 12.1 item 4, 12.3); its sidecar says `hello` again.
@@ -211,7 +226,9 @@ pub trait Runtime: Send + Sync {
     /// Ends every sidecar connection, those yet to bind included: a consumer that panicked
     /// is begun again as at the daemon's start (runtime.md 12.7).
     fn hang_up_all(&self);
-    /// What this machine shows of a generation with no connection: a local observation.
+    /// What this machine shows of a generation with no connection: a local observation, never a
+    /// wait. With `NotKnown` it has arranged the event that brings the next look (sidecar.md
+    /// 2.6): the child's exit, the lock's thread, or its own timer, as [`Event::Look`].
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// What the file of a generation known dead shows of one action (sidecar.md 4.2, its one
     /// reader of an action row).
@@ -220,7 +237,8 @@ pub trait Runtime: Send + Sync {
     /// bounded page (sidecar.md 4.2 step 1). `Err`: the file cannot be read.
     fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String>;
     /// Starts a sweep on this machine, under `action` (the machine's record keeps it one
-    /// effect). Its completion comes back as [`Event::Swept`].
+    /// effect). It always ends in exactly one [`Event::Swept`], its failure included (sidecar.md
+    /// 12.2).
     fn sweep(&self, action: &ActionId, target: &SweepTarget);
 }
 

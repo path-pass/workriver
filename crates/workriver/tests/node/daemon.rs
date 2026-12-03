@@ -34,6 +34,7 @@ pub enum Out {
     HangUp(Conn),
     Sweep(ActionId, SweepTarget),
     Spawn(AgentId, u32, ChildId),
+    Kill(AgentId, u32),
 }
 
 /// The runtime: it keeps what the consumer asks, and answers from the files and what the
@@ -53,6 +54,10 @@ impl Runtime for Machine {
         let child = ChildId(self.children.fetch_add(1, Ordering::SeqCst));
         self.out.lock().unwrap().push(Out::Spawn(launch.agent.clone(), launch.generation, child));
         Ok(child)
+    }
+
+    fn kill(&self, agent: &AgentId, generation: u32) {
+        self.out.lock().unwrap().push(Out::Kill(agent.clone(), generation));
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -327,8 +332,10 @@ impl T {
                         SweepTarget::Marker { agent, generation } => Some((agent.clone(), *generation)),
                         _ => None,
                     };
-                    self.tell(Event::Swept(Swept { close, action, outcome: Vec::new() }));
+                    self.tell(Event::Swept(Swept { of: close, action, outcome: Vec::new(), failed: None }));
                 }
+                // The launch timer is the shell's: this queue sets none, so nothing asks it.
+                Out::Kill(..) => {}
                 Out::Spawn(a, g, child) => {
                     self.sidecar(&a, g);
                     self.cars.borrow_mut().get_mut(&a).unwrap().child = Some(child);
@@ -414,8 +421,9 @@ impl T {
         self.m.dead.lock().unwrap().insert((a.clone(), g));
         match conn {
             Some(conn) => self.tell(Event::Disconnected { conn }),
-            // Its connection was gone already: the machine's word comes at the deadline.
-            None => self.tell(Event::Deadline { agent: a.clone() }),
+            // Its connection was gone already: the machine's word is the look the runtime owes
+            // (the lock's thread, sidecar.md 2.6).
+            None => self.tell(Event::Look { agent: a.clone() }),
         }
         if let Some(child) = child {
             self.tell(Event::ChildExited { agent: a.clone(), child, generation: g, error: None });
@@ -512,7 +520,7 @@ impl T {
     /// The deadline the consumer set for `a`, fired.
     pub fn deadline(&self, a: &AgentId) {
         self.deadlines.borrow_mut().retain(|d| d != a);
-        self.tell(Event::Deadline { agent: a.clone() });
+        self.tell(Event::Look { agent: a.clone() });
         self.run();
     }
 

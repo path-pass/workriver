@@ -240,6 +240,8 @@ pub enum NotWritten {
     CannotRead,
     /// Another attempt of its kind on its object was in progress there: none was made (B4).
     InProgress,
+    /// A stop read while nothing in its span could be interrupted (decision 137): none was made.
+    NothingToStop,
 }
 
 /// What a sidecar reports of one delivery, in delivery's terms (section 5.1; the frames
@@ -514,7 +516,7 @@ fn shows(kind: Kind, r: &Report) -> Option<Evidence> {
         (Message | Answer | Stop, Report::Refused) => Evidence::Refused,
         (Message | Answer | Stop, Report::InDoubt) => Evidence::InDoubt,
         (Message | Answer | Stop, Report::NotWritten(N::Closed)) => Evidence::WentFirst(Reason::AgentClosed),
-        (_, Report::NotWritten(N::CannotRead | N::InProgress)) => Evidence::NotMade,
+        (_, Report::NotWritten(N::CannotRead | N::InProgress | N::NothingToStop)) => Evidence::NotMade,
         _ => return None,
     })
 }

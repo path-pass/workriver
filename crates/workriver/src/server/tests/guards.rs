@@ -193,9 +193,21 @@ fn every_route_answers_only_its_methods() {
         }
     }
 
-    // The declarations in the sources: as many as the two tables, and no other path.
+    // The declarations in the sources: as many as the two tables, and no other path. The
+    // sources are the binary's own modules (the `mod` lines of `main.rs`): the library's are
+    // the next generation's, whose router this service does not serve.
+    let src = crate_dir().join("src");
+    let main = std::fs::read_to_string(src.join("main.rs")).unwrap();
+    let modules: Vec<&str> = main.lines().filter_map(|l| l.strip_prefix("mod ")?.strip_suffix(';')).collect();
+    assert!(modules.contains(&"server"), "the binary's modules: {modules:?}");
     let mut declared = vec![];
-    for file in sources(&crate_dir().join("src"), &["rs"]) {
+    let files = modules.iter().flat_map(|m| {
+        let (dir, file) = (src.join(m), src.join(format!("{m}.rs")));
+        let mut fs = if dir.is_dir() { sources(&dir, &["rs"]) } else { vec![] };
+        fs.extend(file.is_file().then_some(file));
+        fs
+    });
+    for file in files.chain([src.join("main.rs")]) {
         if file.components().any(|c| c.as_os_str() == "tests") || file.ends_with("tests.rs") {
             continue;
         }

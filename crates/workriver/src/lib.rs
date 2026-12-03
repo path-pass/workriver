@@ -14,8 +14,10 @@
 pub mod access;
 pub mod agents;
 pub mod delivery;
+pub mod http;
 pub mod ids;
 pub mod inputs;
 pub mod merges;
+pub mod node;
 pub mod projects;
 pub mod work;

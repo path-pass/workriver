@@ -11,8 +11,12 @@
 //!   and queues one; taking it clears the mark before the pass reads, so a commit during the
 //!   pass queues the next one. The mark is one pending wake, queued or delayed: a pass that
 //!   asks to run again after a pause joins a wake already pending instead of adding one.
-//! - **Timers put events in the queue**: an agent's deadline, a pass again after a pause, the
-//!   next idle reminder.
+//! - **Timers put events in the queue**: an agent's deadline (`Look`), a generation's launch
+//!   timer (`LaunchDue`, sidecar.md 2.7), a pass again after a pause, the next idle reminder.
+//! - **The queue's handle is made before the runtime and the thread** ([`Handle`]): the runtime
+//!   sends into it (a child's exit, a sweep's end, a look it owes) and the thread calls the
+//!   runtime, so `node` makes the handle, gives it to the runtime and to the entry, then starts
+//!   the thread on it ([`Daemon::start_on`]).
 //! - **The queue is [`Queue`]**, a plain value that is given the time: the thread waits on it
 //!   until its first timer, and the randomized test drives the same queue with a clock of its
 //!   own.
@@ -51,11 +55,16 @@ pub struct Timings {
     pub begin_again: Duration,
     /// How many waiting inputs one pass examines at most ([`MOST_PER_PAGE`]).
     pub page: u32,
+    /// A launch's one deadline, `T_launch` (sidecar.md 2.7; 120 s in the first version).
+    pub launch: Duration,
 }
+
+/// `T_launch` (sidecar.md 2.7): a constant of the daemon; the tests shorten it.
+pub const LAUNCH: Duration = Duration::from_secs(120);
 
 impl Default for Timings {
     fn default() -> Timings {
-        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200), page: MOST_PER_PAGE }
+        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200), page: MOST_PER_PAGE, launch: LAUNCH }
     }
 }
 
@@ -89,6 +98,8 @@ pub struct Queue {
     /// Each connection's share of the queue.
     shares: HashMap<Conn, Arc<Semaphore>>,
     deadlines: HashMap<AgentId, Instant>,
+    /// The launch timers asked for, one per generation.
+    launches: HashMap<(AgentId, u32), Instant>,
     remind_at: Option<Instant>,
     /// The pause before the next pass asked to run again: [`Timings::pass_again`], doubling
     /// while passes keep failing, back to it after a pass that does not.
@@ -132,7 +143,13 @@ impl Queue {
         due.sort();
         for (_, agent) in due {
             self.deadlines.remove(&agent);
-            self.events.push_back(Queued { event: Event::Deadline { agent }, _share: None });
+            self.events.push_back(Queued { event: Event::Look { agent }, _share: None });
+        }
+        let mut due: Vec<(Instant, (AgentId, u32))> = self.launches.iter().filter(|(_, at)| **at <= now).map(|(k, at)| (*at, k.clone())).collect();
+        due.sort();
+        for (_, (agent, generation)) in due {
+            self.launches.remove(&(agent.clone(), generation));
+            self.events.push_back(Queued { event: Event::LaunchDue { agent, generation }, _share: None });
         }
         if let Wake::Delayed(at) = self.wake
             && at <= now
@@ -161,7 +178,7 @@ impl Queue {
             Wake::Delayed(at) => Some(at),
             _ => None,
         };
-        self.deadlines.values().chain(delayed.iter()).chain(self.remind_at.iter()).min().copied()
+        self.deadlines.values().chain(self.launches.values()).chain(delayed.iter()).chain(self.remind_at.iter()).min().copied()
     }
 
     /// Whether an event waits in the queue (timers not due aside).
@@ -176,13 +193,16 @@ impl Queue {
 
     /// Whether the consumer's deadline for `agent` is set, or due and in the queue.
     pub fn has_deadline(&self, agent: &AgentId) -> bool {
-        self.deadlines.contains_key(agent) || self.events.iter().any(|q| matches!(&q.event, Event::Deadline { agent: a } if a == agent))
+        self.deadlines.contains_key(agent) || self.events.iter().any(|q| matches!(&q.event, Event::Look { agent: a } if a == agent))
     }
 
     /// What a handling asked of the shell at `now`; `pass` says the handling was a pass.
     pub fn after(&mut self, h: &Handled, t: &Timings, pass: bool, now: Instant) {
         for agent in &h.deadlines {
             self.deadlines.insert(agent.clone(), now + t.observe_again);
+        }
+        for key in &h.launches {
+            self.launches.entry(key.clone()).or_insert(now + t.launch);
         }
         if h.walk_on && !self.walking {
             // The walk goes on: not a change of rows, which the store's notice alone says.
@@ -210,6 +230,7 @@ impl Queue {
         self.events.clear();
         self.wake = Wake::None;
         self.deadlines.clear();
+        self.launches.clear();
         self.remind_at = None;
         self.again = None;
     }
@@ -266,8 +287,72 @@ impl Shared {
     }
 }
 
+/// The daemon's one queue, without its consumer: what the runtime and the entry put events
+/// in through. Made before the runtime and the consumer's thread (sidecar.md 12.1).
+#[derive(Clone)]
+pub struct Handle {
+    shared: Arc<Shared>,
+}
+
+impl Default for Handle {
+    fn default() -> Handle {
+        Handle::new()
+    }
+}
+
+impl Handle {
+    pub fn new() -> Handle {
+        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) }) }
+    }
+
+    /// A frame a connection's reader authenticated (`Connected`, `Frame`): it waits while
+    /// that connection has [`SHARE`] events in the queue. Other events go in at once.
+    pub async fn tell(&self, event: Event) {
+        match conn_of(&event) {
+            Some(conn) => {
+                let share = self.shared.share(conn).acquire_owned().await.ok();
+                self.shared.push(event, share);
+            }
+            None => self.put(event),
+        }
+    }
+
+    /// As [`Handle::tell`], without waiting: the event back when its connection's share is
+    /// full.
+    pub fn try_tell(&self, event: Event) -> Result<(), Box<Event>> {
+        match conn_of(&event) {
+            Some(conn) => match self.shared.share(conn).try_acquire_owned() {
+                Ok(share) => {
+                    self.shared.push(event, Some(share));
+                    Ok(())
+                }
+                Err(_) => Err(Box::new(event)),
+            },
+            None => {
+                self.put(event);
+                Ok(())
+            }
+        }
+    }
+
+    /// A connection's end, a child's exit, a sweep's completion or a look: in the queue at once.
+    pub fn put(&self, event: Event) {
+        if event == Event::Changed {
+            return self.changed();
+        }
+        self.shared.push(event, None);
+    }
+
+    /// The store's change notice: "rows changed", which names no agent; at most one waits.
+    pub fn changed(&self) {
+        self.shared.lock().changed();
+        self.shared.ready.notify_one();
+    }
+}
+
 /// The daemon's one queue and its one consumer.
 pub struct Daemon {
+    handle: Handle,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
@@ -288,54 +373,68 @@ impl Daemon {
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
         Agents<'static, B>: Send,
     {
-        let shared = Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) });
+        Daemon::start_on(Handle::new(), agents, timings)
+    }
+
+    /// Starts the consumer's thread on the queue `handle`, which the runtime was made with.
+    pub fn start_on<B>(handle: Handle, agents: Agents<'static, B>, timings: Timings) -> Daemon
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
+        Agents<'static, B>: Send,
+    {
+        let shared = Arc::clone(&handle.shared);
         let inner = Arc::clone(&shared);
         let thread = std::thread::Builder::new().name("agents-consumer".into()).spawn(move || run(&inner, agents, timings)).expect("the consumer's thread starts");
-        Daemon { shared, thread: Some(thread) }
+        Daemon { handle, shared, thread: Some(thread) }
     }
 
-    /// A frame a connection's reader authenticated (`Connected`, `Notice`): it waits while
-    /// that connection has [`SHARE`] events in the queue. Other events go in at once.
+    /// The queue's handle.
+    pub fn handle(&self) -> &Handle {
+        &self.handle
+    }
+
+    /// Whether the consumer's thread has ended (outside what catches a consumer's panic:
+    /// sidecar.md 12.2).
+    pub fn ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Waits for the consumer's thread to end and says how: `Err` with the panic's text when
+    /// it ended outside what catches a consumer's panic (sidecar.md 12.2); `Ok` when it was
+    /// stopped.
+    pub fn join(&mut self) -> Result<(), String> {
+        let Some(t) = self.thread.take() else { return Ok(()) };
+        t.join().map_err(|p| {
+            let text = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "a panic".into());
+            format!("the agents' consumer's thread ended: {text}")
+        })
+    }
+
+    /// Stops the consumer's thread and waits for it.
+    pub fn stop(&mut self) -> Result<(), String> {
+        self.shared.lock().stop = true;
+        self.shared.ready.notify_all();
+        self.join()
+    }
+
+    /// [`Handle::tell`].
     pub async fn tell(&self, event: Event) {
-        match conn_of(&event) {
-            Some(conn) => {
-                let share = self.shared.share(conn).acquire_owned().await.ok();
-                self.shared.push(event, share);
-            }
-            None => self.put(event),
-        }
+        self.handle.tell(event).await
     }
 
-    /// As [`Daemon::tell`], without waiting: the event back when its connection's share is
-    /// full.
+    /// [`Handle::try_tell`].
     pub fn try_tell(&self, event: Event) -> Result<(), Box<Event>> {
-        match conn_of(&event) {
-            Some(conn) => match self.shared.share(conn).try_acquire_owned() {
-                Ok(share) => {
-                    self.shared.push(event, Some(share));
-                    Ok(())
-                }
-                Err(_) => Err(Box::new(event)),
-            },
-            None => {
-                self.put(event);
-                Ok(())
-            }
-        }
+        self.handle.try_tell(event)
     }
 
-    /// A connection's end, a child's exit or a sweep's completion: in the queue at once.
+    /// [`Handle::put`].
     pub fn put(&self, event: Event) {
-        if event == Event::Changed {
-            return self.changed();
-        }
-        self.shared.push(event, None);
+        self.handle.put(event)
     }
 
-    /// The store's change notice: "rows changed", which names no agent; at most one waits.
+    /// [`Handle::changed`].
     pub fn changed(&self) {
-        self.shared.lock().changed();
-        self.shared.ready.notify_one();
+        self.handle.changed()
     }
 
     /// How many passes the consumers ran: for tests and the machine page.
@@ -351,11 +450,7 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        self.shared.lock().stop = true;
-        self.shared.ready.notify_all();
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        let _ = self.stop();
     }
 }
 
@@ -451,7 +546,7 @@ mod tests {
     #[test]
     fn a_failed_pass_and_a_commit_during_it_leave_one_rows_changed() {
         let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0)};
-        let daemon=Daemon{shared:Arc::new(shared), thread:None};
+        let shared=Arc::new(shared); let daemon=Daemon{handle:Handle{shared:Arc::clone(&shared)}, shared, thread:None};
         daemon.changed(); assert_eq!(daemon.shared.next(),Some(Event::Changed));
         daemon.changed();
         let t=Timings{pass_again:Duration::ZERO,..Timings::default()};

@@ -793,14 +793,15 @@ impl Core {
         }
     }
 
-    /// The situation a `take` states (delivery.md 3): free; the span that runs, which a stop
-    /// may name; the requests open, which an answer may answer. With the harness not up, or a
-    /// close read, none of them.
+    /// The situation a `take` states (delivery.md 3): free; the turn a stop can be carried out
+    /// on now, the running span while a harness turn the harness has named runs in it
+    /// (decision 137; sidecar.md 4.5); the requests open, which an answer may answer. With the
+    /// harness not up, or a close read, none of them.
     fn situation(&self) -> Situation {
         let up = self.harness == Harness::Up && self.closing.is_none();
         Situation {
             free: self.free(),
-            turn: if up { self.span.as_ref().map(|s| s.turn) } else { None },
+            turn: if up && self.running.is_some() { self.span.as_ref().map(|s| s.turn) } else { None },
             open: if up { self.open.keys().copied().collect() } else { Vec::new() },
         }
     }
@@ -907,23 +908,25 @@ impl Core {
             // made, and the object is not gone (B4).
             return self.outcome(id, How::NotWritten(Unwritten::InProgress));
         }
+        // The span runs and no harness turn the harness has named runs in it: there is
+        // nothing to interrupt now (decision 137). No attempt is made, the object is not gone,
+        // and nothing of the span is settled by it (4.4).
+        let Some(running) = self.running.clone() else {
+            return self.outcome(id, How::NotWritten(Unwritten::NothingToStop));
+        };
         let mut out = Out::default();
-        let wrote = self.adapter.stop(&crate::adapter::Span { turn, harness_turn: self.running.clone() }, &mut out);
+        let wrote = self.adapter.stop(&crate::adapter::Span { turn, harness_turn: Some(running.clone()) }, &mut out);
         if wrote == crate::adapter::Wrote::Yes && !out.writes.is_empty() {
-            let running = self.running.clone();
             let s = self.span.as_mut().expect("span");
             s.interrupt = Some(id.to_owned());
-            s.interrupt_turn = running;
+            s.interrupt_turn = Some(running);
             self.set_action(id, Step::PossiblyIssued, None, None);
             self.commit();
             self.out(out, Some(id));
         } else {
+            // The adapter made no attempt: the same "not written".
             self.out(out, None);
-            self.outcome(id, How::Done(Done::AlreadyEnded));
-            // The user stopped the span and nothing of its prompts was there to interrupt:
-            // their confirmation can no longer come (4.4).
-            self.no_echo();
-            self.settled_something();
+            self.outcome(id, How::NotWritten(Unwritten::NothingToStop));
         }
     }
 
@@ -996,13 +999,6 @@ impl Core {
         if self.state != Some(want) {
             self.state = Some(want);
             self.row("state", json!({"state": want}));
-        }
-    }
-
-    /// The prompts written in the open span and not echoed are in doubt (`no_echo`).
-    fn no_echo(&mut self) {
-        for p in std::mem::take(&mut self.prompts_out) {
-            self.outcome(&p, How::InDoubt(Doubt::NoEcho));
         }
     }
 

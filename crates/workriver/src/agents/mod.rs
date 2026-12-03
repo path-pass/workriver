@@ -43,6 +43,7 @@
 //! waits on the user, and what `inputs` holds of an answer and of a take-back.
 
 pub mod runtime;
+pub mod sidecars;
 pub mod sqlite;
 mod store;
 mod consumer;
@@ -54,7 +55,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
-pub use daemon::{Daemon, Queue, SHARE, Timings};
+pub use daemon::{Daemon, Handle, LAUNCH, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, Event, Fail, Launch, Observed, Process, ProcessOutcome, Runtime, SweepTarget, Swept};
 pub use store::{Agent, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};

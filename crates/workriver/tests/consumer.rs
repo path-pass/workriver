@@ -381,7 +381,7 @@ fn a_close_of_a_generation_that_died_is_the_daemons_and_ends_when_swept() {
     let (accepted, more) = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
     t.tell(Event::More { agents: more.into_iter().collect() });
-    t.tell(Event::Deadline { agent: t.x() });
+    t.tell(Event::Look { agent: t.x() });
     t.run();
     let raw = t.k.w.n.raw();
     let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close'", [], |r| r.get(0)).unwrap();
@@ -1473,7 +1473,7 @@ fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
     let m = t.post(t.lead(), &x, "for generation 2");
     assert_eq!(t.state(&m).0, State::Waiting);
     // The first sweep's end again (a consumer begun again in the process, say).
-    t.tell(Event::Swept(agents::Swept { close: Some((x.clone(), 1)), action, outcome: Vec::new() }));
+    t.tell(Event::Swept(agents::Swept { of: Some((x.clone(), 1)), action, outcome: Vec::new(), failed: None }));
     t.run();
     assert_eq!(t.state(&m).0, State::Waiting, "generation 1's sweep ends nothing of generation 2");
     assert_eq!(t.agent(&x).state, AgentState::Working);
@@ -1799,7 +1799,7 @@ fn a_sweep_s_end_that_names_no_close_leaves_a_dead_row_as_it_is() {
     t.run();
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     let action = agents::ActionId(format!("close:{}", ThingId::new()));
-    t.tell(Event::Swept(agents::Swept { close: Some((x.clone(), 1)), action, outcome: Vec::new() }));
+    t.tell(Event::Swept(agents::Swept { of: Some((x.clone(), 1)), action, outcome: Vec::new(), failed: None }));
     t.run();
     let a = t.agent(&x);
     assert_eq!((a.state, a.closed_generation), (AgentState::Stopped, None), "no close is handed under that action id");
@@ -2715,7 +2715,7 @@ fn a_launch_observed_dead_with_nothing_in_its_file_is_claimed_again_after_the_re
         t.tell(Event::Changed);
         t.run();
         for a in t.deadlines.borrow_mut().drain(..).collect::<Vec<_>>() {
-            t.tell(Event::Deadline { agent: a });
+            t.tell(Event::Look { agent: a });
         }
         t.run();
     }
