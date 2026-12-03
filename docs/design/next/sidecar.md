@@ -2304,7 +2304,10 @@ the new frames (`take`, `more`, `used`). N2.1 is merged; what of it changes is 1
 
 **N2.5's daemon half is built by N4** ([page.md](page.md) 21.1, 21.3): approvals through
 `inputs` (slice A2), the output reads and `head` (slice A4), on the fake harness, and the
-cards on the page (slice P6). What is left of N2.5 is what N2.4 gives the adapter.
+cards on the page (slice P6). **N2.5 stays, as the acceptance of its row above with a
+real Codex**, after N2.4, A2, A4 and P6: the option sets through the card, a form's
+answer whole, a denied request's minute and what its end releases. It is not closed by
+N4's own acceptance.
 
 N2.1 before N2.2 (the daemon needs a sidecar to talk to); N2.3 and N2.4 after N2.2 in either
 order; N2.5 and N2.6 after N2.4 (quota and the model list are the adapter's); N2.7 last.

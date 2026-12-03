@@ -183,7 +183,11 @@ and N4's plan.
 | Packages | Not said | Two: the core everywhere, the client where a window is wanted (decision 143) | client.md §5 |
 | A bare URL in a message | The present rule's own pattern | The earlier of the CJK boundary rule and a library's answer (decision 136) | page.md 2, 21.4 |
 | N4's plan | One row of R §9.2 | page.md section 21: the slices, the local API by slice, the four changes to fixed files (three reads and a field in chat.md 4; notices that say where in code.md 4.5; permissions.md R24 widened; presentation.md's colour roles), each written into its file by the slice that builds it | page.md 21 |
-| Who builds `inputs`, the output reads and `head` | N1 (never built) and N2.5 | N4's slices A2 and A4, on the fake harness; N2.5 has no daemon work left | page.md 21.1; sidecar.md 14.1 |
+| Who builds `inputs`, the output reads and `head` | N1 (never built) and N2.5 | N4's slices A2 and A4, on the fake harness; N2.5 stays as the acceptance with a real Codex | page.md 21.1, 21.3; sidecar.md 14.1 |
+| A response's authorization | By the route's row | Part by part: a base and named additions, each by its row; what a caller may not read is absent | page.md 21.2 rule 1 |
+| The user's standing | runtime.md 4.1's rows | The same, spelled out as one path: made in the token table, held as one file, proved under the marker, a session by a one-time code, and a client that builds each command's environment | page.md 21.2 rule 2; client.md §3 |
+| A remote browser | Named, with no way in | An ssh forward of the daemon's port; the guard takes a loopback Host on any port | page.md 21.2 rule 2 |
+| A paged read | Each read said its own | One snapshot with a position; its reader goes on to the end; the change stream is subscribed anew at every connection and every open view read again | page.md 21.2 rule 4 |
 
 # Revision 3.4
 

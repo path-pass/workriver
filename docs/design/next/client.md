@@ -9,7 +9,9 @@ behind them (the desktop-shell report: measurements of Tauri 2.13, a thin WKWebV
 Chrome and GPUI on this page's mock, and a terminal prototype).
 
 Marks as in page.md: **[one-way]**, **[two-way]**, and **OPEN** for what is the user's to
-decide (page.md 21.9 has the questions).
+decide (page.md 21.9 has the questions). Revision 2, after the plan's review: how the
+client acts as the user (section 3), which document reaches which command and what the
+terminal's output may do (section 4).
 
 ## 1. What it is
 
@@ -25,7 +27,8 @@ decide (page.md 21.9 has the questions).
   service, section 3). Notifications and the sound stay the page's own, through the web
   interfaces, as in a browser (page.md 18): the page asks nothing of the client in N4.
 - **The page does not know the client exists.** Nothing in `frontend/web` asks whether it
-  runs in the client, and the daemon has no route, header or setting for it. This is the
+  runs in the client, and the daemon has no route, header or setting for it: to the
+  daemon the client's window is one more signed-in browser. This is the
   consequence of decision 141 (the page gets its data only through `/api`) and of the
   terminal's rule (section 4) taken together, and it is what keeps the two apart.
 
@@ -35,59 +38,99 @@ decide (page.md 21.9 has the questions).
 
 | Part | Is |
 |---|---|
-| The Rust side (`src-tauri/`) | The window, the two webviews, the daemon's start (section 3), the pty (section 4). **Its own Cargo workspace, not a member of the repository's**: `cargo test --workspace` and the core's build do not compile Tauri, and the core's lock file takes none of its dependencies **[two-way]** |
-| The page's webview, label `page` | Loads `http://127.0.0.1:<port>/` from the daemon. No capability names it or any remote address: **it has no call into the client at all** (section 4, rule 1) |
-| The bundled pages | Two small local pages, served from the application's own files (`tauri://localhost`), never from the daemon: **"service not running"** (section 3) and **the terminal view** (section 4). They are the client's own text, in the three languages, in dictionaries of their own beside them (the page's dictionaries are the daemon's files, which the client does not have) |
-| The terminal's webview, label `terminal` | Loads the bundled terminal view only |
+| The Rust side (`src-tauri/`) | The window, the views, the core's three commands (section 3), the pty (section 4). **Its own Cargo workspace, not a member of the repository's**: `cargo test --workspace` and the core's build do not compile Tauri **[two-way]** |
+| The view `page` | Loads the page from the daemon, `http://127.0.0.1:<port>/`. **No capability names this label, and none names a remote address**: nothing in it, the daemon's page or anything else, has a call into the client |
+| The view `service` | The bundled page "service not running" (section 3), from the application's own files. It exists only while the daemon's page is not shown: `service` and `page` are never both there |
+| The view `terminal` | The bundled terminal view (section 4), from the application's own files |
 
-- **One window.** The page fills it; the terminal is a pane at the window's bottom edge,
-  full width, shown and hidden by the client's own menu item and key (Ctrl+`), its height
-  dragged and remembered by the client. It is outside the page's three columns, because it
-  is not the page's. **OPEN 2**: a pane needs two webviews in one window, which Tauri 2
-  offers behind its `unstable` feature; C1's first commit tries it, and the fallback is a
-  second window with the same rules.
-- **One terminal, one shell** in the first version; no tabs, no panes.
+- **The bundled pages are the client's own text**, in the three languages, in dictionaries
+  of their own beside them (the page's dictionaries are the daemon's files, which the
+  client does not have).
+- **One window, the terminal docked at its bottom** (decision 146: as the AWS console's
+  CloudShell). The page is above it. Collapsed, the pane is a thin bar along the window's
+  bottom edge with the button that opens it; open, it is full width, its height dragged
+  and remembered by the client, and the same button (and the client's menu item and key,
+  Ctrl+`) collapses it. **The bar and the button are the `terminal` view's own**: the
+  page has no call into the client, so the button cannot be in the page. It is outside
+  the page's three columns, because it is not the page's.
+- **A separate window only if the pane cannot be built** (decision 146): a pane needs two
+  views in one window, which Tauri 2 offers behind its `unstable` feature. C1's first
+  commit tries it; if it fails, the terminal is a second window with the same rules.
+- **PROPOSED, not confirmed** (the manager's reading): a "maximize" that gives the pane
+  the whole window and back; one terminal with one shell in the first version, no tabs
+  for several shells.
 - **A second start of the client** brings the running window forward (Tauri's
-  single-instance plugin).
+  single-instance plugin) and does nothing else: its arguments are not read. The client
+  registers no address scheme of its own and opens no link given from outside.
+- **A link in the page to another origin** opens in the system's browser, and only an
+  `http` or `https` one; the `page` view itself stays on the daemon's origin, and no view
+  opens a new window.
 - **Closing the window or quitting the client stops nothing**: the daemon and every agent
   go on, as they do when a browser tab closes ([sidecar.md](sidecar.md): a daemon's stop
-  signals no child; the same reasoning one level up). Only the user's own command stops
-  the service. The shell of the terminal pane ends with the client (its pty is the
-  client's child).
-- **macOS first.** A remote machine needs no client (decision 143). Linux (WebKitGTK) is
-  not built or tested in N4.
+  signals no child; the same reasoning one level up), whether the client quit or was
+  killed. Only the user's own command stops the service. The shell of the terminal pane
+  ends with the client (its pty is the client's child).
+- **Which systems**: OPEN 8. The first version is built and tested on macOS; whether
+  Linux (WebKitGTK) is in it is the user's. Decision 143 says only that a remote machine
+  needs no client.
 
 ## 3. Finding and starting the daemon (decisions 140, 142)
 
 **Everything the client knows of the daemon it asks of the core's command line**, the
 `workriver` executable of the other package: it reads no file of the data directory, holds
 no token, and parses no configuration. Three commands are the whole surface between the
-two packages **[one-way]** (their names are two-way):
+two packages (their names are two-way; that there are three, and that the surface is
+one-way, is the plan's choice, page.md 21.9 item 6):
 
-| The client runs | The core answers |
+| The client runs | As | The core answers |
+|---|---|---|
+| `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project |
+| `workriver open --print` | The user | The page's address with a one-time code that signs this window in (page.md 21.2 rule 2: used once, short-lived, never the user's token), on standard output and nowhere else. The window has its own cookie store: a browser's session is not borrowed |
+| `workriver serve` | The user (permissions.md L2) | Starts the service, detached from the client: its own session, its output to the daemon's log |
+
+**How the client acts as the user** (page.md 21.2 rule 2, point 5). The client is started
+from the Dock with nothing of workriver's in its environment, and the command line takes
+the user's token only under `WORKRIVER_USER=1` (runtime.md 4.1). So:
+
+- **It builds each command's environment, and never passes on its own.** For a command of
+  the core: the login shell's environment (asked of the login shell once, as the daemon
+  does for a harness, [sidecar.md](sidecar.md) 2.1), every `WORKRIVER_*` removed, and
+  `WORKRIVER_USER=1` added **for `open` and `serve` alone**. For the pty: section 4,
+  check 6. The two are built apart; the marker is in no process but those two commands,
+  and the daemon `serve` starts hands it to no harness (runtime.md 4.1).
+- **It never holds the token.** The command line reads it; the client sees one address
+  with a code that is spent when the window loads.
+- **Which acts run them.** `status` and `open`: the user starting the client, and the
+  client's own look after a failed navigation. `serve`: the "start the service" button of
+  the `service` view, and nothing else (section 4's table).
+- **Two identities are refused.** A client whose own environment has `WORKRIVER_TOKEN`
+  was started by an agent's process: it runs no command as the user, and the `service`
+  view says so ("started from an agent's shell: open it from the Dock").
+- **It loads only the daemon it asked.** The address `open` printed is loaded only when it
+  is `http://127.0.0.1:` and the port `status` gave.
+
+**One executable, one data directory.** The executable is found once, at the client's
+start, on the login shell's PATH (so a core installed by brew is found without a
+setting); its full path is shown on the `service` view and used for all three commands.
+The client passes no data directory and no port: the core's own for the account, the
+same a terminal's `workriver` uses, so both mean one daemon. Not found: the `service`
+view says so, with the install command to copy.
+
+**The start has one outcome.** Only the core decides who serves: the data directory's
+lock (`node`). The client never ends, replaces or takes over a daemon.
+
+| | |
 |---|---|
-| `workriver status --json` | Whether a daemon runs on this machine's data directory, its port, its version, whether it serves the page now (and the page machine's name when it is another) |
-| `workriver open --print` | The page's address with a one-time code that signs this window in (the present `workriver open`'s code: used once, short-lived, never the user's token). The client navigates the `page` webview to it. A browser's session is not borrowed: the window has its own cookie store |
-| `workriver serve` | Starts the service (permissions.md L2), detached from the client: its own session, its output to the daemon's log |
+| At the client's start | `status`. Running and serving: `open --print`, and the `page` view loads it. Anything else: the `service` view, with what `status` said (not running; running and not serving the page, with the page machine's name; not installed; an answer the client cannot read) |
+| "Start the service" | `serve`, then `status` again and again until one of the four ends below, **within one limit from the click** (30 s **[two-way]**) |
+| It serves | `open --print`, the `page` view. This is the end too when **this `serve` lost to another** (the user's own in a terminal, at the same moment): a `serve` that ends because the directory is held is not a failure, the client goes on asking, and the winner's page is what opens |
+| `serve` refused | The command's own words (this machine remembers another page machine, L2), with nothing offered beyond them: an emergency and `--keep` are the command line's (L3, L4), and the terminal pane is there for them |
+| It runs and does not serve | The page machine's name, as at start |
+| The limit passed | "The service did not start in 30 s", the log's path, "try again". Nothing is ended |
+| While the page is open | A lost connection is the page's own bar (page.md 11). The client asks `status` only when a navigation of the `page` view fails; a daemon that is gone shows the `service` view, **and is not started again by the client**: the user stopped it, or will press the button |
 
-- **The executable** is found on the login shell's PATH, the way the daemon finds a
-  harness ([sidecar.md](sidecar.md) 2.1), so a core installed by brew is found without a
-  setting. Not found: the "service not running" page says so, with the install command to
-  copy.
-- **At start**: `status`. Running and serving: `open --print`, navigate. Anything else:
-  the bundled page "service not running".
-- **"Service not running"** shows what `status` said (not running; running and not serving
-  the page, with the page machine's name; not installed; a version the client cannot read)
-  and one button, **"start the service"** (decision 142). It runs `workriver serve`, then
-  asks `status` until the daemon serves or the start has ended; a refusal (this machine
-  remembers another page machine, permissions.md L2) is shown in the command's own words,
-  with nothing offered beyond it: an emergency and `--keep` are the command line's (L3,
-  L4), and the terminal pane is there for them.
-- **While the page is open**, a lost connection is the page's own bar (page.md 11). The
-  client asks `status` again only when the page's navigation itself fails (the address
-  does not answer), and then shows "service not running".
-- **No version is compared.** The page comes from the daemon, so page and service are
-  always one version; what must stay compatible is the three commands above.
+**No version is compared.** The page comes from the daemon, so page and service are
+always one version; what must stay compatible is the three commands above.
 
 ## 4. The terminal: its rule (decisions 139, 142) **[one-way]**
 
@@ -96,29 +139,54 @@ The embedded terminal is **xterm.js with a pty owned by the client's process** (
 there himself; a remote machine is reached by typing `ssh` in it. workriver starts no agent
 in it, reads nothing of it, and the daemon does not know it exists.
 
-**The rule: only the client's own bundled terminal view can reach the pty. The page loaded
-from the daemon cannot** (decision 142). A page is content agents write into (messages,
-Markdown, diagrams); a path from it to a shell would be a path from any agent to the
-user's shell. It holds as six checks, each a test of C2 (page.md 21.6):
+**The rule: a command of the client is reached by one bundled document, in one view, and
+by nothing else.** A page is content agents write into (messages, Markdown, diagrams); a
+path from it to a shell would be a path from any agent to the user's shell. And what a
+shell prints is content too: the far side of an `ssh` writes it.
 
-1. **The `page` webview has no call into the client.** No capability lists a remote
-   address, so a document from `http://127.0.0.1` has no IPC at all, whatever script it
-   runs. Not "the pty commands are refused to it": nothing is offered to it.
-2. **The pty's commands are allowed to the webview labelled `terminal` alone**, by the one
-   capability that names them; and each command checks its caller's label again in Rust
-   and refuses any other.
-3. **The `terminal` webview shows the bundled terminal view and nothing else**: a
-   navigation to any other address is refused; its content policy allows the
-   application's own files only (no remote script, no connection to any network address,
-   the daemon's included).
-4. **The commands carry bytes and a size, never a program**: open (no argument: the
+**Everything the client can be asked to do** (the commands the release registers; no
+plugin adds one but single-instance, which has none):
+
+| Commands | Reached by | Never by |
+|---|---|---|
+| The service's two: ask `status`, run "start the service" | The bundled `service` document, in the view `service` | The daemon's page; the terminal view; any other document or view |
+| The pty's four: open, write, resize, close | The bundled `terminal` document, in the view `terminal` | The daemon's page; the `service` view; any other document or view |
+
+It holds as these checks, each a test of C2 on the packaged application (page.md 21.7):
+
+1. **The view `page` reaches no command**: no capability names its label or a remote
+   address. The test makes the call from the daemon's page, and it does not arrive.
+2. **A capability names a view; the command checks the document.** One capability gives
+   the service's two commands to the label `service`, one the pty's four to `terminal`;
+   each command checks again, in Rust, its caller's label **and that the caller's address
+   is that bundled document**, and refuses anything else: another bundled document in
+   that view, a frame, a document reached by a redirect, a new window.
+3. **The bundled views go nowhere**: a navigation to any other address is refused; their
+   content policy allows the application's own files only (no remote script, no frame,
+   no connection to any network address, the daemon's included); none opens a window.
+4. **The pty's commands carry bytes and a size, never a program**: open (no argument: the
    account's login shell, as a login shell, in the user's home), write, resize, close.
    No command takes a program, an argument, an environment or a directory.
-5. **Nothing of the pty crosses a socket**: no TCP, no WebSocket, no route of the daemon.
-   Its bytes go between the client's process and its own webview, over Tauri's channel.
-6. **The shell's environment is the login shell's own.** The client adds nothing of
-   workriver's: no token, no `WORKRIVER_USER`, no marker. A `workriver` command typed there
-   is whoever the user makes it ([runtime.md](runtime.md) 4.1), as in any terminal.
+5. **Nothing of the pty crosses a socket**: no TCP, no WebSocket, no route of the daemon;
+   the client listens on nothing. Its bytes go between the client's process and its own
+   view, over Tauri's channel.
+6. **The shell's environment is the client's own with every `WORKRIVER_*` removed**, and
+   nothing added: no token, no `WORKRIVER_USER`, no marker, whatever the client was
+   started with and whatever it gives the core's commands (section 3). A `workriver`
+   command typed there is whoever the user makes it (runtime.md 4.1), as in any terminal.
+7. **What the terminal prints changes nothing outside the pane.** The clipboard is
+   written by the user's own copy of a selection and read by the user's own paste, and by
+   nothing a program prints (OSC 52: not handled; xterm.js's clipboard add-on is not
+   loaded). A title a program sets is not shown. **Links are text in the first version**:
+   no hyperlink sequence (OSC 8) and no detected address is made clickable, so nothing
+   printed opens anything. A bell makes no sound and no notification.
+
+**How these are tested**: macOS has no WebDriver for its web view, so the client's test
+build (a feature no release has) evaluates a script in a named view and writes the
+handlers' counts to a file the test reads; the handlers, the capabilities and the checks
+are the release's own, only the effect (a pty, a `serve`) is a counter. Each check has its
+allowed call, which arrives once, and its refused calls, which arrive never: without the
+first a test passes on a client that does nothing.
 
 What follows, and is not a rule of its own: the page cannot open the pane, type into it or
 read it. What an agent wants run reaches the user as a message, and the user copies it
@@ -128,17 +196,19 @@ read it. What an agent wants run reaches the user as a message, and the user cop
   and WebGL add-ons (MIT; the terminal view alone, 35 MiB idle and 0.01 % of a core idle
   in the prototype), `portable-pty` 0.9 (MIT). Turned down: ghostty-web (80 MiB and 16.5 %
   of a core idle), `tauri-plugin-pty` (its general `spawn` takes a program and an
-  environment from the webview: against check 4).
+  environment from the view: against check 4).
 - **Not promised**: a job the user detached from the shell, and what runs on the far side
   of an `ssh`, outlive the pane.
 
 ## 5. Packaging (decision 143)
 
-Two packages in workriver's own brew tap. **The core, a formula**: the one executable
-(daemon, sidecar and command line) with the page's files inside it; installed on every
-machine, a remote one included. **The client, a cask** that depends on the core: the
-application bundle with the terminal view and the "service not running" page; installed
-only where a window is wanted. Each upgrades by itself, since they meet only at section
-3's three commands. Names are chosen at packaging **[two-way]**. Not decided, the user's
-(OPEN 7): signing and notarizing the bundle with an Apple Developer ID; without it the
-first start on another Mac needs the user's own approval in the system's settings.
+Decided: **two packages**, the core (the one executable: daemon, sidecar and command
+line, with the page's files inside it) on every machine, a remote one included, and the
+client only where a window is wanted. Each upgrades by itself, since they meet only at
+section 3's three commands.
+
+**PROPOSED, not confirmed** (the manager's reading; page.md 21.9, OPEN 11): the core a
+brew formula, the client a cask that depends on it, both in workriver's own tap; names
+chosen at packaging. Also the user's: signing and notarizing the bundle with an Apple
+Developer ID (OPEN 7; without it the first start on another Mac needs the user's own
+approval in the system's settings), and which systems the client is built for (OPEN 8).
