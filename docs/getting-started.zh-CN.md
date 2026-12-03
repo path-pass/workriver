@@ -18,14 +18,18 @@ cargo build --release
 
 如果 shell 里没有启用 mise，在命令前加 `mise exec --`。网页界面会打进二进制文件里，所以要先构建界面。
 
-在 Linux 上构建还需要 clang 和 libclang（rusqlite 的 session 特性会运行 bindgen）；Ubuntu 上：
-`sudo apt-get install clang libclang-dev`。
+在 Linux 上构建还需要 C 工具链（要编译内置的 SQLite）和一个 bindgen 找得到的 libclang（rusqlite 的
+session 特性会运行 bindgen）。在 Ubuntu 24.04 上验证过的做法：
+`sudo apt-get install build-essential clang libclang-dev`。
 
 跑测试（`cargo test --workspace`）比构建要求多一些。服务自己的测试会让每个测试起的服务一直开着，直到整轮
-测试结束：先调高打开文件数上限（`ulimit -n 65536`；整轮最多时占用将近 3000 个描述符）；在 Linux 上还要
-调高文件监视器的数量，每个服务一个（`fs.inotify.max_user_instances`，默认 128，测试开始约一分钟就会用完）。
-请在一直开着的终端里跑：托管 agent 的 host 会拒绝会话首进程已经不在的调用方，所以从 ssh 会话里用
-`nohup … &` 启动、之后 ssh 会话关掉的那种运行，hosted 测试会以 “Connection reset by peer” 失败。
+测试结束，每个服务带一个文件监视器。先调高打开文件数上限（`ulimit -n 65536`）；在 Linux 上还要调高本账户
+可以持有的 inotify 实例数（`fs.inotify.max_user_instances`，默认 128）。在一台 Ubuntu 24.04 主机上实测：
+服务测试所在的进程（二进制自带的测试）最多占用约 2800 个描述符，开跑约 50 秒后就用到了默认的 128 个 inotify
+实例（观察到它同时持有 125 个；整轮需要的比这更多）。
+托管 agent 的测试要求运行它们的进程的会话首进程（session leader）在测试期间一直活着：host 会拒绝会话首进程
+已经不在的调用方。在终端前台跑是一种办法；从一个随后就退出的 shell 里用 `nohup … &` 或 `setsid` 启动则不行，
+那样 hosted 测试会报 “Connection reset by peer”，hosted 服务的测试则表现为启动一直没有就绪。
 
 二进制文件在 `target/release/workriver`。我们不替你安装，下面任选一种：
 
