@@ -601,7 +601,7 @@ fn a_late_work_tree_is_registered_by_the_read_that_finds_it() {
     let marks = cache.marks.clone();
     marks.lock().unwrap().watched.clear();
     let (tx, rx) = std::sync::mpsc::channel();
-    let d = notify_debouncer_mini::new_debouncer(Duration::from_millis(100), move |res: notify_debouncer_mini::DebounceEventResult| {
+    let d = watch_changes(Duration::from_millis(100), move |res: notify_debouncer_mini::DebounceEventResult| {
         if let Ok(events) = res
             && crate::server::app::noticed(&marks, events.iter().map(|e| e.path.as_path()))
         {
@@ -617,6 +617,39 @@ fn a_late_work_tree_is_registered_by_the_read_that_finds_it() {
     let now = read_all(&units, &mut cache);
     assert_eq!(cache.read_live, ["u1"]);
     assert!(now[0].iter().any(|f| f.path == "late.txt"));
+}
+
+/// Reading a work tree is not a change: the service's own reads of it (git, the scan) never
+/// come back from the watcher as changes to read again (Linux's inotify reports every open;
+/// FSEvents reports none). A write is still seen: the control.
+#[test]
+fn a_read_of_a_work_tree_is_not_a_change() {
+    use notify_debouncer_mini::notify::RecursiveMode;
+    use std::time::Duration;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    std::fs::write(dir.join("one.txt"), "one\n").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut d = watch_changes(Duration::from_millis(100), move |res: notify_debouncer_mini::DebounceEventResult| {
+        let _ = tx.send(res.map(|events| events.into_iter().map(|e| e.path).collect::<Vec<_>>()).map_err(|e| e.to_string()));
+    })
+    .unwrap();
+    d.watcher().watch(&dir, RecursiveMode::Recursive).unwrap();
+    // What the setup made may still be told (FSEvents reports the moments before the watch):
+    // it passes first, until nothing comes for half a second (at most 10 s).
+    let quiet = std::time::Instant::now() + Duration::from_secs(10);
+    while rx.recv_timeout(Duration::from_millis(500)).is_ok() {
+        assert!(std::time::Instant::now() < quiet, "the watcher never fell quiet");
+    }
+    for _ in 0..3 {
+        std::fs::read(dir.join("one.txt")).unwrap();
+        std::fs::read_dir(&dir).unwrap().for_each(drop);
+    }
+    let got = rx.recv_timeout(Duration::from_secs(1));
+    assert!(got.is_err(), "a read seen as a change: {got:?}");
+    std::fs::write(dir.join("one.txt"), "two\n").unwrap();
+    let seen = rx.recv_timeout(Duration::from_secs(10)).expect("a write is seen").unwrap();
+    assert!(seen.contains(&dir.join("one.txt")), "{seen:?}");
 }
 
 /// A change whose committed side is over the size limit reads the same on the board and in
@@ -764,7 +797,7 @@ fn a_work_tree_made_again_is_read_again() {
     }
     // Hold a real watcher, with no callbacks passed into Marks during registration, as
     // when filesystem edits precede restart of that root's watch.
-    let d = notify_debouncer_mini::new_debouncer(std::time::Duration::from_millis(300), |_: notify_debouncer_mini::DebounceEventResult| {}).unwrap();
+    let d = watch_changes(std::time::Duration::from_millis(300), |_: notify_debouncer_mini::DebounceEventResult| {}).unwrap();
     *cache.watcher.lock().unwrap() = Some(d);
     cache.bare = true;
     let first = read_all(&units, &mut cache);

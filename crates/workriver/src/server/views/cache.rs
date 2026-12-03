@@ -62,7 +62,44 @@ pub(in crate::server) struct Cache {
 }
 
 /// The watcher of this machine's repositories (none: it could not start).
-pub(in crate::server) type Watcher = std::sync::Arc<std::sync::Mutex<Option<notify_debouncer_mini::Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>>>>;
+pub(in crate::server) type Watcher = std::sync::Arc<std::sync::Mutex<Option<notify_debouncer_mini::Debouncer<Changes>>>>;
+
+/// The system's watcher, told only of changes: a file opened or read is no change. Linux's
+/// inotify reports every open (notify watches `IN_OPEN`) and the debouncer forwards a path
+/// whatever happened to it, so without this the service's own reads of a work tree (git, the
+/// scan) came back as changes, to be read again, and again. FSEvents (macOS) reports no reads.
+/// A close after a write stays: the end of a change.
+pub(in crate::server) struct Changes(notify_debouncer_mini::notify::RecommendedWatcher);
+
+impl notify_debouncer_mini::notify::Watcher for Changes {
+    fn new<F: notify_debouncer_mini::notify::EventHandler>(mut handler: F, config: notify_debouncer_mini::notify::Config) -> notify_debouncer_mini::notify::Result<Self> {
+        use notify_debouncer_mini::notify::event::{AccessKind, AccessMode, EventKind};
+        let changes = move |e: notify_debouncer_mini::notify::Result<notify_debouncer_mini::notify::Event>| {
+            let read = matches!(&e, Ok(ev) if matches!(ev.kind, EventKind::Access(k) if k != AccessKind::Close(AccessMode::Write)));
+            if !read {
+                handler.handle_event(e);
+            }
+        };
+        notify_debouncer_mini::notify::RecommendedWatcher::new(changes, config).map(Changes)
+    }
+
+    fn watch(&mut self, path: &Path, mode: notify_debouncer_mini::notify::RecursiveMode) -> notify_debouncer_mini::notify::Result<()> {
+        self.0.watch(path, mode)
+    }
+
+    fn unwatch(&mut self, path: &Path) -> notify_debouncer_mini::notify::Result<()> {
+        self.0.unwatch(path)
+    }
+
+    fn kind() -> notify_debouncer_mini::notify::WatcherKind {
+        notify_debouncer_mini::notify::RecommendedWatcher::kind()
+    }
+}
+
+/// The watcher of [`Changes`], its events debounced for `timeout`.
+pub(in crate::server) fn watch_changes<F: notify_debouncer_mini::DebounceEventHandler>(timeout: std::time::Duration, handler: F) -> Result<notify_debouncer_mini::Debouncer<Changes>, notify_debouncer_mini::notify::Error> {
+    notify_debouncer_mini::new_debouncer_opt::<F, Changes>(notify_debouncer_mini::Config::default().with_timeout(timeout), handler)
+}
 
 /// A local unit's uncommitted work as last read: where, what was found (no texts: those are
 /// in `known` alone, for the units in `Cache::texted`), the files as read (`scan::Known`),
