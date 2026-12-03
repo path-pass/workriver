@@ -684,7 +684,7 @@ fn close_ends_a_marked_process_that_left_the_agents_group() {
     if cfg!(target_os = "macos") {
         assert!(process_state(system).is_some(), "a system binary's environment is withheld: it is not found");
     }
-    unsafe { libc::kill(system, libc::SIGKILL) };
+    // It is not this test's child: it exits by itself (23 s), and nothing signals it.
 }
 
 #[test]

@@ -60,6 +60,9 @@ impl Launch {
     }
 }
 
+/// `harness.json` is a few numbers: one larger than this is not read.
+pub const HARNESS_MOST: u64 = 64 * 1024;
+
 /// `harness.json` (2.4, D3 **[one-way]**): with `generation` alone, "a harness of this
 /// generation is being started"; then also the process. `start` is
 /// [`crate::process::start`]'s, and is compared only through it.
@@ -79,6 +82,48 @@ pub struct HarnessFile {
 impl HarnessFile {
     /// The file in `dir`; none if it is not there or cannot be read.
     pub fn read(dir: &Path) -> Option<HarnessFile> {
-        serde_json::from_slice(&std::fs::read(dir.join(HARNESS_FILE)).ok()?).ok()
+        HarnessFile::read_checked(dir).ok().flatten()
+    }
+
+    /// The file in `dir`: none when it is not there; why, when it is there and cannot be
+    /// read or makes no sense (no evidence of anything, sidecar.md 2.6). Never a wait: it is
+    /// opened without blocking and without following a link, and read only when what was
+    /// opened is a regular file of at most [`HARNESS_MOST`] bytes.
+    pub fn read_checked(dir: &Path) -> Result<Option<HarnessFile>, String> {
+        use std::io::Read as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(dir.join(HARNESS_FILE)) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{HARNESS_FILE} cannot be opened: {e}")),
+        };
+        let meta = file.metadata().map_err(|e| format!("{HARNESS_FILE} cannot be read: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("{HARNESS_FILE} is not a regular file"));
+        }
+        if meta.len() > HARNESS_MOST {
+            return Err(format!("{HARNESS_FILE} is {} bytes, more than such a file holds", meta.len()));
+        }
+        let mut bytes = Vec::new();
+        file.take(HARNESS_MOST + 1).read_to_end(&mut bytes).map_err(|e| format!("{HARNESS_FILE} cannot be read: {e}"))?;
+        if bytes.len() as u64 > HARNESS_MOST {
+            return Err(format!("{HARNESS_FILE} grew past what such a file holds"));
+        }
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{HARNESS_FILE} makes no sense: {e}"))
+    }
+
+    /// The record of a harness about to be started: its generation alone, no identity (2.4).
+    pub fn before_start(&self) -> bool {
+        self.pid.is_none() && self.start.is_none() && self.pgid.is_none() && self.sid.is_none()
+    }
+
+    /// The process the record identifies, when it is whole: `pid`, `start`, `pgid` and `sid`
+    /// all there, and `start` not the 0 an older sidecar wrote for a start it could not read.
+    /// Anything less identifies nothing (2.6).
+    pub fn identity(&self) -> Option<(u32, u64)> {
+        match (self.pid, self.start, self.pgid, self.sid) {
+            (Some(pid), Some(start), Some(_), Some(_)) if start != 0 => Some((pid, start)),
+            _ => None,
+        }
     }
 }

@@ -176,6 +176,9 @@ fn row_14a_no_attempt_was_made_so_it_waits_again() {
         assert_eq!(to("14a", Some(Handed), k, Event::Report(Report::NotWritten(NotWritten::CannotRead))).to, Some(Waiting));
         assert_eq!(to("14a", Some(Handed), k, Event::Report(Report::NotWritten(NotWritten::InProgress))).to, Some(Waiting));
     }
+    // A stop read while nothing of its span could be interrupted (decision 137).
+    let c = to("14a", Some(Handed), St, Event::Report(Report::NotWritten(NotWritten::NothingToStop)));
+    assert_eq!((c.to, c.not_made, c.handed_to), (Some(Waiting), true, None), "handed_to is kept: it is not handed again to that generation");
 }
 
 #[test]
@@ -336,7 +339,7 @@ fn events() -> Vec<Event> {
     ] {
         all.push(Event::Report(r));
     }
-    for n in [NotWritten::Closed, NotWritten::HarnessGone, NotWritten::RequestEnded, NotWritten::CannotRead, NotWritten::InProgress] {
+    for n in [NotWritten::Closed, NotWritten::HarnessGone, NotWritten::RequestEnded, NotWritten::CannotRead, NotWritten::InProgress, NotWritten::NothingToStop] {
         all.push(Event::Report(Report::NotWritten(n)));
     }
     for how in [TurnEnd::Finished, TurnEnd::Interrupted, TurnEnd::Unknown] {

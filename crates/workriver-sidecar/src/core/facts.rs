@@ -45,8 +45,8 @@ impl Core {
                     self.log(format!("a refusal of {action}, which is not a prompt written and waiting for its echo"));
                 }
             }
-            Fact::Interrupted { turn } => self.interrupt_reply(&turn, true),
-            Fact::NothingToInterrupt { turn } => self.interrupt_reply(&turn, false),
+            // Either reply is the same: it proves the write (5.2).
+            Fact::Interrupted { turn } | Fact::NothingToInterrupt { turn } => self.interrupt_reply(&turn),
             Fact::ItemStarted { turn } => {
                 // The request's harness turn goes on: an answer written to a request that
                 // was resolved is proven (5.5, the second row).
@@ -215,19 +215,16 @@ impl Core {
         self.settled_something();
     }
 
-    fn interrupt_reply(&mut self, h: &str, interrupted: bool) {
+    fn interrupt_reply(&mut self, h: &str) {
         // A reply settles only the interrupt written for that harness turn, in the open span:
         // a late reply to an older one changes nothing (5.2).
         let Some(span) = self.span.clone().filter(|s| s.interrupt.is_some() && s.interrupt_turn.as_deref() == Some(h)) else {
             return self.log(format!("a reply to an interrupt of {h}, which is not the open span's"));
         };
-        // Either reply proves the write, and only that; the span's end says whether it ended
-        // the turn (decision 120).
+        // Either reply proves the write, and only that, of the stop or of a prompt: the span's
+        // end says whether it ended the turn (decision 120), and a prompt of the span that is
+        // still unconfirmed stays so (decision 137; 5.2).
         self.interrupt_written(&span);
-        if !interrupted {
-            // Nothing of the span's prompts was there to interrupt (4.4).
-            self.no_echo();
-        }
         self.settled_something();
     }
 

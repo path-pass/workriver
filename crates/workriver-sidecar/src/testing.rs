@@ -23,7 +23,7 @@ pub mod fake {
     use std::path::PathBuf;
 
     use serde_json::{Value, json};
-    use crate::adapter::{Adapter, Asked, Command, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Span, Wrote};
+    use crate::adapter::{Adapter, Asked, Command, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Span};
     use crate::launch::Launch;
 
     fn line(v: Value) -> Vec<u8> {
@@ -68,13 +68,9 @@ pub mod fake {
             out.write(line(json!({"t": "prompt", "id": action, "text": text})));
         }
 
-        fn stop(&mut self, span: &Span, out: &mut Out) -> Wrote {
-            match &span.harness_turn {
-                Some(h) => {
-                    out.write(line(json!({"t": "stop", "turn": h})));
-                    Wrote::Yes
-                }
-                None => Wrote::No,
+        fn stop(&mut self, span: &Span, out: &mut Out) {
+            if let Some(h) = &span.harness_turn {
+                out.write(line(json!({"t": "stop", "turn": h})));
             }
         }
 
@@ -193,6 +189,33 @@ use crate::launch::Launch;
 use crate::protocol::{FromDaemon, How, Request, ToDaemon, What};
 
 pub const AGENT: &str = "a7";
+
+/// The one way a test signals a process that is not its own child: one it can neither reach
+/// through a child handle nor stop through a channel of its own (the present system's hosted
+/// hosts; a harness's group after its sidecar is gone). `pid` is signalled only if its start
+/// time, read again just before, is the one recorded (`start`, never 0); whether it was.
+///
+/// **The window between that read and the send is accepted**, by the manager's decision for
+/// the tests of the present system that predate the sidecar slice: a process that ends in that
+/// window and whose pid is taken by another of this account at once could be signalled. The
+/// tests of the sidecar slice use none of this: a test's own child through its handle while
+/// it is not reaped, every other process through a stop channel its fixture owns.
+pub fn signal_checked(pid: u32, start: u64, sig: libc::c_int) -> bool {
+    if start == 0 || crate::process::start(pid) != Some(start) {
+        return false;
+    }
+    // SAFETY: a process named by pid and start time, just checked (the window above).
+    unsafe { libc::kill(pid as libc::pid_t, sig) == 0 }
+}
+
+/// As [`signal_checked`], to the group that `leader` leads, the leader checked.
+pub fn signal_group_checked(leader: u32, start: u64, sig: libc::c_int) -> bool {
+    if start == 0 || crate::process::start(leader) != Some(start) {
+        return false;
+    }
+    // SAFETY: the group of a leader just checked by its start time (the window above).
+    unsafe { libc::kill(-(leader as libc::pid_t), sig) == 0 }
+}
 
 /// A `launch.json` for the fake harness at `harness`, connecting to `daemon`.
 pub fn launch(generation: u32, harness: &Path, daemon: &str, dir: &Path) -> Launch {
@@ -377,7 +400,7 @@ impl Rig {
         self.step(Input::Connected);
         self.owed(vec![]);
         self.frame(FromDaemon::Events { after: 0 });
-        self.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+        self.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
         self.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
     }
 
@@ -402,5 +425,301 @@ impl Rig {
         self.sent.clear();
         self.written.clear();
         self.effects.clear();
+    }
+}
+
+pub mod program {
+    //! The fake harness as a program, and the sidecar's loop with the fake adapter: the two
+    //! roles a process test's own executable plays (sidecar.md 14.1.1), in this crate's tests
+    //! and the daemon's alike. The test binary's `main` calls them for `--fake-harness` and
+    //! `--host <dir>`; nothing of the product knows them.
+
+    use std::io::{BufRead, Write};
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{Value, json};
+
+    use super::fake;
+
+    /// The fake harness: the protocol of `testing::fake`, played by a script per prompt, named
+    /// by the last word of its text:
+    /// `quick` (a turn that ends at once), `reply` (one in which the model says something,
+    /// then it ends), `hold` (a turn that runs until stopped), `slow` (one
+    /// that ends after 300 ms), `refuse` (an error reply), `gate` (a turn that ends, then it
+    /// reads nothing until the file `FAKE_GATE` holds a close's row, and logs how much then
+    /// reaches it), `chatty` (it ignores TERM, keeps talking every 5 ms and outlives
+    /// its input), `tool` (a command's item with its own process), `closein` (it closes its own
+    /// input and lives on), `silent` (it reads the prompt and says nothing of it), `ask` (a
+    /// turn that opens a request with the options `accept` and `decline`, and proves the
+    /// answer it reads, then ends), `late` (it reads the prompt and says nothing until the file
+    /// named by `FAKE_RELEASE` exists, reading on meanwhile; then it says `started` and the
+    /// echo and runs as `hold`: the window before the harness names its turn, decision 137),
+    /// `released` (a turn that runs until the file `FAKE_RELEASE` exists, then the model says
+    /// something and it ends). When the file named by `FAKE_DOWN` exists it exits at once, before
+    /// it is up; when the one named by `FAKE_MUTE` exists it never says it is up, and exits as
+    /// soon as the `FAKE_DOWN` file appears.
+    /// With `FAKE_LOG` it appends every line it reads, whole or cut short, to that file: what
+    /// the harness itself received. When the file named by `FAKE_END` appears it exits at once:
+    /// a test's way to end it with no signal.
+    pub fn fake_harness() -> i32 {
+        let exists = |var: &str| std::env::var(var).is_ok_and(|p| Path::new(&p).exists());
+        if exists("FAKE_DOWN") {
+            return 1;
+        }
+        if std::env::var("FAKE_END").is_ok() {
+            std::thread::spawn(move || {
+                loop {
+                    if exists("FAKE_END") {
+                        std::process::exit(0);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+        }
+        let mute = exists("FAKE_MUTE");
+        if mute {
+            std::thread::spawn(move || {
+                let until = Instant::now() + Duration::from_secs(60);
+                while Instant::now() < until {
+                    if exists("FAKE_DOWN") {
+                        std::process::exit(1);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+        }
+        let stdin = std::io::stdin();
+        let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+        let say = |v: Value| {
+            let mut o = out.lock().unwrap();
+            let _ = writeln!(o, "{v}");
+            let _ = o.flush();
+        };
+        // With FAKE_MEMBER it starts at once a process of its own group that outlives it, and
+        // names it in that file by pid and start time.
+        if let Ok(path) = std::env::var("FAKE_MEMBER") {
+            let mut member = Command::new("/bin/sleep").arg("60").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            let tmp = format!("{path}.tmp");
+            // Its pid and start time: whoever ends it later checks it is still this process.
+            let start = crate::process::start(member.id()).map(|s| s.to_string()).unwrap_or_default();
+            std::fs::write(&tmp, format!("{} {start}", member.id())).unwrap();
+            std::fs::rename(&tmp, &path).unwrap();
+            // Reaped here if it ends while the harness lives; it outlives the harness otherwise.
+            std::thread::spawn(move || {
+                let _ = member.wait();
+            });
+        }
+        let log = std::env::var("FAKE_LOG").ok().map(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap());
+        let mut n = 0;
+        let running: std::sync::Arc<std::sync::Mutex<Option<String>>> = std::sync::Arc::default();
+        let mut asking: Option<String> = None;
+        let mut outlive = false;
+        let mut reader = stdin.lock();
+        loop {
+            let mut raw = Vec::new();
+            if reader.read_until(b'\n', &mut raw).unwrap_or(0) == 0 {
+                break;
+            }
+            let whole = raw.last() == Some(&b'\n');
+            if let Some(mut l) = log.as_ref() {
+                let head = String::from_utf8_lossy(&raw[..raw.len().min(200)]).into_owned();
+                let _ = writeln!(l, "{} {} {}", if whole { "whole" } else { "cut" }, raw.len(), head.replace('\n', " "));
+            }
+            let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
+            match v["t"].as_str().unwrap_or_default() {
+                "begin" if mute => {}
+                "begin" => say(json!({"t": "up", "session": format!("s{}", std::process::id()), "model": "fake-1", "version": "0.1"})),
+                "prompt" => {
+                    n += 1;
+                    let t = format!("h{n}");
+                    let id = v["id"].clone();
+                    // The script is the text's last word: the daemon's prompt is the message as
+                    // its recipient reads it, with who sent it before its text.
+                    let text = v["text"].as_str().unwrap_or_default();
+                    let script = text.split_whitespace().rev().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric())).find(|w| !w.is_empty()).unwrap_or_default();
+                    match script {
+                        "refuse" => say(json!({"t": "refused", "id": id, "error": "no"})),
+                        "chatty" => {
+                            // SAFETY: sets this process's disposition of one signal.
+                            unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            let out = out.clone();
+                            std::thread::spawn(move || loop {
+                                {
+                                    let mut o = out.lock().unwrap();
+                                    let _ = writeln!(o, "{}", json!({"t": "say", "text": "still here"}));
+                                    let _ = o.flush();
+                                }
+                                std::thread::sleep(Duration::from_millis(5));
+                            });
+                            outlive = true;
+                        }
+                        "tool" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            say(json!({"t": "tool", "item": "c1", "phase": "started", "title": "itself", "pid": std::process::id()}));
+                            // A command that is already gone when its row is written.
+                            let mut gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+                            let pid = gone.id();
+                            gone.wait().unwrap();
+                            say(json!({"t": "tool", "item": "c2", "phase": "completed", "title": "gone", "pid": pid}));
+                            say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                        }
+                        "gate" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                            // It reads nothing until the file says a close was read; then it takes
+                            // whatever reaches it until nothing more comes for 200 ms, and logs
+                            // how much that was.
+                            let db = std::env::var("FAKE_GATE").unwrap();
+                            let until = Instant::now() + Duration::from_secs(60);
+                            while Instant::now() < until {
+                                let seen = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                                    .and_then(|c| c.query_row("SELECT COUNT(*) FROM action WHERE kind = 'close'", [], |r| r.get::<_, i64>(0)))
+                                    .unwrap_or(0);
+                                if seen > 0 {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            // SAFETY: changes the flags of this process's own standard input.
+                            let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
+                            unsafe { libc::fcntl(0, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+                            let mut got = 0;
+                            loop {
+                                match reader.fill_buf() {
+                                    Ok([]) => break,
+                                    Ok(b) => {
+                                        let k = b.len();
+                                        got += k;
+                                        reader.consume(k);
+                                    }
+                                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                        let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+                                        // SAFETY: one valid pollfd.
+                                        if unsafe { libc::poll(&mut p, 1, 200) } <= 0 {
+                                            break;
+                                        }
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                            // SAFETY: as above.
+                            unsafe { libc::fcntl(0, libc::F_SETFL, flags) };
+                            if let Some(mut l) = log.as_ref() {
+                                let _ = writeln!(l, "cut {got} drained");
+                            }
+                        }
+                        "closein" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                            // SAFETY: closes this process's own standard input.
+                            unsafe { libc::close(0) };
+                            std::thread::sleep(Duration::from_secs(30));
+                            return 0;
+                        }
+                        // A prompt read and never confirmed: nothing comes of it.
+                        "silent" => {}
+                        "late" => {
+                            let release = std::env::var("FAKE_RELEASE").unwrap();
+                            let (out, running) = (out.clone(), running.clone());
+                            std::thread::spawn(move || {
+                                let until = Instant::now() + Duration::from_secs(60);
+                                while !Path::new(&release).exists() && Instant::now() < until {
+                                    std::thread::sleep(Duration::from_millis(10));
+                                }
+                                // The two locks are never held together: `stop` holds `running` and says.
+                                *running.lock().unwrap() = Some(t.clone());
+                                let mut o = out.lock().unwrap();
+                                let _ = writeln!(o, "{}", json!({"t": "started", "turn": t}));
+                                let _ = writeln!(o, "{}", json!({"t": "echo", "id": id, "turn": t}));
+                                let _ = o.flush();
+                            });
+                        }
+                        "released" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            let release = std::env::var("FAKE_RELEASE").unwrap();
+                            let out = out.clone();
+                            std::thread::spawn(move || {
+                                let until = Instant::now() + Duration::from_secs(60);
+                                while !Path::new(&release).exists() && Instant::now() < until {
+                                    std::thread::sleep(Duration::from_millis(10));
+                                }
+                                let mut o = out.lock().unwrap();
+                                let _ = writeln!(o, "{}", json!({"t": "output", "turn": t, "text": "hi"}));
+                                let _ = writeln!(o, "{}", json!({"t": "ended", "turn": t, "how": "completed"}));
+                                let _ = o.flush();
+                            });
+                        }
+                        // A turn that asks (one request with two options), proves the answer it
+                        // reads and ends.
+                        "ask" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            say(json!({"t": "request", "req": format!("r{n}"), "turn": t, "kind": "command", "summary": "run it", "options": ["accept", "decline"]}));
+                            asking = Some(t);
+                        }
+                        text => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            match text {
+                                "hold" => *running.lock().unwrap() = Some(t),
+                                // A turn in which the model says something: the prompt's `used`.
+                                "reply" => {
+                                    say(json!({"t": "output", "turn": t, "text": "hi"}));
+                                    say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                                }
+                                "slow" => {
+                                    std::thread::sleep(Duration::from_millis(300));
+                                    say(json!({"t": "say", "text": "slow work done"}));
+                                    say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                                }
+                                _ => {
+                                    say(json!({"t": "say", "text": "done"}));
+                                    say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                                }
+                            }
+                        }
+                    }
+                }
+                "answer" => {
+                    if let Some(t) = asking.take() {
+                        say(json!({"t": "proved", "req": v["req"]}));
+                        say(json!({"t": "output", "turn": t, "text": format!("answered {}", v["payload"])}));
+                        say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                    }
+                }
+                "stop" => {
+                    let t = v["turn"].as_str().unwrap_or_default().to_owned();
+                    let mut running = running.lock().unwrap();
+                    if running.as_deref() == Some(t.as_str()) {
+                        *running = None;
+                        say(json!({"t": "interrupted", "turn": t}));
+                        say(json!({"t": "ended", "turn": t, "how": "interrupted"}));
+                    } else {
+                        say(json!({"t": "nothing", "turn": t}));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if outlive {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        0
+    }
+
+    /// The role "run the sidecar's loop with the fake adapter" (`--host <dir>`): the fake harness
+    /// is this same executable (`--fake-harness`).
+    pub fn host(dir: &Path) -> i32 {
+        let me = std::env::current_exe().unwrap();
+        crate::host::run(dir, &|_| Ok(Box::new(fake::Fake::at(me.clone()))))
     }
 }

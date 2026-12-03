@@ -14,7 +14,7 @@ use std::time::Duration;
 use super::deliver::{Crew, Keeper, thing};
 use serde_json::{Value, json};
 use workriver::access::Role;
-use workriver::agents::{self, ActionId, AgentObjects, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Launch, Observed, Runtime, SweepTarget, Swept};
+use workriver::agents::{self, ActionId, AgentObjects, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
 use workriver::delivery::{self, Deliveries, Delivery, NewThing, Order, Origin, Reason, Sender, State};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
@@ -34,6 +34,7 @@ pub enum Out {
     HangUp(Conn),
     Sweep(ActionId, SweepTarget),
     Spawn(AgentId, u32, ChildId),
+    Kill(AgentId, u32),
 }
 
 /// The runtime: it keeps what the consumer asks, and answers from the files and what the
@@ -53,6 +54,11 @@ impl Runtime for Machine {
         let child = ChildId(self.children.fetch_add(1, Ordering::SeqCst));
         self.out.lock().unwrap().push(Out::Spawn(launch.agent.clone(), launch.generation, child));
         Ok(child)
+    }
+
+    fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
+        self.out.lock().unwrap().push(Out::Kill(agent.clone(), generation));
+        Killed::Signalled
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -327,8 +333,10 @@ impl T {
                         SweepTarget::Marker { agent, generation } => Some((agent.clone(), *generation)),
                         _ => None,
                     };
-                    self.tell(Event::Swept(Swept { close, action, outcome: Vec::new() }));
+                    self.tell(Event::Swept(Swept { of: close, action, outcome: Vec::new(), failed: None }));
                 }
+                // The launch timer is the shell's: this queue sets none, so nothing asks it.
+                Out::Kill(..) => {}
                 Out::Spawn(a, g, child) => {
                     self.sidecar(&a, g);
                     self.cars.borrow_mut().get_mut(&a).unwrap().child = Some(child);
@@ -367,7 +375,7 @@ impl T {
                             *self.writes.borrow_mut().entry(action).or_default() += 1;
                         }
                         Effect::StartHarness(_) => {
-                            car.r.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+                            car.r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
                             car.r.harness(json!({"t": "up", "session": format!("s{}", car.g), "model": "m", "version": "v"}));
                         }
                         Effect::EndHarness if self.auto_end.get() => {
@@ -414,8 +422,9 @@ impl T {
         self.m.dead.lock().unwrap().insert((a.clone(), g));
         match conn {
             Some(conn) => self.tell(Event::Disconnected { conn }),
-            // Its connection was gone already: the machine's word comes at the deadline.
-            None => self.tell(Event::Deadline { agent: a.clone() }),
+            // Its connection was gone already: the machine's word is the look the runtime owes
+            // (the lock's thread, sidecar.md 2.6).
+            None => self.tell(Event::Look { agent: a.clone() }),
         }
         if let Some(child) = child {
             self.tell(Event::ChildExited { agent: a.clone(), child, generation: g, error: None });
@@ -512,7 +521,7 @@ impl T {
     /// The deadline the consumer set for `a`, fired.
     pub fn deadline(&self, a: &AgentId) {
         self.deadlines.borrow_mut().retain(|d| d != a);
-        self.tell(Event::Deadline { agent: a.clone() });
+        self.tell(Event::Look { agent: a.clone() });
         self.run();
     }
 

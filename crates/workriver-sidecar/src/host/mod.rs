@@ -48,7 +48,9 @@ pub const EXIT_SECOND: i32 = 76;
 /// writer, before it sends the frame of `closed`, acknowledges what it sent before it (an
 /// older count, as a writer whose queue emptied a moment earlier would) and sends that frame
 /// 1.6 s later; or `start:output`, `start:errors`, `start:exit`: that helper thread of the
-/// harness's start fails (harness::start).
+/// harness's start fails (harness::start); or `files`: while a file `freeze-<generation>` is
+/// in the instance directory the loop holds (at most 60 s each time), so the sidecar reads,
+/// writes and answers nothing and keeps its lock: one that hangs, without a signal.
 pub const FAIL: &str = "WORKRIVER_SIDECAR_FAIL";
 
 /// One frame: at most this (3.1).
@@ -237,11 +239,18 @@ impl Host {
                 self.flush().await;
                 return status;
             }
+            let files = self.fail.as_deref() == Some("files");
+            if files {
+                self.frozen();
+            }
             let next = self.timers.iter().map(|(t, _)| *t).chain(self.reconnect_at).chain(self.ending.as_ref().map(|e| Instant::from_std(e.next_due()))).min();
             let sleep = tokio::time::sleep_until(next.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600)));
+            let look = tokio::time::sleep(Duration::from_millis(20));
             tokio::select! {
                 ev = self.rx.recv() => if let Some(ev) = ev { self.event(ev) },
                 _ = sleep => self.due(),
+                // The fail point `files` looks for its file this often.
+                _ = look, if files => {}
                 _ = term.recv() => self.inputs.push_back(Input::Signal),
                 _ = int.recv() => self.inputs.push_back(Input::Signal),
                 _ = hup.recv() => self.inputs.push_back(Input::Signal),
@@ -251,6 +260,16 @@ impl Host {
 
     fn log(&self, s: &str) {
         eprintln!("sidecar {}/{}: {s}", self.launch.agent, self.launch.generation);
+    }
+
+    /// The fail point `files`: the loop, and with it the connection's tasks on this thread,
+    /// holds while `freeze-<generation>` is in the instance directory (at most 60 s).
+    fn frozen(&self) {
+        let file = self.dir.join(format!("freeze-{}", self.launch.generation));
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while file.exists() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn event(&mut self, ev: Ev) {

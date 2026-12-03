@@ -381,7 +381,7 @@ fn a_close_of_a_generation_that_died_is_the_daemons_and_ends_when_swept() {
     let (accepted, more) = t.ag().close(&t.crew.team.tl, &t.x(), 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
     t.tell(Event::More { agents: more.into_iter().collect() });
-    t.tell(Event::Deadline { agent: t.x() });
+    t.tell(Event::Look { agent: t.x() });
     t.run();
     let raw = t.k.w.n.raw();
     let c: String = raw.query_row("SELECT thing_id FROM delivery WHERE kind = 'close'", [], |r| r.get(0)).unwrap();
@@ -1473,7 +1473,7 @@ fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
     let m = t.post(t.lead(), &x, "for generation 2");
     assert_eq!(t.state(&m).0, State::Waiting);
     // The first sweep's end again (a consumer begun again in the process, say).
-    t.tell(Event::Swept(agents::Swept { close: Some((x.clone(), 1)), action, outcome: Vec::new() }));
+    t.tell(Event::Swept(agents::Swept { of: Some((x.clone(), 1)), action, outcome: Vec::new(), failed: None }));
     t.run();
     assert_eq!(t.state(&m).0, State::Waiting, "generation 1's sweep ends nothing of generation 2");
     assert_eq!(t.agent(&x).state, AgentState::Working);
@@ -1799,7 +1799,7 @@ fn a_sweep_s_end_that_names_no_close_leaves_a_dead_row_as_it_is() {
     t.run();
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     let action = agents::ActionId(format!("close:{}", ThingId::new()));
-    t.tell(Event::Swept(agents::Swept { close: Some((x.clone(), 1)), action, outcome: Vec::new() }));
+    t.tell(Event::Swept(agents::Swept { of: Some((x.clone(), 1)), action, outcome: Vec::new(), failed: None }));
     t.run();
     let a = t.agent(&x);
     assert_eq!((a.state, a.closed_generation), (AgentState::Stopped, None), "no close is handed under that action id");
@@ -2715,7 +2715,7 @@ fn a_launch_observed_dead_with_nothing_in_its_file_is_claimed_again_after_the_re
         t.tell(Event::Changed);
         t.run();
         for a in t.deadlines.borrow_mut().drain(..).collect::<Vec<_>>() {
-            t.tell(Event::Deadline { agent: a });
+            t.tell(Event::Look { agent: a });
         }
         t.run();
     }
@@ -2854,4 +2854,23 @@ fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
     t.run();
     assert_eq!(t.state(&from_user), (State::Moot, Some(Reason::IntentAbandoned)), "the 65th, behind a page that waits");
     assert!(from_y.iter().all(|m| t.state(m).0 == State::Unclaimed), "y's wait for y's stream");
+}
+
+// ---- the launch deadline (sidecar.md 2.7) -----------------------------------------------
+
+/// A launch deadline whose read fails is not used up: the consumer asks for it again, for
+/// that generation, and a later read settles it (review of the real runtime, P2-6).
+#[test]
+fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
+    let t = T::new();
+    let x = t.x();
+    let g = t.agent(&x).generation;
+    let raw = t.k.w.n.raw();
+    raw.execute_batch("ALTER TABLE agent RENAME TO agent_away").unwrap();
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g });
+    raw.execute_batch("ALTER TABLE agent_away RENAME TO agent").unwrap();
+    assert!(!h.failures.is_empty(), "the read failed");
+    assert_eq!(h.launches_again, vec![(x.clone(), g)], "the deadline is asked for again");
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g });
+    assert!(h.failures.is_empty() && h.launches_again.is_empty(), "a read that settles it asks for nothing more");
 }

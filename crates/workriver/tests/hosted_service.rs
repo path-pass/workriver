@@ -21,6 +21,14 @@ fn fixture() -> Value {
 
 struct Ends(Child);
 
+/// Signals the test's own service through its child handle, only while it is not reaped (an
+/// unreaped child's pid cannot be another process's).
+fn signal_serve(w: &mut World, sig: libc::c_int) -> bool {
+    let c = &mut w.serve.as_mut().unwrap().0;
+    // SAFETY: this test's own child, not reaped: try_wait just found it running.
+    matches!(c.try_wait(), Ok(None)) && unsafe { libc::kill(c.id() as libc::pid_t, sig) } == 0
+}
+
 impl Drop for Ends {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -125,11 +133,25 @@ impl World {
     }
 }
 
+impl World {
+    /// The hosts the service recorded as started, by pid and start time.
+    fn hosts(&self) -> Vec<(u32, u64)> {
+        self.kinds("agent.started").iter().filter_map(|e| Some((e["body"]["host"]["pid"].as_u64()? as u32, e["body"]["host"]["start"].as_u64()?))).collect()
+    }
+}
+
 impl Drop for World {
-    /// Hosts outlive their service by design: a test ends the ones it started (their agents
-    /// read the end of their input and exit with them).
+    /// Hosts outlive their service by design: a test ends the ones its service recorded
+    /// (their agents read the end of their input and exit with them), each by its pid and
+    /// start time through the one checked helper; never by a command line.
     fn drop(&mut self) {
-        let _ = Command::new("pkill").arg("-KILL").arg("-f").arg(format!("workriver host {}", self.home.join("agents").display())).status();
+        let hosts = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.hosts())) {
+            Ok(h) => h,
+            Err(_) => return eprintln!("the hosts to end cannot be read from the records: none is signalled"),
+        };
+        for (pid, start) in hosts {
+            workriver_sidecar::testing::signal_checked(pid, start, libc::SIGKILL);
+        }
     }
 }
 
@@ -291,7 +313,7 @@ fn the_user_starts_drives_and_closes_a_hosted_worker_across_a_restart() {
 fn an_adapter_that_exits_after_creating_its_session_does_not_start_an_agent() {
     use std::os::unix::net::UnixStream;
 
-    let (w, mut user) = world();
+    let (mut w, mut user) = world();
     let cwd = w.root.join("cwd");
     let repo = w.root.join("repo");
     user.ok(&format!("\"$W\" project add '{}' --title Repo", repo.display()));
@@ -302,9 +324,7 @@ fn an_adapter_that_exits_after_creating_its_session_does_not_start_an_agent() {
 
     // The adapter's group stays around during closing. Stop the test service's poll so that
     // its first observation of the session is a closing hello, not a running one.
-    let service = w.serve.as_ref().unwrap().0.id() as libc::pid_t;
-    // SAFETY: This is the test's own unreaped service process.
-    assert_eq!(unsafe { libc::kill(service, libc::SIGSTOP) }, 0);
+    assert!(signal_serve(&mut w, libc::SIGSTOP), "the service is still this test's unreaped child");
     std::fs::write(cwd.join("ready-release"), "").unwrap();
     let dir = w.home.join("agents/a1");
     let proof: String = std::fs::read(dir.join("host.key")).unwrap().iter().map(|b| format!("{b:02x}")).collect();
@@ -321,8 +341,7 @@ fn an_adapter_that_exits_after_creating_its_session_does_not_start_an_agent() {
         }
         serde_json::from_str::<Value>(&line).is_ok_and(|v| v["result"]["state"] == "closing" && v["result"]["session"] == "root-thread")
     });
-    // SAFETY: The service still owns the same unreaped child.
-    assert_eq!(unsafe { libc::kill(service, libc::SIGCONT) }, 0);
+    assert!(signal_serve(&mut w, libc::SIGCONT), "the service is still this test's unreaped child");
 
     eventually("the failed start is recorded", || !w.kinds("agent.start_ended").is_empty());
     assert!(w.kinds("agent.started").is_empty());
@@ -347,14 +366,13 @@ fn a_leftover_process_is_listed_and_ended_only_by_the_user() {
         escaped = std::fs::read_to_string(cwd.join("escaped-pid")).unwrap_or_default().trim().to_string();
         !escaped.is_empty()
     });
-    let system: String = std::fs::read_to_string(cwd.join("escaped-system-pid")).unwrap_or_default().trim().into();
     let listed = |user: &mut Shell| user.ok("\"$W\" agent processes");
     let running_part = |out: &str| out.split("left over").next().unwrap_or_default().to_string();
     let out = listed(&mut user);
     assert!(running_part(&out).contains(&format!("  {escaped} ")) && out.contains("left over: none"), "{out}");
     // The host dies: its agent is stopped, and what it left is listed, never ended by itself.
-    let host = w.kinds("agent.started")[0]["body"]["host"]["pid"].as_u64().unwrap();
-    assert!(Command::new("kill").args(["-KILL", &host.to_string()]).status().unwrap().success());
+    let (pid, start) = w.hosts()[0];
+    assert!(workriver_sidecar::testing::signal_checked(pid, start, libc::SIGKILL), "the host, still that process");
     eventually("the agent is stopped", || show(&mut user, "w").contains(": stopped"));
     let out = listed(&mut user);
     assert!(out.contains(&format!("  {escaped} ")) && out.contains("its agent's host is gone") && out.contains("running: none"), "{out}");
@@ -371,10 +389,8 @@ fn a_leftover_process_is_listed_and_ended_only_by_the_user() {
     let out = user.ok(&format!("\"$W\" agent processes --close {escaped} {selector}"));
     assert!(out.contains(&escaped) && out.contains("exited"), "{out}");
     eventually("the leftover is gone", || !Command::new("kill").args(["-0", &escaped]).status().unwrap().success());
-    // The system binary's environment is withheld (macOS): it was never listed.
-    if !system.is_empty() {
-        let _ = Command::new("kill").args(["-KILL", &system]).status();
-    }
+    // The system binary's environment is withheld (macOS): it was never listed. It is not
+    // this test's child: it exits by itself (23 s), and nothing signals it.
 }
 
 #[test]
@@ -395,11 +411,8 @@ fn a_close_receipt_reports_each_marked_process_to_the_user() {
         !escaped.is_empty() && user.ok("\"$W\" agent processes").contains(&format!("  {escaped} "))
     });
     let receipt = user.ok("\"$W\" agent close w --wait");
-    #[cfg(target_os = "macos")]
-    if let Ok(system) = std::fs::read_to_string(cwd.join("escaped-system-pid")) {
-        // macOS withholds this fixture's system binary environment.
-        let _ = Command::new("kill").args(["-KILL", system.trim()]).status();
-    }
+    // macOS withholds this fixture's system binary environment: the close does not find it,
+    // and it exits by itself (23 s); nothing signals it.
     let process = format!("process {escaped}: exited");
     assert!(receipt.contains("closed: ended") && receipt.contains(&process), "{receipt}");
     assert!(show(&mut user, "w").contains(&process));
@@ -407,3 +420,4 @@ fn a_close_receipt_reports_each_marked_process_to_the_user() {
         "pid": escaped.parse::<u32>().unwrap(), "outcome": "exited",
     })));
 }
+

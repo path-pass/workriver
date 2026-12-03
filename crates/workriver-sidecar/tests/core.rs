@@ -68,7 +68,7 @@ fn a_take_follows_each_change_of_the_situation() {
     };
     let mut r = Rig::new(1);
     // Not connected: none.
-    r.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
     assert!(takes(&r).is_empty());
     // Bound: after `owed` and `events`, one; nothing before `events`.
     r.step(Input::Connected);
@@ -78,7 +78,7 @@ fn a_take_follows_each_change_of_the_situation() {
     assert_eq!(takes(&r), vec![(false, None, vec![])]);
     // The harness comes up.
     r.clear();
-    r.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
     r.harness(json!({"t": "up", "session": "s1"}));
     assert_eq!(takes(&r), vec![(true, None, vec![])]);
     // `more`: one, though nothing changed.
@@ -97,13 +97,14 @@ fn a_take_follows_each_change_of_the_situation() {
     r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
     r.harness(json!({"t": "resolved", "req": 1}));
     assert_eq!(takes(&r).last(), Some(&(true, None, vec![])));
-    // After each `ask`, one.
+    // After each `ask`, one. A prompt written and not yet answered begins a span that states
+    // no turn: nothing in it can be stopped yet (decision 137).
     r.clear();
     r.ask(prompt("prompt:m1/human", 1, "quick"));
-    assert_eq!(takes(&r).last(), Some(&(false, Some(2), vec![])));
+    assert_eq!(takes(&r).last(), Some(&(false, None, vec![])));
     r.clear();
     r.ask(prompt("prompt:m1/human", 1, "quick"));
-    assert_eq!(takes(&r), vec![(false, Some(2), vec![])]);
+    assert_eq!(takes(&r), vec![(false, None, vec![])]);
     // The prompt gets its outcome; the quota is used up, and comes back.
     r.clear();
     r.harness(json!({"t": "refused", "id": "prompt:m1/human", "error": "no"}));
@@ -253,7 +254,7 @@ fn the_harness_starts_only_after_the_first_owed() {
     // A prompt given before the harness is up is not written, and not held (decision 116).
     r.ask(prompt("prompt:m1/human", 1, "quick"));
     assert_eq!(r.outcomes("prompt:m1/human"), vec![How::NotWritten(Unwritten::HarnessGone)]);
-    r.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
     r.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
     assert_eq!(r.prompt_writes("prompt:m1/human"), 0);
     r.ask(prompt("prompt:m2/human", 1, "quick"));
@@ -281,17 +282,89 @@ fn an_error_reply_to_a_prompt_is_refused_at_once() {
     assert_eq!(r.prompt_writes("prompt:m2/human"), 1);
 }
 
+fn last_take(r: &Rig) -> Option<(bool, Option<u32>)> {
+    r.sent.iter().rev().find_map(|f| match f {
+        ToDaemon::Take { free, turn, .. } => Some((*free, *turn)),
+        _ => None,
+    })
+}
+
 #[test]
-fn a_stop_with_nothing_to_interrupt_leaves_the_prompt_no_echo_after_the_span_ends() {
+fn a_stop_given_before_the_harness_named_its_turn_is_handed_once_it_does() {
+    // E3a in the core (decision 137; sidecar.md 4.4, 4.5): the `take` states the turn only
+    // while a harness turn the harness has named runs. The span begins at the write all the
+    // same: the agent is working and not free.
+    let mut r = Rig::new(1);
+    r.up();
+    r.clear();
+    r.owed(vec![prompt("prompt:m1/human", 1, "late")]);
+    assert_eq!(r.prompt_writes("prompt:m1/human"), 1);
+    assert_eq!(last_take(&r), Some((false, None)));
+    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::State { state: Live::Working, .. })), "{:?}", r.sent);
+    // The harness names its turn: the situation changed, and the `take` says so.
+    r.clear();
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    assert_eq!(last_take(&r), Some((false, Some(1))));
+    r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::Done(Done::Prompted { turn: 1 })]);
+    r.ask(stop("order:o1", 1, 1));
+    assert_eq!(r.written.iter().filter(|(v, a)| v["t"] == "stop" && v["turn"] == "h1" && a.as_deref() == Some("order:o1")).count(), 1);
+    r.harness(json!({"t": "interrupted", "turn": "h1"}));
+    assert_eq!(r.outcomes("order:o1"), vec![How::Done(Done::Interrupted { turn: 1 })]);
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
+    assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { turn: 1, how: TurnHow::Interrupted, stopped_by: Some(s), .. }] if s == "order:o1"), "{:?}", r.turn_ends());
+    assert_eq!(last_take(&r), Some((true, None)));
+}
+
+#[test]
+fn a_stop_read_with_no_named_harness_turn_in_the_span_is_nothing_to_stop() {
+    // E3c (sidecar.md 4.4's table): a keeper that handed what did not fit. A prompt written
+    // and not answered: nothing is written, no span ends, the prompt is not settled by it.
     let mut r = Rig::new(1);
     r.up();
     r.owed(vec![prompt("prompt:m1/human", 1, "silent")]);
     r.clear();
     r.ask(stop("order:o1", 1, 1));
-    assert!(r.written.is_empty());
-    assert_eq!(r.outcomes("order:o1"), vec![How::Done(Done::AlreadyEnded)]);
-    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::NoEcho)]);
-    assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { turn: 1, stopped_by: None, .. }]));
+    assert!(r.written.is_empty(), "{:?}", r.written);
+    assert_eq!(r.outcomes("order:o1"), vec![How::NotWritten(Unwritten::NothingToStop)]);
+    assert!(r.outcomes("prompt:m1/human").is_empty());
+    assert!(r.turn_ends().is_empty(), "{:?}", r.turn_ends());
+    assert_eq!(last_take(&r), Some((false, None)));
+    // The harness turn ended and a request keeps the span open: the same.
+    let mut r = Rig::new(1);
+    r.up();
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    r.harness(json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept"]}));
+    assert_eq!(last_take(&r).map(|t| t.1), Some(Some(1)));
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    assert!(r.turn_ends().is_empty());
+    assert_eq!(last_take(&r).map(|t| t.1), Some(None));
+    r.clear();
+    r.ask(stop("order:o1", 1, 1));
+    assert!(r.written.is_empty(), "{:?}", r.written);
+    assert_eq!(r.outcomes("order:o1"), vec![How::NotWritten(Unwritten::NothingToStop)]);
+    assert!(r.turn_ends().is_empty(), "{:?}", r.turn_ends());
+    // `already_ended` is for a turn that is not the running span, and only for it.
+    r.ask(stop("order:o2", 1, 2));
+    assert_eq!(r.outcomes("order:o2"), vec![How::Done(Done::AlreadyEnded)]);
+}
+
+#[test]
+fn the_reply_nothing_to_interrupt_leaves_an_unconfirmed_prompt_alone() {
+    // E3c: the reply proves the interrupt's write and says nothing of a prompt (5.2).
+    let mut r = Rig::new(1);
+    r.up();
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    r.ask(prompt("prompt:m1/human", 1, "silent"));
+    r.ask(stop("order:o1", 1, 1));
+    assert_eq!(r.written.iter().filter(|(v, _)| v["t"] == "stop").count(), 1);
+    r.harness(json!({"t": "nothing", "turn": "h1"}));
+    assert_eq!(r.outcomes("order:o1"), vec![How::Done(Done::Interrupted { turn: 1 })]);
+    assert!(r.outcomes("prompt:m1/human").is_empty());
+    // Its harness turn ends; the prompt keeps the span open, and stays in progress.
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    assert!(r.outcomes("prompt:m1/human").is_empty());
+    assert!(r.turn_ends().is_empty(), "{:?}", r.turn_ends());
 }
 
 #[test]
@@ -299,8 +372,10 @@ fn a_late_confirmation_opens_the_span_of_the_turn_it_names() {
     let mut r = Rig::new(1);
     r.up();
     r.owed(vec![prompt("prompt:m1/human", 1, "silent")]);
-    r.ask(stop("order:o1", 1, 1));
-    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::NoEcho)]);
+    // In doubt by a close (no stop settles a prompt, decision 137); the harness is being
+    // ended and what it still says is read.
+    r.ask(close(1));
+    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::Gone)]);
     r.clear();
     // The confirmation comes as the first word of a harness turn, with no span open.
     r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
@@ -319,8 +394,12 @@ fn a_late_confirmation_of_an_ended_span_is_its_outcome_alone() {
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
     assert!(r.turn_ends().is_empty());
-    // The user's stop finds nothing to interrupt: the prompt is in doubt, the span ends.
+    // A stop settles no prompt (decision 137): it is not written, and the span goes on.
     r.ask(stop("order:o1", 1, 1));
+    assert_eq!(r.outcomes("order:o1"), vec![How::NotWritten(Unwritten::NothingToStop)]);
+    assert!(r.turn_ends().is_empty());
+    // A close puts it in doubt, and the span ends.
+    r.ask(close(1));
     assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { turn: 1, .. }]));
     r.clear();
     r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
@@ -394,7 +473,7 @@ fn a_new_generation_sends_no_row_of_an_earlier_one() {
     r.owed(vec![]);
     // The daemon's position for a new generation is 0 whatever the file holds.
     r.frame(FromDaemon::Events { after: 0 });
-    r.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
     r.harness(json!({"t": "up", "session": "s1"}));
     assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Closed { .. } | ToDaemon::Stopped { .. })), "{:?}", r.sent);
     assert!(r.sent.iter().filter_map(ToDaemon::seq).all(|s| s > head));
@@ -622,7 +701,7 @@ fn a_harness_that_fails_before_up_is_ended_and_stopped() {
     r.step(Input::Connected);
     r.owed(vec![]);
     r.frame(FromDaemon::Events { after: 0 });
-    r.step(Input::Spawned { pid: 1, start: 1, pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
     r.harness(json!({"t": "fail", "reason": "no thread"}));
     assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness)));
     r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
@@ -1226,12 +1305,12 @@ fn a_late_echo_after_in_doubt_is_sent_and_a_used_after_it_too() {
     let mut r = Rig::new(1);
     r.up();
     r.ask(prompt("prompt:m1/human", 1, "silent"));
-    r.ask(stop("order:o1", 1, 1));
-    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::NoEcho)]);
+    r.ask(close(1));
+    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::Gone)]);
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
     r.harness(json!({"t": "output", "turn": "h1", "text": "hi"}));
-    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::NoEcho), How::Done(Done::Prompted { turn: 2 })]);
+    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::Gone), How::Done(Done::Prompted { turn: 2 })]);
     assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::Used { action, turn: 2, .. } if action == "prompt:m1/human")));
 }
 
@@ -1361,30 +1440,3 @@ fn a_connection_that_has_not_read_its_owed_acts_on_no_request() {
     assert!(!r.written.is_empty());
 }
 
-#[test]
-fn a_late_echo_of_an_ended_span_gives_a_later_span_no_used() {
-    // What waits for output belongs to its span (B). A prompt in doubt after its span ended;
-    // a later span runs its own prompt; then the earlier prompt's echo comes, and output of
-    // both harness turns. Only the later prompt's `used` is written, in its own span.
-    let mut r = Rig::new(1);
-    r.up();
-    r.owed(vec![prompt("prompt:m1/human", 1, "silent")]);
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    r.ask(stop("order:o1", 1, 1));
-    assert_eq!(r.outcomes("prompt:m1/human"), vec![How::InDoubt(Doubt::NoEcho)]);
-    // Span 2, and its prompt's echo: the positive control.
-    r.ask(prompt("prompt:m2/human", 1, "silent"));
-    r.harness(json!({"t": "started", "turn": "h2"}));
-    r.harness(json!({"t": "echo", "id": "prompt:m2/human", "turn": "h2"}));
-    // The late echo of span 1's prompt, then output of the present turn and a delayed one
-    // that names span 1's harness turn.
-    r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
-    r.harness(json!({"t": "output", "turn": "h2", "text": "now"}));
-    r.harness(json!({"t": "output", "turn": "h1", "text": "late"}));
-    let used: Vec<(String, u32)> = r.sent.iter().filter_map(|f| match f {
-        ToDaemon::Used { action, turn, .. } => Some((action.clone(), *turn)),
-        _ => None,
-    }).collect();
-    assert_eq!(used, vec![("prompt:m2/human".to_owned(), 2)]);
-}

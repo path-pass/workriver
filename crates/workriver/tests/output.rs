@@ -208,7 +208,10 @@ fn ctrl_c_stops_the_service() {
     assert!(String::from_utf8_lossy(&first[..n]).starts_with("HTTP/1.1 200"), "{}", String::from_utf8_lossy(&first[..n]));
 
     let started = Instant::now();
-    Command::new("kill").args(["-INT", &serve.0.id().to_string()]).status().unwrap();
+    // This test's own child, through its handle, while it is not reaped.
+    assert!(serve.0.try_wait().unwrap().is_none(), "the service runs");
+    // SAFETY: the test's own unreaped child: its pid is its own.
+    assert_eq!(unsafe { libc::kill(serve.0.id() as libc::pid_t, libc::SIGINT) }, 0);
     let status = loop {
         if let Some(s) = serve.0.try_wait().unwrap() {
             break s;

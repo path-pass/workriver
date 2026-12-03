@@ -608,7 +608,7 @@ agent, section 14.1). Quiet lines under the state, each shown only when it holds
 
 | Holds | The line says |
 |---|---|
-| A message of this agent is `handed` and has no echo (delivery.md section 7: no time ends it) | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link. Orange. The user's stop or close ends it |
+| A message of this agent is `handed` and has no echo (delivery.md section 7: no time ends it) | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link. Orange. The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness answers, and is then carried out (decision 137) |
 | Deliveries wait for it | "3 waiting", which opens the waiting list (below) |
 | A waiting delivery is one its running sidecar did not state it can carry (decision 122) | "its running sidecar is older: 1 waits for its restart" (a message or a close), or "…: 1 cannot be carried by this run" (an answer or a stop, which ends with this run) |
 
@@ -628,7 +628,8 @@ the message's own place are how it shows.
   settles the close: "closed".
 - **Stop turn** asks nothing. It names the turn the line showed (generation and turn). It
   is a delivery (order number 200): it is handed before any waiting message, while that
-  turn runs. A stop whose turn had already ended: "not delivered: that turn has ended";
+  turn runs and the harness has named it (decision 137: until then it shows "not
+  delivered", waiting, and the agent's line says what it is held at). A stop whose turn had already ended: "not delivered: that turn has ended";
   one written while the turn ended another way: "did not take effect: the turn ended
   another way" (decision 120). After the stop the agent takes the next waiting thing by
   the ordinary rule (decision 110): if the user wrote meanwhile, that message comes next;

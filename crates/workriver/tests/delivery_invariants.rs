@@ -216,7 +216,7 @@ fn said(kind: Kind, from: State, known: Option<u32>, r: &Report) -> Vec<State> {
         // A close.
         // Any kind.
         (Kind::Message | Kind::Answer | Kind::Stop, Handed, Report::Refused) => vec![NoEffect],
-        (_, Handed, Report::NotWritten(NotWritten::CannotRead | NotWritten::InProgress)) => back,
+        (_, Handed, Report::NotWritten(NotWritten::CannotRead | NotWritten::InProgress | NotWritten::NothingToStop)) => back,
         (Kind::Message | Kind::Answer | Kind::Stop, Handed, Report::InDoubt) => vec![Unknown],
         _ => same,
     }
@@ -404,6 +404,7 @@ impl Sim {
             Report::NotWritten(NotWritten::RequestEnded),
             Report::NotWritten(NotWritten::CannotRead),
             Report::NotWritten(NotWritten::InProgress),
+            Report::NotWritten(NotWritten::NothingToStop),
             Report::InDoubt,
             Report::Used { turn: 1 + self.rng.below(3) as u32 },
         ];

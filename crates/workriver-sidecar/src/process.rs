@@ -32,6 +32,153 @@ pub fn start(pid: u32) -> Option<u64> {
     Some(s.starttime * 1_000_000 / procfs::ticks_per_second())
 }
 
+/// The parent of process `pid` of this account; none if it is not this account's or not there.
+#[cfg(target_os = "macos")]
+pub fn parent(pid: u32) -> Option<u32> {
+    let k = libproc::libproc::proc_pid::kproc_info_raw(pid as i32).ok()?;
+    // SAFETY: getuid has no arguments or failure mode.
+    if k.kp_proc.p_pid as u32 != pid || k.kp_eproc.e_ucred.cr_uid != unsafe { libc::getuid() } {
+        return None;
+    }
+    Some(k.kp_eproc.e_ppid as u32)
+}
+
+#[cfg(target_os = "linux")]
+pub fn parent(pid: u32) -> Option<u32> {
+    let p = procfs::process::Process::new(pid as i32).ok()?;
+    // SAFETY: getuid has no arguments or failure mode.
+    if p.uid().ok()? != unsafe { libc::getuid() } {
+        return None;
+    }
+    Some(p.stat().ok()?.ppid as u32)
+}
+
+/// Whether process `pid`, started at `start` (as [`start`] reads it), still runs: `false`
+/// when no process of this account has that pid and start time, or when it has exited and
+/// is not reaped yet; why not, when the system cannot be asked (sidecar.md 2.6: dead only
+/// on evidence).
+#[cfg(target_os = "macos")]
+pub fn running(pid: u32, start: u64) -> Result<bool, String> {
+    let mut mib: [libc::c_int; 4] = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid as libc::c_int];
+    // SAFETY: a plain C struct that sysctl fills; zeroed is a valid value of it.
+    let mut info: libproc::kinfo::KinfoProc = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of::<libproc::kinfo::KinfoProc>();
+    // SAFETY: the buffer and its size are this struct's own.
+    let r = unsafe { libc::sysctl(mib.as_mut_ptr(), 4, std::ptr::addr_of_mut!(info).cast(), &mut size, std::ptr::null_mut(), 0) };
+    if r != 0 {
+        return Err(format!("process {pid} cannot be read: {}", io::Error::last_os_error()));
+    }
+    // SAFETY: getuid has no arguments or failure mode.
+    if size == 0 || info.kp_proc.p_pid as u32 != pid || info.kp_eproc.e_ucred.cr_uid != unsafe { libc::getuid() } {
+        return Ok(false);
+    }
+    let started = (info.kp_proc.p_un.tv_sec.max(0) as u64) * 1_000_000 + info.kp_proc.p_un.tv_usec.max(0) as u64;
+    Ok(started == start && info.kp_proc.p_stat as u32 != libc::SZOMB)
+}
+
+#[cfg(target_os = "linux")]
+pub fn running(pid: u32, start: u64) -> Result<bool, String> {
+    let p = match procfs::process::Process::new(pid as i32) {
+        Ok(p) => p,
+        Err(procfs::ProcError::NotFound(_)) => return Ok(false),
+        Err(e) => return Err(format!("process {pid} cannot be read: {e}")),
+    };
+    let stat = match p.stat() {
+        Ok(s) => s,
+        Err(procfs::ProcError::NotFound(_)) => return Ok(false),
+        Err(e) => return Err(format!("process {pid} cannot be read: {e}")),
+    };
+    // SAFETY: getuid has no arguments or failure mode.
+    if p.uid().map_err(|e| format!("process {pid} cannot be read: {e}"))? != unsafe { libc::getuid() } {
+        return Ok(false);
+    }
+    Ok(stat.starttime * 1_000_000 / procfs::ticks_per_second() == start && stat.state != 'Z' && stat.state != 'X')
+}
+
+/// What a child keeps of its parent's descriptors: its standard streams only (sidecar.md
+/// 2.2, 2.4). Made in the parent before the spawn; [`StandardStreams::apply`] runs in the
+/// child between fork and exec, with system calls only and no allocation. The descriptors are
+/// found by listing what is open, not by the descriptor limit (a process may hold one above a
+/// limit it lowered later).
+pub struct StandardStreams {
+    /// The room the list of open descriptors is read into, made in the parent.
+    #[cfg(target_os = "macos")]
+    room: Vec<libc::proc_fdinfo>,
+}
+
+/// Descriptors that may be opened between the measure and the fork, beyond those open then.
+#[cfg(target_os = "macos")]
+const SLACK: usize = 1024;
+
+impl StandardStreams {
+    #[cfg(target_os = "macos")]
+    pub fn new() -> io::Result<StandardStreams> {
+        // SAFETY: with no buffer, proc_pidinfo answers the size the list needs.
+        let bytes = unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        if bytes < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let n = bytes as usize / std::mem::size_of::<libc::proc_fdinfo>() + SLACK;
+        Ok(StandardStreams { room: vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; n] })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn new() -> io::Result<StandardStreams> {
+        Ok(StandardStreams {})
+    }
+
+    /// In the child, between fork and exec: every open descriptor above the standard three is
+    /// marked close-on-exec. An error, which fails the spawn, when the list cannot be read or
+    /// did not fit, or a descriptor cannot be marked.
+    #[cfg(target_os = "macos")]
+    pub fn apply(&mut self) -> io::Result<()> {
+        let size = std::mem::size_of::<libc::proc_fdinfo>();
+        let room = (self.room.len() * size) as libc::c_int;
+        // SAFETY: the buffer and its size are this struct's own; a system call, no allocation.
+        let bytes = unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, self.room.as_mut_ptr().cast(), room) };
+        if bytes <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if bytes >= room {
+            // The list may be cut short: some descriptor might not be in it.
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
+        }
+        for info in &self.room[..bytes as usize / size] {
+            let fd = info.proc_fd;
+            if fd <= 2 {
+                continue;
+            }
+            mark(fd)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn apply(&mut self) -> io::Result<()> {
+        // The kernel marks every open descriptor from 3 on, whatever the limit (Linux 5.11).
+        // SAFETY: a system call on this process's own descriptors.
+        if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+/// Descriptor `fd`, open, marked close-on-exec; an error if it cannot be.
+#[cfg(target_os = "macos")]
+fn mark(fd: libc::c_int) -> io::Result<()> {
+    // SAFETY: fcntl on a descriptor of this process.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    if flags & libc::FD_CLOEXEC == 0 && unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// The session of process `pid` (`getsid`); none if it is not there or cannot be read.
 pub fn session(pid: u32) -> Option<u32> {
     let pid = libc::pid_t::try_from(pid).ok()?;

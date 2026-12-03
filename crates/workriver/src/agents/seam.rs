@@ -92,6 +92,7 @@ fn not_written(why: p::Unwritten) -> NotWritten {
         p::Unwritten::RequestEnded => NotWritten::RequestEnded,
         p::Unwritten::CannotRead => NotWritten::CannotRead,
         p::Unwritten::InProgress => NotWritten::InProgress,
+        p::Unwritten::NothingToStop => NotWritten::NothingToStop,
     }
 }
 

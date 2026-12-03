@@ -50,7 +50,11 @@ pub struct Team {
 
 impl World {
     pub fn new() -> World {
-        let n = Node::new(super::A);
+        World::on(Node::new(super::A))
+    }
+
+    /// The same setting over a node the caller made.
+    pub fn on(n: Node) -> World {
         let here = n.serving();
         let user = n.user_of();
         let new = NewProject { title: "one".into(), manager: model("claude", None), lead: model("codex", Some("gpt-lead")), approvals: Approvals::Ask };
