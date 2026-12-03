@@ -14,7 +14,91 @@ use std::fmt;
 /// A new canonical UUIDv7. The shared process context keeps sequential calls in order
 /// across a clock step-back. A restart starts a new context.
 pub fn new_id() -> String {
+    #[cfg(feature = "seeded")]
+    if let Some(id) = seeded::id() {
+        return id_text(id);
+    }
     id_text(uuid::Uuid::now_v7())
+}
+
+/// The development build's source of ids and of the time (page.md 21.3, A0): while a
+/// generator has started it, [`new_id`] makes its ids from the time set and the seed, and
+/// [`seeded::now`] answers that time, so that one seed gives the same records. Process-wide;
+/// nothing of the product turns it on.
+#[cfg(feature = "seeded")]
+pub mod seeded {
+    use std::sync::{Mutex, PoisonError};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    struct Source {
+        seed: u64,
+        at: SystemTime,
+        /// The millisecond of the last id and how many ids it has had: ids sort in the order
+        /// made, also within one millisecond and when the time set goes back.
+        ms: u64,
+        n: u16,
+        made: u64,
+    }
+
+    static SOURCE: Mutex<Option<Source>> = Mutex::new(None);
+
+    fn with<T>(f: impl FnOnce(&mut Option<Source>) -> T) -> T {
+        f(&mut SOURCE.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// From here on ids and the time come from `seed`, the time being `at` until set again.
+    pub fn start(seed: u64, at: SystemTime) {
+        with(|s| *s = Some(Source { seed, at, ms: 0, n: 0, made: 0 }));
+    }
+
+    /// The time is `at` from here on.
+    pub fn set(at: SystemTime) {
+        with(|s| {
+            if let Some(s) = s {
+                s.at = at;
+            }
+        });
+    }
+
+    /// Back to the system's time and random ids.
+    pub fn stop() {
+        with(|s| *s = None);
+    }
+
+    /// The time set, while started.
+    pub fn now() -> Option<SystemTime> {
+        with(|s| s.as_ref().map(|s| s.at))
+    }
+
+    /// SplitMix64: the ids' random part, from the seed and the count of ids made.
+    fn mix(mut z: u64) -> u64 {
+        z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    pub(crate) fn id() -> Option<uuid::Uuid> {
+        with(|s| {
+            let s = s.as_mut()?;
+            let at = s.at.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_millis() as u64;
+            if at > s.ms {
+                (s.ms, s.n) = (at, 0);
+            } else if s.n == 0x0fff {
+                (s.ms, s.n) = (s.ms + 1, 0);
+            } else {
+                s.n += 1;
+            }
+            s.made += 1;
+            let r = mix(s.seed ^ mix(s.made)).to_be_bytes();
+            // rand_a holds the count within the millisecond (12 bits), rand_b the random part.
+            let mut b = [0u8; 10];
+            b[0] = (s.n >> 8) as u8;
+            b[1] = s.n as u8;
+            b[2..].copy_from_slice(&r);
+            Some(uuid::Builder::from_unix_timestamp_millis(s.ms, &b).into_uuid())
+        })
+    }
 }
 
 fn id_text(id: uuid::Uuid) -> String {
@@ -229,6 +313,37 @@ impl fmt::Display for FaultKind {
     }
 }
 
+/// The source is process-wide: a test that starts it and one that reads the system's ids
+/// do not run at once.
+#[cfg(test)]
+static SOURCE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(all(test, feature = "seeded"))]
+mod seeded_tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn one_seed_and_one_time_give_the_same_ids_in_order() {
+        let _one = SOURCE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let at = UNIX_EPOCH + Duration::from_secs(1_767_225_600);
+        let run = |seed| {
+            seeded::start(seed, at);
+            let mut ids: Vec<String> = (0..5000).map(|_| new_id()).collect();
+            seeded::set(at - Duration::from_secs(5));
+            ids.push(new_id());
+            seeded::stop();
+            ids
+        };
+        let (a, b, c) = (run(7), run(7), run(8));
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert!(a.windows(2).all(|w| w[0] < w[1]), "ids sort in the order made");
+        assert!(a.iter().all(|i| MessageId::parse(i).is_ok() && &i[14..15] == "7"));
+        assert!(new_id() != a[0]);
+    }
+}
+
 #[cfg(test)]
 mod id_tests {
     use super::*;
@@ -243,6 +358,7 @@ mod id_tests {
 
     #[test]
     fn successive_ids_sort_in_creation_order_as_text() {
+        let _one = SOURCE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut previous = new_id();
         for _ in 0..1024 {
             let id = new_id();
