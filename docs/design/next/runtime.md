@@ -554,10 +554,10 @@ spans two units of work with a wait between them.
    given twice has one effect, by its action id.
 3. **The sidecar decides when it can take, and the daemon decides which.**
    - The sidecar sends **`take {free, turn?, open}`**: whether a message can be written
-     now, the running turn, the open requests. It sends one when it has bound and read
-     `owed`, when its situation changes (**the harness comes up**, a turn starts or ends,
-     a request opens or settles, the quota comes back), when it reads `more`, and after
-     each `ask`.
+     now, the turn a stop can be carried out on now, the open requests. It sends one when
+     it has bound and read `owed`, when its situation changes (**the harness comes up**, a
+     turn starts or ends, **the harness names its turn**, a request opens or settles, the
+     quota comes back), when it reads `more`, and after each `ask`.
    - On a `take` the consumer, in one unit: reads the agent's waiting deliveries in order
      (order number, then arrival number) and takes the first that fits: a close always; a
      stop whose turn is `take.turn`; an answer whose request is in `take.open`; a message
@@ -568,8 +568,12 @@ spans two units of work with a wait between them.
      read `agent.state` to hand, does not wait for an agent to be idle, and does not look
      for agents that are free.
    - **A stop and a close need no rule of their own.** They take effect when they are
-     read, also in the middle of a turn. A stop interrupts the turn it names if that turn
-     runs, and reports "already ended" otherwise. A close ends the turn, the harness and
+     read, also in the middle of a turn. **A stop is handed only when it can be carried
+     out** (decision 137): `take.turn` is stated once the harness has named its turn, so a
+     stop given while a prompt is written and not yet answered waits in the database, and
+     the sidecar's next `take` brings it ([sidecar.md](sidecar.md) section 4.5). Read, it
+     interrupts the turn it names; "already ended" is only for a turn that is not the
+     running one. A close ends the turn, the harness and
      the group (section 5).
    - **After it has read a close of its generation the sidecar writes nothing more to the
      harness.** For what it was given before, it reports the recorded outcome or, when
