@@ -186,7 +186,10 @@ and N4's plan.
 | Who builds `inputs`, the output reads and `head` | N1 (never built) and N2.5 | N4's slices A2 and A4, on the fake harness; N2.5 stays as the acceptance with a real Codex | page.md 21.1, 21.3; sidecar.md 14.1 |
 | A response's authorization | By the route's row | Part by part: a base and named additions, each by its row; what a caller may not read is absent | page.md 21.2 rule 1 |
 | The user's standing | runtime.md 4.1's rows | The same, spelled out as one path: made in the token table, held as one file, proved under the marker, a session by a one-time code, and a client that builds each command's environment | page.md 21.2 rule 2; client.md §3 |
-| A remote browser | Named, with no way in | An ssh forward of the daemon's port; the guard takes a loopback Host on any port | page.md 21.2 rule 2 |
+| A remote browser | Named, with no way in | An ssh forward of the daemon's port; a loopback Host on any port | page.md 21.2 rule 2 |
+| The page's session | A cookie (runtime.md 4.1) | A token the page's origin holds and sends in a header; the change stream read by `fetch`. A cookie is a host's and would reach every other loopback port | page.md 21.2 rule 2 |
+| A card's record | With its message | A part by the record's own row; without it, the card's kind and id only | page.md 21.2 rule 1 |
+| The user's decisions 146 to 153 | Open questions of the plan | The terminal docked at the window's bottom; linkify-it; idle CPU at most 1 % of a core in WebKit, blocking; the orange hint past 30 s; a command for the user as a gate; the daemon's memory recorded; the first client unsigned and for macOS | R §3.4; client.md §2, §5; page.md 5.3, 8.2, 21.4, 21.7 |
 | A paged read | Each read said its own | One snapshot with a position; its reader goes on to the end; the change stream is subscribed anew at every connection and every open view read again | page.md 21.2 rule 4 |
 
 # Revision 3.4

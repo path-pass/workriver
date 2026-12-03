@@ -11,7 +11,7 @@ Chrome and GPUI on this page's mock, and a terminal prototype).
 Marks as in page.md: **[one-way]**, **[two-way]**, and **OPEN** for what is the user's to
 decide (page.md 21.9 has the questions). Revision 2, after the plan's review: how the
 client acts as the user (section 3), which document reaches which command and what the
-terminal's output may do (section 4).
+terminal's output may do (section 4). Revision 3: decision 146 and the pane's one command.
 
 ## 1. What it is
 
@@ -48,16 +48,20 @@ terminal's output may do (section 4).
   client does not have).
 - **One window, the terminal docked at its bottom** (decision 146: as the AWS console's
   CloudShell). The page is above it. Collapsed, the pane is a thin bar along the window's
-  bottom edge with the button that opens it; open, it is full width, its height dragged
-  and remembered by the client, and the same button (and the client's menu item and key,
-  Ctrl+`) collapses it. **The bar and the button are the `terminal` view's own**: the
-  page has no call into the client, so the button cannot be in the page. It is outside
-  the page's three columns, because it is not the page's.
+  bottom edge with the button that opens it; open, it is full width, with a handle on its
+  top edge that is dragged for its height, and the same button (and the client's menu
+  item and key, Ctrl+`) collapses it. **The bar, the button and the handle are in the
+  `terminal` document**: the page has no call into the client, so they cannot be in the
+  page. **The document cannot size its own view, so it asks**: one command, "the pane is
+  collapsed, or open at this height" (section 4's table), which the client's Rust side
+  clamps to the window and carries out by setting the two views' frames; it remembers the
+  height. The menu item and the key do the same without the document. It is outside the
+  page's three columns, because it is not the page's.
 - **A separate window only if the pane cannot be built** (decision 146): a pane needs two
   views in one window, which Tauri 2 offers behind its `unstable` feature. C1's first
   commit tries it; if it fails, the terminal is a second window with the same rules.
 - **PROPOSED, not confirmed** (the manager's reading): a "maximize" that gives the pane
-  the whole window and back; one terminal with one shell in the first version, no tabs
+  the whole window and back (a third value of the same command); one terminal with one shell in the first version, no tabs
   for several shells.
 - **A second start of the client** brings the running window forward (Tauri's
   single-instance plugin) and does nothing else: its arguments are not read. The client
@@ -70,9 +74,9 @@ terminal's output may do (section 4).
   signals no child; the same reasoning one level up), whether the client quit or was
   killed. Only the user's own command stops the service. The shell of the terminal pane
   ends with the client (its pty is the client's child).
-- **Which systems**: OPEN 8. The first version is built and tested on macOS; whether
-  Linux (WebKitGTK) is in it is the user's. Decision 143 says only that a remote machine
-  needs no client.
+- **macOS only, in the first version** (decision 153; the user's own decision, not a
+  consequence of decision 143). On Linux the core alone is installed and the page is
+  opened in a browser.
 
 ## 3. Finding and starting the daemon (decisions 140, 142)
 
@@ -85,8 +89,8 @@ one-way, is the plan's choice, page.md 21.9 item 6):
 | The client runs | As | The core answers |
 |---|---|---|
 | `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project |
-| `workriver open --print` | The user | The page's address with a one-time code that signs this window in (page.md 21.2 rule 2: used once, short-lived, never the user's token), on standard output and nowhere else. The window has its own cookie store: a browser's session is not borrowed |
-| `workriver serve` | The user (permissions.md L2) | Starts the service, detached from the client: its own session, its output to the daemon's log |
+| `workriver open --print` | The user | The page's address with a one-time code that signs this window in (page.md 21.2 rule 2: used once, short-lived, never the user's token), on standard output and nowhere else. The window is an origin with its own storage, as a browser's tab is: its session is its own, and no browser's is borrowed |
+| `workriver serve` | The user (permissions.md L2; at a first start by the order of page.md 21.2 rule 2, point 3: there is no token yet) | Starts the service, detached from the client: its own session, its output to the daemon's log |
 
 **How the client acts as the user** (page.md 21.2 rule 2, point 5). The client is started
 from the Dock with nothing of workriver's in its environment, and the command line takes
@@ -150,14 +154,14 @@ plugin adds one but single-instance, which has none):
 | Commands | Reached by | Never by |
 |---|---|---|
 | The service's two: ask `status`, run "start the service" | The bundled `service` document, in the view `service` | The daemon's page; the terminal view; any other document or view |
-| The pty's four: open, write, resize, close | The bundled `terminal` document, in the view `terminal` | The daemon's page; the `service` view; any other document or view |
+| The pty's four: open, write, resize, close. **The pane's one**: collapsed, or open at a height (it moves the two views in the window and does nothing else: no program, no path, no address) | The bundled `terminal` document, in the view `terminal` | The daemon's page; the `service` view; any other document or view |
 
 It holds as these checks, each a test of C2 on the packaged application (page.md 21.7):
 
 1. **The view `page` reaches no command**: no capability names its label or a remote
    address. The test makes the call from the daemon's page, and it does not arrive.
 2. **A capability names a view; the command checks the document.** One capability gives
-   the service's two commands to the label `service`, one the pty's four to `terminal`;
+   the service's two commands to the label `service`, one the pty's four and the pane's one to `terminal`;
    each command checks again, in Rust, its caller's label **and that the caller's address
    is that bundled document**, and refuses anything else: another bundled document in
    that view, a frame, a document reached by a redirect, a new window.
@@ -190,7 +194,7 @@ first a test passes on a client that does nothing.
 
 What follows, and is not a rule of its own: the page cannot open the pane, type into it or
 read it. What an agent wants run reaches the user as a message, and the user copies it
-(page.md 21.9, OPEN 5).
+(decision 150: by opening a gate for the user, page.md 8.2).
 
 - **Libraries** (code.md 4.1's rule; the report's numbers): `@xterm/xterm` 6 with its fit
   and WebGL add-ons (MIT; the terminal view alone, 35 MiB idle and 0.01 % of a core idle
@@ -207,8 +211,11 @@ line, with the page's files inside it) on every machine, a remote one included, 
 client only where a window is wanted. Each upgrades by itself, since they meet only at
 section 3's three commands.
 
+**The first client is not signed** with an Apple Developer ID (decision 152): it comes
+from workriver's own brew tap, and the system's quarantine is handled when it is
+installed. The user has a developer account, so C3 leaves the place where signing and
+notarization go, and does neither. **No agent asks the user for credentials**, for this
+or anything.
+
 **PROPOSED, not confirmed** (the manager's reading; page.md 21.9, OPEN 11): the core a
-brew formula, the client a cask that depends on it, both in workriver's own tap; names
-chosen at packaging. Also the user's: signing and notarizing the bundle with an Apple
-Developer ID (OPEN 7; without it the first start on another Mac needs the user's own
-approval in the system's settings), and which systems the client is built for (OPEN 8).
+brew formula, the client a cask that depends on it; names chosen at packaging.
