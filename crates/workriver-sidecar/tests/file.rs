@@ -528,3 +528,22 @@ fn a_used_of_another_turn_does_not_end_the_search_for_the_echos_own() {
     put(&path, &[(head + 2, 1, "used", r#"{"action": "prompt:m1/human", "turn": 1}"#)]);
     assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::Output { turn: 1 });
 }
+
+#[test]
+fn a_file_keeps_its_identity_and_a_file_made_again_in_its_place_has_another() {
+    // A `seq` is a position in one file (3.5): the identity is made with the file, kept by
+    // every later open and given by every read; a file made again where it was is another.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let first = Writer::open(&path, 1).unwrap().1.file;
+    assert_eq!(first.len(), 32, "128 random bits, in hex: {first}");
+    assert_eq!(Writer::open(&path, 2).unwrap().1.file, first);
+    let reader = Reader::open(&path).unwrap();
+    assert_eq!(reader.file().unwrap(), first);
+    assert_eq!(reader.notices(1, 0, 10).unwrap().file, first);
+    drop(reader);
+    std::fs::remove_file(&path).unwrap();
+    let again = Writer::open(&path, 2).unwrap().1.file;
+    assert_ne!(again, first);
+    assert_eq!(again.len(), 32);
+}

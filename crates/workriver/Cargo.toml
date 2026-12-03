@@ -17,6 +17,9 @@ workriver-store.workspace = true
 # Chat (docs/design/next/chat.md): `access` builds its scope and routing, `work` and
 # `merges` post their notices through it.
 workriver-chat.workspace = true
+# The sidecar's protocol and its file's read-only reader (code.md 4.5's crate table: `agents`
+# uses them); the sidecar knows nothing of this crate.
+workriver-sidecar.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow = "1.0.104"
@@ -53,5 +56,13 @@ libproc = "0.15.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 procfs = { version = "0.18.0", default-features = false }
 
+[features]
+# The sidecar's test rig (`workriver_sidecar::testing`: the real core over a real file with the
+# fake harness), which the consumer's tests put in each sidecar's place: for tests only. The
+# crate's own tests turn it on (below).
+stand-in = ["workriver-sidecar/testing"]
+
 [dev-dependencies]
 jsonschema = { version = "0.61.2", default-features = false }
+workriver = { path = ".", features = ["stand-in"] }
+

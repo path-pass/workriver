@@ -639,7 +639,7 @@ impl History {
         self.next_id += 1;
         let g = self.generation;
         let id = self.next_id;
-        let req = match self.rng.u8(..20) {
+        match self.rng.u8(..20) {
             0..=9 => {
                 let text = if self.focus || self.rng.bool() { "p".repeat(self.rng.usize(70_000..200_000)) } else { "p".into() };
                 prompt(&format!("prompt:m{id}/human"), g, &text)
@@ -661,8 +661,7 @@ impl History {
             17 => Request { action: format!("order:u{id}"), generation: g, what: What::Unsupported(json!({"rewind": {}})) },
             18 => prompt(&format!("prompt:m{id}/human"), g + 1, "other generation"),
             _ => close(g),
-        };
-        req
+        }
     }
 
     /// The latest `take` of the present connection said `free`.

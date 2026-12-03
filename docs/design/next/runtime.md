@@ -315,8 +315,8 @@ progress; what waited for the agent waits on, with its numbers.
 - A manager and a teamlead are recovered by workriver. A worker is not: its teamlead sees it
   `stopped` and decides whether to resume it or replace it. For a different blind reviewer, the teamlead
   drops the task and makes a new blind review (§11).
-- **Closed is not recovered.** A close that has arrived is a fence for that agent
-  ([inputs.md](inputs.md) section 2.4): recovery leaves it alone. A close asked while the agent is starting waits as a delivery (the user's decision 86): it is handed when the generation binds, first in what is owed, and the sidecar closes at once; a start is not called back. **A manager or teamlead the user closed stays closed until the user starts it
+- **Closed is not recovered.** A close that has arrived (its delivery row: there is no
+  fence; [inputs.md](inputs.md) section 2.4) closes that agent: recovery leaves it alone. A close asked while the agent is starting waits as a delivery (the user's decision 86): it is handed when the generation binds, first in what is owed, and the sidecar closes at once; a start is not called back. **A manager or teamlead the user closed stays closed until the user starts it
   again**, and so does one whose processes the user ended because it did not answer (the
   user's decision 95: its line shows a start button); the manager may not restart a teamlead the user closed. One that died by itself
   is recovered as before. While a teamlead is closed its intent shows it, and its workers
@@ -526,8 +526,8 @@ spans two units of work with a wait between them.
 1. **What is sent to an agent is a delivery row, and the daemon never calls a sidecar and
    waits for it.** The row is written when the thing arrives on the agent's side
    ([delivery.md](delivery.md) section 4.1), in one unit that checks, once, what the
-   daemon can know about it (the exact target, the generation, the fence, the team, the
-   recipient's scope).
+   daemon can know about it (the exact target, the generation, whether a close of it
+   arrived, the team, the recipient's scope).
 
    | Sent to an agent | Its row | The daemon's part |
    |---|---|---|
@@ -582,8 +582,7 @@ spans two units of work with a wait between them.
 
    So "a close" and "a prompt written" are ordered in one place each: the database orders
    what is handed, and the one process that writes to the harness orders its writes. The
-   same holds for a team's stop: X2 writes a close delivery, with the fence, for each of
-   its agents.
+   same holds for a team's stop: X2 writes a close delivery for each of its agents.
 4. **In the daemon: one dispatch out, and one queue with one consumer in.** The user's
    decision 85 (the words and the sketch are in [README.md](README.md) section 3.4).
 
@@ -624,10 +623,40 @@ spans two units of work with a wait between them.
 
    | Step | On | In one unit | Then |
    |---|---|---|---|
-   | **Arrival** | "Rows changed", and the daemon's start | Gives a row to each thing that names this side and has none: `waiting`, `unclaimed`, `moot` or `taken_back`, with its arrival number; ends by row 9 what a newly arrived close, a settled request or an ended turn makes moot; applies a take-back to what still waits: "rows changed" of a table of things makes it read the things with `void_at` set whose delivery here is `unclaimed` or `waiting` ([delivery.md](delivery.md) section 4.2; rows 3, 4, 6, 6a, 6b, 6c, 8, 9). One unit per thing, a bounded number per pass; if more remain it gives the queue a turn and goes on | Sends `more` to the bound sidecar of each agent that got a waiting delivery |
+   | **Arrival** | "Rows changed", and the daemon's start | **One unit per thing**: a thing that cannot arrive yet (a stream it needs is not here) holds itself only; the bound of its source stops at it, the things after it and the other side arrive. Each pass reads, per side and source, at most a page of records from the bound (every record read counts, those that arrived before included) and, while the bound waits at a hole, at most a page more from where the walk's fair progress stands (a mark in memory, never the record), so a later thing is tried however many before it wait. Gives a row to each thing that names this side and has none: `waiting`, `unclaimed`, `moot` or `taken_back`, with its arrival number; ends by row 9 what a newly arrived close, a settled request or an ended turn makes moot; applies a take-back to what still waits: "rows changed" of a table of things makes it read the things with `void_at` set whose delivery here is `unclaimed` or `waiting` ([delivery.md](delivery.md) section 4.2; rows 3, 4, 6, 6a, 6b, 6c, 8, 9). One unit per thing, a bounded number per pass; if more remain that a pass can reach it gives the queue a turn and goes on: a full page from the bound that stops at a hole is not such (what follows the hole is the progress read's), and a full progress read is | Sends `more` to the bound sidecar of each agent that got a waiting delivery |
    | **A take** | `take` on the bound connection | Hands at most one (item 3; row 7). The unit reads the thing's `void_at` first: a thing taken back is `taken_back` and is not handed | Sends `ask` |
-   | **A report** | A notice on the bound connection (12.3) | Writes the state the report gives ([delivery.md](delivery.md) section 5.1; rows 11, 13 to 16 with 14a, 21 to 25), and what follows in the same unit: a request settled, the failure notice of row 24 | — |
-   | **A death** | An observation that says a generation is known dead (12.2) | Settles from its file what was handed to it (row 17; a file that cannot be read: `unknown`, and nothing waits for it). A close of it that waits: commits `handed`, its own hand (row 18) | Starts the sweep for a close of it that is `handed`; on `Swept`, `effect` (row 18a). Only then may the next generation be claimed (12.4) |
+   | **A report** | A notice on the bound connection (12.3) | **One unit** on the agent's own side: what it says of the agent (12.3), its delivery entry ([delivery.md](delivery.md) section 5.1; rows 11, 13 to 16 with 14a, 21 to 25, with what follows: a request settled, the failure notice of row 24) and the position of that stream (sidecar.md 3.5). The unit checks, inside, that the connection's generation is the row's present one, for every live frame (a `take` and a frame it does not know included); else it is refused and the binding ends. A live frame whose generation's close is accounted for changes no delivery: it only moves the position. For a manager, whose deliveries are P's, the agent's part and the M position in a unit of its machine, then the entry and the P position in one of P; each is applied only above its own stream's position, so either is done once whichever failed | — |
+   | **A death** | An observation that says a generation is known dead (12.2), from any state of its row (`starting` included: a launch whose close arrived is recorded `stopped`) | Settles from its file what was handed to it (row 17; a file that cannot be read: `unknown`, and nothing waits for it) | Its close is carried out by the pass (next table) |
+
+   **What the daemon owes deliveries is read in the pass, from the keeper's own rows**,
+   never from the agents' rows plus the consumer's memory. On "rows changed", and at the
+   daemon's start, the pass pages, on each side this machine keeps, every delivery that has
+   not ended, by agent and generation (in progress, a close waiting or handed, an answer or a
+   stop waiting) and by agent alone (a message waiting), also after the agent moved on, and
+   reads the agent's row to know whether its object is gone. It is settled before the next
+   holder takes or the next generation is claimed: a claim reads, in its unit, that nothing
+   of the present generation is unsettled (12.4). The read seeks, in each kind's own index,
+   the next (agent, generation) after the last one read, so a page costs its keys and not
+   the deliveries behind them. The same holds for the roles' channels. **Every paged read
+   gives its page and where the next one starts** (none only at its end): no reader infers
+   the end from how many came, and no provider gives fewer than it was asked without saying
+   so. **The pass's reads are one walk**: a pass reads a few pages of each, and the walk goes
+   on at once (its own continuation, no change of rows) from where each read stands, until
+   every read reached its end. A change of rows that comes while the walk is under way may
+   be behind a read's cursor: once every read reached its end, one more whole walk follows.
+   A walk that ended on rows that did not change is not continued. The pass also
+   reads on each dead generation's file not yet read to its end (`agent_unread`, 12.4). For
+   each:
+
+   | The rows show | The pass, each in its own unit |
+   |---|---|
+   | (b) Anything not ended of a generation the agent row shows closed (`closed_generation` with `close_outcome`), whether or not its sidecar is still bound | The agent is closed, one event: every close of it takes effect from the recorded outcome (row 6c's `effect`, as for `closed`) and what waits for the agent ends by row 9 |
+   | (a) Deliveries in progress handed to a generation that is dead (below the row's, or the row `stopped`/`closed`), none of it bound | Settled as for a death (row 17), from the file when it can be read; an answer or a stop of it that waits ends as `harness_gone` |
+   | (c) A close of a generation known dead | **The daemon takes**: its own entry (row 18, a hand `by` the daemon), apart from the file's reading. A close `handed` to that dead generation **is** the sweep in progress: the pass starts the marker sweep for it once (again after a restart), **under the close's own action id**; on `Swept`, only while the close its action id names is still handed to that generation, row 18a, and the close's outcome is recorded in the same unit on the agent's own side; an end that names no such close changes nothing |
+   | (d) A role's message `unclaimed` | Each in its own unit: claimed when the role has a holder (row 3), or ended by row 9 (`intent_abandoned` when the intent's team is stopped); one that cannot be yet holds only itself. The channels are paged on an index of their own columns |
+
+   Neither a mark in memory ("settled") nor `more` triggers any of these: `more` is for a
+   bound sidecar only.
 
    **There is no walk of waiting messages and no look at who is idle.** Arrival asks
    nothing about any agent's state, so it is never held up by one; which delivery an agent
@@ -683,11 +712,15 @@ spans two units of work with a wait between them.
    still has no row, and the rows commit in that order. For one agent, what is handed
    first is the two numbers' and nothing else's.
 
-   **The consumer's memory** is its own and no record (12.7): per agent, the bound
-   connection; the child it holds for the row's
-   generation or a spawn under way; a child's exit not yet settled (item 5); a marker
-   sweep under way for a close (generation and action id); its deadline; and the generations
-   it found `starting` when it began (it observes those before any spawn, 12.2). A
+   **The consumer's memory** is its own and no record (12.7): per agent, its binding (the
+   connection, the generation, the binding's file and what it carries) and the frames held
+   for it; the child it holds for the row's generation or a spawn under way; a launch
+   failure not yet written (a child's exit, item 5). The connections' map. The generations
+   it found `starting` when it began (it observes those before any spawn, 12.2) and the
+   agents whose row it could not read then. The action ids of the marker sweeps it started
+   (so the pass starts each once; what is owed is the rows'). The report it is applying (a
+   panic counts it, sidecar.md 3.5). The walk under way: where each of its reads on each side
+   stands (arrival's fair progress among them), and whether a change came meanwhile. A
    `starting` generation it meets later was claimed during its life. It spawns only if
    it has spawned none for that generation in its life: a child held, an exit kept or
    a spawn under way each precludes another spawn. Only the consumer reads or writes
@@ -721,20 +754,27 @@ spans two units of work with a wait between them.
 
    **A handling that fails** (a store fault) is logged; the consumer ends that agent's
    binding, sets its deadline and goes on with the next event, so the others are still
-   handled. **A consumer that panics** is 12.7's row: the same path as a daemon restart.
+   handled. A binding that ended on a report is counted by that report's `seq` (an outcome
+   given again included) in a row (`agent_stuck`, [data.md](data.md) 6.3); a panic while it
+   is applied counts too, and a binding that ends normally breaks the streak. From the third
+   in a row on the same `seq`, that one report is passed over (not applied, each stream's
+   position moved past it), live or from the file, and the agent shows it; everything else
+   of that sidecar is applied, `take` works and a close's outcome is recorded. A daemon's
+   start keeps the row (sidecar.md 3.5). **A consumer that panics** is 12.7's row: the same
+   path as a daemon restart, after the panic is counted.
 
    An agent's row has two kinds of columns:
 
    | Columns | Written by | How |
    |---|---|---|
-   | **What is asked.** The claim: `generation`, `state = starting`, the manager's `launch_try`, and what claiming resets (12.4). The fence: `closed_by`, `closed_generation`, `closed_try`, `close_outcome` emptied | The command or reaction that asks (X1, X10, X12, T6a, T14, T17), and for the fence the unit that gives a close its delivery row (12.6). The consumer also claims when it observes a `starting` generation dead with no close of it waiting or handed (12.2), and sets the fence on S7 if no close had arrived | One unit, under 12.4's conditions read in that unit |
-   | **What is so.** Every other value of `state`; `state_since`, `turn`, `session`, `runs_model`, `runs_version`, `start_error`, `quota_until`, `close_outcome` set, and the tokens' end at a close | The consumer alone | One unit per notice or observation, by 12.3 and 12.2 |
+   | **What is asked.** The claim: `generation`, `state = starting`, the manager's `launch_try`, and what claiming resets (12.4). A close asks by its delivery row alone (12.6): the agent row has no fence | The command or reaction that asks (X1, X10, X12, T6a, T14, T17). The consumer also claims when it observes a `starting` generation dead with nothing of it unsettled on the keeper's rows (12.2, 12.4) | One unit, under 12.4's conditions read in that unit |
+   | **What is so.** Every other value of `state`; `state_since`, `turn`, `ended_turn`, `session`, `runs_model`, `runs_version`, `start_error`, `quota_until`, `closed_generation` with `close_outcome` when a close is accounted for, and the tokens' end at a close | The consumer alone | One unit per notice or observation, by 12.3 and 12.2 |
 
    **No command and no reaction writes what is so**, and none reads it to carry something
    out later. A reaction that goes over many agents (X2, X14) writes each agent's
    row in that agent's own unit; `more` follows from the commit. `work`, `inputs`
    and chat ask for something about an agent by writing their own row (the thing, which
-   arrives as a delivery) or, for a claim and a fence, through `agents`' function in their
+   arrives as a delivery) or, for a claim, through `agents`' function in their
    unit; they never write what is
    so. There is no speculative mark: a row becomes `working` only when its sidecar says so.
    `Needs:` the row a unit read cannot change before that unit commits. Under SQLite writes
@@ -742,11 +782,11 @@ spans two units of work with a wait between them.
    or by a serializable unit that is run again ([code.md](code.md) section 4.5).
 5. **The spawn is the daemon's own, since there is no sidecar yet.** The claim is the row
    `starting`. The consumer, in its pass, in one unit: the row is `starting` for that
-   generation, no fence is on it, its team (if any) is not `stopped`, and the consumer
+   generation, no close of it arrived, its team (if any) is not `stopped`, and the consumer
    has spawned none for that generation in its life (item 4). It issues the generation's tokens,
    then starts the sidecar child and keeps its handle. One consumer reads its own memory, so a generation is
    spawned once whatever the order of events. The first `hello` binds and gets `owed`; the row
-   stays `starting`, including when fenced. Before the harness starts, `hello` reports
+   stays `starting`, including when a close of it arrived. Before the harness starts, `hello` reports
    `starting` and omits the session, model and version. Only after reading `owed` does the
    sidecar start its harness. A close in it (a waiting close is handed at the binding,
    X2's for a stopped team included) goes first: it starts no harness and S7 accounts for
@@ -828,7 +868,7 @@ the previous manager's delivery follows [inputs.md](inputs.md) section 4.10. N2 
 first `hello`. In N1 a silent child leaves the row `starting`. **A user's or teamlead's
 close of a row `starting` waits as a delivery** (the user's decision 86, which
 replaces decision 80: there is no refusal `agent_starting`, and the page does not disable
-Close). Its arrival sets the fence; at the sidecar's `hello` it is handed and is first in
+Close). Its row says it arrived; at the sidecar's `hello` it is handed and is first in
 `owed`, and the sidecar closes at once and writes no prompt; nothing calls a start back. Silence alone neither
 fails the launch nor permits a second claim. N2 lets this launch end so the row cannot
 stay `starting` forever: the launch deadline, at which the consumer ends the child it
@@ -871,7 +911,7 @@ sidecar reports the outcomes again. Then, per kind:
 | # | Notice | May change | Must match, besides 7.1 | Never |
 |---|---|---|---|---|
 | S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. X19 reconciles the reported `pending` set. **A waiting close of this generation becomes `handed` in this unit.** A row `starting` stays so and gets `owed`, close first. Every running row (`idle`, `working`, `blocked`, `waiting_quota`, `lost`) takes the reported state and turn as S2 allows; from N2, a `hello` that says the quota is used up, for a `quota` notice already applied, leaves or makes the row `waiting_quota` and posts nothing ([sidecar.md](sidecar.md) section 8.2) | The protocol's version | Moves a row `stopped`: a generation known dead is left only by a new one. Such a `hello` is refused and logged |
-| S2 | First `state` reporting the harness up after `owed`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that generation, no close of it waiting or handed | Completes a fenced launch |
+| S2 | First `state` reporting the harness up after `owed`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that generation, no close of it waiting or handed | Completes a launch whose close arrived |
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked`, `waiting_quota` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked`, `waiting_quota` or `lost`, with no close arrived for the generation. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
 | S2 | `quota` | `state` to `waiting_quota`, `quota_until`; the `machine_harness` quota columns; one message (X9), when the row enters `waiting_quota` | The row is `idle`, `working` or `blocked`. On a row already `waiting_quota`: `quota_until` and the harness columns are taken from the later notice and nothing is posted | |
@@ -881,7 +921,7 @@ sidecar reports the outcomes again. Then, per kind:
 | S5 | `outcome` of an action (for a prompt its echo) | The delivery of that action (X7), by [delivery.md](delivery.md) section 5.1. The row: `turn` and `working`, only when a prompt's outcome names a turn above the row's | The delivery is `handed` to this agent and generation. For a delivery that is `unknown`: an answer's proof makes it `effect` (row 25); **a prompt's echo leaves it `unknown`** | Moves a row whose turn is already that one or later; moves a delivery that has ended otherwise; **moves anything from `unknown` to `taken`** |
 | S5 | `used` | The message's delivery: `taken` to `effect` (row 21); `unknown` to `effect` (row 25) | The delivery is `taken` in that turn, or `unknown`, for this agent and generation | Anything of `agent` |
 | S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. The delivery it names: a message `taken` with no output to `no_effect` or `unknown` (rows 22, 23), and its `reply`; a stop to `effect` or `no_effect` (rows 13, 14) | For a delivery (X7): the action it names, with the agent and generation | Changes the row for a turn below the row's. Its evidence is still passed on, and settles only what names it |
-| S7 | `closed` | `state` to `closed`, `close_outcome`, the tokens' end; every close delivery of that generation to `effect`. With no close arrived for that generation also `closed_by` (`workriver`), `closed_generation`, `closed_try` | Recorded once per generation: it is skipped only when `closed_generation` is this generation and `close_outcome` is set | Is taken as recorded because an earlier generation's outcome is in the row |
+| S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end; every close delivery of that generation to `effect`, and what waits for the agent by row 9 (the agent is closed); all in one unit on the agent's own side. With no close row for that generation, who closed is workriver | Recorded once per generation: it is skipped only when `closed_generation` is this generation and `close_outcome` is set | Is taken as recorded because an earlier generation's outcome is in the row |
 
 - When its harness dies, the sidecar reports an outcome for everything it was given and
   has not finished, before `state stopped`: a message or an answer it had not written is
@@ -906,44 +946,59 @@ sidecar reports the outcomes again. Then, per kind:
   position to every notice and to this table as one more thing to match
   (section 2, "To settle in N2"); it replaces no row here.
 
-### 12.4 One generation at a time, and the fence
+### 12.4 One generation at a time, and the closes
 
 - **A new generation is claimed only when the present one is known dead with no close of it
-  waiting or handed and nothing handed to it unsettled, or closed with its close accounted
-  for.** Known dead: the row is `stopped`, or it
-  is `starting` and liveness answers `dead` for its spawn. Accounted for: `closed_generation` is the present
-  generation and `close_outcome` is set. Every claim checks it in the claiming unit: X1,
-  X10, X12, T17, and a launch that replaces a spawn known dead. This is section 3's "a new
-  generation starts only after the old one is known dead", said for each claimer.
+  owed, or closed with its close accounted for, its file was read to its end if it is known
+  dead, and the keeper's rows have nothing of it unsettled: no delivery in progress handed
+  to it, and no close of it `waiting` or `handed`.** Read to its end: the agent's `agent_unread`
+  row, if any, is `read` ([data.md](data.md) 6.3; [delivery.md](delivery.md) 5.2). One
+  function records a generation's death, and it writes that row in the same unit, on every
+  path (an observation from any state, `starting` with no close included; a launch that
+  failed; the sidecar's own `stopped`; a claim that never ran), once per generation; the
+  pass's read of the file marks it read; its notices (a close
+  the sidecar did by itself among them) are applied before any claim, also when one of them
+  waits for a stream. Known dead: the row is `stopped`, or it is `starting` and liveness answers
+  `dead` for its spawn. Accounted for: `closed_generation` is the present generation and
+  `close_outcome` is set. Every claim checks it in the claiming unit, reading the keeper's
+  delivery rows (P for a manager): X1, X10, X12, T17, and a launch that replaces a spawn
+  known dead. This is section 3's "a new generation starts only after the old one is known
+  dead", said for each claimer.
 - So **nothing is ever in progress for a generation the row has left**: what was handed
-  to it was settled first ([delivery.md](delivery.md) row 17). A close that is not
-  accounted for and a spawn that is owed are always the present generation's, and are
-  found in the row: "the fence is this generation's and `close_outcome` is empty",
-  "`starting` with no spawn made". What waits for the agent is not a generation's: it
-  waits on.
-- **Claiming** sets `turn` to 0, empties `runs_model`, `runs_version` and `start_error`
-  (they are what that generation's harness said), ends the earlier generation's tokens, and
-  keeps `session`, which the launch resumes. The record of the last close stays in the row
-  until the next close replaces it; it is that generation's and says nothing of the new one.
-- **"Closed by", and "may be started again", go by the fence, not by `state`.** Wherever a
-  rule asks who closed an agent (W13, X1, X10, X12), the answer is the close that arrived for
-  its present generation, from the unit that gave it its row, whatever `state` says
-  meanwhile: a row still running, or `stopped`, with such a close is closed by that closer.
-  `agents` gives `work` three facts of a teamlead: its state; whether a close has arrived
-  for its present generation, by whom and at which try; whether that close is accounted for.
+  to it was settled first ([delivery.md](delivery.md) row 17), by the pass (12.1) and not by
+  the order of events in one pass. A close that is not accounted for and a spawn that is
+  owed are always the present generation's: "a close of this generation `waiting` or
+  `handed` on the keeper's side and `close_outcome` not this generation's", "`starting` with
+  no spawn made". What waits for the agent is not a generation's: it waits on.
+- **Claiming** sets `turn` to 0, empties `ended_turn`, `runs_model`, `runs_version` and
+  `start_error` (they are what that generation's harness said), ends the earlier
+  generation's tokens, and keeps `session`, which the launch resumes. The record of the last
+  close (`closed_generation`, `close_outcome`) stays in the row until the next close is
+  accounted for; it is that generation's and says nothing of the new one.
+- **There is no fence** (the manager's decision from the base rules, 2026-12-03;
+  [README.md](README.md) 3.4). "A close of (agent, generation) arrived and was not withdrawn"
+  is the keeper's close rows of it in `waiting`, `handed` or `effect`. **"Closed by", and "may
+  be started again", go by those rows, not by `state`.** Wherever a rule asks who closed an
+  agent (W13, X1, X10, X12, X25), the answer is the close that arrived for its present
+  generation (the user's first, else the first; one read over all of them), its sender and its `closed_try`, whatever
+  `state` says meanwhile: a row still running, or `stopped`, with such a close is closed by
+  that closer. The sidecar's own `closed` with no close row is workriver's. `agents` gives
+  `work` three facts of a teamlead: its state; whether a close has arrived for its present
+  generation, by whom and at which try; whether that close is accounted for.
 - **While a close is not accounted for, or the row is `lost`, nothing starts that agent and no start
   request is used up.** X1 leaves `team.tried` where it is and runs again when the close is
   accounted for or the agent is known dead; the page shows the close "in progress", or the
   agent `lost`. (A request that may not start the team at all is taken up at once:
   [README.md](README.md) section 5.2.)
-- **The user's close takes the fence over.** When a close by workriver or by an agent has
+- **The user's close counts over another.** When a close by workriver or by an agent has
   arrived for a generation and is not yet accounted for, and the user's close of that
-  generation arrives, `closed_by` becomes `human` and `closed_try` the counter as it
-  stands then. The close is carried out once. A close by workriver or an agent on a fence
-  that is the user's changes nothing.
-- **What follows from a fence is read from the row.** X24 looks at "a manager's row closed
-  by the user whose `closed_try` is above `project.manager_closed_try`", not at what the
-  arriving unit returned.
+  generation arrives, it gets its own row, with the counter as it stands then; who closed is
+  read as the user's from then. The close is carried out once. A close by workriver or an
+  agent after the user's changes nothing of who closed.
+- **What follows from a close is read from the rows.** X12 asks, each time, whether a close
+  of the user's of the project's manager stands in P (`waiting`, `handed` or `effect`) with
+  `closed_try` not below `project.start_try`; nothing is remembered at a close's arrival, so a
+  close taken back leaves nothing behind.
 - Every close delivery of a generation takes effect from the row's outcome for that
   generation, whichever action carried the close out.
 - **A process of a generation the row has left** cannot come from these rules; a crash can
@@ -997,9 +1052,10 @@ for anything asked earlier of that agent.
 | Operation | The row, written in the command's or reaction's own unit | The command answers | Then |
 |---|---|---|---|
 | A teamlead's `agent stop` (T15) | A `delivery` of kind `stop` with `origin = local`, the target as named (agent, generation, turn), order number 200, its arrival number; its id is made there and is the action id. `waiting` when that turn runs; `moot` in the same unit for a generation the row has left, one known dead, one whose close has arrived, or a turn that is over | The delivery's id and the row as written | `more`. The sidecar takes it while that turn runs: `effect` on a turn's end that names it, else `moot` |
-| A teamlead's `agent close` (T16) | A `delivery` of kind `close`, order number 100, **and the fence**, and row 9 for what waits for that agent, in one unit. For a row `starting` too, where it waits for the binding or the launch's failure (decision 86). `moot` in that unit for a generation the row has left | The delivery's id and the row as written | `more`; a connected sidecar closes at once. The `closed` notice records the outcome and every close of that generation takes effect |
-| workriver's own close (X2, X3, X12) | The same row, with `by` `workriver`, and the fence with `closed_by` `workriver`. The outcome is `agent.close_outcome` | — | The same |
-| The user's stop or close | Its `agent_order` in P ([inputs.md](inputs.md) section 2.4): the page answers from it. On the agent's side it arrives (X5): the delivery row, and the fence for a close | The page shows "not delivered" until it is handed, then "in progress" | The same |
+| A teamlead's `agent close` (T16) | A `delivery` of kind `close`, order number 100, with its intent's `start_try` (`closed_try`), and row 9 for what waits for that agent, in one unit. The row is all that says the close arrived: there is no fence. For a row `starting` too, where it waits for the binding or the launch's failure (decision 86). `moot` in that unit for a generation the row has left | The delivery's id and the row as written | `more`; a connected sidecar closes at once. The `closed` notice records the outcome and every close of that generation takes effect |
+| workriver's own close (X2, X3, X12) | The same row, with `by` `workriver`. The outcome is `agent.close_outcome`, written with `closed_generation` when the close is accounted for. A manager's close by the page service's stop (X3) and a project's close are carried out the same way: on P's rows | — | The same |
+| The user's stop or close | Its `agent_order` in P ([inputs.md](inputs.md) section 2.4): the page answers from it. On the agent's side it arrives (X5): the delivery row | The page shows "not delivered" until it is handed, then "in progress" | The same |
+| "The agent is closed", however it came about (a close's arrival, its sidecar's own `closed`, the sweep's end) | One event: what waits for the agent ends by row 9, `moot` `agent_closed`, its sender told; a role's message goes back to its role | — | — |
 | The user's sweep | Its `agent_order` and `order_receipt`. It names processes, not an agent, and is the machine's daemon's own | As above | 12.2 |
 
 T15 and T16 are the arrival of a delivery written on its own side
@@ -1024,8 +1080,8 @@ is in its action record and in `owed`, and what waits is in the database.
 | The sidecar, the harness with it | The connection ends | The consumer observes: `dead` → `stopped`, and what was handed is settled from the agent's file ([delivery.md](delivery.md) section 5.2) before anything starts that agent again; `not known` → `lost`, deliveries stay as they are |
 | The harness, while its sidecar lives | The action records, the connection and the lock | The sidecar reports all outstanding outcomes, then `state stopped` (12.3), releases its lock and exits |
 | The sidecar alone | Its action record and event log | It does not come back: a dead sidecar is a dead generation ([sidecar.md](sidecar.md) section 1). As the row above |
-| The sidecar, between reading a close and reporting `closed` | The fence; the close `handed`; the instance lock free | On `dead` the consumer starts the marker sweep. Its `Swept` event accounts for the close by 12.2 (row 18a) |
-| The consumer, by a panic while it handles an event | The rows; the sidecars and their connections; the children this daemon spawned | **A daemon restart without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, the runtime hangs up all sidecar connections (including unbound ones), and a new consumer begins as at the daemon's start: it reads the rows, takes every `starting` generation as one to observe before any spawn, and each sidecar's `hello` binds anew and gets `owed`. The events that were in the queue are in the sidecars' logs. The runtime still reaps the children whose handles the consumer dropped. The new consumer learns of death by observing. `Needs:` the store lock remains usable and the runtime's shared state whole after the panic. Otherwise the daemon ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it) |
+| The sidecar, between reading a close and reporting `closed` | The close `handed`; the instance lock free | On `dead` the pass reads the close `handed` to a dead generation and starts the marker sweep under the close's action id, again after a restart. Its `Swept` event accounts for the close by 12.2 (row 18a), in one unit with the close's outcome |
+| The consumer, by a panic while it handles an event | The rows; the sidecars and their connections; the children this daemon spawned | **A daemon restart without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, the runtime hangs up all sidecar connections (including unbound ones), and a new consumer begins as at the daemon's start: it reads the rows, takes every `starting` generation as one to observe before any spawn, and each sidecar's `hello` binds anew and gets `owed`. The events that were in the queue are in the sidecars' logs. The runtime still reaps the children whose handles the consumer dropped. The new consumer learns of death by observing. `Needs:` the store lock remains usable and the runtime's shared state whole after the panic. Otherwise the daemon ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it). A panic while a report is applied counts, before the consumer is dropped, as a binding that ended on that report (`agent_stuck`, 12.1): the third in a row on it is passed over |
 | The connection only | Both sides live | A later `hello` takes the binding (12.3); `owed`; the sidecar takes |
 
 ### 12.8 The runtime as `agents` sees it, and N1's stand-in

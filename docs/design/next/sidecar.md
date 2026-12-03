@@ -44,9 +44,9 @@ leaves; 6.1).
 ```mermaid
 flowchart LR
   subgraph daemon[Daemon]
-    rows[(rows: deliveries, fence, claim)] --> dispatch[dispatch: owed, more, ask]
+    rows[(rows: deliveries, claim)] --> dispatch[dispatch: owed, more, ask]
     q[one queue] --> consumer[one consumer] --> rows
-    pos[(local: applied position)] --- consumer
+    pos[(local: applied position per stream)] --- consumer
   end
   subgraph sc[Sidecar, one per generation]
     given[what it was given: at most one message] --> core[core: record, turns, state]
@@ -191,7 +191,8 @@ The sidecar finds the daemon by `launch.json`'s `daemon`, at every connection.
   - For `refused`: section 3.2.
 - **A signal to the sidecar** (TERM, INT, HUP: a sweep, or a hand) is a close by hand: it
   carries out section 6.1 and reports `closed`. With no close arrived S7 records it as
-  runtime.md 12.3 says (`closed_by` `workriver`). This confirms S7's treatment; nothing
+  runtime.md 12.3 says (closed by workriver: there is no close row, and nothing else says
+  who closed). This confirms S7's treatment; nothing
   is added to it. A KILL is the sidecar's death (section 2.6). What the user's sweep of an
   agent that does not answer leaves, whichever of the two happens, is 6.4 (the user's
   decision 95).
@@ -262,7 +263,7 @@ close that cannot complete (6.4).
 
 A row cannot stay `starting` for ever. **A close asked while it is `starting` waits as a
 delivery** (the user's decision 86, which replaces decision 80: no refusal, and
-the page does not disable Close). It is the fence from its arrival. When the sidecar
+the page does not disable Close). Its row is all that says it arrived, from its arrival. When the sidecar
 says `hello` the close is handed in the binding's unit and is first in its `owed`, and it
 closes at once: no harness is started if none was, and no prompt is written (2.3). There is no way to call a start
 back. If the sidecar never connects, the launch deadline below fails the launch, the
@@ -399,7 +400,7 @@ and carries that row's `seq` (section 3.5). Fields beyond N1's `Notice` are mark
 
 | Method | Params | Notes |
 |---|---|---|
-| `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `carries` (+: `{what, answers}`, what this binary can carry out: 3.2), `pending` (+: the open requests, each as in `pending_added`), `head` (+: its last `seq`), `quota?` (+: `{seq, until?}`, present while the sidecar knows the quota is used up; `seq` is its `quota` event's; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
+| `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `carries` (+: `{what, answers}`, what this binary can carry out: 3.2), `pending` (+: the open requests, each as in `pending_added`), `head` (+: its last `seq`), `file` (+: the file's identity, 3.5), `quota?` (+: `{seq, until?}`, present while the sidecar knows the quota is used up; `seq` is its `quota` event's; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
 | `state` | `seq`, `state`, `turn`, `session?`, `runs_model?`, `runs_version?` | The first after "up" carries the three (X11) |
 | `stopped` | `seq`, `reason?` | The harness died or never came up |
 | `quota` | `seq`, `until?` | Section 8.2 |
@@ -464,31 +465,51 @@ generation are two actions; the sidecar carries out the first, and its `closed` 
   `stopped` or `closed` carries no generation and would be taken for this one's. Before
   `events` arrives it sends nothing but `hello`. So what a connection carries is always a
   suffix of this generation's rows, in order.
-- **The daemon keeps what it applied**: a local table `agent_position` (`agent_id` key,
-  `generation`, `seq`; [data.md](data.md) section 6.3), `agents`' own. A new generation
-  starts at 0 whatever the file's `seq` is (so a file that was lost and made again cannot
-  hold a generation back).
-- **A notice with a `seq` is applied only if it is above the position**, and the position
-  is written **in the last unit that notice needs** (the agent's own unit; or, for a
-  notice that also settles a manager's delivery in P, that second unit). So a crash, a
-  store fault or a dropped binding between two units leaves the position before the
-  notice, the next binding replays it, and its first unit changes nothing the second time
-  (runtime.md 12.3). A notice at or below the position is dropped silently.
+- **The daemon keeps what it applied, one position per stream it writes**: a local table
+  `agent_position` (key `agent_id` and `stream`, `machine` or `project`; `generation`,
+  `file`, `seq`; [data.md](data.md) section 6.3), `agents`' own. **A position is a position
+  in one file of one generation**: `file` is the file's identity, 128 random bits made with
+  the file (`meta.file`, 4.1) and kept by every later open, given in every `hello` and with
+  every page of notices the daemon reads from the file. A stream whose position names
+  another generation or another file is at that one's start, 0: so a new generation starts
+  at 0 whatever the file's `seq` is, and a file that was lost and made again in its place
+  (another identity) is read from its start on each stream, whichever of the two a failed
+  unit left behind. No position is ever set back.
+- **A notice with a `seq` is applied to a stream only if it is above that stream's
+  position**, and that position is written **in the same unit**. An agent's notice is one
+  unit of its machine; a manager's is a unit of its machine (the agent's part, the M
+  position), then a unit of P (the delivery entry, the P position). So a crash, a store
+  fault or a dropped binding between them leaves only the second behind, the next binding
+  replays the notice, and only that second unit is done again, whichever failed. A notice at
+  or below every position is dropped silently.
 - **A notice that 12.3's conditions refuse moves the position all the same**: it was read
   and decided; only a unit that failed leaves the position behind.
 - **A unit that fails every time** (not a passing store fault) would drop the binding,
-  bind again and replay the same notice without end. After the third binding in a row
-  that ended on the same `seq`, the consumer stops asking for events on that agent's
-  bindings and the agent shows "a report of its sidecar cannot be applied" with the
-  `seq` and the error, until the daemon starts again. The row is what it was; the user can
-  close the agent.
-- **`hello.head` below the recorded position** means the file is not the one the position
-  was written for (it was replaced). The consumer does not ask for events from a position
-  the file does not have: the agent shows "its output file was replaced" and the position
-  is set to `head`, so that what is written from now on is applied. What the lost rows
-  said is not known and is not made up.
-- At a binding the consumer reads the position in S1's unit and publishes `owed`, then
-  `events {after: position}`.
+  bind again and replay the same notice without end. A binding that ends on a report counts
+  one by that report's `seq` (an outcome given again included, though it is below the
+  cursor), and so does a panic while it is applied; a binding that ends normally breaks the
+  streak, and so does a binding a later `hello` replaced, once that `hello` is taken. Each
+  binding ends once, under one of these causes. The count is a row, `agent_stuck`
+  ([data.md](data.md) 6.3), not the consumer's memory, and a daemon's start keeps it. From
+  the third binding in a row on the same `seq` of the same generation in the same file,
+  **that one report is passed over**, live or from the file: it is
+  not applied and each stream's position moves past it, as for a refused notice above.
+  Everything else of that sidecar is applied: its events are still asked for, `take`
+  works, and a close's outcome is recorded. The agent shows "a report of its sidecar cannot
+  be applied" with the `seq` and the error while that generation is the present one and
+  its close is not accounted for. What the report said is not applied and is not made up;
+  the user can close the agent.
+- **A `hello` whose `file` is not the one a position names** is of a file that replaced
+  it: that stream is at the new file's start, and every row of the generation in it is
+  applied above 0. What the lost rows said is not known and is not made up. A `hello` of
+  the same file with a `head` below a position changes nothing: its rows up to the position
+  were applied. (The agent's note "its output file was replaced" is not built yet.)
+- **A live frame of a generation the row has left ends its binding**, before any other
+  exit (a report already applied, or one passed over) and again in every unit that moves a
+  position; a frame read from a dead generation's file moves a position only while that
+  generation is the row's.
+- At a binding the consumer reads the positions in this `hello`'s file and publishes
+  `owed`, then, always, `events {after}` from the lowest of them.
 - **`hello` is a snapshot and replay is history, and they agree by 12.3's rows**: the row
   takes `hello`'s state and turn; a replayed `state` of that turn or an earlier one moves
   nothing (S2), a replayed `turn_ended` settles the delivery it names and nothing else
@@ -527,7 +548,7 @@ message that was written is written a second time by the next generation; nothin
 damaged and nothing is lost. It is not handled.
 
 ```sql
-meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 2
+meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 2; file = its identity (3.5)
 event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
       generation INTEGER NOT NULL, turn INTEGER NOT NULL,
       kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,   -- body is JSON
@@ -1676,7 +1697,7 @@ sequenceDiagram
   shows a start button; it is not treated as a crash and is not started again by
   itself.** The page
   offers "end its processes" on a present generation only beside a close of that agent
-  that is accepted and cannot complete (2.6), so the fence is there whichever way the
+  that is accepted and cannot complete (2.6), so the close's row is there whichever way the
   sidecar goes, the row ends `closed`, and recovery leaves it alone (runtime.md 7). A row
   `starting` is no exception: its close is accepted too (decision 86). This is for the
   user's own force-end only: **a manager or a teamlead that really crashed is recovered

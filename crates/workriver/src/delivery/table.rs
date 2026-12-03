@@ -352,12 +352,9 @@ pub struct Change {
     pub not_made: bool,
     /// Row 24: whoever sent it is told.
     pub notify: bool,
-    /// Row 6, a close: the fence is written in the same unit, and every other waiting
-    /// delivery of the agent goes by row 9.
-    pub fence: bool,
-    /// Row 8, a close: the fence is lifted when no other close of that generation waits or
-    /// is handed.
-    pub unfence: bool,
+    /// Row 6, a close: every other waiting delivery of the agent goes by row 9 in the same
+    /// unit. That the close arrived is its own row (no record besides it).
+    pub agent_closed: bool,
     /// Rows 13, 18a, 25: it took effect, and the same unit settles what waits on the same
     /// object (section 7).
     pub settle: bool,
@@ -592,7 +589,7 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
         (None, E::Arrive { void: true, .. }) => to("6b", TakenBack),
         (None, E::Arrive { object: Object::Gone(reasons), .. }) => moot("6a", *reasons.iter().min()?),
         (None, E::Arrive { object: Object::Done, .. }) => to("6c", Effect),
-        (None, E::Arrive { object: Object::There(a), .. }) => Change { agent: Some(Some(a.clone())), fence: kind == Kind::Close, ..to("6", Waiting) },
+        (None, E::Arrive { object: Object::There(a), .. }) => Change { agent: Some(Some(a.clone())), agent_closed: kind == Kind::Close, ..to("6", Waiting) },
         (None, E::Arrive { object: Object::NoHolder, .. }) => to("6", Unclaimed),
         (Some(Unclaimed), E::Claim(a)) => Change { agent: Some(Some(a.clone())), ..to("3", Waiting) },
         (Some(Unclaimed), E::TakeBack) => to("4", TakenBack),
@@ -605,7 +602,7 @@ pub fn step(from: Option<State>, kind: Kind, event: &Event, by: &Sender) -> Opti
         (Some(Handed), E::CloseDone) => to("13", Effect),
         (Some(Waiting), E::Hand(generation)) => Change { handed_to: Some(*generation), ..to("7", Handed) },
         (Some(Waiting), E::DaemonHand(generation)) => Change { handed_to: Some(*generation), sweep: true, ..to("18", Handed) },
-        (Some(Waiting), E::TakeBack) => Change { unfence: kind == Kind::Close, ..to("8", TakenBack) },
+        (Some(Waiting), E::TakeBack) => to("8", TakenBack),
         (Some(Handed | Taken), E::Reconnect) => unchanged("12"),
         (Some(Handed | Taken), E::Death) => unchanged("19"),
         (Some(Handed | Taken), E::TakeBack) => unchanged("20"),

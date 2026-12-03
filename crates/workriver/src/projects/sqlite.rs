@@ -27,7 +27,6 @@ const PROJECT: Table = Table {
         "lead_model",
         "approvals",
         "start_try",
-        "manager_closed_try",
     ],
     key: &["id"],
     streams: Streams::Project,
@@ -68,7 +67,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             title TEXT NOT NULL, state TEXT NOT NULL,
             manager_harness TEXT NOT NULL, manager_model TEXT, lead_harness TEXT NOT NULL, lead_model TEXT,
-            approvals TEXT NOT NULL, start_try INTEGER NOT NULL, manager_closed_try INTEGER);
+            approvals TEXT NOT NULL, start_try INTEGER NOT NULL);
          CREATE TABLE project_machine(
             project_id TEXT NOT NULL, machine_id TEXT NOT NULL, owner TEXT NOT NULL,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, approvals TEXT,
@@ -126,16 +125,16 @@ fn approvals(table: &str, s: &str) -> Result<Approvals, Fault> {
 
 // --- project ---
 
-const PROJECT_COLUMNS: &str = "id, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals, start_try, manager_closed_try";
+const PROJECT_COLUMNS: &str = "id, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals, start_try";
 
-type ProjectRow = (String, String, String, String, Option<String>, String, Option<String>, String, i64, Option<i64>);
+type ProjectRow = (String, String, String, String, Option<String>, String, Option<String>, String, i64);
 
 fn project_row(r: &Row<'_>) -> SqlResult<ProjectRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
 }
 
 fn project(row: ProjectRow) -> Result<Project, Fault> {
-    let (id_, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals_, start_try, manager_closed_try) = row;
+    let (id_, title, state, manager_harness, manager_model, lead_harness, lead_model, approvals_, start_try) = row;
     let state = match state.as_str() {
         "open" => ProjectState::Open,
         "archived" => ProjectState::Archived,
@@ -149,7 +148,6 @@ fn project(row: ProjectRow) -> Result<Project, Fault> {
         lead: Model { harness: lead_harness, model: lead_model },
         approvals: approvals("project", &approvals_)?,
         start_try,
-        manager_closed_try,
     })
 }
 
@@ -301,8 +299,8 @@ impl ProjectsStore for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO project(id, owner, created_at, updated_at, title, state, manager_harness, manager_model,
-                                         lead_harness, lead_model, approvals, start_try, manager_closed_try)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                                         lead_harness, lead_model, approvals, start_try)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
                 ),
                 params![
                     p.id.as_str(),
@@ -314,8 +312,7 @@ impl ProjectsStore for Sqlite {
                     p.lead.harness,
                     p.lead.model,
                     approvals_text(p.approvals),
-                    p.start_try,
-                    p.manager_closed_try
+                    p.start_try
                 ],
             )
             .map_err(fault)?;
@@ -328,7 +325,7 @@ impl ProjectsStore for Sqlite {
             .execute(
                 &format!(
                     "UPDATE project SET updated_at = {NOW}, title = ?2, state = ?3, manager_harness = ?4, manager_model = ?5,
-                            lead_harness = ?6, lead_model = ?7, approvals = ?8, start_try = ?9, manager_closed_try = ?10
+                            lead_harness = ?6, lead_model = ?7, approvals = ?8, start_try = ?9
                      WHERE id = ?1"
                 ),
                 params![
@@ -340,8 +337,7 @@ impl ProjectsStore for Sqlite {
                     p.lead.harness,
                     p.lead.model,
                     approvals_text(p.approvals),
-                    p.start_try,
-                    p.manager_closed_try
+                    p.start_try
                 ],
             )
             .map_err(fault)?;

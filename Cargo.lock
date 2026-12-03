@@ -2414,10 +2414,12 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "workriver",
  "workriver-chat",
  "workriver-core",
  "workriver-data",
  "workriver-scan",
+ "workriver-sidecar",
  "workriver-store",
  "workriver-unit",
 ]

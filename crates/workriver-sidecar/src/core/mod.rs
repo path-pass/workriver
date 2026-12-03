@@ -224,6 +224,8 @@ pub struct Core {
     committed: u64,
     /// This generation's first row.
     first: Option<u64>,
+    /// The file's identity, given in every `hello` (3.5).
+    file: String,
     /// Output rows not yet committed (4.3).
     batched: Vec<Row>,
     tx: Tx,
@@ -303,6 +305,7 @@ impl Core {
             seq: loaded.head,
             committed: loaded.head,
             first: loaded.first,
+            file: loaded.file.clone(),
             batched: Vec::new(),
             tx: Tx::default(),
             flush_set: false,
@@ -655,6 +658,7 @@ impl Core {
             carries: crate::protocol::Carries::this_binary(),
             pending: self.open.values().map(|o| o.pending.clone()).collect(),
             head: self.committed,
+            file: self.file.clone(),
             quota: self.quota.clone(),
         };
         self.effects.push(Effect::Send(ToDaemon::Hello(hello)));

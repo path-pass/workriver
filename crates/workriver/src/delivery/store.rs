@@ -63,6 +63,9 @@ pub struct Delivery {
     /// A message's: the turn its echo or its `used` named, of the generation in `handed_to`;
     /// known from the first report that names it, whatever the state.
     pub taken_in: Option<u32>,
+    /// A close's: the start counter of its agent's intent (a manager's: its project's) as it
+    /// stood when the close arrived (runtime.md 12.4), written by the arrival and never after.
+    pub closed_try: Option<i64>,
 }
 
 /// The object of B5's exclusion and of a seek by what evidence is about: a message's agent;
@@ -89,7 +92,8 @@ pub trait Port: Backend {
     /// unit's side, or the side already has a row for the thing.
     fn put(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
     /// Writes what may change of a row: its state, reason, agent, `handed_to`, `not_made`,
-    /// reply and `taken_in`. Its kind, thing, sender, object and two numbers stay.
+    /// reply and `taken_in`. Its kind, thing, sender, object, two numbers and `closed_try`
+    /// stay.
     fn update(&self, own: Own, unit: &mut Self::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
     /// The side's row for a thing.
     fn get(&self, own: Own, view: &Self::View<'_>, side: &Side, thing: &ThingId) -> Result<Option<Delivery>, Fault>;
@@ -121,10 +125,30 @@ pub trait Port: Backend {
     /// 11), by arrival number after `after`.
     #[allow(clippy::too_many_arguments)]
     fn turn_messages(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32, turn: u32, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    /// What the rows on the side owe and only the daemon's pass acts on for want of a bound
+    /// sidecar (runtime.md 12.1 item 4): every agent and generation with a delivery that has
+    /// not ended whose object the rows may show gone: something other than a close in progress
+    /// handed to it, a close of it that waits or is handed, an answer or a stop of it that
+    /// waits; and every agent with a message that waits for it (no generation: a message waits
+    /// for the agent). At most `limit`, in (agent, generation, none first) order after `after`.
+    fn owing(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<(&AgentId, Option<u32>)>, limit: u32) -> Result<Vec<(AgentId, Option<u32>)>, Fault>;
+    /// Whether something of `agent` waits on the side: an answer or a stop of `generation`
+    /// when one is given; anything when none is.
+    fn waits(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: Option<u32>) -> Result<bool, Fault>;
+    /// The close of `agent`'s `generation` that governs (runtime.md 12.4): among those that
+    /// arrived and were not withdrawn (waiting, handed or carried out), the user's first, then
+    /// the first to arrive. One read over all of them.
+    fn governing_close(&self, own: Own, view: &Self::View<'_>, side: &Side, agent: &AgentId, generation: u32) -> Result<Option<Delivery>, Fault>;
+    /// Whether the user closed a manager of `project` on the side (P) by a close that stands
+    /// (waiting, handed or carried out) and recorded a start counter at or above `start_try`.
+    fn user_closed(&self, own: Own, view: &Self::View<'_>, side: &Side, project: &ProjectId, start_try: i64) -> Result<bool, Fault>;
+    /// The channels (role, project, intent) with an `unclaimed` message on the side: at most
+    /// `limit`, in that order after `after`.
+    fn roles_unclaimed(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault>;
     /// At most `limit` message deliveries on the side that can still move (`waiting`,
     /// `unclaimed`) and whose take-back was asked: what the reaction to take-backs has left to
     /// do, so a bounded pass always makes progress.
-    fn withdrawn(&self, own: Own, view: &Self::View<'_>, side: &Side, limit: u32) -> Result<Vec<Delivery>, Fault>;
+    fn withdrawn(&self, own: Own, view: &Self::View<'_>, side: &Side, after: Option<i64>, limit: u32) -> Result<Vec<Delivery>, Fault>;
     /// How far arrival on `side` has looked in a source of messages (`delivery_seen`): a
     /// fact about (side, source).
     fn seen(&self, own: Own, view: &Self::View<'_>, side: &Side, source: Source) -> Result<Option<i64>, Fault>;

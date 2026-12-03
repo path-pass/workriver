@@ -4,7 +4,7 @@
 //! `project_machine` and `todo`, all the project stream's (data.md 2 and 6.1), and `route`,
 //! local to this machine (data.md 6.3). Its commands are permissions.md W1-W7, W18 and L1;
 //! the `hub` row of L2-L4 is written here when `sync` has decided that this machine takes
-//! the role (sync.md 5.1 is `sync`'s); X24 remembers a manager the user closed. Its reads
+//! the role (sync.md 5.1 is `sync`'s). Its reads
 //! are R1's open projects, R2, R2a, R3's machines and R21, and the reads other modules
 //! call with their own unit or view.
 //!
@@ -78,7 +78,7 @@ fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, 
     t.ok_or_else(|| Error::Missing(format!("{what} {id}")))
 }
 
-// --- projects (W1, W2, W5, W6, X24) ---
+// --- projects (W1, W2, W5, W6) ---
 
 /// A project as `project add` makes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +107,6 @@ pub fn add_project<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, 
             lead: new.lead.clone(),
             approvals: new.approvals,
             start_try: 0,
-            manager_closed_try: None,
         };
         b.insert_project(unit, &project)?;
         Ok(project.id)
@@ -191,32 +190,6 @@ pub fn start_manager_again<B: ProjectsStore>(
         b.update_project(unit, &project)?;
         Ok(project.start_try)
     })
-}
-
-/// X24: remembers, in the project stream, that the user closed the project's manager at
-/// `closed_try` (the project's `start_try` then; inputs.md 2.4). As workriver itself, on
-/// the page machine while it serves.
-pub fn remember_manager_closed<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &ProjectId, closed_try: i64) -> Result<(), Error> {
-    b.write(&Side::Project, |unit| {
-        let p = &caller.principal(B::view(unit))?;
-        let mut project = found("project", id, b.project(B::view(unit), id)?)?;
-        authorize(p, Action::RememberManagerClosed, &Target::project(id))?;
-        if !serving(b, B::view(unit), here)? {
-            return Err(Error::Invalid("X24: only on the page machine while its page service runs".into()));
-        }
-        if project.manager_closed_try.is_some_and(|t| t >= closed_try) {
-            return Ok(());
-        }
-        project.manager_closed_try = Some(closed_try);
-        b.update_project(unit, &project)?;
-        Ok(())
-    })
-}
-
-/// X12's predicate: the project's manager is to run unless the user closed it and has not
-/// started it again (`manager_closed_try` not below `start_try`).
-pub fn manager_wanted(project: &Project) -> bool {
-    project.state == ProjectState::Open && project.manager_closed_try.is_none_or(|closed| closed < project.start_try)
 }
 
 // --- repositories (W3) ---
@@ -623,6 +596,11 @@ pub fn open_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'
 /// A project, for a module that has authorized its own row.
 pub fn project<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &ProjectId) -> Result<Option<Project>, Fault> {
     b.project(view, id)
+}
+
+/// The open projects, for a module that has authorized its own row (`agents`' X12).
+pub fn open_projects_here<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Project>, Fault> {
+    b.open_projects(view)
 }
 
 /// A repository, for a module that has authorized its own row (`line add` checks it is

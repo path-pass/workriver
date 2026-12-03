@@ -23,6 +23,7 @@ pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 pub mod stand;
 pub mod world;
 pub mod deliver;
+pub mod daemon;
 pub mod doc;
 
 pub use stand::Stand;
@@ -45,12 +46,13 @@ fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     projects::sqlite::v1(conn)?;
     workriver::work::sqlite::v1(conn)?;
     workriver::merges::sqlite::v1(conn)?;
+    workriver::agents::sqlite::v1(conn)?;
     stand::v1(conn)
 }
 
 /// The modules' schema as `node` puts it together: chat's whole share is one call.
 pub fn schema() -> Schema {
-    let tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1].concat();
+    let tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1, workriver::agents::sqlite::V1].concat();
     Schema::new(vec![Version { tables, step: v1 }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap().with_part(workriver::delivery::sqlite::part()).unwrap()
 }
 
@@ -130,7 +132,7 @@ impl Node {
         let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i))));
-        let stand: &'static Stand = Box::leak(Box::new(Stand { b, chat }));
+        let stand: &'static Stand = Box::leak(Box::new(Stand { b, chat, data: dir.path().to_path_buf(), panic_once: Default::default(), panic_posts: Default::default() }));
         let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
         let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, counter: stand }));
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered: Arc::default(), chat, posts, merge_posts }

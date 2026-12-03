@@ -155,24 +155,39 @@ pub type TaskAt = (i64, TaskId);
 /// A finding's place in its task's order: its number, then its id (R7).
 pub type FindingAt = (i64, FindingId);
 
-/// Where an agent is in its life, as `agents` reads its row.
+/// Where an agent is in its life, as `agents` reads its row's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Life {
     /// Its row is written and the launch is under way.
     Starting,
     /// Idle, working, blocked or waiting for quota.
     Running,
+    /// Known dead.
     Stopped,
+    /// Not known: nothing starts it again.
     Lost,
-    /// Closed: by the user or not, and the intent's `start_try` at that moment.
-    Closed { by_human: bool, at_try: Option<i64> },
+    Closed,
 }
 
-/// An agent as `work` needs to know it.
+/// A close that arrived for the agent's present generation (runtime.md 12.4: its delivery
+/// row, the user's first): who closed it and at which try is decided by it, whatever the
+/// state says meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloseArrived {
+    pub by_human: bool,
+    /// The intent's `start_try` (a manager's: the project's) when the close was accepted.
+    pub at_try: Option<i64>,
+    /// The close is carried out and its outcome recorded.
+    pub accounted: bool,
+}
+
+/// An agent as `work` needs to know it: the three facts of runtime.md 12.4.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentFacts {
     pub agent: AgentRef,
     pub life: Life,
+    /// A close arrived for its present generation and was not withdrawn.
+    pub close: Option<CloseArrived>,
     /// What it was started with.
     pub asked: Model,
     /// What the harness reports it really runs; none when not reported.
@@ -184,7 +199,17 @@ pub struct AgentFacts {
 
 impl AgentFacts {
     pub fn closed(&self) -> bool {
-        matches!(self.life, Life::Closed { .. })
+        self.life == Life::Closed
+    }
+
+    /// A close is accepted and not yet accounted for: nothing may start the agent.
+    pub fn close_owed(&self) -> bool {
+        self.close.is_some_and(|c| !c.accounted)
+    }
+
+    /// The user closed it: the try it was closed at.
+    pub fn closed_by_human(&self) -> Option<Option<i64>> {
+        self.close.filter(|c| c.by_human).map(|c| c.at_try)
     }
 }
 
@@ -590,10 +615,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 Some(a) => self.others.agent(view, a)?,
                 None => None,
             };
-            if by.agent.is_some() && lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed { by_human: true, .. })) {
+            if by.agent.is_some() && lead.as_ref().is_some_and(|l| l.closed_by_human().is_some()) {
                 return Err(Error::Invalid(format!("{row}: the user closed the teamlead; only the user starts it again")));
             }
-            let lead_ended = lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed { .. } | Life::Stopped));
+            // A close that arrived decides it, whatever the state says meanwhile (runtime.md 12.4).
+            let lead_ended = lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed | Life::Stopped) || l.close.is_some());
             if team.state != TeamState::Failed && !lead_ended {
                 return Err(Error::Invalid(format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)));
             }
@@ -746,13 +772,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                         Some(a) => self.others.agent(view, a)?,
                         None => None,
                     };
-                    match lead.map(|l| l.life) {
-                        Some(Life::Starting | Life::Running) => {
+                    match &lead {
+                        // While its close is owed, or it is lost, nothing starts it and the
+                        // request is kept: `tried` is left (runtime.md 12.4).
+                        Some(l) if l.close_owed() || l.life == Life::Lost => return Ok(None),
+                        Some(l) if l.closed_by_human().is_some_and(|at| intent.human_try <= at.unwrap_or(0)) => {
                             t.tried = intent.start_try;
                             self.b.update_team(O, unit, &t)?;
                             return Ok(None);
                         }
-                        Some(Life::Closed { by_human: true, at_try }) if intent.human_try <= at_try.unwrap_or(0) => {
+                        Some(l) if l.close.is_none() && matches!(l.life, Life::Starting | Life::Running) => {
                             t.tried = intent.start_try;
                             self.b.update_team(O, unit, &t)?;
                             return Ok(None);
@@ -1668,6 +1697,23 @@ pub fn team_of<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Re
 /// Whether a line in `repository` is open, as synced here, for `projects`' W3.
 pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &RepositoryId) -> Result<bool, Fault> {
     b.open_line_in(O, view, repository)
+}
+
+/// The team `machine` wrote for `intent`, for a module that authorizes its own row
+/// (`agents`: a launch's team, the fence of `agent start` and `agent resume`).
+pub fn team<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
+    b.team(O, view, intent, machine)
+}
+
+/// The tasks `agent` holds that are `doing` (`agents`' idle reminders).
+pub fn doing_of<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
+    b.doing_of(O, view, agent)
+}
+
+/// `agents`' read for the idle reminders (runtime.md 6): the tasks `agent` holds that are
+/// `todo` or `doing`, by id.
+pub fn held_by<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
+    b.held_by(O, view, agent)
 }
 
 /// An intent, for a module that authorizes its own row.

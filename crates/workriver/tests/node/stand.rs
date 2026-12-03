@@ -1,6 +1,7 @@
-//! Stand-ins for the modules not built yet, in tests only: `agents` (an agent's row, a
-//! launch's claim), `inputs` (a pending approval, the counter of `ord`), and `sync` (project
-//! state current, a copy not based). They keep their records in local tables of the node's
+//! Stand-ins for the modules not built yet, in tests only: `inputs` (a pending approval, the
+//! counter of `ord`, whether an agent waits on the user), and `sync` (project state current, a
+//! copy not based). `agents` is the real module; the helpers that set an agent's row up for a
+//! test of another module write its table as a fixture. The stand-ins keep their records in local tables of the node's
 //! own database, written in the caller's unit, so a unit that rolls back takes them with it.
 //! What `work` asks of chat ([`Others::ordered_in`], [`Others::texts`]) the real chat
 //! answers, as `node` will have it answer: `work` and `merges` post through the real chat
@@ -8,13 +9,14 @@
 
 use workriver::access::chat::{self, Place, Scope};
 use workriver::access::{AgentRef, AgentRow, BlindTask, Caller, Connection, Error, Facts, Principal, Role};
-use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use workriver::agents::{self, AccessFacts};
+use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use workriver::inputs::Counter;
 use workriver_chat::{self as wc, Chat, Ord};
 use workriver::merges::Merges;
-use workriver::projects::{self, Here, MachineState, Model};
-use workriver::work::{self, AgentFacts, Life, Others, Work};
-use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult, params};
+use workriver::projects::{Here, Model};
+use workriver::work::{AgentFacts, Life, Others, Work};
+use workriver_store::rusqlite::{self, OptionalExtension, Result as SqlResult};
 use workriver_store::{Sqlite, Unit, View, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
@@ -23,20 +25,22 @@ use super::{Calling, Node};
 /// The stand-ins' tables, local and unsynced.
 pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     conn.execute_batch(
-        "CREATE TABLE stand_agent(
-            id TEXT NOT NULL PRIMARY KEY, role TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT,
-            generation INTEGER NOT NULL, machine_id TEXT NOT NULL, life TEXT NOT NULL,
-            closed_by_human INTEGER NOT NULL DEFAULT 0, closed_try INTEGER,
-            harness TEXT NOT NULL, model TEXT, runs_model TEXT, blind_task_id TEXT);
-         CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
-         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);
-         CREATE TABLE stand_fence(agent_id TEXT NOT NULL, generation INTEGER NOT NULL, PRIMARY KEY (agent_id, generation));",
+        "CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
+         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);",
     )
 }
 
 pub struct Stand {
     pub b: &'static Sqlite,
     pub chat: &'static Chat<Sqlite>,
+    /// The data directory the node's agents work under.
+    pub data: std::path::PathBuf,
+    /// While set, the next `agents::Others::current` panics (in the unit that asks it): a
+    /// panic inside a unit of the agents' consumer.
+    pub panic_once: std::sync::atomic::AtomicBool,
+    /// While above 0, the next post's order number panics (in the unit that posts) and the
+    /// count goes down by one: a report whose unit panics every time.
+    pub panic_posts: std::sync::atomic::AtomicU32,
 }
 
 /// One message as chat stored it, for the tests' checks.
@@ -94,44 +98,6 @@ fn role_text(r: Role) -> &'static str {
     }
 }
 
-type AgentRowSql = (String, String, String, Option<String>, u32, String, String, bool, Option<i64>, String, Option<String>, Option<String>, Option<String>);
-
-const AGENT: &str = "SELECT id, role, project_id, intent_id, generation, machine_id, life, closed_by_human, closed_try, harness, model, runs_model, blind_task_id FROM stand_agent";
-
-fn agent_row(r: &rusqlite::Row<'_>) -> SqlResult<AgentRowSql> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?))
-}
-
-fn facts(row: AgentRowSql) -> AgentFacts {
-    let (id, role, project, intent, generation, machine, life, by_human, closed_try, harness, model, runs_model, blind) = row;
-    let role = match role.as_str() {
-        "manager" => Role::Manager,
-        "teamlead" => Role::Teamlead,
-        _ => Role::Worker,
-    };
-    let life = match life.as_str() {
-        "starting" => Life::Starting,
-        "running" => Life::Running,
-        "stopped" => Life::Stopped,
-        "lost" => Life::Lost,
-        _ => Life::Closed { by_human, at_try: closed_try },
-    };
-    AgentFacts {
-        agent: AgentRef {
-            id: AgentId::parse(&id).unwrap(),
-            role,
-            project: ProjectId::parse(&project).unwrap(),
-            intent: intent.map(|i| IntentId::parse(&i).unwrap()),
-            generation,
-            machine: MachineId::parse(&machine).unwrap(),
-        },
-        life,
-        asked: Model { harness, model },
-        runs_model,
-        blind: blind.map(|t| TaskId::parse(&t).unwrap()),
-    }
-}
-
 impl Stand {
     fn flag(&self, view: &View<'_>, name: &str) -> Result<bool, Fault> {
         Ok(view.conn().query_row("SELECT 1 FROM stand_flag WHERE name = ?1", [name], |_| Ok(())).optional().map_err(fault)?.is_some())
@@ -141,38 +107,64 @@ impl Stand {
 
 impl Facts<Sqlite> for Stand {
     fn agent(&self, view: &View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault> {
-        Ok(match Others::agent(self, view, id)? {
-            Some(a) => Read::Here(AgentRow { closed: a.closed(), agent: a.agent }),
-            None => Read::NotHere(format!("agent {id}")),
-        })
+        AccessFacts { b: self.b }.agent(view, id)
     }
 
-    /// From the agent's own row: the blind review it was made for, as `work` holds it. A row
-    /// that names none is an ordinary agent's; one that names a task this copy does not hold
-    /// yet is not here, never an ordinary agent's.
     fn blind(&self, view: &View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault> {
-        match Others::agent(self, view, agent)? {
-            None => Ok(Read::NotHere(format!("agent {agent}"))),
-            Some(AgentFacts { blind: None, .. }) => Ok(Read::Here(None)),
-            Some(AgentFacts { blind: Some(task), .. }) => Ok(work::blind_review(self.b, view, &task)?.map(Some)),
-        }
+        AccessFacts { b: self.b }.blind(view, agent)
     }
 
     fn registered(&self, view: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {
-        Ok(projects::machine(self.b, view, machine)?.is_some_and(|m| m.state == MachineState::Active))
+        AccessFacts { b: self.b }.registered(view, machine)
+    }
+}
+
+impl agents::Others<Sqlite> for Stand {
+    fn current(&self, view: &View<'_>) -> Result<bool, Fault> {
+        if self.panic_once.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            panic!("the stand was told to panic in a unit");
+        }
+        Ok(!self.flag(view, "gate_closed")?)
+    }
+
+    fn waits_on_user(&self, view: &View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+        self.flag(view, &format!("waits:{agent}"))
+    }
+
+    /// The stand-in `inputs`: a take-back asked of a thing with a row (`void:<thing>`).
+    fn void(&self, view: &View<'_>, d: &workriver::delivery::Delivery) -> Result<bool, Fault> {
+        self.flag(view, &format!("void:{}", d.thing))
+    }
+
+    /// The stand-in `inputs`: an answer is the option a test set (`option:<thing>:<id>`), or
+    /// `accept`.
+    fn answer(&self, view: &View<'_>, d: &workriver::delivery::Delivery) -> Result<Option<workriver::delivery::Answer>, Fault> {
+        let prefix = format!("option:{}:", d.thing);
+        let set: Option<String> = view.conn().query_row("SELECT name FROM stand_flag WHERE substr(name, 1, length(?1)) = ?1", [&prefix], |r| r.get(0)).optional().map_err(fault)?;
+        let option = set.map_or_else(|| "accept".to_string(), |n| n[prefix.len()..].to_string());
+        Ok(d.request.map(|_| workriver::delivery::Answer::Option(option)))
+    }
+
+    /// The stand-in `inputs`: a request ended (`ended:<n>`) or answered (`answered:<n>`).
+    fn request_gone(&self, view: &View<'_>, d: &workriver::delivery::Delivery) -> Result<Option<workriver::delivery::Reason>, Fault> {
+        let Some(r) = d.request else { return Ok(None) };
+        Ok(if self.flag(view, &format!("answered:{r}"))? {
+            Some(workriver::delivery::Reason::AlreadyAnswered)
+        } else if self.flag(view, &format!("ended:{r}"))? {
+            Some(workriver::delivery::Reason::RequestEnded)
+        } else {
+            None
+        })
     }
 }
 
 impl Others<Sqlite> for Stand {
     fn agent(&self, view: &View<'_>, id: &AgentId) -> Result<Option<AgentFacts>, Fault> {
-        let row = view.conn().query_row(&format!("{AGENT} WHERE id = ?1"), [id.as_str()], agent_row).optional().map_err(fault)?;
-        Ok(row.map(facts))
+        agents::facts(self.b, view, id)
     }
 
     fn agents_of(&self, view: &View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault> {
-        let mut st = view.conn().prepare(&format!("{AGENT} WHERE intent_id = ?1 ORDER BY rowid")).map_err(fault)?;
-        let rows = st.query_map([intent.as_str()], agent_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
-        Ok(rows.into_iter().map(facts).collect())
+        agents::facts_of(self.b, view, intent)
     }
 
     fn pending_approval(&self, view: &View<'_>, intent: &IntentId) -> Result<bool, Fault> {
@@ -211,27 +203,15 @@ impl Others<Sqlite> for Stand {
 
     fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault> {
         let Side::Machine(machine) = unit.side().clone() else { panic!("a teamlead is claimed in its machine's unit") };
-        match agent {
-            Some(a) => {
-                unit.conn().execute("UPDATE stand_agent SET generation = generation + 1, life = 'starting' WHERE id = ?1", [a.as_str()]).map_err(fault)?;
-                Ok(a.clone())
-            }
-            None => {
-                let id = AgentId::new();
-                unit.conn()
-                    .execute(
-                        "INSERT INTO stand_agent(id, role, project_id, intent_id, generation, machine_id, life, harness, model) VALUES (?1, 'teamlead', ?2, ?3, 1, ?4, 'starting', ?5, ?6)",
-                        params![id.as_str(), project.as_str(), intent.as_str(), machine.as_str(), lead.harness, lead.model],
-                    )
-                    .map_err(fault)?;
-                Ok(id)
-            }
-        }
+        agents::claim_teamlead(self.b, unit, &machine, &self.data, project, intent, lead, agent)
     }
 }
 
 impl Counter<Sqlite> for Stand {
     fn next_ord(&self, unit: &mut Unit<'_>) -> Result<Ord, Fault> {
+        if self.panic_posts.try_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            panic!("the stand was told to panic as a post is ordered");
+        }
         unit.conn().query_row("INSERT INTO stand_counter(k, n) VALUES (1, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1 RETURNING n", [], |r| r.get(0)).map_err(fault)
     }
 }
@@ -253,21 +233,26 @@ impl Node {
         Caller::new(workriver::access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.stand)
     }
 
-    /// Writes an agent's row in the stand-in `agents`, running, and returns it.
+    /// Writes an agent's row, idle, as a fixture of `agents`' table (on another machine:
+    /// as that machine's record would arrive), and returns it.
     pub fn put_agent(&self, role: Role, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId, model: &Model) -> AgentRef {
         let a = super::agent(role, project, intent, machine);
-        self.local(
-            "INSERT INTO stand_agent(id, role, project_id, intent_id, generation, machine_id, life, harness, model) VALUES (?1, ?2, ?3, ?4, 1, ?5, 'running', ?6, ?7)",
-            &[&a.id.as_str(), &role_text(role), &project.as_str(), &intent.map(|i| i.as_str()), &machine.as_str(), &model.harness.as_str(), &model.model.as_deref()],
-        );
+        let sql = "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, generation, turn, state, state_since, started_by)
+                   VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3, ?4, ?5, ?6, ?7, ?8, '/srv', 1, 0, 'idle', '2026-01-01T00:00:00.000000Z', 'workriver')";
+        let args: [&dyn rusqlite::ToSql; 8] = [&a.id.as_str(), &machine.as_str(), &project.as_str(), &intent.map(|i| i.as_str()), &role_text(role), &a.id.as_str(), &model.harness.as_str(), &model.model.as_deref()];
+        if machine == &self.me {
+            self.local(sql, &args);
+        } else {
+            self.raw().execute(sql, args.as_slice()).unwrap();
+        }
         a
     }
 
-    /// T6a's part that is the stand-in `agents`': a worker's row made for a blind review, which
-    /// names it for the row's whole life.
+    /// T6a's part that is `agents`': a worker's row made for a blind review, which names it
+    /// for the row's whole life (a fixture of `agents`' table).
     pub fn put_blind_worker(&self, project: &ProjectId, intent: &IntentId, task: &TaskId, model: &Model) -> AgentRef {
         let a = self.put_agent(Role::Worker, project, Some(intent), &self.me.clone(), model);
-        self.local("UPDATE stand_agent SET blind_task_id = ?2 WHERE id = ?1", &[&a.id.as_str(), &task.as_str()]);
+        self.local("UPDATE agent SET blind_task_id = ?2 WHERE id = ?1", &[&a.id.as_str(), &task.as_str()]);
         a
     }
 
@@ -278,23 +263,36 @@ impl Node {
         Caller::new(workriver::access::authenticate(self.b, &self.agent_token(&row)).unwrap(), Connection::default(), self.stand)
     }
 
-    /// The agent's row as the stand-in holds it now.
+    /// The agent's row as `agents` holds it now.
     pub fn stand_agent(&self, id: &AgentId) -> AgentRef {
         self.facts_of(id).agent
     }
 
     pub fn facts_of(&self, id: &AgentId) -> AgentFacts {
-        self.b.read(|v| Others::agent(self.stand, v, id)).unwrap().unwrap()
+        self.b.read(|v| agents::facts(self.b, v, id)).unwrap().unwrap()
     }
 
-    /// Sets an agent's life: `running`, `starting`, `stopped`, `lost`, or `closed` (by the
-    /// user or not, at a try).
+    /// Sets an agent's life, as a fixture of `agents`' table: `running` (idle), `starting`,
+    /// `stopped`, `lost`, or `closed` (by the user or by workriver, at a try).
     pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool, closed_try: Option<i64>) {
-        self.local("UPDATE stand_agent SET life = ?2, closed_by_human = ?3, closed_try = ?4 WHERE id = ?1", &[&id.as_str(), &life, &by_human, &closed_try]);
+        let state = if life == "running" { "idle" } else { life };
+        let (generation, outcome) = if life == "closed" { (Some(self.stand_agent(id).generation), Some("{}")) } else { (None, None) };
+        self.local("UPDATE agent SET state = ?2, closed_generation = ?3, close_outcome = ?4 WHERE id = ?1", &[&id.as_str(), &state, &generation, &outcome]);
+        // Who closed it and at which try are the close's own row, carried out (there is no
+        // other record of a close); an earlier one counts no more (withdrawn: rows only grow).
+        self.local("UPDATE delivery SET state = 'taken_back' WHERE kind = 'close' AND agent_id = ?1", &[&id.as_str()]);
+        if life == "closed" {
+            let by = if by_human { "human" } else { "workriver" };
+            self.local(
+                "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, intent_id, agent_id, generation, order_no, arrival_no, state, closed_try)
+                 SELECT ?2, owner, created_at, created_at, 'close', 'local', ?3, project_id, intent_id, id, generation, 0, 0, 'effect', ?4 FROM agent WHERE id = ?1",
+                &[&id.as_str(), &workriver::ids::ThingId::new().as_str(), &by, &closed_try],
+            );
+        }
     }
 
     pub fn set_runs_model(&self, id: &AgentId, runs: Option<&str>) {
-        self.local("UPDATE stand_agent SET runs_model = ?2 WHERE id = ?1", &[&id.as_str(), &runs]);
+        self.local("UPDATE agent SET runs_model = ?2 WHERE id = ?1", &[&id.as_str(), &runs]);
     }
 
     /// Sets or clears a stand-in flag: `gate_closed`, `pending:<intent>`, `stale:<machine>`.
@@ -348,9 +346,9 @@ impl Node {
         self.messages().into_iter().filter(|m| m.kind == kind).collect()
     }
 
-    /// The teamlead rows the stand-in `agents` holds for an intent: (id, generation, life).
+    /// The teamlead rows `agents` holds for an intent: (id, generation, life).
     pub fn teamleads(&self, intent: &IntentId) -> Vec<(AgentId, u32, Life)> {
-        self.b.read(|v| Others::agents_of(self.stand, v, intent)).unwrap().into_iter().filter(|a| a.agent.role == Role::Teamlead).map(|a| (a.agent.id, a.agent.generation, a.life)).collect()
+        self.b.read(|v| agents::facts_of(self.b, v, intent)).unwrap().into_iter().filter(|a| a.agent.role == Role::Teamlead).map(|a| (a.agent.id, a.agent.generation, a.life)).collect()
     }
 
     /// A write to the stand-ins' local tables, in a unit of this machine.

@@ -132,6 +132,9 @@ impl Tx {
 pub struct Loaded {
     /// The last `seq`, 0 for an empty file.
     pub head: u64,
+    /// The file's identity (`meta.file`), made with it: a `seq` is a position in this file,
+    /// and a file made again in its place is another file (sidecar.md 3.5).
+    pub file: String,
     /// The `seq` of this generation's first row, if it has one.
     pub first: Option<u64>,
     /// This generation's action rows: a request it has a row for is never written again
@@ -167,6 +170,15 @@ impl From<rusqlite::Error> for OpenError {
 
 /// The `format` of the file a connection is on; none if it has no `meta` table or no
 /// `format` in it. Read from the schema, not from an error's wording.
+/// Makes the file's identity unless it has one: 128 random bits, by SQLite's own source.
+const IDENTITY: &str = "INSERT OR IGNORE INTO meta(key, value) VALUES ('file', lower(hex(randomblob(16))))";
+
+/// The file's identity; empty for a file that has none (it was never opened for writing by a
+/// sidecar that makes one).
+fn identity(conn: &Connection) -> rusqlite::Result<String> {
+    Ok(conn.query_row("SELECT value FROM meta WHERE key = 'file'", [], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default())
+}
+
 fn format_of(conn: &Connection) -> rusqlite::Result<Option<String>> {
     let has_meta: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')", [], |r| r.get(0))?;
     if !has_meta {
@@ -217,6 +229,8 @@ impl Writer {
                 tx.commit()?;
             }
         }
+        // Its identity, made once with the file (or for a file made before there was one).
+        conn.execute(IDENTITY, [])?;
         let loaded = load(&conn, generation)?;
         Ok((Writer { conn }, loaded))
     }
@@ -253,6 +267,7 @@ impl Writer {
 }
 
 fn load(conn: &Connection, generation: u32) -> rusqlite::Result<Loaded> {
+    let file = identity(conn)?;
     let head: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM event", [], |r| r.get(0))?;
     let first: Option<i64> = conn.query_row("SELECT MIN(seq) FROM event WHERE generation = ?1", [generation], |r| r.get(0))?;
     // This generation's rows alone; the request's own text only for what may still be
@@ -264,7 +279,7 @@ fn load(conn: &Connection, generation: u32) -> rusqlite::Result<Loaded> {
     let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
     // A row that cannot be read is no row to replay (B3).
     let rows = stmt.query_map([generation], row_of)?.filter_map(Result::transpose).collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(Loaded { head: head as u64, first: first.map(|f| f as u64), actions, rows })
+    Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), actions, rows })
 }
 
 /// An event row read whole (`seq, generation, turn, kind, at, body, raw`), or none when a
@@ -332,6 +347,8 @@ pub struct Notices {
     /// The `seq` of the last row of that generation read, notice or not; none when none
     /// was. The next read starts after it.
     pub last: Option<u64>,
+    /// The identity of the file read: the `seq`s are positions in it.
+    pub file: String,
 }
 
 /// Where a page of rows starts (section 7).
@@ -492,6 +509,11 @@ impl Reader {
         Ok(false)
     }
 
+    /// The file's identity (`meta.file`); empty for a file that has none.
+    pub fn file(&self) -> rusqlite::Result<String> {
+        identity(&self.conn)
+    }
+
     /// The notices of `generation`'s rows above `after`, as the sidecar would have sent them
     /// (3.3, 4.3), for a generation known dead, whose sidecar can send nothing more (4.2 step
     /// 1). Read through the bounded page of section 7, rows and bytes: at most `limit` rows
@@ -501,7 +523,7 @@ impl Reader {
     /// `last` goes past it. An `Err` is the read itself failing.
     pub fn notices(&self, generation: u32, after: u64, limit: usize) -> rusqlite::Result<Notices> {
         let page = self.read(&Read { generation: Some(generation), ..Read::page(Page::After(after), limit) })?;
-        let mut out = Notices::default();
+        let mut out = Notices { file: self.file()?, ..Notices::default() };
         for (i, item) in page.into_iter().enumerate() {
             let row = match item {
                 Item::Row(row) => row,
@@ -563,7 +585,7 @@ impl Reader {
         let mut bytes = 0usize;
         while let Some(r) = rows.next()? {
             let seq = r.get::<_, i64>(0)? as u64;
-            let Some((generation, turn, kind, at)) = header(&r) else {
+            let Some((generation, turn, kind, at)) = header(r) else {
                 out.push(Item::Unreadable { seq });
                 continue;
             };

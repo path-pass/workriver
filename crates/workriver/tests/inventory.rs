@@ -149,7 +149,7 @@ const TEXT: &[(&str, &[Action], &str)] = &[
     ("X21", &[A::CarryOutRepair], "workriver"),
     ("X22", &[A::RecordCheck], "workriver"),
     ("X23", &[A::CarryOutTeamleadOrder], "workriver"),
-    ("X24", &[A::RememberManagerClosed], "workriver"),
+    ("X25", &[A::SpawnLaunch], "workriver"),
 ];
 
 fn who(word: &str) -> Who {

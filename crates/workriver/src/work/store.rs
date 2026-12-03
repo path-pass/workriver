@@ -314,6 +314,10 @@ pub trait Port: Backend {
     fn implementations_page(&self, own: Own, view: &Self::View<'_>, line: &LineId, after: Option<(i64, &TaskId)>, limit: u32) -> Result<Vec<Task>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.
     fn last_task_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
+    /// The tasks `agent` holds that are `doing`, by id.
+    fn doing_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
+    /// The tasks `agent` holds that are `todo` or `doing`, by id.
+    fn held_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
     /// Records that `task` comes after `after`.
     fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault>;
     /// What each of `tasks` comes after, with that task's state when it is here: (task,

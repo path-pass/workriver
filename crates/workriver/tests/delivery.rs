@@ -138,7 +138,7 @@ fn an_attempt_shown_not_made_waits_in_its_place_for_a_later_generation() {
 }
 
 #[test]
-fn a_close_fences_ends_what_waits_and_a_role_message_goes_back_unclaimed() {
+fn a_close_ends_what_waits_and_a_role_message_goes_back_unclaimed() {
     let k = Keeper::new();
     let c = k.crew();
     let to_x = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "to x");
@@ -253,9 +253,11 @@ fn a_dead_generation_is_ended_by_its_file_and_its_close_by_the_daemon() {
 
     let close = order(&k, &c, Kind::Close, 1, None, None);
     let done = k.on(&k.me(), |d, u| d.dead(u, &c.x.id, 1, &|_| File::Unreadable));
-    assert_eq!(done.sweep, [(c.x.id.clone(), 1)], "the daemon makes the close's attempt");
+    assert!(done.sweep.is_empty(), "the reading of the file hands nothing");
+    let done = k.on(&k.me(), |d, u| d.daemon_take(u, &c.x.id, 1));
+    assert_eq!(done.sweep, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }], "the daemon makes the close's attempt, swept under its action id");
     assert_eq!((k.row(&k.me(), &close).state, k.row(&k.me(), &close).handed_to), (State::Handed, Some(1)));
-    k.on(&k.me(), |d, u| d.swept(u, &c.x.id, 1));
+    k.on(&k.me(), |d, u| d.swept(u, &c.x.id, 1, &format!("close:{close}")));
     assert_eq!(k.row(&k.me(), &close).state, State::Effect);
 }
 
@@ -318,7 +320,8 @@ fn arrival_looks_from_the_start_once_when_its_bound_is_emptied() {
 #[test]
 fn a_waiting_answer_or_stop_goes_with_the_harness_and_a_message_stays() {
     // One entry for "the harness of this generation is gone", whichever way it is known: the
-    // sidecar's `stopped`, its `closed`, or the generation known dead.
+    // sidecar's `stopped`, its `closed`, or the generation known dead. A message waits for the
+    // agent, unless the agent is closed (`closed`).
     type Gone = fn(&Keeper, &AgentId);
     let ways: [(&str, Gone); 3] = [
         ("stopped", |k, a| drop(k.on(&k.me(), |d, u| d.harness_gone(u, a, 1)))),
@@ -335,7 +338,13 @@ fn a_waiting_answer_or_stop_goes_with_the_harness_and_a_message_stays() {
         gone(&k, &c.x.id);
         assert_eq!(k.row(&k.me(), &answer).reason, Some(Reason::RequestEnded), "{how}");
         assert_eq!(k.row(&k.me(), &stop).reason, Some(Reason::TurnEnded), "{how}");
-        assert_eq!(k.row(&k.me(), &thing(&m)).state, State::Waiting, "{how}");
+        let message = k.row(&k.me(), &thing(&m));
+        if how == "closed" {
+            // The agent is closed, as for a close that arrived: what waits for it is `moot`.
+            assert_eq!((message.state, message.reason), (State::Moot, Some(Reason::AgentClosed)), "{how}");
+        } else {
+            assert_eq!(message.state, State::Waiting, "{how}: a message waits for the agent, not a generation");
+        }
     }
 }
 
@@ -446,13 +455,14 @@ fn a_dead_generation_ends_what_waits_of_it_in_the_same_call() {
     let stop = order(&k, &c, Kind::Stop, 1, Some(2), None);
     let close = order(&k, &c, Kind::Close, 1, None, None);
     let again = order(&k, &c, Kind::Close, 1, None, None);
-    let done = k.on(&k.me(), |d, u| d.dead(u, &c.x.id, 1, &|_| File::NoMark));
+    k.on(&k.me(), |d, u| d.dead(u, &c.x.id, 1, &|_| File::NoMark));
+    let done = k.on(&k.me(), |d, u| d.daemon_take(u, &c.x.id, 1));
     assert_eq!((k.row(&k.me(), &answer).state, k.row(&k.me(), &answer).reason), (State::Moot, Some(Reason::AgentClosed)), "the first reason of 4.1: its close had arrived");
     assert_eq!(k.row(&k.me(), &stop).state, State::Moot);
     assert_eq!(k.row(&k.me(), &thing(&m)).state, State::Moot, "the close's arrival ended it");
     assert_eq!(k.row(&k.me(), &close).state, State::Handed, "the daemon's attempt");
     assert_eq!(k.row(&k.me(), &again).state, State::Waiting, "one close of a generation at a time");
-    assert_eq!(done.sweep, [(c.x.id.clone(), 1)]);
+    assert_eq!(done.sweep, [workriver::delivery::Sweep { agent: c.x.id.clone(), generation: 1, action: format!("close:{close}") }]);
 }
 
 #[test]
@@ -500,7 +510,8 @@ fn a_close_whose_take_back_was_asked_is_not_made_by_the_daemon() {
     let c = k.crew();
     let close = order(&k, &c, Kind::Close, 1, None, None);
     k.objects.with(|m| m.void.insert(close.clone()));
-    let done = k.on(&k.me(), |d, u| d.dead(u, &c.x.id, 1, &|_| File::NoMark));
+    k.on(&k.me(), |d, u| d.dead(u, &c.x.id, 1, &|_| File::NoMark));
+    let done = k.on(&k.me(), |d, u| d.daemon_take(u, &c.x.id, 1));
     assert_eq!(k.row(&k.me(), &close).state, State::TakenBack, "every hand reads the take-back first");
     assert!(done.sweep.is_empty());
 }
@@ -680,8 +691,9 @@ fn every_entry_writes_in_the_caller_s_unit() {
     let k = Keeper::new();
     let c = k.crew();
     let refused = || workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, "the binding changed");
-    // A close's arrival writes its row and its fence in the unit: both go with a roll back.
-    let fences = |k: &Keeper| k.w.n.raw().query_row("SELECT count(*) FROM stand_fence", [], |r| r.get::<_, i64>(0)).unwrap();
+    // A close's arrival writes its row in the unit, and its row is all there is of it: it goes
+    // with a roll back, and what waits for its agent with it.
+    let closes = |k: &Keeper| k.w.n.raw().query_row("SELECT count(*) FROM delivery WHERE kind = 'close'", [], |r| r.get::<_, i64>(0)).unwrap();
     let first = new_close(&k, &c);
     let r = k.w.n.b.write(&k.me(), |u| {
         k.d().arrive(u, &first)?;
@@ -689,9 +701,9 @@ fn every_entry_writes_in_the_caller_s_unit() {
     });
     assert!(r.is_err());
     assert!(k.w.n.b.read(|v| k.d().delivery(v, &k.me(), &first.thing)).unwrap().is_none(), "the close's row is gone");
-    assert_eq!(fences(&k), 0, "and its fence with it");
+    assert_eq!(closes(&k), 0, "and nothing of the close stays");
     let close = order(&k, &c, Kind::Close, 1, None, None);
-    assert_eq!(fences(&k), 1, "committed, the fence is there");
+    assert_eq!(closes(&k), 1, "committed, the close is there");
     let r = k.w.n.b.write(&k.me(), |u| {
         let (ask, _) = k.d().take(u, &c.x.id, 1, &free(), &all())?;
         assert!(ask.is_some());
@@ -853,12 +865,12 @@ fn a_notice_to_an_agent_whose_row_is_not_here_yet_is_not_yet() {
     let stop = NewThing { order: Order::Stop { turn: 3 }, by: Sender::Agent(lead.clone()), ..new_close(&k, &c) };
     k.on(&k.me(), |d, u| d.arrive(u, &stop));
     let raw = k.w.n.raw();
-    raw.execute("CREATE TABLE agent_away AS SELECT * FROM stand_agent WHERE id = ?1", [lead.as_str()]).unwrap();
-    raw.execute("DELETE FROM stand_agent WHERE id = ?1", [lead.as_str()]).unwrap();
+    raw.execute("CREATE TABLE agent_away AS SELECT * FROM agent WHERE id = ?1", [lead.as_str()]).unwrap();
+    raw.execute("DELETE FROM agent WHERE id = ?1", [lead.as_str()]).unwrap();
     let close = new_close(&k, &c);
     assert!(matches!(k.try_on(&k.me(), |d, u| d.arrive(u, &close)), Err(Error::NotYet(_))));
     assert_eq!(k.row(&k.me(), &stop.thing).state, State::Waiting, "nothing of the close was written");
-    raw.execute_batch("INSERT INTO stand_agent SELECT * FROM agent_away; DROP TABLE agent_away;").unwrap();
+    raw.execute_batch("INSERT INTO agent SELECT * FROM agent_away; DROP TABLE agent_away;").unwrap();
     k.on(&k.me(), |d, u| d.arrive(u, &close));
     assert_eq!(k.row(&k.me(), &stop.thing).state, State::Moot);
     assert_eq!(failed_notices(&k).len(), 1);

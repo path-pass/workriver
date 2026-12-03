@@ -1,6 +1,6 @@
 //! `delivery` over a [`World`]: the facts of its objects as a small model the test sets
-//! (what `agents` and `inputs` will answer: an agent's present generation, the fence, the
-//! requests that ended, the take-backs of things that are not messages), and its notices
+//! (what `agents` and `inputs` will answer: an agent's present generation, the closes that
+//! arrived (the delivery rows themselves), the requests that ended, the take-backs of things that are not messages), and its notices
 //! through chat, as `node` will put them together.
 
 use std::collections::{HashMap, HashSet};
@@ -56,11 +56,15 @@ fn agent_of(m: &Model, d: &Delivery) -> Option<AgentId> {
     }
 }
 
-/// Whether a close of that generation has arrived (inputs.md 2.4), as the fence records it:
-/// a row of the unit that wrote it, so it rolls back with that unit.
-fn fenced(view: &View<'_>, agent: &AgentId, generation: u32) -> Result<bool, Fault> {
+/// Whether a close of that generation arrived and was not withdrawn: its own delivery row,
+/// waiting, handed or carried out (there is no other record of it).
+fn closed_arrived(view: &View<'_>, agent: &AgentId, generation: u32) -> Result<bool, Fault> {
     view.conn()
-        .query_row("SELECT 1 FROM stand_fence WHERE agent_id = ?1 AND generation = ?2", rusqlite::params![agent.as_str(), generation], |_| Ok(()))
+        .query_row(
+            "SELECT 1 FROM delivery WHERE kind = 'close' AND agent_id = ?1 AND generation = ?2 AND state IN ('waiting', 'handed', 'effect') LIMIT 1",
+            rusqlite::params![agent.as_str(), generation],
+            |_| Ok(()),
+        )
         .optional()
         .map(|r| r.is_some())
         .map_err(fault)
@@ -82,7 +86,7 @@ impl Objects<Sqlite> for TestObjects {
             });
         }
         let mut gone = Vec::new();
-        if fenced(view, &agent, present)? || m.closed.contains(&(agent.clone(), present)) {
+        if closed_arrived(view, &agent, present)? || m.closed.contains(&(agent.clone(), present)) {
             gone.push(Reason::AgentClosed);
         }
         if named != present {
@@ -112,14 +116,8 @@ impl Objects<Sqlite> for TestObjects {
         Ok(d.request.as_ref().map(|_| Answer::Option("accept".into())))
     }
 
-    fn fence(&self, unit: &mut Unit<'_>, close: &Delivery) -> Result<(), Fault> {
-        let (a, g) = (close.agent.clone().unwrap(), close.generation.unwrap());
-        unit.conn().execute("INSERT OR IGNORE INTO stand_fence(agent_id, generation) VALUES (?1, ?2)", rusqlite::params![a.as_str(), g]).map(|_| ()).map_err(fault)
-    }
-
-    fn unfence(&self, unit: &mut Unit<'_>, close: &Delivery) -> Result<(), Fault> {
-        let (a, g) = (close.agent.clone().unwrap(), close.generation.unwrap());
-        unit.conn().execute("DELETE FROM stand_fence WHERE agent_id = ?1 AND generation = ?2", rusqlite::params![a.as_str(), g]).map(|_| ()).map_err(fault)
+    fn start_try(&self, _: &View<'_>, _: &Delivery) -> Result<Option<i64>, Fault> {
+        Ok(None)
     }
 }
 
