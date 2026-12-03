@@ -677,14 +677,23 @@ fn close_ends_a_marked_process_that_left_the_agents_group() {
     host.ended();
     let closed: Vec<Value> = host.journal().into_iter().filter(|e| e["event"] == "closed").collect();
     assert_eq!(closed[0]["outcome"], "ended", "{closed:?}");
-    assert_eq!(closed[0]["processes"], json!([{"pid": escaped, "outcome": "exited"}]), "{closed:?}");
-    assert!(process_state(escaped).is_none_or(|s| s.starts_with('Z')), "the escaped process survived close");
+    // macOS withholds a system binary's environment, so only the escaped one is found there;
+    // Linux shows every process of the account its environment, so both are.
+    let found = if cfg!(target_os = "macos") { vec![escaped] } else { vec![escaped, system] };
+    let mut ended: Vec<Value> = closed[0]["processes"].as_array().cloned().unwrap_or_default();
+    ended.sort_by_key(|p| p["pid"].as_i64());
+    let mut want: Vec<Value> = found.iter().map(|pid| json!({"pid": pid, "outcome": "exited"})).collect();
+    want.sort_by_key(|p| p["pid"].as_i64());
+    assert_eq!(ended, want, "{closed:?}");
+    for pid in &found {
+        assert!(process_state(*pid).is_none_or(|s| s.starts_with('Z')), "a marked process survived close: {pid}");
+    }
     // Nothing of its environment is in the journal or the log.
     assert!(!fs::read_to_string(host.dir.join("journal.jsonl")).unwrap().contains("WORKRIVER_HOME="));
     if cfg!(target_os = "macos") {
         assert!(process_state(system).is_some(), "a system binary's environment is withheld: it is not found");
     }
-    // It is not this test's child: it exits by itself (23 s), and nothing signals it.
+    // On macOS it is not this test's child: it exits by itself (23 s), and nothing signals it.
 }
 
 #[test]
