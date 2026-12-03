@@ -112,7 +112,12 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
     }
-    workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow!("the data directory {e}"))?;
+    use workriver_sidecar::dir::{self, Policy, Refused};
+    dir::private(data, Policy::Check).map_err(|r| match r {
+        // The system's error stays the source, under the words this place gives it.
+        Refused::Unread(e) => anyhow::Error::new(e).context(format!("the data directory {} cannot be read", data.display())),
+        Refused::Other(why) => anyhow!("the data directory {why}"),
+    })?;
     Ok(())
 }
 

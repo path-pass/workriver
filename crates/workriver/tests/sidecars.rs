@@ -198,6 +198,22 @@ fn a_linked_instance_directory_is_refused_before_anything_is_changed() {
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0, "nothing is written there");
 }
 
+/// An instance directory that is there and others may enter is made the owner's alone by
+/// the spawn (2.2), through its handle.
+#[test]
+fn a_spawn_makes_an_open_instance_directory_private() {
+    let _one = one_at_a_time();
+    let data = tempfile::tempdir().unwrap();
+    let rt = runtime(data.path());
+    let agent = AgentId::new();
+    let dir = rt.dir(&agent);
+    private(dir.parent().unwrap());
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    rt.spawn(&launch(&agent)).expect("a spawn in an instance directory of mode 755");
+    assert_eq!(mode(&dir), 0o700);
+}
+
 /// The temporary launch file and the log are never followed through a link left in the
 /// instance directory.
 #[test]

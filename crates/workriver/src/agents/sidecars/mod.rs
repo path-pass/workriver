@@ -365,7 +365,7 @@ impl Runtime for Sidecars {
         reaps_its_children().map_err(Fail::Failed)?;
         let harness_path = l.harness_path.as_deref().map(PathBuf::from).filter(|p| executable(p)).ok_or(Fail::HarnessMissing)?;
         let path = self.dir(&l.agent);
-        let repair = |p: &Path| dir::private(p, Policy::Repair).and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())));
+        let repair = |p: &Path| dir::private(p, Policy::Repair).map_err(|r| r.to_string()).and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())));
         let dir = repair(&self.s.data.join("agents")).and_then(|_| repair(&path)).map_err(|e| Fail::Failed(format!("the instance directory: {e}")))?;
         self.launch_file(l, harness_path, &dir).map_err(Fail::Failed)?;
         let log = Sidecars::log(&dir).map_err(|e| Fail::Failed(format!("sidecar.log cannot be opened: {e}")))?;

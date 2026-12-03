@@ -23,15 +23,34 @@ pub enum Policy {
     Exact,
 }
 
+/// Why a directory is refused.
+#[derive(Debug)]
+pub enum Refused {
+    /// Its metadata could not be read ([`Policy::Check`], [`Policy::Exact`]): the system's
+    /// error as it came, for the caller to say in its own words.
+    Unread(std::io::Error),
+    /// Anything else, with why.
+    Other(String),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::Unread(e) => e.fmt(f),
+            Refused::Other(why) => f.write_str(why),
+        }
+    }
+}
+
 /// The directory at `path` under `policy`: why not, when it is refused. Only
 /// [`Policy::Repair`] gives back the directory's handle. Nothing is changed in a path that
 /// is not a directory of this account.
-pub fn private(path: &Path, policy: Policy) -> Result<Option<File>, String> {
+pub fn private(path: &Path, policy: Policy) -> Result<Option<File>, Refused> {
     if policy != Policy::Exact {
         match DirBuilder::new().mode(0o700).create(path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(format!("{} cannot be made: {e}", path.display())),
+            Err(e) => return Err(Refused::Other(format!("{} cannot be made: {e}", path.display()))),
         }
     }
     // SAFETY: geteuid has no arguments or failure mode.
@@ -41,27 +60,27 @@ pub fn private(path: &Path, policy: Policy) -> Result<Option<File>, String> {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NONBLOCK)
             .open(path)
-            .map_err(|e| format!("{} is not a directory that can be opened as itself (a link is not followed): {e}", path.display()))?;
-        let m = d.metadata().map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+            .map_err(|e| Refused::Other(format!("{} is not a directory that can be opened as itself (a link is not followed): {e}", path.display())))?;
+        let m = d.metadata().map_err(|e| Refused::Other(format!("{} cannot be read: {e}", path.display())))?;
         if !m.is_dir() || m.uid() != me {
-            return Err(format!("{} is not a directory of this account", path.display()));
+            return Err(Refused::Other(format!("{} is not a directory of this account", path.display())));
         }
         if m.mode() & 0o777 != 0o700 {
-            d.set_permissions(std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("{} cannot be made private: {e}", path.display()))?;
+            d.set_permissions(std::fs::Permissions::from_mode(0o700)).map_err(|e| Refused::Other(format!("{} cannot be made private: {e}", path.display())))?;
         }
         return Ok(Some(d));
     }
     // Not opened: a directory of this account the owner may not read is still one (Check).
-    let m = std::fs::symlink_metadata(path).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    let m = std::fs::symlink_metadata(path).map_err(Refused::Unread)?;
     let mine = m.is_dir() && m.uid() == me;
     match policy {
-        Policy::Check if !mine || m.mode() & 0o077 != 0 => Err(format!(
+        Policy::Check if !mine || m.mode() & 0o077 != 0 => Err(Refused::Other(format!(
             "{} must be a directory of this account that only it may enter (owner {}, mode {:o}): fix it with `chmod 700` if it is yours",
             path.display(),
             m.uid(),
             m.mode() & 0o7777
-        )),
-        Policy::Exact if !mine || m.mode() & 0o777 != 0o700 => Err(format!("{} must be a directory of this account with mode 700", path.display())),
+        ))),
+        Policy::Exact if !mine || m.mode() & 0o777 != 0o700 => Err(Refused::Other(format!("{} must be a directory of this account with mode 700", path.display()))),
         _ => Ok(None),
     }
 }

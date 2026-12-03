@@ -29,7 +29,10 @@ pub enum Refused {
 }
 
 fn open(dir: &Path) -> Result<File, Refused> {
-    crate::dir::private(dir, crate::dir::Policy::Exact).map_err(Refused::Directory)?;
+    crate::dir::private(dir, crate::dir::Policy::Exact).map_err(|r| match r {
+        crate::dir::Refused::Unread(e) => Refused::Directory(format!("{}: {e}", dir.display())),
+        crate::dir::Refused::Other(why) => Refused::Directory(why),
+    })?;
     OpenOptions::new()
         .read(true)
         .write(true)
@@ -90,5 +93,36 @@ pub fn take(dir: &Path, mut waiting: impl FnMut()) -> Result<Lock, Refused> {
             return Err(Refused::Held);
         }
         std::thread::sleep(RETRY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// The lock is taken only in an instance directory that is there with mode 700: a
+    /// missing one is refused and not made, an owner-only one of another mode is refused
+    /// and not changed.
+    #[test]
+    fn the_lock_wants_its_directory_there_with_mode_700_and_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("missing");
+        match try_once(&missing) {
+            Err(Refused::Directory(why)) => assert_eq!(why.split_once(": ").map(|(d, _)| d), Some(missing.to_str().unwrap()), "{why}"),
+            Ok(_) => panic!("a lock in a missing directory"),
+            Err(r) => panic!("{r:?}"),
+        }
+        assert!(!missing.exists(), "the directory was made");
+        let owner_only = tmp.path().join("owner-only");
+        std::fs::create_dir(&owner_only).unwrap();
+        std::fs::set_permissions(&owner_only, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let r = try_once(&owner_only);
+        let mode = std::fs::metadata(&owner_only).unwrap().permissions().mode() & 0o7777;
+        std::fs::set_permissions(&owner_only, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(r, Err(Refused::Directory(_))), "an owner-only directory of mode 300 is refused");
+        assert_eq!(mode, 0o300, "its mode is not changed");
+        assert!(!owner_only.join("lock").exists(), "nothing is made in it");
     }
 }
