@@ -856,8 +856,10 @@ The runtime answers, for an agent and a generation:
 | A close that waits or was handed | In `owed`; the sidecar closes at once | **The daemon carries it out**, in two steps: a waiting close is committed `handed` first (row 18: the daemon's own hand, so the page says "in progress"); then it starts the sweep of the generation's marker under the close's action id (below) and writes `effect` on `Swept` (row 18a) | Stays as it is. Nothing is ended on a guess |
 | Recovery (X10), `agent resume` (T17), a start again (X1, X12) | — | They act on a row `stopped`, or on a close accounted for; only `dead`, or the close's own outcome, writes those | Nothing: a `lost` agent is not recovered, resumed or started again |
 
-When the consumer starts that sweep it keeps "sweep under way" for the generation and
-action id. Passes leave the close as it is and start no second sweep. The consumer goes on
+The consumer asks for that sweep whenever the rows say it is owed and keeps no memory of
+it: **the runtime runs one execution per action id** and answers a second request with
+the one that runs or with the recorded outcome (sidecar.md 6.0, rule B). Passes leave the
+close as it is. The consumer goes on
 with the queue. On `Swept` it reads the agent's row again in the writing unit. Only if
 that generation's close is still not accounted for does it write `closed` with the
 reported outcome, and `effect` on every close delivery of that generation.
