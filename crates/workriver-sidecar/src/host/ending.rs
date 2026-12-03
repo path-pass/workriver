@@ -1,21 +1,18 @@
-//! Ending the harness's group (sidecar.md 2.8, 6.1 step 4): TERM at the leader's exit or a
-//! moment after the input was closed, KILL a moment after that, all within the forced end.
-//! A machine of its own, with the time and the process table given to it, so a test can run
-//! it on a clock of its own; the loop performs what it returns.
+//! The two moments of an end (sidecar.md 2.8, 6.1 steps 5 and 7): TERM at the leader's exit
+//! or a moment after the input was closed, KILL a moment after that, all within the forced
+//! end. A machine of its own, given the time and whether what it ends is gone, so a test can
+//! run it on a clock of its own; the loop performs what it returns, **on the set of
+//! processes `tied.rs` took, one process a signal: no group is a target** (6.0, A5).
 //!
 //! **Its deadlines are absolute** ([`Ending::next_due`]): they are set when the end begins
 //! and when it signals, and do not move however much the harness writes meanwhile. The end
-//! begins when the close was taken, not when its group is first looked at, so the commits
-//! before it count. **A look that comes late does what is overdue**: TERM and then KILL are
-//! given at the first look at or after their time, KILL no later than the deadline itself,
-//! and a KILL given at a look past the deadline gets one look more before the end finishes.
-//! A group that cannot be listed is not taken for an empty one: the end goes on to its
-//! deadline and then says so ([`Finished::unlisted`]).
+//! begins when the close was taken, not when it is first looked at, so the commits before it
+//! count. **A look that comes late does what is overdue**: TERM and then KILL are given at the
+//! first look at or after their time, KILL no later than the deadline itself, and a KILL given
+//! at a look past the deadline gets one look more before the end finishes. With no leader to
+//! wait for (none was started, or it was reaped before the close) TERM is due at once.
 
-use std::io;
 use std::time::{Duration, Instant};
-
-use crate::protocol::{CloseOutcome, Process};
 
 /// A close's forced end (6.1, decision 87): 5 s in all...
 pub const CLOSE_ALL: Duration = Duration::from_secs(5);
@@ -23,30 +20,23 @@ pub const CLOSE_ALL: Duration = Duration::from_secs(5);
 pub const CLOSE_TERM: Duration = Duration::from_secs(1);
 /// ...KILL 2 s after that.
 pub const CLOSE_KILL: Duration = Duration::from_secs(2);
-/// How often the group is looked at while it is ended.
+/// How often what is ended is looked at.
 pub const TICK: Duration = Duration::from_millis(50);
 
 /// What the loop does for the machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
-    /// Signal the harness's group.
+    /// A moment: the set scanned again for its markers and signalled, one process a signal.
     Signal(libc::c_int),
     /// The end: reap the leader if it exited, and report.
     Finish(Finished),
 }
 
-/// How the group was left.
+/// How the end was left; what it ended is the set's to say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Finished {
     /// The leader's exit, if it exited: then it is to be reaped.
     pub leader: Option<String>,
-    /// Members seen and gone.
-    pub ended: Vec<u32>,
-    /// Members still there.
-    pub alive: Vec<u32>,
-    /// The group could not be listed when it was last looked at: what is in `alive` was
-    /// seen before and is not known to be gone.
-    pub unlisted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -56,19 +46,28 @@ pub struct Ending {
     kill_at: Option<Instant>,
     termed: bool,
     killed: bool,
+    /// Whether there is a leader to wait for.
+    held: bool,
     leader: Option<String>,
-    seen: Vec<u32>,
-    /// The next look at the group.
+    /// The next look.
     next_look: Instant,
-    /// The last listing; none when it failed.
-    last: Option<Vec<u32>>,
 }
 
 impl Ending {
     /// An end begun at `since` (when the close was taken, or the leader's exit seen); TERM is
     /// due `term_after` later at the latest.
     pub fn new(since: Instant, term_after: Duration) -> Ending {
-        Ending { since, term_at: since + term_after, kill_at: None, termed: false, killed: false, leader: None, seen: Vec::new(), next_look: since, last: Some(Vec::new()) }
+        Ending { since, term_at: since + term_after, kill_at: None, termed: false, killed: false, held: true, leader: None, next_look: since }
+    }
+
+    /// An end with no leader to wait for: none was started, or it was reaped (2.8) before.
+    pub fn without_leader(since: Instant) -> Ending {
+        Ending { held: false, ..Ending::new(since, Duration::ZERO) }
+    }
+
+    /// Whether the leader has exited (or there is none).
+    pub fn leader_gone(&self) -> bool {
+        !self.held || self.leader.is_some()
     }
 
     /// The forced end's deadline: [`CLOSE_ALL`] after the end began.
@@ -95,12 +94,13 @@ impl Ending {
         due
     }
 
-    /// One look at the group (`leader`'s), with its members as the system lists them now.
-    pub fn tick(&mut self, now: Instant, leader: u32, members: io::Result<Vec<u32>>, stdout_closed: bool) -> Vec<Act> {
+    /// One look: `gone` says whether everything the set holds is gone, as read now, before
+    /// what this look signals.
+    pub fn tick(&mut self, now: Instant, gone: bool, stdout_closed: bool) -> Vec<Act> {
         let mut acts = Vec::new();
         let deadline = self.deadline();
         self.next_look = now + TICK;
-        if !self.termed && (self.leader.is_some() || now >= self.term_at || now >= deadline) {
+        if !self.termed && (self.leader_gone() || now >= self.term_at || now >= deadline) {
             self.termed = true;
             self.kill_at = Some((now + CLOSE_KILL).min(deadline));
             acts.push(Act::Signal(libc::SIGTERM));
@@ -111,51 +111,14 @@ impl Ending {
             killed_now = true;
             acts.push(Act::Signal(libc::SIGKILL));
         }
-        // A listing that fails is not an empty group: the last one stands, marked unknown.
-        self.last = members.ok().map(|m| m.into_iter().filter(|m| !(*m == leader && self.leader.is_some())).collect());
-        if let Some(members) = &self.last {
-            for m in members {
-                if !self.seen.contains(m) {
-                    self.seen.push(*m);
-                }
-            }
-        }
-        let done = self.leader.is_some() && self.last.as_ref().is_some_and(Vec::is_empty) && stdout_closed;
+        let done = self.leader_gone() && gone && stdout_closed;
         // Past the deadline the end finishes; a KILL given at this very look first gets the
         // next one, so that what it ended is seen gone.
         if !done && (now < deadline || killed_now) {
             return acts;
         }
-        let mut f = Finished { leader: self.leader.clone(), unlisted: self.last.is_none(), ..Finished::default() };
-        for m in self.seen.iter().filter(|m| **m != leader) {
-            match &self.last {
-                Some(members) if !members.contains(m) => f.ended.push(*m),
-                _ => f.alive.push(*m),
-            }
-        }
+        let f = Finished { leader: self.leader.clone() };
         acts.push(Act::Finish(f));
         acts
     }
-}
-
-/// What a finished end reports (6.1 step 7): the group's members, and the leader (`leader`,
-/// started at `leader_start`), in the outcome's three lists. `start_of` reads a member's start
-/// now. The loop and the tests use this one conversion.
-pub fn outcome(f: &Finished, leader: u32, leader_start: Option<u64>, marker: &str, start_of: &dyn Fn(u32) -> Option<u64>) -> CloseOutcome {
-    let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.to_owned(), why: None };
-    // A group that could not be listed at the end: what was seen and not known gone cannot
-    // be told, so it is unverifiable, never "ended".
-    let (alive, unverifiable) = if f.unlisted { (Vec::new(), f.alive.clone()) } else { (f.alive.clone(), Vec::new()) };
-    let mut group = CloseOutcome {
-        alive: alive.iter().map(|m| proc_of(*m, start_of(*m))).collect(),
-        ended: f.ended.iter().map(|m| proc_of(*m, None)).collect(),
-        unverifiable: unverifiable.iter().map(|m| proc_of(*m, start_of(*m))).collect(),
-        incomplete: Vec::new(),
-    };
-    if f.leader.is_some() {
-        group.ended.insert(0, proc_of(leader, leader_start));
-    } else {
-        group.alive.insert(0, proc_of(leader, leader_start));
-    }
-    group
 }

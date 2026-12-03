@@ -12,6 +12,7 @@ pub mod ending;
 mod harness;
 pub mod input;
 pub mod lock;
+pub mod tied;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use crate::adapter::Adapter;
 use crate::core::{Core, Effect, Input, Retry, Timer};
 use crate::file::{Step, Tx, Writer};
 use crate::launch::{AGENT_TOKEN, Launch, SIDECAR_TOKEN};
-use crate::protocol::{CloseOutcome, Decoded, FromDaemon};
+use crate::protocol::{Decoded, FromDaemon};
 
 /// Exit status: the instance lock was not taken (2.3).
 pub const EXIT_LOCKED: i32 = 75;
@@ -182,6 +183,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         harness: None,
         stdout_closed: false,
         ending: None,
+        set: None,
         inputs: VecDeque::new(),
         began: std::time::Instant::now(),
         shutdown_by: None,
@@ -214,6 +216,8 @@ struct Host {
     /// The harness's output reached its end: its last lines are read.
     stdout_closed: bool,
     ending: Option<Ending>,
+    /// What the end under way signals (6.1 step 3; 2.8): one process a signal.
+    set: Option<crate::process::set::Set>,
     inputs: VecDeque<Input>,
     /// When the input being handled was taken: a close's forced end counts from it, so the
     /// commits before the end are within it (6.1).
@@ -290,11 +294,18 @@ impl Host {
             Ev::Stderr(s) => self.inputs.push_back(Input::Stderr(s)),
             Ev::StdoutClosed => self.stdout_closed = true,
             Ev::LeaderExited(status) => {
-                // The harness died (2.8) or a close's end reached it: its group is
-                // signalled while the leader is held unreaped.
+                // The harness died (2.8) or a close's end reached it. With no end under way it
+                // died by itself: the members of its group, taken now while the leader is held
+                // unreaped, are ended, each by a signal of its own.
                 self.shutdown_by.get_or_insert(Instant::now() + CLOSE_ALL);
-                let e = self.ending.get_or_insert_with(|| Ending::new(std::time::Instant::now(), Duration::ZERO));
-                e.leader_exited(status);
+                if self.ending.is_none() {
+                    let leader = self.harness.as_ref().map(|h| (h.pid, h.start));
+                    self.set = Some(tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Died, None)));
+                    self.ending = Some(Ending::new(std::time::Instant::now(), Duration::ZERO));
+                }
+                if let Some(e) = &mut self.ending {
+                    e.leader_exited(status);
+                }
             }
             Ev::InputFailed(e) => {
                 self.log(&e);
@@ -452,11 +463,22 @@ impl Host {
             }
             Effect::EndHarness => {
                 self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
+                // The snapshot first, before the harness's input is closed, with the ties that
+                // are certain now (6.1 step 3): the tree only while the leader lives, its
+                // session while it is held; once it is reaped, or none was started, the two
+                // markers alone. A close while the end of 2.8 runs adds to that end's set.
+                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.leader_gone());
+                let leader = self.harness.as_ref().map(|h| (h.pid, h.start));
+                let snap = tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Close { leader_lives }, self.core.second_marker()));
+                match &mut self.set {
+                    Some(set) => set.join(snap),
+                    None => self.set = Some(snap),
+                }
                 if let Some(h) = &mut self.harness {
                     h.close_input();
                 }
                 if self.ending.is_none() {
-                    self.ending = Some(Ending::new(self.began, CLOSE_TERM));
+                    self.ending = Some(if self.harness.is_some() { Ending::new(self.began, CLOSE_TERM) } else { Ending::without_leader(self.began) });
                 }
             }
             Effect::Reconnect(r) => {
@@ -475,31 +497,35 @@ impl Host {
         }
     }
 
-    /// The group of an ending harness: TERM, then KILL, then the leader reaped (2.8, 6.1).
+    /// The end under way: at each moment the set is scanned again for its markers and
+    /// signalled, one process a signal (TERM, then KILL); then the leader is reaped and the
+    /// outcome is the set's (2.8, 6.1 steps 5 to 7).
     fn tick_ending(&mut self, now: Instant) {
-        let Some(h) = &mut self.harness else {
-            // Nothing was started: nothing to end.
-            let left = self.ending.take().map(|e| e.deadline().saturating_duration_since(now.into_std())).unwrap_or(CLOSE_ALL);
-            self.inputs.push_back(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left });
-            return;
-        };
-        let pid = h.pid;
-        let e = self.ending.as_mut().expect("ending");
+        use crate::process::System;
+        let Some(e) = self.ending.as_mut() else { return };
+        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, None, tied::Moment::Close { leader_lives: false }, None)));
         let left = e.deadline().saturating_duration_since(now.into_std());
-        let acts = e.tick(now.into_std(), pid, crate::process::members(pid), self.stdout_closed);
+        let gone = set.gone(&System);
+        // With no harness there is no output to wait for.
+        let acts = e.tick(now.into_std(), gone, self.stdout_closed || self.harness.is_none());
         for act in acts {
             match act {
                 Act::Signal(sig) => {
-                    let _ = crate::process::signal_group(pid, sig);
+                    set.rescan(&System);
+                    set.signal(&System, sig);
                 }
                 Act::Finish(f) => {
-                    let group = ending::outcome(&f, pid, h.start, &self.launch.marker, &crate::process::start);
-                    if f.leader.is_some() {
+                    let group = set.outcome(&System);
+                    if f.leader.is_some()
+                        && let Some(h) = &mut self.harness
+                    {
                         let _ = h.child.wait();
                         self.harness = None;
                     }
                     self.ending = None;
-                    self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted: f.unlisted, left });
+                    self.set = None;
+                    let unlisted = !group.incomplete.is_empty();
+                    self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left });
                     return;
                 }
             }

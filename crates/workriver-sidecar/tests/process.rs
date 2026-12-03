@@ -74,8 +74,16 @@ impl Instance {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let me = std::env::current_exe().unwrap();
-        let l = launch(generation, &me, daemon, tmp.path());
+        let mut l = launch(generation, &me, daemon, tmp.path());
+        // A tag of this instance's own: what a close finds by its marker is this test's alone,
+        // whatever else runs on the machine.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos() as u64;
+        l.marker = format!("{AGENT}/{generation}/{:012x}", ((std::process::id() as u64) << 30 | nanos) & 0xffff_ffff_ffff);
         std::fs::write(dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+        // This test's process is the daemon: named in the data directory's lock (2.1), as a
+        // daemon names itself, so that what a close looks for can drop it (6.0, A2).
+        let lock = std::fs::File::create(tmp.path().join("lock")).unwrap();
+        workriver_sidecar::host::lock::Holder::me(None).unwrap().write(&lock).unwrap();
         Instance { _tmp: tmp, dir }
     }
 
@@ -905,6 +913,384 @@ fn a_failing_test_leaves_no_process_behind() {
     assert!(harness != 0 && !alive(harness), "the harness {harness} outlived its test");
 }
 
+// ---- 14.1.2: what a close ends --------------------------------------------------------
+
+use workriver_sidecar::launch::MARKER;
+use workriver_sidecar::process::{System, Table, Var};
+use workriver_sidecar::protocol::{CloseOutcome, Process};
+
+/// The processes the fake harness's script `spawn` started, by role, as it wrote them: ended
+/// when this is dropped through the stop file every one of them watches, and those that cannot
+/// watch it (made `/bin/sleep` on macOS) through the start-time-checked helper; each waited
+/// for, within a bound.
+struct Shapes {
+    stop: PathBuf,
+    procs: std::collections::BTreeMap<String, (u32, u64)>,
+}
+
+impl Shapes {
+    fn of(&self, role: &str) -> (u32, u64) {
+        *self.procs.get(role).unwrap_or_else(|| panic!("no {role} among {:?}", self.procs))
+    }
+
+    fn pid(&self, role: &str) -> u32 {
+        self.of(role).0
+    }
+
+    /// Whether `role`'s process is alive as the one that was started.
+    fn alive(&self, role: &str) -> bool {
+        let (pid, start) = self.of(role);
+        System.row(pid).ok().flatten().is_some_and(|r| r.start == start && !r.exited)
+    }
+
+    fn row(&self, role: &str) -> workriver_sidecar::process::Row {
+        System.row(self.pid(role)).unwrap().unwrap_or_else(|| panic!("{role} is gone"))
+    }
+
+    fn var(&self, role: &str, name: &str) -> Var {
+        System.var(self.pid(role), name)
+    }
+}
+
+impl Drop for Shapes {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.stop, "");
+        let until = Instant::now() + WAIT;
+        for (role, (pid, start)) in &self.procs {
+            while workriver_sidecar::process::start(*pid) == Some(*start) && Instant::now() < until {
+                if role.starts_with("own") || role.starts_with("quiet") || role == "command" {
+                    workriver_sidecar::testing::signal_checked(*pid, *start, libc::SIGKILL);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// A sidecar bound to `d` whose harness is up and ran the script `spawn` with `shapes`, the
+/// sidecar's command changed by `more` first.
+fn spawned(d: &mut Daemon, i: &Instance, shapes: &[&str], more: impl FnOnce(&mut Command)) -> (Started, Shapes) {
+    let list = i.dir.join("shapes");
+    std::fs::write(&list, shapes.join("\n")).unwrap();
+    let out = i.dir.join("spawned");
+    let mut c = i.spawn_cmd(TOKEN, None);
+    c.env("FAKE_SPAWN", &list).env("FAKE_SPAWNED", &out);
+    more(&mut c);
+    let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
+    bind(d, vec![]);
+    up(d);
+    child.own();
+    let shapes = Shapes { stop: PathBuf::from(format!("{}.stop", out.display())), procs: Default::default() };
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "spawn") });
+    assert_eq!(outcome(d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    let until = Instant::now() + WAIT;
+    while !out.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut shapes = shapes;
+    for l in std::fs::read_to_string(&out).expect("the shapes started").lines() {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        shapes.procs.insert(w[1].to_string(), (w[2].parse().unwrap(), w[3].parse().unwrap()));
+    }
+    (child, shapes)
+}
+
+/// The harness's pid, group and session, read now.
+fn harness_row(i: &Instance) -> workriver_sidecar::process::Row {
+    System.row(i.harness_pid().unwrap()).unwrap().unwrap()
+}
+
+fn marker_of(i: &Instance) -> String {
+    let l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    l["marker"].as_str().unwrap().to_string()
+}
+
+/// A close of generation 1, and the outcome its `closed` carries.
+fn close_now(d: &mut Daemon) -> CloseOutcome {
+    d.send(&FromDaemon::Ask { request: close(1) });
+    closed(d)
+}
+
+fn closed(d: &mut Daemon) -> CloseOutcome {
+    match d.frame(Duration::from_secs(15), |f| matches!(f, ToDaemon::Closed { .. })) {
+        Some(ToDaemon::Closed { outcome, .. }) => outcome,
+        other => panic!("no closed: {other:?}"),
+    }
+}
+
+fn listed(o: &CloseOutcome, pid: u32) -> bool {
+    [&o.ended, &o.alive, &o.unverifiable].iter().any(|l| l.iter().any(|p: &Process| p.pid == pid))
+}
+
+fn ended_as(o: &CloseOutcome, pid: u32) -> Option<String> {
+    o.ended.iter().find(|p| p.pid == pid).map(|p| p.marker.clone())
+}
+
+/// The fake harness asked to resume a session reports that session (14.1.2, commit 5), not
+/// one made from its pid.
+fn a_resumed_session_is_reported_as_the_one_asked() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    l["resume"] = json!("s-resumed");
+    std::fs::write(i.dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })) {
+        Some(ToDaemon::State { session, .. }) => assert_eq!(session.as_deref(), Some("s-resumed")),
+        other => panic!("{other:?}"),
+    }
+    d.send(&FromDaemon::Ask { request: close(1) });
+    closed(&mut d);
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T1: `own` (a child that leads a session of its own, its environment unreadable) and the
+/// process under it are tied by the tree alone, and ended by the close.
+fn t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let (mut child, s) = spawned(&mut d, &i, &["own"], |_| {});
+    let h = harness_row(&i);
+    // Before the close: neither has a marker read, nor the harness's session.
+    for role in ["own", "own-under"] {
+        assert_eq!(s.var(role, MARKER), Var::Unreadable, "{role}");
+        assert_ne!(s.row(role).session, h.session, "{role}");
+    }
+    assert_eq!(s.row("own").parent, h.pid);
+    assert_eq!(s.row("own-under").parent, s.pid("own"));
+    let o = close_now(&mut d);
+    for role in ["own", "own-under"] {
+        assert_eq!(ended_as(&o, s.pid(role)).as_deref(), Some(""), "{role}: {o:?}");
+        assert!(!s.alive(role), "{role} outlived the close");
+    }
+    assert!(o.incomplete.is_empty(), "{o:?}");
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T2: `other` (in the harness's group, another start's marker) and the unmarked process under
+/// it live before and after the close and are in no list; `child` is ended.
+fn t2_another_starts_subtree_is_neither_signalled_nor_listed() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let (mut child, s) = spawned(&mut d, &i, &["other", "child"], |_| {});
+    let h = harness_row(&i);
+    let ours = marker_of(&i);
+    assert_eq!((s.row("other").group, s.row("other").parent), (h.group, h.pid));
+    assert!(matches!(s.var("other", MARKER), Var::Value(v) if v != ours && v.split('/').take(2).eq(ours.split('/').take(2))));
+    assert_eq!(s.var("other-under", MARKER), Var::Absent);
+    assert_eq!(s.var("other-under", "FAKE_UNRELATED"), Var::Value("1".into()));
+    assert_eq!(s.row("other-under").parent, s.pid("other"));
+    assert_eq!((s.row("child").group, s.row("child").session), (h.group, h.session));
+    assert_eq!(s.var("child", MARKER), Var::Value(ours.clone()));
+    let o = close_now(&mut d);
+    assert!(ended_as(&o, s.pid("child")).is_some(), "{o:?}");
+    for role in ["other", "other-under"] {
+        assert!(s.alive(role), "{role} was ended");
+        assert!(!listed(&o, s.pid(role)), "{role} is listed: {o:?}");
+    }
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T3: `second` (no marker, the second marker) is ended and listed by it; neither `both` (the
+/// second marker beside another start's marker) is signalled or listed.
+fn t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let (mut child, s) = spawned(&mut d, &i, &["second", "both:agent", "both:tag"], |_| {});
+    let h = harness_row(&i);
+    let session = format!("s{}", h.pid);
+    let ours = marker_of(&i);
+    for role in ["second", "both:agent", "both:tag"] {
+        let r = s.row(role);
+        assert_eq!(r.parent, 1, "{role}");
+        assert_ne!(r.session, h.session, "{role}");
+        assert_eq!(s.var(role, "FAKE_SESSION"), Var::Value(session.clone()), "{role}");
+    }
+    assert_eq!(s.var("second", MARKER), Var::Absent);
+    for role in ["both:agent", "both:tag"] {
+        assert!(matches!(s.var(role, MARKER), Var::Value(v) if v != ours), "{role}");
+    }
+    let o = close_now(&mut d);
+    assert_eq!(ended_as(&o, s.pid("second")), Some(format!("FAKE_SESSION={session}")), "{o:?}");
+    assert!(!s.alive("second"));
+    for role in ["both:agent", "both:tag"] {
+        assert!(s.alive(role), "{role} was ended");
+        assert!(!listed(&o, s.pid(role)), "{role} is listed: {o:?}");
+    }
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T4: the harness ends by itself and is reaped (2.8: its group only); a close given in a new
+/// sidecar's first `owed` then ends `session` and `far` by their markers alone, and leaves
+/// `quiet` (no marker, in the harness's former session) alive and in no list.
+fn t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let end = i.dir.join("end-harness");
+    let (mut child, s) = spawned(&mut d, &i, &["session", "far", "quiet"], |c| {
+        c.env("FAKE_END", &end);
+    });
+    let h = harness_row(&i);
+    let ours = marker_of(&i);
+    for role in ["session", "far"] {
+        assert_eq!(s.var(role, MARKER), Var::Value(ours.clone()), "{role}");
+        assert_ne!(s.row(role).session, h.session, "{role}");
+    }
+    assert_eq!(s.row("far").parent, 1);
+    assert_eq!(s.row("quiet").session, h.session);
+    assert_ne!(s.row("quiet").group, h.group);
+    assert_eq!(s.var("quiet", MARKER), Var::Unreadable);
+    std::fs::write(&end, "").unwrap();
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })).expect("stopped");
+    assert!(i.rows().iter().any(|r| r.kind == "stopped"));
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+    // 2.8 ended its group alone: the three live.
+    for role in ["session", "far", "quiet"] {
+        assert!(s.alive(role), "{role} was ended with the harness's group");
+    }
+    // A new endpoint, the close in its first `owed`, before `events`.
+    let mut d2 = Daemon::start(TOKEN);
+    let mut l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    l["daemon"] = json!(d2.url);
+    std::fs::write(i.dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+    let mut again = i.spawn(None);
+    hello(&mut d2);
+    d2.send(&FromDaemon::Owed { requests: vec![close(1)] });
+    d2.send(&FromDaemon::Events { after: 0 });
+    let o = closed(&mut d2);
+    for role in ["session", "far"] {
+        assert_eq!(ended_as(&o, s.pid(role)), Some(format!("{MARKER}={ours}")), "{role}: {o:?}");
+        assert!(!s.alive(role), "{role} outlived the close");
+    }
+    assert!(s.alive("quiet"), "quiet was ended");
+    assert!(!listed(&o, s.pid("quiet")), "{o:?}");
+    assert_eq!(exits(&mut again, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T5, the control of T4 (14.1.1's E5 again): no harness was started; the same close path gives
+/// an empty outcome.
+fn t5_a_close_with_no_harness_ever_gives_an_empty_outcome() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    hello(&mut d);
+    d.send(&FromDaemon::Owed { requests: vec![close(1)] });
+    d.send(&FromDaemon::Events { after: 0 });
+    let o = closed(&mut d);
+    assert_eq!(o, CloseOutcome::default());
+    assert!(!i.dir.join("harness.json").exists());
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T6: a close while the leader has exited and is held (a member of its group that ignores TERM
+/// keeps 2.8's end open): `quiet` is ended by the session alone; a process whose parent is the
+/// dead leader's former child, unmarked and in a session of its own, is not signalled.
+fn t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let end = i.dir.join("end-harness");
+    let (mut child, s) = spawned(&mut d, &i, &["stubborn", "quiet", "parent"], |c| {
+        c.env("FAKE_END", &end);
+    });
+    let h = harness_row(&i);
+    assert_eq!(s.row("stubborn").group, h.group);
+    assert_eq!(s.row("quiet").session, h.session);
+    assert_eq!(s.var("quiet", MARKER), Var::Unreadable);
+    assert_eq!(s.row("parent").parent, h.pid);
+    assert_eq!(s.row("parent-under").parent, s.pid("parent"));
+    assert_eq!(s.var("parent-under", MARKER), Var::Absent);
+    assert_ne!(s.row("parent-under").session, h.session);
+    std::fs::write(&end, "").unwrap();
+    // The leader exited and is held: a zombie of the sidecar's while `stubborn` lives.
+    let until = Instant::now() + WAIT;
+    while !System.row(h.pid).ok().flatten().is_some_and(|r| r.exited) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(System.row(h.pid).unwrap().is_some_and(|r| r.exited), "the leader is not held exited");
+    assert!(s.alive("stubborn"));
+    let o = close_now(&mut d);
+    assert_eq!(ended_as(&o, s.pid("quiet")).as_deref(), Some(""), "{o:?}");
+    assert!(!s.alive("quiet"));
+    assert!(s.alive("parent-under"), "the parent tied it");
+    assert!(!listed(&o, s.pid("parent-under")), "{o:?}");
+    assert!(!s.alive("stubborn"));
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T9: this directory's daemon under the harness (`daemon`, named in the data directory's
+/// `lock`) and the process under it live and are in no list; the rest is ended. With the
+/// `lock` unreadable, or cut short, only the harness is signalled and the others are
+/// `unverifiable`, the outcome `incomplete`. A daemon of another directory under the harness
+/// is ended; what it runs, of its own tag, gets no send.
+fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
+    for lock in ["named", "unreadable", "cut short"] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let (mut child, s) = spawned(&mut d, &i, &["daemon", "child"], |_| {});
+        let h = harness_row(&i);
+        let session = format!("s{}", h.pid);
+        assert_eq!((s.row("daemon").parent, s.row("daemon").session), (h.pid, h.session));
+        assert_eq!(s.var("daemon", MARKER), Var::Absent);
+        assert_eq!(s.var("daemon", "FAKE_SESSION"), Var::Value(session));
+        assert_eq!(s.row("daemon-under").parent, s.pid("daemon"));
+        let path = i._tmp.path().join("lock");
+        let (pid, start) = s.of("daemon");
+        let named = workriver_sidecar::host::lock::Holder { pid, start, boot: workriver_sidecar::process::boot().unwrap(), generation: None };
+        let bytes = serde_json::to_vec(&named).unwrap();
+        match lock {
+            "named" => std::fs::write(&path, &bytes).unwrap(),
+            "unreadable" => {
+                std::fs::write(&path, &bytes).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+                assert!(std::fs::read(&path).is_err(), "the lock can be read: this run cannot test the refusal");
+            }
+            _ => std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap(),
+        }
+        let o = close_now(&mut d);
+        let harness = h.pid;
+        if lock == "named" {
+            assert!(ended_as(&o, harness).is_some() && ended_as(&o, s.pid("child")).is_some(), "{lock}: {o:?}");
+            for role in ["daemon", "daemon-under"] {
+                assert!(s.alive(role), "{lock}: {role} was ended");
+                assert!(!listed(&o, s.pid(role)), "{lock}: {role} is listed: {o:?}");
+            }
+            assert!(o.incomplete.is_empty(), "{lock}: {o:?}");
+        } else {
+            assert!(ended_as(&o, harness).is_some(), "{lock}: {o:?}");
+            for role in ["daemon", "daemon-under", "child"] {
+                assert!(o.unverifiable.iter().any(|p| p.pid == s.pid(role)), "{lock}: {role} is not unverifiable: {o:?}");
+                assert!(s.alive(role), "{lock}: {role} was signalled");
+            }
+            assert!(!o.incomplete.is_empty(), "{lock}: {o:?}");
+        }
+        assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    // A daemon of another directory, which names itself in its own `lock` and runs an agent
+    // of its own tag with a `far`.
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let (mut child, s) = spawned(&mut d, &i, &["foreign"], |_| {});
+    let ours = marker_of(&i);
+    let h = harness_row(&i);
+    assert_eq!(s.row("foreign").parent, h.pid);
+    assert_eq!(s.row("fsidecar").parent, s.pid("foreign"));
+    assert_eq!(s.row("fharness").parent, s.pid("fsidecar"));
+    assert_eq!(s.row("foreign-far").parent, 1);
+    for role in ["fsidecar", "fharness", "foreign-far"] {
+        assert!(matches!(s.var(role, MARKER), Var::Value(v) if v != ours), "{role}");
+    }
+    let o = close_now(&mut d);
+    assert!(ended_as(&o, s.pid("foreign")).is_some(), "{o:?}");
+    assert!(!s.alive("foreign"));
+    for role in ["fsidecar", "fharness", "foreign-far"] {
+        assert!(s.alive(role), "{role} was ended");
+        assert!(!listed(&o, s.pid(role)), "{role} is listed: {o:?}");
+    }
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
 /// The children of this process still there (`pgrep -P`).
 fn children() -> Vec<u32> {
     let out = Command::new("pgrep").arg("-P").arg(std::process::id().to_string()).output().map(|o| o.stdout).unwrap_or_default();
@@ -917,6 +1303,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--fake-harness") => std::process::exit(workriver_sidecar::testing::program::fake_harness()),
+        Some("--shape") => std::process::exit(workriver_sidecar::testing::program::shape(&args[2..])),
         Some("--host") => std::process::exit(workriver_sidecar::testing::program::host(Path::new(&args[2]), workriver_sidecar::testing::program::lock_fd(&args))),
         Some("--writer") => std::process::exit(writer(Path::new(&args[2]), Path::new(&args[3]))),
         _ => {}
@@ -944,6 +1331,14 @@ fn main() {
         ("a_shutdown_ends_by_one_deadline_whatever_holds_it", a_shutdown_ends_by_one_deadline_whatever_holds_it),
         ("a_second_sidecar_of_a_closed_generation_starts_nothing", a_second_sidecar_of_a_closed_generation_starts_nothing),
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
+        ("a_resumed_session_is_reported_as_the_one_asked", a_resumed_session_is_reported_as_the_one_asked),
+        ("t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree", t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree),
+        ("t2_another_starts_subtree_is_neither_signalled_nor_listed", t2_another_starts_subtree_is_neither_signalled_nor_listed),
+        ("t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start", t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start),
+        ("t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone", t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone),
+        ("t5_a_close_with_no_harness_ever_gives_an_empty_outcome", t5_a_close_with_no_harness_ever_gives_an_empty_outcome),
+        ("t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent", t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent),
+        ("t9_the_daemon_is_never_taken_and_another_directorys_is", t9_the_daemon_is_never_taken_and_another_directorys_is),
     ];
     // libtest's own flags are accepted and ignored; any other argument filters by name.
     let filters: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();

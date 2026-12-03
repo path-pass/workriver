@@ -26,6 +26,8 @@ pub enum Tie {
     Parent,
     /// The held leader's session.
     Session,
+    /// The held leader's process group (2.8: the harness died and no close was asked).
+    Group,
     /// Our marker, one of the exact values looked for.
     Marker(String),
     /// The second marker (6.2).
@@ -44,6 +46,8 @@ pub struct Held {
     pub tree: bool,
     /// Its session is asked: it is held, so the number is its pid.
     pub session: bool,
+    /// Its group is asked (2.8): it is held, so the number is its pid.
+    pub group: bool,
 }
 
 /// A recorded command's session (4.3, 6.4): its number, its leader's start, under a boot.
@@ -68,6 +72,9 @@ pub struct Look {
     /// The exact values of [`MARKER`] that are this set's; any other readable value of it is
     /// another start's, and evidence against (A2).
     pub markers: Vec<String>,
+    /// Whether the markers (and the second marker) take a process into the set, here and at
+    /// each later moment. Not in 2.8, which runs no marker sweep: there they only drop.
+    pub by_marker: bool,
     /// The second marker, `(name, value)` (6.2).
     pub second: Option<(String, String)>,
     pub sessions: Vec<Recorded>,
@@ -247,15 +254,20 @@ impl Set {
                     if h.session && r.session == h.pid {
                         ties.push(Tie::Session);
                     }
+                    if h.group && r.group == h.pid {
+                        ties.push(Tie::Group);
+                    }
                 }
             }
             if let Var::Value(v) = table.var(r.pid, MARKER)
                 && set.look.markers.contains(&v)
             {
                 listed = format!("{MARKER}={v}");
-                ties.push(Tie::Marker(v));
+                if set.look.by_marker {
+                    ties.push(Tie::Marker(v));
+                }
             }
-            if let Some((name, value)) = &set.look.second
+            if let Some((name, value)) = set.look.second.as_ref().filter(|_| set.look.by_marker)
                 && table.var(r.pid, name) == Var::Value(value.clone())
             {
                 if listed.is_empty() {
@@ -330,7 +342,7 @@ impl Set {
     /// A new scan at a moment (6.1 step 6): what carries one of the two markers and is not in
     /// the set yet, with what A2 drops dropped.
     pub fn rescan(&mut self, table: &dyn Table) {
-        if self.boot.is_empty() {
+        if self.boot.is_empty() || !self.look.by_marker {
             return;
         }
         let rows = match table.list() {
@@ -389,6 +401,7 @@ impl Set {
             let holds = match t {
                 Tie::Held | Tie::Parent => true,
                 Tie::Session => Some(row.session) == held,
+                Tie::Group => Some(row.group) == held,
                 Tie::Command(s) => row.session == *s,
                 Tie::Marker(v) => table.var(row.pid, MARKER) == Var::Value(v.clone()),
                 Tie::Second => self.look.second.as_ref().is_some_and(|(n, v)| table.var(row.pid, n) == Var::Value(v.clone())),
@@ -398,6 +411,7 @@ impl Set {
             }
             missing.push(match t {
                 Tie::Session | Tie::Command(_) => "its session",
+                Tie::Group => "its group",
                 Tie::Marker(_) => "its marker",
                 Tie::Second => "its second marker",
                 Tie::Held | Tie::Parent => "",
@@ -468,6 +482,35 @@ impl Set {
             }
         }
         out
+    }
+
+    /// What a later read takes beside this set (a close asked while the end of 2.8 runs,
+    /// 6.1): its entries not here yet, by identity, and what it could not read. From then on
+    /// this set is looked for by the later read's look.
+    pub fn join(&mut self, later: Set) {
+        for e in later.entries {
+            if let Some(mine) = self.entries.iter_mut().find(|m| m.id.pid == e.id.pid && m.id.start == e.id.start) {
+                for t in e.ties {
+                    if !mine.ties.contains(&t) {
+                        mine.ties.push(t);
+                    }
+                }
+                if mine.listed.is_empty() {
+                    mine.listed = e.listed;
+                }
+            } else {
+                self.entries.push(e);
+            }
+        }
+        for why in later.incomplete {
+            if !self.incomplete.contains(&why) {
+                self.incomplete.push(why);
+            }
+        }
+        if self.boot.is_empty() {
+            self.boot = later.boot;
+        }
+        self.look = later.look;
     }
 
     /// The boot this set compares under; empty when it could not be read.

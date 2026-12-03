@@ -234,6 +234,11 @@ fn a_close_in_the_first_owed_starts_no_harness() {
     assert!(matches!(&r.sent[..], [ToDaemon::Hello(h)] if h.state.is_none() && h.session.is_none()));
     r.owed(vec![close(1), prompt("prompt:m1/human", 1, "quick")]);
     assert!(!r.effects.iter().any(|e| matches!(e, Effect::StartHarness(_))));
+    // No harness, and still one path: what this start's markers find is ended (6.1), and
+    // `closed` waits for that end.
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness)));
+    assert!(!rows_of(&r, false).iter().any(|x| x.kind == "closed"));
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
     // `closed` is written; the exit waits for `events`, so that it is also reported.
     assert_eq!(r.exited, None);
     r.frame(FromDaemon::Events { after: 0 });
@@ -462,6 +467,7 @@ fn a_new_generation_sends_no_row_of_an_earlier_one() {
         let mut r = Rig::on(&path, 2);
         r.step(Input::Connected);
         r.owed(vec![close(2)]);
+        r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
         r.frame(FromDaemon::Events { after: 0 });
         assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::Closed { .. })));
     }
@@ -1213,6 +1219,8 @@ fn a_request_read_while_the_exit_waits_for_the_connection_gets_its_outcome() {
     assert_eq!(r.exited, None);
     r.ask(prompt("prompt:m1/human", 1, "late"));
     r.ask(close(1));
+    // The harness is reaped: the close's end looks for its markers only, and ends.
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(4) });
     let rd = Reader::open(&r.path).unwrap();
     assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::NoMark(Some(Unwritten::HarnessGone)));
     assert!(matches!(rd.evidence(1, "close:c1"), Evidence::Closed(_)), "{:?}", rd.evidence(1, "close:c1"));

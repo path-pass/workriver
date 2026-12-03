@@ -274,8 +274,9 @@ fn look() -> Look {
         me: ME,
         daemon: Ok(daemon_id()),
         within: vec![ME, HARNESS],
-        held: Some(Held { pid: HARNESS, start: Some(20), tree: true, session: true }),
+        held: Some(Held { pid: HARNESS, start: Some(20), tree: true, session: true, group: false }),
         markers: vec![M.into()],
+        by_marker: true,
         second: Some(("FAKE_SESSION".into(), "s1".into())),
         sessions: Vec::new(),
     }

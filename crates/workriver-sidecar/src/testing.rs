@@ -57,7 +57,12 @@ pub mod fake {
 
     impl Adapter for Fake {
         fn command(&self, launch: &Launch) -> Command {
-            Command { program: self.program.clone().unwrap_or_else(|| launch.harness_path.clone()), args: vec!["--fake-harness".into()], remove: vec!["FAKE_SESSION".into()] }
+            // A session asked to be resumed is the one it reports (`--resume`).
+            let mut args = vec![std::ffi::OsString::from("--fake-harness")];
+            if let Some(r) = &launch.resume {
+                args.extend(["--resume".into(), r.into()]);
+            }
+            Command { program: self.program.clone().unwrap_or_else(|| launch.harness_path.clone()), args, remove: vec!["FAKE_SESSION".into()] }
         }
 
         fn begin(&mut self, out: &mut Out) {
@@ -100,6 +105,11 @@ pub mod fake {
 
         fn flush(&mut self, _: &mut Out) -> Vec<Fact> {
             self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) })).into_iter().collect()
+        }
+
+        /// The fake harness's sessions are carried in `FAKE_SESSION` by what it starts.
+        fn second_marker(&self, session: &str) -> Option<(String, String)> {
+            Some(("FAKE_SESSION".into(), session.into()))
         }
 
         fn limits(&self) -> Limits {
@@ -512,6 +522,9 @@ pub mod program {
             });
         }
         let log = std::env::var("FAKE_LOG").ok().map(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap());
+        // The session it reports: the one it was asked to resume, else one made from its pid.
+        let args: Vec<String> = std::env::args().collect();
+        let session = args.iter().position(|a| a == "--resume").and_then(|i| args.get(i + 1).cloned()).unwrap_or_else(|| format!("s{}", std::process::id()));
         let mut n = 0;
         let running: std::sync::Arc<std::sync::Mutex<Option<String>>> = std::sync::Arc::default();
         let mut asking: Option<String> = None;
@@ -530,7 +543,7 @@ pub mod program {
             let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
             match v["t"].as_str().unwrap_or_default() {
                 "begin" if mute => {}
-                "begin" => say(json!({"t": "up", "session": format!("s{}", std::process::id()), "model": "fake-1", "version": "0.1"})),
+                "begin" => say(json!({"t": "up", "session": session, "model": "fake-1", "version": "0.1"})),
                 "prompt" => {
                     n += 1;
                     let t = format!("h{n}");
@@ -556,6 +569,16 @@ pub mod program {
                                 std::thread::sleep(Duration::from_millis(5));
                             });
                             outlive = true;
+                        }
+                        "spawn" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            for (pid, line) in spawn(&session) {
+                                if let Some(pid) = pid {
+                                    say(json!({"t": "tool", "item": format!("c{pid}"), "phase": "started", "title": line, "pid": pid}));
+                                }
+                            }
+                            *running.lock().unwrap() = Some(t);
                         }
                         "tool" => {
                             say(json!({"t": "started", "turn": t}));
@@ -734,6 +757,293 @@ pub mod program {
             std::thread::sleep(Duration::from_secs(60));
         }
         0
+    }
+
+    /// The script `spawn` (sidecar.md 14.1.2): the shapes named one a line in the file
+    /// `FAKE_SPAWN`, each started; what each is, as `shape role pid start` lines, written whole
+    /// to the file `FAKE_SPAWNED`. Every process of it waits until the file `<FAKE_SPAWNED>.stop`
+    /// exists (the test's guard ends them by it), but those whose environment is made
+    /// unreadable on macOS (`/bin/sleep`, which ends by itself after 60 s). For a `command`,
+    /// its pid, which the harness reports in a `tool` line `started`.
+    fn spawn(session: &str) -> Vec<(Option<u32>, String)> {
+        use crate::launch::MARKER;
+        use crate::process::{System, Table, Var};
+        let spawned = std::env::var("FAKE_SPAWNED").unwrap();
+        let stop = format!("{spawned}.stop");
+        let shapes = std::fs::read_to_string(std::env::var("FAKE_SPAWN").unwrap()).unwrap();
+        let me = std::env::current_exe().unwrap();
+        let (other_agent, other_tag) = others();
+        let mut lines = Vec::new();
+        let mut tools = Vec::new();
+        for (k, shape) in shapes.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate() {
+            let out = format!("{spawned}.{k}");
+            let mut c = Command::new(&me);
+            c.arg("--shape").arg(shape).arg(&stop).arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            match shape {
+                "second" | "daemon" => {
+                    c.env_remove(MARKER).env("FAKE_SESSION", session);
+                }
+                "both:agent" => {
+                    c.env(MARKER, &other_agent).env("FAKE_SESSION", session);
+                }
+                "both:tag" => {
+                    c.env(MARKER, &other_tag).env("FAKE_SESSION", session);
+                }
+                "other" => {
+                    c.env(MARKER, &other_tag);
+                }
+                _ => {}
+            }
+            let mut child = c.spawn().unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            while !Path::new(&out).exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if matches!(shape, "far" | "second" | "both:agent" | "both:tag") {
+                // The middle process: it exits once its child is made, which then has parent 1.
+                let _ = child.wait();
+            }
+            for l in std::fs::read_to_string(&out).unwrap_or_default().lines() {
+                let mut w = l.split_whitespace();
+                let (Some(role), Some(pid)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok())) else { continue };
+                if role.ends_with('!') {
+                    // Shown as it is only once its environment cannot be read any more.
+                    let until = Instant::now() + Duration::from_secs(10);
+                    while System.var(pid, MARKER) != Var::Unreadable && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                let role = role.trim_end_matches('!');
+                let start = crate::process::start(pid).unwrap_or(0);
+                lines.push(format!("{shape} {role} {pid} {start}"));
+                if role == "command" {
+                    tools.push((Some(pid), format!("{shape} {role}")));
+                }
+            }
+        }
+        let tmp = format!("{spawned}.tmp");
+        std::fs::write(&tmp, lines.join("\n")).unwrap();
+        std::fs::rename(&tmp, &spawned).unwrap();
+        tools
+    }
+
+    /// Another start's markers beside this process's own (`WORKRIVER_AGENT`): another agent of
+    /// this directory (`FAKE_OTHER_AGENT`, else `a8`), and this agent and generation under
+    /// another directory's tag.
+    fn others() -> (String, String) {
+        let mine = std::env::var(crate::launch::MARKER).unwrap_or_default();
+        let parts: Vec<&str> = mine.split('/').collect();
+        let (generation, tag) = (parts.get(1).copied().unwrap_or("1"), parts.get(2).copied().unwrap_or(""));
+        let agent = std::env::var("FAKE_OTHER_AGENT").unwrap_or_else(|_| "a8".into());
+        (format!("{agent}/{generation}/{tag}"), format!("{}/{generation}/ffffffffffff", parts.first().copied().unwrap_or(super::AGENT)))
+    }
+
+    /// A shape's process (`--shape <shape> <stop> <out>`): it makes itself what the shape says,
+    /// writes `role pid` lines whole to `out` (a role marked `!` is shown once its environment
+    /// cannot be read), and waits until `stop` exists (at most 60 s).
+    pub fn shape(args: &[String]) -> i32 {
+        use crate::launch::MARKER;
+        let (name, stop, out) = (args[0].as_str(), args[1].clone(), args[2].clone());
+        let me = std::env::current_exe().unwrap();
+        let wait = || {
+            let until = Instant::now() + Duration::from_secs(60);
+            while !Path::new(&stop).exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            0
+        };
+        let record = |lines: &[(&str, u32)]| {
+            let text: Vec<String> = lines.iter().map(|(r, p)| format!("{r} {p}")).collect();
+            let tmp = format!("{out}.tmp");
+            std::fs::write(&tmp, text.join("\n")).unwrap();
+            std::fs::rename(&tmp, &out).unwrap();
+        };
+        // A process under this one that only waits, the environment changed by `env`.
+        let under = |role: &str, env: &dyn Fn(&mut Command)| {
+            let mut c = Command::new(&me);
+            c.arg("--shape").arg(role).arg(&stop).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            env(&mut c);
+            c.spawn().unwrap().id()
+        };
+        let pid = std::process::id();
+        // SAFETY: system calls on this process alone.
+        let setsid = || unsafe { libc::setsid() };
+        match name {
+            "wait" => wait(),
+            "wait-ignoring" => {
+                // SAFETY: sets this process's disposition of one signal.
+                unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+                wait()
+            }
+            "hidden" => {
+                hide();
+                wait()
+            }
+            "child" => {
+                record(&[("child", pid)]);
+                wait()
+            }
+            "stubborn" => {
+                // A member of the harness's group that ignores TERM: KILL ends it.
+                // SAFETY: sets this process's disposition of one signal.
+                unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+                record(&[("stubborn", pid)]);
+                wait()
+            }
+            "foreign" | "fsidecar" | "fharness" => {
+                // A daemon of another data directory (`foreign`), as far as a close can tell: it
+                // removed the markers it was started with, names itself in its own `lock`, and
+                // what it runs carries its own directory's tag: its sidecar, its harness, and
+                // a `far` of that harness.
+                let tag = format!("{}/1/eeeeeeeeeeee", std::env::var("FAKE_OTHER_AGENT").unwrap_or_else(|_| "a8".into()));
+                let next = match name {
+                    "foreign" => {
+                        // SAFETY: before any thread of its own.
+                        unsafe {
+                            std::env::remove_var(MARKER);
+                            std::env::remove_var("FAKE_SESSION");
+                        }
+                        let data = format!("{out}.data");
+                        std::fs::create_dir_all(&data).unwrap();
+                        let f = std::fs::File::create(format!("{data}/lock")).unwrap();
+                        crate::host::lock::Holder::me(None).unwrap().write(&f).unwrap();
+                        "fsidecar"
+                    }
+                    "fsidecar" => "fharness",
+                    _ => "far",
+                };
+                let sub = format!("{out}.{next}");
+                let mut c = Command::new(&me);
+                c.arg("--shape").arg(next).arg(&stop).arg(&sub).env(MARKER, &tag).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+                let mut child = c.spawn().unwrap();
+                let until = Instant::now() + Duration::from_secs(10);
+                while !Path::new(&sub).exists() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if next == "far" {
+                    let _ = child.wait();
+                }
+                let below = std::fs::read_to_string(&sub).unwrap_or_default();
+                let mut lines: Vec<(String, u32)> = vec![(name.to_string(), pid)];
+                for l in below.lines() {
+                    let mut w = l.split_whitespace();
+                    if let (Some(r), Some(p)) = (w.next(), w.next().and_then(|p| p.parse().ok())) {
+                        lines.push((if r == "far" { "foreign-far".into() } else { r.to_string() }, p));
+                    }
+                }
+                let refs: Vec<(&str, u32)> = lines.iter().map(|(r, p)| (r.as_str(), *p)).collect();
+                record(&refs);
+                wait()
+            }
+            "session" => {
+                setsid();
+                record(&[("session", pid)]);
+                wait()
+            }
+            "alone" => {
+                setsid();
+                wait()
+            }
+            "parent" => {
+                // A child of the harness in a session of its own, the marker inherited, and
+                // under it a process of no marker in a session of its own: tied to the
+                // harness by nothing but its parent.
+                setsid();
+                let p = under("alone", &|c| {
+                    c.env_clear().env("FAKE_UNRELATED", "1");
+                });
+                record(&[("parent", pid), ("parent-under", p)]);
+                wait()
+            }
+            "far" | "second" | "both:agent" | "both:tag" => {
+                setsid();
+                let p = under("wait", &|_| {});
+                record(&[(name, p)]);
+                0
+            }
+            "own" | "quiet" => {
+                if name == "own" {
+                    setsid();
+                } else {
+                    // SAFETY: a group of its own, in the session it is in.
+                    unsafe { libc::setpgid(0, 0) };
+                }
+                let p = hidden_under(&stop);
+                let (a, b) = (format!("{name}!"), format!("{name}-under!"));
+                record(&[(a.as_str(), pid), (b.as_str(), p)]);
+                become_hidden(wait)
+            }
+            "other" => {
+                let p = under("wait", &|c| {
+                    c.env_clear().env("FAKE_UNRELATED", "1");
+                });
+                record(&[("other", pid), ("other-under", p)]);
+                wait()
+            }
+            "command" => {
+                setsid();
+                let (other_agent, other_tag) = others();
+                let quiet = under("wait-ignoring", &|c| {
+                    c.env_remove(MARKER);
+                });
+                let agent = under("wait", &|c| {
+                    c.env(MARKER, &other_agent);
+                });
+                let tag = under("wait", &|c| {
+                    c.env(MARKER, &other_tag);
+                });
+                record(&[("command!", pid), ("command-quiet", quiet), ("command-agent", agent), ("command-tag", tag)]);
+                become_hidden(wait)
+            }
+            "daemon" => {
+                let p = under("wait", &|_| {});
+                record(&[("daemon", pid), ("daemon-under", p)]);
+                wait()
+            }
+            other => {
+                eprintln!("no shape {other}");
+                2
+            }
+        }
+    }
+
+    /// This process's environment made unreadable to others of its account (Linux: not
+    /// dumpable).
+    #[cfg(target_os = "linux")]
+    fn hide() {
+        // SAFETY: changes a property of this process alone.
+        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    }
+
+    #[cfg(target_os = "macos")]
+    fn hide() {}
+
+    /// A process under this one whose environment cannot be read: macOS `/bin/sleep` (it ends
+    /// by itself after 60 s), Linux the role made not dumpable.
+    fn hidden_under(stop: &str) -> u32 {
+        let mut c = if cfg!(target_os = "macos") {
+            let mut c = Command::new("/bin/sleep");
+            c.arg("60");
+            c
+        } else {
+            let mut c = Command::new(std::env::current_exe().unwrap());
+            c.arg("--shape").arg("hidden").arg(stop).arg("-");
+            c
+        };
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap().id()
+    }
+
+    /// This process made one whose environment cannot be read, then waiting: macOS by its
+    /// image becoming `/bin/sleep`, Linux by being made not dumpable.
+    fn become_hidden(wait: impl FnOnce() -> i32) -> i32 {
+        if cfg!(target_os = "macos") {
+            use std::os::unix::process::CommandExt;
+            let e = Command::new("/bin/sleep").arg("60").exec();
+            eprintln!("cannot become /bin/sleep: {e}");
+            return 2;
+        }
+        hide();
+        wait()
     }
 
     /// The role "run the sidecar's loop with the fake adapter" (`--host <dir>`, with the

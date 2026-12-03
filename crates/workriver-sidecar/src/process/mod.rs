@@ -1,6 +1,6 @@
 //! Processes as the system describes them: carried from the hosted runtime's close
-//! (sidecar.md 13: the `WNOWAIT` hold, the group's members, the signals), and rule A of
-//! sidecar.md 6.0: the table ([`table`]), the set and its one send ([`set`]), and, under
+//! (sidecar.md 13: the `WNOWAIT` hold), and rule A of sidecar.md 6.0, under which no group
+//! is ever signalled: the table ([`table`]), the set and its one send ([`set`]), and, under
 //! `testing`, a table a test scripts ([`scripted`]).
 //!
 //! **A process's start** ([`start`]) is what `harness.json`'s `start` and a `tool` row's
@@ -198,26 +198,6 @@ pub fn session(pid: u32) -> Option<u32> {
     u32::try_from(sid).ok().filter(|s| *s > 0)
 }
 
-/// The members of process group `group`.
-#[cfg(target_os = "macos")]
-pub fn members(group: u32) -> io::Result<Vec<u32>> {
-    use libproc::processes::{ProcFilter, pids_by_type};
-    pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group })
-}
-
-#[cfg(target_os = "linux")]
-pub fn members(group: u32) -> io::Result<Vec<u32>> {
-    use procfs::process::all_processes;
-    let processes = all_processes().map_err(io::Error::other)?;
-    Ok(processes
-        .filter_map(Result::ok)
-        .filter_map(|process| {
-            let stat = process.stat().ok()?;
-            (stat.pgrp == group as i32).then_some(stat.pid as u32)
-        })
-        .collect())
-}
-
 /// How the wait for a held child ended.
 #[derive(Debug)]
 pub enum Waited<G> {
@@ -264,14 +244,4 @@ pub fn wait_exit<G>(pid: u32, mut hold: impl FnMut() -> G) -> io::Result<Waited<
             return Ok(Waited::Reaped(ended(taken.si_code, unsafe { taken.si_status() }), guard));
         }
     }
-}
-
-/// Signals process group `group`. The caller still holds the group's leader unreaped.
-pub fn signal_group(group: u32, sig: libc::c_int) -> io::Result<()> {
-    // SAFETY: a negative pid addresses only the group with that id.
-    if unsafe { libc::kill(-(group as libc::pid_t), sig) } == 0 {
-        return Ok(());
-    }
-    let e = io::Error::last_os_error();
-    if e.raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(e) }
 }
