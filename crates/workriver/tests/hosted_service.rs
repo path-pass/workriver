@@ -303,7 +303,9 @@ fn an_adapter_that_exits_after_creating_its_session_does_not_start_an_agent() {
     // The adapter's group stays around during closing. Stop the test service's poll so that
     // its first observation of the session is a closing hello, not a running one.
     let service = w.serve.as_ref().unwrap().0.id() as libc::pid_t;
-    // SAFETY: This is the test's own unreaped service process.
+    let ours = || workriver_sidecar::process::parent(service as u32) == Some(std::process::id());
+    assert!(ours(), "the service is still this test's child");
+    // SAFETY: This is the test's own unreaped service process, its parent just checked.
     assert_eq!(unsafe { libc::kill(service, libc::SIGSTOP) }, 0);
     std::fs::write(cwd.join("ready-release"), "").unwrap();
     let dir = w.home.join("agents/a1");
@@ -321,7 +323,8 @@ fn an_adapter_that_exits_after_creating_its_session_does_not_start_an_agent() {
         }
         serde_json::from_str::<Value>(&line).is_ok_and(|v| v["result"]["state"] == "closing" && v["result"]["session"] == "root-thread")
     });
-    // SAFETY: The service still owns the same unreaped child.
+    assert!(ours(), "the service is still this test's child");
+    // SAFETY: The test still owns the same unreaped child, its parent just checked.
     assert_eq!(unsafe { libc::kill(service, libc::SIGCONT) }, 0);
 
     eventually("the failed start is recorded", || !w.kinds("agent.start_ended").is_empty());

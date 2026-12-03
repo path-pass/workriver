@@ -2855,3 +2855,22 @@ fn every_unclaimed_message_of_a_channel_is_claimed_past_a_page() {
     assert_eq!(t.state(&from_user), (State::Moot, Some(Reason::IntentAbandoned)), "the 65th, behind a page that waits");
     assert!(from_y.iter().all(|m| t.state(m).0 == State::Unclaimed), "y's wait for y's stream");
 }
+
+// ---- the launch deadline (sidecar.md 2.7) -----------------------------------------------
+
+/// A launch deadline whose read fails is not used up: the consumer asks for it again, for
+/// that generation, and a later read settles it (review of the real runtime, P2-6).
+#[test]
+fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
+    let t = T::new();
+    let x = t.x();
+    let g = t.agent(&x).generation;
+    let raw = t.k.w.n.raw();
+    raw.execute_batch("ALTER TABLE agent RENAME TO agent_away").unwrap();
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g });
+    raw.execute_batch("ALTER TABLE agent_away RENAME TO agent").unwrap();
+    assert!(!h.failures.is_empty(), "the read failed");
+    assert_eq!(h.launches_again, vec![(x.clone(), g)], "the deadline is asked for again");
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g });
+    assert!(h.failures.is_empty() && h.launches_again.is_empty(), "a read that settles it asks for nothing more");
+}

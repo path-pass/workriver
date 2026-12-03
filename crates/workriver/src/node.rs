@@ -11,7 +11,8 @@
 //! subcommand of the one binary, `workriver host --dir <dir>`, which calls
 //! `workriver_sidecar::host::run` with the adapters' table (sidecar.md 14.1.1).
 
-use std::fs::{File, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -97,6 +98,32 @@ pub struct Node {
     _lock: File,
 }
 
+/// The data directory, the owner's alone (sidecar.md 14.1.1): made with mode 700 if it is not
+/// there; one that is there is refused, before its lock or its store is opened, unless it is a
+/// directory (not a link) of this account that no one else may enter.
+fn private_data(data: &Path) -> anyhow::Result<()> {
+    if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
+    }
+    match DirBuilder::new().mode(0o700).create(data) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(anyhow!("the data directory {} cannot be made: {e}", data.display())),
+    }
+    let m = std::fs::symlink_metadata(data).with_context(|| format!("the data directory {} cannot be read", data.display()))?;
+    // SAFETY: geteuid has no arguments or failure mode.
+    let me = unsafe { libc::geteuid() };
+    if !m.is_dir() || m.uid() != me || m.mode() & 0o077 != 0 {
+        return Err(anyhow!(
+            "the data directory {} must be a directory of this account that only it may enter (owner {}, mode {:o}): fix it with `chmod 700` if it is yours",
+            data.display(),
+            m.uid(),
+            m.mode() & 0o7777
+        ));
+    }
+    Ok(())
+}
+
 fn leak<T>(t: T) -> &'static T {
     // The assembly lives as long as the process that runs it (one per process in the product).
     Box::leak(Box::new(t))
@@ -112,8 +139,8 @@ impl Node {
     /// the store, the queue's handle, the runtime made by `runtime` from it, the modules.
     /// `unbuilt` is given the store and chat.
     pub fn open(s: Settings, schema: Schema, unbuilt: impl FnOnce(&'static Sqlite, &'static Chat<Sqlite>) -> Unbuilt, runtime: impl FnOnce(&Handle) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
-        std::fs::create_dir_all(&s.data).with_context(|| format!("the data directory {} cannot be made", s.data.display()))?;
-        let lock = OpenOptions::new().create(true).truncate(false).write(true).open(s.data.join("lock")).context("the data directory's lock cannot be opened")?;
+        private_data(&s.data)?;
+        let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(s.data.join("lock")).context("the data directory's lock cannot be opened")?;
         if let Err(e) = lock.try_lock() {
             return Err(anyhow!("another daemon runs on {} ({e})", s.data.display()));
         }

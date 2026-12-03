@@ -98,6 +98,9 @@ pub struct Queue {
     /// Each connection's share of the queue.
     shares: HashMap<Conn, Arc<Semaphore>>,
     deadlines: HashMap<AgentId, Instant>,
+    /// The looks the runtime owes after a `NotKnown` (sidecar.md 2.6), by agent, the earliest
+    /// kept. The runtime's: a consumer's restart does not drop them.
+    looks: HashMap<AgentId, Instant>,
     /// The launch timers asked for, one per generation.
     launches: HashMap<(AgentId, u32), Instant>,
     remind_at: Option<Instant>,
@@ -145,6 +148,12 @@ impl Queue {
             self.deadlines.remove(&agent);
             self.events.push_back(Queued { event: Event::Look { agent }, _share: None });
         }
+        let mut due: Vec<(Instant, AgentId)> = self.looks.iter().filter(|(_, at)| **at <= now).map(|(a, at)| (*at, a.clone())).collect();
+        due.sort();
+        for (_, agent) in due {
+            self.looks.remove(&agent);
+            self.events.push_back(Queued { event: Event::Look { agent }, _share: None });
+        }
         let mut due: Vec<(Instant, (AgentId, u32))> = self.launches.iter().filter(|(_, at)| **at <= now).map(|(k, at)| (*at, k.clone())).collect();
         due.sort();
         for (_, (agent, generation)) in due {
@@ -178,7 +187,7 @@ impl Queue {
             Wake::Delayed(at) => Some(at),
             _ => None,
         };
-        self.deadlines.values().chain(self.launches.values()).chain(delayed.iter()).chain(self.remind_at.iter()).min().copied()
+        self.deadlines.values().chain(self.looks.values()).chain(self.launches.values()).chain(delayed.iter()).chain(self.remind_at.iter()).min().copied()
     }
 
     /// Whether an event waits in the queue (timers not due aside).
@@ -193,7 +202,7 @@ impl Queue {
 
     /// Whether the consumer's deadline for `agent` is set, or due and in the queue.
     pub fn has_deadline(&self, agent: &AgentId) -> bool {
-        self.deadlines.contains_key(agent) || self.events.iter().any(|q| matches!(&q.event, Event::Look { agent: a } if a == agent))
+        self.deadlines.contains_key(agent) || self.looks.contains_key(agent) || self.events.iter().any(|q| matches!(&q.event, Event::Look { agent: a } if a == agent))
     }
 
     /// What a handling asked of the shell at `now`; `pass` says the handling was a pass.
@@ -203,6 +212,9 @@ impl Queue {
         }
         for key in &h.launches {
             self.launches.entry(key.clone()).or_insert(now + t.launch);
+        }
+        for key in &h.launches_again {
+            self.launches.insert(key.clone(), now + t.observe_again);
         }
         if h.walk_on && !self.walking {
             // The walk goes on: not a change of rows, which the store's notice alone says.
@@ -303,6 +315,29 @@ impl Default for Handle {
 impl Handle {
     pub fn new() -> Handle {
         Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0) }) }
+    }
+
+    /// The runtime owes a look at `agent` after `after` (sidecar.md 2.6): a timer of the
+    /// queue's, so no thread of the runtime's is needed for it; an earlier one already asked
+    /// for stays.
+    pub fn look_after(&self, agent: &AgentId, after: Duration) {
+        let at = Instant::now() + after;
+        let mut q = self.shared.lock();
+        let e = q.looks.entry(agent.clone()).or_insert(at);
+        *e = (*e).min(at);
+        drop(q);
+        self.shared.ready.notify_one();
+    }
+
+    /// Whether a look at `agent` is arranged: due later, or in the queue.
+    pub fn look_pending(&self, agent: &AgentId) -> bool {
+        self.shared.lock().has_deadline(agent)
+    }
+
+    /// How many times "connection `conn` ended" waits in the queue now (one at most, when the
+    /// connection ended and the consumer has not taken it yet).
+    pub fn ends_waiting(&self, conn: Conn) -> usize {
+        self.shared.lock().events.iter().filter(|q| q.event == Event::Disconnected { conn }).count()
     }
 
     /// [`Daemon::passes`], for what holds the handle and not the daemon (a runtime of a test).
@@ -581,6 +616,20 @@ mod tests {
         shared.after(Handled::default(), &t, true);
         shared.after(failed(), &t, true);
         assert!(delay(&shared) <= Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_launch_deadline_asked_again_comes_after_the_pause_even_when_its_timer_was_used() {
+        let mut q = Queue::default();
+        let t = Timings { observe_again: Duration::from_millis(50), launch: Duration::from_secs(3600), ..Timings::default() };
+        let a = AgentId::new();
+        let now = Instant::now();
+        q.after(&Handled { launches: vec![(a.clone(), 1)], ..Handled::default() }, &t, false, now);
+        assert_eq!(q.take(now + t.launch), Some(Event::LaunchDue { agent: a.clone(), generation: 1 }));
+        // Its read failed: asked again, not as a first meeting (which a used timer ignores).
+        q.after(&Handled { launches_again: vec![(a.clone(), 1)], ..Handled::default() }, &t, false, now);
+        assert_eq!(q.take(now), None, "not before the pause");
+        assert_eq!(q.take(now + t.observe_again), Some(Event::LaunchDue { agent: a, generation: 1 }));
     }
 
     #[test]

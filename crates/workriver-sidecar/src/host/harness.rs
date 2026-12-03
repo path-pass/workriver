@@ -89,9 +89,14 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     for v in &command.remove {
         cmd.env_remove(v);
     }
-    // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
+    // SAFETY: setsid and fcntl are async-signal-safe and touch no memory of the parent.
     unsafe {
-        cmd.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            process::only_standard_streams()
+        });
     }
     let mut child = cmd.spawn().map_err(|e| (format!("cannot start {}: {e}", command.program.display()), CloseOutcome::default()))?;
     let pid = child.id();

@@ -32,6 +32,86 @@ pub fn start(pid: u32) -> Option<u64> {
     Some(s.starttime * 1_000_000 / procfs::ticks_per_second())
 }
 
+/// The parent of process `pid` of this account; none if it is not this account's or not there.
+#[cfg(target_os = "macos")]
+pub fn parent(pid: u32) -> Option<u32> {
+    let k = libproc::libproc::proc_pid::kproc_info_raw(pid as i32).ok()?;
+    // SAFETY: getuid has no arguments or failure mode.
+    if k.kp_proc.p_pid as u32 != pid || k.kp_eproc.e_ucred.cr_uid != unsafe { libc::getuid() } {
+        return None;
+    }
+    Some(k.kp_eproc.e_ppid as u32)
+}
+
+#[cfg(target_os = "linux")]
+pub fn parent(pid: u32) -> Option<u32> {
+    let p = procfs::process::Process::new(pid as i32).ok()?;
+    // SAFETY: getuid has no arguments or failure mode.
+    if p.uid().ok()? != unsafe { libc::getuid() } {
+        return None;
+    }
+    Some(p.stat().ok()?.ppid as u32)
+}
+
+/// Whether process `pid`, started at `start` (as [`start`] reads it), still runs: `false`
+/// when no process of this account has that pid and start time, or when it has exited and
+/// is not reaped yet; why not, when the system cannot be asked (sidecar.md 2.6: dead only
+/// on evidence).
+#[cfg(target_os = "macos")]
+pub fn running(pid: u32, start: u64) -> Result<bool, String> {
+    let mut mib: [libc::c_int; 4] = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid as libc::c_int];
+    // SAFETY: a plain C struct that sysctl fills; zeroed is a valid value of it.
+    let mut info: libproc::kinfo::KinfoProc = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of::<libproc::kinfo::KinfoProc>();
+    // SAFETY: the buffer and its size are this struct's own.
+    let r = unsafe { libc::sysctl(mib.as_mut_ptr(), 4, std::ptr::addr_of_mut!(info).cast(), &mut size, std::ptr::null_mut(), 0) };
+    if r != 0 {
+        return Err(format!("process {pid} cannot be read: {}", io::Error::last_os_error()));
+    }
+    // SAFETY: getuid has no arguments or failure mode.
+    if size == 0 || info.kp_proc.p_pid as u32 != pid || info.kp_eproc.e_ucred.cr_uid != unsafe { libc::getuid() } {
+        return Ok(false);
+    }
+    let started = (info.kp_proc.p_un.tv_sec.max(0) as u64) * 1_000_000 + info.kp_proc.p_un.tv_usec.max(0) as u64;
+    Ok(started == start && info.kp_proc.p_stat as u32 != libc::SZOMB)
+}
+
+#[cfg(target_os = "linux")]
+pub fn running(pid: u32, start: u64) -> Result<bool, String> {
+    let p = match procfs::process::Process::new(pid as i32) {
+        Ok(p) => p,
+        Err(procfs::ProcError::NotFound(_)) => return Ok(false),
+        Err(e) => return Err(format!("process {pid} cannot be read: {e}")),
+    };
+    let stat = match p.stat() {
+        Ok(s) => s,
+        Err(procfs::ProcError::NotFound(_)) => return Ok(false),
+        Err(e) => return Err(format!("process {pid} cannot be read: {e}")),
+    };
+    // SAFETY: getuid has no arguments or failure mode.
+    if p.uid().map_err(|e| format!("process {pid} cannot be read: {e}"))? != unsafe { libc::getuid() } {
+        return Ok(false);
+    }
+    Ok(stat.starttime * 1_000_000 / procfs::ticks_per_second() == start && stat.state != 'Z' && stat.state != 'X')
+}
+
+/// For a child between fork and exec (`pre_exec`): every descriptor above the standard three
+/// is closed at exec, so the program run inherits only its standard streams, whatever its
+/// parent was given open (sidecar.md 2.2, 2.4). System calls only: safe between fork and exec.
+pub fn only_standard_streams() -> io::Result<()> {
+    // SAFETY: getdtablesize has no arguments or failure mode.
+    let most = unsafe { libc::getdtablesize() };
+    for fd in 3..most {
+        // SAFETY: fcntl on a descriptor number; one that is not open answers EBADF, passed over.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+            // SAFETY: as above, on an open descriptor of this process.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+        }
+    }
+    Ok(())
+}
+
 /// The session of process `pid` (`getsid`); none if it is not there or cannot be read.
 pub fn session(pid: u32) -> Option<u32> {
     let pid = libc::pid_t::try_from(pid).ok()?;

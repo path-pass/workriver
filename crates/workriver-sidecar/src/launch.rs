@@ -79,6 +79,17 @@ pub struct HarnessFile {
 impl HarnessFile {
     /// The file in `dir`; none if it is not there or cannot be read.
     pub fn read(dir: &Path) -> Option<HarnessFile> {
-        serde_json::from_slice(&std::fs::read(dir.join(HARNESS_FILE)).ok()?).ok()
+        HarnessFile::read_checked(dir).ok().flatten()
+    }
+
+    /// The file in `dir`: none when it is not there; why, when it is there and cannot be
+    /// read or makes no sense (no evidence of anything, sidecar.md 2.6).
+    pub fn read_checked(dir: &Path) -> Result<Option<HarnessFile>, String> {
+        let bytes = match std::fs::read(dir.join(HARNESS_FILE)) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{HARNESS_FILE} cannot be read: {e}")),
+        };
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{HARNESS_FILE} makes no sense: {e}"))
     }
 }

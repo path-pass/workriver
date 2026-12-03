@@ -13,6 +13,7 @@
 mod node;
 
 use std::io::{Read as _, Write as _};
+use std::os::unix::fs::PermissionsExt;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -49,6 +50,7 @@ fn main() {
         Some("--fake-harness") => program::fake_harness(),
         Some("--host") => host(&args[2..]),
         Some("--daemon") => daemon(&args[2..]),
+        Some("--auto-reap") => auto_reap(&args[2..]),
         _ => cases(&args[1..]),
     };
     std::process::exit(code);
@@ -71,6 +73,16 @@ fn host(args: &[String]) -> i32 {
         std::env::set_var("FAKE_DOWN", dir.join("down"));
         std::env::set_var("FAKE_MUTE", dir.join("mute"));
     }
+    // A sentinel of the sidecar's own, held open across exec, when the case asks for one: its
+    // harness must not inherit it.
+    let sentinel = dir.parent().and_then(Path::parent).map(|d| d.join("sentinel")).filter(|p| p.exists());
+    let _held = sentinel.map(|p| {
+        let f = std::fs::OpenOptions::new().read(true).open(p).unwrap();
+        use std::os::fd::AsRawFd;
+        // SAFETY: clears close-on-exec on a descriptor this role owns.
+        assert_eq!(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETFD, 0) }, 0);
+        f
+    });
     if let Some(i) = args.iter().position(|a| a == "--hold") {
         let hold = PathBuf::from(&args[i + 1]);
         let until = Instant::now() + Duration::from_secs(60);
@@ -79,6 +91,47 @@ fn host(args: &[String]) -> i32 {
         }
     }
     program::host(&dir)
+}
+
+/// The runtime in a process that reaps its children by itself (`SA_NOCLDWAIT`): its spawn
+/// must refuse, since a child it cannot keep waitable cannot be held (0), not start one (1).
+fn auto_reap(args: &[String]) -> i32 {
+    // SAFETY: one thread runs in this process yet; the action is read, changed and set.
+    unsafe {
+        let mut a: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut a);
+        a.sa_flags |= libc::SA_NOCLDWAIT;
+        libc::sigaction(libc::SIGCHLD, &a, std::ptr::null_mut());
+    }
+    let data = PathBuf::from(&args[0]);
+    let s = sidecars::Settings { data, port: 0, path: String::new(), tag: "test".into(), command: vec!["/usr/bin/true".into()], bounds: Bounds::default() };
+    let rt = Sidecars::new(s, Handle::new());
+    let l = Launch {
+        agent: AgentId::parse("01a23b33-16aa-7179-b98a-4ee841991f68").unwrap(),
+        generation: 1,
+        role: Role::Worker,
+        project: workriver::ids::ProjectId::parse("01a23b33-16aa-7179-b98a-4ee841991f69").unwrap(),
+        intent: None,
+        name: "w".into(),
+        harness: "codex".into(),
+        harness_path: Some("/bin/echo".into()),
+        model: None,
+        dir: "/".into(),
+        approvals: workriver::projects::Approvals::Ask,
+        resume: None,
+        agent_token: "a".into(),
+        sidecar_token: "s".into(),
+    };
+    match rt.spawn(&l) {
+        Err(Fail::Failed(why)) => {
+            eprintln!("refused: {why}");
+            0
+        }
+        other => {
+            eprintln!("not refused: {other:?}");
+            1
+        }
+    }
 }
 
 /// A daemon until it is killed. With `--world <texts>`: it makes the world first, then
@@ -191,6 +244,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         |h| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
+            let _ = spy.queue.set(h.clone());
             Arc::new(Spied { inner: r, spy: Arc::clone(&spy), handle: h.clone() })
         },
     )?;
@@ -233,8 +287,8 @@ struct Case {
     node: Option<daemon_node::Node>,
     n: node::Node,
     names: Names,
-    /// The case's own directory, removed last.
-    _dir: Option<tempfile::TempDir>,
+    /// The case's directory and the owner of its processes, gone last.
+    _owner: Option<Owner>,
 }
 
 impl Drop for Case {
@@ -263,17 +317,17 @@ impl Case {
 
     /// The same, before the worker: the lead up.
     fn lead(o: Opts) -> Case {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
+        let owner = Owner::new();
+        let data = owner.data.clone();
         let port = free_port();
         let up = open(&data, port, &o).unwrap();
-        Case::build(up, data, port, Some(dir), true)
+        Case::build(up, data, port, Some(owner), true)
     }
 
     /// The world over a daemon put together and not started, then started. `moves`: every
     /// change of a delivery's state is logged behind the module's back, by triggers the store
     /// will not open with again (a case whose daemon is started again has none).
-    fn build(up: Up, data: PathBuf, port: u16, dir: Option<tempfile::TempDir>, moves: bool) -> Case {
+    fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool) -> Case {
         let parts = up.opened.parts();
         let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts.b, parts.chat, up.stand, Arc::clone(&up.remembered));
         if moves {
@@ -294,7 +348,7 @@ impl Case {
         let page = w.n.remembered.lock().unwrap().clone().unwrap();
         let World { n, .. } = w;
         let node = up.opened.start().unwrap();
-        let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None, page }, _dir: dir };
+        let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None, page }, _owner: owner };
         c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
         c.names.write(&data);
         c
@@ -342,7 +396,7 @@ impl Case {
 
     /// A daemon in this process on the directory and port a daemon of its own left: nothing is
     /// made, the names are read back. `moves`: as in `build` (no daemon opens it after).
-    fn again(data: &Path, port: u16, dir: Option<tempfile::TempDir>, o: &Opts, moves: bool) -> Case {
+    fn again(data: &Path, port: u16, owner: Option<Owner>, o: &Opts, moves: bool) -> Case {
         let up = open(data, port, o).unwrap_or_else(|e| panic!("{e:#}"));
         let names = Names::read(data);
         *up.remembered.lock().unwrap() = Some(names.page.clone());
@@ -352,7 +406,7 @@ impl Case {
             log_moves(&n);
         }
         let node = up.opened.start().unwrap();
-        Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, _dir: dir }
+        Case { data: data.to_path_buf(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names, _owner: owner }
     }
 
     /// A raw read of one number of the store.
@@ -596,6 +650,10 @@ struct Spy {
     late_met: AtomicBool,
     /// `hang_up_all` panics.
     panic_hang_up: AtomicBool,
+    /// Each `hello` the entry authenticated: its agent and connection.
+    hellos: Mutex<Vec<(AgentId, Conn)>>,
+    /// The daemon's queue.
+    queue: std::sync::OnceLock<Handle>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -603,6 +661,10 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Spy {
+    fn hellos_of(&self, a: &AgentId) -> Vec<Conn> {
+        guard(&self.hellos).iter().filter(|h| &h.0 == a).map(|h| h.1).collect()
+    }
+
     fn spawns_of(&self, a: &AgentId) -> usize {
         guard(&self.spawns).iter().filter(|s| &s.1 == a).count()
     }
@@ -696,7 +758,15 @@ impl Runtime for Spied {
 
 impl Attach for Spied {
     fn attach(&self, socket: axum::extract::ws::WebSocket, authenticate: Authenticate) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
-        self.inner.attach(socket, authenticate)
+        let spy = Arc::clone(&self.spy);
+        let counted: Authenticate = Box::new(move |conn, frame| {
+            let r = authenticate(conn, frame);
+            if let Ok(Event::Connected { agent, .. }) = &r {
+                guard(&spy.hellos).push((agent.clone(), conn));
+            }
+            r
+        });
+        self.inner.attach(socket, counted)
     }
 
     fn bounds(&self) -> Bounds {
@@ -824,6 +894,16 @@ fn signal(p: (u32, u64), sig: i32) -> bool {
     unsafe { libc::kill(p.0 as i32, sig) == 0 }
 }
 
+/// `sig` to a child of this process, only if it is still this process's child and the one
+/// started at `start` (checked just before the signal; not reaped, its pid is its own).
+fn signal_child(c: &Child, start: u64, sig: i32) -> bool {
+    if workriver_sidecar::process::parent(c.id()) != Some(std::process::id()) || !alive(c.id(), start) {
+        return false;
+    }
+    // SAFETY: a signal to this process's child, just checked.
+    unsafe { libc::kill(c.id() as i32, sig) == 0 }
+}
+
 /// The sidecar of `dir` and its start time, as its role wrote them.
 fn sidecar_of(dir: &Path) -> Option<(u32, u64)> {
     let t = std::fs::read_to_string(dir.join("sidecar.pid")).ok()?;
@@ -857,14 +937,26 @@ fn end_all(data: &Path) {
     assert!(left.is_empty(), "processes left behind: {left:?}");
 }
 
-/// Ends every sidecar and harness under a data directory when it goes: the guard of a case
-/// whose daemon runs in a process of its own (declared before that daemon, so it goes after
-/// it).
-struct Ends(PathBuf);
+/// A case's directory and the owner of every process started under it: made before the first
+/// spawn, it lives through every step that may fail, and when it goes it ends every sidecar
+/// and harness its data directory names (by pid and start time), and only then removes the
+/// directory that names them.
+struct Owner {
+    data: PathBuf,
+    dir: Option<tempfile::TempDir>,
+}
 
-impl Drop for Ends {
+impl Owner {
+    fn new() -> Owner {
+        let dir = tempfile::tempdir().unwrap();
+        Owner { data: dir.path().join("data"), dir: Some(dir) }
+    }
+}
+
+impl Drop for Owner {
     fn drop(&mut self) {
-        end_all(&self.0);
+        end_all(&self.data);
+        drop(self.dir.take());
     }
 }
 
@@ -876,7 +968,9 @@ struct DaemonProcess {
 
 impl DaemonProcess {
     fn spawn(data: &Path, port: u16, args: &[&str]) -> DaemonProcess {
-        std::fs::create_dir_all(data).unwrap();
+        // The owner's alone, as the daemon requires of it.
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(data);
         let log = std::fs::OpenOptions::new().create(true).append(true).open(data.with_extension("daemon.log")).unwrap();
         let mut c = Command::new(std::env::current_exe().unwrap());
         c.arg("--daemon").arg(data).arg(port.to_string());
@@ -889,13 +983,13 @@ impl DaemonProcess {
     /// Stops it (SIGSTOP): it handles nothing until it is killed.
     fn pause(&self) {
         let c = self.child.as_ref().unwrap();
-        assert!(signal((c.id(), self.start), libc::SIGSTOP), "the daemon stopped");
+        assert!(signal_child(c, self.start, libc::SIGSTOP), "the daemon stopped");
     }
 
     fn kill(&mut self) {
         if let Some(mut c) = self.child.take() {
             // Not reaped before this wait: its pid is still its own.
-            signal((c.id(), self.start), libc::SIGKILL);
+            signal_child(&c, self.start, libc::SIGKILL);
             let _ = c.wait();
         }
     }
@@ -1098,10 +1192,9 @@ impl Case {
 /// R1: the daemon's process killed while a turn runs, and a daemon started on that directory
 /// and port.
 fn r1() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
+    let owner = Owner::new();
+    let data = owner.data.clone();
     let port = free_port();
-    let _ends = Ends(data.clone());
     let mut d = DaemonProcess::spawn(&data, port, &["--world", "hold"]);
     let m = ThingId::parse(&ready(&data)[0]).unwrap();
     let names = Names::read(&data);
@@ -1114,7 +1207,7 @@ fn r1() {
     let g: u32 = raw().query_row("SELECT generation FROM agent WHERE id = ?1", [x.as_str()], |r| r.get(0)).unwrap();
     d.kill();
     // A daemon on that directory and port.
-    let c = Case::again(&data, port, Some(dir), &Opts::default(), false);
+    let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
     c.until("both sidecars bound again", || c.rt.connections() == 2 && c.state(&x) == AgentState::Working);
     let until_t = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until_t {
@@ -1134,8 +1227,8 @@ fn r1() {
 fn r3() {
     let c = Case::new();
     let mut d = DaemonProcess::spawn(&c.data, free_port(), &[]);
-    let mut child = d.child.take().unwrap();
-    let status = until("the second daemon's exit", || child.try_wait().unwrap());
+    // Polled where its owner keeps it: a failure here still ends it.
+    let status = until("the second daemon's exit", || d.child.as_mut().unwrap().try_wait().unwrap());
     assert_eq!(status.code(), Some(3));
     let log = std::fs::read_to_string(c.data.with_extension("daemon.log")).unwrap();
     assert!(log.contains("another daemon runs"), "{log}");
@@ -1162,8 +1255,13 @@ fn c1() {
     let lead = c.names.lead.clone();
     let (gx, gl) = (c.agent(&x).generation, c.agent(&lead).generation);
     let p = sidecar_of(&c.dir(&x)).unwrap();
+    let before = [c.spy.hellos_of(&x), c.spy.hellos_of(&lead)];
     c.rt.hang_up_all();
-    c.until("both bound again", || c.rt.connections() == 2);
+    // Each says `hello` again, on a connection of its own that is new.
+    c.until("both bound again, each on a new connection", || {
+        [&x, &lead].iter().zip(&before).all(|(a, b)| c.spy.hellos_of(a).iter().any(|k| !b.contains(k) && k.0 > b.iter().map(|k| k.0).max().unwrap_or(0)))
+            && c.rt.connections() == 2
+    });
     c.settle();
     for (a, g) in [(&x, gx), (&lead, gl)] {
         let r = c.agent(a);
@@ -1269,10 +1367,9 @@ fn head_of(dir: &Path) -> u64 {
 
 /// R2: as R1, and the turn ends while no daemon runs; then a second start with nothing new.
 fn r2() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
+    let owner = Owner::new();
+    let data = owner.data.clone();
     let port = free_port();
-    let _ends = Ends(data.clone());
     let mut d = DaemonProcess::spawn(&data, port, &["--world", "released"]);
     let m = ThingId::parse(&ready(&data)[0]).unwrap();
     let x = Names::read(&data).x.unwrap();
@@ -1293,7 +1390,7 @@ fn r2() {
     assert!(after - before <= 1, "one system message at most: {before} then {after}");
     d2.kill();
     // A second start with nothing new: nothing applied.
-    let c = Case::again(&data, port, Some(dir), &Opts::default(), true);
+    let c = Case::again(&data, port, Some(owner), &Opts::default(), true);
     c.until("both sidecars bound", || c.rt.connections() == 2);
     c.settle();
     c.holds("nothing applied again", || {
@@ -1356,15 +1453,14 @@ fn k2() {
 /// K3: the daemon restarted while a sidecar lives; that sidecar stopped past the silence
 /// bound (`lost`: the lock held, not known), then killed.
 fn k3() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
+    let owner = Owner::new();
+    let data = owner.data.clone();
     let port = free_port();
-    let _ends = Ends(data.clone());
     let mut d = DaemonProcess::spawn(&data, port, &["--world", ""]);
     ready(&data);
     let x = Names::read(&data).x.unwrap();
     d.kill();
-    let c = Case::again(&data, port, Some(dir), &Opts::default(), false);
+    let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
     c.until("both bound again", || c.rt.connections() == 2 && c.state(&x) == AgentState::Idle);
     let p = sidecar_of(&c.dir(&x)).unwrap();
     assert!(signal(p, libc::SIGSTOP), "the sidecar: still the one this case started");
@@ -1396,15 +1492,14 @@ fn starting_left(data: &Path, port: u16) -> (AgentId, PathBuf, (u32, u64), (u32,
 /// K4: real files: with no daemon running, a harness that exits before it is up; the
 /// sidecar writes `stopped` and exits; a daemon starts.
 fn k4() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
+    let owner = Owner::new();
+    let data = owner.data.clone();
     let port = free_port();
-    let _ends = Ends(data.clone());
     let (x, xdir, sidecar, harness) = starting_left(&data, port);
     std::fs::write(xdir.join("down"), "").unwrap();
     until("the harness and its sidecar gone", || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
     let reason = file_rows(&xdir).iter().find(|r| r.kind == "stopped").and_then(|r| r.body["reason"].as_str().map(str::to_owned)).expect("the file's `stopped`");
-    let c = Case::again(&data, port, Some(dir), &Opts::default(), false);
+    let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
     c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
     assert_eq!(c.agent(&x).start_error.as_deref(), Some(reason.as_str()), "the file's reason");
     assert_eq!(c.position(&x), Some((1, head_of(&xdir))), "its file read to its end");
@@ -1415,10 +1510,9 @@ fn k4() {
 /// either order (B2: the daemon stopped first, so it cannot handle the exit); a daemon
 /// started.
 fn both(daemon_first: bool) {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
+    let owner = Owner::new();
+    let data = owner.data.clone();
     let port = free_port();
-    let _ends = Ends(data.clone());
     let mut d = DaemonProcess::spawn(&data, port, &["--world", "hold,reply", "--to-lead"]);
     let r = ready(&data);
     let (first, second) = (ThingId::parse(&r[0]).unwrap(), ThingId::parse(&r[1]).unwrap());
@@ -1437,7 +1531,7 @@ fn both(daemon_first: bool) {
     d.kill();
     // A stopped daemon cannot reap its child: the sidecar is gone once it is.
     until("the sidecar gone", || (!alive(sidecar.0, sidecar.1)).then_some(()));
-    let c = Case::again(&data, port, Some(dir), &Opts::default(), false);
+    let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
     assert!(c.spy.observed_of(&lead, Observed::Dead) > 0, "dead by the free lock and the harness that is gone");
     assert_eq!(c.spy.spawns_of(&lead), 1, "generation 2 spawned once");
@@ -1537,14 +1631,13 @@ fn l2() {
 
 /// L3: a row found `starting` at the daemon's start, its sidecar alive and silent.
 fn l3() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
+    let owner = Owner::new();
+    let data = owner.data.clone();
     let port = free_port();
-    let _ends = Ends(data.clone());
     let (x, xdir, sidecar, _harness) = starting_left(&data, port);
     assert!(signal(sidecar, libc::SIGSTOP), "the sidecar: still the one this case started");
     let launch = Duration::from_secs(2);
-    let c = Case::again(&data, port, Some(dir), &Opts { launch, ..Opts::default() }, false);
+    let c = Case::again(&data, port, Some(owner), &Opts { launch, ..Opts::default() }, false);
     c.until("its deadline came", || c.spy.kills_of(&x) > 0);
     c.holds("nothing signalled, the row stays starting", || c.state(&x) == AgentState::Starting && alive(sidecar.0, sidecar.1) && c.spy.spawns_of(&x) == 0);
     // Its next launch's harness comes up.
@@ -1697,8 +1790,144 @@ fn a4() {
     assert!(e.contains("hang_up_all"), "{e}");
 }
 
+// ---- fix round 1 of the review --------------------------------------------------------------
+
+/// X3: the data directory is the owner's alone: made so under umask 022, and an existing one
+/// others may enter is refused before its lock or its store is opened.
+fn private_data() {
+    // SAFETY: umask only changes this process's mask; no case runs beside this one.
+    let old = unsafe { libc::umask(0o022) };
+    let owner = Owner::new();
+    let made = open(&owner.data, free_port(), &Opts::default()).map(drop);
+    let other = Owner::new();
+    std::fs::create_dir_all(&other.data).unwrap();
+    std::fs::set_permissions(&other.data, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let refused = open(&other.data, free_port(), &Opts::default()).map(drop);
+    // SAFETY: as above.
+    unsafe { libc::umask(old) };
+    made.unwrap();
+    let mode = std::fs::metadata(&owner.data).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "made under umask 022: {mode:o}");
+    let why = format!("{:#}", refused.expect_err("a data directory others may enter is refused"));
+    assert!(why.contains("700"), "the refusal says how to fix it: {why}");
+    assert!(!other.data.join("lock").exists() && !other.data.join("workriver.sqlite").exists(), "nothing opened in it");
+}
+
+/// X1: a process that reaps its children by itself cannot hold a child: its spawn refuses.
+fn auto_reaping() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap()).arg("--auto-reap").arg(dir.path()).stdin(Stdio::null()).spawn().unwrap();
+    let status = until("the role's exit", || child.try_wait().unwrap());
+    assert_eq!(status.code(), Some(0), "the spawn was not refused");
+}
+
+/// Whether process `pid` holds a descriptor of the file at `path`.
+fn holds_file(pid: u32, path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().flatten().any(|e| std::fs::read_link(e.path()).is_ok_and(|l| l == path))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("/usr/sbin/lsof").args(["-n", "-P", "-a", "-p", &pid.to_string(), "-Fn"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().any(|l| l.strip_prefix('n').is_some_and(|n| Path::new(n) == path))
+    }
+}
+
+/// X3: a sidecar and its harness inherit only their standard streams, not a descriptor the
+/// daemon's process holds open across exec.
+fn sentinel_fd() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::fs::canonicalize(dir.path()).unwrap().join("sentinel");
+    let f = std::fs::File::create(&path).unwrap();
+    use std::os::fd::AsRawFd;
+    // SAFETY: clears close-on-exec on a descriptor this case owns.
+    assert_eq!(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETFD, 0) }, 0);
+    assert!(holds_file(std::process::id(), &path), "the check sees it in this process");
+    let mut c = Case::lead(Opts::default());
+    // The worker's sidecar holds a sentinel of its own across exec.
+    let inside = std::fs::canonicalize(&c.data).unwrap().join("sentinel");
+    std::fs::write(&inside, "").unwrap();
+    c.start_x();
+    for a in [c.names.lead.clone(), c.x()] {
+        let dir = c.dir(&a);
+        let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+        assert!(!holds_file(sidecar.0, &path), "the sidecar of {a} inherited it");
+        assert!(!holds_file(harness.0, &path), "the harness of {a} inherited it");
+    }
+    let dir = c.dir(&c.x());
+    let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+    assert!(holds_file(sidecar.0, &inside), "the check sees the worker's sidecar's own");
+    assert!(!holds_file(harness.0, &inside), "the worker's harness inherited its sidecar's");
+    drop(c);
+    drop(f);
+}
+
+/// The hello of `agent`'s generation `g` with protocol `p`.
+fn hello_of(agent: &AgentId, g: u32, p: u32) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(&hello(agent, g)).unwrap();
+    v["params"]["protocol"] = json!(p);
+    v.to_string()
+}
+
+/// X4: a terminal refusal is written before its connection is closed: 20 of 20.
+fn refused_then_closed() {
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let (token, g) = (c.sidecar_token(&x), c.agent(&x).generation);
+    let mut got = 0;
+    for _ in 0..20 {
+        let mut w = Ws::connect(c.port, &token);
+        assert!(w.send(hello_of(&x, g, 0)));
+        if w.text_with("\"refused\"", BOUND).is_some_and(|t| t.contains("\"then\":\"close\"")) {
+            got += 1;
+        }
+        assert!(w.closed_within(BOUND), "closed after its refusal");
+    }
+    assert_eq!(got, 20, "refusals read before the close");
+    std::fs::remove_file(&hold).unwrap();
+}
+
+/// X4: a connection whose reader waits for room in the queue (the consumer held) still ends
+/// when its buffer overflows, and its end is in the queue exactly once.
+fn ends_under_backpressure() {
+    let hold_dir = tempfile::tempdir().unwrap();
+    let hold = hold_dir.path().join("hold");
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    std::fs::write(&hold, "").unwrap();
+    let x = c.start_x_held();
+    let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
+    w.bind(&x, c.agent(&x).generation);
+    c.until("x bound", || c.state(&x) == AgentState::Idle);
+    let conn = *c.spy.hellos_of(&x).last().unwrap();
+    // The consumer held in a spawn.
+    *guard(&c.spy.hold) = Some("y".into());
+    let new = NewWorker { name: "y".into(), harness: "codex".into(), model: None, dir: Some(c.data.join("work").display().to_string()) };
+    std::fs::create_dir_all(c.data.join("work")).unwrap();
+    c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new).unwrap();
+    c.until("the consumer held", || c.spy.holding.load(Ordering::SeqCst));
+    // More than the connection's share: its reader waits for room.
+    for n in 0..(agents::SHARE + 8) {
+        assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2 + n}}).to_string()));
+    }
+    std::thread::sleep(LOOK);
+    let end = Instant::now() + BOUND;
+    while c.rt.publish(conn, FromDaemon::More) {
+        assert!(Instant::now() < end, "the buffer never filled");
+    }
+    assert!(w.closed_within(BOUND), "the connection ends while its reader waits for room");
+    let queue = c.spy.queue.get().unwrap();
+    until("its end in the queue", || (queue.ends_waiting(conn) > 0).then_some(()));
+    c.holds("its end is in the queue once", || queue.ends_waiting(conn) == 1);
+    c.spy.go.store(true, Ordering::SeqCst);
+    std::fs::remove_file(&hold).unwrap();
+}
+
 /// The cases, by name.
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

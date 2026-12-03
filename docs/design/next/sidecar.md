@@ -81,12 +81,18 @@ flowchart LR
 
 ### 2.1 The daemon's own start
 
+- The data directory is the owner's alone. The daemon makes it with mode 700 if it is not
+  there; one that is there and is not a directory of this account (a link among them), or
+  that others may enter, is refused before its lock or its store is opened, and the refusal
+  says how to fix it (`chmod 700`).
 - The daemon takes `<data>/lock` (an exclusive, non-blocking file lock, `File::try_lock`
   of the standard library) before it opens the store, and holds it while it runs. A second
   daemon on that directory says so and exits.
 - It reads the user's login shell's PATH once: it runs the login shell (`$SHELL -l -c`)
-  with a command that prints the PATH between two marker lines, takes only what is between
-  them, at most 64 KiB, within 5 s. On any failure it keeps its own PATH and logs it.
+  with a command that prints the PATH between two marker lines, and takes what is between
+  them only when both markers came, within 64 KiB, and the shell exited with success, all
+  within 5 s for the whole read (a process the shell left behind that holds the output open
+  is not waited for). On any failure it keeps its own PATH and logs it.
 - Its runtime is made with a sender into the one queue: a child's exit and a sweep's
   completion come back through it (the trait needs no method for this).
 
@@ -94,8 +100,13 @@ flowchart LR
 
 In this order, without waiting for the child:
 
-1. Make `<data>/agents/<agent id>/` (mode 700) if it is not there.
-2. Write `launch.json` there (to a temporary name, then renamed), with no secret in it:
+1. Make `<data>/agents/` and `<data>/agents/<agent id>/` (mode 700) if they are not there.
+   Each is opened without following a link and used only if it is a directory of this
+   account; its mode is set to 700 through that handle. Anything else is `Failed`, and
+   nothing is changed or written where it points. Every file below is opened in that
+   directory and never through a link.
+2. Write `launch.json` there (to a temporary name made new, exclusively, whatever was left
+   under it removed first; then renamed), with no secret in it:
 
    | Field | |
    |---|---|
@@ -109,8 +120,10 @@ In this order, without waiting for the child:
    | `marker` | `<agent id>/<generation>/<tag>` (section 6.2) |
 3. Start `workriver host --dir <that directory>`: the daemon's own executable, in a session
    of its own (`setsid`), standard input from `/dev/null`, output and errors appended to
-   `sidecar.log` there (moved to `sidecar.log.1` first when over 10 MiB). Its environment
-   is the daemon's, plus:
+   `sidecar.log` there (moved to `sidecar.log.1` first when over 10 MiB; a link under that
+   name is removed and the log made new). It inherits only its standard streams: every
+   other descriptor of the daemon is closed at its exec (and the sidecar does the same for
+   the harness, 2.4). Its environment is the daemon's, plus:
 
    | Variable | |
    |---|---|
@@ -120,7 +133,13 @@ In this order, without waiting for the child:
 
    The names of the first two are **[two-way]**: daemon and sidecar are one binary at a
    spawn.
-4. Keep the child's handle. Its exit is an event.
+4. Keep the child's handle. Its exit is an event. The thread that sees the exit is started
+   before the child, and no child is started if it cannot be; a daemon whose process lets
+   the system reap its children (SIGCHLD ignored, or `SA_NOCLDWAIT`) starts none (`Failed`),
+   since a pid it holds could then be another process's. The handle goes once the exit is
+   recorded. `kill` signals only that child, while it has not exited, after checking just
+   before that it is still this process's child; when that cannot be shown it sends nothing
+   and logs it.
 
 While a spawn is under way (it may be handed to a thread, runtime.md 12.1) and while the
 runtime holds a child of that generation that has not exited, `observe` answers `NotKnown`
@@ -153,7 +172,8 @@ The sidecar finds the daemon by `launch.json`'s `daemon`, at every connection.
 ### 2.4 The harness process
 
 - Started by the adapter's command line (section 5.1) in `dir`, **as the leader of a new
-  session and process group** (`setsid`), with pipes for its input, output and errors. Its
+  session and process group** (`setsid`), with pipes for its input, output and errors and
+  no other descriptor of the sidecar's. Its
   errors go into the output as `notice` events.
 - Its environment is the sidecar's own (the daemon's), changed so:
 
@@ -204,8 +224,9 @@ The sidecar finds the daemon by `launch.json`'s `daemon`, at every connection.
 | Sees | Answers |
 |---|---|
 | The runtime has a spawn of that generation under way (the sweep before it included, 2.2), or holds its child and the child has not exited (2.2) | `NotKnown`, without looking |
-| The instance lock cannot be taken (it tries, and releases it when it has looked, if it got it) | `NotKnown` |
-| The lock is free, and `harness.json` is absent, names another generation, or names a process (`pid`, `start`) that is not running | `Dead` |
+| The instance lock cannot be taken (it tries; if it got it, it holds it across the look and releases it after) | `NotKnown` |
+| The lock is free, and `harness.json` is absent, names another generation, or names a process (`pid`, `start`) that is not running (no process of this account with that pid and start, or one that has exited and is not reaped) | `Dead` |
+| The directory, `harness.json` or the process cannot be read or looked at, or the file makes no sense | `NotKnown`, the reason logged; looked at again as a running harness is. **`Dead` only on evidence** |
 | The lock is free and `harness.json` names this generation with no process yet (the sidecar died while it started the harness) | `NotKnown` while that file is younger than the forced end of a close (6.1): the harness, if it was started, loses its pipes and goes. After that `Dead` |
 | The lock is free and that process still runs | `NotKnown`; observed again |
 | The directory is missing, and no spawn is under way | `Dead`: nothing was ever spawned for that agent here (the claim was committed and the daemon stopped before the spawn) |
@@ -219,7 +240,8 @@ an agent's close is not accounted for and it has no binding:
   gone; the thread releases the lock at once and sends "the lock is free" for that agent
   and generation through the one queue, as a child's exit is sent; the consumer observes.
   The thread ends there. So a `lost` agent whose sidecar dies later becomes `stopped` by
-  itself, when it dies.
+  itself, when it dies. A thread that cannot be started leaves no mark that one waits, and
+  the repeated look below takes its place.
 - The lock is free and the recorded harness process still runs: no event comes from a
   process that is not ours, on every system, without code of each system's own; the
   runtime tells the consumer to look again after 250 ms, doubling to 5 s (**[two-way]**; an exit event of
@@ -233,8 +255,9 @@ an agent's close is not accounted for and it has no binding:
 
 **Whatever answered `NotKnown` owes the next look.** Only the runtime knows which of the
 four it saw, so each time it answers `NotKnown` it has arranged the event that brings the
-next observation (the child's exit, the lock's thread, its own timer), and sends it into
-the one queue. The consumer keeps no timer for an agent the machine does not show dead;
+next observation (the child's exit, the lock's thread, a timer it asks of the queue), and
+sends it into the one queue. Its timers are the queue's, so no thread of its own is needed
+for them, and a consumer's restart does not drop them. The consumer keeps no timer for an agent the machine does not show dead;
 its own timer is for a step of its own that did not complete (section 12).
 
 **Two cases where a close cannot be immediate**, and what the user sees in each:
@@ -333,6 +356,7 @@ What a side does with something it does not know is 3.2.
 | Bound | Value **[two-way]** | Its expiry means |
 |---|---|---|
 | One frame | 64 MiB | The connection is closed. A lost connection |
+| The daemon's end of a connection | in order | A refusal or other frame published before a `hang_up` is written, then the close: the writer is given 2 s for that, then cut. A connection dropped for a full buffer is cut at once. A reader waiting for room in the queue does not hold its end up. Each connection's end is told once (`Disconnected`), whatever ended it |
 | The first frame after the upgrade must be `hello` | 10 s | The connection is closed. Nothing was bound, nothing changes |
 | Ping, by both sides | Every 15 s | — |
 | Nothing received (no frame, no pong) | 45 s | The side closes the connection. For the daemon this is `Disconnected`: it observes, and the answer is `NotKnown` or `Dead` by section 2.6. **Never `dead` from the connection.** A connection that closes is an event and needs no bound: both ends are on one computer, and a process that dies closes its socket. This bound is for the one case that gives no event, a process that hangs with its socket open |

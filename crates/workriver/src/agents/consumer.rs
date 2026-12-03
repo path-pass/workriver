@@ -103,6 +103,9 @@ pub struct Handled {
     /// The launch timers asked for: a generation met `starting` for the first time in this
     /// consumer's life (sidecar.md 2.7). At each, [`Event::LaunchDue`].
     pub launches: Vec<(AgentId, u32)>,
+    /// The launch deadlines whose handling failed: each comes again after the pause, until a
+    /// read settles it (sidecar.md 2.7; an owed event is never dropped).
+    pub launches_again: Vec<(AgentId, u32)>,
     /// The pass could not read its rows, or a reaction of its own failed: one more "rows
     /// changed" after a pause, coalesced with any already waiting.
     pub pass_again: bool,
@@ -391,6 +394,10 @@ impl Consumer {
             }
             Event::LaunchDue { agent, generation } => {
                 let r = self.launch_due(ag, &agent, generation);
+                if r.is_err() {
+                    // Not settled: the deadline comes again after the pause (2.7).
+                    out.launches_again.push((agent.clone(), generation));
+                }
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Swept(s) => {

@@ -12,10 +12,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use std::ffi::CString;
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::future::Future;
-use std::io::Read;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -23,6 +25,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
+
+use workriver_sidecar::process;
 
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
@@ -128,20 +132,101 @@ struct Line {
 pub struct Sidecars {
     s: Settings,
     queue: Handle,
-    children: Mutex<HashMap<(AgentId, u32), Arc<Held>>>,
+    /// The children it holds, until each one's exit is recorded.
+    children: Arc<Mutex<Children>>,
     next_child: AtomicU64,
     conns: Mutex<HashMap<Conn, Line>>,
     next_conn: AtomicU64,
     /// The generations a thread waits on the instance lock of (2.6: a sidecar not this
     /// daemon's child).
     waiting: Arc<Mutex<HashSet<(AgentId, u32)>>>,
-    /// Per generation, the pause of its next repeated look, and whether a look of its own is
-    /// pending.
-    looks: Arc<Mutex<Looks>>,
+    /// Per generation, the pause of its next repeated look (2.6: 250 ms doubling to 5 s).
+    pauses: Mutex<HashMap<(AgentId, u32), Duration>>,
 }
 
-/// Per generation: the pause of its next repeated look, and whether one is pending.
-type Looks = HashMap<(AgentId, u32), (Duration, bool)>;
+/// The children held, by agent and generation.
+type Children = HashMap<(AgentId, u32), Arc<Held>>;
+
+/// A connection's writer is given this long to write what was published before its end, and
+/// the close, before it is cut (3.1).
+const WRITE_OUT: Duration = Duration::from_secs(2);
+
+/// The login shell's PATH is read within this, the whole read (2.1).
+const LOGIN_WITHIN: Duration = Duration::from_secs(5);
+
+/// Whether this process keeps its children waitable until it reaps them: a child the system
+/// reaps by itself (SIGCHLD ignored, or `SA_NOCLDWAIT`) has a pid that may be another's by the
+/// time it is signalled, so none is held (2.2).
+fn reaps_its_children() -> Result<(), String> {
+    // SAFETY: reads this process's action for SIGCHLD into a zeroed struct.
+    let mut a: libc::sigaction = unsafe { std::mem::zeroed() };
+    if unsafe { libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut a) } != 0 {
+        return Err(format!("the action for SIGCHLD cannot be read: {}", std::io::Error::last_os_error()));
+    }
+    if a.sa_sigaction == libc::SIG_IGN || a.sa_flags & libc::SA_NOCLDWAIT != 0 {
+        return Err("this process lets the system reap its children (SIGCHLD ignored or SA_NOCLDWAIT): a sidecar could not be held, so none is started".into());
+    }
+    Ok(())
+}
+
+/// The directory at `path`, made with mode 700 if it is not there, opened without following
+/// a link, and only if it is a directory of this account; its mode made 700 through that
+/// handle (2.2). Nothing is changed in a path that is not such a directory.
+fn private_dir(path: &Path) -> Result<File, String> {
+    match DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("{} cannot be made: {e}", path.display())),
+    }
+    let d = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|e| format!("{} is not a directory that can be opened as itself (a link is not followed): {e}", path.display()))?;
+    let m = d.metadata().map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    // SAFETY: geteuid has no arguments or failure mode.
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } {
+        return Err(format!("{} is not a directory of this account", path.display()));
+    }
+    if m.mode() & 0o777 != 0o700 {
+        d.set_permissions(std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("{} cannot be made private: {e}", path.display()))?;
+    }
+    Ok(d)
+}
+
+fn c_name(name: &str) -> std::io::Result<CString> {
+    CString::new(name).map_err(|_| std::io::Error::other("a name with a NUL"))
+}
+
+/// `name` in the directory `dir`, opened with `flags` and never through a link.
+fn open_in(dir: &File, name: &str, flags: libc::c_int) -> std::io::Result<File> {
+    let n = c_name(name)?;
+    // SAFETY: a valid directory descriptor and a NUL-terminated name; the descriptor returned
+    // is owned by the File made of it.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), n.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600 as libc::c_uint) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just opened and is owned by no one else.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Removes `name` from `dir` (a link itself, never what it names); not there is no error.
+fn unlink_in(dir: &File, name: &str) -> std::io::Result<()> {
+    let n = c_name(name)?;
+    // SAFETY: a valid directory descriptor and a NUL-terminated name.
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), n.as_ptr(), 0) } == 0 {
+        return Ok(());
+    }
+    let e = std::io::Error::last_os_error();
+    if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
+}
+
+fn rename_in(dir: &File, from: &str, to: &str) -> std::io::Result<()> {
+    let (f, t) = (c_name(from)?, c_name(to)?);
+    // SAFETY: valid directory descriptors and NUL-terminated names.
+    if unsafe { libc::renameat(dir.as_raw_fd(), f.as_ptr(), dir.as_raw_fd(), t.as_ptr()) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -162,6 +247,65 @@ fn approvals(a: Approvals) -> &'static str {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A unit test's way to make every helper thread fail to start, in its own thread.
+    static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Starts a helper thread of the runtime.
+fn helper(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    if NO_THREADS.with(std::cell::Cell::get) {
+        return Err(std::io::Error::other("no thread: the test says so"));
+    }
+    std::thread::Builder::new().name(name.into()).spawn(f).map(drop)
+}
+
+/// Waits for `held`'s exit, marks it under the lock `kill` takes, reaps it; why it ended, if
+/// not by a successful exit.
+fn watch(mut child: std::process::Child, held: &Held) -> Option<String> {
+    let mut reaped = None;
+    loop {
+        // SAFETY: waits for one child of this process without reaping it.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let r = unsafe { libc::waitid(libc::P_PID, held.pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
+        if r == 0 {
+            if !matches!(info.si_code, libc::CLD_STOPPED | libc::CLD_CONTINUED | libc::CLD_TRAPPED) {
+                break;
+            }
+            // macOS reports a stop or a continue here too, though only `WEXITED` was asked: a
+            // stopped child has not exited, and is still the one to kill. The report is taken
+            // by a wait that asks for no exit, or it comes back at once; under the lock `kill`
+            // takes, in case that wait reaps after all.
+            let mut exited = lock(&held.exited);
+            let mut taken: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: as above; it asks for no exit and does not block.
+            unsafe { libc::waitid(libc::P_PID, held.pid as libc::id_t, &mut taken, libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG) };
+            if matches!(taken.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
+                *exited = true;
+                // SAFETY: `taken` was filled by `waitid` for a child's exit.
+                reaped = Some((taken.si_code, unsafe { taken.si_status() }));
+                break;
+            }
+            continue;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            break;
+        }
+    }
+    *lock(&held.exited) = true;
+    match reaped {
+        Some((libc::CLD_EXITED, 0)) => None,
+        Some((code, status)) => Some(format!("the sidecar exited: code {code}, status {status}")),
+        None => match child.wait() {
+            Ok(s) if s.success() => None,
+            Ok(s) => Some(format!("the sidecar exited: {s}")),
+            Err(e) => Some(format!("the sidecar's exit cannot be read: {e}")),
+        },
+    }
+}
+
 fn executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
@@ -172,12 +316,12 @@ impl Sidecars {
         Sidecars {
             s,
             queue,
-            children: Mutex::default(),
+            children: Arc::default(),
             next_child: AtomicU64::new(1),
             conns: Mutex::default(),
             next_conn: AtomicU64::new(1),
             waiting: Arc::default(),
-            looks: Arc::default(),
+            pauses: Mutex::default(),
         }
     }
 
@@ -192,12 +336,18 @@ impl Sidecars {
         (!*lock(&h.exited)).then_some(h.pid as u32)
     }
 
+    /// The sidecar children it holds an entry for (an exited one's entry goes once its exit
+    /// is recorded).
+    pub fn held(&self) -> usize {
+        lock(&self.children).len()
+    }
+
     /// The connections it holds now, bound or not.
     pub fn connections(&self) -> usize {
         lock(&self.conns).len()
     }
 
-    fn launch_file(&self, l: &Launch, harness_path: PathBuf, dir: &Path) -> Result<(), String> {
+    fn launch_file(&self, l: &Launch, harness_path: PathBuf, dir: &File) -> Result<(), String> {
         let file = wl::Launch {
             protocol: PROTOCOL,
             agent: l.agent.to_string(),
@@ -217,8 +367,14 @@ impl Sidecars {
             marker: self.marker(l),
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
-        let tmp = dir.join(format!("{}.tmp", wl::LAUNCH_FILE));
-        std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, dir.join(wl::LAUNCH_FILE))).map_err(|e| format!("{} cannot be written: {e}", wl::LAUNCH_FILE))
+        // A temporary file of its own, made new (whatever was left under that name, a link
+        // among them, is removed, not followed), then renamed over the file.
+        let tmp = format!("{}.tmp", wl::LAUNCH_FILE);
+        let written = unlink_in(dir, &tmp)
+            .and_then(|()| open_in(dir, &tmp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL))
+            .and_then(|mut f| f.write_all(&bytes))
+            .and_then(|()| rename_in(dir, &tmp, wl::LAUNCH_FILE));
+        written.map_err(|e| format!("{} cannot be written: {e}", wl::LAUNCH_FILE))
     }
 
     fn marker(&self, l: &Launch) -> String {
@@ -226,123 +382,88 @@ impl Sidecars {
     }
 
     /// `sidecar.log`, appended to; moved to `sidecar.log.1` first when it is over 10 MiB.
-    fn log(dir: &Path) -> std::io::Result<File> {
-        let path = dir.join("sidecar.log");
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_MOST) {
-            std::fs::rename(&path, dir.join("sidecar.log.1"))?;
+    /// Never opened through a link: one left there is removed and the log made new.
+    fn log(dir: &File) -> std::io::Result<File> {
+        const LOG: &str = "sidecar.log";
+        let append = libc::O_WRONLY | libc::O_APPEND | libc::O_CREAT;
+        let f = match open_in(dir, LOG, append) {
+            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+                unlink_in(dir, LOG)?;
+                open_in(dir, LOG, append | libc::O_EXCL)?
+            }
+            r => r?,
+        };
+        if f.metadata()?.len() > LOG_MOST {
+            rename_in(dir, LOG, "sidecar.log.1")?;
+            return open_in(dir, LOG, append | libc::O_EXCL);
         }
-        OpenOptions::new().create(true).append(true).mode(0o600).open(path)
+        Ok(f)
     }
 
-    /// A thread that sees the child's exit, marks it under the lock `kill` takes, reaps it and
-    /// sends `ChildExited`.
-    fn wait_for(&self, mut child: std::process::Child, held: Arc<Held>, agent: AgentId, generation: u32) {
-        let queue = self.queue.clone();
-        let spawned = std::thread::Builder::new().name("sidecar-child".into()).spawn(move || {
-            let mut reaped = None;
-            loop {
-                // SAFETY: waits for one child of this process without reaping it.
-                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-                let r = unsafe { libc::waitid(libc::P_PID, held.pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-                if r == 0 {
-                    if !matches!(info.si_code, libc::CLD_STOPPED | libc::CLD_CONTINUED | libc::CLD_TRAPPED) {
-                        break;
-                    }
-                    // macOS reports a stop or a continue here too, though only `WEXITED` was
-                    // asked: a stopped child has not exited, and is still the one to kill. The
-                    // report is taken by a wait that asks for no exit, or it comes back at
-                    // once; under the lock `kill` takes, in case that wait reaps after all.
-                    let mut exited = lock(&held.exited);
-                    let mut taken: libc::siginfo_t = unsafe { std::mem::zeroed() };
-                    // SAFETY: as above; it asks for no exit and does not block.
-                    unsafe { libc::waitid(libc::P_PID, held.pid as libc::id_t, &mut taken, libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG) };
-                    if matches!(taken.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
-                        *exited = true;
-                        // SAFETY: `taken` was filled by `waitid` for a child's exit.
-                        reaped = Some((taken.si_code, unsafe { taken.si_status() }));
-                        break;
-                    }
-                    continue;
-                }
-                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                    break;
+    /// The thread that will see a child's exit, started BEFORE the child: no child is given
+    /// out unless its exit can be seen. It is given the child (or nothing, if the spawn
+    /// failed); it marks the exit under the lock `kill` takes, reaps it, lets go of its
+    /// entry, and sends `ChildExited`.
+    fn watcher(&self, agent: AgentId, generation: u32) -> Result<std::sync::mpsc::Sender<(std::process::Child, Arc<Held>)>, String> {
+        let (tx, rx) = std::sync::mpsc::channel::<(std::process::Child, Arc<Held>)>();
+        let (queue, children) = (self.queue.clone(), Arc::clone(&self.children));
+        helper("sidecar-child", move || {
+            let Ok((child, held)) = rx.recv() else { return };
+            let error = watch(child, &held);
+            {
+                // Its exit is recorded: the entry goes, if it is still this child's.
+                let mut c = lock(&children);
+                let key = (agent.clone(), generation);
+                if c.get(&key).is_some_and(|h| Arc::ptr_eq(h, &held)) {
+                    c.remove(&key);
                 }
             }
-            *lock(&held.exited) = true;
-            let error = match reaped {
-                Some((libc::CLD_EXITED, 0)) => None,
-                Some((code, status)) => Some(format!("the sidecar exited: code {code}, status {status}")),
-                None => match child.wait() {
-                    Ok(s) if s.success() => None,
-                    Ok(s) => Some(format!("the sidecar exited: {s}")),
-                    Err(e) => Some(format!("the sidecar's exit cannot be read: {e}")),
-                },
-            };
             queue.put(Event::ChildExited { agent, child: held.child, generation, error });
-        });
-        if let Err(e) = spawned {
-            tracing::error!(error = %e, "the thread that waits for a sidecar child cannot start");
-        }
+        })
+        .map_err(|e| format!("the thread that would see the sidecar's exit cannot start: {e}"))?;
+        Ok(tx)
     }
 
-    /// Look at this agent again after `after`: one look of its own pending per generation.
-    fn look_after(&self, agent: &AgentId, generation: u32, after: Duration) {
-        let key = (agent.clone(), generation);
-        {
-            let mut looks = lock(&self.looks);
-            let e = looks.entry(key.clone()).or_insert((self.s.bounds.look_first, false));
-            if e.1 {
-                return;
-            }
-            e.1 = true;
-        }
-        let (queue, looks, agent) = (self.queue.clone(), Arc::clone(&self.looks), agent.clone());
-        let spawned = std::thread::Builder::new().name("sidecar-look".into()).spawn(move || {
-            std::thread::sleep(after);
-            if let Some(e) = lock(&looks).get_mut(&key) {
-                e.1 = false;
-            }
-            queue.put(Event::Look { agent });
-        });
-        if let Err(e) = spawned {
-            tracing::error!(error = %e, "the thread of a look cannot start");
-        }
+    /// Look at this agent again after `after`: a timer of the queue's.
+    fn look_after(&self, agent: &AgentId, after: Duration) {
+        self.queue.look_after(agent, after);
     }
 
     /// The repeat of 2.6 while a recorded harness runs: 250 ms doubling to 5 s.
     fn look_again(&self, agent: &AgentId, generation: u32) {
         let after = {
-            let mut looks = lock(&self.looks);
-            let e = looks.entry((agent.clone(), generation)).or_insert((self.s.bounds.look_first, false));
-            if e.1 {
-                return;
-            }
-            let now = e.0;
-            e.0 = (e.0 * 2).min(self.s.bounds.look_most);
+            let mut pauses = lock(&self.pauses);
+            let e = pauses.entry((agent.clone(), generation)).or_insert(self.s.bounds.look_first);
+            let now = *e;
+            *e = (*e * 2).min(self.s.bounds.look_most);
             now
         };
-        self.look_after(agent, generation, after);
+        self.look_after(agent, after);
     }
 
     /// One thread per generation blocked on the instance lock of a sidecar that is not this
     /// daemon's child: when it is gone the lock comes free, the thread lets it go at once, and
-    /// the look follows (2.6).
+    /// the look follows (2.6). A thread that cannot start leaves no mark, and the repeated
+    /// look takes its place.
     fn wait_lock(&self, agent: &AgentId, generation: u32, dir: PathBuf) {
         let key = (agent.clone(), generation);
         if !lock(&self.waiting).insert(key.clone()) {
             return;
         }
-        let (queue, waiting, agent) = (self.queue.clone(), Arc::clone(&self.waiting), agent.clone());
-        let spawned = std::thread::Builder::new().name("sidecar-lock".into()).spawn(move || {
+        let (queue, waiting, who) = (self.queue.clone(), Arc::clone(&self.waiting), agent.clone());
+        let k = key.clone();
+        let started = helper("sidecar-lock", move || {
             match lock::wait(&dir) {
                 Ok(l) => drop(l),
                 Err(e) => tracing::warn!(dir = %dir.display(), error = ?e, "the wait for an instance lock failed"),
             }
-            lock(&waiting).remove(&key);
-            queue.put(Event::Look { agent });
+            lock(&waiting).remove(&k);
+            queue.put(Event::Look { agent: who });
         });
-        if let Err(e) = spawned {
-            tracing::error!(error = %e, "the thread that waits for an instance lock cannot start");
+        if let Err(e) = started {
+            tracing::error!(error = %e, "the thread that waits for an instance lock cannot start; looked at again");
+            lock(&self.waiting).remove(&key);
+            self.look_again(agent, generation);
         }
     }
 }
@@ -350,42 +471,61 @@ impl Sidecars {
 impl Runtime for Sidecars {
     /// 2.2, in order, without waiting for the child.
     fn spawn(&self, l: &Launch) -> Result<ChildId, Fail> {
+        reaps_its_children().map_err(Fail::Failed)?;
         let harness_path = l.harness_path.as_deref().map(PathBuf::from).filter(|p| executable(p)).ok_or(Fail::HarnessMissing)?;
-        let dir = self.dir(&l.agent);
-        std::fs::create_dir_all(&dir).and_then(|()| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))).map_err(|e| Fail::Failed(format!("the instance directory cannot be made: {e}")))?;
+        let path = self.dir(&l.agent);
+        let dir = private_dir(&self.s.data.join("agents")).and_then(|_| private_dir(&path)).map_err(|e| Fail::Failed(format!("the instance directory: {e}")))?;
         self.launch_file(l, harness_path, &dir).map_err(Fail::Failed)?;
         let log = Sidecars::log(&dir).map_err(|e| Fail::Failed(format!("sidecar.log cannot be opened: {e}")))?;
         let errors = log.try_clone().map_err(|e| Fail::Failed(format!("sidecar.log cannot be opened: {e}")))?;
         let (program, args) = self.s.command.split_first().ok_or_else(|| Fail::Failed("no command line starts a sidecar".into()))?;
+        let watcher = self.watcher(l.agent.clone(), l.generation).map_err(Fail::Failed)?;
         let mut c = Command::new(program);
         c.args(args)
-            .arg(&dir)
+            .arg(&path)
             .env(wl::SIDECAR_TOKEN, &l.sidecar_token)
             .env(wl::AGENT_TOKEN, &l.agent_token)
             .env(wl::MARKER, self.marker(l))
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(errors);
-        // SAFETY: `setsid` is async-signal-safe; the child leads a session of its own (2.2).
+        // SAFETY: `setsid` and `fcntl` are async-signal-safe; the child leads a session of its
+        // own (2.2) and inherits only its standard streams.
         unsafe {
-            c.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+            c.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                process::only_standard_streams()
+            });
         }
         let child = c.spawn().map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
         let id = ChildId(self.next_child.fetch_add(1, Ordering::SeqCst));
         let held = Arc::new(Held { pid: child.id() as i32, child: id, exited: Mutex::new(false) });
         lock(&self.children).insert((l.agent.clone(), l.generation), Arc::clone(&held));
-        lock(&self.looks).remove(&(l.agent.clone(), l.generation));
-        self.wait_for(child, held, l.agent.clone(), l.generation);
+        lock(&self.pauses).remove(&(l.agent.clone(), l.generation));
+        // The watcher waits on its channel: it is there to take the child.
+        if watcher.send((child, held)).is_err() {
+            tracing::error!(agent = %l.agent, "the watcher of a sidecar child is gone before it was given the child");
+        }
         Ok(id)
     }
 
     fn kill(&self, agent: &AgentId, generation: u32) {
         let Some(h) = lock(&self.children).get(&(agent.clone(), generation)).cloned() else { return };
         let exited = lock(&h.exited);
-        if !*exited {
-            // SAFETY: the child is not reaped while `exited` is false and this lock is held.
-            unsafe { libc::kill(h.pid, libc::SIGKILL) };
+        if *exited {
+            return;
         }
+        // Its identity, shown just before the signal: still this process's child (not reaped
+        // while `exited` is false and this lock is held, and no system reaping, checked at its
+        // spawn). Refused when that cannot be shown.
+        if process::parent(h.pid as u32) != Some(std::process::id()) {
+            tracing::error!(agent = %agent, generation, pid = h.pid, "a held sidecar is not shown to be this process's child; it is not signalled");
+            return;
+        }
+        // SAFETY: this process's unreaped child, just checked.
+        unsafe { libc::kill(h.pid, libc::SIGKILL) };
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -406,66 +546,74 @@ impl Runtime for Sidecars {
         }
     }
 
+    /// Ended in order: its line goes, so its writer writes what was published before (a
+    /// refusal among it), then the close, and ends; the reader ends with it (3.1, 3.2).
     fn hang_up(&self, conn: Conn) {
-        if let Some(line) = lock(&self.conns).get(&conn) {
-            line.end.notify_one();
-        }
+        lock(&self.conns).remove(&conn);
     }
 
     fn hang_up_all(&self) {
-        for line in lock(&self.conns).values() {
-            line.end.notify_one();
-        }
+        lock(&self.conns).clear();
     }
 
-    /// 2.6's table, and the look it owes with each `NotKnown`.
+    /// 2.6's table, and the look it owes with each `NotKnown`. `Dead` only on evidence: what
+    /// cannot be read or makes no sense is `NotKnown`, with its reason logged and the next
+    /// look arranged. The lock, when it is taken, is held across the look.
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         let key = (agent.clone(), generation);
         if lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) {
             // Its child runs: the exit is the event.
             return Observed::NotKnown;
         }
+        let not_known = |why: &str| {
+            tracing::warn!(agent = %agent, generation, why, "what the machine shows cannot be read; looked at again");
+            self.look_again(agent, generation);
+            Observed::NotKnown
+        };
+        let dead = || {
+            lock(&self.pauses).remove(&key);
+            Observed::Dead
+        };
         let dir = self.dir(agent);
-        if !dir.exists() {
-            return Observed::Dead;
+        match std::fs::symlink_metadata(&dir) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return dead(),
+            Err(e) => return not_known(&format!("{}: {e}", dir.display())),
         }
-        match lock::try_once(&dir) {
-            Ok(l) => drop(l),
+        let _held = match lock::try_once(&dir) {
+            Ok(l) => l,
             Err(lock::Refused::Held) => {
                 self.wait_lock(agent, generation, dir);
                 return Observed::NotKnown;
             }
-            Err(lock::Refused::Directory(e)) => {
-                tracing::warn!(agent = %agent, error = e, "the instance lock cannot be tried; looked at again");
-                self.look_again(agent, generation);
-                return Observed::NotKnown;
-            }
-        }
-        let dead = || {
-            lock(&self.looks).remove(&(agent.clone(), generation));
-            Observed::Dead
+            Err(lock::Refused::Directory(e)) => return not_known(&e),
         };
-        match HarnessFile::read(&dir) {
-            Some(h) if h.generation == generation => match (h.pid, h.start) {
-                (Some(pid), Some(start)) => {
-                    if workriver_sidecar::process::start(pid) == Some(start) {
-                        self.look_again(agent, generation);
-                        Observed::NotKnown
-                    } else {
-                        dead()
-                    }
+        let h = match HarnessFile::read_checked(&dir) {
+            Ok(Some(h)) if h.generation == generation => h,
+            Ok(_) => return dead(),
+            Err(why) => return not_known(&why),
+        };
+        match (h.pid, h.start) {
+            (Some(pid), Some(start)) => match process::running(pid, start) {
+                Ok(true) => {
+                    self.look_again(agent, generation);
+                    Observed::NotKnown
                 }
-                _ => {
-                    let age = std::fs::metadata(dir.join(wl::HARNESS_FILE)).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).unwrap_or_default();
-                    if age < self.s.bounds.young {
-                        self.look_after(agent, generation, self.s.bounds.young - age);
-                        Observed::NotKnown
-                    } else {
-                        dead()
-                    }
-                }
+                Ok(false) => dead(),
+                Err(why) => not_known(&why),
             },
-            _ => dead(),
+            _ => {
+                let age = match std::fs::symlink_metadata(dir.join(wl::HARNESS_FILE)).and_then(|m| m.modified()) {
+                    Ok(t) => SystemTime::now().duration_since(t).unwrap_or_default(),
+                    Err(e) => return not_known(&format!("{}: {e}", wl::HARNESS_FILE)),
+                };
+                if age < self.s.bounds.young {
+                    self.look_after(agent, self.s.bounds.young - age);
+                    Observed::NotKnown
+                } else {
+                    dead()
+                }
+            }
         }
     }
 
@@ -509,27 +657,32 @@ impl Sidecars {
         let end = Arc::new(Notify::new());
         lock(&self.conns).insert(conn, Line { out, end: Arc::clone(&end) });
         let (mut sink, mut stream) = socket.split();
-        let writer = tokio::spawn(async move {
+        // The writer: what `publish` gave, in order, with its pings. When the line goes (the
+        // connection is ended in order) it writes what is left, then the close, and ends.
+        let mut writer = tokio::spawn(async move {
             let mut ping = tokio::time::interval(b.ping);
             ping.tick().await;
             loop {
                 tokio::select! {
                     f = rx.recv() => match f {
-                        Some(f) => if sink.send(Message::Text(f.encode().into())).await.is_err() { break },
+                        Some(f) => if sink.send(Message::Text(f.encode().into())).await.is_err() { return },
                         None => break,
                     },
-                    _ = ping.tick() => if sink.send(Message::Ping(Default::default())).await.is_err() { break },
+                    _ = ping.tick() => if sink.send(Message::Ping(Default::default())).await.is_err() { return },
                 }
             }
             let _ = sink.close().await;
         });
         let first_by = Instant::now() + b.first;
         let mut hello = false;
+        // How it ended: cut (an overflowing buffer), or the writer done.
+        let (mut cut, mut written) = (false, false);
         loop {
             let bound = if hello { b.silence } else { first_by.saturating_duration_since(Instant::now()) };
             let next = tokio::select! {
                 m = tokio::time::timeout(bound, stream.next()) => m,
-                () = end.notified() => break,
+                () = end.notified() => { cut = true; break }
+                _ = &mut writer => { written = true; break }
             };
             let msg = match next {
                 Err(_) => {
@@ -561,7 +714,12 @@ impl Sidecars {
             match authenticate(conn, frame) {
                 Ok(event) => {
                     hello = true;
-                    self.queue.tell(event).await;
+                    // Waiting for room in the queue does not hold the connection's end up.
+                    tokio::select! {
+                        () = self.queue.tell(event) => {}
+                        () = end.notified() => { cut = true; break }
+                        _ = &mut writer => { written = true; break }
+                    }
                 }
                 Err(why) => {
                     tracing::info!(?conn, why, "a sidecar's frame is refused: its connection is ended");
@@ -570,7 +728,15 @@ impl Sidecars {
             }
         }
         lock(&self.conns).remove(&conn);
-        writer.abort();
+        if !written {
+            if cut {
+                writer.abort();
+            } else if tokio::time::timeout(WRITE_OUT, &mut writer).await.is_err() {
+                // A writer that cannot write out within the bound: the socket stalls.
+                writer.abort();
+            }
+        }
+        // Its one end, whatever ended it.
         self.queue.put(Event::Disconnected { conn });
     }
 }
@@ -581,33 +747,8 @@ impl Sidecars {
 pub fn login_path() -> String {
     let own = std::env::var("PATH").unwrap_or_default();
     let read = || -> Result<String, String> {
-        let shell = std::env::var("SHELL").map_err(|_| "SHELL is not set".to_string())?;
-        let mut child = Command::new(shell)
-            .args(["-l", "-c", "printf '\n__workriver_path__\n%s\n__workriver_path__\n' \"$PATH\""])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let mut out = child.stdout.take().ok_or("no output")?;
-        let reader = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = (&mut out).take(64 * 1024).read_to_end(&mut buf);
-            buf
-        });
-        let until = Instant::now() + Duration::from_secs(5);
-        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
-            if Instant::now() >= until {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("the login shell did not answer within 5 s".into());
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let text = String::from_utf8_lossy(&reader.join().map_err(|_| "the reader panicked")?).into_owned();
-        let mut parts = text.split("\n__workriver_path__\n");
-        parts.next();
-        parts.next().map(str::to_owned).filter(|p| !p.is_empty()).ok_or_else(|| "the login shell printed no PATH".into())
+        let shell = std::env::var_os("SHELL").ok_or_else(|| "SHELL is not set".to_string())?;
+        login_path_of(Path::new(&shell))
     };
     match read() {
         Ok(p) => p,
@@ -615,5 +756,131 @@ pub fn login_path() -> String {
             tracing::warn!(error = e, "the login shell's PATH is not read; the daemon's own is used");
             own
         }
+    }
+}
+
+/// The PATH login shell `shell` prints, as [`login_path`] reads it: between both markers, at
+/// most 64 KiB, the shell's exit a success, all within 5 s; why not, on any failure (2.1).
+pub fn login_path_of(shell: &Path) -> Result<String, String> {
+    const MARK: &str = "\n__workriver_path__\n";
+    const MOST: usize = 64 * 1024;
+    let until = Instant::now() + LOGIN_WITHIN;
+    let mut child = Command::new(shell)
+        .args(["-l", "-c", "printf '\n__workriver_path__\n%s\n__workriver_path__\n' \"$PATH\""])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let ended = |child: &mut std::process::Child, why: String| {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(why)
+    };
+    let Some(mut out) = child.stdout.take() else { return ended(&mut child, "no output".into()) };
+    // The reader stops at the second marker: a process the shell left behind may hold the
+    // output open for longer, and is not waited for.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reading = std::thread::Builder::new().name("login-path".into()).spawn(move || {
+        let (mut buf, mut chunk) = (Vec::new(), [0u8; 4096]);
+        while buf.len() < MOST {
+            match out.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+            if String::from_utf8_lossy(&buf).matches(MARK).count() >= 2 {
+                break;
+            }
+        }
+        buf.truncate(MOST);
+        let _ = tx.send(buf);
+    });
+    if let Err(e) = reading {
+        return ended(&mut child, format!("the reader cannot start: {e}"));
+    }
+    let text = match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(_) => return ended(&mut child, "the login shell did not answer within 5 s".into()),
+    };
+    let parts: Vec<&str> = text.split(MARK).collect();
+    let Some(path) = parts.get(1).filter(|p| parts.len() >= 3 && !p.is_empty()) else {
+        return ended(&mut child, "the login shell printed no PATH between two markers".into());
+    };
+    let path = (*path).to_owned();
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => return Ok(path),
+            Ok(Some(s)) => return Err(format!("the login shell failed: {s}")),
+            Ok(None) if Instant::now() >= until => return ended(&mut child, "the login shell did not exit within 5 s".into()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return ended(&mut child, e.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::{Fresh, ProjectId};
+
+    fn runtime(data: &Path, command: Vec<OsString>) -> (Sidecars, Handle) {
+        let h = Handle::new();
+        let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command, bounds: Bounds::default() };
+        (Sidecars::new(s, h.clone()), h)
+    }
+
+    fn launch(agent: &AgentId) -> Launch {
+        Launch {
+            agent: agent.clone(),
+            generation: 1,
+            role: Role::Worker,
+            project: ProjectId::new(),
+            intent: None,
+            name: "w".into(),
+            harness: "codex".into(),
+            harness_path: Some("/bin/echo".into()),
+            model: None,
+            dir: "/".into(),
+            approvals: Approvals::Ask,
+            resume: None,
+            agent_token: "a".into(),
+            sidecar_token: "s".into(),
+        }
+    }
+
+    /// No child is given out unless the thread that sees its exit exists (P2-7).
+    #[test]
+    fn a_spawn_without_its_exit_watcher_starts_no_child() {
+        let data = tempfile::tempdir().unwrap();
+        let ran = data.path().join("ran");
+        let (rt, _h) = runtime(data.path(), vec!["/usr/bin/touch".into(), ran.clone().into_os_string()]);
+        let agent = AgentId::new();
+        NO_THREADS.with(|n| n.set(true));
+        let r = rt.spawn(&launch(&agent));
+        NO_THREADS.with(|n| n.set(false));
+        assert!(matches!(r, Err(Fail::Failed(_))), "{r:?}");
+        assert_eq!(rt.held(), 0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!ran.exists(), "the sidecar's command ran");
+    }
+
+    /// A lock's thread that cannot start leaves no pending mark behind, and the look it owes
+    /// is still arranged (P2-7).
+    #[test]
+    fn a_lock_wait_that_cannot_start_still_arranges_the_next_look() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let agent = AgentId::new();
+        let dir = rt.dir(&agent);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let held = lock::try_once(&dir).unwrap();
+        NO_THREADS.with(|n| n.set(true));
+        let seen = rt.observe(&agent, 1);
+        NO_THREADS.with(|n| n.set(false));
+        assert_eq!(seen, Observed::NotKnown);
+        assert!(lock(&rt.waiting).is_empty(), "no thread waits on the lock: no mark says one does");
+        assert!(h.look_pending(&agent), "the next look is arranged");
+        drop(held);
     }
 }
