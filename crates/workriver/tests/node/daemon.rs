@@ -133,6 +133,8 @@ pub struct T {
     pub auto_end: Cell<bool>,
     /// The actions whose mark (`possibly_issued`) a sidecar committed.
     pub marked: RefCell<HashSet<String>>,
+    /// Every sweep the consumer started: under which action id, of what.
+    pub sweeps: RefCell<Vec<(ActionId, SweepTarget)>>,
 }
 
 impl T {
@@ -165,6 +167,7 @@ impl T {
             held: RefCell::default(),
             auto_end: Cell::new(true),
             marked: RefCell::default(),
+            sweeps: RefCell::default(),
         };
         // Every change of a delivery's state, logged behind the module's back.
         t.k.w.n.raw().execute_batch(
@@ -246,6 +249,21 @@ impl T {
         panic!("the daemon does not settle");
     }
 
+    /// As [`T::run`], for at most `n` events: while a test holds a store fault, every pass
+    /// fails and asks for another (the daemon's loop pauses between them; this stops).
+    pub fn run_for(&self, n: usize) {
+        for _ in 0..n {
+            self.carry_out();
+            self.collect();
+            if self.changed.swap(false, Ordering::SeqCst) && !self.queue.borrow().contains(&Event::Changed) {
+                self.tell(Event::Changed);
+            }
+            let Some(e) = self.queue.borrow_mut().pop_front() else { return };
+            let h = self.consumer.borrow_mut().handle(&self.ag(), e);
+            self.after(h);
+        }
+    }
+
     /// What the consumer asked of the runtime, carried out.
     pub fn carry_out(&self) {
         let out = std::mem::take(&mut *self.m.out.lock().unwrap());
@@ -282,6 +300,7 @@ impl T {
                     self.tell(Event::Disconnected { conn });
                 }
                 Out::Sweep(action, target) => {
+                    self.sweeps.borrow_mut().push((action.clone(), target.clone()));
                     let close = match &target {
                         SweepTarget::Marker { agent, generation } => Some((agent.clone(), *generation)),
                         _ => None,

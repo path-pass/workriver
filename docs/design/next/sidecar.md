@@ -478,7 +478,8 @@ generation are two actions; the sidecar carries out the first, and its `closed` 
   and decided; only a unit that failed leaves the position behind.
 - **A unit that fails every time** (not a passing store fault) would drop the binding,
   bind again and replay the same notice without end. After the third binding in a row
-  that ended on the same `seq`, the consumer stops asking for events on that agent's
+  that ended on the same `seq` (the count is a row, `agent_stuck`, [data.md](data.md) 6.3,
+  not the consumer's memory), the consumer stops asking for events on that agent's
   bindings and the agent shows "a report of its sidecar cannot be applied" with the
   `seq` and the error, until the daemon starts again. The row is what it was; the user can
   close the agent.

@@ -26,8 +26,7 @@ use super::{Calling, Node};
 pub fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE stand_flag(name TEXT NOT NULL PRIMARY KEY);
-         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);
-         CREATE TABLE stand_fence(agent_id TEXT NOT NULL, generation INTEGER NOT NULL, PRIMARY KEY (agent_id, generation));",
+         CREATE TABLE stand_counter(k INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL);",
     )
 }
 
@@ -271,11 +270,19 @@ impl Node {
     /// `stopped`, `lost`, or `closed` (by the user or by workriver, at a try).
     pub fn set_life(&self, id: &AgentId, life: &str, by_human: bool, closed_try: Option<i64>) {
         let state = if life == "running" { "idle" } else { life };
-        let (by, generation, outcome) = if life == "closed" { (Some(if by_human { "human" } else { "workriver" }), Some(self.stand_agent(id).generation), Some("{}")) } else { (None, None, None) };
-        self.local(
-            "UPDATE agent SET state = ?2, closed_by = ?3, closed_try = ?4, closed_generation = ?5, close_outcome = ?6 WHERE id = ?1",
-            &[&id.as_str(), &state, &by, &closed_try, &generation, &outcome],
-        );
+        let (generation, outcome) = if life == "closed" { (Some(self.stand_agent(id).generation), Some("{}")) } else { (None, None) };
+        self.local("UPDATE agent SET state = ?2, closed_generation = ?3, close_outcome = ?4 WHERE id = ?1", &[&id.as_str(), &state, &generation, &outcome]);
+        // Who closed it and at which try are the close's own row, carried out (there is no
+        // other record of a close); an earlier one counts no more (withdrawn: rows only grow).
+        self.local("UPDATE delivery SET state = 'taken_back' WHERE kind = 'close' AND agent_id = ?1", &[&id.as_str()]);
+        if life == "closed" {
+            let by = if by_human { "human" } else { "workriver" };
+            self.local(
+                "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, project_id, intent_id, agent_id, generation, order_no, arrival_no, state, closed_try)
+                 SELECT ?2, owner, created_at, created_at, 'close', 'local', ?3, project_id, intent_id, id, generation, 0, 0, 'effect', ?4 FROM agent WHERE id = ?1",
+                &[&id.as_str(), &workriver::ids::ThingId::new().as_str(), &by, &closed_try],
+            );
+        }
     }
 
     pub fn set_runs_model(&self, id: &AgentId, runs: Option<&str>) {

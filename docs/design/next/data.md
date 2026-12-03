@@ -519,13 +519,15 @@ the two numbers.
 | `not_made` INTEGER, default 0 | How many times an attempt was recorded for it and shown not made ([delivery.md](delivery.md) B4, row 14a). The page shows it | Row 14a, plus one |
 | `created_at`, `updated_at` | The table's own two times (section 6): `created_at` is the arrival, `updated_at` the last change of `state`. **"How long it has waited" is read from `created_at`; "held at an unconfirmed message for how long" from `updated_at` of the `handed` row.** For display only, on the keeper's clock; they order nothing | The store |
 | `reply?` | A message only, after its turn ended: `answered` / `not_answered` / `ended` ([chat.md](chat.md) section 3.2). A fact about the turn, not a state | At the turn's end |
+| `closed_try?` INTEGER | A close only: its intent's `start_try` (a manager's: its project's) when the close arrived. **An agent the user closed is started again only by a start request of the user that is newer**: what the agent row's `closed_try` said, now read from the close that says it | At arrival. Never changes |
 
 Indexes (the SQLite backend's; **[two-way]**):
 
 | Index | Finds |
 |---|---|
 | (`owner`, `agent_id`, `order_no`, `arrival_no`) where `state = 'waiting'` | **The next for this agent that fits.** Read in order; the first row whose kind fits the situation is the one. A waiting stop or answer whose object ended was made `moot` in that object's own unit (row 9), so what is passed over is short, and every message has the same condition: the read stops at the first message when the sidecar is not free |
-| (`owner`, `agent_id`) where `state in ('handed', 'taken')` | What is in progress for an agent: the one message in progress (so no second is handed), and what `owed` carries |
+| (`owner`, `agent_id`, `handed_to`) where `state in ('handed', 'taken')` | What is in progress for an agent: the one message in progress (so no second is handed), what `owed` carries, and what a pass finds handed to a generation that is dead ([runtime.md](runtime.md) section 12.4) |
+| (`owner`, `agent_id`, `generation`) where `kind = 'close'` and `state in ('waiting', 'handed')` | **The closes not ended**: whether a close of a generation arrived and is owed, and what the pass carries out for a generation the row shows closed or dead ([runtime.md](runtime.md) sections 12.4, 12.6) |
 | (`owner`, `recipient`, `project_id`, `intent_id`, `arrival_no`) where `state = 'unclaimed'` | A role's messages when it gets a holder |
 | On each table that holds things (`message`, `approval_answer`, `agent_order`): (`id`) where `void_at` is set | **The take-backs.** The keeper's reaction reads the things with `void_at` set and probes `delivery` by key for one that is `unclaimed` or `waiting` ([delivery.md](delivery.md) section 4.2). The rows are as many as take-backs were ever asked, each a click of the user. The hand and the claim do not use it: they read the one thing's `void_at` by its key |
 
@@ -543,7 +545,8 @@ Indexes (the SQLite backend's; **[two-way]**):
 | `gate_receipt` | **Stays**: a gate answer is not sent to an agent |
 | `order_receipt` | **Stays for a sweep only**: a sweep names processes and the machine's daemon carries it out. Its two columns stay ([inputs.md](inputs.md) section 1.2) |
 | `approval` (the request, `pending` / `settled`) | **Stays**: a request goes from the agent to the user and is not a delivery |
-| The fence and `close_outcome` in `agent` | **Stay**: what the user closed only the user starts again, and what a close left |
+| The fence in `agent` (`closed_by`, `closed_try`, and `closed_generation` written at a close's arrival) | **Gone** (the manager's decision from the base rules, 2026-12-03; [README](README.md) 3.4). "A close of (agent, generation) arrived and was not withdrawn" is the keeper's own close rows in `waiting`, `handed` or `effect`; who sent it is that row's sender (the user's first), its `start_try` that row's `closed_try` |
+| `closed_generation` and `close_outcome` in `agent` | **Stay**, as what a close left: written together, once per generation, when the close is accounted for |
 | `agent_position` | **Stays** |
 
 **`agent`** `+u`
@@ -562,8 +565,8 @@ Indexes (the SQLite backend's; **[two-way]**):
 | `state` | `starting` / `idle` / `working` / `blocked` / `waiting_quota` / `lost` / `stopped` / `closed` |
 | `state_since`, `quota_until?` | |
 | `started_by` | An agent id, `human`, or `workriver` |
-| `closed_by?`, `closed_generation?`, `closed_try?` | Who closed it (`human`, an agent id, `workriver`), which generation, and its intent's `start_try` at that moment. **An agent the user closed is started again only by a start request of the user that is newer**. Written in the unit that gives the close its delivery row on this side (the fence), and they stay until the next close: they are that generation's |
-| `close_outcome?` | JSON, the outcome of the close of `closed_generation` and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Emptied when the fence is written; a close is accounted for when it is set |
+| `closed_generation?`, `close_outcome?` | The generation whose close is accounted for, and its outcome, JSON, of that close and of no other: three lists, `ended`, `alive`, `unverifiable` ([runtime.md](runtime.md) section 5), each process as pid, start time and marker, so that a sweep can name it. Written together in the unit that records the close's outcome (the sidecar's `closed`, the sweep's end, the daemon's own attempt); they stay until the next close is accounted for. **Who closed it and at which `start_try` are the close's delivery row's** (`by`, `closed_try`): the row has no fence of its own |
+| `ended_turn?` INTEGER | The latest turn of the present generation whose end the row recorded (S6's `turn_ended`, S2's `idle`). It stays when the row becomes `lost`, so a lost connection does not erase that the turn ended, and a stop of that turn is `moot` `turn_ended` from it ([inputs.md](inputs.md) section 2.4). Emptied when a new generation is claimed |
 
 A start writes the row as `starting` with its new generation **before** anything is spawned:
 that row is the launch's claim. A user's or teamlead's close while it is `starting` is a
@@ -605,6 +608,7 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `route` | (`machine_id`, `ssh`): how this machine reaches that one |
 | `sync_state` | Per stream and peer: the last error, for the page |
 | `agent_position` | `agents`' own, from N2: per agent (`agent_id`), the `generation` and the `seq` of the last sidecar notice applied, written in the last unit that notice needs. A notice at or below it is not applied again, and a new binding asks the sidecar for what follows it ([sidecar.md](sidecar.md) section 3.5). A new generation starts at 0, while the sidecar's file and its `seq` run on across generations: a sidecar sends only the rows of its own generation, so a position of 0 never brings an earlier generation's `stopped` or `closed` |
+| `agent_stuck` | `agents`' own: per agent (`agent_id`), the `generation` and `seq` of the sidecar report its bindings ended on, how many `bindings` in a row did, and the `error`. From the third, the bindings of that generation ask for no events while the position is below that `seq`, and the agent shows the report ([sidecar.md](sidecar.md) section 3.5). A daemon that starts sets every count to 0. A row, not the consumer's memory, so that a binding's end that the consumer forgets still counts |
 | `delivery_seen` | The SQLite adapter of `delivery`: how far arrival has looked, so that it reads no history again. **A take-back is not behind this bound**: `void_at` is an update of a row that may have arrived long ago, and it is read by the two reads of delivery.md section 4.2. One row per synced table that holds things (`message`, `approval_answer`, `agent_order`) and source: for what was written in P, the `ord` through which every thing that names this side has its delivery row; for messages of a machine stream, the local rowid of `message` through which the same holds. A row above the bound that names this side and has no delivery row is what arrives next, in that order |
 
 `delivery` registers `delivery_seen` as derived. It decides nothing: a whole-content apply

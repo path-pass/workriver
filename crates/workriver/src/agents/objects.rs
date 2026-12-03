@@ -1,15 +1,16 @@
 //! `agents`' answer to the delivery module's [`Objects`] (delivery.md section 2, "the object
-//! is gone when", and 4.1's reasons): an agent's present generation, its fence, its turn, and
-//! a role's holder, as this side's rows show them; and the fence itself (inputs.md 2.4), which
-//! is the agent's row. What only `inputs` holds (an answer's request, a take-back of a thing
-//! with a row of its own) it asks of [`Others`].
+//! is gone when", and 4.1's reasons): an agent's present generation, whether it is closed
+//! (a close of it arrived, which is the keeper's own rows: [`super::Closes`]), its turn, a
+//! role's holder, and a close's start counter, as this side's rows show them. It only reads.
+//! What only `inputs` holds (an answer's request, a take-back of a thing with a row of its
+//! own) it asks of [`Others`].
 
 use workriver_chat::{ChatStore, Recipient};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::Own;
-use super::{Agent, AgentState, AgentsStore, By, Others, Role, fence, start_try};
-use crate::delivery::{Answer, Delivery, Kind, Object, Objects, Reason, Sender};
+use super::{Agent, AgentState, AgentsStore, Others, Role, closes, keeper, start_try};
+use crate::delivery::{Answer, Delivery, DeliveryStore, Kind, Object, Objects, Reason};
 use crate::ids::{AgentId, MachineId};
 use crate::projects::ProjectsStore;
 use crate::work::{self, TeamState, WorkStore};
@@ -24,16 +25,7 @@ pub struct AgentObjects<'a, B: workriver_unit::Backend> {
     pub others: &'a dyn Others<B>,
 }
 
-/// Who a close's sender is, as the fence records it.
-fn by(s: &Sender) -> By {
-    match s {
-        Sender::User => By::Human,
-        Sender::Agent(a) => By::Agent(a.clone()),
-        Sender::System => By::Workriver,
-    }
-}
-
-impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore> AgentObjects<'_, B> {
+impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> AgentObjects<'_, B> {
     /// The holder of a role (delivery.md 4.1): the agent with that role on this side whose
     /// present generation has no close arrived; none otherwise.
     fn holder(&self, view: &B::View<'_>, d: &Delivery, role: &Recipient) -> Result<Option<Agent>, Fault> {
@@ -48,7 +40,18 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore> AgentObjects<'_, B>
             },
             _ => None,
         };
-        Ok(a.filter(|a| !a.fenced() && a.state != AgentState::Closed))
+        match a {
+            Some(a) if a.state != AgentState::Closed && !closes(self.b, view, &a)?.closed() => Ok(Some(a)),
+            _ => Ok(None),
+        }
+    }
+
+    /// The team of the intent a role's message is in is stopped (its intent abandoned or gone).
+    fn intent_stopped(&self, view: &B::View<'_>, d: &Delivery) -> Result<bool, Fault> {
+        Ok(match &d.intent {
+            Some(i) => work::team(self.b, view, i, self.me)?.is_some_and(|t| t.state == TeamState::Stopped),
+            None => false,
+        })
     }
 
     fn team_stopped(&self, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
@@ -59,7 +62,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore> AgentObjects<'_, B>
     }
 }
 
-impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore> Objects<B> for AgentObjects<'_, B> {
+impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore> Objects<B> for AgentObjects<'_, B> {
     fn object(&self, view: &B::View<'_>, d: &Delivery) -> Result<Object, Fault> {
         let role = matches!(d.recipient, Some(Recipient::Teamlead | Recipient::Manager));
         let named: Option<AgentId> = match (&d.agent, &d.recipient) {
@@ -67,6 +70,8 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore> Objects<B> for Agen
             (None, Some(Recipient::Agent(a))) => Some(a.clone()),
             (None, Some(r @ (Recipient::Teamlead | Recipient::Manager))) => match self.holder(view, d, r)? {
                 Some(h) => Some(h.id),
+                // Row 9: a teamlead's intent is abandoned (its team stopped): no holder comes.
+                None if *r == Recipient::Teamlead && self.intent_stopped(view, d)? => return Ok(Object::Gone(vec![Reason::IntentAbandoned])),
                 None => return Ok(Object::NoHolder),
             },
             _ => None,
@@ -85,23 +90,32 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore> Objects<B> for Agen
             });
         }
         let mut gone = Vec::new();
-        if a.fenced() || a.state == AgentState::Closed {
+        if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() {
             gone.push(Reason::AgentClosed);
         }
         if generation != present {
             gone.push(moved);
         }
         match d.kind {
-            // A stop's turn runs while the row's turn is it and the row is working or blocked.
+            // A stop's turn is over only by an end the row records (inputs.md 2.4): a later
+            // turn, that turn's end recorded, or the generation known dead. A row lost, starting
+            // or waiting for quota does not say: the stop waits.
             Kind::Stop => {
                 let turn = d.turn.unwrap_or(0);
                 if turn > a.turn {
                     gone.push(Reason::NoTarget);
-                } else if turn < a.turn || !matches!(a.state, AgentState::Working | AgentState::Blocked) {
+                } else if turn < a.turn || a.ended_turn.is_some_and(|e| e >= turn) || a.state == AgentState::Stopped {
                     gone.push(Reason::TurnEnded);
                 }
             }
-            Kind::Answer => gone.extend(self.others.request_gone(view, d)?),
+            Kind::Answer => {
+                if let Some(r) = d.request
+                    && crate::delivery::answered(self.b, view, &keeper(&a), &a.id, generation, r)?
+                {
+                    gone.push(Reason::AlreadyAnswered);
+                }
+                gone.extend(self.others.request_gone(view, d)?);
+            }
             Kind::Message if self.team_stopped(view, &a)? => gone.push(Reason::IntentAbandoned),
             _ => {}
         }
@@ -126,35 +140,12 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + ChatStore> Objects<B> for Agen
         self.others.answer(view, d)
     }
 
-    /// The fence of the close's generation, in the arrival's unit. A close of the user's takes
-    /// over a fence not yet accounted for, and records the start counter as it stands now, so
-    /// a later close of the user's is never lost behind an earlier one (runtime.md 12.4).
-    fn fence(&self, unit: &mut B::Unit<'_>, close: &Delivery) -> Result<(), Fault> {
-        let (Some(id), Some(g)) = (&close.agent, close.generation) else { return Err(Fault::new(FaultKind::Broken, format!("the close {} names no agent and generation", close.thing))) };
-        let Some(mut a) = self.b.agent(O, B::view(unit), id)?.filter(|a| a.generation == g) else { return Ok(()) };
-        let who = by(&close.by);
-        if a.fenced() {
-            if who == By::Human && a.closed_by != Some(By::Human) {
-                a.closed_by = Some(By::Human);
-                a.closed_try = start_try(self.b, B::view(unit), &a).map_err(fault)?;
-                self.b.update_agent(O, unit, &a)?;
-            }
-            return Ok(());
+    fn start_try(&self, view: &B::View<'_>, close: &Delivery) -> Result<Option<i64>, Fault> {
+        let Some(id) = &close.agent else { return Ok(None) };
+        match self.b.agent(O, view, id)? {
+            Some(a) => start_try(self.b, view, &a).map_err(fault),
+            None => Ok(None),
         }
-        fence(self.b, unit, a, who).map(drop).map_err(fault)
-    }
-
-    /// Lifts the fence of a close taken back before anything of it was attempted (row 8).
-    fn unfence(&self, unit: &mut B::Unit<'_>, close: &Delivery) -> Result<(), Fault> {
-        let (Some(id), Some(g)) = (&close.agent, close.generation) else { return Ok(()) };
-        let Some(mut a) = self.b.agent(O, B::view(unit), id)? else { return Ok(()) };
-        if a.closed_generation != Some(g) || a.close_outcome.is_some() {
-            return Ok(());
-        }
-        a.closed_by = None;
-        a.closed_generation = None;
-        a.closed_try = None;
-        self.b.update_agent(O, unit, &a)
     }
 }
 

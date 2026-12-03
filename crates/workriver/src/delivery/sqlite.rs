@@ -24,7 +24,7 @@ const DELIVERY: Table = Table {
     name: "delivery",
     columns: &[
         "thing_id", "owner", "created_at", "updated_at", "kind", "origin", "by", "recipient", "project_id", "intent_id", "agent_id", "generation", "turn", "request", "at_message", "order_no", "arrival_no", "state",
-        "reason", "handed_to", "not_made", "reply", "taken_in",
+        "reason", "handed_to", "not_made", "reply", "taken_in", "closed_try",
     ],
     key: &["thing_id", "owner"],
     streams: Streams::Either,
@@ -49,7 +49,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              project_id TEXT NOT NULL, intent_id TEXT, agent_id TEXT,
              generation INTEGER, turn INTEGER, request INTEGER, at_message TEXT,
              order_no INTEGER NOT NULL, arrival_no INTEGER NOT NULL,
-             state TEXT NOT NULL, reason TEXT, handed_to INTEGER, not_made INTEGER NOT NULL DEFAULT 0, reply TEXT, taken_in INTEGER,
+             state TEXT NOT NULL, reason TEXT, handed_to INTEGER, not_made INTEGER NOT NULL DEFAULT 0, reply TEXT, taken_in INTEGER, closed_try INTEGER,
              PRIMARY KEY (thing_id, owner));
          CREATE INDEX delivery_waiting ON delivery(owner, agent_id, order_no, arrival_no) WHERE state = 'waiting';
          CREATE INDEX delivery_object ON delivery(owner, agent_id, kind, generation, turn, request, state, arrival_no);
@@ -57,6 +57,8 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX delivery_unclaimed ON delivery(owner, recipient, project_id, intent_id, arrival_no) WHERE state = 'unclaimed';
          CREATE INDEX delivery_turn ON delivery(owner, agent_id, handed_to, taken_in, arrival_no) WHERE taken_in IS NOT NULL;
          CREATE INDEX delivery_movable ON delivery(owner, arrival_no) WHERE kind = 'message' AND state IN ('waiting', 'unclaimed');
+         CREATE INDEX delivery_in_progress ON delivery(owner, agent_id, handed_to) WHERE state IN ('handed', 'taken');
+         CREATE INDEX delivery_open_close ON delivery(owner, agent_id, generation) WHERE kind = 'close' AND state IN ('waiting', 'handed');
          CREATE TABLE delivery_attempt(
              thing_id TEXT NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
              PRIMARY KEY (thing_id, owner, agent_id, generation));
@@ -67,10 +69,10 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-const COLUMNS: &str = "thing_id, owner, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, reply, taken_in";
+const COLUMNS: &str = "thing_id, owner, kind, origin, by, recipient, project_id, intent_id, agent_id, generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, reply, taken_in, closed_try";
 
 /// The same columns of the row `d` (for a read that joins another table).
-const D_COLUMNS: &str = "d.thing_id, d.owner, d.kind, d.origin, d.by, d.recipient, d.project_id, d.intent_id, d.agent_id, d.generation, d.turn, d.request, d.at_message, d.order_no, d.arrival_no, d.state, d.reason, d.handed_to, d.not_made, d.reply, d.taken_in";
+const D_COLUMNS: &str = "d.thing_id, d.owner, d.kind, d.origin, d.by, d.recipient, d.project_id, d.intent_id, d.agent_id, d.generation, d.turn, d.request, d.at_message, d.order_no, d.arrival_no, d.state, d.reason, d.handed_to, d.not_made, d.reply, d.taken_in, d.closed_try";
 
 /// A list of states as SQL, from their codes (constants of this module, never input).
 fn states_sql(states: &[State]) -> String {
@@ -128,6 +130,7 @@ struct Raw {
     not_made: u32,
     reply: Option<String>,
     taken_in: Option<u32>,
+    closed_try: Option<i64>,
 }
 
 fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
@@ -153,6 +156,7 @@ fn raw(r: &Row<'_>) -> rusqlite::Result<Raw> {
         not_made: r.get(18)?,
         reply: r.get(19)?,
         taken_in: r.get(20)?,
+        closed_try: r.get(21)?,
     })
 }
 
@@ -184,6 +188,7 @@ fn delivery(r: Raw) -> Result<Delivery, Fault> {
         not_made: r.not_made,
         reply: r.reply.as_deref().map(|c| REPLIES.iter().find(|(_, x)| *x == c).map(|(r, _)| *r).ok_or_else(|| broken("a reply"))).transpose()?,
         taken_in: r.taken_in,
+        closed_try: r.closed_try,
     })
 }
 
@@ -209,8 +214,8 @@ impl Port for Sqlite {
         unit.conn()
             .prepare_cached(&format!(
                 "INSERT INTO delivery(thing_id, owner, created_at, updated_at, kind, origin, by, recipient, project_id, intent_id, agent_id,
-                                      generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, reply, taken_in)
-                 VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
+                                      generation, turn, request, at_message, order_no, arrival_no, state, reason, handed_to, not_made, reply, taken_in, closed_try)
+                 VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"
             ))
             .and_then(|mut st| {
                 st.execute(params![
@@ -235,6 +240,7 @@ impl Port for Sqlite {
                     d.not_made,
                     d.reply.map(reply_code),
                     d.taken_in,
+                    d.closed_try,
                 ])
             })
             .map_err(fault)?;
@@ -363,6 +369,53 @@ impl Port for Sqlite {
             ),
             params![owner(side), agent.as_str(), generation, turn, after.unwrap_or(i64::MIN), limit],
         )
+    }
+
+    fn owing(&self, _: Own, view: &View<'_>, side: &Side, after: Option<(&AgentId, u32)>, limit: u32) -> Result<Vec<(AgentId, u32)>, Fault> {
+        let (a, g) = after.map_or((String::new(), -1), |(a, g)| (a.to_string(), i64::from(g)));
+        let mut st = view
+            .conn()
+            .prepare_cached(
+                "SELECT agent_id, g FROM (
+                   SELECT agent_id, handed_to AS g FROM delivery WHERE owner = ?1 AND state IN ('handed', 'taken') AND kind <> 'close' AND handed_to IS NOT NULL
+                   UNION
+                   SELECT agent_id, generation AS g FROM delivery WHERE owner = ?1 AND kind = 'close' AND state IN ('waiting', 'handed'))
+                 WHERE agent_id IS NOT NULL AND g IS NOT NULL AND (agent_id, g) > (?2, ?3)
+                 ORDER BY agent_id, g LIMIT ?4",
+            )
+            .map_err(fault)?;
+        let pairs = st
+            .query_map(params![owner(side), a, g, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .map_err(fault)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(fault)?;
+        pairs.into_iter().map(|(a, g)| Ok((parsed(&a, AgentId::parse, "an agent id")?, u32::try_from(g).map_err(|_| broken("a generation"))?))).collect()
+    }
+
+    fn roles_unclaimed(&self, _: Own, view: &View<'_>, side: &Side, after: Option<&(Recipient, ProjectId, Option<IntentId>)>, limit: u32) -> Result<Vec<(Recipient, ProjectId, Option<IntentId>)>, Fault> {
+        let (r, p, i) = after.map_or((String::new(), String::new(), String::new()), |(r, p, i)| (r.code().to_string(), p.to_string(), i.as_ref().map_or(String::new(), |i| i.to_string())));
+        let mut st = view
+            .conn()
+            .prepare_cached(
+                "SELECT DISTINCT recipient, project_id, intent_id FROM delivery
+                  WHERE owner = ?1 AND state = 'unclaimed' AND recipient IS NOT NULL AND (recipient, project_id, ifnull(intent_id, '')) > (?2, ?3, ?4)
+                  ORDER BY recipient, project_id, ifnull(intent_id, '') LIMIT ?5",
+            )
+            .map_err(fault)?;
+        let rows = st
+            .query_map(params![owner(side), r, p, i, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))
+            .map_err(fault)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter()
+            .map(|(r, p, i)| {
+                Ok((
+                    Recipient::from_code(&r).ok_or_else(|| broken("a recipient"))?,
+                    parsed(&p, ProjectId::parse, "a project id")?,
+                    i.as_deref().map(|i| parsed(i, IntentId::parse, "an intent id")).transpose()?,
+                ))
+            })
+            .collect()
     }
 
     fn withdrawn(&self, _: Own, view: &View<'_>, side: &Side, limit: u32) -> Result<Vec<Delivery>, Fault> {

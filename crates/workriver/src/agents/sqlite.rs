@@ -8,7 +8,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Quota, Reminder};
+use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Quota, Reminder, Stuck};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -16,8 +16,8 @@ const AGENT: Table = Table {
     name: "agent",
     columns: &[
         "id", "owner", "created_at", "updated_at", "project_id", "intent_id", "role", "name", "harness", "model", "dir", "runs_model", "runs_version", "session",
-        "generation", "turn", "state", "state_since", "quota_until", "started_by", "closed_by", "closed_generation", "closed_try", "close_outcome", "start_error",
-        "launch_try", "blind_task_id",
+        "generation", "turn", "state", "state_since", "quota_until", "started_by", "closed_generation", "close_outcome", "start_error",
+        "launch_try", "blind_task_id", "ended_turn",
     ],
     key: &["id"],
     streams: Streams::Machine,
@@ -43,8 +43,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, name TEXT NOT NULL, harness TEXT NOT NULL, model TEXT,
             dir TEXT NOT NULL, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
-            state TEXT NOT NULL, state_since TEXT NOT NULL, quota_until TEXT, started_by TEXT NOT NULL, closed_by TEXT,
-            closed_generation INTEGER, closed_try INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT);
+            state TEXT NOT NULL, state_since TEXT NOT NULL, quota_until TEXT, started_by TEXT NOT NULL,
+            closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER);
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(owner, state);
@@ -56,7 +56,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE reminder(
             subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL, owner TEXT NOT NULL,
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since, owner));
-         CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, seq INTEGER NOT NULL);",
+         CREATE TABLE agent_position(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, seq INTEGER NOT NULL);
+         CREATE TABLE agent_stuck(agent_id TEXT NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, seq INTEGER NOT NULL, bindings INTEGER NOT NULL, error TEXT NOT NULL);",
     )
 }
 
@@ -135,12 +136,12 @@ fn by(table: &str, s: &str) -> Result<By, Fault> {
 
 // --- agent ---
 
-const AGENT_COLUMNS: &str = "id, owner, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, quota_until, started_by, closed_by, closed_generation, closed_try, close_outcome, start_error, launch_try, blind_task_id";
+const AGENT_COLUMNS: &str = "id, owner, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, quota_until, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn";
 
 struct AgentRow(Vec<Value>);
 
 fn agent_row(r: &Row<'_>) -> SqlResult<AgentRow> {
-    (0..25).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
+    (0..24).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
 }
 
 fn text(table: &str, v: &Value) -> Result<String, Fault> {
@@ -205,13 +206,12 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
         state_since: parse_time(T, &text(T, &v[15])?)?,
         quota_until: opt_text(T, &v[16])?,
         started_by: by(T, &text(T, &v[17])?)?,
-        closed_by: opt_text(T, &v[18])?.map(|b| by(T, &b)).transpose()?,
-        closed_generation: opt_int(T, &v[19])?.map(|g| u32_of(T, g)).transpose()?,
-        closed_try: opt_int(T, &v[20])?,
-        close_outcome: opt_text(T, &v[21])?,
-        start_error: opt_text(T, &v[22])?,
-        launch_try: opt_int(T, &v[23])?,
-        blind: opt_text(T, &v[24])?.map(|t| id(T, &t, TaskId::parse)).transpose()?,
+        closed_generation: opt_int(T, &v[18])?.map(|g| u32_of(T, g)).transpose()?,
+        close_outcome: opt_text(T, &v[19])?,
+        start_error: opt_text(T, &v[20])?,
+        launch_try: opt_int(T, &v[21])?,
+        blind: opt_text(T, &v[22])?.map(|t| id(T, &t, TaskId::parse)).transpose()?,
+        ended_turn: opt_int(T, &v[23])?.map(|t| u32_of(T, t)).transpose()?,
     })
 }
 
@@ -276,8 +276,8 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO agent(id, owner, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session,
-                        generation, turn, state, state_since, quota_until, started_by, closed_by, closed_generation, closed_try, close_outcome, start_error, launch_try, blind_task_id)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+                        generation, turn, state, state_since, quota_until, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
                 ),
                 params![
                     a.id.as_str(),
@@ -298,13 +298,12 @@ impl Port for Sqlite {
                     time(a.state_since),
                     a.quota_until,
                     by_text(&a.started_by),
-                    a.closed_by.as_ref().map(by_text),
                     a.closed_generation,
-                    a.closed_try,
                     a.close_outcome,
                     a.start_error,
                     a.launch_try,
                     a.blind.as_ref().map(|t| t.as_str()),
+                    a.ended_turn,
                 ],
             )
             .map_err(fault)?;
@@ -318,9 +317,9 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
-                        generation = ?9, turn = ?10, state = ?11, state_since = ?12, quota_until = ?13, started_by = ?14, closed_by = ?15,
-                        closed_generation = ?16, closed_try = ?17, close_outcome = ?18, start_error = ?19, launch_try = ?21
-                     WHERE id = ?1 AND owner = ?20"
+                        generation = ?9, turn = ?10, state = ?11, state_since = ?12, quota_until = ?13, started_by = ?14,
+                        closed_generation = ?15, close_outcome = ?16, start_error = ?17, launch_try = ?19, ended_turn = ?20
+                     WHERE id = ?1 AND owner = ?18"
                 ),
                 params![
                     a.id.as_str(),
@@ -337,13 +336,12 @@ impl Port for Sqlite {
                     time(a.state_since),
                     a.quota_until,
                     by_text(&a.started_by),
-                    a.closed_by.as_ref().map(by_text),
                     a.closed_generation,
-                    a.closed_try,
                     a.close_outcome,
                     a.start_error,
                     unit.owner(),
                     a.launch_try,
+                    a.ended_turn,
                 ],
             )
             .map_err(fault)?;
@@ -508,6 +506,35 @@ impl Port for Sqlite {
             .prepare_cached("INSERT INTO agent_position(agent_id, generation, seq) VALUES (?1, ?2, ?3) ON CONFLICT(agent_id) DO UPDATE SET generation = excluded.generation, seq = excluded.seq")
             .and_then(|mut st| st.execute(params![agent.as_str(), generation, seq]))
             .map_err(fault)?;
+        Ok(())
+    }
+
+    fn stuck(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault> {
+        view.conn()
+            .prepare_cached("SELECT generation, seq, bindings, error FROM agent_stuck WHERE agent_id = ?1")
+            .and_then(|mut st| st.query_row(params![agent.as_str()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?))).optional())
+            .map_err(fault)?
+            .map(|(g, s, b, error)| {
+                let bad = |what| broken("agent_stuck", what);
+                Ok(Stuck { generation: u32::try_from(g).map_err(|_| bad("a generation"))?, seq: u64::try_from(s).map_err(|_| bad("a seq"))?, bindings: u32::try_from(b).map_err(|_| bad("a count"))?, error })
+            })
+            .transpose()
+    }
+
+    fn put_stuck(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, s: &Stuck) -> Result<(), Fault> {
+        let seq = i64::try_from(s.seq).map_err(|_| Fault::new(FaultKind::Refused, format!("an event position {} past what is stored", s.seq)))?;
+        unit.conn()
+            .prepare_cached(
+                "INSERT INTO agent_stuck(agent_id, generation, seq, bindings, error) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(agent_id) DO UPDATE SET generation = excluded.generation, seq = excluded.seq, bindings = excluded.bindings, error = excluded.error",
+            )
+            .and_then(|mut st| st.execute(params![agent.as_str(), s.generation, seq, s.bindings, s.error]))
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn clear_stuck(&self, _: Own, unit: &mut Unit<'_>) -> Result<(), Fault> {
+        unit.conn().execute("UPDATE agent_stuck SET bindings = 0", []).map_err(fault)?;
         Ok(())
     }
 

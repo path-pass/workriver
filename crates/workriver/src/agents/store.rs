@@ -78,12 +78,11 @@ pub struct Agent {
     pub state_since: SystemTime,
     pub quota_until: Option<String>,
     pub started_by: By,
-    /// Who closed it, which generation, and the start counter of its intent (or of its
-    /// project, for a manager) at that moment: written when a close is accepted (the fence).
-    pub closed_by: Option<By>,
+    /// The generation the last close carried out was of, and what it ended and what it left
+    /// (JSON): written together when that close is accounted for (S7, or the sweep's
+    /// outcome), never at a close's arrival. Who closed it and at which try are the close's
+    /// own delivery rows (runtime.md 12.4).
     pub closed_generation: Option<u32>,
-    pub closed_try: Option<i64>,
-    /// JSON: what the close ended and what it left. None until the close is accounted for.
     pub close_outcome: Option<String>,
     /// Why the last launch failed, as the harness said it; emptied when a new generation is
     /// claimed (data.md 6.2).
@@ -95,28 +94,17 @@ pub struct Agent {
     /// The blind review its row was made for (T6a): written when the row is made, never
     /// changed.
     pub blind: Option<TaskId>,
+    /// The latest turn of the present generation whose end the row recorded (S6, or S2's
+    /// `idle`). `state` says it too while the row is `idle`; this stays when the row becomes
+    /// `lost`, so a lost connection does not erase what the row knew of its turn. Emptied with
+    /// a new generation (data.md 6.2).
+    pub ended_turn: Option<u32>,
 }
 
 impl Agent {
-    /// A close of this generation was accepted: the fence (inputs.md 2.4).
-    pub fn fenced(&self) -> bool {
-        self.closed_generation == Some(self.generation)
-    }
-
-    /// The fence is down and the close is not accounted for yet: a close is owed.
-    pub fn close_owed(&self) -> bool {
-        self.fenced() && self.close_outcome.is_none()
-    }
-
     /// The close of this generation is accounted for: its outcome is recorded.
     pub fn accounted(&self) -> bool {
-        self.fenced() && self.close_outcome.is_some()
-    }
-
-    /// The present generation is known dead with no close owed, or closed with its close
-    /// accounted for: only then may a new generation be claimed (runtime.md 12.4).
-    pub fn claimable(&self) -> bool {
-        (self.state == AgentState::Stopped && !self.close_owed()) || (self.state == AgentState::Closed && self.accounted())
+        self.closed_generation == Some(self.generation) && self.close_outcome.is_some()
     }
 }
 
@@ -221,6 +209,32 @@ pub trait Port: Backend {
     /// `seq` of the last event row applied. A local table (data.md 6.3): written in the unit
     /// of whichever side the notice's entry needs.
     fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<(u32, u64)>, Fault>;
+    /// The report of `agent`'s sidecar that its bindings ended on (sidecar.md 3.5), if any.
+    fn stuck(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Stuck>, Fault>;
+    fn put_stuck(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, stuck: &Stuck) -> Result<(), Fault>;
+    /// Every count of [`AgentsStore::stuck`] starts again (a daemon's start).
+    fn clear_stuck(&self, own: Own, unit: &mut Self::Unit<'_>) -> Result<(), Fault>;
     fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, generation: u32, seq: u64) -> Result<(), Fault>;
     fn watch(&self, own: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>);
+}
+
+/// A report of a sidecar that could not be applied, and how many bindings in a row ended on
+/// it (sidecar.md 3.5): from the third, its events are not asked again until the daemon
+/// starts again. A local row, `agents`' own, beside the position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stuck {
+    pub generation: u32,
+    pub seq: u64,
+    pub bindings: u32,
+    pub error: String,
+}
+
+impl Stuck {
+    /// Bindings in a row that ended on one report before its events are not asked.
+    pub const BINDINGS: u32 = 3;
+
+    /// Whether the events of `generation`'s bindings from `position` are not asked.
+    pub fn holds(&self, generation: u32, position: u64) -> bool {
+        self.generation == generation && self.seq > position && self.bindings >= Stuck::BINDINGS
+    }
 }

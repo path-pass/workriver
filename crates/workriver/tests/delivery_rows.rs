@@ -61,12 +61,12 @@ fn row_05_a_death_leaves_an_unclaimed_message() {
 }
 
 #[test]
-fn row_06_arrival_gives_the_row_and_a_close_fences() {
+fn row_06_arrival_gives_the_row_and_a_close_ends_what_waits_for_the_agent() {
     let c = to("6", None, M, Event::Arrive { void: false, object: Object::There(agent()) });
-    assert_eq!((c.to, c.agent.clone(), c.fence, c.more), (Some(Waiting), Some(Some(agent())), false, true));
+    assert_eq!((c.to, c.agent.clone(), c.agent_closed, c.more), (Some(Waiting), Some(Some(agent())), false, true));
     assert_eq!(to("6", None, M, Event::Arrive { void: false, object: Object::NoHolder }).to, Some(Unclaimed));
     let c = to("6", None, C, Event::Arrive { void: false, object: Object::There(agent()) });
-    assert_eq!((c.to, c.fence), (Some(Waiting), true), "a close waits and fences in its arrival's unit");
+    assert_eq!((c.to, c.agent_closed), (Some(Waiting), true), "a close waits, and what waits for its agent ends in its arrival's unit");
 }
 
 #[test]
@@ -79,13 +79,13 @@ fn row_06a_arrival_of_a_thing_whose_object_is_gone() {
 #[test]
 fn row_06b_arrival_with_a_take_back_asked() {
     let c = to("6b", None, C, Event::Arrive { void: true, object: Object::There(agent()) });
-    assert_eq!((c.to, c.fence, c.notify), (Some(TakenBack), false, false), "a close taken back fences nothing");
+    assert_eq!((c.to, c.agent_closed, c.notify), (Some(TakenBack), false, false), "a close taken back closes nothing");
 }
 
 #[test]
 fn row_06c_a_close_of_a_closed_generation_is_known_true() {
     let c = to("6c", None, C, Event::Arrive { void: false, object: Object::Done });
-    assert_eq!((c.to, c.fence), (Some(Effect), false));
+    assert_eq!((c.to, c.agent_closed), (Some(Effect), false));
     let inherited = to("6c", Some(Waiting), C, Event::CloseDone);
     assert_eq!((inherited.to, inherited.settle), (Some(Effect), false), "a completion it inherits settles nothing of its own");
     assert!(step(Some(Waiting), M, &Event::CloseDone, &user()).is_none());
@@ -103,7 +103,7 @@ fn row_07_a_take_hands_and_records_the_generation() {
 fn row_08_a_waiting_thing_taken_back() {
     assert_eq!(to("8", Some(Waiting), A, Event::TakeBack).to, Some(TakenBack));
     let c = to("8", Some(Waiting), C, Event::TakeBack);
-    assert_eq!((c.to, c.unfence), (Some(TakenBack), true));
+    assert_eq!((c.to, c.rows.clone()), (Some(TakenBack), vec!["8"]), "a close taken back writes its state and nothing else");
 }
 
 #[test]

@@ -24,7 +24,8 @@ use node::daemon::*;
 use node::doc::{DocRow, rows};
 use serde_json::{Value, json};
 use workriver::access::Role;
-use workriver::agents::{AgentState, Event};
+use workriver::agents::{self, AgentState, Event};
+use workriver_unit::Backend;
 use workriver::delivery::{Delivery, Kind, Order, Reason, State};
 use workriver::ids::ThingId;
 use workriver_chat::Who;
@@ -1009,8 +1010,13 @@ impl History {
         }
     }
 
+    /// A close of the present generation arrived (its own delivery rows say so), or one was
+    /// carried out.
     fn fenced(&self) -> bool {
-        self.w.t.agent(&self.w.t.x()).closed_generation == Some(self.w.g.get())
+        let x = self.w.t.x();
+        let a = self.w.t.agent(&x);
+        let b = self.w.t.k.w.n.b;
+        b.read(|v| agents::closes_of(b, v, &a, self.w.g.get())).unwrap().closed()
     }
 
     /// The generation is over (its sidecar exited, or was killed): the daemon reads its file,
