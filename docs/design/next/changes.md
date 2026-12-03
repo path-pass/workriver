@@ -171,6 +171,20 @@ branch, archive and restore, the record card of a start).
 | A line's branch | Not checked | Checked when written: never its base; `feat/`, `fix/`, `chore/` or `spike/` and a name. No kind column: the prefix is the kind | R §5.3; permissions.md T2 |
 | A spike | Not there | A line whose branch is `spike/…`. `merge request` refuses it; it is closed with what was learned | R §5.3, §5.6; permissions.md T12 |
 
+**After revision 3.5: the user's decisions 136 and 138 to 143** (the page and its client),
+and N4's plan.
+
+| What | Before | Now | Where |
+|---|---|---|---|
+| A desktop shell | "Not in N4" (page.md 16); Tauri a candidate, not decided | In N4: a Tauri 2 window that loads the page from the daemon and holds nothing of the product (decisions 138, 140) | client.md; R §8 |
+| A terminal | None anywhere in the new system | None on the page, as before. The client has one of its own: the user's plain login shell in a pty the client owns, reachable by the client's bundled view alone (decisions 139, 142) | client.md §4 |
+| How the page gets data | Through the API, not stated as a rule | Only through `/api`, on the origin that serves its files; no mock inside the page (decision 141) | page.md 17 (P7), 21.1 |
+| The daemon not running | Not said | The client says so and can start it (decision 142) | client.md §3 |
+| Packages | Not said | Two: the core everywhere, the client where a window is wanted (decision 143) | client.md §5 |
+| A bare URL in a message | The present rule's own pattern | The earlier of the CJK boundary rule and a library's answer (decision 136) | page.md 2, 21.4 |
+| N4's plan | One row of R §9.2 | page.md section 21: the slices, the local API by slice, the four changes to fixed files (three reads and a field in chat.md 4; notices that say where in code.md 4.5; permissions.md R24 widened; presentation.md's colour roles), each written into its file by the slice that builds it | page.md 21 |
+| Who builds `inputs`, the output reads and `head` | N1 (never built) and N2.5 | N4's slices A2 and A4, on the fake harness; N2.5 has no daemon work left | page.md 21.1; sidecar.md 14.1 |
+
 # Revision 3.4
 
 One thing: the user's decision 57. **A project may have several repositories.** A project

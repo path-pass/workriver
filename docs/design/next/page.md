@@ -6,6 +6,8 @@ inputs of 2026-12-02. A design for confirmation. No implementation.** The main d
 lives, what the user sees of everything sent to an agent, the cards, an agent's line and its
 output, the machines, "needs you", the names the page and the agents share, what the page
 asks of the local API, how the page meets [perf.md](perf.md), and what N4 does not do.
+**Section 21 is N4's plan**: the slices in order, the local API by slice, what is real
+before the real harnesses, the acceptance; the desktop client is [client.md](client.md).
 Where the user's decisions changed another file, this branch changed it too, and section
 20 lists those files; what the page needs of another file and has not changed there is a
 requirement of section 19. Where the files leave the page's behaviour open, it proposes,
@@ -164,7 +166,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 |---|---|---|
 | `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). **Two roles change meaning.** Orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed, cannot complete or cannot be reached" (a machine offline is orange everywhere, section 4). Violet (`--you`, "waiting for you, and what you picked") changes only in "picked": **violet marks where you act**: what waits for you, and the primary action (the primary button, a switch's picked choice, a link). What is picked (a row, a node's ring, a file, picked lines) and the focus ring take the ink mark (`--ink`; on the dark left column its own ink), section 4. `presentation.md` changes with N4 (section 19, item 13) | No terminal; colour means state, violet where you act (the user, 2026-12-03) |
 | `ui/primitives/` (shadcn on Radix), `ui/Icon`, `ui/Tip`, `ui/CopyButton`, `ui/DraftField` | **Kept** | Material |
-| `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram | Messages are Markdown |
+| `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram. **A bare URL's end** (decision 136) is the earlier of the present CJK boundary rule and a library's answer, with no URL pattern of our own (21.4) | Messages are Markdown |
 | `attachments/` (Thumbs, Viewer) | **Kept**, reading through R16 | A file belongs to its message |
 | `i18n/` with English, Chinese, Japanese | **Kept**, all three in step (CLAUDE.md) | Rule |
 | `lib/` (`useResize`, `storage`, `text-drafts`) | **Kept** | Column widths; drafts survive a reload |
@@ -178,7 +180,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 | `attention/` (Needs you, the sound) | **Changed** (section 7.4); the sound kept as today (section 18) | New sources |
 | `agents/Agents.tsx`, `agents/Mark.tsx` | **Changed**: the middle's agents view (section 5.3); the mark kept | New states |
 | `machines/Machines.tsx`, `Settings.tsx` | **Changed**: the middle's machines (section 6.2); settings keep theme, language, sound | New content |
-| `agents/TerminalView.tsx`, `agents/Gate.tsx`, `@xterm/xterm` | **Dropped** | No terminal |
+| `agents/TerminalView.tsx`, `agents/Gate.tsx`, `@xterm/xterm` | **Dropped** from the page | No agent has a terminal. The desktop client's own terminal (decision 139) is not the page's and the page cannot reach it ([client.md](client.md) section 4) |
 | `workspace/`, `planning/Seat`, `StartManager`, `Templates`, `Sort`, `Merge`, `Close`, `IntentHistory`, `attention/Backlog`, `commands/Run`, `dashboard/` | **Dropped** | No workspace, seat, template, roadmap merge, command run as the user, or dashboard |
 | `mock/demo.json` | **Replaced** by sample data of the new model | Sample data is content |
 
@@ -608,7 +610,7 @@ agent, section 14.1). Quiet lines under the state, each shown only when it holds
 
 | Holds | The line says |
 |---|---|
-| A message of this agent is `handed` and has no echo (delivery.md section 7: no time ends it) | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link. Orange. The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness answers, and is then carried out (decision 137) |
+| A message of this agent is `handed` and has no echo (delivery.md section 7: no time ends it), for longer than a threshold of display (21.9, OPEN 4: every ordinary delivery is in this state for a moment) | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link. Orange. The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness answers, and is then carried out (decision 137) |
 | Deliveries wait for it | "3 waiting", which opens the waiting list (below) |
 | A waiting delivery is one its running sidecar did not state it can carry (decision 122) | "its running sidecar is older: 1 waits for its restart" (a message or a close), or "…: 1 cannot be carried by this run" (an answer or a stop, which ends with this run) |
 
@@ -1303,7 +1305,10 @@ only with `?perf=1`.
   phone, several devices, pins (chat.md 8). Find within an agent's output.
 - The whole repository's tree in the code view.
 - A merge queue's order, a turn, sending back (decision 74).
-- Running a command as the user, a terminal, seating anything. A desktop or iOS shell.
+- Running a command as the user, an agent's terminal, seating anything. **The desktop
+  client is in N4** (decisions 138 to 143; [client.md](client.md), slices C1 to C3 of
+  section 21), with a terminal of its own that is the user's plain shell and no part of
+  the page. An iOS shell is not.
 - Answering an MCP server's form (decision 91). A sandbox agent (README 9.2).
 
 ## 17. One-way choices in this file
@@ -1315,7 +1320,9 @@ only with `?perf=1`.
 | P3 | The service computes the words of section 9, the reasons, a waiting delivery's place and its hold reason; the page never works them out from rows | One place for the rules |
 | P4 | Every write names the exact target the user saw | inputs.md 2.4 |
 | P5 | A post carries the page's draft id; one message per draft id | A retry after a lost answer must not post twice |
-| P6 | The change stream carries no content: a notice says what changed, the page reads it (whether a notice also carries scope ids is a requirement of section 19, item 2, not settled here) | Scope stays in the reads |
+| P6 | The change stream carries no content: a notice says what changed, the page reads it (that a notice also says where is 21.2, item 2) | Scope stays in the reads |
+| P7 | The page gets its data only through `/api`, on the origin that serves its files: nothing in the HTML, nothing from the process, no mock inside the page (decision 141) | The page's files, and later the layer that serves its data, are split out without changing the page; the client is only a window ([client.md](client.md)) |
+| P8 | The page has no call into the desktop client and does not know it runs in one (decision 142) | A page is content agents write into; a path from it to the client's shell would be theirs |
 
 The layout, words, colours and numbers are two-way.
 
@@ -1418,7 +1425,8 @@ to-do's record card; where a failed delivery's notice is posted, decision 127),
 [changes.md](changes.md); and, from the first draft's review, [sidecar.md](sidecar.md) 6.4
 (a force-ended worker is started by nobody, as T17).
 
-**What it does not settle.** The requirements of section 19 are the manager's to plan
+**What it does not settle.** (Section 21, written later, plans all of it: the slices
+that build each requirement, and what each changes in its fixed file.) The requirements of section 19 are the manager's to plan
 with the API slice; four of them change fixed files (chat.md 4's reads, code.md 4.5,
 permissions.md R24 for the waiting list, presentation.md's colour roles) and need a review
 of their own. Names change none since decision 133: data.md 3 and the
@@ -1453,3 +1461,499 @@ to 23.
 21. （用户 2026-12-03 已答：«行，按你的»。）一条规则：消息正文里的 id 画成名字；代码里（围栏代码块或行内反引号）的 id 照原样显示成完整 id，可以照原样复制；在代码里的完整 id 上悬停会提示它是哪个任务 / intent / agent（名字和标题；读不到时写“不在这里”）。
 22. （用户 2026-12-03 已答：«ok»。）收件人只在一个地方选：输入框前的小块（点它，或在输入框最前面打“@”，打开选择器）；正文里提到的 agent，不管是打“@”还是直接写名字，都只是引用：画成小块、发送时存成引用，不叫起它，也不改收件人；输入框下面一行写明谁会收到。
 23. （用户 2026-12-03 已答：«可以是可以»。）README 5.3：没有任何列标记 spike；分支前缀就是工作的种类，不在 `feat/`、`fix/`、`chore/`、`spike/` 之内的分支会被拒绝。
+
+## 21. N4 in full: the slices, the local API, the client
+
+The plan of N4, in the form of [sidecar.md](sidecar.md) section 14. Sections 1 to 19 say
+what the page is; this says in what order it is built, on what, and how each part is
+accepted. The client's own rules are in [client.md](client.md). Names of files, routes,
+types and tests are **[two-way]**. **PROPOSED, not confirmed** marks a proposal of the
+manager's the user has not answered; **OPEN n** is a question for the user (21.9).
+
+### 21.1 Where N4 starts
+
+**On `next` when this was written** (commit 6251569): the store and the unit; the chat
+crate (`post`, `read` back from the newest, `full`, `beginnings`, `unread` as counts,
+`mark_read`, `request_void`, `subscribe`); `access` (tokens, principals, `authorize`);
+`projects`, `work`, `merges` (the commands of W1 to W17 and T1 to T13a as functions, their
+paged reads); `delivery`; `agents` (the consumer, the real runtime, T14 to T17, `show`,
+`list`); the sidecar crate with the fake harness; `http` with **one route,
+`GET /api/sidecar`**; `node`, which only tests start.
+
+**Not there, and N4 cannot be built without it:**
+
+| Missing | Needed for | Built by |
+|---|---|---|
+| Every route but `/api/sidecar`; the user's sign-in on the new entry; the change stream; the page's files served | Everything | A1 |
+| An executable that runs `node`; the generator of [perf.md](perf.md) section 5 (`small`, `year`) | The page's development, its tests and every measurement | A0 |
+| **`inputs`** ([code.md](code.md) 4.3): `counter`, gate answers and their receipts, `approval` and its answers, `agent_order`, a sweep's receipt. Today a trait of 16 lines and four stand-ins that `node`'s caller gives (`Unbuilt`, `Others`) | The user's post (its `ord`), take back, a gate's answer, an approval's answer, the user's stop and close, a sweep: W22, W25 to W30 | A2 |
+| Chat's four reads of section 19 item 1; `delivery`'s reads for the page; names by id and by number; needs-you counts | The conversation, "needs you", the left column's numbers | A3 |
+| Output pages and `head` for the page; an agent's situation (5.3's table); `metrics` | The agents view, the machines | A4 |
+| A line's diff and commits; attachments (a table and bytes on disk) | The code view; files on messages | A5 |
+| To-dos as decisions 129 to 135 made them, an intent's size (the code has the earlier to-do: a text and "done") | The project's to-dos, the left column's size | A6 |
+| Notices that say where (section 19 item 2) | perf item 15 for work, "many things changing at once" | A7 |
+| The routes of the agents' commands (T-rows; the functions exist) | A scripted agent that acts through the real entry, without which no test can make a task change under an open page | A8 |
+
+Two of these are owed by earlier segments and land here because the page is their first
+user: `inputs`, the routes and the generator are N1's by README 9.1 and were never built;
+"approvals through `inputs`", the output reads and `head` are N2.5's by sidecar.md 14.1.
+**N4 builds them** (A2, A4), on the fake harness; N2.5 keeps what is Codex's (the mapping
+of its requests, already N2.4's) and has no daemon work left. The new command line
+(`cli`) and `brief` are **not** N4's: they need the routes A1 and A8 build and nothing of
+the page; they are the cutover's, with `workriver serve`, `open` and `status`
+([client.md](client.md) section 3).
+
+**N4 is one machine.** `sync` and `link` are N5's. Until `sync` exists, "project state is
+current" is answered by `projects`: this machine serves the page and writes P, so it is.
+What another machine would add is shown from recorded rows and exercised in N5 (21.5).
+
+**Rules every slice keeps:**
+
+- Each slice is its own branch from `next`, mergeable alone, with the whole suite green:
+  `cargo test --workspace`, the old page's `pnpm test`, and the new page's tests. The old
+  system on `next` is not touched except where a table says so.
+- **Before the cutover a schema change edits version 1 in place**: no data of the new
+  model exists anywhere, so no migration is written.
+- **The page gets its data only through `/api`** (decision 141) **[one-way]**: relative
+  paths, nothing put into the HTML by the service, nothing read from the process, the
+  files and the API under one origin. So the page's files, and later the layer that serves
+  its data, can be split out without changing the page. It also decides the sample data:
+  **the page has no mock mode**; `dev:mock` and `mock/demo.json` go, and the demo is a
+  profile of the generator (`demo`), read through the real daemon.
+- A dependency before hand-written code (code.md 4.1), each named in its delivery.
+
+### 21.2 The local API
+
+Section 14 lists the calls; this fixes what they share and what each slice adds. A handler
+takes the parameters, calls one module function, and turns the result into an answer
+(code.md 4.3); what one view reads from several owners is assembled by a module, not by a
+handler:
+
+- **`views`** (new, a row for code.md 4.3; owns nothing, as `brief`): one read view, the
+  owners' read functions, one answer. The left column with its counts, a page of a
+  conversation with states and names, "needs you", an agent's line with what waits. **The
+  five words and the reasons of section 9 are one function here** (P3), tested against
+  section 9's tables row by row; the answer carries the word and the reason as codes, and
+  the dictionaries hold the text.
+- **`files`** (new, a row for code.md 4.3): the `attachment` table and the bytes on disk;
+  material `server/files/{store,target}.rs`.
+
+**Conventions** (A1 builds them; every later slice uses them):
+
+| | |
+|---|---|
+| Who calls | The page's session cookie, or a bearer token (an agent's, the user's command line). One `Caller` is made at the entry and passed to the module function, which authorizes as its row. The Host and Origin guard of the present entry stays |
+| Sign-in | As today (permissions.md rule 10; material `server/access/auth.rs`, `http/{session,guard}.rs`): the user's token is a file of the data directory; the page gets a session for a one-time code in its address. The code comes from `workriver open` (the cutover's); until then from the dev executable |
+| A refusal | One shape: what it was (not authenticated 401; refused, with the row, 403; not valid or not in the state, 422; not here, 404; a fault that may pass, 503; a broken store, 500), **a stable code**, its parameters, and the service's own English sentence. The page shows the dictionaries' text for the code, and the service's sentence when the dictionaries have none, so no refusal is hidden. The modules' errors are sentences today: each slice gives a code to the refusals its routes can meet |
+| A page | `{ items, next }` (code.md 4.6); `next` is opaque and comes back as `after`. Limits are clamped as section 14.1's "Bound" |
+| Chat | Every read and mark-read carries the page machine the page was loaded under (P2); the refusal's code makes the page reload |
+| Writes | One `POST` per W-row, naming the exact target (P4); a post carries the page's draft id (P5) |
+
+**The one push channel**: `GET /api/changes`, server-sent events (R22; an agent's token is
+refused).
+
+- Its first event names the stream, the daemon's start and the page machine. A new start
+  or another page machine: the page reads every open view again.
+- **A notice carries no content** (P6): per owner, what kind of record changed and where
+  (below). One pending notice per subscriber: while the page is slow, notices join (kinds
+  by "or", places by union, to "everywhere" past the bound); nothing queues.
+- **An agent's output head** comes on the same stream, for one agent: the page says which
+  by `POST /api/changes/output` with the stream's name and the agent (or none). At most
+  one per 200 ms.
+- The service's subscribers are fed by each owner's `watch`, which `node` connects once
+  (code.md 4.5). Nothing polls.
+- Known limit: a browser allows six connections to one origin on plain HTTP, so about five
+  tabs of the page in one browser; the client and a second browser are not affected. Not
+  handled.
+
+**The routes, by the slice that builds them.** Section 14.1's names; "exists" means the
+module function is on `next`.
+
+| Slice | Reads | Writes |
+|---|---|---|
+| A1 | `session`; `projects` (without counts); `projects/{id}` and its repositories; `projects/{id}/sidebar` (without counts) and `…/intents?state=ended`; `intents/{id}` with lines, team and merge results; `intents/{id}/tasks`; `tasks/{id}` (without gate answers); `projects/{id}/merges`; `agents` and `agents/{id}` (the row only); `chat` back from the newest, `messages/{id}`, `messages?ids=`; `machines` (rows only); `changes` | W1 to W17 (exist); W24 mark read (exists) |
+| A2 | `inputs/{id}`; `approvals/{id}`; a gate's answers in `tasks/{id}`; the user's stops and closes in `agents` | W22 post, by the one post function that W23, T18 and T19 share (none exists: only the modules' own notices post today); W25 take back; W26; W27; W28; W29; W30 |
+| A3 | `chat` with `around` and `after`, reply counts, each message's delivery in section 9's words, the names of its ids; `names`; `unread`; `needs`; the counts in `projects` and `sidebar` | — |
+| A4 | An agent's situation and what waits, in `agents`; `agents/{id}/waiting`; `…/output`; `…/processes`; `machines` whole; `machines/{id}/processes`; `machines/{id}/load`; `approvals/{id}/request`; the head on `changes` | W33, W34 (carried out on this machine) |
+| A5 | `lines/{id}/diff`; `attachments/{id}` | W32 attach |
+| A6 | `projects/{id}/todos`, open and archived; an intent's size in every intent read | W18, W18a; size in W8 and W9 |
+| A7 | Places in every notice | — |
+| A8 | R-rows as an agent reads them (the same routes, the agent's scope) | T1 to T17 (exist); W23, T18 and T19 (A2's post); T20 (A5's attach) |
+
+W35 (repair a stream) and everything of another machine are N5's; the route answers "not
+on one machine" until then.
+
+**The four requirements that change fixed files.** Each is written into its file by the
+slice that builds it, as that slice's first commit, and reviewed with it.
+
+1. **[chat.md](chat.md) section 4, three reads and one field (A3).** All additive, on the
+   indexes that exist.
+   - `read_around(view, scope, place, at: MessageId, limit, hub)`: the message, up to half
+     the limit older and the rest newer, with a cursor each way. `at` in the unplaced
+     tail: the newest page, as `read` gives it, with no cursor to newer. `at` in another
+     place, not here, or not readable by the scope: "not here", never an empty page.
+   - `read_after(view, scope, place, after: Cursor, limit, hub)`: a page towards newer
+     from a cursor a page gave; the page that reaches the end carries the unplaced tail
+     and no cursor to newer. `Page` gains `newer`.
+   - `unread_messages(view, scope, within, after, limit)`: the reader's unread messages as
+     rows (each as a page gives a message), `within` one place, one project, or all.
+     **Order: by channel as the mention index has it, then `pos`**: oldest first inside a
+     channel, and no order across channels by time, since clocks of different machines
+     are not compared (README door 7). "Needs you" therefore lists a channel's unread
+     together; section 7.2's "oldest first" holds inside a kind's channel.
+   - A root in any page carries `replies`: the count of its thread on the place index.
+     Its cost grows with the thread; measured on the year set with the 800-reply thread
+     and the twenty over 300 on one page (A3's acceptance), and if that misses item 3 the
+     count is kept by chat (a local derived table, code.md checklist row 2), not before.
+2. **[code.md](code.md) section 4.5, notices that say where (A7).**
+   - **The contract [one-way]**: an owner's notice says what kind of record changed, as
+     today, and **where**: a bounded set of ids in the owner's terms, or "everywhere". A
+     notice may say more places than changed, never fewer; "everywhere" is always right.
+     Where: chat, the channel; `work` and `merges`, the intent; `agents`, the agent's
+     place (its intent, or its project for a manager); `delivery` and `inputs`' approvals,
+     the agent; `inputs`' gate answers, the intent; `projects`, the project. Past 32 ids
+     **[two-way]**, and for a whole content, "everywhere".
+   - **How [two-way]**: an adapter registers, with each table's shape, the column that is
+     its place. The store reports per changed table the values of that column among the
+     changed rows, from the transaction's changeset (a write's and an apply's alike; a
+     row whose changeset record lacks the column is looked up by its key before the
+     commit); a local table reports "everywhere". `Sqlite::on_commit` hands that to the
+     adapters' one function, which makes the owner's notice. The coalescing subscription
+     keeps one pending notice and joins.
+   - **The page's rule**: a view reads again when a notice's kind concerns it and its
+     places hold an id the view shows, or say "everywhere". A1 sends "everywhere" from
+     the first day, so no page code changes when A7 lands.
+3. **[permissions.md](permissions.md) R24, widened (A4).** Added to the row: "for an agent
+   the user may read (R12): every delivery of it that has not ended, whoever sent it,
+   with its kind, its sender, its first line, its place, how long it has waited, the
+   times it came back, its state and its hold reason; and the user's last stop and last
+   close of it that ended." Allowed: the user. Nothing else of the row changes.
+4. **[presentation.md](../ui/presentation.md)'s colour roles (P1).** Three rows of its
+   colour table: violet (`--you`), "what waits for you, and where you act" (no longer
+   "what you picked"); orange (`--hold`), "look at this: it cannot be confirmed, cannot
+   complete or cannot be reached" (no longer "an agent waits in its terminal"); and the
+   ink mark (`--ink`; the left column's own ink), "what is picked, and focus". P1 writes
+   them, since P1 is the first to draw by them; the old page on `next` keeps drawing a
+   selection in violet until it is deleted, and nobody ships it. The rest of this file
+   moves into `docs/design/ui/` at the cutover, as CLAUDE.md says.
+
+### 21.3 The slices of the local API (Rust)
+
+Tests are in Rust, through the real entry: a real `node` on a temporary data directory and
+a free port, data made up through the owners' own functions, agents on the fake harness;
+never the user's data or a running service. "Makes real": which of section 14, and which
+rows of the inventory, become one test case each (README 9.1 item 31).
+
+| # | Builds | Where | Size |
+|---|---|---|---|
+| **A0** The dev daemon and the generator | An executable of the development build, `workriver-next` (a `[[bin]]` behind a feature; the product's `main.rs` is untouched): `serve --data --port` runs `node` with the real runtime and the fake harness as its only harness, takes the page machine's role on a new directory, and, until A2, is given for `inputs` the stand-ins the tests use today (moved from the tests under the same feature, and deleted by A2); `open` prints the address with a one-time code; `seed --profile small\|year\|demo --seed N` writes through the owners' functions, the stream of each row as the writer matrix says (perf.md 5). The fake harness's script gains one line, `call METHOD PATH JSON`: the scripted agent calls the local API with its own token, as an agent's command line does | `crates/workriver/src/bin/`, `crates/workriver/src/dev/` (new); `workriver-sidecar/src/testing.rs` (one line kind) | M (about 1,800 lines with tests) |
+| **A1** The entry | `http` as a folder: the router, sign-in and session, the guard, the refusal's shape, paging on the wire, the page's files (the build embedded; an unknown path that is not `/api` answers the page), `changes` with its subscribers, the handlers of 21.2's A1 row. `node` gives the entry the modules. The modules' errors get codes | `http/` (the present `http.rs` becomes `http/sidecar.rs`), `node.rs`; a `code` beside each refusal in `projects`, `work`, `merges`, `agents`, `access` | L (about 3,500) |
+| **A7** Notices that say where | 21.2 item 2 | `workriver-store` (the registry's place column, `on_commit`), each owner's `store.rs` and `sqlite.rs` (its notice), `workriver-chat` (`ChatChanged`, the subscription), `http/changes.rs` | M (about 1,500) |
+| **A2** `inputs` | The module of code.md 4.3, whole: its tables and port; the counter (the trait in `inputs.rs` and `Unbuilt.counter` go); writing each input with its `ord` and order number; **the post** (one function for W22, W23, T18 and T19: `access` builds the scope and the routing, a message written on the page machine's side takes the next `ord`, chat's `post` writes it); the take-back request; taking up gate answers and sweeps in order, with their receipts; an approval made, settled and gone from the sidecar's notices (X19; the consumer hands them over); the answers, stops and closes `delivery` reads at arrival (`Others::void`, `answer`, `request_gone` and the approval half of `waits_on_user` go). The sweep itself is N2.3's: A2 writes the order and its receipt | `inputs/` (new: `mod.rs`, `store.rs`, `sqlite.rs`), `agents/mod.rs` (`Others`), `agents/consumer.rs` (the request notices), `delivery/` (what it reads of an answer), `node.rs`, `http/` | L (about 4,500; README 9.1 items 21 to 27 on one machine come with it) |
+| **A3** The conversation's reads | 21.2 item 1 in the chat crate; in `delivery`, the reads of code.md 4.3's row (a thing's state, a waiting delivery's place and wait, an agent's hold, the waiting list); in `work` and `agents`, reads by a set of ids, an intent by (project, number), a task by (intent, number), a count of tasks by state; `views`: a page of a conversation, `names`, `needs`, the counts | `workriver-chat`, `delivery/` (reads only), `work/`, `agents/` (reads only), `views/` (new), `http/` | L (about 3,500) |
+| **A4** Agents and machines for the page | An agent's situation by 5.3's table (rows 1 to 3, 8 and 9 from the runtime's observation, this machine); the page's reads of an output file through the sidecar crate's reader, with `raw`; the head; an agent's and a machine's processes and the sweeps not final (N2.3's process read); `metrics` carried over as a module (code.md 3); the whole request of an approval; R24 widened | `agents/` (reads; the head's path from the consumer), `metrics/` (new, from `server/machines/metrics/`), `views/`, `http/` | L (about 3,000) |
+| **A5** Code and files | A line's diff against its base and one commit's, and a line's commits, by `workriver-scan` in the repository's place on this machine (`projects::places`), authorized as R17; `files`: the table, the bytes, W32 in the post's unit, R16 by the message's right | `views/` (the diff), `files/` (new), `http/` | M (about 2,000) |
+| **A6** To-dos and size | `todo` as [data.md](data.md) 6.1 has it (title, text, size, rank, `open` / `started` / `archived`), W18 with archive and restore, W18a in one unit across `projects`, `work` and chat (the record card), R21 in both orders; `intent.size` in W8, W9 and every read | `projects/`, `work/` (size; the draft a start makes), `http/` | M (about 1,500) |
+| **A8** The agents' routes | One handler per T-row and the agents' reads; nothing new behind them (the post is A2's, the attach A5's: those two routes come with them) | `http/` | S to M (about 1,000, most of it the inventory's test cases) |
+
+A0, then A1. After A1: A7, A3, A5, A6 and A8 in any order and together. A2 and A4 after
+N2.3 is merged (they change `agents/consumer.rs` and read its processes); A4's orders
+after A2.
+
+### 21.4 The slices of the page
+
+**Where the new page lives until the cutover: in the same package, beside the old one.**
+`frontend/web/src/next/` holds the new page's own folders (`app/`, `api/`, `projects/`,
+`intents/`, `chat/`, `agents/`, `code/`, `machines/`, `attention/`), with an entry of its
+own, `next.html`, which the new `http` serves at `/`; the old `index.html` and its folders
+stay as they are for the old binary. What section 2 keeps (`ui/`, `content/`, `lib/`,
+`i18n/`, `attachments/`, `session/`, `theme.ts`, `index.css`) is **one copy, used by
+both**, changed in place. At the cutover the old folders are deleted and `src/next/*`
+moves up one level: a move, no rewrite. Turned down: a new directory `frontend/next/` (the
+kept half would be copied and drift for weeks); rewriting in place (the old page's tests
+and the old binary's page would break on `next` before the cutover removes them).
+
+**Reused, adapted, dropped**: section 2's table stands. What it does not say:
+
+| | |
+|---|---|
+| As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `session/`, `content/diagram/`, `code/{files,load,select}.ts` and `FileDiff`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
+| Adapted (rewritten over the new calls, the drawing kept) | `content/{Markdown,Prose,Chips}` (the chips of 3.4; the bare URL, below), `conversations/Turns.tsx` → `chat/`, `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `code/{CodeLayer,Commits,useCode}`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
+| Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot. `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
+| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9); a URL detector (OPEN 1); `@playwright/test` (Apache-2.0, development only) |
+
+- **The dictionaries are split by domain** in P1 (one i18next namespace per folder of
+  `src/next/`, three files each), so slices built at once do not edit one file. The test
+  that the three languages are in step runs over all of them.
+- **A bare URL** (decision 136): where it ends is the earlier of two answers, the present
+  CJK boundary rule (`cjkAutolinks`) and the library's; no URL pattern of our own; plain
+  text that is not Markdown uses the same detector. Built in P2. The library: OPEN 1.
+- **Idle cost is designed in, not tuned afterwards** (the present page idles at about a
+  third of a core in WKWebView; the report could not name one cause). Nothing runs while
+  nothing on screen changes: no animation without a thing in progress on screen (the
+  moving dot animates `transform` or `opacity` only, and only while its row is drawn); a
+  time that is shown ("in progress · 3 min", "idle since", a countdown) is redrawn by one
+  timer at the coarsest step its text needs (a minute; a second only while a denied
+  card's countdown is on screen); a hidden window runs none; nothing polls. **PROPOSED,
+  not confirmed**: an acceptance number for it (OPEN 3).
+
+**The tools.** Three kinds of test, and which acceptance uses which:
+
+| Kind | Tool | For |
+|---|---|---|
+| **[unit]** | vitest with happy-dom, as today (`pnpm test`; `src/**/*.test.{ts,tsx}`), the `api/` functions replaced by a fake of the module | Logic (the words by code, a name typed and recognised, the read position's rule, a URL's end, the notices' rule of 21.2) and a component alone |
+| **[e2e]** | Playwright (`frontend/web/e2e/`), Chromium, against `workriver-next serve` on a temporary directory seeded `small`, signed in by `open`'s code; agents are fake-harness scripts with `call` lines | Every user action of section 10, one test per row; what a live change does to an open page |
+| **[perf]** | Playwright scripts under `frontend/web/perf/` (perf.md 5), on `year`, headless Chromium for the tiers; WebKit for idle cost | Section 15's items |
+
+| # | Builds | Needs | Size |
+|---|---|---|---|
+| **P0** The layout's number (a measurement; its script is kept under `perf/`) | `@antv/layout`'s dagre on the large intent's graph as the generator makes it (1,500 nodes, 120 lines, edges across lines), in a Web Worker, 50 runs, in Chromium and in WebKit. **Before P3 is planned in detail** (section 20). If p95 is over 1.5 s: the same with dagre's cheaper rankers, then `@dagrejs/dagre`, then elkjs `layered` (EPL-2.0, about 1.5 MB, which the build keeps out of Mermaid today), and the first that holds item 16's blocking tier with the least added size is P3's | A0's `year` (or the graph's shape alone) | S |
+| **P1** The shell and the left column | `src/next/app/` (the three columns, their widths and folds, the addresses of 3.3, the narrow layouts, the keys of section 13, ⌘K), `api/` (the calls, the stream's client with one read in flight per view and the hidden tab's rule, the load log re-pointed), `projects/` (level one and two, the numbers, the footer, settings, every action of W1 to W17 on its row), section 11's frames (loading, lost connection, not here, a refusal in place); `presentation.md`'s three rows | A1; the numbers with A3 | L (about 4,500) |
+| **P2** The conversation | **First: the long channel alone** (the list over `GET /api/chat` on `year`, the 60,000-message channel: open, page up, jump to a message, catch up forward), measured before anything is drawn on it; the spike met item 3's blocking tier at 297 ms and missed its aim, so the list's mount and its bottom alignment are instrumented first. Then: a message with its state line and its place in the line, threads in place of the channel, a task's thread head, the input box (the recipient's chip, names typed, drafts, attach), take back, the unplaced tail, what counts as read, the chips and the hover hint of 3.4, a bare URL | A1 for the list; A2 to post; A3 for jumps, states and names; A5 to attach | L (about 5,000) |
+| **P3** The flow | The goal and note, the line key (pick, many lines, fold), the counts, the DAG by P0's library in a worker with its placeholder, nodes, a pick that opens the thread and a chip that picks the node. A state's change redraws its node and lays nothing out again; a new task or dependency lays out in the worker while the old picture stays | A1; A7 for item 15; P2 for the thread | M to L (about 3,000) |
+| **P4** Code | The line picker, the commit picker, the tree and the diff as today, "newer commits", picked lines with the floating "add to message" and "copy" | A5; P2 for the input box | S to M (about 1,200) |
+| **P5** Agents and output | The list, the line by 5.3's table, what waits and the waiting list, stop, close, end processes, the output's rows with windowing, pages and the head, a row's raw frame, processes | A4, A2 | L (about 3,500) |
+| **P6** Needs you and the cards | Every card of section 8 in `chat/cards/`; "needs you" with its three kinds and its actions on the row; the sound and the notification | A2, A3; P2 | M to L (about 3,000) |
+| **P7** The project and the machines | Merges, to-dos (add, edit, order, archive, restore, start), the manager's view (P5's parts); the machines' cards | A6; A4; P5 | M (about 2,500) |
+| **Z** N4's acceptance | Section 10 whole in one run; "many things changing at once"; every item of section 15 on `year` with the report perf.md 5 asks for; the three languages and the narrow widths on every view; the daemon's memory (below); what the page's build weighs. Then README 9.2's N4 row is checked off | Everything | M |
+
+**PROPOSED, not confirmed** (the manager's plan): in Z, the daemon's resident memory on
+`year` with no page connected, with one page open and idle for 120 s, and after the
+scripted session, reported with no budget (OPEN 6).
+
+### 21.5 What is real and what is faked before N2.4 and N3
+
+Until the Codex adapter (N2.4) and Claude's (N3), every agent in N4 is the fake harness: a
+real sidecar process, a real file, the real protocol, and a scripted program in place of
+the model.
+
+| | Before N2.4 / N3 | How the page is still built |
+|---|---|---|
+| **Exercised for real, end to end** | Every state of a delivery for a message, a stop and a close (the five words, the place in the line, came back, taken back, the notice of what did not get through); a hold at an unconfirmed message (the script `silent`) and a stop that waits for the harness (`late`, decision 137); the agent's line in `starting`, `working`, `idle`, `stopped`, `lost`, `closed` and a close that waits; the output's `prompt`, `message`, `delta`, `turn`, `tool` (with its process), `notice`, `state` rows and the head; a request the script raises with options, its answer, one answer in progress, a request gone with its generation; gates; to-dos; merges as records; everything of chat | — |
+| **Shown from recorded rows, the round trip not real** | The option sets a real harness offers; a `question`'s form; a `denied` card and its minute (the time limit on a request that holds nothing is N2.4's core change); usage and the turn's diff; a file change's diff in a `tool` row; `compacted`; a real raw frame; `runs_model` and `runs_version` | The generator writes these as rows (an output file's rows, `approval` rows) in the shapes sidecar.md fixes; the cards and rows are drawn and tested from them; the answer's path is the generic request's, which is real |
+| **Not before their slice** | `waiting_quota`, the restart message, the reminders, the harness table's detection with models (N2.6); the behaviour test (N3); processes, leftovers and "end processes" for real (N2.3: until it is merged A4 and P5 read the generator's rows) | The same |
+| **Not on one machine** | Anything of a second machine: "not placed yet: desk-mini offline", "not delivered: desk-mini offline", a machine's card for another machine, sync states, "not read from here" | The generator writes a second machine's rows as that machine's stream; drawn from them. Behaviour is N5's |
+
+### 21.6 The client's slices
+
+[client.md](client.md) has the rules; the client is `frontend/desktop/`, its own Cargo
+workspace, and touches nothing else.
+
+| # | Builds | Needs | Size |
+|---|---|---|---|
+| **C1** The window | The Tauri 2 application: one window with the `page` webview on the daemon's address; the bundled "service not running" page with "start the service"; finding the core's executable and the three commands (until the cutover the dev executable stands for them: `status` is added to it); a second start brings the window forward; closing stops nothing. **Its first commit tries two webviews in one window** (OPEN 2) | A0, A1 | M (about 1,200) |
+| **C2** The terminal | The bundled terminal view (xterm.js) in the `terminal` webview, the pty in the client's process, the pane's show, hide and height; client.md section 4's six checks | C1 (the pty and the view alone can be written before it) | S to M (about 700) |
+| **C3** Packaging | The two packages of decision 143 in workriver's tap; the bundle's signing as OPEN 7 answers | The cutover's executable | S |
+
+### 21.7 Acceptance
+
+Named tests; a slice is accepted when its tests are in the suite and green, and its
+measured items are attached with their numbers. One case per row of the inventory comes
+with the slice that builds the row's route (allowed; refused for every other principal;
+refused outside its state), and is not listed again.
+
+**A0** — `seed_twice_with_one_seed_is_the_same_database`;
+`seed_year_has_perfs_shapes` (the counts and shapes of perf.md 1);
+`every_seeded_row_is_in_its_writers_stream`; `the_store_opens_what_seed_wrote`;
+`dev_serve_takes_the_role_and_answers_session`; `a_scripted_agents_call_is_authorized_as_that_agent`.
+
+**A1** — `sign_in_by_code_once_then_by_session`; `no_session_no_answer` (every route but
+sign-in); `a_foreign_host_or_origin_is_refused`; `a_refusal_has_its_kind_code_and_row`;
+`a_failed_read_is_503_never_an_empty_list`; `paging_reads_each_row_once` (per paged route,
+with a row moved between pages); `limits_are_clamped`;
+`a_chat_read_under_another_page_machine_is_refused`; `the_stream_refuses_an_agent`;
+`a_commit_reaches_the_stream_once_joined` (many commits while the reader is slow: one
+notice, nothing queued); `a_restart_is_seen_by_the_streams_first_event`;
+`the_page_is_served_and_an_unknown_path_is_the_page`; `nothing_is_written_into_the_html`
+(decision 141); `each_write_of_w1_to_w17_answers_the_row_written`.
+
+**A7** — `a_task_change_names_its_intent_only`; `a_message_names_its_channel_only`;
+`an_applied_packet_names_the_same_places_as_the_write_did`;
+`a_whole_content_says_everywhere`; `past_the_bound_it_says_everywhere`;
+`joined_notices_never_lose_a_place`; `a_local_table_says_everywhere`.
+
+**A2** — README 9.1 items 21 to 27, the cells that one machine has
+([inputs.md](inputs.md) 4.1, 4.2, 4.5 to 4.9, 4.12, 4.13), each through the routes:
+`a_post_takes_the_next_ord`; `one_message_per_draft_id`;
+`take_back_while_waiting_and_too_late_after_handed`; `a_gate_answer_is_taken_once_and_a_second_is_already_answered`;
+`an_approval_appears_from_the_sidecars_notice_and_is_gone_with_its_generation`;
+`one_answer_in_progress_per_request`; `an_answer_that_does_not_fit_is_refused_when_written`;
+`a_stop_without_a_turn_and_a_close_without_a_generation_are_refused`;
+`the_users_close_while_starting_waits`; `a_sweep_has_its_receipt_per_process`;
+`node_starts_with_no_stand_in` (`Unbuilt` holds nothing of `inputs`).
+
+**A3** — `around_a_message_gives_both_cursors`; `around_one_in_the_unplaced_tail_is_the_newest_page`;
+`around_one_elsewhere_is_not_here`; `forward_reaches_the_tail_and_stops`;
+`unread_rows_are_by_channel_then_pos`; `reply_counts_are_right_at_zero_and_at_800`;
+`each_word_of_section_9` and `each_reason_of_section_9` (one case per row of its tables);
+`a_waiting_messages_place_is_its_real_turn` (levels and arrival mixed);
+`names_of_a_page_are_one_read_per_kind` (the count of port calls asserted);
+`an_id_the_reader_may_not_read_is_not_here`; `a_typed_name_resolves_in_its_project_only`;
+`a_superseded_number_names_the_present_attempt`; `needs_has_three_kinds_and_no_other`;
+`the_counts_of_a_project_are_its_gates_approvals_and_unread`; the query plans of each new
+read on `year` (perf.md 3 item 5).
+
+**A4** — `each_row_of_5_3s_table` (one case per row, the first that holds);
+`another_machines_agent_shows_rows_10_or_4_only`; `output_pages_from_the_end_and_back`
+(500 rows or 4 MiB); `raw_only_when_asked_and_none_for_a_delta`;
+`the_head_comes_for_the_open_agent_only_and_at_most_five_a_second`;
+`the_waiting_list_is_in_handing_order`; `a_hold_reason_is_what_hello_stated`;
+`processes_are_read_when_asked` (no read without the call);
+`load_is_the_last_hour`; R24 widened: `the_user_reads_what_waits_for_an_agent_whoever_sent_it`.
+
+**A5** — `a_lines_diff_is_base_to_head_in_its_repository`; `one_commits_diff`;
+`a_line_with_no_repository_has_no_diff`; `a_manager_is_refused_code`;
+`an_attachment_is_read_by_its_messages_right_not_its_hash`; `a_post_and_its_file_commit_together`.
+
+**A6** — `a_todo_is_added_edited_ranked`; `archive_and_restore_to_the_end`;
+`a_started_todo_is_never_written_again`; `start_is_one_packet` (the draft with title,
+goal and size, the to-do `started`, the card); `the_card_has_no_recipient_and_no_delivery`;
+`a_reading_of_todos_leaves_out_what_was_ranked_after_it_began`; `size_is_carried_and_shown`.
+
+**A8** — the inventory's cases for T1 to T17 through HTTP (T18 and T19 with A2, T20 with A5).
+
+**P1** — [unit] `an_address_names_ids_and_survives_a_supersede`;
+`a_view_reads_once_however_many_notices_came`; `a_hidden_tab_reads_nothing_then_once`;
+`a_notice_elsewhere_reads_nothing`; `the_number_means_only_needs_you`. [e2e] one test per
+row W1 to W17 of section 10; `back_to_level_one_keeps_the_middle`;
+`a_lost_connection_keeps_what_is_shown_and_the_drafts`; `the_page_machine_changed_reloads`;
+`narrow_is_one_column_with_its_bar`. [perf] items 1 and 13; the left column's request, its
+draw and its update when an intent starts or stops needing the user (perf.md 2).
+
+**P2** — [perf, first] items 3, 4, 11 and 12 on the 60,000-message channel and the
+800-reply thread, with the list's mount and alignment reported apart. Then [unit]
+`the_read_position_stops_at_an_unseen_message_to_you`; `a_typed_name_becomes_its_id_at_sending`;
+`an_unknown_name_stays_text_and_says_so`; `an_id_in_code_is_shown_as_written_with_its_hint`;
+`a_url_ends_at_the_earlier_of_the_two` (the research's 33 inputs as its fixture);
+`an_agent_named_in_the_text_prompts_nobody`. [e2e] W22, W24, W25, W32;
+`several_messages_in_a_row_each_show_their_place`; `a_thread_replaces_the_channel_and_back`;
+`a_jump_from_an_address_lands_on_the_message`; `a_new_message_follows_only_at_the_bottom`.
+[perf] items 6, 7 and 9.
+
+**P3** — P0's number, attached. [unit] `a_state_change_lays_nothing_out_again`;
+`a_picked_line_dims_the_rest_and_keeps_the_layout`. [e2e] `a_node_opens_its_thread_and_a_chip_picks_its_node`;
+`the_key_folds_and_is_remembered`. [perf] items 2 (both intents; the large one's nodes
+against item 16 as section 15 says), 15 (with the count of requests), 16, 12 on the graph.
+
+**P4** — [e2e] `a_line_is_picked_and_one_commit`; `picked_lines_go_into_the_box_as_text`;
+`newer_commits_reads_on_a_click_only`. [unit] the present `code/` tests, kept green.
+
+**P5** — [unit] `each_row_kind_of_the_output`. [e2e] W28, W29, W30;
+`close_is_not_disabled_while_starting`; `the_stops_hint_only_while_something_waits`;
+`a_worker_closed_has_no_start`; `take_back_from_the_waiting_list`. [perf] item 14; item
+12 on a long output.
+
+**P6** — [unit] `each_card_from_its_record` (one per row of 8.1 to 8.5, from the
+generator's rows); `a_denied_card_counts_down_and_leaves`. [e2e] W26, W27 on the card and
+on the row of "needs you"; `a_second_answer_is_listed_as_answered_by_another`;
+`what_did_not_get_through_is_a_row_until_read`; `needs_you_has_no_fourth_kind`.
+
+**P7** — [e2e] W18 (each of its five), W18a by the user (the draft is picked) and by a
+scripted manager (the page does not move); `merges_show_no_queue_and_no_turn`; W33, W34,
+W7 on a machine's card.
+
+**Z** — the report of perf.md 5 for every item of section 15, both tiers; "many things
+changing at once" (60 intents, 20 changes a second, 60 s) with items 1, 2, 3 and 12 again;
+`every_row_of_section_10_in_one_run`; `no_string_outside_the_dictionaries` and the three
+languages in step.
+
+**C1** — `the_page_webview_has_no_ipc` (a script in a page from `127.0.0.1` finds no
+Tauri interface); `not_running_shows_the_start_and_starts`; `a_refused_serve_shows_the_commands_words`;
+`quitting_leaves_the_daemon_and_its_agents`; `a_second_start_raises_the_window`;
+`the_window_signs_in_by_its_own_code`. Measured in the window, by the report's method:
+memory after load and idle, and idle CPU (OPEN 3).
+
+**C2** — client.md section 4's checks, one test each: `the_page_cannot_call_the_pty`;
+`a_pty_command_from_another_label_is_refused`; `the_terminal_view_navigates_nowhere`;
+`open_takes_no_program`; `no_socket_carries_the_pty` (the client listens on nothing);
+`the_shell_has_nothing_of_workrivers_in_its_environment`. And `it_is_a_login_shell_with_a_terminal`;
+`resize_reaches_the_shell`; `the_shell_ends_with_the_client`; CJK input and paste, by hand.
+
+**C3** — on a clean account: the core alone runs the service and a browser opens the
+page; the client installs after it and opens the same page; each upgrades alone.
+
+**The measured items, their budgets, and where each is first held** (section 15 has how
+each is met; the tiers are perf.md's, aim / blocking at p95 on `year`):
+
+| Item | Budget | First held in |
+|---|---|---|
+| 1 Click, typing, completion, expand | 100 / 200 ms | P1; again in every slice |
+| 2 Switch to an intent, the large one too | 200 / 500 ms | P3 |
+| 3 Open the long channel | 200 / 500 ms | P2, first |
+| 4 Open the long thread; 5 a task's detail | 200 / 500 ms | P2 |
+| 6 Own message drawn | 100 / 200 ms | P2 |
+| 7 "Not delivered" to "in progress" | 100 / 300 ms | P2 |
+| 9 Someone's message shown | 300 ms / 1 s | P2 |
+| 11 Paging up 50 | 300 ms / 1 s | P2, first |
+| 12 Scrolling 10 s | no dropped frame / 30 fps, none over 100 ms | P2 (channel), P3 (graph), P5 (output), P1 (left) |
+| 13 First open | 2.5 / 5 s | P1; again in Z |
+| 14 Output produced to shown | 500 ms / 2 s | P5 |
+| 15 A task's change to its node, and only that view's requests | 300 ms / 1 s | P3 with A7 |
+| 16 The large intent's first layout | 1 / 1.5 s | P0, then P3 |
+| 20, the page's half; many things at once | items 6, 7, 9; items 1, 2, 3, 12 | Z |
+| Idle CPU, **PROPOSED, not confirmed** | OPEN 3 | every page slice in WebKit; C1 in the window |
+
+### 21.8 What can be built at once
+
+Who touches what. Two slices in one row of "together" share no file but `http/`'s router
+(one line a route) and, for the page, `app/`'s table of views (one line a view).
+
+| When | Together | Not together, and why |
+|---|---|---|
+| Now, beside N2.3 | **A0**; **P0** (on the graph's shape alone); **C2**'s pty and view | — |
+| After A0 | **A1**; **C1** | — |
+| After A1 | **A7**, **A3**, **A5**, **A6**, **A8** (five Rust slices: A7 edits each owner's notice in `store.rs` and `sqlite.rs`, a few lines each, so it merges first or last among them, not in the middle); **P1**; **P3** (its thread waits for P2) | — |
+| After N2.3 is merged | **A2**; **A4**'s reads of processes | A2 and N2.3, N2.4 or N2.6: all edit `agents/consumer.rs` and `agents/mod.rs`. A2 goes between two of them, never beside one |
+| After A2, A3 | **P2**, then **P6**; **A4**'s orders | P2 and P6 share `chat/` |
+| After A4, A5, A6 | **P5**, **P4**, **P7** (P7 after P5: it shows the manager with P5's parts) | — |
+| Last | **Z**; **C3** at the cutover | — |
+
+N2.4 (the Codex adapter) and N3 (Claude) are in the sidecar crate's `adapter/` and touch
+nothing of N4's; they run beside every slice here. What they change for the page is 21.5's
+second row turning real, checked again in Z or after it.
+
+### 21.9 Decided here by the existing rules, and open for the user
+
+**Decided, with the rule that decides it:**
+
+1. The new page beside the old one in one package until the cutover (21.4): "no two
+   mechanisms" is about the running system, and `next` already holds the new modules
+   beside the old binary the same way.
+2. No mock mode in the page; the demo is a profile of the generator: decision 141.
+3. `inputs`, the output reads and `head` are built here and not in N2.5: the page is
+   their first user and none of it is a harness's (code.md 4.1 rule 5).
+4. A refusal carries a code, and the dictionaries its text, with the service's sentence
+   when they have none: sections 11 and 12 ("a reason by its code").
+5. Unread messages are ordered by channel and then `pos`, not by time across channels:
+   README door 7.
+6. The client reads nothing of the data directory and learns everything through three
+   commands of the core: decision 140 ("only the window, the terminal and system
+   abilities") and decision 143 (two packages that upgrade apart).
+7. The page has no call into the client, and the terminal's shell gets nothing of
+   workriver's in its environment: decisions 142 and 139 ("a plain login shell").
+8. Closing the client stops neither the daemon nor an agent: a daemon's stop signals no
+   child, and a window is less than a daemon.
+9. The client is built for macOS in N4: decision 143 (a remote machine needs none).
+10. `workriver status` and `workriver open` are not rows of the inventory: like signing
+    in, they touch no domain object (permissions.md rule 10). `workriver serve` is L2.
+11. "Held at an unconfirmed message" is not drawn in the first moments of every ordinary
+    delivery: the line appears past a threshold, for display only (decision 87: no time
+    settles anything). The threshold's value and the words are OPEN 4.
+
+**OPEN, for the user** (one at a time; the recommendation first):
+
+1. **裸链接用哪个库？** 推荐 linkify-it 6.1.0（MIT，+4.4 KB，33 个测试输入对 31 个）。另一个是 Autolinker
+   4.1.5（+19.9 KB，对 32 个；多对的那个是带五层括号的路径）。两个都保留现在的中日文断句规则。（决定 136 只定了“和 N4
+   一起做”，库是 manager 的提议。）
+2. **客户端里的终端放在哪？** 推荐：窗口底部的一个面板，可收起、可拖高度，不在页面的三栏里。它需要 Tauri
+   “一个窗口两个视图”的功能，这个功能还标着不稳定；C1 第一步先验证，不行就退成单独一个终端窗口。还是直接做成单独窗口？
+3. **把“空闲时几乎不占 CPU”作为 N4 的验收项吗？**（manager 的提议，未确认。）推荐：要，阻断项。量法：页面上没有正在进行的东西，静置
+   120 秒，取最后 10 秒，WebKit 里不超过单核的 1%（目标 0.5%）；浏览器页面和客户端窗口都量。现在的页面是 33%，空窗口是
+   0.01%。
+4. **agent 行上“可能卡住了”的橙色提示**（manager 的提议，未确认）：一条消息交给 agent 后超过 30 秒还没被确认才显示“卡在一条未确认的消息上
+   N 分钟，可能卡住了”，旁边放“关闭”；30 秒以内不显示。只是显示，不自动处理。推荐：要，30 秒。
+5. **“agent 需要你运行这条命令”怎么做？**（manager 的提议，未确认。）推荐 a：不加新的消息种类。agent 在 @你 的消息里把命令写成代码块，路径写全；
+   每个代码块都有“复制”；这条要求写进 agent 的指南。b：加一种专门的卡片，进“需要你”，那是“需要你”的第四类。
+6. **daemon 的内存只量不设门槛吗？**（manager 的计划，未确认。）推荐：是。量三个数：没有页面连着、连着一个页面静置 120 秒、跑完一遍操作之后，写进验收报告。
+7. **客户端要不要用 Apple Developer ID 签名和公证？** 推荐：第一版不签，只在自己的 Mac 上用，文档里写明第一次打开要在系统设置里放行；要发给别人用时再办（需要你的
+   Apple 开发者账号）。
