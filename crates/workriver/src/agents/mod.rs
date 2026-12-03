@@ -212,7 +212,7 @@ fn new_agent(id: AgentId, machine: &MachineId, project: &ProjectId, intent: Opti
         turn: 0,
         ended_turn: None,
         state: AgentState::Starting,
-        state_since: SystemTime::now(),
+        state_since: crate::ids::now(),
         quota_until: None,
         started_by,
         closed_generation: None,
@@ -235,7 +235,7 @@ fn new_generation<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit: &mu
     a.turn = 0;
     a.ended_turn = None;
     a.state = AgentState::Starting;
-    a.state_since = SystemTime::now();
+    a.state_since = crate::ids::now();
     a.start_error = None;
     a.runs_model = None;
     a.runs_version = None;
@@ -462,7 +462,7 @@ pub struct Detected {
 /// harness known before and not found now is written as not installed. The quota and the
 /// behaviour test's columns stay, as read in this unit.
 pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
-    let now = SystemTime::now();
+    let now = crate::ids::now();
     b.write(&Side::Machine(me.clone()), |unit| {
         authorize(&Principal::workriver(), Action::DetectHarnesses, &Target::none())?;
         let known = b.harnesses(O, B::view(unit), me)?;

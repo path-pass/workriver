@@ -599,11 +599,11 @@ impl Consumer {
                 if let Some(q) = hello.quota.as_ref().filter(|q| q.seq <= at) {
                     if a.state != AgentState::WaitingQuota {
                         a.state = AgentState::WaitingQuota;
-                        a.state_since = SystemTime::now();
+                        a.state_since = crate::ids::now();
                     }
                     a.quota_until = q.until.clone().or(a.quota_until.take());
                     if let Some(h) = ag.b.harnesses(O, B::view(unit), ag.me())?.into_iter().find(|h| h.harness == a.harness) {
-                        ag.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(SystemTime::now()), ..h })?;
+                        ag.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(crate::ids::now()), ..h })?;
                     }
                 }
             }
@@ -869,7 +869,7 @@ impl Consumer {
             ("start the managers", targets(ag.start_managers(), out, more)),
             ("stop the managers", targets(ag.stop_managers(false), out, more)),
         ];
-        match ag.remind(SystemTime::now()) {
+        match ag.remind(crate::ids::now()) {
             Ok(r) => out.remind_at = r.next,
             Err(e) => reactions.push(("remind", Err(e))),
         }
@@ -1648,14 +1648,14 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     }
                     if entering {
                         a.state = S::WaitingQuota;
-                        a.state_since = SystemTime::now();
+                        a.state_since = crate::ids::now();
                     }
                     if until.is_some() || entering {
                         a.quota_until = until.clone().or(a.quota_until.take());
                     }
                     self.b.update_agent(O, unit, &a)?;
                     if let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| h.harness == a.harness) {
-                        self.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(SystemTime::now()), ..h })?;
+                        self.b.put_harness(O, unit, &Harness { quota: Quota::Exhausted, quota_until: a.quota_until.clone(), quota_seen_at: Some(crate::ids::now()), ..h })?;
                     }
                     if entering {
                         let text = match &a.quota_until {
@@ -1671,7 +1671,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                     if a.state.running() && *turn > a.turn {
                         a.turn = *turn;
                         a.state = S::Working;
-                        a.state_since = SystemTime::now();
+                        a.state_since = crate::ids::now();
                         self.b.update_agent(O, unit, &a)?;
                     }
                 }
@@ -1684,7 +1684,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                         a.ended_turn = Some(*turn);
                         if matches!(a.state, S::Working | S::Blocked) {
                             a.state = S::Idle;
-                            a.state_since = SystemTime::now();
+                            a.state_since = crate::ids::now();
                         }
                         if (a.state, a.turn, a.ended_turn) != was {
                             self.b.update_agent(O, unit, &a)?;
@@ -1707,7 +1707,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// and its teamlead or manager is told. A teamlead's team follows (`work::launched`).
     fn settle_launch(&self, unit: &mut B::Unit<'_>, mut a: Agent, outcome: Result<(), String>) -> Result<(), Error> {
         let me = self.me();
-        a.state_since = SystemTime::now();
+        a.state_since = crate::ids::now();
         match &outcome {
             Ok(()) => {
                 a.state = AgentState::Idle;
@@ -1739,7 +1739,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 return Ok(());
             }
             if missing && let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| h.harness == a.harness) {
-                self.b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: SystemTime::now(), ..h })?;
+                self.b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: crate::ids::now(), ..h })?;
             }
             self.settle_launch(unit, a, Err(why.to_string()))
         })
@@ -1811,7 +1811,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         self.b.put_unread(O, unit, &a.id, a.generation)?;
         if stop && a.state != AgentState::Stopped {
             a.state = AgentState::Stopped;
-            a.state_since = SystemTime::now();
+            a.state_since = crate::ids::now();
         }
         Ok(())
     }
@@ -1832,7 +1832,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
                 return Ok(());
             }
             a.state = AgentState::Lost;
-            a.state_since = SystemTime::now();
+            a.state_since = crate::ids::now();
             self.b.update_agent(O, unit, &a)?;
             Ok::<_, Error>(())
         })
@@ -1848,7 +1848,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         a.closed_generation = Some(generation);
         if a.state != AgentState::Closed {
             a.state = AgentState::Closed;
-            a.state_since = SystemTime::now();
+            a.state_since = crate::ids::now();
         }
         a.close_outcome = Some(outcome.json());
         self.b.update_agent(O, unit, &a)?;
@@ -1891,7 +1891,7 @@ fn s2(a: &mut Agent, state: Live, turn: u32) -> bool {
         return false;
     }
     if a.state != to {
-        a.state_since = SystemTime::now();
+        a.state_since = crate::ids::now();
     }
     a.state = to;
     a.turn = turn;
