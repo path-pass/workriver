@@ -740,7 +740,7 @@ spans two units of work with a wait between them.
      exit comes back as an event.
    - `observe` tries the instance lock and looks at the machine's processes; it never
      waits for a lock. For an unbound agent the consumer observes at startup, at its
-     connection's end, on its child's exit, at its deadline and when a close owed is
+     connection's end, on its child's exit, when it is told to look again and when a close owed is
      first seen. Other passes make no fresh observation. `recorded` reads a local
      file of a generation known dead.
    - Whatever signals processes and waits for them (a sweep) is started, and its
@@ -880,8 +880,9 @@ deadline fails the launch: the generation is then known dead and the close follo
 `alive` is not asked: it is the binding the consumer holds. `dead` and `not known` are
 what the consumer observes on its machine while it handles one event: the observation and
 the write that follows it are one handling, and a `hello` cannot come between them, since
-the same consumer applies it. With `not known` it observes again at a deadline it keeps
-for that agent (N2 sets it).
+the same consumer applies it. With `not known` it observes again when it is told to look
+again: whatever answered `not known` owes that event ([sidecar.md](sidecar.md) 2.6), and
+the consumer keeps no timer for it.
 
 The three states of an action are in that agent's file (section 3). A connected sidecar
 answers from them when the request is given again. The daemon reads the file itself
@@ -1093,69 +1094,76 @@ returns without waiting for another process (12.1 item 4). Its shape (names **[t
 
 ```rust
 pub trait Runtime: Send + Sync {
-    /// Starts the sidecar of a claimed launch. Returns when the child is started or could
-    /// not be; what the sidecar does comes as events.
-    fn spawn(&self, launch: &Launch) -> Result<Child, Fail>;
-    /// Writes to a bound connection and returns. `false`: that connection is gone.
-    fn publish(&self, to: &Connection, what: Publish) -> bool;
-    fn hang_up(&self, connection: &Connection);
+    /// Starts the sidecar child of a claimed launch. Returns when the child is started or
+    /// could not be; what the sidecar does, and the child's exit, come as events.
+    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail>;
+    /// Ends the sidecar child this runtime holds for that generation, by its handle, and
+    /// returns; the exit comes as `ChildExited`. It holds none: nothing. (N2.2)
+    fn kill(&self, agent: &AgentId, generation: u32);
+    /// Writes one frame to a connection and returns. `false`: that connection is gone.
+    fn publish(&self, to: Conn, frame: FromDaemon) -> bool;
+    fn hang_up(&self, conn: Conn);
     /// Includes connections that have yet to bind.
     fn hang_up_all(&self);
     /// What this machine shows of a generation with no connection: `Dead` or `NotKnown`
-    /// (12.2). May signal the recorded harness after its sidecar is gone (sidecar.md 6.5).
+    /// (12.2). With `NotKnown` it has arranged the event that brings the next look
+    /// (sidecar.md 2.6). May signal the recorded harness after its sidecar is gone (6.5).
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
-    /// The action record of a generation known dead, read from its file (12.2).
-    fn recorded(&self, agent: &AgentId, generation: u32, action: &ActionId) -> RecordRead;
-    /// Starts a sweep on this machine. Its outcome comes back as Swept.
+    /// What the file of a generation known dead shows of one action (sidecar.md 4.2).
+    fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence;
+    /// The notices of a generation known dead above `after`, from its file, a page at a
+    /// time. `Err`: the file cannot be read.
+    fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String>;
+    /// Starts a sweep on this machine. It always ends in exactly one `Swept`, its failure
+    /// included (sidecar.md 12.2).
     fn sweep(&self, action: &ActionId, target: &SweepTarget);
 }
 
-pub enum RecordRead { Found(Recorded), AbsentInReadableFile, Unreadable }
-pub struct Hello {
-    agent: AgentId, generation: u32, protocol: Version, harness: Harness,
-    session: Option<Session>, state: State, turn: u32, pending: Vec<Pending>, head: Head,
-    version: Option<Version>, runs_model: Option<Model>,
-}
-pub enum Notice {
-    State { state: State, turn: u32, session: Option<Session>, runs_model: Option<Model>,
-            version: Option<Version>, reason: Option<String> },
-    PendingAdded(Pending), PendingSettled(Settlement),
-    /// Names no prompt: evidence for every delivery taken in that turn (delivery.md B3).
-    TurnEnded { turn: u32, how: TurnEnd, stopped_by: Option<ActionId> },
-    /// The sidecar asks for one delivery and states its situation (12.1 item 3).
-    Take { free: bool, turn: Option<u32>, open: Vec<RequestId> },
-    Outcome { action: ActionId, how: Outcome },
-    /// The model's first output in the turn that prompt started.
-    Used { action: ActionId, turn: u32 },
-    Head(Head), Notice(Message), Quota { until: Option<Time> }, Compacted, Closed(CloseOutcome),
-}
+// The frames are the sidecar crate's protocol types, as they are on the wire (sidecar.md
+// 3.3, 3.4): `Hello`, `ToDaemon` (every notice, `take` among them), `FromDaemon` (`owed`,
+// `more`, `ask`, `events`, `refused`), and `Decoded` for a frame this daemon does not
+// know. `agents` has no second set of them.
 
-pub enum Publish { Owed(Vec<Request>), More, Ask(Request) }
-pub struct Request { action: ActionId, generation: u32, what: Asked }
-pub enum Asked { Prompt { text: String }, Stop { turn: u32 }, Answer { request: RequestId, answer: Answer }, Close }
-
-/// What goes into the daemon's one queue (12.1 item 4). The entry, or the stand-in, calls
-/// `agents::tell(Event)`; `Changed`, `ChildExited`, `Deadline` and `Swept` are the daemon's
-/// own. `Changed` names no agent: the consumer's pass reads the rows.
+/// What goes into the daemon's one queue (12.1 item 4). The entry makes `Connected` and
+/// `Frame` from an authenticated connection (`Agents::frame`), and `Disconnected`; the
+/// runtime sends `ChildExited`, `Swept` and `Look`; the rest are the daemon's own.
+/// `Changed` names no agent: the consumer's pass reads the rows.
 pub enum Event {
-    Connected { connection: Connection, agent: AgentId, generation: u32, hello: Hello },
-    Notice { connection: Connection, notice: Notice },
-    Disconnected { connection: Connection },
+    Connected { conn: Conn, agent: AgentId, generation: u32, hello: Box<Hello> },
+    Frame { conn: Conn, frame: Decoded<ToDaemon> },
+    Disconnected { conn: Conn },
     ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },
     Changed,
-    Deadline { agent: AgentId },
+    /// The consumer's walk is not at its end: it goes on (no rows need have changed).
+    WalkOn,
+    /// Look at this agent again: the shell's timer after a step of the consumer's own
+    /// that did not complete, or the runtime's word after `NotKnown`. (Built as
+    /// `Deadline`; N2.2 gives it its second source.)
+    Look { agent: AgentId },
+    /// The launch timer of that generation ran out (sidecar.md 2.7). (N2.2)
+    LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
+    /// Things arrived outside the consumer (a command's stop or close): their bound
+    /// sidecars are told `more`.
+    More { agents: Vec<AgentId> },
 }
 
-pub enum SweepTarget { Processes(Vec<Process>), Marker { agent: AgentId, generation: u32 } }
-/// For a close, the completion names the agent and generation whose marker was swept.
-/// A user-ordered sweep has no agent and settles the order by its action id.
+pub enum SweepTarget {
+    Processes(Vec<Process>),
+    Marker { agent: AgentId, generation: u32 },
+    /// What was before the generation being started (sidecar.md 6.4, section 9). (N2.3)
+    Before { agent: AgentId, generation: u32 },
+}
+/// `of`: the agent and generation the sweep was for (built as `close`); a user's sweep
+/// names none and settles its order by the action id. `failed`: why it did not run to its
+/// end; then `outcome` says nothing. (N2.2)
 pub struct Swept {
-    close: Option<(AgentId, u32)>, action: ActionId, outcome: Vec<(Process, ProcessOutcome)>,
+    of: Option<(AgentId, u32)>, action: ActionId,
+    outcome: Vec<(Process, ProcessOutcome)>, failed: Option<String>,
 }
 ```
 
-`Notice` is section 2's list, with `take`, `outcome {action, how}` and `used`: `how` is
+What a sidecar says is section 2's list, with `take`, `outcome {action, how}` and `used`: `how` is
 done (for a prompt the turn its echo is in; for an answer that the harness took it; for a
 stop that the interrupt was issued or that the turn had already ended), refused (the
 harness refused it outright), not written (closed, the harness is gone, or the request
@@ -1164,14 +1172,11 @@ ended), or in doubt (written, and the evidence never came). **Fixed now**: these
 `events {after}`; `read` and `request`, which are reads for the page that answer the
 reader and write no row; the bounds named in 12.1; what each real harness can say.
 
-**N1's stand-in plays the sidecar**, behind this trait, compiled for tests only. It takes
-as 12.1 item 3 says and holds no prompt; it has the action record with its three
-states, a harness that can be busy, start a turn by itself, open a request, echo, give
-output or none, refuse, and a count of every write. It can drop its connection with an outcome undelivered after the effect;
-notice loss always comes with connection loss. It can die before the mark, after the mark,
-after the write or after the outcome; reconnect while its own confirmation is pending;
-lose its harness while it lives; remain silent before `hello` (12.2); or exit before
-reporting the harness up. Nothing is in it that N2's sidecar will not have to do.
+**The tests' runtime puts the real sidecar core in each sidecar's place**, behind this
+trait: the sidecar crate's rig over a real file, with the fake harness (its feature
+`testing`). The stand-in N1 was first built with is gone; "the stand-in" below reads as
+that rig. A real sidecar process over the real WebSocket is N2.2's
+([sidecar.md](sidecar.md) 14.1.1).
 
 **The tests drive both sides one step at a time.** Handling one event is a plain function
 of the consumer, and the daemon's loop is a thread that takes from the queue and calls it;
