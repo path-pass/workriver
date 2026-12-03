@@ -193,41 +193,20 @@ fn helper(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> 
 }
 
 /// Waits for `held`'s exit, marks it under the lock `kill` takes, reaps it; why it ended, if
-/// not by a successful exit.
+/// not by a successful exit. The wait is the sidecar crate's one wait for a held child, under
+/// that lock where it may reap (a stop's report on macOS).
 fn watch(mut child: std::process::Child, held: &Held) -> Option<String> {
-    let mut reaped = None;
-    loop {
-        // SAFETY: waits for one child of this process without reaping it.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let r = unsafe { libc::waitid(libc::P_PID, held.pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-        if r == 0 {
-            if !matches!(info.si_code, libc::CLD_STOPPED | libc::CLD_CONTINUED | libc::CLD_TRAPPED) {
-                break;
-            }
-            // macOS reports a stop or a continue here too, though only `WEXITED` was asked: a
-            // stopped child has not exited, and is still the one to kill. The report is taken
-            // by a wait that asks for no exit, or it comes back at once; under the lock `kill`
-            // takes, in case that wait reaps after all.
-            let mut exited = lock(&held.exited);
-            let mut taken: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            // SAFETY: as above; it asks for no exit and does not block.
-            unsafe { libc::waitid(libc::P_PID, held.pid as libc::id_t, &mut taken, libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG) };
-            if matches!(taken.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
-                *exited = true;
-                // SAFETY: `taken` was filled by `waitid` for a child's exit.
-                reaped = Some((taken.si_code, unsafe { taken.si_status() }));
-                break;
-            }
-            continue;
+    let reaped = match process::wait_exit(held.pid as u32, || lock(&held.exited)) {
+        Ok(process::Waited::Reaped(how, mut exited)) => {
+            *exited = true;
+            Some(how)
         }
-        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            break;
-        }
-    }
+        Ok(process::Waited::Held(_)) | Err(_) => None,
+    };
     *lock(&held.exited) = true;
     match reaped {
-        Some((libc::CLD_EXITED, 0)) => None,
-        Some((code, status)) => Some(format!("the sidecar exited: code {code}, status {status}")),
+        Some(how) if how == "exited with status 0" => None,
+        Some(how) => Some(format!("the sidecar {how}")),
         None => match child.wait() {
             Ok(s) if s.success() => None,
             Ok(s) => Some(format!("the sidecar exited: {s}")),

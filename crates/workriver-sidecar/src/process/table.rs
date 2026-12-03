@@ -1,0 +1,510 @@
+//! The process table, as rule A reads it (sidecar.md 6.0): the boot, every process of this
+//! account, one variable of one process with its four answers, whether a process holds a
+//! descriptor of a file, and the hold and the signal a send goes through. Behind one trait,
+//! [`Table`]: [`System`] is the machine's; under `testing` a test scripts one
+//! ([`super::scripted::Scripted`]) and reads its sends.
+//!
+//! Carried from the present system's `common/process.rs` by copy (the environment's parse;
+//! that file keeps its own until the cutover), without its send by number.
+
+use std::io;
+
+use serde::{Deserialize, Serialize};
+
+/// A process's identity in a form that survives reuse (6.0, A3): its pid, its start (in the
+/// unit of [`super::start`], 4.3) and the boot it was read under. An identity under another
+/// boot names nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Identity {
+    pub pid: u32,
+    pub start: u64,
+    pub boot: String,
+}
+
+/// One process as one read gives it: pid, start, parent, group and session, from one call
+/// of the system's (Linux: one read of `/proc/<pid>/stat`; macOS: the process's record, and
+/// its session by `getsid`, between two reads of the record that give the same start).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub pid: u32,
+    pub start: u64,
+    pub parent: u32,
+    pub group: u32,
+    pub session: u32,
+    /// It has exited and is not reaped yet: nothing of it runs.
+    pub exited: bool,
+    /// It is this account's.
+    pub mine: bool,
+}
+
+/// One named variable of one process (6.0, A4): four answers, kept apart. Only the first is
+/// a tie, and only the first is evidence against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Var {
+    /// Its value.
+    Value(String),
+    /// The environment is readable and has no such variable.
+    Absent,
+    /// The environment cannot be read: withheld (macOS, its own binaries), refused (Linux, a
+    /// process that is not dumpable), or empty, which is the same.
+    Unreadable,
+    /// The process is gone.
+    Gone,
+}
+
+/// A file as the kernel names it: its device and its inode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FileId {
+    pub dev: u64,
+    pub ino: u64,
+}
+
+impl FileId {
+    /// The file a descriptor is open on.
+    pub fn of(file: &std::fs::File) -> io::Result<FileId> {
+        use std::os::unix::fs::MetadataExt;
+        let m = file.metadata()?;
+        Ok(FileId { dev: m.dev(), ino: m.ino() })
+    }
+
+    /// The file at `path`, its link followed.
+    pub fn at(path: &std::path::Path) -> io::Result<FileId> {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path)?;
+        Ok(FileId { dev: m.dev(), ino: m.ino() })
+    }
+}
+
+/// What a process holds of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    Yes,
+    No,
+    Gone,
+}
+
+/// What lets a signal reach one process and no other: on Linux its pid descriptor, taken
+/// before the identity is read again and used for the signal; on macOS only the number, the
+/// read and the signal two adjacent calls (6.0, A3's stated limit).
+#[derive(Debug)]
+pub struct Hold {
+    pub pid: u32,
+    #[cfg(target_os = "linux")]
+    pub(crate) fd: Option<std::os::fd::OwnedFd>,
+}
+
+/// Why no hold could be had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoHold {
+    /// The process is gone.
+    Gone,
+    /// The system gives no pid descriptor: nothing may be sent (Linux, A3).
+    NoDescriptor,
+    /// Another failure.
+    Failed(String),
+}
+
+/// The process table. Every read may fail, and a failed read is never an answer (A4).
+pub trait Table: Send + Sync {
+    /// This run of the machine's name (A3): Linux `/proc/sys/kernel/random/boot_id`, macOS
+    /// `kern.bootsessionuuid`. Never the boot time.
+    fn boot(&self) -> io::Result<String>;
+    /// Every process of this account.
+    fn list(&self) -> io::Result<Vec<Row>>;
+    /// One process, read again; none when no process has that pid.
+    fn row(&self, pid: u32) -> io::Result<Option<Row>>;
+    /// One variable of one process's environment, and nothing else of it.
+    fn var(&self, pid: u32, name: &str) -> Var;
+    /// Whether `pid` holds a descriptor of `file`; an error when its descriptors cannot be
+    /// listed (no answer).
+    fn holds(&self, pid: u32, file: FileId) -> io::Result<Holds>;
+    /// The hold a signal to `pid` goes through, taken before its identity is read again.
+    fn hold(&self, pid: u32) -> Result<Hold, NoHold>;
+    /// One signal through a hold. `Ok(false)`: the process was gone.
+    fn signal(&self, hold: &Hold, sig: libc::c_int) -> io::Result<bool>;
+    /// One signal to a child this process holds unreaped: its pid names nothing else.
+    fn signal_child(&self, pid: u32, sig: libc::c_int) -> io::Result<bool>;
+}
+
+/// The machine's own table.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct System;
+
+/// This process's effective user, as the system's records name a process's account.
+fn me() -> u32 {
+    // SAFETY: no arguments, no failure mode.
+    unsafe { libc::geteuid() }
+}
+
+/// The result of `kill` or `pidfd_send_signal`: `Ok(false)` for a process that is gone.
+fn sent(r: libc::c_long) -> io::Result<bool> {
+    if r == 0 {
+        return Ok(true);
+    }
+    let e = io::Error::last_os_error();
+    if e.raw_os_error() == Some(libc::ESRCH) { Ok(false) } else { Err(e) }
+}
+
+impl Table for System {
+    fn boot(&self) -> io::Result<String> {
+        boot()
+    }
+
+    fn list(&self) -> io::Result<Vec<Row>> {
+        let mut rows = Vec::new();
+        for pid in pids()? {
+            if let Some(r) = self.row(pid)?.filter(|r| r.mine) {
+                rows.push(r);
+            }
+        }
+        Ok(rows)
+    }
+
+    fn row(&self, pid: u32) -> io::Result<Option<Row>> {
+        row(pid)
+    }
+
+    fn var(&self, pid: u32, name: &str) -> Var {
+        let want = format!("{name}=");
+        match environment(pid, &mut |v| v.strip_prefix(want.as_bytes()).map(|v| String::from_utf8_lossy(v).into_owned())) {
+            Ok(Some(v)) => Var::Value(v),
+            Ok(None) => Var::Absent,
+            // Whether it went or withheld its environment: the table says.
+            Err(()) => match self.row(pid) {
+                Ok(Some(r)) if !r.exited => Var::Unreadable,
+                Ok(_) => Var::Gone,
+                Err(_) => Var::Unreadable,
+            },
+        }
+    }
+
+    fn holds(&self, pid: u32, file: FileId) -> io::Result<Holds> {
+        holds(pid, file)
+    }
+
+    fn hold(&self, pid: u32) -> Result<Hold, NoHold> {
+        let p = libc::pid_t::try_from(pid).ok().filter(|p| *p > 0).ok_or_else(|| NoHold::Failed(format!("{pid} is no process's number")))?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::{FromRawFd, OwnedFd};
+            // SAFETY: pidfd_open takes one positive pid and no flags.
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, p, 0u32) };
+            if fd < 0 {
+                let e = io::Error::last_os_error();
+                return Err(match e.raw_os_error() {
+                    Some(libc::ESRCH) => NoHold::Gone,
+                    Some(libc::ENOSYS) => NoHold::NoDescriptor,
+                    _ => NoHold::Failed(e.to_string()),
+                });
+            }
+            // SAFETY: a new descriptor the call gave this process.
+            Ok(Hold { pid, fd: Some(unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) }) })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = p;
+            Ok(Hold { pid })
+        }
+    }
+
+    fn signal(&self, hold: &Hold, sig: libc::c_int) -> io::Result<bool> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            // No send by number on Linux (A3).
+            let Some(fd) = &hold.fd else { return Err(io::Error::other("no pid descriptor")) };
+            // SAFETY: an open pid descriptor; a null siginfo is the default sender's.
+            sent(unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), sig, std::ptr::null::<libc::siginfo_t>(), 0u32) })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            // SAFETY: a positive pid addresses one process, whose identity was just read again.
+            sent(unsafe { libc::kill(hold.pid as libc::pid_t, sig) } as libc::c_long)
+        }
+    }
+
+    fn signal_child(&self, pid: u32, sig: libc::c_int) -> io::Result<bool> {
+        // SAFETY: this process's own child, held unreaped: its pid names nothing else.
+        sent(unsafe { libc::kill(pid as libc::pid_t, sig) } as libc::c_long)
+    }
+}
+
+/// The boot (6.0, A3; 2.4): a failed read is an error, never a value.
+#[cfg(target_os = "linux")]
+pub fn boot() -> io::Result<String> {
+    let s = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    let s = s.trim();
+    if s.is_empty() {
+        return Err(io::Error::other("the boot id is empty"));
+    }
+    Ok(s.to_owned())
+}
+
+#[cfg(target_os = "macos")]
+pub fn boot() -> io::Result<String> {
+    let name = c"kern.bootsessionuuid";
+    let mut buf = [0u8; 128];
+    let mut len = buf.len();
+    // SAFETY: the buffer and its length are this function's own; the name is NUL-ended.
+    if unsafe { libc::sysctlbyname(name.as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let s = String::from_utf8_lossy(&buf[..len.min(buf.len())]);
+    let s = s.trim_end_matches('\0').trim();
+    if s.is_empty() {
+        return Err(io::Error::other("kern.bootsessionuuid is empty"));
+    }
+    Ok(s.to_owned())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn boot() -> io::Result<String> {
+    Err(io::Error::other("no boot id on this system"))
+}
+
+#[cfg(target_os = "macos")]
+fn pids() -> io::Result<Vec<u32>> {
+    libproc::processes::pids_by_type(libproc::processes::ProcFilter::ByUID { uid: me() })
+}
+
+#[cfg(target_os = "linux")]
+fn pids() -> io::Result<Vec<u32>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir("/proc")? {
+        if let Some(pid) = e?.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) {
+            out.push(pid);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn pids() -> io::Result<Vec<u32>> {
+    Err(io::Error::other("no process table on this system"))
+}
+
+/// The record of `pid` (macOS): its start, parent, group, account and state; none for no
+/// such process.
+#[cfg(target_os = "macos")]
+fn record(pid: u32) -> io::Result<Option<(u64, u32, u32, bool, bool)>> {
+    let mut mib: [libc::c_int; 4] = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid as libc::c_int];
+    // SAFETY: a plain C struct that sysctl fills; zeroed is a valid value of it.
+    let mut info: libproc::kinfo::KinfoProc = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of::<libproc::kinfo::KinfoProc>();
+    // SAFETY: the buffer and its size are this struct's own.
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 4, std::ptr::addr_of_mut!(info).cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if size == 0 || info.kp_proc.p_pid as u32 != pid {
+        return Ok(None);
+    }
+    let start = (info.kp_proc.p_un.tv_sec.max(0) as u64) * 1_000_000 + info.kp_proc.p_un.tv_usec.max(0) as u64;
+    let exited = info.kp_proc.p_stat as u32 == libc::SZOMB;
+    Ok(Some((start, info.kp_eproc.e_ppid.max(0) as u32, info.kp_eproc.e_pgid.max(0) as u32, info.kp_eproc.e_ucred.cr_uid == me(), exited)))
+}
+
+#[cfg(target_os = "macos")]
+fn row(pid: u32) -> io::Result<Option<Row>> {
+    let Some((start, parent, group, mine, exited)) = record(pid)? else { return Ok(None) };
+    // SAFETY: getsid takes a pid and touches no memory.
+    let sid = unsafe { libc::getsid(pid as libc::pid_t) };
+    if sid < 0 {
+        let e = io::Error::last_os_error();
+        return match e.raw_os_error() {
+            // An exited process, not reaped yet, has no session to give: it is there, exited.
+            Some(libc::ESRCH) if exited => Ok(Some(Row { pid, start, parent, group, session: 0, exited, mine })),
+            Some(libc::ESRCH) => Ok(None),
+            // Another account's, which `getsid` does not answer for.
+            Some(libc::EPERM) if !mine => Ok(Some(Row { pid, start, parent, group, session: 0, exited, mine })),
+            _ => Err(e),
+        };
+    }
+    // The session belongs to the process the record named only if it is still that one.
+    match record(pid)? {
+        Some((again, ..)) if again == start => {}
+        _ => return Ok(None),
+    }
+    Ok(Some(Row { pid, start, parent, group, session: sid as u32, exited, mine }))
+}
+
+#[cfg(target_os = "linux")]
+fn row(pid: u32) -> io::Result<Option<Row>> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = format!("/proc/{pid}");
+    let owner = match std::fs::metadata(&dir) {
+        Ok(m) => m.uid(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let text = match std::fs::read_to_string(format!("{dir}/stat")) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // `pid (name) state ppid pgrp session ...`: the name may hold anything, so the fields are
+    // counted from its closing bracket.
+    let bad = || io::Error::other(format!("/proc/{pid}/stat makes no sense"));
+    let (_, rest) = text.rsplit_once(") ").ok_or_else(bad)?;
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    let num = |i: usize| f.get(i).and_then(|s| s.parse::<u64>().ok()).ok_or_else(bad);
+    let state = f.first().ok_or_else(bad)?;
+    let ticks = num(19)?;
+    Ok(Some(Row {
+        pid,
+        start: ticks * 1_000_000 / procfs::ticks_per_second(),
+        parent: num(1)? as u32,
+        group: num(2)? as u32,
+        session: num(3)? as u32,
+        exited: *state == "Z" || *state == "X",
+        mine: owner == me(),
+    }))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn row(_: u32) -> io::Result<Option<Row>> {
+    Err(io::Error::other("no process table on this system"))
+}
+
+/// Each variable of `pid`'s environment, as `NAME=value` bytes, until `pick` takes one.
+/// `Err`: it cannot be read; no variable at all is that too (A4).
+#[cfg(target_os = "macos")]
+fn environment(pid: u32, pick: &mut dyn FnMut(&[u8]) -> Option<String>) -> Result<Option<String>, ()> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+    let mut len = 0;
+    // SAFETY: the first call sizes the buffer and the second fills at most `len` bytes of it.
+    let bytes = unsafe {
+        if libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut len, std::ptr::null_mut(), 0) != 0 {
+            return Err(());
+        }
+        let mut bytes = vec![0u8; len];
+        if libc::sysctl(mib.as_mut_ptr(), 3, bytes.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) != 0 {
+            return Err(());
+        }
+        bytes.truncate(len);
+        bytes
+    };
+    // argc, the executable's path, padding, argv, then the environment, each NUL-ended.
+    let (argc, rest) = bytes.split_first_chunk::<4>().ok_or(())?;
+    let argc = i32::from_ne_bytes(*argc).max(0) as usize;
+    let mut strings = rest.split(|&b| b == 0);
+    strings.next().ok_or(())?;
+    let mut vars = strings.skip_while(|s| s.is_empty()).skip(argc).take_while(|s| !s.is_empty()).peekable();
+    // No variable at all is an environment withheld, not an empty one.
+    if vars.peek().is_none() {
+        return Err(());
+    }
+    Ok(vars.find_map(|s| pick(s)))
+}
+
+#[cfg(target_os = "linux")]
+fn environment(pid: u32, pick: &mut dyn FnMut(&[u8]) -> Option<String>) -> Result<Option<String>, ()> {
+    let bytes = std::fs::read(format!("/proc/{pid}/environ")).map_err(|_| ())?;
+    // A file that is there and empty is a refusal too (6.2), and so is an empty environment (A4).
+    if bytes.iter().all(|b| *b == 0) {
+        return Err(());
+    }
+    Ok(bytes.split(|&b| b == 0).find_map(|s| pick(s)))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn environment(_: u32, _: &mut dyn FnMut(&[u8]) -> Option<String>) -> Result<Option<String>, ()> {
+    Err(())
+}
+
+/// `struct proc_fileinfo` of `<sys/proc_info.h>`.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct ProcFileInfo {
+    fi_openflags: u32,
+    fi_status: u32,
+    fi_offset: libc::off_t,
+    fi_type: i32,
+    fi_guardflags: u32,
+}
+
+/// `struct vnode_fdinfo` of `<sys/proc_info.h>`, the answer of `PROC_PIDFDVNODEINFO`.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct VnodeFdInfo {
+    pfi: ProcFileInfo,
+    pvi: libc::vnode_info,
+}
+
+#[cfg(target_os = "macos")]
+const PROC_PIDFDVNODEINFO: libc::c_int = 1;
+
+/// Whether `pid` holds a descriptor of `file` (macOS): the system's list of its descriptors,
+/// and of each that is a file, the device and the inode.
+#[cfg(target_os = "macos")]
+fn holds(pid: u32, file: FileId) -> io::Result<Holds> {
+    let p = pid as libc::c_int;
+    let gone = |e: &io::Error| e.raw_os_error() == Some(libc::ESRCH) || record(pid).is_ok_and(|r| r.is_none_or(|r| r.4));
+    // SAFETY: with no buffer, proc_pidinfo answers the size the list needs.
+    let need = unsafe { libc::proc_pidinfo(p, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    if need <= 0 {
+        let e = io::Error::last_os_error();
+        return if gone(&e) { Ok(Holds::Gone) } else { Err(e) };
+    }
+    let size = std::mem::size_of::<libc::proc_fdinfo>();
+    // Room for what may be opened between the two calls.
+    let mut room = vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; need as usize / size + 64];
+    let bytes = (room.len() * size) as libc::c_int;
+    // SAFETY: the buffer and its size are this function's own.
+    let got = unsafe { libc::proc_pidinfo(p, libc::PROC_PIDLISTFDS, 0, room.as_mut_ptr().cast(), bytes) };
+    if got <= 0 {
+        let e = io::Error::last_os_error();
+        return if gone(&e) { Ok(Holds::Gone) } else { Err(e) };
+    }
+    if got >= bytes {
+        return Err(io::Error::other("the list of descriptors may be cut short"));
+    }
+    for fd in &room[..got as usize / size] {
+        if fd.proc_fdtype as libc::c_int != libc::PROX_FDTYPE_VNODE {
+            continue;
+        }
+        // SAFETY: a zeroed plain C struct the call fills, with its own size.
+        let mut info: VnodeFdInfo = unsafe { std::mem::zeroed() };
+        let want = std::mem::size_of::<VnodeFdInfo>() as libc::c_int;
+        let n = unsafe { libc::proc_pidfdinfo(p, fd.proc_fd, PROC_PIDFDVNODEINFO, std::ptr::addr_of_mut!(info).cast(), want) };
+        if n != want {
+            let e = io::Error::last_os_error();
+            // A descriptor closed between the list and this read is not the file.
+            if e.raw_os_error() == Some(libc::EBADF) {
+                continue;
+            }
+            return if gone(&e) { Ok(Holds::Gone) } else { Err(e) };
+        }
+        let st = &info.pvi.vi_stat;
+        if u64::from(st.vst_dev) == file.dev && st.vst_ino == file.ino {
+            return Ok(Holds::Yes);
+        }
+    }
+    Ok(Holds::No)
+}
+
+/// The same on Linux: `/proc/<pid>/fd`, each followed to its file.
+#[cfg(target_os = "linux")]
+fn holds(pid: u32, file: FileId) -> io::Result<Holds> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = match std::fs::read_dir(format!("/proc/{pid}/fd")) {
+        Ok(d) => d,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Holds::Gone),
+        Err(e) => return Err(e),
+    };
+    for e in dir {
+        let e = e?;
+        match std::fs::metadata(e.path()) {
+            Ok(m) if m.dev() == file.dev && m.ino() == file.ino => return Ok(Holds::Yes),
+            Ok(_) => {}
+            // Closed between the list and this read.
+            Err(x) if x.kind() == io::ErrorKind::NotFound => {}
+            Err(x) => return Err(x),
+        }
+    }
+    Ok(Holds::No)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn holds(_: u32, _: FileId) -> io::Result<Holds> {
+    Err(io::Error::other("no process table on this system"))
+}

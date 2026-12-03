@@ -136,7 +136,12 @@ pub struct Process {
     pub pid: u32,
     /// The process's start, as `harness.json` writes it.
     pub start: String,
+    /// How it was found: a marker read, as `name=value`; empty for a process tied without
+    /// one (sidecar.md 14.1.2, "a listed marker").
     pub marker: String,
+    /// Why it is `unverifiable`: which check could not be made or did not hold (6.0, A1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// What a close found, in runtime.md 5's three kinds.
@@ -148,6 +153,10 @@ pub struct CloseOutcome {
     pub alive: Vec<Process>,
     #[serde(default)]
     pub unverifiable: Vec<Process>,
+    /// What it needed and could not read (6.0, A4: `incomplete`), by name; empty for one that
+    /// looked everywhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete: Vec<String>,
 }
 
 impl CloseOutcome {

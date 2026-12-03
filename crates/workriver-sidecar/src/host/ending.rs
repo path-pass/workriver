@@ -142,7 +142,7 @@ impl Ending {
 /// started at `leader_start`), in the outcome's three lists. `start_of` reads a member's start
 /// now. The loop and the tests use this one conversion.
 pub fn outcome(f: &Finished, leader: u32, leader_start: Option<u64>, marker: &str, start_of: &dyn Fn(u32) -> Option<u64>) -> CloseOutcome {
-    let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.to_owned() };
+    let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.to_owned(), why: None };
     // A group that could not be listed at the end: what was seen and not known gone cannot
     // be told, so it is unverifiable, never "ended".
     let (alive, unverifiable) = if f.unlisted { (Vec::new(), f.alive.clone()) } else { (f.alive.clone(), Vec::new()) };
@@ -150,6 +150,7 @@ pub fn outcome(f: &Finished, leader: u32, leader_start: Option<u64>, marker: &st
         alive: alive.iter().map(|m| proc_of(*m, start_of(*m))).collect(),
         ended: f.ended.iter().map(|m| proc_of(*m, None)).collect(),
         unverifiable: unverifiable.iter().map(|m| proc_of(*m, start_of(*m))).collect(),
+        incomplete: Vec::new(),
     };
     if f.leader.is_some() {
         group.ended.insert(0, proc_of(leader, leader_start));

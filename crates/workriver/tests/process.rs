@@ -1953,17 +1953,11 @@ fn auto_reaping() {
     assert_eq!(status.code(), Some(0), "the spawn was not refused");
 }
 
-/// Whether process `pid` holds a descriptor of the file at `path`.
+/// Whether process `pid` holds a descriptor of the file at `path`: the product's read
+/// (sidecar.md 14.1.2, commit 2), by the file's device and inode.
 fn holds_file(pid: u32, path: &Path) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().flatten().any(|e| std::fs::read_link(e.path()).is_ok_and(|l| l == path))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let out = Command::new("/usr/sbin/lsof").args(["-n", "-P", "-a", "-p", &pid.to_string(), "-Fn"]).output().unwrap();
-        String::from_utf8_lossy(&out.stdout).lines().any(|l| l.strip_prefix('n').is_some_and(|n| Path::new(n) == path))
-    }
+    use workriver_sidecar::process::{FileId, Holds, System, Table};
+    System.holds(pid, FileId::at(path).unwrap()).unwrap() == Holds::Yes
 }
 
 /// X3: a sidecar and its harness inherit only their standard streams, not a descriptor the

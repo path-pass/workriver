@@ -1,5 +1,7 @@
 //! Processes as the system describes them: carried from the hosted runtime's close
-//! (sidecar.md 13: the `WNOWAIT` hold, the group's members, the signals).
+//! (sidecar.md 13: the `WNOWAIT` hold, the group's members, the signals), and rule A of
+//! sidecar.md 6.0: the table ([`table`]), the set and its one send ([`set`]), and, under
+//! `testing`, a table a test scripts ([`scripted`]).
 //!
 //! **A process's start** ([`start`]) is what `harness.json`'s `start` and a `tool` row's
 //! `start` hold **[one-way]**: an integer in the system's own measure, microseconds since
@@ -8,6 +10,15 @@
 //! it so, never otherwise (2.6, D3).
 
 use std::io;
+
+pub mod set;
+pub mod table;
+#[cfg(any(test, feature = "testing"))]
+pub mod scripted;
+#[cfg(test)]
+mod tests;
+
+pub use table::{FileId, Holds, Identity, Row, System, Table, Var, boot};
 
 /// When process `pid` of this account started, in the system's own measure (microseconds
 /// on macOS, from boot on Linux); none if it is not this account's or not there.
@@ -207,25 +218,51 @@ pub fn members(group: u32) -> io::Result<Vec<u32>> {
         .collect())
 }
 
+/// How the wait for a held child ended.
+#[derive(Debug)]
+pub enum Waited<G> {
+    /// It exited and is still held, unreaped (`WNOWAIT`): its pid names nothing else.
+    Held(String),
+    /// The wait that took a stop's report reaped it after all, under the caller's hold `G`.
+    Reaped(String, G),
+}
+
+/// How a child ended, from what `waitid` reported.
+fn ended(code: libc::c_int, status: libc::c_int) -> String {
+    if code == libc::CLD_EXITED { format!("exited with status {status}") } else { format!("ended by signal {status}") }
+}
+
 /// Waits until `pid`, a child of this process, exits, and leaves it unreaped (`WNOWAIT`):
-/// while it is held, its group's id cannot be taken by another. Returns how it ended.
-pub fn wait_held(pid: u32) -> io::Result<String> {
+/// while it is held its pid, and its group's and session's numbers, cannot be another's.
+///
+/// macOS reports a stop or a continue to a wait that asked for exits only: a stopped child
+/// has not exited. That report is taken by a wait that asks for no exit, under `hold` (the
+/// caller's lock, the one its signals to the child take), since that wait may reap a child
+/// that exited meanwhile: then [`Waited::Reaped`] gives the hold back, still taken.
+pub fn wait_exit<G>(pid: u32, mut hold: impl FnMut() -> G) -> io::Result<Waited<G>> {
     loop {
         // SAFETY: waitid writes a siginfo_t to an initialized, valid pointer.
-        let info = unsafe {
-            let mut info: libc::siginfo_t = std::mem::zeroed();
-            if libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) == -1 {
-                let e = io::Error::last_os_error();
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(e);
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == -1 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
             }
-            info
-        };
-        // SAFETY: si_status and si_code are valid for a WEXITED result.
-        let (code, status) = unsafe { (info.si_code, info.si_status()) };
-        return Ok(if code == libc::CLD_EXITED { format!("exited with status {status}") } else { format!("ended by signal {status}") });
+            return Err(e);
+        }
+        // SAFETY: si_status is valid for a child's report.
+        let (code, status) = (info.si_code, unsafe { info.si_status() });
+        if !matches!(code, libc::CLD_STOPPED | libc::CLD_CONTINUED | libc::CLD_TRAPPED) {
+            return Ok(Waited::Held(ended(code, status)));
+        }
+        let guard = hold();
+        let mut taken: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: as above; it asks for no exit and does not block.
+        unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut taken, libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG) };
+        if matches!(taken.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
+            // SAFETY: `taken` was filled by `waitid` for a child's exit.
+            return Ok(Waited::Reaped(ended(taken.si_code, unsafe { taken.si_status() }), guard));
+        }
     }
 }
 

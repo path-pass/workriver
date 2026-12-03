@@ -160,7 +160,12 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, ev:
     helper(
         "exit",
         Box::new(move || {
-            let status = process::wait_held(pid).unwrap_or_else(|e| format!("its exit cannot be read: {e}"));
+            let status = match process::wait_exit(pid, || ()) {
+                Ok(process::Waited::Held(s)) => s,
+                // Reaped already: the loop's reap finds nothing, and no signal goes to it.
+                Ok(process::Waited::Reaped(s, ())) => s,
+                Err(e) => format!("its exit cannot be read: {e}"),
+            };
             let _ = ev.send(Ev::LeaderExited(status));
         }),
     )?;
