@@ -158,7 +158,11 @@ In this order, without waiting for the child, **and with the agent's lock held f
    the daemon starts holds a copy only from its fork to its exec. The daemon closes its
    own copy once the child is made, **without unlocking** (an unlock through any copy
    would free the lock for all): from the fork on the child holds the lock, whatever
-   becomes of the daemon. Every
+   becomes of the daemon. Between its fork and its exec the child holds a copy of every
+   descriptor the daemon had, the daemon's own `<data>/lock` (2.1) among them, so a daemon
+   started on that directory in that interval is refused until the exec: 2.1's rule doing
+   its work, not a defect; the interval is the fork-to-exec of this spawn, and nothing is
+   claimed or replaced in it (N1). Every
    other descriptor of the daemon, found by listing what the daemon holds open (not by its
    descriptor limit, which may have been lowered below one it holds), is marked to close
    at its exec; a list that cannot be read whole, or a descriptor that cannot be marked,
@@ -207,7 +211,12 @@ handled, a `Swept` that failed, and a consumer that started again.
    time, boot and generation (truncated and written whole; the lock's holder is its
    only writer), as the daemon does with its own lock (2.1). This is the one record by
    which anything else may call a process "the sidecar of this agent" (6.0, rule A item
-   1; 6.4). Then it opens `output.sqlite` (section 4.1) and removes the two token
+   1; 6.4). **Whole or not at all**: when it cannot be written (its start or the boot
+   cannot be read, or the write fails) the sidecar logs it and exits with 78 before it
+   connects or starts anything, since a sidecar that cannot be named could not be
+   identified by 6.4 and would hold the lock with no one able to end it as the sidecar;
+   its exit frees the lock and the launch fails by the ordinary path. There is no
+   "running unnamed" state. Then it opens `output.sqlite` (section 4.1) and removes the two token
    variables from its own environment after reading them.
 3. Connects, says `hello` with no state (the harness is not up), and waits for `owed`.
    **It starts no harness before it has read its first `owed`.** A close in it: no harness

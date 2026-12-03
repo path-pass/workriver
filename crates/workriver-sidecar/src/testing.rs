@@ -736,10 +736,17 @@ pub mod program {
         0
     }
 
-    /// The role "run the sidecar's loop with the fake adapter" (`--host <dir>`): the fake harness
-    /// is this same executable (`--fake-harness`).
-    pub fn host(dir: &Path) -> i32 {
+    /// The role "run the sidecar's loop with the fake adapter" (`--host <dir>`, with the
+    /// descriptor of the lock it was born holding when it was): the fake harness is this same
+    /// executable (`--fake-harness`).
+    pub fn host(dir: &Path, lock_fd: Option<std::os::fd::RawFd>) -> i32 {
         let me = std::env::current_exe().unwrap();
-        crate::host::run(dir, &|_| Ok(Box::new(fake::Fake::at(me.clone()))))
+        crate::host::run(dir, lock_fd, &|_| Ok(Box::new(fake::Fake::at(me.clone()))))
+    }
+
+    /// `--lock-fd <n>` among `args`, when it is there.
+    pub fn lock_fd(args: &[String]) -> Option<std::os::fd::RawFd> {
+        let i = args.iter().position(|a| a == "--lock-fd")?;
+        args.get(i + 1)?.parse().ok()
     }
 }

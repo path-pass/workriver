@@ -466,41 +466,90 @@ fn a_refused_token_with_no_harness_exits() {
     assert!(!i.dir.join("harness.json").exists());
 }
 
-fn the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar() {
-    let hold = |dir: &Path| {
-        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("lock")).unwrap();
+/// The lock, once (2.3; 6.0, B1): a sidecar born holding it (the descriptor handed over, as
+/// the daemon does) names itself in the lock's file and keeps it alone once its giver's copy
+/// is closed; one handed a descriptor of another file, or started by hand on a lock another
+/// holds, exits with 75 at once, having done nothing. A second sidecar of a running one is
+/// refused the same way.
+fn a_sidecar_takes_its_lock_once_and_only_its_own() {
+    use workriver_sidecar::host::lock::{Holder, try_once};
+    let hold = |path: &Path| {
+        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).unwrap();
         // SAFETY: `f` owns the descriptor.
         assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
         f
     };
-    // A holder that lets go within the retry: the sidecar takes the lock and goes on.
+    // Handed over: the child inherits this one descriptor, cleared to stay open at its exec.
+    let handed = |i: &Instance, f: &std::fs::File| {
+        let fd = f.as_raw_fd();
+        let mut c = i.spawn_cmd(TOKEN, None);
+        c.arg("--lock-fd").arg(fd.to_string());
+        // SAFETY: fcntl between fork and exec, no allocation.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut c, move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Started::sidecar(c.spawn().unwrap(), &i.dir)
+    };
     {
         let mut d = Daemon::start(TOKEN);
         let i = Instance::new(1, &d.url);
-        let f = hold(&i.dir);
-        let mut child = i.spawn(None);
-        // The sidecar's first try found the lock held: it says so before it tries again.
-        let until = Instant::now() + WAIT;
-        while !std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap_or_default().contains("the instance lock is held") {
-            assert!(Instant::now() < until, "the sidecar never tried the lock");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "connected before it held the lock");
+        let f = hold(&i.dir.join("lock"));
+        let mut child = handed(&i, &f);
         drop(f);
         bind(&mut d, vec![]);
         up(&mut d);
+        let named = Holder::read(&i.dir.join("lock")).expect("the sidecar named itself in the lock's file");
+        assert_eq!((named.pid, named.generation), (child.id(), Some(1)));
+        assert_eq!(Some(named.start), workriver_sidecar::process::start(child.id()));
+        assert!(matches!(try_once(&i.dir), Err(workriver_sidecar::host::lock::Refused::Held)), "the giver's copy closed, the sidecar holds it");
         kill(&mut child, libc::SIGTERM);
         assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+        assert!(try_once(&i.dir).is_ok(), "free after its holder's exit");
     }
-    // A holder that stays: the sidecar exits with 75 after about 2 s, having done nothing.
+    {
+        // Who holds it cannot be written (a descriptor of the lock opened for reading only):
+        // whole or not at all, it exits with 78 before it connects or starts anything.
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        drop(hold(&i.dir.join("lock")));
+        let f = std::fs::File::open(i.dir.join("lock")).unwrap();
+        // SAFETY: `f` owns the descriptor.
+        assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        let mut child = handed(&i, &f);
+        drop(f);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LAUNCH));
+        assert!(std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap().contains("cannot be written"));
+        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "no connection");
+        assert!(!i.dir.join("harness.json").exists() && !i.dir.join("harness.log").exists(), "no harness started");
+        assert!(try_once(&i.dir).is_ok(), "the lock free afterwards");
+    }
     {
         let mut d = Daemon::start(TOKEN);
         let i = Instance::new(1, &d.url);
-        let _f = hold(&i.dir);
+        // The lock's file is there; the descriptor handed over is another's.
+        std::fs::write(i.dir.join("lock"), "").unwrap();
+        let other = hold(&i.dir.join("other"));
+        let started = Instant::now();
+        let mut child = handed(&i, &other);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED), "a descriptor of another file");
+        assert!(started.elapsed() < Duration::from_millis(1500), "nothing tried twice");
+        assert!(std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap().contains("is not"));
+        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none());
+        assert!(!i.file().exists());
+    }
+    {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let _f = hold(&i.dir.join("lock"));
         let started = Instant::now();
         let mut child = i.spawn(None);
-        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED));
-        assert!(started.elapsed() >= Duration::from_millis(1900));
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED), "started by hand on a lock another holds");
+        assert!(started.elapsed() < Duration::from_millis(1500), "nothing tried twice");
         assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none());
         assert!(!i.file().exists());
     }
@@ -868,7 +917,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--fake-harness") => std::process::exit(workriver_sidecar::testing::program::fake_harness()),
-        Some("--host") => std::process::exit(workriver_sidecar::testing::program::host(Path::new(&args[2]))),
+        Some("--host") => std::process::exit(workriver_sidecar::testing::program::host(Path::new(&args[2]), workriver_sidecar::testing::program::lock_fd(&args))),
         Some("--writer") => std::process::exit(writer(Path::new(&args[2]), Path::new(&args[3]))),
         _ => {}
     }
@@ -880,7 +929,7 @@ fn main() {
         ("the_fixture_frames_drive_a_real_sidecar", the_fixture_frames_drive_a_real_sidecar),
         ("each_then_is_carried_out", each_then_is_carried_out),
         ("a_refused_token_with_no_harness_exits", a_refused_token_with_no_harness_exits),
-        ("the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar", the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar),
+        ("a_sidecar_takes_its_lock_once_and_only_its_own", a_sidecar_takes_its_lock_once_and_only_its_own),
         ("a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one", a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one),
         ("the_file_is_read_after_its_writer_is_killed_mid_write", the_file_is_read_after_its_writer_is_killed_mid_write),
         ("nothing_reaches_the_harness_after_its_close_was_read", nothing_reaches_the_harness_after_its_close_was_read),

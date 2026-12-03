@@ -1,31 +1,38 @@
-//! The instance directory and its lock (sidecar.md 2.3, D3): taken before anything else and
-//! held for the life of the process, so a machine has at most one sidecar and one harness of
-//! an agent.
+//! The instance directory and its lock (sidecar.md 2.2, 2.3, D3; 6.0, rule B1). The daemon
+//! takes it before it writes `launch.json` and the sidecar is born holding it: it inherits
+//! that one descriptor, checks that it is its directory's lock, and locks it again with the
+//! call it has. Held for the life of the process, so a machine has at most one sidecar and
+//! one harness of an agent. Nothing here tries twice.
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-/// The lock is tried again this often...
-pub const RETRY: Duration = Duration::from_millis(50);
-/// ...for this long (**[two-way]**), for a holder about to let go.
-pub const FOR: Duration = Duration::from_secs(2);
-
-/// The instance lock, held while this value lives.
+/// The instance lock, held while this value lives. Dropping it closes this descriptor and
+/// never unlocks: a copy held by another process (a sidecar it was handed to) keeps it.
 pub struct Lock {
-    _file: File,
+    file: File,
+}
+
+impl Lock {
+    /// The lock's open file: what its holder writes who it is into ([`Holder::write`]), and
+    /// what the daemon hands to the sidecar it starts.
+    pub fn file(&self) -> &File {
+        &self.file
+    }
 }
 
 /// Why the lock was not taken.
 #[derive(Debug)]
 pub enum Refused {
-    /// Another holder kept it for [`FOR`].
+    /// Another holder has it.
     Held,
     /// The directory is not this account's with mode 700, or the file cannot be opened.
     Directory(String),
+    /// The descriptor handed over is not this directory's lock (2.3).
+    NotTheLock(String),
 }
 
 fn open(dir: &Path) -> Result<File, Refused> {
@@ -44,12 +51,18 @@ fn open(dir: &Path) -> Result<File, Refused> {
         .map_err(|e| Refused::Directory(format!("the lock cannot be opened: {e}")))
 }
 
-/// One try, never a wait: what the daemon's `observe` does (2.6). `Held` if another holds it.
+/// One try, never a wait: what the daemon's `observe` and `spawn` do (2.2, 2.6), and a
+/// sidecar started by hand with no descriptor (2.3). `Held` if another holds it. The file is
+/// opened to close at an exec, from its opening.
 pub fn try_once(dir: &Path) -> Result<Lock, Refused> {
     let file = open(dir)?;
+    once(file)
+}
+
+fn once(file: File) -> Result<Lock, Refused> {
     // SAFETY: `file` owns the descriptor for the whole call.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(Lock { _file: file });
+        return Ok(Lock { file });
     }
     let e = io::Error::last_os_error();
     if e.raw_os_error() == Some(libc::EWOULDBLOCK) || e.kind() == io::ErrorKind::Interrupted {
@@ -59,6 +72,36 @@ pub fn try_once(dir: &Path) -> Result<Lock, Refused> {
     }
 }
 
+/// The sidecar's first act (2.3, item 1): the descriptor `fd` it was handed (`--lock-fd`) is
+/// used only if it is `<dir>/lock` (the same device and file as that name, a regular file),
+/// never the name opened in its place; it is locked with one try, which succeeds for the
+/// open file the daemon locked, and marked to close at an exec again. Anything else is a
+/// refusal, and nothing is tried twice.
+pub fn adopt(dir: &Path, fd: RawFd) -> Result<Lock, Refused> {
+    // SAFETY: fcntl on a number: an error if no descriptor of this process has it.
+    if fd < 0 || unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+        return Err(Refused::NotTheLock(format!("no descriptor {fd} was handed over")));
+    }
+    // SAFETY: the descriptor is open (just checked) and handed to this process to own; nothing
+    // else of this process uses it.
+    let file = unsafe { File::from_raw_fd(fd) };
+    crate::dir::private(dir, crate::dir::Policy::Exact).map_err(|r| match r {
+        crate::dir::Refused::Unread(e) => Refused::Directory(format!("{}: {e}", dir.display())),
+        crate::dir::Refused::Other(why) => Refused::Directory(why),
+    })?;
+    let given = file.metadata().map_err(|e| Refused::NotTheLock(format!("descriptor {fd} cannot be read: {e}")))?;
+    let named = std::fs::symlink_metadata(dir.join("lock")).map_err(|e| Refused::NotTheLock(format!("the lock cannot be looked at: {e}")))?;
+    if !given.is_file() || !named.is_file() || (given.dev(), given.ino()) != (named.dev(), named.ino()) {
+        return Err(Refused::NotTheLock(format!("descriptor {fd} is not {}", dir.join("lock").display())));
+    }
+    // SAFETY: fcntl on the descriptor `file` owns.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        return Err(Refused::Directory(format!("the lock cannot be marked to close at an exec: {}", io::Error::last_os_error())));
+    }
+    once(file)
+}
+
 /// Waits, blocked, until the lock is free, and takes it: the thread of 2.6 that hears when
 /// a sidecar the daemon did not spawn is gone. Its caller releases it at once.
 pub fn wait(dir: &Path) -> Result<Lock, Refused> {
@@ -66,33 +109,12 @@ pub fn wait(dir: &Path) -> Result<Lock, Refused> {
     loop {
         // SAFETY: `file` owns the descriptor for the whole call.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-            return Ok(Lock { _file: file });
+            return Ok(Lock { file });
         }
         let e = io::Error::last_os_error();
         if e.kind() != io::ErrorKind::Interrupted {
             return Err(Refused::Directory(format!("the lock cannot be taken: {e}")));
         }
-    }
-}
-
-/// Takes `<dir>/lock`, trying again every [`RETRY`] for [`FOR`] (2.3). `waiting` is called
-/// once, at the first try that finds it held.
-pub fn take(dir: &Path, mut waiting: impl FnMut()) -> Result<Lock, Refused> {
-    let until = Instant::now() + FOR;
-    let mut first = true;
-    loop {
-        match try_once(dir) {
-            Err(Refused::Held) => {}
-            other => return other,
-        }
-        if first {
-            first = false;
-            waiting();
-        }
-        if Instant::now() >= until {
-            return Err(Refused::Held);
-        }
-        std::thread::sleep(RETRY);
     }
 }
 

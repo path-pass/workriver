@@ -89,14 +89,20 @@ pub(crate) enum Ws {
 /// Makes the adapter of a launch's harness.
 pub type Make<'a> = &'a dyn Fn(&Launch) -> Result<Box<dyn Adapter>, String>;
 
-/// Runs the sidecar of the instance directory `dir` and returns its exit status.
-pub fn run(dir: &Path, make: Make) -> i32 {
+/// Runs the sidecar of the instance directory `dir` and returns its exit status. `lock_fd`:
+/// the descriptor of the instance lock it was born holding (`--lock-fd`, 2.2); none when it
+/// was started by hand, and then it opens the lock itself.
+pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
     let log = |s: &str| eprintln!("sidecar {}: {s}", dir.display());
-    // The lock before anything else (2.3).
-    let lock = match lock::take(dir, || log("the instance lock is held: trying again")) {
+    // The lock before anything else, once (2.3).
+    let lock = match lock_fd.map_or_else(|| lock::try_once(dir), |fd| lock::adopt(dir, fd)) {
         Ok(l) => l,
         Err(lock::Refused::Held) => {
             log("the instance lock is held by another process");
+            return EXIT_LOCKED;
+        }
+        Err(lock::Refused::NotTheLock(e)) => {
+            log(&e);
             return EXIT_LOCKED;
         }
         Err(lock::Refused::Directory(e)) => {
@@ -111,6 +117,12 @@ pub fn run(dir: &Path, make: Make) -> i32 {
             return EXIT_LAUNCH;
         }
     };
+    // Who holds the lock, written into its file (2.3, item 2): the one record by which
+    // anything else may call a process the sidecar of this agent (6.0, A1).
+    if let Err(e) = lock::Holder::me(Some(launch.generation)).and_then(|h| h.write(lock.file())) {
+        log(&format!("who holds the lock cannot be written into it: {e}"));
+        return EXIT_LAUNCH;
+    }
     let sidecar_token = std::env::var(SIDECAR_TOKEN).unwrap_or_default();
     let agent_token = std::env::var(AGENT_TOKEN).unwrap_or_default();
     // SAFETY: no other thread runs yet; nothing reads the environment concurrently.

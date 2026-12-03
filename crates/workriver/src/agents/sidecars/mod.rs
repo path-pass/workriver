@@ -94,8 +94,9 @@ pub struct Settings {
     pub path: String,
     /// The machine's tag for the marker (6.2).
     pub tag: String,
-    /// The command line that starts a sidecar; the instance directory is its last argument.
-    /// In the product: this executable, `host`, `--dir`.
+    /// The command line that starts a sidecar; `--lock-fd <n>` (the lock it is born holding,
+    /// 2.2) and the instance directory follow it, the directory last. In the product: this
+    /// executable, `host`, `--dir`.
     pub command: Vec<OsString>,
     pub bounds: Bounds,
 }
@@ -151,6 +152,31 @@ pub struct Sidecars {
     waiting: Arc<Mutex<HashSet<(AgentId, u32)>>>,
     /// Per generation, the pause of its next repeated look (2.6: 250 ms doubling to 5 s).
     pauses: Mutex<HashMap<(AgentId, u32), Pause>>,
+    /// The points a test holds a spawn at (N1).
+    #[cfg(feature = "stand-in")]
+    gates: Mutex<Gates>,
+}
+
+/// Where a test holds a spawn (sidecar.md 14.1.2, N1): with the lock held, after
+/// `launch.json` is written and before the fork; and in the child, after its fork and before
+/// its exec.
+#[cfg(feature = "stand-in")]
+#[derive(Clone, Default)]
+pub struct Gates {
+    /// Called in the daemon after `launch.json` is written, before the fork.
+    pub written: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// In the child between its fork and its exec: the file `.0` is made, then the child
+    /// waits while `.1` is missing (at most 60 s).
+    pub forked: Option<(PathBuf, PathBuf)>,
+}
+
+/// Whether the lock's file names a live sidecar of the generation `launch.json` names (2.6;
+/// 6.4): its identity, whole, under this boot, alive and holding a descriptor of the lock's
+/// file. Anything less is "held, by nothing identified", with why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Holding {
+    Sidecar(process::Identity),
+    Nothing(String),
 }
 
 /// The children held, by agent and generation.
@@ -224,6 +250,25 @@ fn parent_of(pid: u32) -> Option<u32> {
     process::parent(pid)
 }
 
+/// A test's gate in a child between fork and exec: system calls only, no allocation.
+#[cfg(feature = "stand-in")]
+fn held_at(at: &std::ffi::CString, go: &std::ffi::CString) {
+    // SAFETY: system calls on NUL-terminated names made before the fork.
+    unsafe {
+        let f = libc::open(at.as_ptr(), libc::O_CREAT | libc::O_WRONLY | libc::O_CLOEXEC, 0o600 as libc::c_uint);
+        if f >= 0 {
+            libc::close(f);
+        }
+        let pause = libc::timespec { tv_sec: 0, tv_nsec: 10_000_000 };
+        for _ in 0..6000 {
+            if libc::access(go.as_ptr(), libc::F_OK) == 0 {
+                break;
+            }
+            libc::nanosleep(&pause, std::ptr::null_mut());
+        }
+    }
+}
+
 fn executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
@@ -240,8 +285,61 @@ impl Sidecars {
             next_conn: AtomicU64::new(1),
             waiting: Arc::default(),
             pauses: Mutex::default(),
+            #[cfg(feature = "stand-in")]
+            gates: Mutex::default(),
         }
     }
+
+    /// The points the next spawns are held at (a test's).
+    #[cfg(feature = "stand-in")]
+    pub fn gate(&self, g: Gates) {
+        *lock(&self.gates) = g;
+    }
+
+}
+
+/// Who the lock's file of the instance directory `dir` names, checked (2.6): read without a
+/// wait, never the lock taken.
+pub fn holding(dir: &Path) -> Holding {
+    use process::{FileId, Holds, System, Table};
+    {
+        let file = dir.join("lock");
+        let h = match lock::Holder::read(&file) {
+            Ok(h) => h,
+            Err(why) => return Holding::Nothing(why),
+        };
+        let generation = match wl::Launch::read(dir) {
+            Ok(l) => l.generation,
+            Err(why) => return Holding::Nothing(why),
+        };
+        if h.generation != Some(generation) {
+            return Holding::Nothing(format!("the lock's file names generation {:?}; {} names {generation}", h.generation, wl::LAUNCH_FILE));
+        }
+        match process::boot() {
+            Ok(b) if b == h.boot => {}
+            Ok(_) => return Holding::Nothing("the lock's file names a process of another boot".into()),
+            Err(e) => return Holding::Nothing(format!("the boot cannot be read: {e}")),
+        }
+        match process::running(h.pid, h.start) {
+            Ok(true) => {}
+            Ok(false) => return Holding::Nothing(format!("the process the lock's file names ({}) is gone", h.pid)),
+            Err(why) => return Holding::Nothing(why),
+        }
+        let id = match FileId::at(&file) {
+            Ok(id) => id,
+            Err(e) => return Holding::Nothing(format!("the lock's file cannot be looked at: {e}")),
+        };
+        match System.holds(h.pid, id) {
+            // Read again: the same process still, after the descriptors were read.
+            Ok(Holds::Yes) if process::running(h.pid, h.start) == Ok(true) => Holding::Sidecar(h.identity()),
+            Ok(Holds::Yes | Holds::Gone) => Holding::Nothing(format!("the process the lock's file names ({}) is gone", h.pid)),
+            Ok(Holds::No) => Holding::Nothing(format!("the process the lock's file names ({}) holds no descriptor of it", h.pid)),
+            Err(e) => Holding::Nothing(format!("the descriptors of {} cannot be read: {e}", h.pid)),
+        }
+    }
+}
+
+impl Sidecars {
 
     /// The instance directory of `agent`.
     pub fn dir(&self, agent: &AgentId) -> PathBuf {
@@ -339,20 +437,36 @@ impl Sidecars {
 }
 
 impl Runtime for Sidecars {
-    /// 2.2, in order, without waiting for the child.
+    /// 2.2, in order, without waiting for the child. The lock is held from before
+    /// `launch.json` is written (6.0, B1): the child is born holding it.
     fn spawn(&self, l: &Launch) -> Result<ChildId, Fail> {
         reaps_its_children().map_err(Fail::Failed)?;
         let harness_path = l.harness_path.as_deref().map(PathBuf::from).filter(|p| executable(p)).ok_or(Fail::HarnessMissing)?;
         let path = self.dir(&l.agent);
         let repair = |p: &Path| dir::private(p, Policy::Repair).map_err(|r| r.to_string()).and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())));
         let dir = repair(&self.s.data.join("agents")).and_then(|_| repair(&path)).map_err(|e| Fail::Failed(format!("the instance directory: {e}")))?;
+        // Opened to close at an exec from its opening; one try.
+        let held = match lock::try_once(&path) {
+            Ok(h) => h,
+            Err(lock::Refused::Held) => return Err(Fail::Failed("the instance lock is held".into())),
+            Err(lock::Refused::Directory(e) | lock::Refused::NotTheLock(e)) => return Err(Fail::Failed(format!("the instance lock: {e}"))),
+        };
         self.launch_file(l, harness_path, &dir).map_err(Fail::Failed)?;
+        #[cfg(feature = "stand-in")]
+        let gates = lock(&self.gates).clone();
+        #[cfg(feature = "stand-in")]
+        if let Some(written) = &gates.written {
+            written();
+        }
         let log = Sidecars::log(&dir).map_err(|e| Fail::Failed(format!("sidecar.log cannot be opened: {e}")))?;
         let errors = log.try_clone().map_err(|e| Fail::Failed(format!("sidecar.log cannot be opened: {e}")))?;
         let (program, args) = self.s.command.split_first().ok_or_else(|| Fail::Failed("no command line starts a sidecar".into()))?;
         let watcher = self.watcher(l.agent.clone(), l.generation).map_err(Fail::Failed)?;
+        let fd = std::os::fd::AsRawFd::as_raw_fd(held.file());
         let mut c = Command::new(program);
         c.args(args)
+            .arg("--lock-fd")
+            .arg(fd.to_string())
             .arg(&path)
             .env(wl::SIDECAR_TOKEN, &l.sidecar_token)
             .env(wl::AGENT_TOKEN, &l.agent_token)
@@ -361,18 +475,37 @@ impl Runtime for Sidecars {
             .stdout(log)
             .stderr(errors);
         let mut streams = process::StandardStreams::new().map_err(|e| Fail::Failed(format!("the descriptors a sidecar must not inherit cannot be listed: {e}")))?;
+        #[cfg(feature = "stand-in")]
+        let forked = gates.forked.as_ref().map(|(at, go)| {
+            use std::os::unix::ffi::OsStrExt;
+            let c = |p: &PathBuf| std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
+            (c(at), c(go))
+        });
         // SAFETY: `setsid`, `proc_pidinfo` and `fcntl` are system calls and nothing is
         // allocated between fork and exec (the list's room was made above); the child leads a
-        // session of its own (2.2) and inherits only its standard streams.
+        // session of its own (2.2) and inherits only its standard streams and, cleared after
+        // every other descriptor was marked, the lock's.
         unsafe {
             c.pre_exec(move || {
                 if libc::setsid() == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
-                streams.apply()
+                streams.apply()?;
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                #[cfg(feature = "stand-in")]
+                if let Some((at, go)) = &forked {
+                    held_at(at, go);
+                }
+                Ok(())
             });
         }
-        let child = c.spawn().map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
+        let spawned = c.spawn();
+        // The daemon's copy, closed without an unlock: the child holds the lock from its fork.
+        drop(held);
+        let child = spawned.map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
         let id = ChildId(self.next_child.fetch_add(1, Ordering::SeqCst));
         let held = Arc::new(Held { pid: child.id() as i32, child: id, exited: Mutex::new(false) });
         lock(&self.children).insert((l.agent.clone(), l.generation), Arc::clone(&held));
@@ -427,11 +560,6 @@ impl Runtime for Sidecars {
         let fresh = || {
             lock(&self.pauses).remove(&key);
         };
-        if lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) {
-            // Its child runs: the exit is the event.
-            fresh();
-            return Observed::NotKnown;
-        }
         let not_known = |why: &str| {
             tracing::warn!(agent = %agent, generation, why, "what the machine shows cannot be read; looked at again");
             self.look_again(agent, generation, Look::Uncertain);
@@ -447,14 +575,24 @@ impl Runtime for Sidecars {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return dead(),
             Err(e) => return not_known(&format!("{}: {e}", dir.display())),
         }
+        // The look, whatever this runtime holds or did: the lock is held from before
+        // `launch.json` (6.0, B1), so a sidecar it started is found by it.
         let _held = match lock::try_once(&dir) {
             Ok(l) => l,
             Err(lock::Refused::Held) => {
                 fresh();
-                self.wait_lock(agent, generation, dir);
+                match holding(&dir) {
+                    Holding::Sidecar(id) => tracing::debug!(agent = %agent, generation, pid = id.pid, "the instance lock is held by its sidecar"),
+                    Holding::Nothing(why) => tracing::info!(agent = %agent, generation, why, "the instance lock is held, by nothing identified"),
+                }
+                // A child of this daemon that has not exited: its exit is the event (2.2).
+                // Anything else: the lock's one waiter.
+                if !lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) {
+                    self.wait_lock(agent, generation, dir);
+                }
                 return Observed::NotKnown;
             }
-            Err(lock::Refused::Directory(e)) => return not_known(&e),
+            Err(lock::Refused::Directory(e) | lock::Refused::NotTheLock(e)) => return not_known(&e),
         };
         let h = match HarnessFile::read_checked(&dir) {
             Ok(Some(h)) if h.generation == generation => h,
