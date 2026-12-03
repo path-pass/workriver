@@ -66,7 +66,9 @@ pub enum Input {
     Stderr(String),
     /// The harness was started: what `harness.json` records of it.
     /// `start`: none when it could not be read.
-    Spawned { pid: u32, start: Option<u64>, pgid: u32, sid: u32 },
+    /// `boot`: the system's name for this run, as the host read it; none when it could not
+    /// be (the `launch` row then has none, 4.3).
+    Spawned { pid: u32, start: Option<u64>, pgid: u32, sid: u32, boot: Option<String> },
     /// The harness could not be started; `group`: what its failed start ended of its group,
     /// and what it left, when it was already running (2.8).
     SpawnFailed { reason: String, group: CloseOutcome },
@@ -259,7 +261,7 @@ pub struct Core {
     open: BTreeMap<u64, Open>,
 
     harness: Harness,
-    spawned: Option<(u32, Option<u64>, u32, u32)>,
+    spawned: Option<(u32, Option<u64>, u32, u32, Option<String>)>,
     session: Option<String>,
     model: Option<String>,
     version: Option<String>,
@@ -384,8 +386,8 @@ impl Core {
                 self.raw = None;
             }
             Input::Stderr(text) => self.batch("notice", json!({"text": text, "level": "stderr"})),
-            Input::Spawned { pid, start, pgid, sid } => {
-                self.spawned = Some((pid, start, pgid, sid));
+            Input::Spawned { pid, start, pgid, sid, boot } => {
+                self.spawned = Some((pid, start, pgid, sid, boot));
                 if self.harness == Harness::Starting {
                     let mut out = Out::default();
                     self.adapter.begin(&mut out);

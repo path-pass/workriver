@@ -1,6 +1,6 @@
 //! `node` (code.md 4.3): assembly only, no decision and no recovery logic. In this order
 //! (sidecar.md 14.1.1): `<data>/lock` (2.1: a second daemon on that directory says so and
-//! stops); the store; the listener, bound (a daemon that cannot have its port starts nothing
+//! stops), and the daemon's identity written into it (2.1, 6.0 A2); the store; the listener, bound (a daemon that cannot have its port starts nothing
 //! that could act); the queue's handle; the runtime, made by its caller's function from that
 //! handle (`node` has no default runtime); the store's change notice into the handle; the
 //! consumer's thread; then `http` serves (frames that come before the consumer takes them
@@ -143,6 +143,11 @@ impl Node {
         if let Err(e) = lock.try_lock() {
             return Err(anyhow!("another daemon runs on {} ({e})", s.data.display()));
         }
+        // The daemon is a named identity (2.1; 6.0, A2): whatever builds a set of processes to
+        // end reads it here and drops it. Before the listener and anything that could act.
+        workriver_sidecar::host::lock::Holder::me(None)
+            .and_then(|h| h.write(&lock))
+            .context("the daemon's identity cannot be written into its lock")?;
         let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &s.me, &schema).context("the store cannot be opened")?);
         // Before anything that could act: a daemon that cannot have its port stops here.
         let listener = std::net::TcpListener::bind(("127.0.0.1", s.port)).with_context(|| format!("127.0.0.1:{} cannot be listened on", s.port))?;
@@ -242,6 +247,25 @@ impl Node {
 impl Drop for Node {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// What whatever runs `node` as a process calls first, before it starts a thread or a process
+/// (2.1): the marker and every second-marker variable it is given (the adapters' names) are
+/// removed from this process's environment, so nothing it starts inherits an agent's. What
+/// the system shows of this process's own environment does not change: that is why the
+/// daemon is also named in its lock ([`Node::open`]).
+///
+/// # Safety
+///
+/// No other thread of this process may run: it changes the environment.
+pub unsafe fn as_a_process(second_markers: &[&str]) {
+    // SAFETY: the caller's: one thread.
+    unsafe {
+        std::env::remove_var(workriver_sidecar::launch::MARKER);
+        for v in second_markers {
+            std::env::remove_var(v);
+        }
     }
 }
 

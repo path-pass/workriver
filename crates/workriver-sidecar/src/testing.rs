@@ -400,7 +400,7 @@ impl Rig {
         self.step(Input::Connected);
         self.owed(vec![]);
         self.frame(FromDaemon::Events { after: 0 });
-        self.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+        self.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
         self.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
     }
 
@@ -560,12 +560,32 @@ pub mod program {
                         "tool" => {
                             say(json!({"t": "started", "turn": t}));
                             say(json!({"t": "echo", "id": id, "turn": t}));
-                            say(json!({"t": "tool", "item": "c1", "phase": "started", "title": "itself", "pid": std::process::id()}));
+                            // A command's process under the harness, leading a session of its
+                            // own as a tool shell does; ended by its handle below.
+                            let mut c = std::process::Command::new("/bin/sleep");
+                            c.arg("30").stdin(std::process::Stdio::null());
+                            // SAFETY: setsid between fork and exec.
+                            unsafe {
+                                std::os::unix::process::CommandExt::pre_exec(&mut c, || {
+                                    libc::setsid();
+                                    Ok(())
+                                });
+                            }
+                            let mut command = c.spawn().unwrap();
+                            say(json!({"t": "tool", "item": "c1", "phase": "started", "title": "under", "pid": command.id()}));
                             // A command that is already gone when its row is written.
                             let mut gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
                             let pid = gone.id();
                             gone.wait().unwrap();
                             say(json!({"t": "tool", "item": "c2", "phase": "completed", "title": "gone", "pid": pid}));
+                            // A live process that is not under the harness: the sidecar's parent.
+                            // SAFETY: getppid has no arguments.
+                            let outside = crate::process::parent(unsafe { libc::getppid() } as u32).unwrap_or(1);
+                            say(json!({"t": "tool", "item": "c3", "phase": "started", "title": "outside", "pid": outside}));
+                            // The rows are written while it lives.
+                            std::thread::sleep(Duration::from_millis(500));
+                            let _ = command.kill();
+                            let _ = command.wait();
                             say(json!({"t": "ended", "turn": t, "how": "completed"}));
                         }
                         "gate" => {

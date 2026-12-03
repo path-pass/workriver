@@ -68,7 +68,7 @@ fn a_take_follows_each_change_of_the_situation() {
     };
     let mut r = Rig::new(1);
     // Not connected: none.
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     assert!(takes(&r).is_empty());
     // Bound: after `owed` and `events`, one; nothing before `events`.
     r.step(Input::Connected);
@@ -78,7 +78,7 @@ fn a_take_follows_each_change_of_the_situation() {
     assert_eq!(takes(&r), vec![(false, None, vec![])]);
     // The harness comes up.
     r.clear();
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "up", "session": "s1"}));
     assert_eq!(takes(&r), vec![(true, None, vec![])]);
     // `more`: one, though nothing changed.
@@ -254,7 +254,7 @@ fn the_harness_starts_only_after_the_first_owed() {
     // A prompt given before the harness is up is not written, and not held (decision 116).
     r.ask(prompt("prompt:m1/human", 1, "quick"));
     assert_eq!(r.outcomes("prompt:m1/human"), vec![How::NotWritten(Unwritten::HarnessGone)]);
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
     assert_eq!(r.prompt_writes("prompt:m1/human"), 0);
     r.ask(prompt("prompt:m2/human", 1, "quick"));
@@ -473,7 +473,7 @@ fn a_new_generation_sends_no_row_of_an_earlier_one() {
     r.owed(vec![]);
     // The daemon's position for a new generation is 0 whatever the file holds.
     r.frame(FromDaemon::Events { after: 0 });
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "up", "session": "s1"}));
     assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Closed { .. } | ToDaemon::Stopped { .. })), "{:?}", r.sent);
     assert!(r.sent.iter().filter_map(ToDaemon::seq).all(|s| s > head));
@@ -701,7 +701,7 @@ fn a_harness_that_fails_before_up_is_ended_and_stopped() {
     r.step(Input::Connected);
     r.owed(vec![]);
     r.frame(FromDaemon::Events { after: 0 });
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "fail", "reason": "no thread"}));
     assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness)));
     r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });

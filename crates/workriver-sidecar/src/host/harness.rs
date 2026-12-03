@@ -26,6 +26,8 @@ pub struct Harness {
     pub pid: u32,
     /// Its start time; none when it could not be read (an identity not known, never 0).
     pub start: Option<u64>,
+    /// The boot it was started under; none when it could not be read (2.4).
+    pub boot: Option<String>,
     input: Pipe,
 }
 
@@ -104,8 +106,9 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     let mut child = cmd.spawn().map_err(|e| (format!("cannot start {}: {e}", command.program.display()), CloseOutcome::default()))?;
     let pid = child.id();
     let start = process::start(pid);
-    match ready(&mut child, dir, launch, start, ev, fail) {
-        Ok(input) => Ok(Harness { child, pid, start, input }),
+    let boot = process::boot().ok();
+    match ready(&mut child, dir, launch, start, boot.clone(), ev, fail) {
+        Ok(input) => Ok(Harness { child, pid, start, boot, input }),
         // Until everything the harness needs exists, a failure ends it here, as an end does
         // (2.8), and the start failed: a harness whose pipes nobody reads, or whose exit
         // nobody waits for, is never left behind, nor anything of its group.
@@ -115,11 +118,11 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
 
 /// What a running harness needs before it counts as started: `harness.json` naming it, its
 /// input, and the threads that read its output and errors and wait for its exit.
-fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Pipe, String> {
+fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boot: Option<String>, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Pipe, String> {
     let pid = child.id();
-    // A start that could not be read is left out: the daemon reads such a record as an
-    // identity it cannot check, never as a process that is gone (2.6).
-    save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start, pgid: Some(pid), sid: Some(pid) }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
+    // A start or a boot that could not be read is left out: the daemon reads such a record as
+    // an identity it cannot check, never as a process that is gone (2.6).
+    save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start, pgid: Some(pid), sid: Some(pid), boot }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
     let stdin = child.stdin.take().expect("piped");

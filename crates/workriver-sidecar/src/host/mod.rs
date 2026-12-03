@@ -371,7 +371,7 @@ impl Host {
     fn perform(&mut self, e: Effect) {
         match e {
             Effect::Commit(mut tx) => {
-                processes_of_tools(&mut tx);
+                processes_of_tools(&mut tx, self.harness.as_ref().map(|h| h.pid));
                 let step = self.step_of(&tx);
                 if let Some(s) = step {
                     self.point(&format!("before:{s}"));
@@ -424,9 +424,9 @@ impl Host {
             }
             Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.agent_token, self.tx.clone(), self.fail.as_deref()) {
                 Ok(h) => {
-                    let (pid, start) = (h.pid, h.start);
+                    let (pid, start, boot) = (h.pid, h.start, h.boot.clone());
                     self.harness = Some(h);
-                    self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid });
+                    self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid, boot });
                 }
                 Err((reason, group)) => self.inputs.push_back(Input::SpawnFailed { reason, group }),
             },
@@ -604,16 +604,54 @@ fn jitter(d: Duration) -> Duration {
     Duration::from_nanos(n % (d.as_nanos() as u64 / 4 + 1))
 }
 
-/// A command's process in a `tool` row (4.3, decision 97): the adapter gives `pid`; its start
-/// time and session are read here, when the row is written, from the system (the core reads
-/// none). Absent when the process is already gone or cannot be read.
-fn processes_of_tools(tx: &mut Tx) {
+/// A command's process in a `tool` row (4.3, decision 97): the adapter gives `pid`; its
+/// start time, its session and its session's leader's start are read here, when the row is
+/// written (the core reads none), **and only when that process is then under the harness by
+/// the parent walk** (the harness lives, so the walk is certain): a number reused between the
+/// frame and the read would otherwise put another process's session into the record. `leader`
+/// only when the leader could be read, followed by a second read of the session that gives
+/// the same. A row may have `pid` alone.
+fn processes_of_tools(tx: &mut Tx, harness: Option<u32>) {
+    use crate::process::{System, Table};
     for r in tx.rows.iter_mut().filter(|r| r.kind == "tool") {
         let Some(pid) = r.body.get("pid").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok()) else { continue };
-        let Some(start) = crate::process::start(pid) else { continue };
-        r.body["start"] = serde_json::json!(start);
-        if let Some(sid) = crate::process::session(pid) {
-            r.body["sid"] = serde_json::json!(sid);
+        let Some(harness) = harness else { continue };
+        let Some(row) = under(&System, pid, harness) else { continue };
+        r.body["start"] = serde_json::json!(row.start);
+        r.body["sid"] = serde_json::json!(row.session);
+        let leader = match System.row(row.session) {
+            Ok(Some(l)) if !l.exited => Some(l.start),
+            _ => None,
+        };
+        // The session read again: the same, so the leader read is that session's.
+        let again = matches!(System.row(pid), Ok(Some(x)) if x.start == row.start && x.session == row.session);
+        if let (Some(leader), true) = (leader, again) {
+            r.body["leader"] = serde_json::json!(leader);
         }
     }
+}
+
+/// The row of `pid` when it stands under `harness` by the parent walk of 6.1 step 3: each
+/// link taken with its start and read again after its child, the same process still.
+pub(crate) fn under(table: &dyn crate::process::Table, pid: u32, harness: u32) -> Option<crate::process::Row> {
+    let first = table.row(pid).ok()??;
+    if first.exited || !first.mine || pid == harness {
+        return None;
+    }
+    let mut links = vec![first.clone()];
+    let mut parent = first.parent;
+    for _ in 0..64 {
+        if parent == harness {
+            // Every link read again after its child: the same process, so the child is its.
+            let same = links.iter().all(|l| matches!(table.row(l.pid), Ok(Some(r)) if r.start == l.start && !r.exited && r.parent == l.parent));
+            return same.then_some(first);
+        }
+        if parent <= 1 {
+            return None;
+        }
+        let r = table.row(parent).ok()??;
+        parent = r.parent;
+        links.push(r);
+    }
+    None
 }

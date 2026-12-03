@@ -670,8 +670,10 @@ fn a_harness_that_closes_its_input_is_ended() {
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
 }
 
-/// A command's process in its `tool` row (4.3, decision 97): the adapter gives `pid`; the
-/// loop reads its start and its session when it writes the row; no frame says it.
+/// T8. A command's process in its `tool` row (4.3, decision 97): the adapter gives `pid`;
+/// the loop reads its start, its session and the session's leader when it writes the row,
+/// only for a process under the harness by the parent walk; no frame says it. A live process
+/// of the test's own, and one already gone: `pid` alone.
 fn a_tool_row_holds_its_process_as_the_loop_read_it() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
@@ -680,18 +682,23 @@ fn a_tool_row_holds_its_process_as_the_loop_read_it() {
     up(&mut d);
     d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "tool") });
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
-    let harness = i.harness_pid().unwrap();
     kill(&mut child, libc::SIGTERM);
     exits(&mut child, WAIT).unwrap();
     let rows = i.rows();
     let tool = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == "c1").expect("a tool row");
-    // A process already gone: its pid alone.
-    let gone = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == "c2").expect("the gone one's row");
-    assert!(gone.body["pid"].is_u64() && gone.body.get("start").is_none() && gone.body.get("sid").is_none(), "{}", gone.body);
-    assert_eq!(tool.body["pid"].as_u64(), Some(u64::from(harness)));
-    let start = workriver_sidecar::launch::HarnessFile::read(&i.dir).unwrap().start.unwrap();
-    assert_eq!(tool.body["start"].as_u64(), Some(start), "the same reading as harness.json's");
-    assert_eq!(tool.body["sid"].as_u64(), Some(u64::from(harness)), "the harness leads its session");
+    let pid = tool.body["pid"].as_u64().unwrap();
+    let start = tool.body["start"].as_u64().expect("its start, read while it was under the harness");
+    assert_eq!(tool.body["sid"].as_u64(), Some(pid), "it leads its session: {}", tool.body);
+    assert_eq!(tool.body["leader"].as_u64(), Some(start), "the leader is itself: {}", tool.body);
+    let launch = rows.iter().find(|r| r.kind == "launch").unwrap();
+    assert_eq!(launch.body["boot"].as_str(), Some(workriver_sidecar::process::boot().unwrap().as_str()), "the launch row carries its boot");
+    // A process already gone, and a live one not under the harness: their pid alone.
+    for item in ["c2", "c3"] {
+        let r = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == item).expect("its row");
+        assert!(r.body["pid"].is_u64() && ["start", "sid", "leader"].iter().all(|k| r.body.get(k).is_none()), "{item}: {}", r.body);
+    }
+    let c3 = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == "c3").unwrap();
+    assert_eq!(c3.body["pid"].as_u64(), Some(u64::from(std::process::id())), "the test's own process");
     assert!(!d.frames().iter().any(|f| f.encode().contains("\"sid\"")));
 }
 

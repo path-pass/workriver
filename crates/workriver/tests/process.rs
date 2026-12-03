@@ -59,6 +59,7 @@ fn main() {
         }
         Some("--host") => host(&args[2..]),
         Some("--daemon") => daemon(&args[2..]),
+        Some("--named") => named(&args[2..]),
         Some("--auto-reap") => auto_reap(&args[2..]),
         Some("--alone") => alone(),
         _ => cases(&args[1..]),
@@ -1945,6 +1946,70 @@ fn private_data() {
     assert!(!other.data.join("lock").exists() && !other.data.join("workriver.sqlite").exists(), "nothing opened in it");
 }
 
+/// W8's daemon: started with an agent's marker and second marker in its environment, it
+/// calls what a process running `node` calls first, opens `node` on `<data>` (which writes
+/// its identity into `<data>/lock`), reads the login shell's PATH (`$SHELL`, the case's
+/// probe), and waits for `<data>.stop`.
+fn named(args: &[String]) -> i32 {
+    let data = PathBuf::from(&args[0]);
+    // SAFETY: the first thing this process does; no other thread runs.
+    unsafe { daemon_node::as_a_process(&["FAKE_SESSION"]) };
+    let _up = match open(&data, 0, &Opts::default()) {
+        Ok(up) => up,
+        Err(e) => {
+            eprintln!("{e:#}");
+            return 3;
+        }
+    };
+    let path = daemon_node::login_path();
+    std::fs::write(data.with_extension("path"), path).unwrap();
+    let stop = data.with_extension("stop");
+    let until = Instant::now() + Duration::from_secs(30);
+    while !stop.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    0
+}
+
+/// W8: the daemon started with the marker and the second marker of an agent in its
+/// environment starts a process (through the PATH read's shell) that shows neither. Its own,
+/// read by the table, still shows what it was started with, which is why it is named: its
+/// identity is in `<data>/lock`.
+fn daemon_hands_no_marker_on() {
+    use workriver_sidecar::process::{System, Table, Var};
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
+    let probe = dir.path().join("probe.sh");
+    let seen = dir.path().join("seen");
+    std::fs::write(&probe, "#!/bin/sh\nenv > \"$PROBE\"\nexec /bin/sh \"$@\"\n").unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .arg("--named")
+        .arg(&data)
+        .env("WORKRIVER_AGENT", "a1/1/abc")
+        .env("FAKE_SESSION", "s1")
+        .env("SHELL", &probe)
+        .env("PROBE", &seen)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    until("the login shell's PATH read", || data.with_extension("path").exists().then_some(()));
+    let env = std::fs::read_to_string(&seen).unwrap();
+    assert!(env.lines().any(|l| l.starts_with("PROBE=")), "the probe saw its environment: {env}");
+    assert!(!env.lines().any(|l| l.starts_with("WORKRIVER_AGENT=") || l.starts_with("FAKE_SESSION=")), "an agent's marker was handed on: {env}");
+    assert_eq!(System.var(pid, "WORKRIVER_AGENT"), Var::Value("a1/1/abc".into()), "the daemon's own still shows it");
+    assert_eq!(System.var(pid, "FAKE_SESSION"), Var::Value("s1".into()));
+    let named = workriver_sidecar::host::lock::Holder::read(&data.join("lock")).unwrap();
+    let row = System.row(pid).unwrap().unwrap();
+    assert_eq!((named.pid, named.start, named.boot.as_str(), named.generation), (pid, row.start, workriver_sidecar::process::boot().unwrap().as_str(), None));
+    std::fs::write(data.with_extension("stop"), "").unwrap();
+    let status = until("the daemon's end", || child.try_wait().unwrap());
+    assert_eq!(status.code(), Some(0));
+}
+
 /// X1: a process that reaps its children by itself cannot hold a child: its spawn refuses.
 fn auto_reaping() {
     let dir = tempfile::tempdir().unwrap();
@@ -2274,7 +2339,7 @@ fn alone() -> i32 {
 }
 
 /// The cases, by name.
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

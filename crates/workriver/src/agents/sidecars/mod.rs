@@ -477,10 +477,17 @@ impl Runtime for Sidecars {
             };
         }
         // An identity only when it is whole: anything less shows nothing of a process.
-        let Some((pid, start)) = h.identity() else {
+        let Some(id) = h.identity() else {
             return not_known(&format!("{} names a process it does not identify whole", wl::HARNESS_FILE));
         };
-        match process::running(pid, start) {
+        // An identity read from a file is compared only under its boot (6.0, A3): another
+        // boot names a process that is gone; a boot that cannot be read compares nothing.
+        match process::boot() {
+            Ok(b) if b == id.boot => {}
+            Ok(_) => return dead(),
+            Err(e) => return not_known(&format!("the boot cannot be read: {e}")),
+        }
+        match process::running(id.pid, id.start) {
             Ok(true) => {
                 self.look_again(agent, generation, Look::Running);
                 Observed::NotKnown

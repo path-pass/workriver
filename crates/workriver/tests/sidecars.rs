@@ -95,7 +95,7 @@ fn observe_answers_dead_only_on_evidence() {
     fs::create_dir(&file).unwrap();
     assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a file that cannot be read is no evidence");
     fs::remove_dir(&file).unwrap();
-    // A whole identity is everything the sidecar records: pid, start, pgid and sid. Anything
+    // A whole identity is everything the sidecar records: pid, start, pgid, sid and boot. Anything
     // less, or the start an older sidecar wrote when it could not read one (0), identifies
     // nothing: not known, however the process it names stands.
     let me = std::process::id();
@@ -111,10 +111,16 @@ fn observe_answers_dead_only_on_evidence() {
         age(&file);
         assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "{what}");
     }
+    let boot = workriver_sidecar::process::boot().unwrap();
     fs::write(&file, serde_json::json!({"generation": 1, "pid": me, "start": my_start, "pgid": pgid, "sid": sid}).to_string()).unwrap();
+    age(&file);
+    assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "no boot: not whole (2.6)");
+    fs::write(&file, serde_json::json!({"generation": 1, "pid": me, "start": my_start, "pgid": pgid, "sid": sid, "boot": "another"}).to_string()).unwrap();
+    assert_eq!(rt.observe(&agent, 1), Observed::Dead, "the same numbers under another boot name nothing");
+    fs::write(&file, serde_json::json!({"generation": 1, "pid": me, "start": my_start, "pgid": pgid, "sid": sid, "boot": boot}).to_string()).unwrap();
     assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a whole identity of a process that runs");
     let (mut child, pid, start) = exited_unreaped();
-    fs::write(&file, serde_json::json!({"generation": 1, "pid": pid, "start": start, "pgid": pid, "sid": pid}).to_string()).unwrap();
+    fs::write(&file, serde_json::json!({"generation": 1, "pid": pid, "start": start, "pgid": pid, "sid": pid, "boot": boot}).to_string()).unwrap();
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "a recorded process that exited, not reaped yet, is not running");
     assert!(child.wait().unwrap().success());
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "reaped");

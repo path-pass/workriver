@@ -444,7 +444,7 @@ impl History {
                 self.h.rd = Some(rd);
                 self.h.leader = true;
                 self.h.up = true;
-                self.input(Input::Spawned { pid: LEADER, start: Some(1), pgid: LEADER, sid: LEADER });
+                self.input(Input::Spawned { pid: LEADER, start: Some(1), pgid: LEADER, sid: LEADER, boot: Some("b".into()) });
                 self.line(json!({"t": "up", "session": "s", "model": "m", "version": "v"}));
             }
             Effect::Commit(tx) => {

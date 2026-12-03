@@ -641,4 +641,54 @@ impl Reader {
     pub fn head(&self) -> rusqlite::Result<u64> {
         self.conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM event", [], |r| r.get::<_, i64>(0)).map(|h| h as u64)
     }
+
+    /// What `generation`'s `launch` row says that a sweep needs (4.3, 6.4): the harness, the
+    /// session and the boot its rows were recorded under; none when it has no such row.
+    pub fn launched(&self, generation: u32) -> rusqlite::Result<Option<Launched>> {
+        let body: Option<String> = self.conn.query_row("SELECT body FROM event WHERE generation = ?1 AND kind = 'launch' ORDER BY seq LIMIT 1", params![generation], |r| r.get(0)).optional()?;
+        let Some(body) = body else { return Ok(None) };
+        let v: Value = serde_json::from_str(&body).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
+        let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        Ok(Some(Launched { harness: text("harness").unwrap_or_default(), session: text("session").unwrap_or_default(), boot: text("boot") }))
+    }
+
+    /// `generation`'s recorded command processes (4.3): of each `tool` row that has all four
+    /// of `pid`, `start`, `sid` and `leader`, those four, once per process. A row with fewer
+    /// ties nothing and is not given.
+    pub fn commands(&self, generation: u32) -> rusqlite::Result<Vec<Ran>> {
+        let mut st = self.conn.prepare("SELECT body FROM event WHERE generation = ?1 AND kind = 'tool' ORDER BY seq")?;
+        let bodies = st.query_map(params![generation], |r| r.get::<_, String>(0))?;
+        let mut out: Vec<Ran> = Vec::new();
+        for b in bodies {
+            let Ok(v) = serde_json::from_str::<Value>(&b?) else { continue };
+            let n = |k: &str| v.get(k).and_then(Value::as_u64);
+            let (Some(pid), Some(start), Some(sid), Some(leader)) = (n("pid"), n("start"), n("sid"), n("leader")) else { continue };
+            let (Ok(pid), Ok(sid)) = (u32::try_from(pid), u32::try_from(sid)) else { continue };
+            let ran = Ran { pid, start, sid, leader };
+            if !out.contains(&ran) {
+                out.push(ran);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// A `launch` row, as a sweep reads it (4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launched {
+    pub harness: String,
+    pub session: String,
+    /// None in a row written before the boot was recorded, or when it could not be read:
+    /// then nothing that generation recorded ties anything.
+    pub boot: Option<String>,
+}
+
+/// A recorded command's process (4.3): its pid and start, its session and that session's
+/// leader's start, read when the process was under the harness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ran {
+    pub pid: u32,
+    pub start: u64,
+    pub sid: u32,
+    pub leader: u64,
 }
