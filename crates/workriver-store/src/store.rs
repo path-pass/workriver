@@ -10,7 +10,7 @@ use crate::error::{Error, Result, SchemaFault};
 use crate::guard::Guard;
 use crate::local::{self, MACHINE_KEY, VERSION_KEY};
 use crate::read::{BUSY, ReadHandle};
-use crate::registry::{Schema, Table};
+use crate::registry::{Schema, Step, Table};
 use crate::shape::{check_database, trigger_on};
 use crate::stream::{MachineId, Stream};
 
@@ -24,6 +24,9 @@ pub struct Store {
     pub(crate) tables: Arc<[Table]>,
     /// Local tables derived from synced rows, emptied by every whole-content apply.
     pub(crate) derived: Arc<[&'static str]>,
+    /// The parts' steps that bring those tables up to the synced rows, run inside every unit
+    /// that changes synced rows ([`crate::Part::derive`]).
+    pub(crate) derive: Arc<[Step]>,
     pub(crate) guard: Guard,
     read: ReadHandle,
     /// Held for the store's life: the one write connection's claim on the file.
@@ -68,10 +71,9 @@ impl Store {
             migrate(&conn, &guard, schema, n, &me)?;
         }
         at_open(&conn, &guard, schema)?;
-        check_derived(&conn, schema.derived())?;
         let tables: Arc<[Table]> = schema.version(schema.latest()).tables.clone().into();
         let read = ReadHandle { path: path.into(), tables: Arc::clone(&tables), version: schema.latest() };
-        Ok(Store { conn, me, version: schema.latest(), tables, derived: schema.derived().into(), guard, read, _writer: writer })
+        Ok(Store { conn, me, version: schema.latest(), tables, derived: schema.derived().into(), derive: schema.derive().into(), guard, read, _writer: writer })
     }
 
     /// This machine's own stream.
@@ -125,7 +127,10 @@ fn migrate(conn: &Connection, guard: &Guard, schema: &Schema, n: i64, me: &Strea
     local::set_meta(conn, VERSION_KEY, &n.to_string())?;
     check_database(conn, &version.tables)?;
     if n == schema.latest() {
-        // Before the commit: a step that left out a derived table leaves the version before.
+        // Before the commit, and after what every open makes (a derived table a part makes
+        // there and not in a version's step): a step that left out a derived table leaves the
+        // version before.
+        guard.without_rollback(|| schema.at_open().iter().try_for_each(|step| step(conn)).map_err(Error::from))?;
         check_derived(conn, schema.derived())?;
     }
     local::delete_all_packets(conn)?;
@@ -133,18 +138,23 @@ fn migrate(conn: &Connection, guard: &Guard, schema: &Schema, n: i64, me: &Strea
     Ok(tx.commit()?)
 }
 
-/// The parts' steps of every open ([`crate::Part::at_open`]), in one local transaction that
-/// is not captured.
+/// What every open does after the migrations, in one local transaction that is not captured:
+/// the parts' steps of every open ([`crate::Part::at_open`]), then their derive steps
+/// ([`crate::Part::derive`]), then the check that every derived table is there. Any failure
+/// rolls all of it back and refuses the open with its reason.
 fn at_open(conn: &Connection, guard: &Guard, schema: &Schema) -> Result<()> {
-    if schema.at_open().is_empty() {
-        return Ok(());
-    }
     let tx = local::begin(conn)?;
-    guard.without_rollback(|| schema.at_open().iter().try_for_each(|step| step(conn)).map_err(Error::from))?;
+    guard.without_rollback(|| schema.at_open().iter().chain(schema.derive()).try_for_each(|step| step(conn)).map_err(Error::from))?;
     if conn.is_autocommit() {
         return Err(Error::TransactionLost);
     }
+    check_derived(conn, schema.derived())?;
     Ok(tx.commit()?)
+}
+
+/// The parts' derive steps, in the caller's transaction, after it changed synced rows.
+pub(crate) fn derive(conn: &Connection, steps: &[Step]) -> Result<()> {
+    Ok(steps.iter().try_for_each(|step| step(conn))?)
 }
 
 /// Every derived table is a table of `main` with no trigger on it, so that the delete of a

@@ -69,6 +69,14 @@ pub struct Arrival {
     pub id: MessageId,
 }
 
+/// How a message a reader may have passed came to this copy (chat.md 4): with no place, and
+/// none yet; or after its place (its body behind its order row).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Came {
+    Unplaced,
+    BehindItsPlace,
+}
+
 /// A message's place in the unplaced tail's order: those without an `ord` first, by time and
 /// id; then those with one, by `ord`, time and id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,28 +190,25 @@ pub trait Port: Backend {
     #[allow(clippy::too_many_arguments)]
     fn placed_after(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// Up to `n` messages of a place that another stream wrote and `orderer` has not placed,
-    /// after `from` (none: from the first) in the tail's order, oldest first.
+    /// Up to `n` messages of a place that are not placed, after `from` (none: from the first)
+    /// in the tail's order, oldest first.
     #[allow(clippy::too_many_arguments)]
-    fn tail_after(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, from: Option<&TailKey>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+    fn tail_after(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, from: Option<&TailKey>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// Up to `n` messages of a place that came to this copy after `after` (0: from the
-    /// first), in the order they came, each with its arrival: those `orderer` has not placed
-    /// (another stream wrote them), and those it placed at or below `upto`; not those it placed
-    /// above `upto`.
-    #[allow(clippy::too_many_arguments)]
-    fn arrived_after(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, upto: Pos, after: i64, n: u32, cut: Cut) -> Result<Vec<(Message, i64)>, Fault>;
+    /// Up to `n` messages of a place that came to this copy after `after` (0: from the first)
+    /// and that a reader can have passed, in the order they came, each with its arrival and how
+    /// it came: with no place and none yet, or after its place. Not a message that came already
+    /// placed: it is placed past every reader's position (chat.md 4). A seek and `n` rows.
+    fn arrivals(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, after: i64, n: u32) -> Result<Vec<(Arrival, Came)>, Fault>;
+
+    /// The content epoch of this view (data.md 5.4): a position read in another holds nothing.
+    fn epoch(&self, own: Own, view: &Self::View<'_>) -> Result<i64, Fault>;
 
     /// The message of a place that came to this copy last; none when the place has none.
     fn last_arrival(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>) -> Result<Option<Arrival>, Fault>;
 
     /// Where the message came to this copy; none when it is not here.
     fn arrival_of(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<i64>, Fault>;
-
-    /// Brings the backend's record of what is not placed up to every message and order row
-    /// that came to this copy, in the caller's unit; what came since it last looked costs, not
-    /// the history. A read is right without it, and slower by what it has not looked at.
-    fn note(&self, own: Own, unit: &mut Self::Unit<'_>) -> Result<(), Fault>;
 
     /// For each root of the channel among `roots`, how many replies of its thread `orderer`
     /// placed whose message is here; roots with none are left out. One read for the batch.
@@ -220,12 +225,11 @@ pub trait Port: Backend {
     /// The highest `pos` `orderer` has given in the channel, or 0.
     fn top(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side) -> Result<Pos, Fault>;
 
-    /// Up to `n` messages of a place that another stream wrote and `orderer` had not placed
-    /// at or below `boundary`, newest first in the order it places them, from `from`. A
-    /// message placed since (above `boundary`) is still read here, with its `pos`, so a reader
-    /// paging back from before that placement neither misses nor repeats it.
+    /// Up to `n` messages of a place that are not placed, newest first in the order they will
+    /// be placed in, from `from`. One placed since a reading began is not here: it is placed
+    /// past that reading's `top`, and read forward at its place (chat.md 4).
     #[allow(clippy::too_many_arguments)]
-    fn tail(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, boundary: Pos, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+    fn tail(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
     /// Up to `limit` messages that name `side` (their `recipient_side`) and have an agent or a
     /// role as recipient, of `source`, after `from`, in the order they came to this side: those

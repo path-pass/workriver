@@ -983,7 +983,7 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
 #[test]
 #[ignore = "a measurement: run in a release build (see the comment)"]
 fn chats_reads_on_the_longest_channel() {
-    use workriver_chat::{Within, Scope};
+    use workriver_chat::{Cursor, Scope, Within};
     let tmp = TempDir::new().unwrap();
     let data = match std::env::var_os("A3A_SEEDED") {
         Some(d) => PathBuf::from(d),
@@ -1089,6 +1089,26 @@ fn chats_reads_on_the_longest_channel() {
         })
     });
     eprintln!("the longest thread forward from its root, 50 a page: {:?} for {} messages", whole.0, whole.1);
+    // The review's worst cases (chat.md 4: each read a seek and the page), with positions
+    // written as the service writes them: a page back from a tail position of a reading that
+    // began when only 1 was placed, and a page forward from the channel's first arrival at
+    // `pos` 1, through the order and at the end (every later message came placed past it).
+    let hex = |plain: String| plain.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let epoch = b.read(|v| v.content_epoch()).unwrap();
+    let (first_at, first_id, newest_id, newest_at): (i64, String, String, String) = {
+        let c = peek(&data);
+        let (a, i): (i64, String) = c.query_row("SELECT rowid, id FROM message WHERE intent_id = ?1 AND thread_root IS NULL ORDER BY rowid LIMIT 1", [&longest], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (n, t): (String, String) = c.query_row("SELECT id, created_at FROM message WHERE intent_id = ?1 AND thread_root IS NULL ORDER BY rowid DESC LIMIT 1", [&longest], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        (a, i, n, t)
+    };
+    let old_top = Cursor::from_text(&hex(format!("{epoch}|r|1|{newest_id}|{newest_at}"))).unwrap();
+    let back_old = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), Some(old_top.clone()), 50, hub.clone())?.messages.len())));
+    eprintln!("worst case: a page back from a tail position whose reading began with 1 placed (50): {:?} for {} messages", back_old.0, back_old.1);
+    for (what, mark) in [("through the order", format!("a|1|{first_at}.{first_id}|-")), ("at the end", format!("n|1|{first_at}.{first_id}"))] {
+        let at = Cursor::from_text(&hex(format!("{epoch}|{mark}"))).unwrap();
+        let late = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), at.clone(), 50, hub.clone())?.messages.len())));
+        eprintln!("worst case: a page forward from the first arrival at pos 1, {what} (50): {:?} for {} messages", late.0, late.1);
+    }
     // The page of long threads, on the store opened again after it is written (chat looks at
     // what came when it opens, as it does in the unit that writes).
     drop(chat);
@@ -1109,6 +1129,23 @@ fn chats_reads_on_the_longest_channel() {
         .unwrap()
     });
     eprintln!("a page around the longest thread's root, with twenty of 320 after it (50): {:?}, {} replies counted", page.0, page.1);
+    // The worst case of a whole content: the record emptied and derived anew from every
+    // message, which a whole content's unit does (here: emptied, then the open's derive step),
+    // and the newest page right after it.
+    drop(chat);
+    drop(b);
+    {
+        let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+        w.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_noted;").unwrap();
+    }
+    let t = Instant::now();
+    let (_, b) = open(&data);
+    eprintln!("worst case: the record derived anew from every message (an open after it was emptied): {:?}", t.elapsed());
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    let after = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("worst case: the newest page right after the record was derived anew (50): {:?} for {} messages", after.0, after.1);
 }
 
 /// Writes `roots` roots of `each` placed replies into the channel of the thread `root`, by

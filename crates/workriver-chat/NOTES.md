@@ -19,10 +19,14 @@ a channel, and answers `delivery`'s questions about a message (`addressed`, `for
    `work` function as `team_of::<Sqlite>`); with the backend left to inference it does not.
 2. **A resend carries its `ord`**: it is an input of the user, written for the page machine's
    side; the adapter then refuses it in any other side's unit.
-3. **A backward cursor in the unplaced tail keeps `top`**, the highest position placed when the reading
-   began. The continuation reads the tail as it was then (a message placed since stays there,
-   with its `pos`) and then the placed messages up to `top`: a placement between two reads
-   neither repeats nor drops a message. A cursor among the placed messages needs no more.
+3. **A backward cursor in the unplaced tail keeps `top`**, the highest position placed when
+   the reading began; the continuation reads the tail as it is now (what is not placed now)
+   and then the placed messages up to `top`. A message placed between two reads is placed
+   past `top`: going back gives it neither in the tail nor below `top`, and the reading's
+   `upto` gives it forward at its place. The tail as it was when the reading began (the
+   earlier reading) needed a branch for "placed above `top`" that read every placement since
+   the reading began (2.76 million VM steps for one page at 60,000 messages); chat.md 4 says
+   it as the manager's decision to reverse.
 
 ## Rules
 
@@ -65,45 +69,53 @@ a channel, and answers `delivery`'s questions about a message (`addressed`, `for
 ## The reads around a message, forward and of the unread rows (page.md 21.2 item 1)
 
 11. **A forward cursor** (`newer`, `upto`, page.md 21.2 rule 4) is `After { pos, tail, seen }`
-    while it goes on through the order (the placed past `pos`, then the tail past `tail`;
-    `seen` is the last arrival when the reading began), and `Arrived { pos, seen }` at the
-    end: `seen` is the last message that arrived here when it was given, its rowid with its
-    id. From `Arrived`, the arrivals past `seen` that are not placed or are placed at or
-    below `pos` come first, in the order they arrived; once they are all given, the placed
-    past `pos`, and `seen` moves to the newest arrival. **Why that is complete**: a message
-    that neither the pages given nor the older pages behind them reach is placed above
-    `pos` (the second part reads it) or arrived after `seen`: one here when `seen` was
-    given was placed at or below `pos` or in the tail, both of which those pages cover.
-    The first part takes the late ones not placed above `pos`, in rowid order, so no page
-    boundary skips one. The arrivals come first so that
-    `seen` does not pass one before it is given; a message that moves from the tail to its
-    place is the one given twice. The earlier "end bump" (the tail position moved to the
-    newest `ord` at the end) is gone: it passed a later message without an `ord`. The
-    rowid check of `seen`'s id refuses a position whose message went with a whole content
-    (`Refusal::Gone`). `read` refuses a forward cursor and `read_after` a backward one
+    while the tail has more past its place, and `Arrived { pos, seen }` at the end (the tail's
+    place is its end); both go on through one function, `onward`. `seen` is the last
+    message that arrived here when it was given, its rowid with its id. Going on looks first
+    at the arrivals past `seen` the reader passed (a body behind its place at or below `pos`;
+    an unplaced message whose tail key is at or before the tail's place, every one at the
+    end), at most `limit` + 1 of them: with more than `limit`, `seen` moves to the last
+    looked at and the page ends (what was looked at and not given lies ahead: placed past
+    `pos`, or in the tail past its place). Otherwise `seen` moves to the newest arrival and
+    the page reads the placed past `pos`, then the tail past its place. **Why that is
+    complete**: within one content epoch rows are never removed and a side places past its
+    highest `pos`, so a message the reader has not been given is placed past `pos`, in the
+    tail past its place, or arrived after `seen` and was passed (the first part). **Why a
+    message is never given twice at one position**: everything a page gives arrived at or
+    before the `seen` it returns, and the first part takes only what arrived after it; the
+    one repeat is a message given unplaced and again at its place. **A position is valid
+    only for the content it was read from**: the cursor carries the store's content epoch
+    (`View::content_epoch`, the store's `meta`), which only a whole content advances, in
+    its own unit; `current` refuses another epoch, and a `seen` whose rowid no longer names
+    its id, for every read that takes a position (`Refusal::Gone`). `UnreadAt` carries it
+    too. `read` refuses a forward cursor and `read_after` a backward one
     (`Refusal::WrongWay`); both are `position.invalid` on the wire.
 12. **Around a message**: `(limit - 1) / 2` older than it when there are, it, the rest
     newer; a short side gives its room to the other.
 13. **Indexes**: `placed_after` on `chat_order_place` (`pos` past the cursor); a thread's
     page takes its replies there in `pos` order with the limit, then adds the root and
-    sorts that page; the tail on `chat_unplaced_place` past the cursor; the arrivals and
-    the last arrival on the place's arrival index past the rowid; the unread rows on
-    `chat_order_mention` from the larger of the read position and the cursor, and an
-    unread position's row by its key; the reply counts one seek of `chat_order_place` per
-    root (`thread_root IN` a JSON list). The unit tests assert the plans and the VM steps
-    at a small and a 60,000-message channel.
-14. **The unplaced tail is a derived table** (code.md checklist row 2). "Not placed by the
-    orderer" is an anti-join from `message` to `chat_order`: no index on `message` can say
-    it (a partial index names columns of its own table only), so from the newest or from
-    its start the tail's query visited the channel's whole group when the tail was empty
-    (measured on `year/10`'s longest channel before: 0.5 and 1.5 ms, linear in the
-    channel). `chat_unplaced` holds the messages with no order row; `chat_noted` the rowid
-    through which `message` and `chat_order` were looked at. `noting` (three statements,
-    each past its mark) runs in the unit that writes a message, after a unit that places,
-    when an order backlog is read and at open (`Part::at_open`). A message that came in
-    another stream's apply is past the mark until then, and the tail's query takes those
-    past the mark as candidates too, so it is read before chat looks. A whole content
-    empties both tables, and the next noting looks from the start once.
+    sorts that page; the tail on `chat_unplaced_place` past the cursor; the arrivals a
+    reader passed on `chat_unplaced_arrival` and `chat_late_arrival` past `seen` (covering,
+    each limited to the page before the union), the last arrival on the place's arrival
+    index; the unread rows on `chat_order_mention` from the larger of the read position and
+    the cursor, and an unread position's row by its key; the reply counts one seek of
+    `chat_order_place` per root (`thread_root IN` a JSON list). These are the smallest set:
+    each read is one seek plus at most the page's rows, and the unit tests assert the plans
+    and the VM steps at 600 and 60,000 messages, the review's four worst cases among them
+    (`the_four_worst_reads_cost_a_page_however_long_the_channel`).
+14. **The record is derived** (code.md checklist row 2). "Not placed by the orderer" is an
+    anti-join from `message` to `chat_order`: no index on `message` can say it (a partial
+    index names columns of its own table only), so from the newest or from its start the
+    tail's query visited the channel's whole group when the tail was empty (measured on
+    `year/10`'s longest channel before: 0.5 and 1.5 ms, linear in the channel).
+    `chat_unplaced` holds the messages with no order row, with their arrival; `chat_late` the
+    bodies that came after their order row; `chat_noted` the rowid through which `message`
+    and `chat_order` were looked at. `noting` (four statements, each past its mark) is the
+    part's derive step (`Part::derive`): the store runs it in every unit that changes synced
+    rows (a local write, an increment, a whole content after it empties the record) and at
+    open, so the reads trust the record and look at nothing past it. The three tables and
+    their indexes are created, checked and rebuilt together (`Part::at_open`: any of them
+    missing, all are dropped and made again).
 
 ## Open
 

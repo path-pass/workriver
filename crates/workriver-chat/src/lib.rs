@@ -48,7 +48,7 @@ pub fn watch<B: ChatStore>(b: &B, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
     b.watch(OWN, f)
 }
 
-use store::{ChannelKey, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port, TailFrom};
+use store::{Came, ChannelKey, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port, TailFrom};
 
 /// Chat's storage port, as a bound: every backend that implements the port, inside this crate,
 /// has it. Its methods are not reachable through it.
@@ -121,28 +121,56 @@ struct Run {
 
 impl Run {
     /// Where reading back goes on past message `i`.
-    fn older(&self, i: usize) -> Cursor {
+    fn older(&self, i: usize) -> Mark {
         let m = &self.got[i];
-        Cursor(if i < self.tail {
+        if i < self.tail {
             match TailKey::of(m) {
                 TailKey::Ord { ord, created_at, id } => Mark::TailOrd { ord, created_at, id, top: self.top },
                 TailKey::Rest { created_at, id } => Mark::TailRest { created_at, id, top: self.top },
             }
         } else {
             Mark::Placed(m.pos.expect("a placed message has its pos"))
-        })
+        }
     }
 
     /// Where reading forward goes on past message `i`, through the order: in the tail, past it
     /// with the placed read up to `top`; placed, past its `pos`, with the whole tail still to
     /// read. `seen`: the newest arrival in the place now.
-    fn newer(&self, i: usize, seen: Option<Arrival>) -> Cursor {
+    fn newer(&self, i: usize, seen: Option<Arrival>) -> Mark {
         let m = &self.got[i];
-        Cursor(if i < self.tail {
+        if i < self.tail {
             Mark::After { pos: self.top, tail: Some(TailKey::of(m)), seen }
         } else {
             Mark::After { pos: m.pos.expect("a placed message has its pos"), tail: None, seen }
-        })
+        }
+    }
+}
+
+/// Where a forward reading stands in the unplaced tail: nothing of it given yet, given up to a
+/// message's place in it, or all of it (the end).
+enum TailAt {
+    Start,
+    After(TailKey),
+    End,
+}
+
+impl TailAt {
+    /// Whether an unplaced message with this key was passed: at or before the place reached.
+    fn passed(&self, key: &TailKey) -> bool {
+        match self {
+            TailAt::Start => false,
+            TailAt::After(k) => !key.after(k),
+            TailAt::End => true,
+        }
+    }
+
+    /// The forward cursor at `pos`, here in the tail, with `seen`.
+    fn mark(self, pos: Pos, seen: Option<Arrival>) -> Mark {
+        match self {
+            TailAt::Start => Mark::After { pos, tail: None, seen },
+            TailAt::After(k) => Mark::After { pos, tail: Some(k), seen },
+            TailAt::End => Mark::Arrived { pos, seen },
+        }
     }
 }
 
@@ -448,7 +476,7 @@ impl<B: ChatStore> Chat<B> {
             Some(Mark::After { .. } | Mark::Arrived { .. }) => return refuse(Refusal::WrongWay),
         };
         let mut got = match &from {
-            Some(from) => self.b.tail(OWN, read, &info.key, root, &info.orderer, top, from, want, CUT)?,
+            Some(from) => self.b.tail(OWN, read, &info.key, root, from, want, CUT)?,
             None => Vec::new(),
         };
         let tail = got.len();
@@ -465,9 +493,88 @@ impl<B: ChatStore> Chat<B> {
         let mut got = self.b.placed_after(OWN, read, &info.key, root, &info.orderer, pos, want, CUT)?;
         let placed = got.len();
         if got.len() < want as usize {
-            got.extend(self.b.tail_after(OWN, read, &info.key, root, &info.orderer, tail, want - got.len() as u32, CUT)?);
+            got.extend(self.b.tail_after(OWN, read, &info.key, root, tail, want - got.len() as u32, CUT)?);
         }
         Ok((got, placed))
+    }
+
+    /// The content epoch of `read`, when `at` was read in it and, going forward, the arrival
+    /// it holds is still the message it names (page.md 21.2 rule 4): otherwise the position is
+    /// gone. One check for every position, back or forward.
+    fn current(&self, read: &B::View<'_>, at: &Cursor) -> Result<i64> {
+        let epoch = self.b.epoch(OWN, read)?;
+        if at.1 != epoch {
+            return refuse(Refusal::Gone);
+        }
+        if let Mark::After { seen: Some(s), .. } | Mark::Arrived { seen: Some(s), .. } = &at.0
+            && self.b.arrival_of(OWN, read, &s.id)? != Some(s.at)
+        {
+            return refuse(Refusal::Gone);
+        }
+        Ok(epoch)
+    }
+
+    /// One page forward from `pos`, `tail` and `seen` (chat.md 4), at most `limit` messages,
+    /// in the order a page shows them; whether more remains; where it was read up to.
+    ///
+    /// First what came here after `seen` that the reader passed: a body behind its place at or
+    /// below `pos`, an unplaced message the tail's place is at or past. It looks at no more
+    /// than `limit` arrivals; when there are more, `seen` moves to the last it looked at (what
+    /// it looked at and did not give lies ahead of the reader: placed past `pos`, or in the
+    /// tail past its place) and the page ends there. Otherwise `seen` moves to the newest
+    /// arrival, and the page goes on through the order: the placed past `pos`, then the tail
+    /// past its place. So everything a page gives came at or before the `seen` it returns, and
+    /// what came after is looked at by the next page.
+    #[allow(clippy::too_many_arguments)]
+    fn onward(&self, read: &B::View<'_>, info: &Info, root: Option<&MessageId>, mut pos: Pos, mut tail: TailAt, seen: Option<Arrival>, limit: u32) -> Result<(Vec<Message>, bool, Mark)> {
+        let limit = limit as usize;
+        let mut came = self.b.arrivals(OWN, read, &info.key, root, seen.as_ref().map_or(0, |s| s.at), limit as u32 + 1)?;
+        let more_came = came.len() > limit;
+        came.truncate(limit);
+        let ids: Vec<MessageId> = came.iter().map(|(a, _)| a.id.clone()).collect();
+        let found = if ids.is_empty() { Vec::new() } else { self.b.messages_in(OWN, read, &ids, CUT)? };
+        let mut got = Vec::new();
+        for (a, how) in &came {
+            let Some((m, orders)) = found.iter().find(|(m, _)| m.id == a.id) else { continue };
+            let mut m = m.clone();
+            m.pos = orders.iter().find(|(by, _)| *by == info.orderer).map(|(_, q)| *q);
+            let passed = match (how, m.pos) {
+                (Came::BehindItsPlace, Some(q)) => q <= pos,
+                (Came::Unplaced, None) => tail.passed(&TailKey::of(&m)),
+                _ => false,
+            };
+            if passed {
+                got.push(m);
+            }
+        }
+        if more_came {
+            let last = came.last().map(|(a, _)| a.clone());
+            got.sort_by(shown);
+            return Ok((got, true, tail.mark(pos, last)));
+        }
+        let seen = self.b.last_arrival(OWN, read, &info.key, root)?;
+        let room = limit - got.len();
+        let mut walk = self.b.placed_after(OWN, read, &info.key, root, &info.orderer, pos, room as u32 + 1, CUT)?;
+        let placed = walk.len();
+        if walk.len() <= room && !matches!(tail, TailAt::End) {
+            let from = match &tail {
+                TailAt::After(k) => Some(k),
+                _ => None,
+            };
+            walk.extend(self.b.tail_after(OWN, read, &info.key, root, from, (room + 1 - walk.len()) as u32, CUT)?);
+        }
+        let more = walk.len() > room;
+        walk.truncate(room);
+        for (i, m) in walk.iter().enumerate() {
+            if i < placed {
+                pos = m.pos.expect("a placed message has its pos");
+            } else {
+                tail = TailAt::After(TailKey::of(m));
+            }
+        }
+        got.extend(walk);
+        got.sort_by(shown);
+        Ok((got, more, if more { tail.mark(pos, seen) } else { Mark::Arrived { pos, seen } }))
     }
 
     /// The messages of a page as a reader gets them: a long text as its beginning, and each
@@ -495,26 +602,33 @@ impl<B: ChatStore> Chat<B> {
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>, limit: u32, hub: Hub) -> Result<Page> {
         let info = self.open(read, scope, &place, &hub)?;
         let limit = limit.clamp(1, MOST_PER_PAGE);
+        if let Some(Cursor(Mark::After { .. } | Mark::Arrived { .. }, _)) = &before {
+            return refuse(Refusal::WrongWay);
+        }
+        let epoch = match &before {
+            Some(c) => self.current(read, c)?,
+            None => self.b.epoch(OWN, read)?,
+        };
         let run = self.back(read, &info, place.root.as_ref(), before.as_ref().map(|c| &c.0), limit + 1)?;
         let more = run.got.len() > limit as usize;
         let n = run.got.len().min(limit as usize);
-        let older = if more { Some(run.older(n - 1)) } else { None };
+        let older = if more { Some(Cursor(run.older(n - 1), epoch)) } else { None };
         let (newer, upto) = match (&before, run.got.first()) {
             // From the newest: the end, read up to the highest placed and the newest arrival.
-            (None, _) => (None, Cursor(Mark::Arrived { pos: run.top, seen: self.b.last_arrival(OWN, read, &info.key, place.root.as_ref())? })),
+            (None, _) => (None, Cursor(Mark::Arrived { pos: run.top, seen: self.b.last_arrival(OWN, read, &info.key, place.root.as_ref())? }, epoch)),
             (Some(_), Some(_)) => {
-                let at = run.newer(0, self.b.last_arrival(OWN, read, &info.key, place.root.as_ref())?);
+                let at = Cursor(run.newer(0, self.b.last_arrival(OWN, read, &info.key, place.root.as_ref())?), epoch);
                 (Some(at.clone()), at)
             }
             // Nothing before the cursor: read up to where it stands.
-            (Some(Cursor(mark)), None) => {
+            (Some(Cursor(mark, _)), None) => {
                 let seen = self.b.last_arrival(OWN, read, &info.key, place.root.as_ref())?;
                 let at = Cursor(match mark {
                     Mark::TailOrd { ord, created_at, id, top } => Mark::After { pos: *top, tail: Some(TailKey::Ord { ord: *ord, created_at: created_at.clone(), id: id.clone() }), seen },
                     Mark::TailRest { created_at, id, top } => Mark::After { pos: *top, tail: Some(TailKey::Rest { created_at: created_at.clone(), id: id.clone() }), seen },
                     Mark::Placed(pos) => Mark::After { pos: pos - 1, tail: None, seen },
-                    Mark::After { .. } | Mark::Arrived { .. } => unreachable!("refused by `back`"),
-                });
+                    Mark::After { .. } | Mark::Arrived { .. } => unreachable!("refused above"),
+                }, epoch);
                 (Some(at.clone()), at)
             }
         };
@@ -551,18 +665,19 @@ impl<B: ChatStore> Chat<B> {
             }
         };
         let seen = self.b.last_arrival(OWN, read, &info.key, root)?;
+        let epoch = self.b.epoch(OWN, read)?;
         let older = self.back(read, &info, root, Some(&from), limit)?;
         let (newer, placed) = self.forward(read, &info, root, pos, tail.as_ref(), limit)?;
         let room = limit as usize - 1;
         let take_new = newer.len().min(room - older.got.len().min(room / 2));
         let take_old = older.got.len().min(room - take_new);
         let older_cursor = if older.got.len() > take_old {
-            Some(if take_old == 0 { Cursor(from) } else { older.older(take_old - 1) })
+            Some(Cursor(if take_old == 0 { from } else { older.older(take_old - 1) }, epoch))
         } else {
             None
         };
         let more = newer.len() > take_new;
-        let upto = past(pos, tail, &newer[..take_new], placed.min(take_new), more, seen);
+        let upto = Cursor(past(pos, tail, &newer[..take_new], placed.min(take_new), more, seen), epoch);
         let mut got: Vec<Message> = older.got.into_iter().take(take_old).collect();
         got.reverse();
         got.push(m);
@@ -579,52 +694,24 @@ impl<B: ChatStore> Chat<B> {
         let info = self.open(read, scope, &place, &hub)?;
         let limit = limit.clamp(1, MOST_PER_PAGE);
         let root = place.root.as_ref();
-        let (got, pos, more, upto) = match after.0 {
-            Mark::After { pos, tail, seen } => {
-                let (mut got, placed) = self.forward(read, &info, root, pos, tail.as_ref(), limit + 1)?;
-                let more = got.len() > limit as usize;
-                got.truncate(limit as usize);
-                let upto = past(pos, tail, &got, placed.min(got.len()), more, seen);
-                (got, pos, more, upto)
-            }
-            Mark::Arrived { pos, seen } => {
-                if let Some(s) = &seen
-                    && self.b.arrival_of(OWN, read, &s.id)? != Some(s.at)
-                {
-                    return refuse(Refusal::Gone);
-                }
-                // First what came here after `seen` and is not placed past `pos`, in the order
-                // it came; when that is all, the arrival read is the newest, and every placed
-                // message read after it came before it, so a later read past it gives none of
-                // them again. Then the placed past `pos`.
-                let want = limit as usize + 1;
-                let late = self.b.arrived_after(OWN, read, &info.key, root, &info.orderer, pos, seen.as_ref().map_or(0, |s| s.at), want as u32, CUT)?;
-                let (mut got, seen): (Vec<Message>, Option<Arrival>) = if late.len() == want {
-                    let (m, at) = &late[limit as usize - 1];
-                    let seen = Some(Arrival { at: *at, id: m.id.clone() });
-                    (late.into_iter().map(|(m, _)| m).collect(), seen)
-                } else {
-                    let seen = self.b.last_arrival(OWN, read, &info.key, root)?;
-                    let mut got: Vec<Message> = late.into_iter().map(|(m, _)| m).collect();
-                    got.extend(self.b.placed_after(OWN, read, &info.key, root, &info.orderer, pos, (want - got.len()) as u32, CUT)?);
-                    (got, seen)
-                };
-                let more = got.len() > limit as usize;
-                got.truncate(limit as usize);
-                let upto_pos = got.iter().filter_map(|m| m.pos).filter(|q| *q > pos).max().unwrap_or(pos);
-                // In the order a page shows them: placed by `pos`, then the tail.
-                got.sort_by(shown);
-                (got, pos, more, Cursor(Mark::Arrived { pos: upto_pos, seen }))
-            }
+        let (pos, tail, seen) = match &after.0 {
+            Mark::After { pos, tail, seen } => (*pos, tail.clone().map_or(TailAt::Start, TailAt::After), seen.clone()),
+            Mark::Arrived { pos, seen } => (*pos, TailAt::End, seen.clone()),
             _ => return refuse(Refusal::WrongWay),
         };
+        let epoch = self.current(read, &after)?;
+        let (got, more, upto) = self.onward(read, &info, root, pos, tail, seen, limit)?;
+        let upto = Cursor(upto, epoch);
         // Where its first message stands, back: reading from it may find nothing older.
         let older = got.first().map(|m| match m.pos {
-            Some(q) => Cursor(Mark::Placed(q)),
-            None => Cursor(match TailKey::of(m) {
-                TailKey::Ord { ord, created_at, id } => Mark::TailOrd { ord, created_at, id, top: pos },
-                TailKey::Rest { created_at, id } => Mark::TailRest { created_at, id, top: pos },
-            }),
+            Some(q) => Cursor(Mark::Placed(q), epoch),
+            None => Cursor(
+                match TailKey::of(m) {
+                    TailKey::Ord { ord, created_at, id } => Mark::TailOrd { ord, created_at, id, top: pos },
+                    TailKey::Rest { created_at, id } => Mark::TailRest { created_at, id, top: pos },
+                },
+                epoch,
+            ),
         });
         Ok(Page { messages: self.finish(read, &info, got)?, older, newer: more.then(|| upto.clone()), upto, hub })
     }
@@ -724,9 +811,14 @@ impl<B: ChatStore> Chat<B> {
         }
         let limit = limit.clamp(1, MOST_PER_PAGE);
         let want = limit as usize + 1;
+        let epoch = self.b.epoch(OWN, read)?;
+        if after.as_ref().is_some_and(|a| a.epoch != epoch) {
+            return refuse(Refusal::Gone);
+        }
         let start = after.map(|a| (MentionPlace { channel: ChannelKey { project: a.project, intent: a.intent }, root: a.root, orderer: a.orderer }, a.pos, a.id));
         // The position names its row: one whose message is no longer at its place is refused
-        // (rule 4), whatever the read position did since.
+        // (rule 4), whatever the read position did since; and one read in another content
+        // epoch, above.
         if let Some((place, pos, id)) = &start
             && !self.b.unread_at(OWN, read, place, *pos, id)?
         {
@@ -806,6 +898,7 @@ impl<B: ChatStore> Chat<B> {
                 orderer: place.orderer.clone(),
                 pos: m.pos.expect("an unread row has its pos"),
                 id: m.id.clone(),
+                epoch,
             }),
             _ => None,
         };
@@ -838,8 +931,6 @@ impl<B: ChatStore> Chat<B> {
     /// inputs in; answers how many. The reaction calls it again, in a new unit, while it
     /// answers `limit`. Safe to run again.
     pub fn order_arrived(&self, tx: &mut B::Unit<'_>, side: &Side, limit: u32) -> Result<u32> {
-        // What came from other streams since chat last looked: the tail's record follows it.
-        self.b.note(OWN, tx)?;
         let intents = matches!(side, Side::Machine(_));
         let mut placed = 0;
         let mut after: Option<ChannelKey> = None;
@@ -913,7 +1004,7 @@ fn resendable(m: &Message, ended_unseen: bool, resent_already: bool) -> Result<(
 /// the two positions given: through the order while more remains; at the end, through arrival
 /// from `seen`, the newest arrival when the reading forward began (chat.md 4), so what arrived
 /// during it is read again rather than lost.
-fn past(mut pos: Pos, mut tail: Option<TailKey>, taken: &[Message], placed: usize, more: bool, seen: Option<Arrival>) -> Cursor {
+fn past(mut pos: Pos, mut tail: Option<TailKey>, taken: &[Message], placed: usize, more: bool, seen: Option<Arrival>) -> Mark {
     for (i, m) in taken.iter().enumerate() {
         if i < placed {
             pos = m.pos.expect("a placed message has its pos");
@@ -921,7 +1012,7 @@ fn past(mut pos: Pos, mut tail: Option<TailKey>, taken: &[Message], placed: usiz
             tail = Some(TailKey::of(m));
         }
     }
-    Cursor(if more { Mark::After { pos, tail, seen } } else { Mark::Arrived { pos, seen } })
+    if more { Mark::After { pos, tail, seen } } else { Mark::Arrived { pos, seen } }
 }
 
 /// The order a page shows messages in: the placed by `pos`, then the unplaced tail in its

@@ -249,7 +249,16 @@ increment.
   stream; sets `stream_progress` to the watermark and `base_schema` to the present schema.
 - In that same transaction, after the copy's rows are in and before verification, the store
   empties every local table its owner registered as derived from synced rows (6.3), whichever
-  stream is replaced. A rollback restores the derived rows too. The store checks that each
+  stream is replaced, **advances the content epoch** and runs each owner's derive step
+  (`Part::derive`), so the derived record is whole again when the unit commits. A rollback
+  restores the derived rows and the epoch too.
+- **The content epoch** is one counter per store copy, in `meta` (`content_epoch`, 0 when
+  absent). Only a whole content advances it, in its own unit; an increment and a local write
+  never do. An owner whose positions name rows (chat's, chat.md 4) carries it in every
+  position and refuses a position of another epoch: a position is valid only for the
+  content it was read from. Every unit that changes synced rows (a local write that
+  captured a change, an increment, a whole content) runs the derive steps after its change
+  and before it commits. The store checks that each
   registered table exists and has no trigger, both at open and in the migration that reaches
   the newest version. A schema step that rewrites a source table empties its derived tables
   in that step.
@@ -279,6 +288,10 @@ properties when sending and applying in chunks, or states which guarantee change
   version 1 registers a step the store runs at every open, after the migrations and in one
   local transaction (`Part::at_open`, code.md 4.1): it creates what is missing and brings a
   derived table up to date, so a store made before is upgraded when it opens, not refused.
+  The same transaction then runs the derive steps and only then checks that every derived
+  table is there; the migration that reaches the newest version runs the open steps before
+  its own check too. A failure anywhere refuses the open with its reason and leaves the
+  store as it was.
 - The schema is free to change. **[one-way]** for the rule that makes this possible:
   *sync requires equal versions, every machine runs the same migration locally, and after a
   migration every stream is sent whole once from its writer.*
@@ -620,10 +633,12 @@ alone gives nothing. Only this row is synced; the bytes stay on `held_by`.
 | `agent_unread` | `agents`' own: per agent (`agent_id`), the last `generation` known dead, and whether its sidecar file is `read` to its end. Written with the death, in the unit that records it, by every path that learns of it (an observation from any state, a launch that failed, the sidecar's own `stopped`, a claim that never ran), once per generation: `read` is set once the daemon's pass has applied that file's notices above the positions and the delivery module's `dead` is done ([delivery.md](delivery.md) section 5.2), or the file cannot be read at all; a death of the same generation recorded again owes nothing more, and the next generation's death owes its own read. While it is not read no new generation of the agent is claimed. It is not a cancellation: what waits for a stopped agent goes on to its next generation |
 | `delivery_seen` | The SQLite adapter of `delivery`: how far arrival has looked, so that it reads no history again. **A take-back is not behind this bound**: `void_at` is an update of a row that may have arrived long ago, and it is read by the two reads of delivery.md section 4.2. One row per synced table that holds things (`message`, `approval_answer`, `agent_order`) and source: for what was written in P, the `ord` through which every thing that names this side has its delivery row; for messages of a machine stream, the local rowid of `message` through which the same holds. A row above the bound that names this side and has no delivery row is what arrives next, in that order |
 
-| `chat_unplaced`, `chat_noted` | The SQLite adapter of `chat`: the messages of each place with no order row here (`message_id`, `project_id`, `intent_id` and `thread_root` as empty text when absent, `ord`, `created_at`), indexed in the unplaced tail's order (chat.md section 3.1), so that the tail is read past a cursor and not found among the place's history; and how far it has looked, one row per source table (`message`, `chat_order`): the local rowid through which every message without an order row is in `chat_unplaced` and every order row has taken its message out. It is brought up to the bounds in the unit that writes a message or places one, when an order backlog is read, and when the store opens. Its reads take a message past the bound as a candidate too, so one that came in another stream's apply, which chat does not see, is read before chat looks |
+| `chat_unplaced`, `chat_late`, `chat_noted` | The SQLite adapter of `chat`: the messages of each place with no order row here (`message_id`, `project_id`, `intent_id` and `thread_root` as empty text when absent, `ord`, `created_at`, `arrival`: the message's local rowid), indexed in the unplaced tail's order (chat.md section 3.1) and in the order of arrival, so that the tail and the arrivals a reader passed are read past a cursor and not found among the place's history; the messages whose body came in a later unit than their order row (`chat_late`: the message, its place and `arrival`), indexed in the order of arrival; and how far it has looked, one row per source table (`message`, `chat_order`): the local rowid through which every message without an order row is in `chat_unplaced`, every late body in `chat_late`, and every order row has taken its message out. Chat's derive step brings it up to the bounds, looking only past them, in every unit that changes synced rows (data.md 5.4) |
 
-`chat` registers both as derived: a whole-content apply empties them and chat then looks from
-the start once, at its next unit or when the store opens.
+`chat` registers the three as derived: a whole-content apply empties them and derives them
+anew in its own unit. They are created, checked and rebuilt together: when any of their
+tables or indexes is missing at open, all three are dropped, made again and derived from the
+start, in the open's one transaction.
 
 `delivery` registers `delivery_seen` as derived. It decides nothing: a whole-content apply
 empties it (5.4), and arrival then looks from the start once, finding a delivery row for

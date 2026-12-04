@@ -262,9 +262,10 @@ pub struct Message {
 }
 
 /// Where a reading goes on from, back (`older`) or forward (`newer`, `upto`); opaque, from a
-/// page before.
+/// page before. It holds the content epoch it was read in (data.md 5.4): read in another, it
+/// is refused as gone (chat.md 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cursor(pub(crate) Mark);
+pub struct Cursor(pub(crate) Mark, pub(crate) i64);
 
 /// Text as cursors write it: hex of its bytes. None for text that is not.
 fn unhex(text: &str) -> Option<String> {
@@ -296,21 +297,23 @@ impl Cursor {
             Some(a) => format!("{}.{}", a.at, a.id),
             None => "-".to_string(),
         };
-        hex(&match &self.0 {
+        hex(&format!("{}|{}", self.1, match &self.0 {
             Mark::TailOrd { ord, created_at, id, top } => format!("o|{ord}|{top}|{id}|{created_at}"),
             Mark::TailRest { created_at, id, top } => format!("r|{top}|{id}|{created_at}"),
             Mark::Placed(pos) => format!("p|{pos}"),
             Mark::After { pos, tail: t, seen: s } => format!("a|{pos}|{}|{}", seen(s), tail(t)),
             Mark::Arrived { pos, seen: s } => format!("n|{pos}|{}", seen(s)),
-        })
+        }))
     }
 
     /// A cursor [`Cursor::to_text`] wrote; none for any other text, and for one whose numbers
     /// are out of what a reading makes (a placed message's `pos` is 1 or more, a reading's
-    /// `top`, a forward cursor's `pos` and an `ord` 0 or more, an arrival 1 or more): checked
-    /// here, before any read of the store.
+    /// `top`, a forward cursor's `pos`, an `ord` and an epoch 0 or more, an arrival 1 or
+    /// more): checked here, before any read of the store.
     pub fn from_text(text: &str) -> Option<Cursor> {
         let plain = unhex(text)?;
+        let (epoch, plain) = plain.split_once('|')?;
+        let epoch = at_least(epoch, 0)?;
         let parts: Vec<&str> = plain.split('|').collect();
         let id = |s: &str| MessageId::parse(s).ok();
         let seen = |s: &str| -> Option<Option<Arrival>> {
@@ -330,27 +333,31 @@ impl Cursor {
             ["n", pos, s] => Mark::Arrived { pos: at_least(pos, 0)?, seen: seen(s)? },
             _ => return None,
         };
-        Some(Cursor(mark))
+        Some(Cursor(mark, epoch))
     }
 }
 
 /// Reading back from the newest goes through the unplaced tail first, newest first (its
 /// messages with an `ord`, then those without), then the placed messages by `pos`. A cursor in
-/// the tail keeps `top`, the highest `pos` placed when the reading began: what is placed
-/// later stays in the tail of that reading, and the placed messages after it start below
-/// `top`, so nothing is shown twice or missed.
+/// the tail keeps `top`, the highest `pos` placed when the reading began, and the placed
+/// messages after the tail start at it. The tail is what is not placed now: a message placed
+/// later is placed past `top` (a place is given above every `pos` there is), so it leaves the
+/// tail and the reading's forward position gives it at its place.
 ///
-/// Reading forward has two cursors (chat.md 4):
+/// Reading forward has two cursors (chat.md 4), both with `seen`, the last arrival here up to
+/// which every message the reader passed was given (or lies older, behind its `older`), and
+/// past which none was given:
 /// - `After`, through the order, from a page read back or around a message while more
 ///   remains: the `pos` reached among the placed and the place reached in the tail (none:
-///   nothing of it yet); going on reads the placed past the first and then the tail past the
-///   second. `seen` is the newest arrival in the place when the reading forward began.
-/// - `Arrived`, at the end: every message of the place that came here up to `seen` was given
-///   (or lies older, behind the reader's `older`), and every placed message up to `pos`. Going
-///   on reads the placed past `pos`, then every message of the place that came after `seen`
-///   and is not placed past `pos`: unplaced, or placed where the reader had passed already (its
-///   body came after its place). So nothing that arrives is missed, whatever order its parts
-///   came in.
+///   nothing of it yet).
+/// - `Arrived`, at the end: the `pos` reached, the whole tail passed.
+///
+/// Going on gives first what came after `seen` that the reader passed: a body behind its place
+/// at or below `pos`, an unplaced message at or before the tail's place (any, at the end); `seen`
+/// moves past what it looked at. When that is all, `seen` moves to the newest arrival and the
+/// page goes on through the order: the placed past `pos`, then (for `After`) the tail past its
+/// place. So everything it gives came at or before `seen`, nothing is given twice at one
+/// position, and nothing that arrives is missed, whatever order its parts came in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
     TailOrd { ord: Ord, created_at: String, id: MessageId, top: Pos },
@@ -396,6 +403,8 @@ pub struct UnreadAt {
     pub(crate) pos: Pos,
     /// The message at `pos`, which the position names: one whose message is gone is refused.
     pub(crate) id: MessageId,
+    /// The content epoch it was read in: in another, it is refused as gone.
+    pub(crate) epoch: i64,
 }
 
 impl UnreadAt {
@@ -406,13 +415,13 @@ impl UnreadAt {
             Side::Machine(m) => m.to_string(),
         };
         let opt = |o: Option<&str>| o.unwrap_or("").to_string();
-        hex(&format!("{}|{}|{}|{side}|{}|{}", self.project, opt(self.intent.as_ref().map(|i| i.as_str())), opt(self.root.as_ref().map(|r| r.as_str())), self.pos, self.id))
+        hex(&format!("{}|{}|{}|{side}|{}|{}|{}", self.project, opt(self.intent.as_ref().map(|i| i.as_str())), opt(self.root.as_ref().map(|r| r.as_str())), self.pos, self.id, self.epoch))
     }
 
     /// One [`UnreadAt::to_text`] wrote; none for any other text.
     pub fn from_text(text: &str) -> Option<UnreadAt> {
         let plain = unhex(text)?;
-        let [project, intent, root, side, pos, id] = plain.split('|').collect::<Vec<_>>().try_into().ok()?;
+        let [project, intent, root, side, pos, id, epoch] = plain.split('|').collect::<Vec<_>>().try_into().ok()?;
         Some(UnreadAt {
             project: ProjectId::parse(project).ok()?,
             intent: if intent.is_empty() { None } else { Some(IntentId::parse(intent).ok()?) },
@@ -420,6 +429,7 @@ impl UnreadAt {
             orderer: if side == "hub" { Side::Project } else { Side::Machine(MachineId::parse(side).ok()?) },
             pos: at_least(pos, 1)?,
             id: MessageId::parse(id).ok()?,
+            epoch: at_least(epoch, 0)?,
         })
     }
 }

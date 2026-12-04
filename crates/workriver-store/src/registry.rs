@@ -102,11 +102,20 @@ pub struct Part {
     pub versions: Vec<Version>,
     pub derived: &'static [&'static str],
     /// Run at every open, after the migrations and before the derived tables are checked, in
-    /// one local transaction that is not captured: it makes what the part keeps locally (its
-    /// derived tables, an index) when it is missing, so a store made before them is brought
-    /// up to them and not refused, and it may bring its derived tables up to date. It must be
-    /// idempotent and must change no synced row. None: nothing.
+    /// one local transaction that is not captured (and inside the last migration's, before
+    /// its check, when the open migrates): it makes what the part keeps locally (its derived
+    /// tables, an index) when it is missing, so a store made before them is brought up to
+    /// them and not refused. It must be idempotent and must change no synced row. None:
+    /// nothing.
     pub at_open: Option<Step>,
+    /// Brings the part's derived tables up to the synced rows. The store runs it inside every
+    /// unit that changes synced rows, after the change: a local write that captured one, an
+    /// increment, a whole content (after the derived tables are emptied, so it derives them
+    /// anew); and at every open, after `at_open`. So a derived table is whole in every
+    /// committed state and no read catches it up. It must change no synced row, and it should
+    /// cost what the unit changed, not the history (a mark of how far it looked). None:
+    /// nothing.
+    pub derive: Option<Step>,
 }
 
 /// Every schema version, from 1, in order, and the derived tables of the newest one.
@@ -117,6 +126,8 @@ pub struct Schema {
     derived: Vec<&'static str>,
     /// The parts' steps run at every open, in the order the parts were added.
     at_open: Vec<Step>,
+    /// The parts' derive steps ([`Part::derive`]), in the order the parts were added.
+    derive: Vec<Step>,
 }
 
 impl Schema {
@@ -133,7 +144,7 @@ impl Schema {
             }
         }
         let part_steps = versions.iter().map(|_| Vec::new()).collect();
-        Ok(Schema { versions, part_steps, derived: Vec::new(), at_open: Vec::new() })
+        Ok(Schema { versions, part_steps, derived: Vec::new(), at_open: Vec::new(), derive: Vec::new() })
     }
 
     /// Adds an owner's whole share: its tables to each version (its version `i` to the
@@ -159,12 +170,18 @@ impl Schema {
             }
         }
         self.at_open.extend(part.at_open);
+        self.derive.extend(part.derive);
         self.with_derived(part.derived)
     }
 
     /// The parts' steps run at every open ([`Part::at_open`]).
     pub(crate) fn at_open(&self) -> &[Step] {
         &self.at_open
+    }
+
+    /// The parts' derive steps ([`Part::derive`]).
+    pub(crate) fn derive(&self) -> &[Step] {
+        &self.derive
     }
 
     /// The steps the parts added to version `n`, after its own.
@@ -175,8 +192,8 @@ impl Schema {
     /// Registers local, unsynced tables of the newest version as derived: each holds only
     /// what its owner computed from synced rows, so emptying it loses nothing but the time to
     /// compute it again. The store empties every one of them inside the transaction of every
-    /// whole-content apply, whichever stream it replaces ([`crate::Store::apply_whole`]); an
-    /// increment and a local write leave them to their owner. Each must exist when the store
+    /// whole-content apply, whichever stream it replaces ([`crate::Store::apply_whole`]), and
+    /// then runs the parts' derive steps in the same transaction ([`Part::derive`]). Each must exist when the store
     /// opens, with no trigger on it (its delete must empty it); none may be a synced table or
     /// one of the store's own. A later call adds to the tables an earlier one registered; a
     /// table registered twice is refused.
