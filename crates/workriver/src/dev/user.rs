@@ -132,8 +132,16 @@ pub fn serving_port(data: &Path) -> anyhow::Result<Option<u16>> {
     if !held {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(serving_file(data)).with_context(|| format!("{} cannot be read", serving_file(data).display()))?;
-    Ok(Some(text.trim().parse().with_context(|| format!("{} does not hold a port", serving_file(data).display()))?))
+    Ok(Some(serving(data)?.0))
+}
+
+/// The address file's port, and the tag of the start that wrote it when it holds one.
+fn serving(data: &Path) -> anyhow::Result<(u16, Option<String>)> {
+    let file = serving_file(data);
+    let text = std::fs::read_to_string(&file).with_context(|| format!("{} cannot be read", file.display()))?;
+    let mut lines = text.lines();
+    let port = lines.next().unwrap_or_default().trim().parse().with_context(|| format!("{} does not hold a port", file.display()))?;
+    Ok((port, lines.next().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())))
 }
 
 /// How long the command line waits for each answer of the daemon, from sending its request to
@@ -301,12 +309,17 @@ pub fn opener_page(data: &Path, address: &str, code: &str) -> anyhow::Result<Pat
 }
 
 /// `status --data <dir>`: what the sign-in page shows, and nothing more: whether the daemon
-/// serves, its address, and the command that signs the page in. No token, no code.
+/// serves, its address, the tag of its start (public: it tells one start from another and
+/// proves nothing), and the command that signs the page in. No token, no code.
 pub fn status(data: &Path) -> anyhow::Result<serde_json::Value> {
-    let port = serving_port(data)?;
+    let (port, instance) = match serving_port(data)? {
+        Some(_) => serving(data).map(|(p, i)| (Some(p), i))?,
+        None => (None, None),
+    };
     Ok(serde_json::json!({
         "serving": port.is_some(),
         "address": port.map(|p| format!("http://127.0.0.1:{p}/")),
+        "instance": instance,
         "sign_in": format!("workriver-next open --data {}", data.display()),
     }))
 }

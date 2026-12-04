@@ -110,10 +110,14 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
 }
 
 /// [`open`], then started: the consumer's thread and the listener; then its address written
-/// for `open` and `status` (rule 2: the token file was written before it listened).
+/// for `open` and `status` (rule 2: the token file was written before it listened), with a tag
+/// of this start beside it: 16 random bytes, public, which prove nothing and tell one start
+/// from another on the same port (client.md 3: the sign-in path's limit is per start).
 pub fn start(data: &Path, port: u16) -> anyhow::Result<Served> {
     let node = open(data, port)?.start()?;
     let file = super::user::serving_file(&std::path::absolute(data)?);
-    std::fs::write(&file, node.addr().port().to_string()).with_context(|| format!("{} cannot be written", file.display()))?;
+    let mut tag = [0u8; 16];
+    crate::ids::random(&mut tag);
+    std::fs::write(&file, format!("{}\n{}\n", node.addr().port(), crate::ids::hex(&tag))).with_context(|| format!("{} cannot be written", file.display()))?;
     Ok(Served { node })
 }

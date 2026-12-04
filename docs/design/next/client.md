@@ -95,7 +95,7 @@ one-way, is the plan's choice, page.md 21.9 item 6):
 
 | The client runs | As | The core answers |
 |---|---|---|
-| `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project |
+| `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, a tag of its start (public, made at each start: it tells two starts on one port apart and proves nothing), its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project |
 | `workriver open --print` | The user | The page's address with a one-time code that signs this window in (page.md 21.2 rule 2: used once, short-lived, never the user's token), on standard output and nowhere else. The command line sends the user's token only to the listener that proved this start of the daemon, directly and with no proxy (rule 2, point 3). The window is an origin with its own storage, as a browser's tab is: its session is its own, and no browser's is borrowed |
 | `workriver serve` | The user (permissions.md L2; at a first start by the order of page.md 21.2 rule 2, point 3: there is no token yet) | Starts the service, detached from the client: its own session, its output to the daemon's log |
 

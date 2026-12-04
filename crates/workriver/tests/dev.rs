@@ -231,6 +231,27 @@ fn serve_holds_the_data_directory_and_a_second_serve_is_refused() {
     Serve::start(&data).unwrap().end();
 }
 
+/// `status` names the start that serves (client.md 3): two starts on one directory and one port
+/// have two tags, each the one `status` gives while it serves.
+#[test]
+fn status_tells_one_start_from_the_next() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    let port = free_port();
+    let tag = || -> String {
+        let out = Command::new(EXE).args(["status", "--data"]).arg(&data).output().unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["instance"].as_str().unwrap().to_string()
+    };
+    let first = Serve::on(&data, port, &[]).unwrap();
+    let a = tag();
+    first.end();
+    let second = Serve::on(&data, port, &[]).unwrap();
+    let b = tag();
+    second.end();
+    assert!(a.len() == 32 && b.len() == 32 && a != b, "{a} {b}");
+}
+
 #[test]
 fn a_new_directory_takes_the_page_machines_role() {
     let tmp = TempDir::new().unwrap();
