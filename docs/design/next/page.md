@@ -1603,6 +1603,12 @@ which this spells out and does not change).
    environment and `WORKRIVER_TOKEN` is not, and sends it as its bearer. With
    `WORKRIVER_TOKEN` set it is that agent and nothing of the user's is tried (with both
    set, the refusal says the shell is an agent's). There is no fallback either way.
+   **The marker is consumed by the one process it was given to**: `serve`, once it checked
+   it, removes it and every other `WORKRIVER_*` it was started with from its own
+   environment before it starts a thread or a process, so nothing it starts (the login
+   shell it reads PATH from, a sidecar, a harness, or anything those start) inherits it;
+   each child is given only its own (a sidecar its two tokens and the agent's marker, a
+   harness its token, the agent's marker, `WORKRIVER_HOME` and `WORKRIVER_PORT`).
    **`workriver serve` is the one act that has no token to show**, the first time: no
    daemon runs and no file is there. It proves the user by what guards the file itself,
    in this order: its environment (the marker, and no agent's token: else refused before

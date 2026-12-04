@@ -907,6 +907,60 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
     }
 }
 
+/// The user's marker is consumed by the one process it was given to (page.md 21.2 rule 2
+/// point 3): `serve` on a seeded demo, started with the marker and a stray `WORKRIVER_*`,
+/// removes both from its own environment before it starts anything. Each process tells its
+/// own environment's names (none is read from another process): the login shell `serve`
+/// reads PATH from (a child of the daemon, so the daemon's environment as it starts
+/// children) holds no `WORKRIVER_*`; a sidecar exactly its two tokens and the agent's marker;
+/// a harness exactly its token, the marker, `WORKRIVER_HOME` and `WORKRIVER_PORT`.
+#[test]
+fn the_users_marker_reaches_no_process_serve_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let names = tmp.path().join("names");
+    std::fs::create_dir(&names).unwrap();
+    // A login shell that tells its environment's names, then does what it was asked.
+    let shell = tmp.path().join("login-shell");
+    std::fs::write(&shell, "#!/bin/sh\nenv | sed 's/=.*//' > \"$FAKE_ENV_NAMES/login-$$.part\" && mv \"$FAKE_ENV_NAMES/login-$$.part\" \"$FAKE_ENV_NAMES/login-$$\"\nshift 2\nexec /bin/sh -c \"$1\"\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let port = free_port();
+    let mut cmd = Command::new(EXE);
+    cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env("WORKRIVER_STRAY", "1").env_remove("WORKRIVER_TOKEN");
+    cmd.env(workriver::dev::ENV_NAMES, &names).env("SHELL", &shell);
+    let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+    // Each role's files, once the four agents the demo starts again have a sidecar and a
+    // harness each.
+    let told = |role: &str| -> Vec<Vec<String>> {
+        let mut v = Vec::new();
+        for e in std::fs::read_dir(&names).unwrap() {
+            let n = e.unwrap().file_name().to_string_lossy().into_owned();
+            if n.starts_with(&format!("{role}-")) && !n.ends_with(".part") {
+                let text = std::fs::read_to_string(names.join(&n)).unwrap();
+                v.push(text.lines().filter(|l| l.starts_with("WORKRIVER_")).map(str::to_owned).collect::<std::collections::BTreeSet<_>>().into_iter().collect());
+            }
+        }
+        v
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while told("login").is_empty() || told("host").len() < 4 || told("harness").len() < 4 {
+        assert!(Instant::now() < deadline, "login {:?} host {:?} harness {:?}\n{}", told("login"), told("host"), told("harness"), serve.log());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for l in told("login") {
+        assert!(l.is_empty(), "the login shell was given {l:?}");
+    }
+    for h in told("host") {
+        assert_eq!(h, ["WORKRIVER_AGENT", "WORKRIVER_AGENT_TOKEN", "WORKRIVER_SIDECAR_TOKEN"], "a sidecar");
+    }
+    for h in told("harness") {
+        assert_eq!(h, ["WORKRIVER_AGENT", "WORKRIVER_HOME", "WORKRIVER_PORT", "WORKRIVER_TOKEN"], "a harness");
+    }
+    serve.end();
+}
+
 /// A seeded fact is written once and everything that shows it agrees: an agent's row and its
 /// output file tell the same generation, session and turns; the file has the kinds of
 /// sidecar.md 4.3 such a history has, a closed agent's its close; a closed agent's tokens are

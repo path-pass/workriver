@@ -31,6 +31,28 @@ fn here(me: &crate::ids::MachineId, remembered: &Remembered, service_runs: bool)
     Here { me: me.clone(), service_runs, remembered: Box::new(move |_| Ok(r.lock().unwrap_or_else(PoisonError::into_inner).clone())) }
 }
 
+/// What `serve` does first, as a process, before it starts a thread or another process (rule
+/// 2 point 3; client.md 3): the environment checked to be the user's ([`super::user::here`]),
+/// then the marker, and every other `WORKRIVER_*` it was started with, removed from its own
+/// environment. The marker is consumed by the one process it was given to: nothing `serve`
+/// starts (the login shell it reads PATH from, a sidecar, the harness a sidecar starts, and
+/// whatever they start) inherits it, and each is given only its own `WORKRIVER_*` (a sidecar
+/// its two tokens and the agent's marker; a harness its token, the marker, `WORKRIVER_HOME`
+/// and `WORKRIVER_PORT`).
+///
+/// # Safety
+///
+/// No other thread of this process may run: it changes the environment.
+pub unsafe fn the_users_marker_consumed() -> anyhow::Result<()> {
+    super::user::here()?;
+    let ours: Vec<std::ffi::OsString> = std::env::vars_os().map(|(k, _)| k).filter(|k| k.as_encoded_bytes().starts_with(b"WORKRIVER_")).collect();
+    for k in ours {
+        // SAFETY: the caller's: one thread.
+        unsafe { std::env::remove_var(k) };
+    }
+    Ok(())
+}
+
 /// A daemon of the development build, started.
 pub struct Served {
     pub node: Node,

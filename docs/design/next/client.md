@@ -108,7 +108,10 @@ the user's token only under `WORKRIVER_USER=1` (runtime.md 4.1). So:
   does for a harness, [sidecar.md](sidecar.md) 2.1), every `WORKRIVER_*` removed, and
   `WORKRIVER_USER=1` added **for `open` and `serve` alone**. For the pty: section 4,
   check 6. The two are built apart; the marker is in no process but those two commands,
-  and the daemon `serve` starts hands it to no harness (runtime.md 4.1).
+  and `serve` consumes it: once it checked it, it removes it (and every other
+  `WORKRIVER_*` it was started with) from its own environment before it starts a thread or
+  a process, so nothing the daemon starts (the login shell it reads PATH from, a sidecar, a
+  harness, or what those start) has it (page.md 21.2 rule 2, point 3; runtime.md 4.1).
 - **It never holds the token.** The command line reads it; the client sees one address
   with a code that is spent when the window loads.
 - **Which acts run them.** `status` and `open`: the user starting the client, and the
