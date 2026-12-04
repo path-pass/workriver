@@ -205,26 +205,22 @@ pub const AGENT: &str = "a7";
 /// hosts; a harness's group after its sidecar is gone). `pid` is signalled only if its start
 /// time, read again just before, is the one recorded (`start`, never 0); whether it was.
 ///
-/// **The window between that read and the send is accepted**, by the manager's decision for
-/// the tests of the present system that predate the sidecar slice: a process that ends in that
-/// window and whose pid is taken by another of this account at once could be signalled. The
-/// tests of the sidecar slice use none of this: a test's own child through its handle while
-/// it is not reaped, every other process through a stop channel its fixture owns.
+/// It goes through the table's hold: on Linux the pid descriptor, taken before the
+/// start is read again, so the signal reaches that process or none. **On macOS the window
+/// between that read and the send is accepted**, by the manager's decision for the tests of
+/// the present system that predate the sidecar slice: a process that ends in that window and
+/// whose pid is taken by another of this account at once could be signalled. No group is
+/// ever signalled.
 pub fn signal_checked(pid: u32, start: u64, sig: libc::c_int) -> bool {
-    if start == 0 || crate::process::start(pid) != Some(start) {
+    use crate::process::{System, Table};
+    if start == 0 {
         return false;
     }
-    // SAFETY: a process named by pid and start time, just checked (the window above).
-    unsafe { libc::kill(pid as libc::pid_t, sig) == 0 }
-}
-
-/// As [`signal_checked`], to the group that `leader` leads, the leader checked.
-pub fn signal_group_checked(leader: u32, start: u64, sig: libc::c_int) -> bool {
-    if start == 0 || crate::process::start(leader) != Some(start) {
+    let Ok(hold) = System.hold(pid) else { return false };
+    if crate::process::start(pid) != Some(start) {
         return false;
     }
-    // SAFETY: the group of a leader just checked by its start time (the window above).
-    unsafe { libc::kill(-(leader as libc::pid_t), sig) == 0 }
+    System.signal(&hold, sig).unwrap_or(false)
 }
 
 /// A `launch.json` for the fake harness at `harness`, connecting to `daemon`.

@@ -212,17 +212,47 @@ impl std::ops::DerefMut for Started {
 impl Drop for Started {
     fn drop(&mut self) {
         self.own();
-        // Still that process (its start time), whoever its parent is now.
-        let harness = self.harness.filter(|(pid, start)| workriver_sidecar::testing::signal_group_checked(*pid, *start, libc::SIGKILL)).map(|(pid, _)| pid);
+        // Still that process (its start time), whoever its parent is now; and each process of
+        // its group as a read gives them, one by one with its own start (no group is a
+        // target). Every one of them is checked gone after the test.
+        let mut ended = Vec::new();
+        if let Some((pid, start)) = self.harness {
+            let group: Vec<(u32, u64)> = System.list().unwrap_or_default().into_iter().filter(|r| r.group == pid && r.pid != pid && !r.exited).map(|r| (r.pid, r.start)).collect();
+            for (p, s) in std::iter::once((pid, start)).chain(group) {
+                made(p, s);
+                if workriver_sidecar::testing::signal_checked(p, s, libc::SIGKILL) {
+                    ended.push((p, s));
+                }
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        if let Some(pid) = harness {
+        for (pid, start) in ended {
             let until = Instant::now() + WAIT;
-            while alive(pid) && Instant::now() < until {
+            while workriver_sidecar::process::start(pid) == Some(start) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
     }
+}
+
+/// Every process a fixture of the running test recorded (pid and start), as it was recorded:
+/// after the test, each must be gone, whether it is still this process's child or not.
+static MADE: std::sync::Mutex<Vec<(u32, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn made(pid: u32, start: u64) {
+    let mut m = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if start != 0 && !m.contains(&(pid, start)) {
+        m.push((pid, start));
+    }
+}
+
+/// What the fixtures recorded that is still there, as the same process; forgotten after.
+fn left_made() -> Vec<(u32, u64)> {
+    let mut m = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let left = m.iter().copied().filter(|(pid, start)| System.row(*pid).ok().flatten().is_some_and(|r| r.start == *start && !r.exited)).collect();
+    m.clear();
+    left
 }
 
 /// The parent of process `pid`, as `ps` reads it.
@@ -923,9 +953,14 @@ use workriver_sidecar::protocol::{CloseOutcome, Process};
 /// The processes the fake harness's script `spawn` started, by role, as it wrote them: ended
 /// when this is dropped through the stop file every one of them watches, and those that cannot
 /// watch it (made `/bin/sleep` on macOS) through the start-time-checked helper; each waited
-/// for, within a bound.
+/// for, within a bound of its own. Made before the script runs, so that a test that
+/// fails before the script's list is read still ends what each shape wrote it started (its
+/// own file, written as it starts; its start read then); and each recorded for the check
+/// after the test.
 struct Shapes {
     stop: PathBuf,
+    /// The script's list (`spawned`): the shapes' own files are `spawned.<k>`.
+    list: PathBuf,
     procs: std::collections::BTreeMap<String, (u32, u64)>,
 }
 
@@ -956,10 +991,26 @@ impl Shapes {
 impl Drop for Shapes {
     fn drop(&mut self) {
         let _ = std::fs::write(&self.stop, "");
-        let until = Instant::now() + WAIT;
-        for (role, (pid, start)) in &self.procs {
+        // What the shapes wrote they started, though the script's list was never read.
+        let mut procs = self.procs.clone();
+        for k in 0.. {
+            let Ok(text) = std::fs::read_to_string(format!("{}.{k}", self.list.display())) else { break };
+            for l in text.lines() {
+                let mut w = l.split_whitespace();
+                let (Some(role), Some(pid)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok())) else { continue };
+                let role = role.trim_end_matches('!').to_string();
+                if !procs.values().any(|(p, _)| *p == pid)
+                    && let Some(start) = workriver_sidecar::process::start(pid)
+                {
+                    procs.insert(format!("{role}#{k}"), (pid, start));
+                }
+            }
+        }
+        for (role, (pid, start)) in &procs {
+            made(*pid, *start);
+            let until = Instant::now() + WAIT;
             while workriver_sidecar::process::start(*pid) == Some(*start) && Instant::now() < until {
-                if role.starts_with("own") || role.starts_with("quiet") || role == "command" {
+                if role.starts_with("own") || role.starts_with("quiet") || role.starts_with("command") {
                     workriver_sidecar::testing::signal_checked(*pid, *start, libc::SIGKILL);
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -978,10 +1029,10 @@ fn spawned(d: &mut Daemon, i: &Instance, shapes: &[&str], more: impl FnOnce(&mut
     c.env("FAKE_SPAWN", &list).env("FAKE_SPAWNED", &out);
     more(&mut c);
     let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
+    let shapes = Shapes { stop: PathBuf::from(format!("{}.stop", out.display())), list: out.clone(), procs: Default::default() };
     bind(d, vec![]);
     up(d);
     child.own();
-    let shapes = Shapes { stop: PathBuf::from(format!("{}.stop", out.display())), procs: Default::default() };
     d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "spawn") });
     assert_eq!(outcome(d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
     let until = Instant::now() + WAIT;
@@ -1190,7 +1241,11 @@ fn t5_a_close_with_no_harness_ever_gives_an_empty_outcome() {
 
 /// T6: a close while the leader has exited and is held (a member of its group that ignores TERM
 /// keeps 2.8's end open): `quiet` is ended by the session alone; a process whose parent is the
-/// dead leader's former child, unmarked and in a session of its own, is not signalled.
+/// dead leader's former child, unmarked and in a session of its own, is not signalled. The
+/// second claim cannot fail here on either system: when the leader exits its former child is
+/// given another parent, so a tree asked by mistake would not reach `parent-under` either. It
+/// is held by `an_exited_leader_ties_by_its_session_not_its_tree` (tests/host.rs), on a
+/// scripted table with a control.
 fn t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
@@ -1228,6 +1283,16 @@ fn t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent() {
 /// `lock` unreadable, or cut short, only the harness is signalled and the others are
 /// `unverifiable`, the outcome `incomplete`. A daemon of another directory under the harness
 /// is ended; what it runs, of its own tag, gets no send.
+///
+/// **What stands in for the other directory's daemon**: not the daemon. A process of
+/// this test binary (`foreign`) that does what a daemon does to be one, as far as a close
+/// sees: it removes `WORKRIVER_AGENT` and `FAKE_SESSION` from its environment, takes its own
+/// `<out>.data/lock` and names itself in it with the one holder write; under it, `fsidecar`
+/// and `fharness`, then a process that outlives its parent, each carrying the other
+/// directory's tag in the marker. So this holds the rule a close applies (the tree takes the
+/// other daemon; the other tag drops what is under it), not the real daemon's wiring of a
+/// nested launch: that its marker removal (held by case w8 of the daemon's tests), its lock
+/// and its sidecars' tag are what this stand-in does is not checked here.
 fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
     for lock in ["named", "unreadable", "cut short"] {
         let mut d = Daemon::start(TOKEN);
@@ -1358,8 +1423,9 @@ fn main() {
         let mut ok = std::panic::catch_unwind(test).is_ok();
         // Every test ends and reaps what it started, whether it passed or failed.
         let left = children();
-        if !left.is_empty() {
-            println!("{name} left processes: {left:?}");
+        let made = left_made();
+        if !left.is_empty() || !made.is_empty() {
+            println!("{name} left processes: children {left:?}, recorded {made:?}");
             ok = false;
         }
         println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, started.elapsed().as_secs_f32());
