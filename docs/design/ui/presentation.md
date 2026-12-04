@@ -12,8 +12,9 @@ its sections went.
 |---|---|---|
 | Water (`--water`) | It has flowed: done | Done nodes, lines that have flowed, the start |
 | Amber (`--amber`) | Flowing now: someone is on it | Running nodes, the line into them, the ring around a writing agent's mark |
-| Orange (`--hold`) | An agent stopped at a prompt in its terminal | The Needs-you row of an agent waiting for you in its terminal |
-| Violet (`--you`) | Waiting for you, and what you picked | Gates waiting for the user, the count of findings waiting for a decision, selection outline, the file selected in the tree, focus ring, primary button |
+| Orange (`--hold`) | Look at this: it cannot be confirmed, cannot complete or cannot be reached | A machine offline, wherever it is named; a delivery that cannot be confirmed |
+| Violet (`--you`) | What waits for you, and where you act | Gates waiting for the user, the count of findings waiting for a decision, the needs-you number, the primary button, a switch's picked choice, a link, the one action a state line offers |
+| The ink mark (`--ink`; on the dark left column `--rail-ink`) | What is picked, and focus | The bar of a picked row, a picked node's ring, the file picked in the tree, the focus ring |
 | Neutrals | Not started, or just ground | Everything else |
 
 One colour role is not a state: **lane colours** (`--lane-0` … `--lane-5`) only tell the
@@ -76,8 +77,15 @@ never name a raw colour.
 
 ## States
 
-Everything that can be picked has: default, hover, keyboard focus (violet ring), selected
-(violet ring plus shadow). With a node picked, nodes and lines unrelated to it fade.
+Everything that can be picked has: default, hover (a quiet fill), keyboard focus (an ink
+ring, 2 px, `--ink`; on the dark left column `--rail-ink`) and selected (the ink mark: on a
+row, a straight 2 px bar at its left edge and its title in semibold; on a node, an ink ring
+plus shadow). Neither is violet: violet says that something waits for you or that you act
+there, and a picked thing does neither. With a node picked, nodes and lines unrelated to it
+fade.
+
+The present page (`index.html`) still draws a selection and focus in violet until it is
+removed; the new page (`next.html`) draws them as above (`src/next/app/next.css`).
 
 ## Loading
 
