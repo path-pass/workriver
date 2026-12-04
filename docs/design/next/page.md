@@ -1766,7 +1766,10 @@ R22).
   that cannot be read fails the handshake (a broken store is not "no page machine").
 - **A notice carries no content** (P6): per owner, what kind of record changed and where
   (below). One pending notice per subscriber: while the page is slow, notices join (kinds
-  by "or", places by union, to "everywhere" past the bound); nothing queues.
+  by "or", places by union, to "everywhere" past the bound); nothing queues. **On the
+  wire [two-way]** (A7): `{"kinds": [...], "places": "everywhere" | [{"project",
+  "intent"?, "conversation"?, "agent"?}, ...]}`, each an id; a conversation is a thread, by
+  its root message.
 - **An agent's output head** comes on the same stream, for one agent: the page says which
   by `POST /api/changes/output` with the stream's name and the agent (or none),
   authorized as R13 for that agent, and refused for a stream that is not this session's.
@@ -2054,7 +2057,9 @@ closed manager, W17 on a finished team); `w24_marks_the_place_read`;
 `evidence_and_a_merge_result_name_their_intent_or_everywhere`;
 `an_applied_packet_names_the_same_places_as_the_write_did`; `a_whole_content_says_everywhere`;
 `past_the_bound_it_says_everywhere`; `joined_notices_never_lose_a_place`;
-`a_local_table_says_everywhere`. All on records that exist at A7 (tasks, evidence,
+`a_local_table_says_everywhere`; `a_queue_that_spans_intents_names_its_project`;
+`a_title_shown_elsewhere_says_everywhere`; `an_unreadable_place_never_fails_a_write_or_an_apply`.
+All on records that exist at A7 (tasks, evidence,
 merges, messages, agents); what a page does with a place is P1's and P3's.
 
 **A6** — `a_todo_is_added_edited_ranked`; `archive_and_restore_to_the_end`;

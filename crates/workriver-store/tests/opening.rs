@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::*;
 use workriver_store::rusqlite::{self, Connection};
-use workriver_store::{Error, MachineId, Schema, SchemaFault, Store, Stream, Streams, Table, Version};
+use workriver_store::{Error, MachineId, Places, Schema, SchemaFault, Store, Stream, Streams, Table, Version};
 
 /// Makes a good database, damages it behind the store's back, and opens it again.
 fn fault(damage: &str) -> (String, SchemaFault) {
@@ -53,7 +53,7 @@ fn another_key_none_or_the_same_columns_in_another_order_is_not_opened() {
 #[test]
 fn a_generated_column_is_not_opened_also_when_registered() {
     // Registered as a column: the session extension does not carry it.
-    const GEN: Table = Table { name: "note", columns: &["id", "owner", "text", "len"], key: &["id"], streams: Streams::Either };
+    const GEN: Table = Table { name: "note", columns: &["id", "owner", "text", "len"], key: &["id"], streams: Streams::Either, places: Places::Anywhere };
     fn step(c: &Connection) -> rusqlite::Result<()> {
         c.execute_batch("CREATE TABLE note(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, text TEXT, len INTEGER GENERATED ALWAYS AS (length(text)) STORED)")
     }
@@ -144,7 +144,7 @@ fn a_temporary_trigger_on_an_attached_table_named_like_a_synced_table_opens() {
 
 #[test]
 fn an_integer_primary_key_must_also_be_scoped() {
-    const LINE: Table = Table { name: "line", columns: &["ordinal", "owner"], key: &["ordinal"], streams: Streams::Either };
+    const LINE: Table = Table { name: "line", columns: &["ordinal", "owner"], key: &["ordinal"], streams: Streams::Either, places: Places::Anywhere };
     fn step(c: &Connection) -> rusqlite::Result<()> {
         c.execute_batch("CREATE TABLE line(ordinal INTEGER PRIMARY KEY NOT NULL, owner TEXT NOT NULL)")
     }
@@ -178,8 +178,8 @@ fn what_the_rules_allow_opens() {
         .unwrap();
 }
 
-const NOTE2: Table = Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: Streams::Either };
-const NOTE3: Table = Table { name: "note", columns: &["id", "owner", "text", "topic", "tag"], key: &["id"], streams: Streams::Either };
+const NOTE2: Table = Table { name: "note", columns: &["id", "owner", "text", "topic"], key: &["id"], streams: Streams::Either, places: Places::Anywhere };
+const NOTE3: Table = Table { name: "note", columns: &["id", "owner", "text", "topic", "tag"], key: &["id"], streams: Streams::Either, places: Places::Anywhere };
 fn add_topic(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("ALTER TABLE note ADD COLUMN topic TEXT; UPDATE note SET topic = 'from ' || text;")
 }
@@ -274,19 +274,19 @@ fn a_machine_id_is_a_lower_case_uuid_and_a_stream_name_is_p_or_one() {
 fn a_registry_that_breaks_the_rules_is_refused() {
     let v = |t: Table| Schema::new(vec![Version { tables: vec![t], step: create_v1 }]);
     for t in [
-        Table { name: "note", columns: &["id", "text"], key: &["id"], streams: Streams::Either },
-        Table { name: "note", columns: &["id", "owner"], key: &[], streams: Streams::Either },
-        Table { name: "note", columns: &["id", "owner"], key: &["nope"], streams: Streams::Either },
-        Table { name: "packet", columns: &["id", "owner"], key: &["id"], streams: Streams::Either },
-        Table { name: "no te", columns: &["id", "owner"], key: &["id"], streams: Streams::Either },
-        Table { name: "note", columns: &["id", "owner", "te\"xt"], key: &["id"], streams: Streams::Either },
+        Table { name: "note", columns: &["id", "text"], key: &["id"], streams: Streams::Either, places: Places::Anywhere },
+        Table { name: "note", columns: &["id", "owner"], key: &[], streams: Streams::Either, places: Places::Anywhere },
+        Table { name: "note", columns: &["id", "owner"], key: &["nope"], streams: Streams::Either, places: Places::Anywhere },
+        Table { name: "packet", columns: &["id", "owner"], key: &["id"], streams: Streams::Either, places: Places::Anywhere },
+        Table { name: "no te", columns: &["id", "owner"], key: &["id"], streams: Streams::Either, places: Places::Anywhere },
+        Table { name: "note", columns: &["id", "owner", "te\"xt"], key: &["id"], streams: Streams::Either, places: Places::Anywhere },
     ] {
         assert!(matches!(v(t), Err(Error::Registry(_))), "{t:?}");
     }
     assert!(matches!(Schema::new(vec![Version { tables: vec![NOTE, NOTE], step: create_v1 }]), Err(Error::Registry(_))));
     assert!(matches!(Schema::new(vec![]), Err(Error::Registry(_))));
     // A key that is neither the id nor contains the owner is refused when the table is seen.
-    const LOOSE: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name"], streams: Streams::Either };
+    const LOOSE: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name"], streams: Streams::Either, places: Places::Anywhere };
     fn loose(c: &Connection) -> rusqlite::Result<()> {
         c.execute_batch("CREATE TABLE counter(name TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, next INTEGER NOT NULL)")
     }

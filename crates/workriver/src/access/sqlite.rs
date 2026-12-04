@@ -110,6 +110,8 @@ impl AccessStore for Sqlite {
 
     fn watch(&self, f: Box<dyn Fn(AccessChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
+            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
+            let tables = &tables[..];
             if let Some(notice) = notice(tables) {
                 f(notice);
             }

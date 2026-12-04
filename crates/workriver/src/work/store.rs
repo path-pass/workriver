@@ -5,7 +5,7 @@
 //! is opened for the project's side. Everything else here is the team's work, written by
 //! the team's machine: a unit that writes it is opened for that machine's side (data.md 2).
 
-use workriver_unit::{Backend, Fault};
+use workriver_unit::{Backend, Fault, Where};
 
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 
@@ -239,8 +239,10 @@ pub struct Note {
     pub text: String,
 }
 
-/// What changed of `work`'s records. A notice may say more than changed, never less.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What changed of `work`'s records, and where (code.md 4.5, "Notices that say where"): an
+/// intent in its project; a team, a line, a task and what hangs on a task in the project and
+/// the intent. A notice may say more than changed, never less.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkChanged {
     pub intents: bool,
     pub teams: bool,
@@ -248,6 +250,7 @@ pub struct WorkChanged {
     /// Tasks, their dependencies, evidence and notes.
     pub tasks: bool,
     pub findings: bool,
+    pub places: Where,
 }
 
 /// `work`'s port: its reads and writes, in its own terms. Only `work` names it.

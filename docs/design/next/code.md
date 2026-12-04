@@ -450,11 +450,68 @@ impl InputsStore for Sqlite { … }
   it assembles, to connect the owner's reactions and the page service. Nothing else
   subscribes to storage.
 - Each SQLite adapter's `watch` registers a listener with `Sqlite::on_commit`. One
-  function in that adapter maps the changed table names to its owner's notices. The hook
-  reports both synced tables from the `Commit` and changed local tables, including
-  `token` and `route`, even when the unit made no packet. There is no table-to-notice
-  registry. After commit and outside the lock, the watcher runs on the committing thread
-  and only passes the notice on through a channel.
+  function in that adapter maps the changed tables, and where their rows are (below), to
+  its owner's notices. The hook reports both synced tables from the `Commit` and changed
+  local tables, including `token` and `route`, even when the unit made no packet. There is
+  no table-to-notice registry. After commit and outside the lock, the watcher runs on the
+  committing thread and only passes the notice on through a channel.
+
+**Notices that say where** (page.md 21.2 item 2; built by N4's slice A7).
+
+- **The contract [one-way]**: an owner's notice says what kind of record changed, and
+  **where: a bounded set of places, or "everywhere"**. **A place is a container, never the
+  changed row**: a project, or a project and an intent of it, or those and one
+  conversation (a thread, by its root) or agent in it. A notice may say more than changed,
+  never fewer; "everywhere" is always right. A row that moved says the place it left and
+  the place it came to; a row removed, the place it was in. **A change that is shown
+  outside its own place names the widest place that holds every showing of it** (its
+  project, or everywhere). Past 32 places **[two-way]**,
+  for a whole content, and for a local table: "everywhere". Notices that join (several
+  commits while a subscriber is slow) join their places by union, to "everywhere" past
+  the bound. The place and "everywhere" are one type of the model, `workriver-unit`'s
+  `Place` and `Where`, which every owner's notice carries: an id of a project, an intent,
+  a message or an agent is already that crate's.
+- **The page's rule**: a view has a place too (level one: everything; a project's page and
+  level two: the project; an intent's views: the project and the intent; an agent's
+  output, a conversation: those and the one). **A view reads again when a notice's kind
+  concerns it and one of the notice's places contains the view's place or lies inside
+  it.** So a project with no intent reads when its first intent is made (the notice's
+  place is in the project), and level one's numbers read on any gate, approval or mention
+  anywhere; a task's change in another intent reads nothing of the open one. The entry
+  sent "everywhere" from its first day, so no page code changes when the places come.
+- **How [two-way]**: a table whose rows carry their place registers those columns with its
+  shape (`Table::places`), and the store reports their values among the changed rows from
+  the transaction's changeset, old and new (a write's and an apply's alike), each distinct
+  list of values once, past 32 of a table "anywhere". A column the changeset leaves out of
+  an update (it did not change) is read from the row by its key in the same transaction.
+  A table whose rows do not carry the whole place (`evidence` has its task, `merge_result`
+  its request) is mapped by its owner's adapter with a lookup in the same unit, which the
+  store runs after the change and before the commit, on the owner's own tables only; **or
+  it says "everywhere"**: the fallback is always allowed and is where each owner starts.
+  A lookup that finds nothing, or fails, says "anywhere" for that table: a notice says
+  more, and the commit is not refused for it. A lookup reads, of another table, only its
+  key and the columns that table registers as its place; when a row of another table
+  moved in the same commit, the lookup's table says "anywhere" (it reads the rows as the
+  commit left them, and where the changed row was before is not known). **A read made only
+  for the report never fails a write or an apply**: a place value that cannot be decoded
+  (not text, not UTF-8) says "anywhere" for its table, as a failed lookup does; the owner
+  and the query stay the write check's. A whole content and a local table report
+  "anywhere". `inputs`' tables, made after A7, come under the same contract in A2.
+- **What is shown outside its own place [two-way]** is declared where the places are,
+  column by column (`Places::Shown`): an update of the columns named, and inserts (all, or
+  those that arrive by an increment: a record written here is written before its id can be
+  shown, one that arrives may be shown already as "not here"), keep only the first values
+  of the place, none being "anywhere"; any other change names its own place. `task`: its
+  title, and a task that arrives, everywhere (its id is drawn as its name and title in any
+  conversation of any project, page.md 3.4); its state stays in its intent. `intent`: its
+  title and its state (its end, which a supersede is part of: the attempt the name shows),
+  and an intent that arrives, everywhere. `delivery`: a new delivery, and a change of its
+  state, agent or order, its project, since an agent's line spans the intents of its
+  project (its manager is addressed in each) and the place in it of every other delivery
+  is shown in that delivery's conversation and in the agent's view; its reply or reason
+  stays in its intent. `agent`: its name and its mark are drawn as a chip in any
+  conversation too; its declaration (its name and state, an arrived agent: everywhere)
+  comes with the next slice that edits `agents/sqlite.rs` (N2.3 holds that file during A7).
 
 **What the first slice changes in `workriver-store`.** It keeps `Store::write`,
 `WriteTx`, the write check, the session, the packet format and the existing tests.
@@ -479,7 +536,8 @@ impl InputsStore for Sqlite { … }
    `apply_whole_verified`, `trim`, `rebase_own_project`, the read handle, `machine`
    and `schema_version`. Verification receives the transaction's view.
 6. Add the `on_commit` hook described above. Its listeners are `Send + Sync` and receive
-   the changed table names after commit and outside the lock, including local-only writes.
+   the changed table names after commit and outside the lock, including local-only writes
+   (and, since A7, where each table's changed rows are: "Notices that say where").
 7. Update the crate documentation in `lib.rs` and keep `pub use rusqlite` for the adapters.
 
 **4. What appears in no port's signature and no owner's logic** (with item 5):

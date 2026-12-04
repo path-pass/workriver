@@ -75,10 +75,10 @@ pub fn delegated(_: &Sqlite, v: &<Sqlite as Backend>::View<'_>, i: &IntentId) ->
 }
 
 /// Another owner's record, written in the same unit as a post (chat.md 4).
-const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"], streams: Streams::Machine };
+const TASK: Table = Table { name: "task", columns: &["id", "owner", "thread_root"], key: &["id"], streams: Streams::Machine, places: workriver_store::Places::Anywhere };
 
 /// `work`'s delegation of an intent to its team machine, a row of P.
-const DELEGATION: Table = Table { name: "delegation", columns: &["id", "owner", "project_id", "team"], key: &["id"], streams: Streams::Project };
+const DELEGATION: Table = Table { name: "delegation", columns: &["id", "owner", "project_id", "team"], key: &["id"], streams: Streams::Project, places: workriver_store::Places::Anywhere };
 
 fn step(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
