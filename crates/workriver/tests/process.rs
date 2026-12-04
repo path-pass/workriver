@@ -264,12 +264,12 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     }
     let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: o.bounds };
     let opened = daemon_node::Node::open(
-        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { launch: o.launch, observe_again: o.again, ..Timings::default() } },
+        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { launch: o.launch, observe_again: o.again, ..Timings::default() }, before_listening: None },
         node::schema(),
         |b, chat| {
             let st = node::Node::stand(b, chat, data);
             stand = Some(st);
-            Unbuilt { others: st, counter: st, here: node::Node::here_of(&me, &remembered, true) }
+            Unbuilt { others: st, work: st, counter: st, here: node::Node::here_of(&me, &remembered, true) }
         },
         |h| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
