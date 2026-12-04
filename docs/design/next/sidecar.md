@@ -209,7 +209,12 @@ handled, a `Swept` that failed, and a consumer that started again.
    harness of an agent. It tries once.
 2. Reads `launch.json`, then **writes who it is into the lock's file**: its pid, start
    time, boot and generation (truncated and written whole; the lock's holder is its
-   only writer), as the daemon does with its own lock (2.1). This is the one record by
+   only writer), as the daemon does with its own lock (2.1), and **into exactly one
+   file**: the descriptor it locked is a regular file with one name (one link), that name
+   is `<dir>/lock` itself and no link, before the write and after it. Otherwise nothing is
+   cut or written; a name replaced while it was written is an error, never a write.
+   **Assumed, and stated**: a live lock's name is never replaced (a data directory is
+   restored only with its daemon and its sidecars stopped). This is the one record by
    which anything else may call a process "the sidecar of this agent" (6.0, rule A item
    1; 6.4). **Whole or not at all**: when it cannot be written (its start or the boot
    cannot be read, or the write fails) the sidecar logs it and exits with 78 before it
@@ -1627,7 +1632,8 @@ seems to need a rule of its own shows that one of these is read wrongly.
    the parent chain does. The candidate's own marker and the daemon's identity are read
    again before each signal. And **never the process that acts**.
    - **The daemon is a named identity**: it writes its pid, start and boot into
-     `<data>/lock` once it holds that lock (2.1), and whatever builds a set reads it
+     `<data>/lock` once it holds that lock (2.1), into exactly that one file as a sidecar
+     does (2.3, item 2: one name, no link, the same before and after), and whatever builds a set reads it
      there, at the scan and again at each of its moments. One that names a process no
      longer there names nothing. **It is this data directory's daemon and no other.** A
      daemon that an agent started under its own harness on another data directory (a

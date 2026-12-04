@@ -152,20 +152,38 @@ impl Holder {
     }
 
     /// Writes it into the lock's open file `file`, whole, in place of what was there: the one
-    /// way a holder is written, by the daemon and by a sidecar. Only when `file` is the
-    /// regular file `path` names, that name not a link: the file that was locked is
-    /// the one written, and no other is touched.
+    /// way a holder is written, by the daemon and by a sidecar. **Exactly one file is
+    /// written**: `file` is a regular file with one name (one link: a second name would have
+    /// its contents cut too), and that name is `path`, itself no link, before the write and
+    /// after it. Otherwise nothing is cut or written, or, when the name was replaced while it
+    /// was written, the write is an error: a live lock's name is never replaced (a data
+    /// directory is restored only with its daemon and sidecars stopped), and one that was is
+    /// said, never taken as written. What is cut is cut through the open descriptor, after
+    /// the checks.
     pub fn write(&self, file: &File, path: &Path) -> io::Result<()> {
+        self.write_checked(file, path, || {})
+    }
+
+    fn write_checked(&self, file: &File, path: &Path, between: impl FnOnce()) -> io::Result<()> {
         use std::os::unix::fs::FileExt;
         let given = file.metadata()?;
         let named = std::fs::symlink_metadata(path)?;
         if !given.is_file() || !named.is_file() || (given.dev(), given.ino()) != (named.dev(), named.ino()) {
             return Err(io::Error::other(format!("the open file is not {}", path.display())));
         }
+        if given.nlink() != 1 {
+            return Err(io::Error::other(format!("{} has {} names: another name's file would be cut too", path.display(), given.nlink())));
+        }
+        between();
         let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
         file.set_len(0)?;
         file.write_all_at(&bytes, 0)?;
-        file.sync_data()
+        file.sync_data()?;
+        let after = std::fs::symlink_metadata(path)?;
+        if !after.is_file() || (after.dev(), after.ino()) != (given.dev(), given.ino()) || file.metadata()?.nlink() != 1 {
+            return Err(io::Error::other(format!("{} was replaced while its holder was written into it", path.display())));
+        }
+        Ok(())
     }
 
     /// The holder `path` names; why not, when it cannot be read, is cut short or makes no
@@ -229,6 +247,34 @@ mod tests {
         let real = tmp.path().join("real");
         let f = open_file(&real).unwrap();
         assert!(Holder::me(None).unwrap().write(&f, &other).is_err());
+    }
+
+    /// A lock's file with a second name (a hard link) is never written: the other name's
+    /// contents stay whole.
+    #[test]
+    fn a_holder_is_never_written_into_a_file_of_two_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tmp.path().join("other");
+        std::fs::write(&other, "someone's data").unwrap();
+        let path = tmp.path().join("lock");
+        std::fs::hard_link(&other, &path).unwrap();
+        let f = open_file(&path).unwrap();
+        assert!(Holder::me(None).unwrap().write(&f, &path).is_err(), "written into a file of two names");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "someone's data");
+    }
+
+    /// A name replaced while the holder was written: the write is an error, never taken as
+    /// done, and the file now at the name is not touched.
+    #[test]
+    fn a_name_replaced_while_written_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lock");
+        let f = open_file(&path).unwrap();
+        let new = tmp.path().join("new");
+        std::fs::write(&new, "restored").unwrap();
+        let r = Holder::me(None).unwrap().write_checked(&f, &path, || std::fs::rename(&new, &path).unwrap());
+        assert!(r.is_err(), "a replaced name taken as written");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "restored");
     }
 
     /// The lock is taken only in an instance directory that is there with mode 700: a
