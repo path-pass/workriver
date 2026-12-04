@@ -1685,6 +1685,9 @@ fn the_walk_from_this_process_reaches_pid_1() {
         x = parent.clone();
         chain.push(x.pid);
     }
+    // macOS gives pid 1 its start in time of day; Linux counts in ticks since the boot, and
+    // pid 1 starts at tick 0 (measured on Ubuntu 24.04).
+    #[cfg(target_os = "macos")]
     assert!(by_pid[&1].start > 0, "pid 1 has its start");
     if unsafe { libc::geteuid() } != 0 {
         assert!(!by_pid[&1].mine, "pid 1 is another account's");
