@@ -56,6 +56,13 @@ saphyr = { version = "0.4.0", default-features = false }
 # `setsid` for a child with no terminal (tests/caller.rs); already in the lock file, built
 # for tokio.
 libc = "0.2"
+# The development build only (feature `dev`): SQLite's application functions, for the seeded
+# clock (src/dev/clock.rs), on the store's own rusqlite (the same version, in the lock file);
+# and fastrand 2.5 (MIT OR Apache-2.0, in the lock file through tempfile), the generator's
+# seeded random numbers. Turned down: rand with a ChaCha generator (two crates more for
+# reproducible numbers fastrand's seeded generator already gives).
+rusqlite = { version = "0.43.0", optional = true, features = ["functions"] }
+fastrand = { version = "2.5.0", optional = true }
 
 # The chain of a caller's process (caller.rs): what `ps` reads, per system.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -72,11 +79,16 @@ stand-in = ["workriver-sidecar/testing"]
 # The development build (docs/design/next/page.md 21.3, A0): the executable `workriver-next`
 # (`serve` on the fake harness, `seed`), the stand-ins for the modules not built yet, and the
 # source of ids and time a generator sets. Never in the product.
-dev = ["stand-in", "workriver-unit/seeded"]
+dev = ["stand-in", "workriver-unit/seeded", "dep:rusqlite", "dep:fastrand"]
+
+# The development build's executable (src/bin/workriver-next.rs).
+[[bin]]
+name = "workriver-next"
+required-features = ["dev"]
 
 [dev-dependencies]
 jsonschema = { version = "0.61.2", default-features = false }
-workriver = { path = ".", features = ["stand-in"] }
+workriver = { path = ".", features = ["dev"] }
 # A WebSocket client for the entry's refusals and bounds (tests/process.rs, A2 and A3): the one
 # the sidecar's client already brings (0.29.0, MIT, in the lock).
 tokio-tungstenite = "0.29.0"

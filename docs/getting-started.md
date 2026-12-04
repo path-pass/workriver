@@ -35,6 +35,8 @@ refuses a caller whose session leader is gone. A terminal with the tests in the 
 is one way; `nohup … &` or `setsid` from a shell that then exits is not. The hosted tests then
 fail with "Connection reset by peer", and the hosted service's tests with a start that never
 becomes ready.
+The suite runs the generator's year profile scaled down; the full year runs in a release build:
+`cargo test --release -p workriver --test dev -- --ignored seed_year_has_perfs_shapes`.
 
 The binary is `target/release/workriver`. Nothing is installed for you; pick one:
 
