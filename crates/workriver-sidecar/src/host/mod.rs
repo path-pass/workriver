@@ -6,7 +6,8 @@
 //!
 //! A fail point named in the environment ([`FAIL`]) kills this process (SIGKILL) at one
 //! step of the first prompt's record (4.2), so the order of the steps can be tested with
-//! the real process killed.
+//! the real process killed. **Only where the tests' controls are built** (the `testing`
+//! feature): a product build reads no such variable ([`fail_point`]).
 
 pub mod ending;
 mod harness;
@@ -55,6 +56,15 @@ pub const EXIT_SECOND: i32 = 76;
 /// a file `unrecorded-<generation>` is there, the sidecar is killed between its harness's start
 /// and the record that names it (harness::start).
 pub const FAIL: &str = "WORKRIVER_SIDECAR_FAIL";
+
+/// The fail point this process was started with, the one read of [`FAIL`]: only with the
+/// `testing` feature; a product build has none.
+fn fail_point() -> Option<String> {
+    #[cfg(feature = "testing")]
+    return std::env::var(FAIL).ok();
+    #[cfg(not(feature = "testing"))]
+    None
+}
 
 /// One frame: at most this (3.1).
 pub const FRAME: usize = 64 * 1024 * 1024;
@@ -179,7 +189,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         writer,
         sidecar_token,
         agent_token,
-        fail: std::env::var(FAIL).ok(),
+        fail: fail_point(),
         target: None,
         tx,
         rx,
@@ -200,7 +210,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
     let status = rt.block_on(host.run());
     // A test's hold before the exit, the lock still held (sidecar.md 14.1.2, V10): a sidecar
     // that said `stopped` and has not exited. Only where the test's fail points are on.
-    if std::env::var(FAIL).is_ok() {
+    if fail_point().is_some() {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while dir.join("hold-exit").exists() && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(10));

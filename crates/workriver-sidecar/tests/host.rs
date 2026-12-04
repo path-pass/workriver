@@ -385,3 +385,43 @@ fn join_uses_positive_evidence_that_replaces_a_transient_lookup_error() {
     old.signal(&t, libc::SIGTERM);
     assert_eq!(t.sends_to(201), vec![libc::SIGTERM], "the joined close's moment reaches it");
 }
+
+/// The tests' fail points exist only with the `testing` feature: in this crate's
+/// sources the variable is read in one place, a function compiled only with that feature, and
+/// every use of a fail point goes through it. A product build reads no such variable.
+#[test]
+fn the_fail_point_is_read_only_with_the_tests_controls() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                sources(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push((p.display().to_string(), std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+    }
+    let mut all = Vec::new();
+    sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+    let read = concat!("env::var(", "FAIL)");
+    let named = concat!("\"WORKRIVER_", "SIDECAR_FAIL\"");
+    let mut reads = Vec::new();
+    for (file, text) in &all {
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            if l.contains(read) {
+                reads.push((file.clone(), i));
+            }
+            if l.contains(named) {
+                assert!(l.trim_start().starts_with("pub const FAIL"), "{file}:{}: the variable named outside its constant: {l}", i + 1);
+            }
+        }
+    }
+    assert_eq!(reads.len(), 1, "one read of the fail point: {reads:?}");
+    let (file, i) = &reads[0];
+    let text = &all.iter().find(|(f, _)| f == file).unwrap().1;
+    let lines: Vec<&str> = text.lines().collect();
+    let head = lines[..*i].iter().rev().find(|l| l.trim_start().starts_with("fn ") || l.contains(" fn ")).expect("in a function");
+    let at = lines[..*i].iter().rposition(|l| l == head).unwrap();
+    assert!(lines[at.saturating_sub(3)..at].iter().any(|l| l.trim() == "#[cfg(feature = \"testing\")]") || lines[at + 1..*i].iter().any(|l| l.trim() == "#[cfg(feature = \"testing\")]"), "{file}: the read is compiled only with `testing`:\n{}", lines[at..=*i].join("\n"));
+}
