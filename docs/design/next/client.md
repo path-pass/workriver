@@ -138,8 +138,39 @@ lock (`node`). The client never ends, replaces or takes over a daemon.
 | `serve` refused | The command's own words (this machine remembers another page machine, L2), with nothing offered beyond them: an emergency and `--keep` are the command line's (L3, L4), and the terminal pane is there for them |
 | It runs and does not serve | The page machine's name, as at start |
 | The limit passed | "The service did not start in 30 s", the log's path, "try again". Nothing is ended |
-| The daemon started again | The window's session ended with the daemon that issued it (page.md 21.2 rule 2, point 4): the page shows its sign-in page, and the client runs `open --print` again and loads it, as at its start, by itself |
-| While the page is open | A lost connection is the page's own bar (page.md 11). The client asks `status` only when a navigation of the `page` view fails; a daemon that is gone shows the `service` view, **and is not started again by the client**: the user stopped it, or will press the button |
+| The daemon started again | The window's session ended with the daemon that issued it (page.md 21.2 rule 2, point 4): the page goes to its sign-in path (below), and the client runs `open --print` again and loads it, as at its start, by itself, with no reload by the user |
+| While the page is open | A lost connection is the page's own bar (page.md 11). The client asks `status` only when the page goes to its sign-in path or a navigation of the `page` view fails; a daemon that is gone shows the `service` view, **and is not started again by the client**: the user stopped it, or will press the button |
+
+**The sign-in path: the one thing the page can cause in the client [one-way]** (the
+manager's answer in C1, 2026-12-04). When the daemon refuses the page's session ("not
+authenticated"), the page drops its token and **navigates its top document to `/sign-in`**
+of the daemon's origin: a real navigation, not a change of its address by script; that
+page says what a browser's user does (run `workriver open`). The client watches the
+navigations of the `page` view alone:
+
+- A navigation that starts on the daemon's exact loopback origin (`http://127.0.0.1:` and
+  the port `status` gave) **at exactly `/sign-in`**, or one that has not finished within
+  10 s **[two-way]** (the web view reports no failure of its own; a change of the fragment
+  alone is no navigation), makes the client ask `status`; when a daemon serves, it runs
+  `open --print` (the instance proof decides who gets the credential, rule 2) and loads the
+  address, as at its start. When none serves, the `service` view, and nothing is started.
+- It carries nothing: the path is fixed, and nothing is read from the address. The same
+  path on any other origin (another port, `localhost`) causes nothing: it is not loaded in
+  the window, and opens in the system's browser as any other origin's link does.
+- It cannot loop: **at most one sign-in by itself in 30 s** **[two-way]**. A second
+  refusal right after shows the `service` view with the reason ("refused again right after
+  it signed in"), and the client does not try again until the user asks.
+
+**Until the cutover** the development executable stands for the core (page.md 21.6, C1):
+`workriver-next` found on the login shell's PATH, its `status`, `open --print` and `serve`
+given `--data` (and `serve` `--port`). Unlike the core's, they need the data directory and
+the port, so the client takes them from its own environment, `WORKRIVER_NEXT_DATA` (an
+absolute path; without it the `service` view names the setting) and `WORKRIVER_NEXT_PORT`
+(0 when not set: the system's port). Both are the stand-in's alone and go at the cutover;
+neither reaches any command's environment (they are `WORKRIVER_*`). The stand-in's
+`status` has no "running and not serving": the client shows what it has. A `serve` the
+client starts writes its output to the client's own log directory
+(`~/Library/Logs/<identifier>/serve.log`), whose path the `service` view gives.
 
 **No version is compared.** The page comes from the daemon, so page and service are
 always one version; what must stay compatible is the three commands above.

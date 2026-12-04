@@ -1663,7 +1663,11 @@ which this spells out and does not change).
    service). What follows:
    - **A reload, a new tab and a restart of the browser keep the session**: the storage
      is the origin's. A token the daemon no longer knows gets "not authenticated", the
-     page drops it and shows the sign-in page with the command to run.
+     page drops it and **navigates its top document to `/sign-in`** (a real navigation,
+     not a change of its address by script), which shows the sign-in page with the
+     command to run. That navigation is the one thing the page can cause in the desktop
+     client, which then signs the window in again by itself ([client.md](client.md) 3,
+     the sign-in path); it carries nothing, and the page knows nothing of the client.
    - **Nothing that needs the session is fetched by the browser on its own**: an
      attachment's bytes and an image are fetched with the header and shown from a blob;
      no address ever carries a credential.
@@ -1955,7 +1959,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | # | Builds | Written from · merges after | Size |
 |---|---|---|---|
 | **P0** The layout's number (a measurement; its script is kept under `perf/`) | `@antv/layout`'s dagre on a fixed graph of the large intent's shape (1,500 nodes, 120 lines, edges across lines; the graph's seed and digest kept, and checked against `year`'s once A0 makes it), in a Web Worker, 50 runs, in Chromium and in WebKit, each reported. If p95 is over 1.5 s: the same with dagre's cheaper rankers, then `@dagrejs/dagre`, then elkjs `layered` (EPL-2.0, about 1.5 MB), and the first that holds item 16's blocking tier with the least added size is P3's. **It is the worker's time alone**: item 16 is P3's, from the data to the picture | Now · nothing | S |
-| **P1** The shell and the left column | Its first commit (above). `src/next/app/` (the three columns, their widths and folds, the addresses of 3.3, the narrow layouts, the keys of section 13, ⌘K), `api/` (the calls, the stream's client by rule 4 with one read in flight per view, the load log re-pointed), `projects/` (level one and two, the footer, settings, every action of W1 to W17 on its row), section 11's frames; `presentation.md` (21.2 item 4). **The numbers are drawn when the answer has them** (rule 1's shape: A3b adds them), and their test is P6's | A1 · A1, A7 | L (about 4,500) |
+| **P1** The shell and the left column | Its first commit (above). `src/next/app/` (the three columns, their widths and folds, the addresses of 3.3, the narrow layouts, the keys of section 13, ⌘K), `api/` (the calls, the stream's client by rule 4 with one read in flight per view, the load log re-pointed), `projects/` (level one and two, the footer, settings, every action of W1 to W17 on its row), section 11's frames, and the sign-in page at `/sign-in` that a refused session navigates to (21.2 rule 2, point 4; client.md 3); `presentation.md` (21.2 item 4). **The numbers are drawn when the answer has them** (rule 1's shape: A3b adds them), and their test is P6's | A1 · A1, A7 | L (about 4,500) |
 | **P2a** The long channel | The list alone over `GET /api/chat` on `year`'s 60,000-message channel: open, page up, jump to a message, catch up forward by rule 4. Measured before anything is drawn on it; the spike met item 3's blocking tier at 297 ms and missed its aim, so the list's mount and its bottom alignment are instrumented first | A1 · P1, A3a | M (about 1,500) |
 | **P3** The flow | The goal and note, the line key, the DAG by P0's library in a worker with its placeholder, nodes; a pick sets the address of 3.3 (what the right column then shows is P2b's). A state's change redraws its node and lays nothing out again; a new task or dependency lays out in the worker while the old picture stays | P0 · P1, A7, A8 (a scripted agent changes a task for real) | M to L (about 3,000) |
 | **P2b** The conversation | A message with its state line and its place in the line, threads in place of the channel, a task's thread head, the input box (the recipient's chip, names typed, drafts, files), take back, the unplaced tail, what counts as read, the chips and the hover hint of 3.4, a bare URL, "copy" on every code block (decision 150), the flow's counts | P2a · P2a, **P3** (a picked node's thread, and items 2, 5 and 13, need the flow), A2, A3b, A5b | L (about 3,500) |
@@ -2198,7 +2202,12 @@ The start: `not_running_shows_the_start_and_starts`; `a_serve_that_lost_to_anoth
 The window: `quitting_and_a_killed_client_both_leave_the_daemon_and_its_agents` (seen by
 a process that is not the client); `a_second_start_raises_the_window_and_its_arguments_do_nothing`;
 `a_link_to_another_origin_opens_in_the_browser_and_only_http`. Client.md 4's check 1, as
-C2's are made. Measured in the window, by the report's method: memory after load and
+C2's are made: `the_daemons_page_reaches_no_command`. The sign-in path (client.md 3), with
+a stand-in for the page's part, which P1 builds:
+`a_daemon_restarted_under_an_open_page_signs_in_again_without_a_reload`;
+`a_page_on_another_origin_going_to_the_sign_in_path_causes_nothing`;
+`a_refusing_daemon_does_not_make_the_client_loop`. Decision 146's first check:
+`the_pane_is_a_second_view_of_the_window`. Measured in the window, by the report's method: memory after load and
 idle, and idle CPU (decision 148).
 
 **C2** — client.md section 4's checks, each as it says there: **on the packaged
