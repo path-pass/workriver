@@ -39,10 +39,27 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 # axum's body trait (axum names it HttpBody but not its Frame): server/http/drain.rs.
 # Already in the lock file, through axum.
 http-body = "1.0.1"
+# The limit error of a body read past its size (http/answer.rs), and the listener's own
+# connections (node.rs: a header deadline and bounded admission, which axum::serve does not
+# configure): already in the lock file, through axum, with the features axum turns on.
+http-body-util = "0.1.5"
+hyper = { version = "1.12.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["server", "http1", "service", "tokio"] }
+# The dev command line's one connection to the daemon (src/dev/user.rs), on which the
+# listener proves this start before the standing token is sent: an answer's head parsed by
+# httparse (in the lock file, through hyper). Turned down: ureq (a pool gives no promise that
+# two requests share one connection, and it reads proxies from the environment) and hyper's
+# client (its `client` feature brings `want` and `try-lock`, two crates more).
+httparse = "1.10.1"
 tokio-stream = { version = "0.1.19", features = ["sync"] }
-rust-embed = { version = "8.14.0", features = ["mime-guess"] }
+# `debug-embed`: the web build is compiled in in every build, the development one too, so the
+# static route serves only the names the build listed and never hands a path to a
+# filesystem loader (whose debug lookup follows a link out of the folder).
+rust-embed = { version = "8.14.0", features = ["mime-guess", "debug-embed"] }
 mime_guess = "2.0.5"
 sha2 = "0.11.1"
+hmac = "0.13.0"
+subtle = "2.6.1"
 notify-debouncer-mini = "0.7.0"
 ureq = { version = "3.5.2", default-features = false, features = ["json"] }
 tracing = "0.1.44"

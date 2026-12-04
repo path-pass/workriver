@@ -79,6 +79,10 @@ impl Facts<Sqlite> for Stand {
     fn registered(&self, view: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {
         AccessFacts { b: self.b }.registered(view, machine)
     }
+
+    fn live_token(&self, view: &View<'_>, secret: &str) -> Result<bool, Fault> {
+        AccessFacts { b: self.b }.live_token(view, secret)
+    }
 }
 
 impl agents::Others<Sqlite> for Stand {

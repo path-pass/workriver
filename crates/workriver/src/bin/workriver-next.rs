@@ -5,7 +5,13 @@
 //!   fake harness, until it is stopped. Creating `<dir>/end` ends its sidecars and harnesses.
 //! - `seed --data <dir> --profile small|year|demo --seed <n>`: a new data directory with that
 //!   profile of made-up records; prints what it wrote, with its time and size, as JSON.
+//! - `open --data <dir> [--print] [--port N]`: the page's address with a one-time code, as the
+//!   user (page.md 21.2 rule 2); `--port` names a forward's local port.
+//! - `status --data <dir>`: what the sign-in page shows: whether the daemon serves, where.
 //! - `host <dir>` and `--fake-harness`: the roles its sidecars and their harness play.
+//!
+//! `serve` and `open` act as the user: only in a shell with `WORKRIVER_USER=1` and no
+//! `WORKRIVER_TOKEN`; anything else is refused before anything is touched.
 
 use std::path::PathBuf;
 
@@ -37,19 +43,46 @@ enum Cmd {
         #[arg(long, default_value_t = 1)]
         seed: u64,
     },
+    /// The page's address with a one-time code in it, as the user.
+    Open {
+        #[arg(long)]
+        data: PathBuf,
+        /// Print the address; without it the browser is opened on it.
+        #[arg(long)]
+        print: bool,
+        /// The local port of a forward to name instead of the daemon's own.
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Whether the daemon serves the directory, and where: what the sign-in page shows.
+    Status {
+        #[arg(long)]
+        data: PathBuf,
+    },
     /// A sidecar with the fake adapter (started by the daemon).
     #[command(hide = true)]
     Host { dir: PathBuf },
 }
 
+/// The log, as `RUST_LOG` asks, never with an HTTP client's own lines: what a client logs of a
+/// request or an answer at any level would carry the user's token or a code (rule 2).
+fn log() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::{EnvFilter, Layer, filter};
+    let no_client = filter::filter_fn(|m| !(m.target().starts_with("ureq") || m.target().starts_with("hyper") || m.target().starts_with("httparse")));
+    let layer = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(EnvFilter::from_default_env()).with_filter(no_client);
+    let _ = tracing_subscriber::registry().with(layer).try_init();
+}
+
 fn main() {
-    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).try_init();
+    log();
     if std::env::args().nth(1).as_deref() == Some("--fake-harness") {
         std::process::exit(dev::fake_harness());
     }
     let code = match Cli::parse().cmd {
         Cmd::Host { dir } => dev::host(&dir),
-        Cmd::Serve { data, port } => match dev::serve::start(&data, port) {
+        Cmd::Serve { data, port } => match dev::user::here().and_then(|()| dev::serve::start(&data, port)) {
             Ok(mut served) => {
                 println!("serving {} on {}", data.display(), served.node.addr());
                 match served.node.run() {
@@ -59,6 +92,45 @@ fn main() {
                         1
                     }
                 }
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        },
+        Cmd::Open { data, print, port } => match dev::user::open(&data, port) {
+            Ok(opened) if print => {
+                println!("{}", opened.address);
+                0
+            }
+            // The browser opens a page of the private directory that sends it on to the
+            // address: the code is never an argument of a process (rule 2).
+            Ok(opened) => {
+                let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                let page = match dev::user::opener_page(&data, &opened.address, &opened.code) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("{e:#}");
+                        std::process::exit(1);
+                    }
+                };
+                match std::process::Command::new(opener).arg(&page).status() {
+                    Ok(s) if s.success() => 0,
+                    _ => {
+                        eprintln!("the browser could not be opened; run again with --print and open the address yourself");
+                        1
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        },
+        Cmd::Status { data } => match dev::user::status(&data) {
+            Ok(s) => {
+                println!("{s}");
+                0
             }
             Err(e) => {
                 eprintln!("{e:#}");

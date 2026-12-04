@@ -8,7 +8,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
-use super::store::{Agent, AgentState, AgentsChanged, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
+use super::store::{Agent, AgentAt, AgentState, AgentsChanged, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -408,24 +408,17 @@ impl Port for Sqlite {
         )
     }
 
-    fn page(&self, _: Own, view: &View<'_>, project: &ProjectId, intent: Option<&IntentId>, after: Option<&AgentId>, limit: u32) -> Result<Vec<Agent>, Fault> {
-        let after = match after {
-            Some(a) => view.conn().query_row("SELECT created_at, id FROM agent WHERE id = ?1", [a.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().map_err(fault)?,
-            None => None,
+    fn page(&self, _: Own, view: &View<'_>, project: &ProjectId, intent: Option<&IntentId>, closed: bool, after: Option<&AgentAt>, limit: u32) -> Result<Vec<(AgentAt, Agent)>, Fault> {
+        let (at, aid) = after.map_or((String::new(), String::new()), |a| (a.created_at.clone(), a.id.as_str().to_string()));
+        let (column, of) = match intent {
+            Some(i) => ("intent_id", i.as_str()),
+            None => ("project_id", project.as_str()),
         };
-        let (at, aid) = after.unwrap_or_default();
-        match intent {
-            Some(i) => agents(
-                view,
-                &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 AND (created_at, id) > (?2, ?3) ORDER BY created_at, id LIMIT ?4"),
-                params![i.as_str(), at, aid, limit],
-            ),
-            None => agents(
-                view,
-                &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE project_id = ?1 AND (created_at, id) > (?2, ?3) ORDER BY created_at, id LIMIT ?4"),
-                params![project.as_str(), at, aid, limit],
-            ),
-        }
+        let life = if closed { "state = 'closed'" } else { "state <> 'closed'" };
+        let sql = format!("SELECT {AGENT_COLUMNS}, created_at FROM agent WHERE {column} = ?1 AND {life} AND (created_at, id) > (?2, ?3) ORDER BY created_at, id LIMIT ?4");
+        let mut st = view.conn().prepare_cached(&sql).map_err(fault)?;
+        let rows = st.query_map(params![of, at, aid, limit], |r| Ok((agent_row(r)?, r.get::<_, String>(24)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(|(row, created_at)| agent(row).map(|a| (AgentAt { created_at, id: a.id.clone() }, a))).collect()
     }
 
     fn put_harness(&self, _: Own, unit: &mut Unit<'_>, h: &Harness) -> Result<(), Fault> {

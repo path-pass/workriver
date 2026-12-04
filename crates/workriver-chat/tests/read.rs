@@ -251,3 +251,34 @@ fn the_largest_stored_position_is_read() {
     n.raw().execute("UPDATE chat_order SET pos = ?1", [i64::MAX]).unwrap();
     assert_eq!(n.page(&user(), intent_main()).messages.len(), 1);
 }
+
+/// A cursor written as text and read back goes on where it stood, in the tail and among the
+/// placed; text it did not write is no cursor.
+#[test]
+fn a_cursor_as_text_goes_on_where_it_stood() {
+    let h = node(H);
+    for i in 1..=4 {
+        h.post(&Side::Project, &user(), intent_main(), &format!("offline {i}"), to_lead(), AuthorTurn(None)).unwrap();
+    }
+    let x = node(X);
+    for i in 1..=3 {
+        say(&x, intent_main(), &format!("placed {i}"));
+    }
+    h.carry(&x, &workriver_store::Stream::PROJECT);
+    let mut pages = Vec::new();
+    let mut before = None;
+    loop {
+        let p = read(&x, &user(), intent_main(), before, 2);
+        pages.push(texts(&p).iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let Some(older) = p.older else { break };
+        let text = older.to_text();
+        assert!(text.bytes().all(|b| b.is_ascii_hexdigit()), "{text}");
+        let back = Cursor::from_text(&text).expect("its own text");
+        assert_eq!(back, older);
+        before = Some(back);
+    }
+    assert_eq!(pages, vec![vec!["offline 3", "offline 4"], vec!["offline 1", "offline 2"], vec!["placed 2", "placed 3"], vec!["placed 1"]]);
+    for bad in ["", "zz", "7c", "707c78", &"70".repeat(600)] {
+        assert_eq!(Cursor::from_text(bad), None, "{bad}");
+    }
+}

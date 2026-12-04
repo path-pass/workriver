@@ -20,6 +20,13 @@ terminal's output may do (section 4). Revision 3: decision 146 and the pane's on
   client is a window that loads that page from the daemon**: it holds no copy of the page,
   no data, no rule of the product, and it reaches the daemon only as a browser does. A
   remote browser and the client show the same build (decision 138).
+- **A remote browser through an ssh forward has a stated limit** (page.md 21.2 rule 2,
+  point 4, decided): when the forward ends and the daemon stays up, the session in that
+  browser's storage stays valid, and whoever later serves that loopback port on the
+  browsing computer can read it. Using it needs the daemon's loopback too, that is, the
+  user's own ssh access to that machine, so the token gives nothing more. Sign out before
+  dropping a forward on a computer others use. The client's own window is not this case:
+  its origin is the daemon's own port on this machine.
 - **Its shell is Tauri 2** (decision 138): on macOS the system's WKWebView. No Electron, no
   second user interface.
 - **It carries three things and no more** (decision 140): the window; the embedded
@@ -89,7 +96,7 @@ one-way, is the plan's choice, page.md 21.9 item 6):
 | The client runs | As | The core answers |
 |---|---|---|
 | `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project |
-| `workriver open --print` | The user | The page's address with a one-time code that signs this window in (page.md 21.2 rule 2: used once, short-lived, never the user's token), on standard output and nowhere else. The window is an origin with its own storage, as a browser's tab is: its session is its own, and no browser's is borrowed |
+| `workriver open --print` | The user | The page's address with a one-time code that signs this window in (page.md 21.2 rule 2: used once, short-lived, never the user's token), on standard output and nowhere else. The command line sends the user's token only to the listener that proved this start of the daemon, directly and with no proxy (rule 2, point 3). The window is an origin with its own storage, as a browser's tab is: its session is its own, and no browser's is borrowed |
 | `workriver serve` | The user (permissions.md L2; at a first start by the order of page.md 21.2 rule 2, point 3: there is no token yet) | Starts the service, detached from the client: its own session, its output to the daemon's log |
 
 **How the client acts as the user** (page.md 21.2 rule 2, point 5). The client is started
@@ -131,6 +138,7 @@ lock (`node`). The client never ends, replaces or takes over a daemon.
 | `serve` refused | The command's own words (this machine remembers another page machine, L2), with nothing offered beyond them: an emergency and `--keep` are the command line's (L3, L4), and the terminal pane is there for them |
 | It runs and does not serve | The page machine's name, as at start |
 | The limit passed | "The service did not start in 30 s", the log's path, "try again". Nothing is ended |
+| The daemon started again | The window's session ended with the daemon that issued it (page.md 21.2 rule 2, point 4): the page shows its sign-in page, and the client runs `open --print` again and loads it, as at its start, by itself |
 | While the page is open | A lost connection is the page's own bar (page.md 11). The client asks `status` only when a navigation of the `page` view fails; a daemon that is gone shows the `service` view, **and is not started again by the client**: the user stopped it, or will press the button |
 
 **No version is compared.** The page comes from the daemon, so page and service are

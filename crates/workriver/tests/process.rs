@@ -271,7 +271,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
             stand = Some(st);
             Unbuilt { others: st, work: st, counter: st, here: node::Node::here_of(&me, &remembered, true) }
         },
-        |h| {
+        |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
             let _ = spy.queue.set(h.clone());

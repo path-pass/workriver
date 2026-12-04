@@ -1570,12 +1570,18 @@ the read's one view. The parts of every response that has an addition:
 | `intents/{id}/tasks`, `tasks/{id}` | R7; **for a blind worker R8**: its one task, and every other object named there as its id only | A gate's answers with their five states: R24 (the user) |
 | `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7, and its answers: R24. A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, `not_made`, the hold reason, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
 | `approvals/{id}` | R10 (the row and its answers' deliveries) | — (the whole request is its own route, R11) |
-| `agents`, `agents/{id}` | R12: the row, and section 5.3's situation as far as the row and this machine's observation of the process give it | The user's stops and closes, what waits, that it is held at an unconfirmed message and how many wait behind it: R24 as widened (the user). The leftovers' count: R19 (the user; a teamlead for an agent of its intent). Its output file's size: R13 |
+| `agents`, `agents/{id}` | R12: the row, and section 5.3's situation as far as the row and this machine's observation of the process give it; **never what its last close found** | The user's stops and closes, what waits, that it is held at an unconfirmed message and how many wait behind it: R24 as widened (the user). What its last close found (the processes it ended, left alive or could not tell) and the leftovers' count: R19 (the user; a teamlead for an agent of its intent). Its output file's size: R13 |
 | `agents/{id}/processes`, `machines/{id}/processes` | R19 | The sweeps that are not final, with their five states: R24 (the user) |
-| `machines` | R3 | Output files' sizes: R13, per agent |
+| `machines` | R3, with each machine's harness rows (R3's own) | Output files' sizes: R13, per agent |
+
+**One serializer per response, over the parts `views` read**: the base's serializer holds
+the base's fields only, by name, and each addition is put in by the part that read it.
+A refusal names its row (`params.row`): the row the action was refused under, or the rows
+that could allow it (a chat scope's refusal: R14).
 
 Every such response has one test, in the slice that builds the response: the same object
-read **as the user, as a worker of that intent, and as a blind reviewer**, the whole answer
+read **as the user, as a worker of that intent, as a worker of another intent, and as a
+blind reviewer**, the whole answer
 compared key by key with what that principal's rows give, the absent parts asserted
 absent. For a card: two workers of one intent, and what the second gets of the first's
 approval through the thread is what it gets by asking for the approval, nothing. permissions.md gains nothing for this but the two changes below (R15, R24).
@@ -1589,7 +1595,10 @@ which this spells out and does not change).
    system's token file and its `Auth::open` are not carried over.
 2. **Held**: the daemon writes it at each start to one file of its data directory, in a
    private directory (the sidecar crate's one private-directory function), readable by
-   the account alone. Nothing else holds it: no browser, no client, no log.
+   the account alone. Nothing else holds it: no browser, no client, no log. Beside it, at
+   each start, under the directory's lock and before the port is listened on, the daemon
+   writes **this start's instance secret** (32 random bytes, made by the lock's present
+   holder); the listener proves it and never sends it.
 3. **Proved**: the command line reads that file only when `WORKRIVER_USER=1` is in its
    environment and `WORKRIVER_TOKEN` is not, and sends it as its bearer. With
    `WORKRIVER_TOKEN` set it is that agent and nothing of the user's is tried (with both
@@ -1599,14 +1608,53 @@ which this spells out and does not change).
    in this order: its environment (the marker, and no agent's token: else refused before
    anything is touched); the account's private data directory and its lock, made or
    taken; the store opened or made, and the standing token made if the table has none;
-   then **L2's case checked with the `Caller` of that token**, as any call is; then the
-   file written and the port listened on. Refused at L2, it ends having listened on
-   nothing. The same order on a new directory and on an old one.
+   then **L2's case checked with the `Caller` of that token**, as any call is, and in the
+   same unit, only once it passed, the sessions of the start before ended (point 4); then
+   the file written and the port listened on. Refused at L2, it ends having listened on
+   nothing and changed nothing: no session ended, no file written. The same order on a new
+   directory and on an old one. **L2's check reads the
+   state it is the caller's to check**: a store whose page machine is another machine is
+   refused. **Nothing listens before the credential exists**: the port is bound once,
+   after the files are written, port 0 included (the system's port is then the one the
+   sidecars are told).
+   **Who receives it**: the bearer is sent only to a listener that has first shown this
+   start's instance secret. The command line opens one connection to `127.0.0.1` itself,
+   **with no proxy, whatever the environment says**, asks the public `GET
+   /api/instance?nonce=` with a nonce of its own, and compares the proof (SHA-256 over the
+   secret, the port that listener serves and the nonce, so that a relay on another port
+   proves nothing) with its own reading of the secret's file, as its 32 bytes and in
+   constant time; only then, on that same connection, does it send the token. **Each
+   exchange has one deadline**, 10 s from its request to its answer's last byte, however
+   the answer comes, and **an answer is framed one way**: HTTP/1.1, a final status, one
+   `Content-Length` of digits alone, no `Transfer-Encoding`, nothing after it. Any other
+   answer ends the connection, so the command line and the sender never disagree where an
+   answer ends. A listener that cannot prove it gets the nonce and
+   nothing else. **An old address file names nobody**: with the lock not held there is no
+   daemon, and a listener on that port is not asked. **The command line logs no request
+   or response bytes at any level**: neither the credential nor a code is ever written.
 4. **The page**: a session token, for a one-time code. `workriver open` (as the user, by
    3) asks the daemon for a code, used once and good for 60 s **[two-way]**, and prints
    or opens the page's address with the code in its fragment, so that no request line and
    no log carries it. The page's shell posts the code and **the answer's body is the
    session's token**: a row of the `token` table bound to the user, ended by signing out.
+   **Only the standing token issues a code**: a page's session cannot, so a session never
+   makes another. **A session lives no longer than the daemon instance that issued it**:
+   every session ends at the daemon's next start (as at a sign-out), and the page then
+   shows its sign-in page; the client signs in again by itself (client.md 3). **A
+   session's end ends its streams** (a sign-out, a start), and standing is read in the unit
+   that acts: a request whose session ended before its write is refused. **A stream and its
+   session's end cannot miss each other**: a stream is registered first and its session
+   read live after, in one step, and a sign-out ends the session's token before it ends the
+   streams registered; an end that commits before the read refuses the stream, one after it
+   finds it registered. A stream ended before its first event sends none.
+   **The code is not an argument of a process**: `open` without `--print` writes a page in
+   the private directory, the account's alone, that sends the browser on to the address,
+   and the opener is given that file's path, which holds no secret. **Each `open` has its
+   own page**, named by a hash of its code: the code's exchange removes it, and each `open`
+   removes the pages past their code's minute, never a younger one, which a browser may not
+   have read yet. One left is worthless once its code is used or a minute old.
+   What stays visible: that path in the opener's arguments, and the address with its code
+   in the browser's address bar until the shell removes the fragment.
    **The page keeps it in its origin's storage (`localStorage`) and sends it as
    `Authorization: Bearer` on every request to `/api`. The session is not a cookie
    [one-way]**: a credential must be held by an origin (scheme, host and port), and a
@@ -1628,6 +1676,20 @@ which this spells out and does not change).
    - What the storage does not guard against is a script running in the page itself; the
      page's content policy does (scripts and connections of its own origin only), as it
      must for everything else the page can do.
+   - **What is left**: another account's listener at the user's address (a port the
+     user's browser was sent to by another way than `open`) can show the user a false
+     sign-in page. It never gets the user's token, which goes only to a listener that
+     proved this start.
+   - **A stated limit, decided: a forward that ends while the daemon stays up.** A browser
+     on another computer reaches the daemon through an ssh forward (below). When the
+     forward ends and the daemon does not, the session in that browser's storage stays
+     valid, and whoever later serves that loopback port on the browsing computer can read
+     it: no storage inside an origin is defended from the origin's later server. To use it
+     they must also reach the daemon's loopback, that is, already hold the user's ssh
+     access to the daemon's machine: the token gives them nothing they lack. Restoring the
+     forward does not end it; the daemon's next start does. **Sign out before dropping a
+     forward on a computer others use.** Nothing in N4 binds a session to a forward's
+     life.
 5. **A program that acts for the user** (the desktop client, started with no marker)
    builds the environment of each command it runs and inherits none of it into anything
    else ([client.md](client.md) section 3).
@@ -1647,10 +1709,23 @@ browser, and nothing said how it gets in):
   `127.0.0.1`, `localhost` or `[::1]`, with any port**, or it is refused: the page is
   then never served under a name someone else controls, where a user could be asked to
   sign in.
-- **Public without a session**: the page's static files and the code's exchange. Every
-  other route answers "not authenticated".
+- **Public without a session**: the page's static files, the code's exchange and the
+  instance proof. Every other route answers "not authenticated".
+- **The static files are the build's own names only**: the web build is compiled into
+  every build of the daemon, the development one too, and a name is looked up in the
+  list the build made, never handed to the filesystem; each is served with its own content
+  type, and a name the build does not hold is not here (404). Before the build exists the
+  shell says that the page is not built.
 - **The address `open` prints** names the daemon's own port; `open --print --port N`
-  prints it for a forward on `N`. The shell removes the fragment once it has read it.
+  prints it for a forward on `N`. **The shell removes a sign-in fragment, and only that
+  one** (an ordinary anchor stays), once it has read it, by code the shell itself carries,
+  whatever build serves it (the not-built shell too).
+- **The listener's budgets**: a request's head within 10 s, its body within 10 s and at
+  most 1 MiB, at most 512 connections at once, each counted for its whole life (one
+  upgraded to a WebSocket, a sidecar's, until its socket closes), at most 8 open streams
+  per session and 64 in all; a subscriber is removed when its stream ends. **Every refusal leaves in the API's
+  shape**, the framework's own too (a method not allowed, a path that does not decode, a
+  body too large).
 
 **Rule 3. A slice's acceptance uses only what is merged before it.** A test never passes
 on a stand-in for a part that is not built: such a test belongs to the slice that merges
@@ -1665,7 +1740,7 @@ the end**: never "once". What it applies to:
 
 | Read | Its position, and what "the end" is |
 |---|---|
-| Every `{ items, next }` list (code.md 4.6) | `next`; none at the end. As built |
+| Every `{ items, next }` list (code.md 4.6) | `next`; none at the end. **A position names its list, its place (the project, the intent, the task, the conversation and thread) and the whole key of the row it was read up to, and what it was read under** (a conversation's page machine). **A position is only one the service gave**: it carries a tag, 128 bits of HMAC-SHA-256 under a key the daemon's process makes when it starts and holds in memory alone, so one a client made, however well formed and whatever row it names, is refused, and no state is kept per position. (The smaller of the two ways: checking a key against its list's rows cannot tell a forged reading's epoch or rank from a given one, since those change between pages by right. A position of an earlier start is refused too; its sessions ended with it.) **Its anchor is gone** when the row it names is no longer in its list's place (removed, as a whole content replaced by a sync can remove one, or moved to another place), read in the page's own view; a row still there at another key or in another state moved, and the reading goes on from the position. Given to another list or place, with its anchor gone, not one the service gave, or as bytes that are no position, it is the invalid-position refusal (422, `position.invalid`): never a restart, never a fault. **Every nested list that says `more` has its `next`**, which its own route takes (a task's evidence, findings and notes). A project's merge requests: its intent's rank, then the request's id. Live and closed agents are two lists (`state=live`, 200 a page; `state=closed`, 50 a page); a page of tasks holds 500 |
 | A conversation | **A position is two, one for each part of the order `read` has**: the `pos` reached among the placed, and the `ord` reached in the unplaced tail. Going on reads the placed past the first **and** the tail past the second. So a message placed ahead of one that was seen unplaced is read (the page held U unplaced; M is placed, then U after it: the placed part gives M and U, and U, known by its id, moves to its place), which no single cursor at "the newest seen" can do. A page says `older` and `newer`; no `newer` is the end |
 | A conversation around a message | **The message is in its page, wherever it is.** In the unplaced tail: the page around it in the tail's order, with the positions of both parts. Unreadable or elsewhere: "not here" |
 | Catching up (a tab shown again, a connection back, a gap) | Forward from the newest cursor held, page after page, until no `newer`. A notice during it makes one more read after it (14.3) |
@@ -1681,12 +1756,14 @@ the end**: never "once". What it applies to:
 | A refusal | One shape: what it was (not authenticated 401; refused, with the row, 403; not valid or not in the state, 422; not here, 404; **a fault that may pass, 503; a broken store, 500**: two kinds, as `Fault` has them), **a stable code**, its parameters, and the service's own English sentence. The page shows the dictionaries' text for the code, and the service's sentence when the dictionaries have none. The modules' errors are sentences today: each slice gives a code to the refusals its routes can meet |
 | A page | Rule 4. Limits are clamped as section 14.1's "Bound" |
 | Chat | Every read and mark-read carries the page machine the page was loaded under (P2), the unread rows too; the refusal's code makes the page reload |
+| A write's answer | The row it wrote, as the caller reads it now. **After the commit the answer is never a failure**: when the read for the reply fails, the answer says what was written and what could not be read (`written`, `not_read` with the refusal). A route writes on the side the owner names for it, never one it picks itself |
 | Writes | **One `POST` per act of the user**, naming the exact target (P4); a post carries the page's draft id (P5) **and its files**: W32 and T20 are parts of the post, authorized as their rows inside it, never a request of their own. `files` writes the bytes first, under their hash; the rows and the message are one unit. A post refused or lost leaves bytes no row names, which nobody can read (R16 reads rows) and the next start removes. The same draft id again is the same message, its files once. The same bytes under two messages are two rows, each read by its message's right |
 
 **The one push channel**: `GET /api/changes`, server-sent events read by `fetch` (rule 2;
 R22).
 
-- Rule 4's row. The first event names the stream and the page machine.
+- Rule 4's row. The first event names the stream and the page machine; a page machine
+  that cannot be read fails the handshake (a broken store is not "no page machine").
 - **A notice carries no content** (P6): per owner, what kind of record changed and where
   (below). One pending notice per subscriber: while the page is slow, notices join (kinds
   by "or", places by union, to "everywhere" past the bound); nothing queues.
@@ -1945,16 +2022,28 @@ refused outside its state) and rule 1's test of its response; they are not liste
 `no_answer_sets_a_cookie_and_none_is_read`; `a_signed_out_token_is_nobody`;
 `a_forwarded_port_signs_in_by_its_own_code` (a forward on another port);
 `a_host_that_is_not_loopback_is_refused`; `no_cross_origin_header_is_sent`;
-`status_says_only_what_the_sign_in_page_shows`. Rule 4:
+`status_says_only_what_the_sign_in_page_shows`;
+`the_command_line_goes_to_the_daemon_directly_and_logs_nothing_of_it` (a proxy in the
+environment, trace logging); `the_token_goes_only_to_the_listener_that_proved_this_start` (a
+relay, a listener of its own proof, an old address file);
+`a_session_lives_no_longer_than_the_daemon_that_issued_it`; `only_the_standing_token_issues_a_code`;
+`a_store_whose_page_machine_is_another_is_refused`; `a_session_that_ends_ends_its_streams`.
+Rule 1: `what_a_close_found_is_r19s_part_alone`; `each_part_by_its_row_for_four_callers`. Rule 4:
 `paging_reads_each_row_once` (per paged route, with a row moved between pages);
 `limits_are_clamped`; `the_subscription_is_registered_before_the_first_event` (a commit
 right after the first event is noticed; what the page then does is P1's test);
-`a_commit_reaches_the_stream_once_joined`; `the_stream_refuses_an_agent`. And:
+`a_commit_reaches_the_stream_once_joined`; `the_stream_refuses_an_agent`;
+`a_stream_whose_page_machine_cannot_be_read_does_not_open`;
+`a_position_is_of_its_list_its_place_and_its_reading`; `an_agent_gone_between_two_pages_restarts_nothing`;
+`live_and_closed_agents_page_apart`; `a_page_holds_500_tasks_and_every_nested_list_goes_on`. And:
 `a_refusal_has_its_kind_code_and_row`; `a_passing_fault_is_503_and_a_broken_store_500`,
 `never_an_empty_list`; `a_chat_read_under_another_page_machine_is_refused`;
 `merges_are_by_rank_then_request_queued_or_not` (a low-ranked queued request and a
 high-ranked unqueued one, across two pages); `the_page_is_served_and_an_unknown_path_is_the_page`;
-`nothing_is_written_into_the_html`; `each_write_of_w1_to_w17_answers_the_row_written`.
+`nothing_is_written_into_the_html`; `each_write_of_w1_to_w17_answers_the_row_written` (W6 on a
+closed manager, W17 on a finished team); `w24_marks_the_place_read`;
+`a_written_row_is_answered_written_when_it_cannot_be_read_back`;
+`every_refusal_leaves_in_the_apis_shape`; `a_head_that_does_not_come_is_not_waited_for`.
 
 **A8** — the inventory's cases for T1 to T17 through HTTP;
 `a_scripted_agents_call_is_authorized_as_that_agent` and `is_refused_what_is_not_its_own`.
