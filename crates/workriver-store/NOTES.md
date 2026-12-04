@@ -121,13 +121,21 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     makes (before an apply changes the row, after a local write did: the same value either
     way). A delete's old values would be gathered too, but the check refuses a delete. Each
     distinct list once; past `MOST_ROWS` (32, the notice's bound) the table is
-    "anywhere" and nothing more is gathered of it. A value neither text nor `NULL` makes it
-    "anywhere". The lookups run after the change and before the commit, in the same
+    "anywhere" and nothing more is gathered of it. A value neither text nor `NULL`, or text
+    that is not UTF-8, makes it "anywhere": the places are read only for the report, so the
+    owner and the query stay the check's and fail it, a place that cannot be decoded never
+    does (on a write and on an apply). The lookups run after the change and before the commit, in the same
     transaction (for an apply: after the changeset is applied, so a row and the row it names
     may come in one packet), so a write and the apply of its packet report the same places
     when the receiver holds the rows the lookup reads. A lookup that finds nothing, or fails,
     makes its table "anywhere": a notice says more, and neither the write nor the apply is
-    refused for it. A whole content reports every table it touched "anywhere"; the hook
+    refused for it. A lookup reads the rows as the commit left them, so when a row of another
+    table moved in the same commit (an update changed a column that table registers as its
+    place: the only columns of another table a lookup may read, beside its key) the place
+    its changed rows were in before is not known, and its table is "anywhere". A change an
+    owner declares shown outside its row's own place (`Places::Shown`: an update of the
+    columns it names, and inserts, none, all or those that arrive by an increment) keeps
+    only the first `keep` values of the place, 0 being "anywhere". A whole content reports every table it touched "anywhere"; the hook
     reports a local table "anywhere". The commit holds them beside its tables
     (`Commit::rows`, `Commit::changed`); a listener receives `Changed { table, rows }`.
 

@@ -11,7 +11,7 @@ use rusqlite::types::{ToSqlOutput, Value, ValueRef};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{ChangeFault, ConflictKind, EnvelopeFault, Error, Result, label};
-use crate::places::{Rows, gather};
+use crate::places::{Gathered, Text, gather, text};
 use crate::registry::{OWNER, Streams, Table};
 use crate::shape::check_table;
 use crate::stream::Stream;
@@ -29,9 +29,10 @@ pub(crate) enum Mode {
 pub(crate) struct Checked {
     pub(crate) tables: Vec<&'static str>,
     pub(crate) count: u64,
-    /// Where each table's changed rows are, one for each of `tables`: gathered from the
-    /// changeset (a whole content's are "anywhere"); a lookup completes them later.
-    pub(crate) rows: Vec<Rows>,
+    /// What each table's changes tell of where its rows are, one for each of `tables`:
+    /// gathered from the changeset (a whole content's are "anywhere"); `places::resolve`
+    /// completes them after the change.
+    pub(crate) rows: Vec<Gathered>,
 }
 
 /// Every change of `changeset`: a full changeset, not a patchset; its table is synced, may
@@ -48,7 +49,8 @@ pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stre
     let mut input: &[u8] = changeset;
     let input: &mut dyn Read = &mut input;
     let mut changes = ChangesetIter::start_strm(&input)?;
-    let mut touched: Vec<(&Table, Vec<u8>, Rows)> = Vec::new();
+    let mut touched: Vec<(&Table, Vec<u8>, Gathered)> = Vec::new();
+    let arrived = mode == Mode::Increment;
     let mut count = 0;
     while let Some(item) = changes.next()? {
         count += 1;
@@ -69,8 +71,7 @@ pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stre
             if mode != Mode::Whole {
                 check_table(conn, "main", t)?;
             }
-            let rows = if mode == Mode::Whole { Rows::Anywhere } else { Rows::none() };
-            touched.push((t, t.key_places(), rows));
+            touched.push((t, t.key_places(), Gathered::new(mode == Mode::Whole)));
         }
         let (_, places, rows) = touched.iter_mut().find(|(seen, ..)| seen.name == t.name).expect("just added");
         // The header holds each key column's place in the key, not a flag: compared exactly.
@@ -88,7 +89,7 @@ pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stre
                 if !is(item.new_value(owner)?, stream.owner()) {
                     return refuse(ChangeFault::NotOwned);
                 }
-                gather(t, item, None, rows)?;
+                gather(t, item, None, arrived, rows)?;
             }
             Action::SQLITE_UPDATE if mode == Mode::Whole => return refuse(ChangeFault::NotInsert),
             Action::SQLITE_UPDATE => {
@@ -111,8 +112,8 @@ pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stre
                 }
                 match row(conn, t, item)? {
                     None => return Err(Error::Conflict { stream: stream.clone(), table: t.name.to_string(), kind: ConflictKind::NotFound }),
-                    Some(r) if !is(ValueRef::from(&r[0]), stream.owner()) => return refuse(ChangeFault::NotOwned),
-                    Some(r) => gather(t, item, Some(&r[1..]), rows)?,
+                    Some((owner, _)) if !is(ValueRef::from(&owner), stream.owner()) => return refuse(ChangeFault::NotOwned),
+                    Some((_, places)) => gather(t, item, Some(&places), arrived, rows)?,
                 }
             }
             _ => return refuse(ChangeFault::Delete),
@@ -125,9 +126,11 @@ pub(crate) fn check_changeset(conn: &Connection, tables: &[Table], stream: &Stre
     Ok(Checked { tables, count, rows })
 }
 
-/// The owner of the row an update addresses, then its place columns' values, read from the
-/// table by the update's key.
-fn row(conn: &Connection, t: &Table, item: &ChangesetItem) -> Result<Option<Vec<Value>>> {
+/// The owner of the row an update addresses, and its place columns' values, read from the
+/// table by the update's key. The owner is the check's: an error reading it fails the change.
+/// The places are only for the report: one that cannot be decoded is `Err` and makes the
+/// table "anywhere" (`gather`), never an error here.
+fn row(conn: &Connection, t: &Table, item: &ChangesetItem) -> Result<Option<(Value, Vec<Text>)>> {
     let mut key: Vec<ToSqlOutput> = Vec::with_capacity(t.key.len());
     for k in t.key {
         key.push(ToSqlOutput::Borrowed(item.old_value(t.column(k))?));
@@ -136,7 +139,8 @@ fn row(conn: &Connection, t: &Table, item: &ChangesetItem) -> Result<Option<Vec<
     let read: Vec<String> = std::iter::once(OWNER).chain(t.places.columns().iter().copied()).map(|c| format!("\"{c}\"")).collect();
     let sql = format!("SELECT {} FROM main.\"{}\" WHERE {}", read.join(", "), t.name, filter.join(" AND "));
     let n = read.len();
-    Ok(conn.prepare_cached(&sql)?.query_row(rusqlite::params_from_iter(key), |r| (0..n).map(|i| r.get(i)).collect()).optional()?)
+    let found = |r: &rusqlite::Row| Ok((r.get(0)?, (1..n).map(|i| r.get_ref(i).map(text)).collect::<rusqlite::Result<_>>()?));
+    Ok(conn.prepare_cached(&sql)?.query_row(rusqlite::params_from_iter(key), found).optional()?)
 }
 
 /// Whether a value is in the change: SQLite reports an undefined one as absent.

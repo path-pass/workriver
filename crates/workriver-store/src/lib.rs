@@ -47,7 +47,7 @@ pub use rusqlite;
 pub use apply::Applied;
 pub use error::{ChangeFault, ConflictKind, EnvelopeFault, Error, Result, SchemaFault, fault};
 pub use local::{Commit, Mark, Packet, Progress};
-pub use places::{Changed, Lookup, MOST_ROWS, Places, Rows};
+pub use places::{Changed, Inserts, Lookup, MOST_ROWS, Places, Rows, Shown};
 pub use read::ReadHandle;
 pub use registry::{Part, Schema, Step, Streams, Table, Version};
 pub use sqlite::{Sqlite, Unit, View};

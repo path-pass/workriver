@@ -2057,7 +2057,9 @@ closed manager, W17 on a finished team); `w24_marks_the_place_read`;
 `evidence_and_a_merge_result_name_their_intent_or_everywhere`;
 `an_applied_packet_names_the_same_places_as_the_write_did`; `a_whole_content_says_everywhere`;
 `past_the_bound_it_says_everywhere`; `joined_notices_never_lose_a_place`;
-`a_local_table_says_everywhere`. All on records that exist at A7 (tasks, evidence,
+`a_local_table_says_everywhere`; `a_queue_that_spans_intents_names_its_project`;
+`a_title_shown_elsewhere_says_everywhere`; `an_unreadable_place_never_fails_a_write_or_an_apply`.
+All on records that exist at A7 (tasks, evidence,
 merges, messages, agents); what a page does with a place is P1's and P3's.
 
 **A6** — `a_todo_is_added_edited_ranked`; `archive_and_restore_to_the_end`;

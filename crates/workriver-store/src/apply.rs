@@ -82,13 +82,13 @@ impl Store {
         if p.prev != id {
             return Err(Error::Diverged { stream: p.stream.clone(), seq: p.seq });
         }
-        let mut checked = check_changeset(conn, &self.tables, &p.stream, &p.changeset, Mode::Increment)?;
+        let checked = check_changeset(conn, &self.tables, &p.stream, &p.changeset, Mode::Increment)?;
         apply_changeset(conn, &checked, &p.stream, &p.changeset)?;
         // After the change, as a local write's lookup runs: the same rows give the same places.
-        resolve(conn, &self.tables, &checked.tables, &mut checked.rows);
+        let rows = resolve(conn, &self.tables, &checked.tables, checked.rows);
         local::insert_packet(conn, p)?;
         local::advance(conn, &p.stream, &p.mark(), self.version)?;
-        Ok(Applied::Applied(Commit { stream: p.stream.clone(), mark: Some(p.mark()), tables: checked.tables, rows: checked.rows }))
+        Ok(Applied::Applied(Commit { stream: p.stream.clone(), mark: Some(p.mark()), tables: checked.tables, rows }))
     }
 }
 

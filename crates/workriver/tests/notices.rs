@@ -161,25 +161,33 @@ fn a_whole_content_says_everywhere() {
     assert!(!got.is_empty() && got.iter().all(|n| n.places == Where::Everywhere), "{got:?}");
 }
 
+/// An applied packet gives the owner the notice its write did; but a record that arrives may
+/// already be shown here by its id, as one that is not here: everywhere.
 #[test]
 fn applied_packets_give_the_owners_the_notices_the_writes_did() {
     let w = World::new();
     let other = Node::new(B);
     let mine = work_of(&w);
     let t = w.team("one");
-    w.task(&t, Kind::Implement, None);
-    let written = joined(&take(&mine), |n| &n.places);
+    let task = w.task(&t, Kind::Implement, None);
     let theirs = heard(|f| workriver::work::watch(other.b, f));
-    let r = w.n.b.read_handle();
-    for stream in [workriver_store::Stream::PROJECT, w.n.b.machine().clone()] {
-        let after = other.b.read_handle().progress(&stream).unwrap().map_or(0, |p| p.mark.seq);
-        for p in r.packets_after(&stream, after).unwrap().unwrap() {
-            other.b.apply(&p).unwrap();
+    let carry = || {
+        let r = w.n.b.read_handle();
+        for stream in [workriver_store::Stream::PROJECT, w.n.b.machine().clone()] {
+            let after = other.b.read_handle().progress(&stream).unwrap().map_or(0, |p| p.mark.seq);
+            for p in r.packets_after(&stream, after).unwrap().unwrap() {
+                other.b.apply(&p).unwrap();
+            }
         }
-    }
-    let applied = joined(&take(&theirs), |n| &n.places);
-    assert_eq!(applied, written);
-    assert_eq!(written, at(&[Place::project(w.project.clone()), in_intent(&w.project, &t.intent)]));
+    };
+    carry();
+    assert_eq!(joined(&take(&theirs), |n| &n.places), Where::Everywhere);
+    take(&mine);
+    w.work().edit_task(&t.tl, &task, &workriver::work::TaskEdit { title: None, text: Some("more".into()) }).unwrap();
+    let written = joined(&take(&mine), |n| &n.places);
+    carry();
+    assert_eq!(joined(&take(&theirs), |n| &n.places), written);
+    assert_eq!(written, at(&[in_intent(&w.project, &t.intent)]));
 }
 
 #[test]
@@ -193,4 +201,57 @@ fn a_local_table_says_everywhere() {
     // Beside it, a project's own record is in the project.
     projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "more", &projects::Source::Remote { url: "https://example.org/more.git".into() }).unwrap();
     assert_eq!(joined(&take(&notices), |n| &n.places), at(&[Place::project(w.project.clone())]));
+}
+
+/// The page's rule (page.md 21.2 item 2): a view at `view` reads again when one of the
+/// notice's places contains it or lies inside it.
+fn tells(w: &Where, view: &Place) -> bool {
+    let inside = |outer: &Place, inner: &Place| {
+        outer.project == inner.project && (outer.intent.is_none() || (outer.intent == inner.intent && (outer.within.is_none() || outer.within == inner.within)))
+    };
+    match w {
+        Where::Everywhere => true,
+        Where::At(places) => places.iter().any(|p| inside(p, view) || inside(view, p)),
+    }
+}
+
+/// A manager's queue spans the intents of its project: taking back a message in one intent
+/// changes the place in the line of one in another, so the deliveries' notice names the
+/// project, and a page showing the other intent's conversation reads again.
+#[test]
+fn a_queue_that_spans_intents_names_its_project() {
+    use node::deliver::thing;
+    use workriver_unit::Side;
+    let k = Keeper::new();
+    let (a, b) = (k.w.team("one"), k.w.team("two"));
+    let send = |i: &IntentId, text| k.post_at(i, None, None, Who::Human, Recipient::Agent(k.w.manager.id.clone()), text);
+    let first = send(&a.intent, "first");
+    let second = send(&b.intent, "second");
+    k.arrive(&Side::Project);
+    let ahead = |d: &workriver::delivery::Delivery| d.order_no;
+    assert!(ahead(&k.row(&Side::Project, &thing(&first))) <= ahead(&k.row(&Side::Project, &thing(&second))));
+    let notices = heard(|f| k.d().watch(f));
+    k.on(&Side::Project, |d, u| d.take_back(u, &thing(&first)));
+    let got = joined(&take(&notices), |n| &n.places);
+    assert_eq!(got, at(&[Place::project(k.w.project.clone())]));
+    let elsewhere = in_intent(&k.w.project, &b.intent).with(Within::Conversation(second));
+    assert!(tells(&got, &elsewhere), "{got:?}");
+}
+
+/// A task's title is shown as a name wherever its id is written, in any conversation of any
+/// project (page.md 3.4): its change says everywhere. A change of its state, shown in its
+/// intent only, still names the intent.
+#[test]
+fn a_title_shown_elsewhere_says_everywhere() {
+    let k = Keeper::new();
+    let (a, b) = (k.w.team("author"), k.w.team("reader"));
+    let task = k.w.task(&a, Kind::Implement, None);
+    let msg = k.post_at(&b.intent, None, None, Who::Human, Recipient::Teamlead, task.as_str());
+    let notices = work_of(&k.w);
+    k.w.work().edit_task(&a.tl, &task, &workriver::work::TaskEdit { title: Some("new title".into()), text: None }).unwrap();
+    let got = joined(&take(&notices), |n| &n.places);
+    assert_eq!(got, Where::Everywhere);
+    assert!(tells(&got, &in_intent(&k.w.project, &b.intent).with(Within::Conversation(msg))));
+    k.w.work().edit_task(&a.tl, &task, &workriver::work::TaskEdit { title: None, text: Some("more".into()) }).unwrap();
+    assert_eq!(joined(&take(&notices), |n| &n.places), at(&[in_intent(&k.w.project, &a.intent)]));
 }

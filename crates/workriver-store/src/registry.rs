@@ -69,6 +69,13 @@ impl Table {
         if self.places != Places::Anywhere && places.is_empty() {
             return bad("places registered with no column");
         }
+        if let Places::Shown(inner, shown) = self.places {
+            let wraps = matches!(inner, Places::Columns(_) | Places::Lookup(..));
+            let keeps = !matches!(inner, Places::Columns(c) if shown.keep >= c.len());
+            if !wraps || !keeps || shown.columns.iter().any(|c| !self.columns.contains(c)) {
+                return bad("a change shown elsewhere wraps no columns or lookup, keeps every value, or names a column it does not have");
+            }
+        }
         Ok(())
     }
 }

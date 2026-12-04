@@ -463,7 +463,9 @@ impl InputsStore for Sqlite { … }
   changed row**: a project, or a project and an intent of it, or those and one
   conversation (a thread, by its root) or agent in it. A notice may say more than changed,
   never fewer; "everywhere" is always right. A row that moved says the place it left and
-  the place it came to; a row removed, the place it was in. Past 32 places **[two-way]**,
+  the place it came to; a row removed, the place it was in. **A change that is shown
+  outside its own place names the widest place that holds every showing of it** (its
+  project, or everywhere). Past 32 places **[two-way]**,
   for a whole content, and for a local table: "everywhere". Notices that join (several
   commits while a subscriber is slow) join their places by union, to "everywhere" past
   the bound. The place and "everywhere" are one type of the model, `workriver-unit`'s
@@ -487,8 +489,29 @@ impl InputsStore for Sqlite { … }
   store runs after the change and before the commit, on the owner's own tables only; **or
   it says "everywhere"**: the fallback is always allowed and is where each owner starts.
   A lookup that finds nothing, or fails, says "anywhere" for that table: a notice says
-  more, and the commit is not refused for it. A whole content and a local table report
+  more, and the commit is not refused for it. A lookup reads, of another table, only its
+  key and the columns that table registers as its place; when a row of another table
+  moved in the same commit, the lookup's table says "anywhere" (it reads the rows as the
+  commit left them, and where the changed row was before is not known). **A read made only
+  for the report never fails a write or an apply**: a place value that cannot be decoded
+  (not text, not UTF-8) says "anywhere" for its table, as a failed lookup does; the owner
+  and the query stay the write check's. A whole content and a local table report
   "anywhere". `inputs`' tables, made after A7, come under the same contract in A2.
+- **What is shown outside its own place [two-way]** is declared where the places are,
+  column by column (`Places::Shown`): an update of the columns named, and inserts (all, or
+  those that arrive by an increment: a record written here is written before its id can be
+  shown, one that arrives may be shown already as "not here"), keep only the first values
+  of the place, none being "anywhere"; any other change names its own place. `task`: its
+  title, and a task that arrives, everywhere (its id is drawn as its name and title in any
+  conversation of any project, page.md 3.4); its state stays in its intent. `intent`: its
+  title and its state (its end, which a supersede is part of: the attempt the name shows),
+  and an intent that arrives, everywhere. `delivery`: a new delivery, and a change of its
+  state, agent or order, its project, since an agent's line spans the intents of its
+  project (its manager is addressed in each) and the place in it of every other delivery
+  is shown in that delivery's conversation and in the agent's view; its reply or reason
+  stays in its intent. `agent`: its name and its mark are drawn as a chip in any
+  conversation too; its declaration (its name and state, an arrived agent: everywhere)
+  comes with the next slice that edits `agents/sqlite.rs` (N2.3 holds that file during A7).
 
 **What the first slice changes in `workriver-store`.** It keeps `Store::write`,
 `WriteTx`, the write check, the session, the packet format and the existing tests.

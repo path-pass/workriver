@@ -77,8 +77,11 @@ impl Drop for Held {
 }
 
 impl Changes {
-    /// Joins `kind` at `places` into every live subscriber's pending notice and wakes it.
+    /// Joins `kind` at `places` into every live subscriber's pending notice and wakes it. A
+    /// kind with no place is everywhere before it joins, so another notice's places joined to
+    /// it never narrow it (a notice says more, never fewer).
     pub fn publish(&self, kind: &'static str, places: &Where) {
+        let places = if places.is_nowhere() { &Where::Everywhere } else { places };
         let subs = self.subs.lock().unwrap_or_else(PoisonError::into_inner);
         for s in subs.values().filter_map(Weak::upgrade) {
             let mut pending = s.pending.lock().unwrap_or_else(PoisonError::into_inner);
@@ -206,12 +209,11 @@ fn events(held: Held, first: String) -> impl Stream<Item = Result<Event, Infalli
     })
 }
 
-/// A pending notice as it is sent. One that named kinds and no place says "everywhere": a
-/// notice may say more, never fewer.
+/// A pending notice as it is sent (it has a kind, so a place or everywhere: [`Changes::publish`]).
 fn notice(pending: Pending) -> Value {
     let places = match pending.places {
-        Where::At(places) if !places.is_empty() => Value::Array(places.iter().map(place).collect()),
-        _ => json!("everywhere"),
+        Where::At(places) => Value::Array(places.iter().map(place).collect()),
+        Where::Everywhere => json!("everywhere"),
     };
     json!({"kinds": pending.kinds.into_iter().collect::<Vec<_>>(), "places": places})
 }
@@ -304,6 +306,22 @@ mod tests {
         changes.publish("work", &Where::At([in_i].into()));
         changes.publish("projects", &Where::Everywhere);
         assert_eq!(next_notice(&mut events).await["places"], json!("everywhere"));
+    }
+
+    /// A notice of a kind with no place says everywhere, also when another notice joins it
+    /// before the page reads: the place it did not give is not lost to the other's.
+    #[tokio::test]
+    async fn a_notice_with_no_place_stays_everywhere_when_joined() {
+        let changes = Arc::new(Changes::default());
+        let mut events = Box::pin(events(changes.subscribe("s").unwrap(), "{}".into()));
+        let _first = events.next().await.unwrap().unwrap();
+        changes.publish("work", &Where::default());
+        assert_eq!(next_notice(&mut events).await["places"], json!("everywhere"));
+        changes.publish("work", &Where::default());
+        changes.publish("chat", &Where::At([Place::project(project(1))].into()));
+        let n = next_notice(&mut events).await;
+        assert_eq!(n["kinds"], json!(["chat", "work"]));
+        assert_eq!(n["places"], json!("everywhere"));
     }
 
     /// Past 32 places, joined over several notices, the notice says everywhere.

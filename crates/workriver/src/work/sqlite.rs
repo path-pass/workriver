@@ -5,7 +5,7 @@
 //! is not in N1.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Changed, Inserts, Places, Shown, Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Place};
 
 use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
@@ -39,7 +39,10 @@ const INTENT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Project,
-    places: Places::Columns(&["project_id"]),
+    // An intent's id is drawn as its name, title and attempt in any conversation of any
+    // project (page.md 3.4): a change of its title or state (its end, which a supersede is
+    // part of), and an intent that arrives (it was "not here"), say everywhere.
+    places: Places::Shown(&Places::Columns(&["project_id"]), Shown { columns: &["title", "state"], inserts: Inserts::Arrived, keep: 0 }),
 };
 const TEAM: Table = Table {
     name: "team",
@@ -84,7 +87,9 @@ const TASK: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Machine,
-    places: Places::Lookup(&["intent_id"], intent_place),
+    // A task's id is drawn as its name and title anywhere, as an intent's: a change of its
+    // title, and a task that arrives, say everywhere; its state is shown in its intent only.
+    places: Places::Shown(&Places::Lookup(&["intent_id"], intent_place), Shown { columns: &["title"], inserts: Inserts::Arrived, keep: 0 }),
 };
 const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"], streams: Streams::Machine, places: Places::Lookup(&["task_id"], task_place) };
 const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"], streams: Streams::Machine, places: Places::Lookup(&["task_id"], task_place) };

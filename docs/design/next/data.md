@@ -140,7 +140,9 @@ increment or replacing a whole content also reports its commit. The report names
 its resulting watermark (if any), the synced tables whose rows changed, including those
 emptied by replacement, and for each, where its changed rows are: the values of the
 columns the table registers as its rows' place (old and new), completed by the owner's
-lookup, or "anywhere" (a whole content, a table that registers none, past the bound).
+lookup and widened where the owner declares a change shown outside its row's place, or
+"anywhere" (a whole content, a table that registers none, past the bound, a place that
+cannot be read: a read for the report never fails the commit).
 After commit, the SQLite backend's `on_commit` hook reports those tables and any changed
 local tables (`token` and `route`, always "anywhere") to the owners' adapters. A write that
 changes only local tables still reaches the hook. Each adapter turns its tables and their

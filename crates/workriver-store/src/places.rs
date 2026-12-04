@@ -1,15 +1,17 @@
 //! Where a commit's changed rows are (code.md 4.5, "Notices that say where"): the values of
 //! the columns a table registers as its rows' place, of each changed row before and after,
 //! taken from the transaction's changeset, a local write's and an apply's alike; completed by
-//! the owner's lookup in the same transaction, after the change. The store reads no business
-//! rule from them: the owner's adapter turns the values into its notice's places.
+//! the owner's lookup in the same transaction, after the change; widened where the owner
+//! declares a change shown outside its row's own place. The store reads no business rule from
+//! them: the owner's adapter turns the values into its notice's places. Only for the report:
+//! nothing read here fails a write or an apply.
 
 use std::collections::BTreeSet;
 
 use rusqlite::Connection;
 use rusqlite::hooks::Action;
 use rusqlite::session::ChangesetItem;
-use rusqlite::types::{Value, ValueRef};
+use rusqlite::types::ValueRef;
 use workriver_unit::{Place, Where};
 
 use crate::check::present;
@@ -30,11 +32,40 @@ pub enum Places {
     /// These columns' values, each list then given to the owner's lookup, which reads its
     /// own tables in the transaction that changed the row, after the change.
     Lookup(&'static [&'static str], Lookup),
+    /// As the places it wraps (columns or a lookup), but the changes [`Shown`] names are
+    /// shown outside the row's own place, and name the wider place that holds every showing.
+    Shown(&'static Places, Shown),
 }
 
 /// An owner's lookup: from the values of a changed row's place columns, the values its place
-/// is made of; none when the row it reads is not there. Its own tables only, reads only.
+/// is made of; none when the row it reads is not there. Its own tables only, reads only; of
+/// another table's rows it reads only their keys and the columns that table registers as
+/// its place (so a row it reads moved in the same commit only if that table's report says so).
 pub type Lookup = fn(&Connection, &[Option<String>]) -> rusqlite::Result<Option<Vec<Option<String>>>>;
+
+/// The changes of a table's rows that are shown outside the row's own place (a title shown
+/// as a name in another conversation, a place in a line that spans intents), declared by its
+/// owner column by column, and the wider place that holds every showing of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// An update that changes one of these columns.
+    pub columns: &'static [&'static str],
+    /// Which inserts.
+    pub inserts: Inserts,
+    /// How many of the place's values (the columns', or what the lookup made of them) name
+    /// the wider place, from the first: 0 is "anywhere".
+    pub keep: usize,
+}
+
+/// Which inserts of a table [`Shown`] names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inserts {
+    None,
+    /// Those that arrive by an increment: a record written elsewhere, whose id may already be
+    /// shown here as one that is not here. A record written here is written before its id.
+    Arrived,
+    All,
+}
 
 /// The same registration: the same columns, and a lookup by the same function.
 impl PartialEq for Places {
@@ -43,6 +74,7 @@ impl PartialEq for Places {
             (Places::Anywhere, Places::Anywhere) => true,
             (Places::Columns(a), Places::Columns(b)) => a == b,
             (Places::Lookup(a, f), Places::Lookup(b, g)) => a == b && std::ptr::fn_addr_eq(*f, *g),
+            (Places::Shown(a, s), Places::Shown(b, t)) => a == b && s == t,
             _ => false,
         }
     }
@@ -55,6 +87,15 @@ impl Places {
         match self {
             Places::Anywhere => &[],
             Places::Columns(c) | Places::Lookup(c, _) => c,
+            Places::Shown(p, _) => p.columns(),
+        }
+    }
+
+    fn lookup(&self) -> Option<Lookup> {
+        match self {
+            Places::Lookup(_, f) => Some(*f),
+            Places::Shown(p, _) => p.lookup(),
+            _ => None,
         }
     }
 }
@@ -66,7 +107,8 @@ pub enum Rows {
     /// the table's lookup made of them. A text column's value, or none for `NULL`.
     At(BTreeSet<Vec<Option<String>>>),
     /// Not known row by row: a whole content, a local table, a table that registers no
-    /// place, past [`MOST_ROWS`], or a lookup that found nothing or failed.
+    /// place, past [`MOST_ROWS`], a place column that cannot be read, a lookup that found
+    /// nothing or failed or whose rows moved in the same commit, or a change shown everywhere.
     Anywhere,
 }
 
@@ -107,18 +149,54 @@ pub struct Changed<'a> {
     pub rows: &'a Rows,
 }
 
-/// Adds where the row of one change was and is to `rows`: an insert's new values, a delete's
-/// old ones, an update's old and new. A column an update leaves out did not change: its value
-/// is `row`'s, the row read by its key in the same transaction (before an apply changes it,
-/// after a local write did: the same value either way). A value that is neither text nor
-/// `NULL` makes the table "anywhere".
-pub(crate) fn gather(t: &Table, item: &ChangesetItem, row: Option<&[Value]>, rows: &mut Rows) -> Result<()> {
+/// What one table's changes in a commit tell of where its rows are, gathered change by change.
+pub(crate) struct Gathered {
+    pub(crate) rows: Rows,
+    /// An update changed a place column of one of its rows: the row moved.
+    moved: bool,
+    /// The fewest values a change shown outside its row's own place keeps ([`Shown::keep`]).
+    keep: Option<usize>,
+}
+
+impl Gathered {
+    /// Nothing yet, or "anywhere" from the start (a whole content).
+    pub(crate) fn new(anywhere: bool) -> Gathered {
+        Gathered { rows: if anywhere { Rows::Anywhere } else { Rows::none() }, moved: false, keep: None }
+    }
+}
+
+/// A place column's text, none for `NULL`; `Err` when it cannot name a place (not text, or
+/// not UTF-8).
+pub(crate) type Text = std::result::Result<Option<String>, ()>;
+
+/// Adds where the row of one change was and is to `g`: an insert's new values, a delete's old
+/// ones, an update's old and new. A column an update leaves out did not change: its value is
+/// `row`'s, the row read by its key in the same transaction (before an apply changes it, after
+/// a local write did: the same value either way). A value that cannot name a place makes the
+/// table "anywhere". `arrived`: the change came in an increment.
+pub(crate) fn gather(t: &Table, item: &ChangesetItem, row: Option<&[Text]>, arrived: bool, g: &mut Gathered) -> Result<()> {
+    let op = item.op()?;
+    let insert = op.code() == Action::SQLITE_INSERT;
+    let update = op.code() == Action::SQLITE_UPDATE;
+    let changed = |c: &str| -> Result<bool> { Ok(update && present(item.new_value(t.column(c)))?) };
+    if let Places::Shown(_, shown) = t.places {
+        let by_insert = insert && (shown.inserts == Inserts::All || (shown.inserts == Inserts::Arrived && arrived));
+        let mut by_column = false;
+        for c in shown.columns {
+            by_column |= changed(c)?;
+        }
+        if by_insert || by_column {
+            g.keep = Some(g.keep.map_or(shown.keep, |k| k.min(shown.keep)));
+        }
+    }
     let columns = t.places.columns();
-    if matches!(rows, Rows::Anywhere) || columns.is_empty() {
-        *rows = Rows::Anywhere;
+    for c in columns {
+        g.moved |= changed(c)?;
+    }
+    if matches!(g.rows, Rows::Anywhere) || columns.is_empty() {
+        g.rows = Rows::Anywhere;
         return Ok(());
     }
-    let op = item.op()?;
     let mut old = Vec::with_capacity(columns.len());
     let mut new = Vec::with_capacity(columns.len());
     for (i, c) in columns.iter().enumerate() {
@@ -127,7 +205,7 @@ pub(crate) fn gather(t: &Table, item: &ChangesetItem, row: Option<&[Value]>, row
             Action::SQLITE_INSERT => (None, Some(text(item.new_value(at)?))),
             Action::SQLITE_DELETE => (Some(text(item.old_value(at)?)), None),
             _ => {
-                let before = if present(item.old_value(at))? { text(item.old_value(at)?) } else { row.map_or(Err(()), |r| text(ValueRef::from(&r[i]))) };
+                let before = if present(item.old_value(at))? { text(item.old_value(at)?) } else { row.map_or(Err(()), |r| r[i].clone()) };
                 let after = if present(item.new_value(at))? { text(item.new_value(at)?) } else { before.clone() };
                 (Some(before), Some(after))
             }
@@ -144,41 +222,59 @@ pub(crate) fn gather(t: &Table, item: &ChangesetItem, row: Option<&[Value]>, row
             continue;
         }
         match values.into_iter().collect::<std::result::Result<Vec<_>, ()>>() {
-            Ok(values) => rows.add(values),
-            Err(()) => *rows = Rows::Anywhere,
+            Ok(values) => g.rows.add(values),
+            Err(()) => g.rows = Rows::Anywhere,
         }
     }
     Ok(())
 }
 
-/// A text value, none for `NULL`; anything else cannot name a place.
-fn text(v: ValueRef<'_>) -> std::result::Result<Option<String>, ()> {
+/// A text value, none for `NULL`; anything else, and text that is not UTF-8, cannot name a
+/// place.
+pub(crate) fn text(v: ValueRef<'_>) -> Text {
     match v {
         ValueRef::Null => Ok(None),
-        ValueRef::Text(t) => Ok(Some(String::from_utf8_lossy(t).into_owned())),
+        ValueRef::Text(t) => std::str::from_utf8(t).map(|t| Some(t.to_string())).map_err(|_| ()),
         _ => Err(()),
     }
 }
 
-/// Runs each table's lookup over its gathered values, in the transaction, after the change:
-/// a lookup that finds nothing or fails makes its table "anywhere" (a notice says more; the
-/// commit is not refused for it).
-pub(crate) fn resolve(conn: &Connection, tables: &[Table], changed: &[&'static str], rows: &mut [Rows]) {
-    for (name, rows) in changed.iter().zip(rows.iter_mut()) {
-        let Some(Places::Lookup(_, lookup)) = tables.iter().find(|t| t.name == *name).map(|t| t.places) else { continue };
-        let Rows::At(set) = rows else { continue };
-        let mut done = Rows::none();
-        for values in set.iter() {
-            match lookup(conn, values) {
-                Ok(Some(found)) => done.add(found),
-                Ok(None) | Err(_) => {
-                    done = Rows::Anywhere;
-                    break;
+/// Where each table's changed rows are, from what the check gathered, in the transaction,
+/// after the change. Each lookup runs over its table's gathered values: one that finds nothing
+/// or fails makes its table "anywhere" (a notice says more; the commit is not refused for it),
+/// and so does a row of another table that moved in the same commit, since the lookup reads
+/// the rows as they are now and the place the changed row was in before is not known. Then a
+/// change shown outside its row's own place keeps only the values of the wider place.
+pub(crate) fn resolve(conn: &Connection, tables: &[Table], changed: &[&'static str], gathered: Vec<Gathered>) -> Vec<Rows> {
+    let moved: Vec<bool> = gathered.iter().map(|g| g.moved).collect();
+    let mut out = Vec::with_capacity(gathered.len());
+    for (n, (name, g)) in changed.iter().zip(gathered).enumerate() {
+        let lookup = tables.iter().find(|t| t.name == *name).and_then(|t| t.places.lookup());
+        let mut rows = g.rows;
+        if let (Some(lookup), Rows::At(set)) = (lookup, &rows) {
+            let elsewhere = moved.iter().enumerate().any(|(m, moved)| *moved && m != n);
+            let mut done = Rows::none();
+            for values in set.iter() {
+                match lookup(conn, values) {
+                    Ok(Some(found)) if !elsewhere => done.add(found),
+                    _ => {
+                        done = Rows::Anywhere;
+                        break;
+                    }
                 }
             }
+            rows = done;
         }
-        *rows = done;
+        out.push(match (g.keep, rows) {
+            (Some(0), _) | (_, Rows::Anywhere) => Rows::Anywhere,
+            (Some(keep), Rows::At(set)) => Rows::At(set.into_iter().map(|mut v| {
+                v.truncate(keep);
+                v
+            }).collect()),
+            (None, rows) => rows,
+        });
     }
+    out
 }
 
 #[cfg(test)]
@@ -214,16 +310,16 @@ mod tests {
         let mut input: &[u8] = &cs;
         let input: &mut dyn Read = &mut input;
         let mut items = ChangesetIter::start_strm(&input).unwrap();
-        let mut rows = Rows::none();
+        let mut g = Gathered::new(false);
         while let Some(item) = items.next().unwrap() {
             let id: String = match item.op().unwrap().code() {
                 Action::SQLITE_INSERT => item.new_value(0).unwrap().as_str().unwrap().into(),
                 _ => item.old_value(0).unwrap().as_str().unwrap().into(),
             };
-            let row: Option<Vec<Value>> = conn.query_row("SELECT intent_id FROM note WHERE id = ?1", [id], |r| Ok(vec![r.get::<_, Value>(0)?])).ok();
-            gather(&NOTE, item, row.as_deref(), &mut rows).unwrap();
+            let row: Option<Vec<Text>> = conn.query_row("SELECT intent_id FROM note WHERE id = ?1", [id], |r| Ok(vec![text(r.get_ref(0)?)])).ok();
+            gather(&NOTE, item, row.as_deref(), false, &mut g).unwrap();
         }
-        rows
+        g.rows
     }
 
     fn at(values: &[Option<&str>]) -> Rows {
