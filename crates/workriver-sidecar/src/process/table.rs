@@ -47,7 +47,8 @@ pub enum Var {
     Absent,
     /// No complete, unambiguous read: withheld (macOS, a restricted binary such as the
     /// system's own), refused (Linux, a process that is not dumpable, or one ending), empty,
-    /// cut, read more than one way, or not shown now (an exec). Nothing is known of it.
+    /// cut, read more than one way, a name asked for shown twice with two values or not as
+    /// text, or not shown now (an exec). Nothing is known of it.
     Unreadable,
     /// The process is gone.
     Gone,
@@ -168,8 +169,9 @@ pub(crate) const LATE: &str = "the close's time ran out before it was checked";
 pub struct System;
 
 /// The machine's table under a close's deadline (6.1 step 5: the deadline bounds the reads):
-/// a read that is made of several system calls asks it before each one after the first, and
-/// past it gives an error ([`LATE`]), never an answer.
+/// a read asks it before its first system call and between the calls it is made of (an
+/// environment's, before the row read when it was not shown), and so does a hold; past it,
+/// an error ([`LATE`]), never an answer.
 #[derive(Clone, Copy, Debug)]
 pub struct Until(pub std::time::Instant);
 
@@ -237,10 +239,14 @@ impl Table for Until {
     }
 
     fn row(&self, pid: u32) -> io::Result<Option<Row>> {
+        past(Some(self.0))?;
         row(pid, Some(self.0))
     }
 
     fn env(&self, pid: u32, names: &[&str]) -> Env {
+        if let Err(e) = past(Some(self.0)) {
+            return Env::Failed(e.to_string());
+        }
         env(pid, names, Some(self.0))
     }
 
@@ -249,6 +255,7 @@ impl Table for Until {
     }
 
     fn hold(&self, pid: u32) -> Result<Hold, NoHold> {
+        past(Some(self.0)).map_err(|e| NoHold::Failed(e.to_string()))?;
         hold(pid)
     }
 
@@ -276,26 +283,17 @@ fn list(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
 /// The variables `names` of `pid` from one read of its environment (6.0, A4; R2): their
 /// values when the read is complete and unambiguous, else what the table shows of the process.
 fn env(pid: u32, names: &[&str], by: Option<std::time::Instant>) -> Env {
-    let wants: Vec<String> = names.iter().map(|n| format!("{n}=")).collect();
-    let mut values: Vec<Option<String>> = vec![None; names.len()];
-    let read = environment(pid, by, &mut |v| {
-        for (i, w) in wants.iter().enumerate() {
-            if values[i].is_none()
-                && let Some(rest) = v.strip_prefix(w.as_bytes())
-            {
-                values[i] = Some(String::from_utf8_lossy(rest).into_owned());
-            }
-        }
-    });
+    let mut found = Found::new(names);
+    let read = environment(pid, by, &mut |v| found.take(v));
     // Whether it went, or what the system would not show, or the read failed: the error says
-    // which, and the table says whether it is still there.
-    let there = || match row(pid, by) {
+    // which, and the table says whether it is still there. Asked only while time remains.
+    let there = || match past(by).and_then(|()| row(pid, by)) {
         Ok(Some(r)) => Ok(!r.exited),
         Ok(None) => Ok(false),
         Err(e) => Err(e),
     };
     match read {
-        Ok(()) => Env::Values(values),
+        Ok(()) => found.values(),
         Err(Refusal::Refused) => match there() {
             Ok(true) => Env::Unreadable,
             Ok(false) => Env::Gone,
@@ -307,6 +305,49 @@ fn env(pid: u32, names: &[&str], by: Option<std::time::Instant>) -> Env {
             Err(x) => Env::Failed(format!("its environment cannot be read ({e}), nor its row: {x}")),
         },
         Err(Refusal::Failed(e)) => Env::Failed(format!("its environment cannot be read: {e}")),
+    }
+}
+
+/// What one read of an environment shows of the names asked for: each one's bytes, and
+/// whether any of them was shown twice with two values, or with bytes that are not text.
+struct Found {
+    wants: Vec<Vec<u8>>,
+    values: Vec<Option<Vec<u8>>>,
+    ambiguous: bool,
+}
+
+impl Found {
+    fn new(names: &[&str]) -> Found {
+        Found { wants: names.iter().map(|n| format!("{n}=").into_bytes()).collect(), values: vec![None; names.len()], ambiguous: false }
+    }
+
+    /// One variable of the read, `NAME=value` bytes.
+    fn take(&mut self, v: &[u8]) {
+        for (i, w) in self.wants.iter().enumerate() {
+            if let Some(rest) = v.strip_prefix(w.as_slice()) {
+                match &self.values[i] {
+                    None => self.values[i] = Some(rest.to_vec()),
+                    Some(seen) if seen != rest => self.ambiguous = true,
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+
+    /// The values; none at all (no read) when a name asked for was shown two ways, or not as
+    /// text: a read that shows two values shows none (A4).
+    fn values(self) -> Env {
+        if self.ambiguous {
+            return Env::Unreadable;
+        }
+        let mut out = Vec::with_capacity(self.values.len());
+        for v in self.values {
+            match v.map(String::from_utf8).transpose() {
+                Ok(v) => out.push(v),
+                Err(_) => return Env::Unreadable,
+            }
+        }
+        Env::Values(out)
     }
 }
 
@@ -654,6 +695,7 @@ fn environment(pid: u32, by: Option<std::time::Instant>, each: &mut dyn FnMut(&[
         .map_err(Refusal::Failed)?;
     // The process's pointer size, which its record's padding is aligned to: its own record
     // says whether it is a 64-bit process.
+    past(by).map_err(|e| Refusal::Failed(e.to_string()))?;
     let pointer = match pointer(pid) {
         Ok(Some(p)) => p,
         Ok(None) => return Err(Refusal::NotThere(format!("no process {pid}"))),

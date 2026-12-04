@@ -43,6 +43,8 @@ use crate::ids::AgentId;
 mod connection;
 mod files;
 
+pub use files::{read_tag, tag};
+
 use connection::Line;
 
 /// The bounds of 3.1 and 2.6 (two-way), as the runtime is made with them; the tests shorten
@@ -92,7 +94,7 @@ pub struct Settings {
     pub port: u16,
     /// The login shell's PATH (2.1, [`crate::node::login_path`]).
     pub path: String,
-    /// The machine's tag for the marker (6.2).
+    /// The data directory's tag for the marker (6.2): [`tag`], made once and kept in it.
     pub tag: String,
     /// The command line that starts a sidecar; `--lock-fd <n>` (the lock it is born holding,
     /// 2.2) and the instance directory follow it, the directory last. In the product: this

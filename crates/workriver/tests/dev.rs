@@ -1086,3 +1086,56 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed' AND t.ended_at IS NULL"), 0);
     assert!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed'") > 0);
 }
+
+/// A marker's tag is the data directory's own (sidecar.md 6.2): made once, kept in it, never a
+/// constant and never of the machine id (two seeds of one seed name one machine). Two
+/// directories seeded alike have the same agent and generation and two markers, so a daemon
+/// of one never admits a process of the other's by its marker; a directory keeps its tag.
+#[test]
+fn each_data_directory_has_a_tag_of_its_own_and_keeps_it() {
+    let t = TempDir::new().unwrap();
+    let mut seen = Vec::new();
+    for dir in ["a", "b"] {
+        let d = t.path().join(dir);
+        seed(&d, "demo", 7);
+        let (id, generation): (String, i64) =
+            peek(&d).query_row("SELECT id, generation FROM agent WHERE role = 'manager' ORDER BY id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let tag = workriver::agents::sidecars::read_tag(&d).unwrap().expect("a seeded directory has its tag");
+        let claim = workriver::dev::claim(&d).unwrap();
+        assert_eq!(claim.tag, tag, "the tag is kept in its directory");
+        let settings = workriver::dev::sidecar_settings(&d, 12345, Path::new(EXE), claim.tag.clone());
+        assert_eq!(settings.tag, tag);
+        seen.push((id, generation, tag));
+    }
+    assert_eq!((&seen[0].0, seen[0].1), (&seen[1].0, seen[1].1), "the two seeds name one agent and generation");
+    assert_ne!(seen[0].2, seen[1].2, "two data directories have one tag");
+}
+
+/// The dev entry opens `<data>/lock` as `node` does, by the one function: a lock that is a FIFO
+/// is refused at once (no wait for a writer's reader), one that is a link is refused and what
+/// it names is not made, and nothing of the directory (its machine) is written before.
+#[test]
+fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
+    use std::os::unix::fs::DirBuilderExt;
+    let t = TempDir::new().unwrap();
+    let fifo = t.path().join("fifo");
+    std::fs::DirBuilder::new().mode(0o700).create(&fifo).unwrap();
+    assert!(Command::new("mkfifo").arg(fifo.join("lock")).status().unwrap().success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let d = fifo.clone();
+    std::thread::spawn(move || tx.send(workriver::dev::claim(&d).map(|_| ()).map_err(|e| e.to_string())));
+    let r = rx.recv_timeout(Duration::from_secs(5));
+    if r.is_err() {
+        // Let the waiting open go, so the thread ends.
+        let _ = std::fs::File::open(fifo.join("lock"));
+    }
+    assert!(matches!(r, Ok(Err(_))), "a FIFO lock: {r:?}");
+    assert!(!fifo.join("machine").exists(), "the machine was written");
+
+    let link = t.path().join("link");
+    std::fs::DirBuilder::new().mode(0o700).create(&link).unwrap();
+    std::os::unix::fs::symlink(link.join("elsewhere"), link.join("lock")).unwrap();
+    assert!(workriver::dev::claim(&link).is_err(), "a lock that is a link was taken");
+    assert!(!link.join("elsewhere").exists(), "what the link names was made");
+    assert!(!link.join("machine").exists(), "the machine was written");
+}

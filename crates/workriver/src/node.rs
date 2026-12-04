@@ -171,6 +171,20 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `<data>/lock` opened and taken with one try (2.1): **the one way a data directory is
+/// taken**, by the daemon and by whatever takes it before the daemon starts (the development
+/// build's `claim`). Opened as every lock's file is (`host::lock::open_file`: never through a
+/// link, never with a wait, a regular file, nothing made where a link points); another holder
+/// is "another daemon runs".
+pub fn take_lock(data: &Path) -> anyhow::Result<File> {
+    let lock = workriver_sidecar::host::lock::open_file(&data.join("lock")).context("the data directory's lock cannot be opened")?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => Err(anyhow!("another daemon runs on {} (or a seed writes it)", data.display())),
+        Err(std::fs::TryLockError::Error(e)) => Err(anyhow::Error::new(e).context("the data directory's lock cannot be taken")),
+    }
+}
+
 fn leak<T>(t: T) -> &'static T {
     // The assembly lives as long as the process that runs it (one per process in the product).
     Box::leak(Box::new(t))
@@ -191,10 +205,7 @@ impl Node {
         private_data(&s.data)?;
         // Never through a link: the file locked is the one the daemon names itself in.
         let lock_path = s.data.join("lock");
-        let lock = workriver_sidecar::host::lock::open_file(&lock_path).context("the data directory's lock cannot be opened")?;
-        if let Err(e) = lock.try_lock() {
-            return Err(anyhow!("another daemon runs on {} ({e})", s.data.display()));
-        }
+        let lock = take_lock(&s.data)?;
         // The daemon is a named identity (2.1; 6.0, A2): whatever builds a set of processes to
         // end reads it here and drops it. Before the listener and anything that could act.
         workriver_sidecar::host::lock::Holder::me(None)

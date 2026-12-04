@@ -1364,3 +1364,161 @@ fn a_marker_only_process_with_an_ambiguous_read_is_not_admitted() {
     assert!(t.sends_to(400).is_empty(), "{:?}", t.sends());
     assert!(![&o.ended, &o.alive, &o.unverifiable].iter().any(|l| pids(l).contains(&400)), "{o:?}");
 }
+
+// --- The fix round after decision 154: unknown is never "outside the daemon" ------------
+
+/// A parent that is not in the listing leaves the walk to the daemon unknown, and unknown is
+/// never "outside": a candidate tied by the held session, one admitted by our marker, and one
+/// a later moment's scan finds by its marker are each listed `unverifiable` with why, and
+/// sent nothing. The held child alone is exempt.
+#[test]
+fn a_parent_missing_from_the_listing_leaves_it_unknown_never_outside_the_daemon() {
+    let t = world();
+    // 701 is not in the listing (another account's, or gone between two reads).
+    t.add(702, 701, 702, HARNESS, 72, None);
+    t.add(703, 701, 703, 703, 73, Some(&[(MARKER, M)]));
+    let mut set = Set::read(&t, look()).unwrap();
+    t.add(704, 701, 704, 704, 74, Some(&[(MARKER, M)]));
+    for sig in [libc::SIGTERM, libc::SIGKILL] {
+        set.rescan(&t);
+        set.signal(&t, sig);
+    }
+    let o = set.outcome(&t);
+    for pid in [702, 703, 704] {
+        assert!(t.sends_to(pid).is_empty(), "{pid}: {:?}", t.sends());
+        let p = o.unverifiable.iter().find(|p| p.pid == pid).unwrap_or_else(|| panic!("{pid} is not listed unverifiable: {o:?}"));
+        assert!(p.why.as_deref().is_some_and(|w| w.contains("701")), "{pid}: {:?}", p.why);
+    }
+    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM], "the held child alone is exempt");
+}
+
+/// A parent row that started after its child is not that child's parent: the chain changed
+/// between two reads of the listing, and the answer is unknown.
+#[test]
+fn a_parent_that_started_after_its_child_leaves_it_unknown() {
+    let t = world();
+    t.add(710, 1, 710, 710, 90, None);
+    t.add(711, 710, 711, HARNESS, 80, None);
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(711).is_empty(), "{:?}", t.sends());
+    assert!(pids(&set.outcome(&t).unverifiable).contains(&711));
+}
+
+/// The daemon is found by its identity whatever its pid: as pid 1 (a container's init) a
+/// direct child of it with our marker stays out of the set. A pid 1 that is not this daemon
+/// is the root, and a direct child of it is admitted by its marker as before.
+#[test]
+fn the_daemon_is_found_by_its_identity_even_as_pid_1() {
+    let t = Scripted::new(BOOT);
+    let init = Identity { pid: 1, start: 5, boot: BOOT.into() };
+    t.add(1, 0, 1, 1, 5, None);
+    t.add(ME, 1, ME, ME, 10, None);
+    t.add(HARNESS, ME, HARNESS, HARNESS, 20, None);
+    t.add(810, 1, 810, 810, 81, Some(&[(MARKER, M)]));
+    let set = Set::read(&t, Look { daemon: Daemon::fixed(Ok(init)), ..look() }).unwrap();
+    assert!(set.entries().iter().all(|e| e.id().pid != 810), "a direct child of the daemon as pid 1 is in the set");
+
+    let t = world();
+    t.add(811, 1, 811, 811, 82, Some(&[(MARKER, M)]));
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(811), [libc::SIGTERM]);
+}
+
+/// A process first seen at a later moment that the held harness ties by its parent or its
+/// session is taken by that tie, never asked for its environment, and signalled.
+#[test]
+fn a_child_born_after_the_snapshot_is_taken_by_its_tie_and_never_asked() {
+    let t = world();
+    let mut set = Set::read(&t, look()).unwrap();
+    t.add(720, HARNESS, 720, 720, 71, None);
+    t.add(721, 1, 721, HARNESS, 72, None);
+    t.clear_trace();
+    set.rescan(&t);
+    set.signal(&t, libc::SIGTERM);
+    for pid in [720, 721] {
+        assert!(!t.trace().contains(&format!("env {pid}")), "{pid}: {:?}", t.trace());
+        assert_eq!(t.sends_to(pid), [libc::SIGTERM], "{pid}: {:?}", t.sends());
+    }
+    let ties = |pid| set.entries().iter().find(|e| e.id().pid == pid).unwrap().ties().to_vec();
+    assert!(ties(720).contains(&super::set::Tie::Parent));
+    assert!(ties(721).contains(&super::set::Tie::Session));
+}
+
+/// A daemon read that takes the close's time starts no hold: what comes after it is
+/// unverifiable, and nothing is sent.
+#[test]
+fn a_slow_daemon_read_starts_no_hold() {
+    let t = world();
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let look = Look { by: Some(deadline), ..look_on(&t) };
+    let mut set = Set::read(&t, look).unwrap();
+    set.entries.retain(|e| e.id().pid == 201);
+    t.clear_trace();
+    t.at("daemon", Box::new(move |_, _| std::thread::sleep((deadline + Duration::from_millis(10)).saturating_duration_since(Instant::now()))));
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends().is_empty());
+    assert!(!t.trace().contains(&"hold 201".into()), "{:?}", t.trace());
+}
+
+/// The daemon's identity read has a share of the close's time: one that does not answer in
+/// it is "cannot be read" (only the held child is sent to), and a later read while it still
+/// hangs answers at once the same, so the close keeps its time for its sends.
+#[test]
+fn the_daemon_read_has_a_share_of_the_close_s_time() {
+    let t = world();
+    let by = Instant::now() + Duration::from_millis(800);
+    let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let g = gate.clone();
+    let daemon = Daemon::read(move || {
+        // Hangs until the test is done with it (2 s at most, so that a red run ends).
+        let hung = Instant::now();
+        while !g.load(std::sync::atomic::Ordering::SeqCst) && hung.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(daemon_id())
+    });
+    let began = Instant::now();
+    let mut set = Set::read(&t, Look { by: Some(by), daemon, ..look() }).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    let spent = began.elapsed();
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(spent < Duration::from_millis(500), "the daemon's read took {spent:?} of the close's 800 ms");
+    assert_eq!(t.sends(), [(HARNESS, libc::SIGTERM)]);
+    let o = set.outcome(&t);
+    assert!(pids(&o.unverifiable).contains(&201), "{o:?}");
+    assert!(!o.incomplete.is_empty(), "{o:?}");
+}
+
+/// A complete environment that shows a requested name twice with two values shows no value
+/// for it: nothing is admitted by it (a real child, its environment made so by `execve`).
+#[test]
+fn two_values_of_one_name_show_none() {
+    let stop = tempfile::tempdir().unwrap();
+    let stop_file = stop.path().join("stop");
+    let child = Kid(role("role_two_colors").env(ROLE_STOP, &stop_file).spawn().unwrap());
+    let pid = child.0.id();
+    until("the child's own image", || (System.var(pid, "OTHER") == Var::Value("ok".into())).then_some(()));
+    let env = System.env(pid, &["COLOR", "OTHER"]);
+    assert!(!matches!(env.var(0), Var::Value(_)), "two values of COLOR read as {env:?}");
+    std::fs::write(&stop_file, "").unwrap();
+}
+
+/// Execs this binary again as `role_wait` with an environment that names `COLOR` twice.
+#[test]
+#[ignore = "a role of the process tests"]
+fn role_two_colors() {
+    use std::ffi::CString;
+    let exe = CString::new(std::env::current_exe().unwrap().into_os_string().into_encoded_bytes()).unwrap();
+    let stop = CString::new(format!("{ROLE_STOP}={}", std::env::var(ROLE_STOP).unwrap())).unwrap();
+    let args: Vec<CString> = ["x", "--exact", "process::tests::role_wait", "--ignored", "--test-threads=1"].iter().map(|a| CString::new(*a).unwrap()).collect();
+    let env = [c"COLOR=blue".to_owned(), c"COLOR=green".to_owned(), c"OTHER=ok".to_owned(), stop];
+    let mut argv: Vec<*const libc::c_char> = args.iter().map(|a| a.as_ptr()).collect();
+    argv.push(std::ptr::null());
+    let mut envp: Vec<*const libc::c_char> = env.iter().map(|a| a.as_ptr()).collect();
+    envp.push(std::ptr::null());
+    // SAFETY: NUL-ended strings and lists this function owns until the call replaces it.
+    unsafe { libc::execve(exe.as_ptr(), argv.as_ptr(), envp.as_ptr()) };
+    std::process::exit(9);
+}

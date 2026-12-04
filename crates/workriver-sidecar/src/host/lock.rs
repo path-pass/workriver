@@ -45,12 +45,19 @@ fn open(dir: &Path) -> Result<File, Refused> {
 
 /// A lock's file, opened to be locked and to have its holder written into it (the daemon's
 /// `<data>/lock`, an agent's instance lock): made if missing, never truncated here, **never
-/// through a link** (a link would have the holder written into the file it names), and
-/// a regular file.
+/// through a link** (a link would have the holder written into the file it names), **never
+/// with a wait** (a FIFO there is opened without one, and refused), and a regular file. The
+/// one way such a file is opened, by the daemon and by whatever takes a data directory before
+/// it (the development build's `claim`).
 pub fn open_file(path: &Path) -> io::Result<File> {
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other(format!("{} is not a regular file", path.display())));
+    }
+    // SAFETY: fcntl on the descriptor `file` owns: the flags it has, without O_NONBLOCK.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
     }
     Ok(file)
 }
@@ -190,12 +197,24 @@ impl Holder {
     /// sense (an empty file among them: nothing is named). Opened without a wait and without
     /// following a link.
     pub fn read(path: &Path) -> Result<Holder, String> {
+        Holder::read_by(path, None)
+    }
+
+    /// [`Holder::read`] within a deadline `by`: asked before each of its calls (the open, its
+    /// kind, the read), and past it an error, never an answer (sidecar.md 6.1 step 5).
+    pub fn read_by(path: &Path, by: Option<std::time::Instant>) -> Result<Holder, String> {
         use std::io::Read as _;
+        let late = || {
+            if by.is_some_and(|b| std::time::Instant::now() >= b) { Err(format!("{}: {}", path.display(), crate::process::table::LATE)) } else { Ok(()) }
+        };
+        late()?;
         let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path).map_err(|e| format!("{} cannot be opened: {e}", path.display()))?;
+        late()?;
         let meta = file.metadata().map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
         if !meta.is_file() || meta.len() > HOLDER_MOST {
             return Err(format!("{} is not a lock's file", path.display()));
         }
+        late()?;
         let mut bytes = Vec::new();
         file.take(HOLDER_MOST).read_to_end(&mut bytes).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
         if bytes.is_empty() {
@@ -226,6 +245,21 @@ mod tests {
         std::fs::write(&path, &text[..text.len() / 2]).unwrap();
         assert!(Holder::read(&path).is_err(), "cut short");
         assert!(Holder::read(&tmp.path().join("missing")).is_err());
+    }
+
+    /// A holder read past its deadline is an error, never an answer; a FIFO where a lock's file
+    /// should be is refused at once, never waited on.
+    #[test]
+    fn a_holder_is_read_within_its_deadline_and_a_fifo_is_no_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lock");
+        let f = open_file(&path).unwrap();
+        Holder::me(None).unwrap().write(&f, &path).unwrap();
+        assert!(Holder::read_by(&path, Some(std::time::Instant::now() + std::time::Duration::from_secs(5))).is_ok());
+        assert!(Holder::read_by(&path, Some(std::time::Instant::now())).is_err(), "read past its deadline");
+        let fifo = tmp.path().join("fifo");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        assert!(open_file(&fifo).is_err(), "a FIFO opened as a lock's file");
     }
 
     /// A lock's name that is a link is not opened, and a holder is written only into

@@ -25,8 +25,9 @@ pub enum Moment {
 /// the close's one deadline `by`.
 pub fn look(launch: &Launch, leader: Option<(ChildHold, Option<u64>)>, moment: Moment, second: Option<(String, String)>, by: Instant) -> Look {
     let lock = launch.home.join("lock");
-    // Read again each time it is asked: at the scan and before each send (A2, A3).
-    let daemon = Daemon::read(move || crate::host::lock::Holder::read(&lock).map(|h| h.identity()));
+    // Read again each time it is asked: at the scan and before each send (A2, A3), each of its
+    // calls within the close's deadline.
+    let daemon = Daemon::read(move || crate::host::lock::Holder::read_by(&lock, Some(by)).map(|h| h.identity()));
     Look { by: Some(by), ..look_for(std::process::id(), daemon, &launch.marker, leader, moment, second) }
 }
 

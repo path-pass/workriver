@@ -66,7 +66,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     super::where_seeded(data)?;
     // Its machine, named under its lock, which is let go just before `node` takes it: a
     // start that loses changes nothing in the directory.
-    let me = super::claim(data)?.me;
+    let super::Claim { me, tag, .. } = super::claim(data)?;
     super::user::earlier_start_forgotten(data)?;
     let exe = std::env::current_exe().context("this executable cannot be named")?;
     let remembered: Remembered = Arc::default();
@@ -81,7 +81,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
         },
         // The sidecars are told the port `node` bound (0 included: it binds once, after the
         // user's token exists).
-        |h, port| Arc::new(Sidecars::new(super::sidecar_settings(data, port, &exe), h.clone())),
+        |h, port| Arc::new(Sidecars::new(super::sidecar_settings(data, port, &exe, tag), h.clone())),
     )?;
     let (b, stand) = (opened.parts().b, stand.expect("node asked for the stand-ins"));
     // The page machine's role: taken on a new directory, kept on an old one.

@@ -10,7 +10,7 @@ pub mod stand;
 pub mod user;
 
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -40,18 +40,15 @@ pub fn schema() -> Schema {
 /// made for and opens for no other.
 const MACHINE: &str = "machine";
 
-/// The data directory's lock, the one `node` takes (`<data>/lock`): whoever holds it may
-/// change the directory.
-const LOCK: &str = "lock";
-
 /// The file in a seeded data directory that names the directory it was made at: its records
 /// name places under it.
 const SEEDED: &str = "seeded";
 
-/// A data directory held: its lock, and its machine, read or named under it. Dropped, the
-/// lock is let go (`serve` lets it go just before `node` takes it).
+/// A data directory held: its lock, and its machine and its tag (sidecar.md 6.2), read or
+/// made under it. Dropped, the lock is let go (`serve` lets it go just before `node` takes it).
 pub struct Claim {
     pub me: MachineId,
+    pub tag: String,
     _lock: File,
 }
 
@@ -76,13 +73,9 @@ fn publish(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// another daemon or `seed` holds is refused with nothing written.
 pub fn claim(data: &Path) -> anyhow::Result<Claim> {
     workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow::anyhow!("the data directory: {e}"))?;
-    // Opened as `node` opens it.
-    let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(data.join(LOCK)).context("the data directory's lock cannot be opened")?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => anyhow::bail!("another daemon runs on {} (or a seed writes it)", data.display()),
-        Err(TryLockError::Error(e)) => return Err(e).context("the data directory's lock cannot be taken"),
-    }
+    // Taken as `node` takes it, by the same function: a lock that is no regular file is
+    // refused before anything of the directory is written.
+    let lock = node::take_lock(data)?;
     let me = match machine_of(data)? {
         Some(me) => me,
         None => {
@@ -91,7 +84,8 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
             me
         }
     };
-    Ok(Claim { me, _lock: lock })
+    let tag = sidecars::tag(data).map_err(|e| anyhow::anyhow!("the data directory's tag: {e}"))?;
+    Ok(Claim { me, tag, _lock: lock })
 }
 
 /// Refuses a seeded data directory that is not where it was made: its records name places
@@ -159,10 +153,11 @@ pub fn end_file(data: &Path) -> PathBuf {
 /// How the development daemon launches a sidecar, in one place (page.md 21.3: N2.3 changes
 /// how a sidecar is launched, and whichever of the two merges second adapts this alone): this
 /// executable as `host`; the daemon adds `--lock-fd <n>` (the lock the sidecar is born
-/// holding, sidecar.md 2.2) and the instance directory, last.
-pub fn sidecar_settings(data: &Path, port: u16, exe: &Path) -> sidecars::Settings {
+/// holding, sidecar.md 2.2) and the instance directory, last. `tag` is the directory's own
+/// ([`Claim::tag`], sidecar.md 6.2), never a constant.
+pub fn sidecar_settings(data: &Path, port: u16, exe: &Path, tag: String) -> sidecars::Settings {
     let command: Vec<OsString> = vec![exe.into(), "host".into()];
-    sidecars::Settings { data: data.to_path_buf(), port, path: node::login_path(), tag: "workriver-next".into(), command, bounds: Bounds::default() }
+    sidecars::Settings { data: data.to_path_buf(), port, path: node::login_path(), tag, command, bounds: Bounds::default() }
 }
 
 /// The role `host [--lock-fd <n>] <dir>`: a sidecar with the fake adapter, whose harness is
