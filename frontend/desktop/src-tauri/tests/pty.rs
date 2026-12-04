@@ -38,7 +38,7 @@ fn home() -> tempfile::TempDir {
 /// What the document does: a number asked for, then the shell opened under it.
 fn start(p: &Ptys, env: &Env, home: &Path) -> (u64, u32) {
     let n = p.ask();
-    let pid = p.open(n, env, home, SIZE).unwrap();
+    let pid = p.open(n, env, home, SIZE).unwrap().pid;
     (n, pid)
 }
 
@@ -224,7 +224,7 @@ fn an_open_racing_a_close_or_a_forget_leaves_no_shell() {
     let a = p.ask();
     let b = p.ask();
     assert!(p.open(a, &env, home.path(), SIZE).is_err());
-    let pid = p.open(b, &env, home.path(), SIZE).unwrap();
+    let pid = p.open(b, &env, home.path(), SIZE).unwrap().pid;
     assert_eq!(p.current(), Some(b));
     assert!(p.close(b).unwrap().nothing());
     assert!(!there(pid));
@@ -244,7 +244,7 @@ fn an_open_racing_a_close_or_a_forget_leaves_no_shell() {
         let opened = opener.join().unwrap();
         // The close or the forget came first (the open made nothing) or after it (and ended
         // the shell it made): either way nothing is left.
-        if let Ok(pid) = opened {
+        if let Ok(pid) = opened.map(|o| o.pid) {
             assert!(until(Duration::from_secs(3), || !there(pid)), "round {round}: the shell {pid} ended");
         }
         assert_eq!(p.current(), None, "round {round}");

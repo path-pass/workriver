@@ -68,10 +68,17 @@ struct Watched {
     view: u64,
     /// When the top document's own navigation under way has failed, if it has not finished.
     deadline: Option<Instant>,
-    /// The page went to the sign-in path.
+    /// The page went to the sign-in path, and the sign-in page is the view's document.
     sign_in: bool,
-    /// The address the page view last finished loading.
+    /// The top document's own navigation to the sign-in path was decided: the sign-in is asked
+    /// once that navigation commits (the sign-in page is the document), not before (P2-3).
+    sign_in_on_commit: bool,
+    /// The address of the page view's document, as it last committed or finished loading: kept
+    /// across generations while the view lives.
     at: Option<Url>,
+    /// The client's own load that it found to change the fragment alone (`put`): its navigation
+    /// sets no deadline.
+    own: Option<Url>,
 }
 
 #[derive(Default)]
@@ -257,6 +264,7 @@ fn page_navigation(app: &AppHandle, url: &Url) -> bool {
     let facts = action::now();
     tell(json!({"navigation": without_fragment(url)}));
     let c = client(app);
+    let own = lock(&c.watch.w).own.take();
     let Some(port) = *lock(&c.port) else { return false };
     if !core::on_daemons_origin(url, port) || facts.is_some_and(|f| f.new_window) {
         leave(url, facts);
@@ -267,17 +275,36 @@ fn page_navigation(app: &AppHandle, url: &Url) -> bool {
         return true;
     };
     let mut w = lock(&c.watch.w);
-    // A change of the fragment alone stays in the document and finishes nothing.
-    let same_document = url.fragment().is_some() && w.at.as_ref().is_some_and(|at| without_fragment(at) == without_fragment(url));
+    // A change of the fragment alone stays in the document and finishes nothing: one of the
+    // document last committed or loaded, or the client's own that it found to be one (`put`).
+    let same_document = url.fragment().is_some() && (own.as_ref() == Some(url) || w.at.as_ref().is_some_and(|at| without_fragment(at) == without_fragment(url)));
     if !same_document {
         w.deadline = Some(Instant::now() + NAVIGATION_WITHIN);
+        // A navigation decided after the sign-in path's replaces it: no sign-in at its commit.
+        w.sign_in_on_commit = false;
     }
     if url.path() == SIGN_IN && url.query().is_none() && url.fragment().is_none() {
         tell(json!({"sign_in_path": true, "user": f.user}));
-        w.sign_in = true;
+        w.sign_in_on_commit = true;
     }
     c.watch.changed.notify_all();
     true
+}
+
+/// The page view's top document committed at `url` (WebKit's commit, wry's `Started`): it is
+/// the view's document from now on; when it is the sign-in page that the top document's own
+/// navigation went to, the sign-in is asked now (P2-3).
+fn page_committed(app: &AppHandle, url: &Url) {
+    let c = client(app);
+    let port = *lock(&c.port);
+    let mut w = lock(&c.watch.w);
+    w.at = Some(url.clone());
+    let to_sign_in = port.is_some_and(|port| core::on_daemons_origin(url, port)) && url.path() == SIGN_IN && url.query().is_none() && url.fragment().is_none();
+    if std::mem::take(&mut w.sign_in_on_commit) && to_sign_in {
+        tell(json!({"sign_in_committed": true}));
+        w.sign_in = true;
+        c.watch.changed.notify_all();
+    }
 }
 
 fn without_fragment(u: &Url) -> String {
@@ -335,7 +362,7 @@ fn decided(w: &mut Watched, from: Option<u64>) -> Option<u64> {
     if from.is_some_and(|g| g != w.view) {
         return None;
     }
-    *w = Watched { view: w.view + 1, ..Watched::default() };
+    *w = Watched { view: w.view + 1, at: w.at.take(), ..Watched::default() };
     Some(w.view)
 }
 
@@ -402,8 +429,24 @@ fn put(app: &AppHandle, shown: Shown, generation: u64) -> tauri::Result<()> {
                 s.close()?;
             }
             // The client's own load: it has its deadline whatever the page's navigations say
-            // (a failed load is seen even when WebKit says nothing of them), and its waiter.
-            lock(&c.watch.w).deadline = Some(Instant::now() + NAVIGATION_WITHIN);
+            // (a failed load is seen even when WebKit says nothing of them), and its waiter;
+            // but a load that changes the fragment alone of the view's document loads no
+            // document and would never meet one: the page takes the code there itself.
+            let same = app.get_webview(PAGE).is_some_and(|p| {
+                let w = lock(&c.watch.w);
+                [p.url().ok(), w.at.clone()].iter().flatten().any(|u| without_fragment(u) == without_fragment(&url))
+            });
+            {
+                let mut w = lock(&c.watch.w);
+                if same {
+                    w.own = Some(url.clone());
+                } else {
+                    w.deadline = Some(Instant::now() + NAVIGATION_WITHIN);
+                }
+            }
+            if same {
+                tell(json!({"same_document": true}));
+            }
             start_waiter(app, generation);
             match app.get_webview(PAGE) {
                 Some(p) => p.navigate(url)?,
@@ -425,6 +468,9 @@ fn put(app: &AppHandle, shown: Shown, generation: u64) -> tauri::Result<()> {
                         })
                         .on_page_load(move |_, p| {
                             // WebKit reports the top document's loads alone.
+                            if p.event() == PageLoadEvent::Started {
+                                page_committed(&load, p.url());
+                            }
                             if p.event() == PageLoadEvent::Finished {
                                 let c = client(&load);
                                 let mut w = lock(&c.watch.w);
@@ -439,6 +485,7 @@ fn put(app: &AppHandle, shown: Shown, generation: u64) -> tauri::Result<()> {
         }
         Shown::Service(why) => {
             *lock(&c.port) = None;
+            lock(&c.watch.w).at = None;
             tell(json!({"shown": "service", "why": why}));
             if let Some(p) = app.get_webview(PAGE) {
                 p.close()?;
@@ -483,7 +530,9 @@ fn from_terminal(w: &Webview, command: &str) -> Result<(), String> {
 /// an environment or a directory; the shell is the account's login shell in its home. Answers
 /// the new shell's number at once, which the other four commands name, and starts the shell
 /// under it on a thread of its own: its output, or why it did not start, is what `pty_read` of
-/// that number answers. A shell already open is ended first.
+/// that number answers; input and a size for it that come before the shell is there wait for
+/// it (`pty::Ptys::write`, `pty::Ptys::resize`). A shell already open is ended first, and what
+/// was left of it is said as closing says it.
 ///
 /// Not `async`: the number is taken on the main thread, where the terminal document's loads are
 /// told too, so that a document reloaded after this call ends the shell it made, and one reloaded
@@ -495,7 +544,12 @@ fn pty_open(webview: Webview, cols: u16, rows: u16) -> Result<u64, String> {
     let app = webview.app_handle().clone();
     let n = client(&app).ptys.ask();
     tauri::async_runtime::spawn_blocking(move || match client(&app).ptys.open(n, &core::own_env(), &home, pty::Cells { cols, rows }) {
-        Ok(pid) => tell(json!({"shell": n, "pid": pid})),
+        Ok(o) => {
+            if let Some((m, left)) = o.replaced {
+                said_left(m, left);
+            }
+            tell(json!({"shell": n, "pid": o.pid}));
+        }
         Err(e) => tell(json!({"shell_failed": n, "why": e})),
     });
     Ok(n)
@@ -527,14 +581,15 @@ fn pty_resize(webview: Webview, id: u64, cols: u16, rows: u16) -> Result<(), Str
     client(webview.app_handle()).ptys.resize(id, pty::Cells { cols, rows })
 }
 
-/// Ends shell `id`: closing the pane (once an open of it under way has finished).
+/// Ends shell `id`: closing the pane (once an open of it under way has finished). Answers what
+/// was left of it (client.md 4, check 8): `{shell, terminal}`, each true when not ended.
 #[tauri::command]
-async fn pty_close(webview: Webview, id: u64) -> Result<(), String> {
+async fn pty_close(webview: Webview, id: u64) -> Result<Value, String> {
     from_terminal(&webview, "pty_close")?;
     let app = webview.app_handle().clone();
     let left = tauri::async_runtime::spawn_blocking(move || client(&app).ptys.close(id)).await.map_err(|e| e.to_string())??;
     said_left(id, left);
-    Ok(())
+    Ok(json!({"shell": left.shell, "terminal": left.terminal}))
 }
 
 /// Says what closing shell `n` could not end, if anything.

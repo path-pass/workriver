@@ -167,11 +167,12 @@ impl Out {
         Arc::new(Out { s: Mutex::new(OutState::default()), changed: Condvar::new() })
     }
 
-    /// Keeps `bytes` for the document, waiting while too much is kept; once the output has
-    /// ended for the document, they are dropped (the terminal is still read to its end).
+    /// Keeps `bytes` for the document, waiting until they fit within [`OUT_LIMIT`] with what is
+    /// kept (a read larger than the limit waits until nothing is); once the output has ended for
+    /// the document, they are dropped (the terminal is still read to its end).
     fn push(&self, bytes: &[u8]) {
         let mut s = lock(&self.s);
-        while s.end.is_none() && s.kept >= OUT_LIMIT {
+        while s.end.is_none() && s.kept > 0 && s.kept + bytes.len() > OUT_LIMIT {
             s = self.changed.wait(s).unwrap_or_else(PoisonError::into_inner);
         }
         if s.end.is_none() {
@@ -264,6 +265,10 @@ struct Asked {
     wanted: Option<u64>,
     /// The output of the last number asked for.
     out: Option<(u64, Arc<Out>)>,
+    /// The last number whose open has finished, whatever it came to.
+    done: u64,
+    /// The last size given to the wanted number while its open was under way: its shell gets it.
+    size: Option<(u64, Cells)>,
 }
 
 /// What was left of a shell when closing it gave up waiting: what closing could not end.
@@ -281,14 +286,27 @@ impl Left {
     }
 }
 
+/// What opening a shell did: its process, and the shell it replaced with what was left of it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Opened {
+    pub pid: u32,
+    pub replaced: Option<(u64, Left)>,
+}
+
 /// The client's one shell, if any.
 #[derive(Default)]
+///
+/// Locks are taken in one order: `ops`, `now`, `asked`, then a shell's [`Proc`]; the waiter of a
+/// shell takes `now` then its `Proc`, so nothing ends a shell (which waits for its waiter) while
+/// it holds `now`.
 pub struct Ptys {
     /// Opening, closing and forgetting: one at a time.
     ops: Mutex<()>,
     /// The shell there is.
     now: Arc<Mutex<Option<Shell>>>,
     asked: Mutex<Asked>,
+    /// `asked` changed: an open finished, or the wanted number changed.
+    changed: Condvar,
 }
 
 impl Ptys {
@@ -302,30 +320,61 @@ impl Ptys {
         }
         a.wanted = Some(a.last);
         a.out = Some((a.last, Out::new()));
+        self.changed.notify_all();
         a.last
     }
 
     /// Starts shell `number` (asked for with [`Ptys::ask`]), the account's login shell in
-    /// `home` with [`environment`] of `own`, at `size`, after ending the one there was; nothing
-    /// when `number` is no longer wanted. Returns the shell's process.
-    pub fn open(&self, number: u64, own: &Env, home: &Path, size: Cells) -> Result<u32, String> {
+    /// `home` with [`environment`] of `own`, at `size` (or the last size given to it meanwhile),
+    /// after ending the one there was; nothing when `number` is no longer wanted. Until it
+    /// finishes, input for `number` waits and a size is kept ([`Ptys::write`], [`Ptys::resize`]).
+    /// A shell that ended before it could be published is not (its output says it ended).
+    pub fn open(&self, number: u64, own: &Env, home: &Path, size: Cells) -> Result<Opened, String> {
         let _ops = lock(&self.ops);
         let out = {
-            let a = lock(&self.asked);
+            let mut a = lock(&self.asked);
             match &a.out {
                 Some((n, out)) if a.wanted == Some(number) && *n == number => Arc::clone(out),
-                _ => return Err("closed before it started".into()),
+                _ => {
+                    a.done = a.done.max(number);
+                    self.changed.notify_all();
+                    return Err("closed before it started".into());
+                }
             }
         };
-        if let Some(s) = lock(&self.now).take() {
-            end(s);
+        // Taken out first, so that `now` is not held while it ends (its waiter needs it).
+        let before = lock(&self.now).take();
+        let replaced = before.map(|s| (s.number, end(s)));
+        let started = self.start(number, own, home, size, &out);
+        #[cfg(test)]
+        if let Ok((shell, _)) = &started
+            && HOLD_PUBLICATION.get()
+        {
+            // A test's ordering: the shell exits and is reaped before it is published.
+            assert!(shell.proc.wait_reaped(Instant::now() + Duration::from_secs(5)));
         }
-        match self.start(number, own, home, size, &out) {
+        // Published, and the open told finished, at once under both locks: input and a size
+        // see either the open under way or its outcome.
+        let mut slot = lock(&self.now);
+        let mut a = lock(&self.asked);
+        a.done = a.done.max(number);
+        let kept = a.size.take().filter(|(n, _)| *n == number);
+        self.changed.notify_all();
+        match started {
             Ok((shell, pid)) => {
-                *lock(&self.now) = Some(shell);
-                Ok(pid)
+                if let Some((_, cells)) = kept
+                    && let Err(e) = shell.master.resize(cells.pty())
+                {
+                    eprintln!("the terminal's shell {number} keeps its first size: {e}");
+                }
+                // Its waiter retires it only once it is published: one reaped already is not.
+                let gone = if shell.proc.is_reaped() { Some(shell) } else { slot.replace(shell) };
+                drop((a, slot));
+                drop(gone);
+                Ok(Opened { pid, replaced })
             }
             Err(e) => {
+                drop((a, slot));
                 out.finish(Err(e.clone()));
                 Err(e)
             }
@@ -403,18 +452,37 @@ impl Ptys {
         out.take()
     }
 
-    /// Writes `bytes` to shell `number`.
+    /// Writes `bytes` to shell `number`; while its open is under way, once it finished.
     pub fn write(&self, number: u64, bytes: &[u8]) -> Result<(), String> {
-        let writer = lock(&self.now).as_ref().filter(|s| s.number == number).map(|s| Arc::clone(&s.writer)).ok_or("no such shell")?;
+        let writer = loop {
+            let now = lock(&self.now);
+            if let Some(s) = now.as_ref().filter(|s| s.number == number) {
+                break Arc::clone(&s.writer);
+            }
+            let a = lock(&self.asked);
+            drop(now);
+            if a.wanted != Some(number) || a.done >= number {
+                return Err("no such shell".into());
+            }
+            drop(self.changed.wait(a).unwrap_or_else(PoisonError::into_inner));
+        };
         let mut w = lock(&writer);
         w.write_all(bytes).and_then(|()| w.flush()).map_err(|e| e.to_string())
     }
 
-    /// Gives shell `number`'s terminal `size` (the shell is told, `SIGWINCH`).
+    /// Gives shell `number`'s terminal `size` (the shell is told, `SIGWINCH`); while its open is
+    /// under way, the size is kept for it.
     pub fn resize(&self, number: u64, size: Cells) -> Result<(), String> {
         let now = lock(&self.now);
-        let s = now.as_ref().filter(|s| s.number == number).ok_or("no such shell")?;
-        s.master.resize(size.pty()).map_err(|e| e.to_string())
+        if let Some(s) = now.as_ref().filter(|s| s.number == number) {
+            return s.master.resize(size.pty()).map_err(|e| e.to_string());
+        }
+        let mut a = lock(&self.asked);
+        if a.wanted != Some(number) || a.done >= number {
+            return Err("no such shell".into());
+        }
+        a.size = Some((number, size));
+        Ok(())
     }
 
     /// Ends shell `number`, once an open of it under way has finished: closing the pane.
@@ -424,6 +492,7 @@ impl Ptys {
             let mut a = lock(&self.asked);
             if a.wanted == Some(number) {
                 a.wanted = None;
+                self.changed.notify_all();
             }
             if let Some((n, out)) = &a.out
                 && *n == number
@@ -448,6 +517,7 @@ impl Ptys {
     pub fn forget(&self) -> u64 {
         let mut a = lock(&self.asked);
         a.wanted = None;
+        self.changed.notify_all();
         if let Some((_, out)) = &a.out {
             out.finish(Ok(()));
         }
@@ -512,7 +582,8 @@ fn reap(now: &Mutex<Option<Shell>>, number: u64, gets: mpsc::Receiver<Arc<Proc>>
 }
 
 /// Copies the terminal's output to `out` until nothing holds the terminal: a document that
-/// stopped reading leaves it to be read and dropped.
+/// stopped reading leaves it to be read and dropped. A read that fails (the library already
+/// takes the terminal's ordinary hang-up for its end) is the document's error, not an end.
 fn pump(mut reader: Box<dyn Read + Send>, out: &Out) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -520,7 +591,10 @@ fn pump(mut reader: Box<dyn Read + Send>, out: &Out) {
             Ok(0) => break,
             Ok(n) => out.push(&buf[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            Err(e) => {
+                out.finish(Err(format!("the terminal's output cannot be read: {e}")));
+                break;
+            }
         }
     }
     drop(reader);
@@ -575,6 +649,12 @@ fn end(s: Shell) -> Left {
     drop(master);
     let released = out.wait_released(deadline.max(Instant::now() + KILLED_WITHIN));
     Left { shell: !proc.is_reaped(), terminal: !released }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Holds [`Ptys::open`] on its thread until its shell is reaped, before it is published.
+    static HOLD_PUBLICATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -633,5 +713,133 @@ mod tests {
         let out = Out::new();
         out.finish(Err("no shell".into()));
         assert_eq!(out.take(), Err("no shell".into()));
+    }
+}
+
+/// The schedules of C2's second review: a shell's readiness, its publication and replacement,
+/// the output's bound and a failed read.
+#[cfg(test)]
+mod schedules {
+    use super::*;
+
+    const SIZE: Cells = Cells { cols: 80, rows: 24 };
+
+    fn env(home: &Path, shell: &str) -> Env {
+        [("HOME", home.as_os_str()), ("ZDOTDIR", home.as_os_str()), ("PATH", "/usr/bin:/bin".as_ref()), ("SHELL", shell.as_ref())].into_iter().map(|(k, v)| (k.into(), v.into())).collect()
+    }
+
+    /// A home with a zsh profile that sets a known prompt and nothing else.
+    fn home() -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(".zshrc"), "PROMPT='wr> '\nunsetopt PROMPT_SP\n").unwrap();
+        home
+    }
+
+    fn read_until(p: &Ptys, n: u64, want: &str) -> String {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut seen = String::new();
+        while !seen.contains(want) {
+            assert!(Instant::now() < until, "{want:?} did not come; seen {seen:?}");
+            match p.read(n).unwrap() {
+                Some(b) => seen.push_str(&String::from_utf8_lossy(&b)),
+                None => panic!("the output ended before {want:?}; seen {seen:?}"),
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn uneven_reads_keep_no_more_than_the_limit() {
+        let o = Out::new();
+        for _ in 0..3 {
+            o.push(&vec![0; 64 * 1024]);
+        }
+        o.push(&vec![0; 64 * 1024 - 1]);
+        let (sent, got) = mpsc::channel();
+        let other = Arc::clone(&o);
+        let t = std::thread::spawn(move || {
+            other.push(&vec![0; 64 * 1024]);
+            let _ = sent.send(());
+        });
+        let _ = got.recv_timeout(Duration::from_millis(250));
+        let kept = lock(&o.s).kept;
+        // Read, the waiting push goes on, still within the limit.
+        let first = o.take().unwrap().unwrap().len();
+        t.join().unwrap();
+        assert!(kept <= OUT_LIMIT, "{kept} bytes kept, limit {OUT_LIMIT}");
+        assert_eq!(first, 4 * 64 * 1024 - 1);
+        assert!(lock(&o.s).kept <= OUT_LIMIT);
+        assert_eq!(o.take().unwrap().unwrap().len(), 64 * 1024);
+    }
+
+    #[test]
+    fn input_and_a_size_given_while_the_shell_starts_reach_it() {
+        let h = home();
+        let p = Arc::new(Ptys::default());
+        let n = p.ask();
+        // A size given before the shell is there is kept for it; input waits for it.
+        assert_eq!(p.resize(n, Cells { cols: 100, rows: 30 }), Ok(()));
+        let q = Arc::clone(&p);
+        let typed = std::thread::spawn(move || q.write(n, b"stty size; echo $((6*7))\r"));
+        std::thread::sleep(Duration::from_millis(100));
+        p.open(n, &env(h.path(), "/bin/zsh"), h.path(), SIZE).unwrap();
+        assert_eq!(typed.join().unwrap(), Ok(()));
+        let seen = read_until(&p, n, "42\r\n");
+        assert!(seen.contains("30 100\r\n"), "{seen:?}");
+        p.close(n).unwrap();
+        // Input for a shell closed before it started is refused, and waits for nothing.
+        let m = p.ask();
+        let q = Arc::clone(&p);
+        let typed = std::thread::spawn(move || q.write(m, b"x"));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(p.close(m).is_err());
+        assert!(typed.join().unwrap().is_err());
+        assert!(p.open(m, &env(h.path(), "/bin/zsh"), h.path(), SIZE).is_err());
+        assert!(p.resize(m, SIZE).is_err());
+    }
+
+    #[test]
+    fn a_shell_reaped_before_it_is_published_is_not_current() {
+        let h = tempfile::tempdir().unwrap();
+        let p = Ptys::default();
+        let n = p.ask();
+        HOLD_PUBLICATION.set(true);
+        let opened = p.open(n, &env(h.path(), "/usr/bin/true"), h.path(), SIZE);
+        HOLD_PUBLICATION.set(false);
+        assert!(opened.is_ok(), "{opened:?}");
+        assert_eq!(p.current(), None);
+        assert!(p.close(n).is_err(), "nothing to close");
+    }
+
+    #[test]
+    fn replacing_a_shell_at_its_prompt_is_quick_and_says_what_was_left() {
+        let h = home();
+        let p = Ptys::default();
+        let e = env(h.path(), "/bin/zsh");
+        let n = p.ask();
+        p.open(n, &e, h.path(), SIZE).unwrap();
+        read_until(&p, n, "wr> ");
+        let m = p.ask();
+        let start = Instant::now();
+        let opened = p.open(m, &e, h.path(), SIZE).unwrap();
+        let took = start.elapsed();
+        p.close(m).unwrap();
+        assert!(took < GRACE, "replacing took {took:?}");
+        assert_eq!(opened.replaced, Some((n, Left::default())));
+    }
+
+    #[test]
+    fn a_failed_read_of_the_terminal_reaches_the_document() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("fixture read failure"))
+            }
+        }
+        let out = Out::new();
+        pump(Box::new(Broken), &out);
+        let got = out.take();
+        assert!(matches!(&got, Err(e) if e.contains("fixture read failure")), "{got:?}");
+        assert!(lock(&out.s).released, "and the terminal is let go");
     }
 }

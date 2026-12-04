@@ -30,7 +30,7 @@ function pending() {
   return { p, ok, no }
 }
 
-function harness({ realParser = false, holdWrites = false, holdDraws = false } = {}) {
+function harness({ realParser = false, holdWrites = false, holdDraws = false, holdFrame = false, absentHook = false, answers = {}, refused = {} } = {}) {
   const nodes = new Map()
   const listeners = new Map()
   const calls = []
@@ -38,6 +38,7 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false } =
   const reads = []
   const writes = []
   const draws = []
+  const frames = []
   const element = id => {
     if (!nodes.has(id)) nodes.set(id, { clientHeight: 240, dataset: {}, addEventListener: (type, fn, capture) => listeners.set(`${id}.${type}${capture ? '.capture' : ''}`, fn) })
     return nodes.get(id)
@@ -60,6 +61,8 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false } =
         writes.push(w)
         return w.p
       }
+      if (name in refused) return Promise.reject(refused[name])
+      if (name in answers) return Promise.resolve(answers[name])
       return Promise.resolve(name === 'pane_set' ? { pane: args.pane } : undefined)
     },
   }
@@ -71,7 +74,7 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false } =
     shown = []
     resets = 0
     userFns = []
-    _core = { coreService: { onUserInput: fn => this.userFns.push(fn) } }
+    _core = absentHook ? undefined : { coreService: { onUserInput: fn => this.userFns.push(fn) } }
     parser = { registerOscHandler() {} }
     constructor() {
       if (realParser) {
@@ -82,7 +85,9 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false } =
     onData(fn) {
       this.dataFn = fn
     }
-    onBinary() {}
+    onBinary(fn) {
+      this.binaryFn = fn
+    }
     open() {}
     loadAddon() {}
     focus() {}
@@ -121,7 +126,7 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false } =
     ResizeObserver: class {
       observe() {}
     },
-    requestAnimationFrame: f => setImmediate(f),
+    requestAnimationFrame: f => (holdFrame ? frames.push(f) : setImmediate(f)),
     cancelAnimationFrame() {},
     queueMicrotask,
     setImmediate,
@@ -136,6 +141,7 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false } =
     reads,
     writes,
     draws,
+    frames,
     named,
     term: () => window.terminal,
     real: () => real,
@@ -397,4 +403,146 @@ test('the registered handlers each call their document guard before anything els
       assert.ok(body.startsWith(`from_${view}(&webview, "${name}")?;`), name)
     }
   }
+})
+
+// ---- C2's second review ------------------------------------------------------------------
+
+test('input while the close waits for the last draw opens no hidden shell', async () => {
+  const h = harness({ holdDraws: true })
+  await h.begin()
+  await h.opened(7)
+  await h.output('last printable output')
+  const closed = h.click('close')
+  h.term().type('k')
+  h.draws.shift()()
+  await closed
+  await turn()
+  assert.equal(h.named('pty_open').length, 1)
+  assert.deepEqual(h.written(), [])
+})
+
+test('a close before the open frame runs cancels the shell it would start', async () => {
+  const h = harness({ holdFrame: true })
+  await h.click('toggle')
+  await h.click('close')
+  h.frames.shift()()
+  await turn()
+  assert.equal(h.named('pty_open').length, 0)
+  // Opened again by the user, it starts one.
+  await h.click('toggle')
+  h.frames.shift()()
+  await turn()
+  assert.equal(h.named('pty_open').length, 1)
+})
+
+test('an open answered while the pane closes is closed, and nothing reopens it', async () => {
+  const h = harness({ holdFrame: true })
+  await h.click('toggle')
+  h.frames.shift()()
+  await turn()
+  const closed = h.click('close')
+  h.term().type('x')
+  await closed
+  await h.opened(7)
+  for (const f of h.frames.splice(0)) f()
+  await turn()
+  assert.equal(h.named('pty_open').length, 1)
+  assert.deepEqual(h.named('pty_close').map(a => a.id), [7])
+  assert.deepEqual(h.written(), [])
+})
+
+test('without the input hook, a binary mouse report neither opens a shell nor is sent', async () => {
+  const h = harness({ absentHook: true })
+  await h.begin()
+  await h.opened(1)
+  h.term().binaryFn('m')
+  await turn()
+  assert.deepEqual(h.written(), [])
+  await h.eof()
+  h.term().dataFn('a')
+  assert.equal(h.named('pty_open').length, 1)
+  h.term().binaryFn('m')
+  await turn()
+  assert.equal(h.named('pty_open').length, 1)
+  // A paste is the document's own event, and still the user's.
+  h.paste('p')
+  await turn()
+  assert.equal(h.named('pty_open').length, 2)
+})
+
+test('with the input hook, a binary mouse report reaches the running shell', async () => {
+  const h = harness()
+  await h.begin()
+  await h.opened(1)
+  h.term().binaryFn('\x1b[M !!')
+  await turn()
+  assert.deepEqual(h.written(), [[1, '\x1b[M !!']])
+})
+
+test('the terminal\'s replies wait in a bounded room while the shell takes no input, in order with the user\'s', async () => {
+  const h = harness({ realParser: true, holdWrites: true })
+  try {
+    await h.begin()
+    await h.opened(7)
+    // The shell asks for its cursor 2000 times and reads nothing (its first write never ends).
+    await h.output('\x1b[6n'.repeat(2000))
+    await until(() => h.named('pty_write').length >= 1)
+    await new Promise(done => setTimeout(done, 200))
+    h.term().type('k')
+    await turn()
+    // Let the writes go, one at a time.
+    for (let i = 0; i < 400 && h.writes.length; i++) {
+      h.writes.shift().ok()
+      await turn()
+      await turn()
+    }
+    const all = h.written().map(([, s]) => s).join('')
+    const replies = all.split('\x1b[1;1R').length - 1
+    assert.ok(replies >= 1 && replies * 6 <= 6 + 1024, `${replies} replies kept`)
+    assert.ok(all.endsWith('k'), 'the user\'s key after them, never dropped')
+    assert.equal(all.replaceAll('\x1b[1;1R', ''), 'k')
+    // Taking input again, the shell gets its replies again.
+    await h.output('\x1b[6n')
+    await until(() => h.writes.length > 0)
+    h.writes.shift().ok()
+    await turn()
+    assert.ok(h.written().map(([, s]) => s).join('').endsWith('k\x1b[1;1R'))
+  } finally {
+    h.dispose()
+  }
+})
+
+test('input the client refuses is said in the pane, not lost silently', async () => {
+  const h = harness({ holdWrites: true })
+  await h.begin()
+  await h.opened(7)
+  h.term().type('a')
+  await turn()
+  h.writes.shift().no('Input/output error (os error 5)')
+  await turn()
+  assert.ok(h.term().shown.at(-1).includes('terminal.unsent: Input/output error'), h.term().shown.at(-1))
+  // The shell is still the current one: the next key goes to it.
+  h.term().type('b')
+  await turn()
+  assert.deepEqual(h.named('pty_write').map(a => a.id), [7, 7])
+})
+
+test('a size the client refuses is said in the pane', async () => {
+  const h = harness({ refused: { pty_resize: 'no such shell' } })
+  await h.begin()
+  h.term().cols = 100
+  await h.opened(7)
+  await turn()
+  assert.deepEqual(h.named('pty_resize').map(a => [a.id, a.cols]), [[7, 100]])
+  assert.ok(h.term().shown.at(-1).includes('terminal.unsent: no such shell'), h.term().shown.at(-1))
+})
+
+test('closing says in the pane what of the shell was left', async () => {
+  const h = harness({ answers: { pty_close: { shell: false, terminal: true } } })
+  await h.begin()
+  await h.opened(7)
+  await h.click('close')
+  await turn()
+  assert.ok(h.term().shown.some(s => s.includes('terminal.left_terminal')), JSON.stringify(h.term().shown))
+  assert.ok(!h.term().shown.some(s => s.includes('terminal.left_shell')))
 })
