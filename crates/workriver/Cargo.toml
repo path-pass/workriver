@@ -58,6 +58,8 @@ tokio-stream = { version = "0.1.19", features = ["sync"] }
 rust-embed = { version = "8.14.0", features = ["mime-guess", "debug-embed"] }
 mime_guess = "2.0.5"
 sha2 = "0.11.1"
+hmac = "0.13.0"
+subtle = "2.6.1"
 notify-debouncer-mini = "0.7.0"
 ureq = { version = "3.5.2", default-features = false, features = ["json"] }
 tracing = "0.1.44"

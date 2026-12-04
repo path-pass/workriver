@@ -626,9 +626,13 @@ pub fn sign_out<B: AccessStore>(b: &B, me: &MachineId, secret: &str) -> Result<b
 /// A new instance of the daemon starts (page.md 21.2 rule 2 point 4): every session of the
 /// page ends, whoever held it. A session lives no longer than the instance that issued it, so
 /// a token a later listener at the same address read is worthless once the user's daemon is
-/// back. Returns how many ended.
-pub fn end_sessions<B: AccessStore>(b: &B, me: &MachineId) -> Result<usize, Error> {
-    b.write(&Side::Machine(me.clone()), |unit| Ok(b.end_sessions(unit, "the daemon started again")?))
+/// back. `admit` (the start's own check, L2's case) is read in the same unit first: refused,
+/// nothing ends and its refusal is returned. Returns how many ended.
+pub fn end_sessions<B: AccessStore>(b: &B, me: &MachineId, admit: impl Fn(&B::View<'_>) -> Result<(), Error>) -> Result<usize, Error> {
+    b.write(&Side::Machine(me.clone()), |unit| {
+        admit(B::view(unit))?;
+        Ok(b.end_sessions(unit, "the daemon started again")?)
+    })
 }
 
 /// Why an agent's tokens end.

@@ -573,7 +573,8 @@ pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'
 
 /// Where a reading of [`of_project`] stands: after a request, by its intent's rank and its own
 /// id, among the intents ranked by `epoch` when the reading began. The key is whole: it does
-/// not name the intent, so a request moved or removed since leaves the reading where it was.
+/// not name the intent, so a request whose intent moved since leaves the reading where it was;
+/// one no longer of the project is the invalid-position refusal (`work::anchor_gone`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectAt {
     pub rank: i64,
@@ -589,6 +590,16 @@ pub struct ProjectAt {
 pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&ProjectAt>, limit: u32) -> Result<Page<MergeView, ProjectAt>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadMerges, &Target::project(project))?;
+    if let Some(a) = at {
+        let intent = b.request(O, view, &a.request)?.map(|r| r.intent);
+        let of_project = match intent {
+            Some(i) => work::intent(b, view, &i)?.is_some_and(|i| &i.project == project),
+            None => false,
+        };
+        if !of_project {
+            return Err(work::anchor_gone());
+        }
+    }
     let limit = clamp(limit);
     let want = limit as usize + 1;
     let epoch = match at {

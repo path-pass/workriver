@@ -815,7 +815,7 @@ fn limits_are_clamped() {
         let bad = get(s.port, &format!("{path}{sep}limit=many"), &user);
         assert_eq!((bad.status, bad.code().as_str()), (422, "http.bad_limit"), "{path}");
         let bad = get(s.port, &format!("{path}{sep}after=zz"), &user);
-        assert_eq!((bad.status, bad.code().as_str()), (422, "http.bad_position"), "{path}");
+        assert_eq!((bad.status, bad.code().as_str()), (422, "position.invalid"), "{path}");
     }
     // The bounds: merges 50 a page, the ended intents 50, the sidebar 200.
     for n in 0..55 {
@@ -1260,6 +1260,20 @@ fn what_a_close_found_is_r19s_part_alone() {
 }
 
 #[test]
+fn a_close_outcome_that_cannot_be_read_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let path = format!("/api/agents/{}", fx.worker_id.as_str());
+    assert!(ok(get(s.port, &path, &user))["agent"]["close_outcome"].is_object());
+    for damaged in ["incomplete record", r#"{"ended": [], "alive": []}"#, r#"{"ended": [{"pid": "x"}], "alive": [], "unverifiable": []}"#] {
+        assert_eq!(store(&fx).execute("UPDATE agent SET close_outcome = ?2 WHERE id = ?1", [fx.worker_id.as_str(), damaged]).unwrap(), 1);
+        let a = get(s.port, &path, &user);
+        assert_eq!((a.status, a.json()["refused"]["kind"].clone()), (500, json!("broken")), "{damaged}: {}", a.body);
+        // R12 alone does not read the part, so it is not refused for it.
+        assert_eq!(get(s.port, &path, &fx.worker).status, 200, "{damaged}");
+    }
+}
+
+#[test]
 fn each_part_by_its_row_for_four_callers() {
     let (fx, s, user) = served();
     let i = &fx.team.intent;
@@ -1470,6 +1484,34 @@ fn a_session_lives_no_longer_than_the_daemon_that_issued_it() {
     ok(get(again.port, "/api/session", &session(&again)));
 }
 
+/// Each `open` has its own page, kept until its code is used: a second `open` leaves the
+/// first's page for a browser that has not read it yet; the exchange of a code removes its
+/// page, and only its.
+#[test]
+fn each_open_has_its_own_page_until_its_code_is_used() {
+    let (_fx, s, _) = served();
+    let bin = TempDir::new().unwrap();
+    let log = bin.path().join("opened");
+    for name in ["open", "xdg-open"] {
+        let f = bin.path().join(name);
+        std::fs::write(&f, format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
+    for _ in 0..2 {
+        let (good, _, err) = run(&["open", "--data", s.data.to_str().unwrap()], &[("WORKRIVER_USER", "1"), ("PATH", &path)]);
+        assert!(good, "{err}");
+    }
+    let pages: Vec<PathBuf> = std::fs::read_to_string(&log).unwrap().lines().map(PathBuf::from).collect();
+    assert_eq!(pages.len(), 2);
+    assert!(pages[0] != pages[1] && pages.iter().all(|p| p.exists()), "an open removed another's page: {pages:?}");
+    let text = std::fs::read_to_string(&pages[0]).unwrap();
+    let code = text.split("#code=").nth(1).and_then(|c| c.split('"').next()).unwrap().to_string();
+    ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())));
+    assert!(!pages[0].exists(), "the used code's page stays");
+    assert!(pages[1].exists(), "another code's page went with it");
+}
+
 #[test]
 fn only_the_standing_token_issues_a_code() {
     let (fx, s, user) = served();
@@ -1496,6 +1538,21 @@ fn a_store_whose_page_machine_is_another_is_refused() {
     let err = Serve::with(&fx.data, &[("WORKRIVER_USER", "1")]).err().expect("refused");
     assert!(err.contains("page machine is machine"), "{err}");
     assert!(!fx.data.join("user/token").exists() && !fx.data.join("user/instance").exists(), "nothing written");
+}
+
+/// A start refused at L2 changes nothing: the sessions of the start before are not ended.
+#[test]
+fn a_start_refused_at_l2_ends_no_session() {
+    let (fx, s, _) = served();
+    let page = session(&s);
+    drop(s);
+    let live = || store(&fx).query_row("SELECT count(*) FROM token WHERE secret = ?1 AND ended_at IS NULL", [page.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(live(), 1);
+    let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
+    store(&fx).execute("INSERT INTO hub(id, owner, created_at, n, machine_id, how) SELECT ?1, owner, created_at, n + 1, ?2, how FROM hub ORDER BY n DESC LIMIT 1", [workriver_unit::new_id(), other.as_str().to_string()]).unwrap();
+    let err = Serve::with(&fx.data, &[("WORKRIVER_USER", "1")]).err().expect("refused");
+    assert!(err.contains("L2 refuses"), "{err}");
+    assert_eq!(live(), 1, "the refused start ended the session of the start before");
 }
 
 // --- the change stream ---
@@ -1553,7 +1610,7 @@ fn a_position_is_of_its_list_its_place_and_its_reading() {
     let merges = next(&format!("/api/projects/{p}/merges?limit=1"));
     let bad = |path: String| {
         let a = get(s.port, &path, &user);
-        assert_eq!((a.status, a.code().as_str()), (422, "http.bad_position"), "{path}: {}", a.body);
+        assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
     };
     bad(format!("/api/projects/{p}/intents?state=ended&after={sidebar}"));
     bad(format!("/api/projects/{}/sidebar?after={sidebar}", fx.ended_project.as_str()));
@@ -1580,15 +1637,72 @@ fn a_position_is_of_its_list_its_place_and_its_reading() {
     }
 }
 
+/// A position whose anchor is gone (its row removed, as a whole content replaced by a sync
+/// can remove one) is the invalid-position refusal: never a restart, never a page that goes
+/// on as if it were there.
 #[test]
-fn an_agent_gone_between_two_pages_restarts_nothing() {
+fn a_position_whose_anchor_is_gone_is_refused() {
     let (fx, s, user) = served();
-    let p = fx.w.project.as_str();
-    let first = ok(get(s.port, &format!("/api/agents?project={p}&state=live&limit=2"), &user));
-    let seen = ids(first["items"].as_array().unwrap());
-    store(&fx).execute("DELETE FROM agent WHERE id = ?1", [seen[1].as_str()]).unwrap();
-    let rest = ids(&walk(&s, &format!("/api/agents?project={p}&state=live&after={}", first["next"].as_str().unwrap()), &user, 50));
-    assert!(!rest.contains(&seen[0]), "the list started again: {rest:?}");
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    for (path, table) in [
+        (format!("/api/agents?project={p}&state=live"), "agent"),
+        (format!("/api/intents/{i}/tasks"), "task"),
+        (format!("/api/projects/{p}/sidebar"), "intent"),
+        (format!("/api/projects/{p}/merges"), "merge_request"),
+    ] {
+        let first = ok(get(s.port, &format!("{path}{}limit=1", if path.contains('?') { "&" } else { "?" }), &user));
+        let next = first["next"].as_str().unwrap_or_else(|| panic!("{path} goes on")).to_string();
+        let anchor = ids(first["items"].as_array().unwrap()).pop().unwrap();
+        let c = store(&fx);
+        c.execute_batch(&format!("CREATE TABLE IF NOT EXISTS kept_{table} AS SELECT * FROM {table} WHERE 0")).unwrap();
+        c.execute(&format!("INSERT INTO kept_{table} SELECT * FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap();
+        assert_eq!(c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap(), 1, "{table}");
+        let a = get(s.port, &format!("{path}{}after={next}", if path.contains('?') { "&" } else { "?" }), &user);
+        assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
+        // Put back, the same position goes on.
+        c.execute(&format!("INSERT INTO {table} SELECT * FROM kept_{table} WHERE id = ?1"), [anchor.as_str()]).unwrap();
+        let a = get(s.port, &format!("{path}{}after={next}", if path.contains('?') { "&" } else { "?" }), &user);
+        assert_eq!(a.status, 200, "{path}: {}", a.body);
+    }
+}
+
+/// The text of a position as a client could make it: its list, its place and a key, well
+/// formed, never given by the service.
+fn forged(list: &str, place: &str, key: Value) -> String {
+    json!([list, place, key]).to_string().bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A position is only one the service gave: one made by a client, however well formed and
+/// whatever row it names, is the invalid-position refusal, never a page that skips rows or
+/// says it is the end.
+#[test]
+fn a_position_the_service_did_not_give_is_refused() {
+    let (fx, s, user) = served();
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    // Each made two ways: the text alone, and the text with a tag of the right length that
+    // the service did not make.
+    let bad = |path: String| {
+        for path in [path.clone(), format!("{path}{}", "00".repeat(16))] {
+            let a = get(s.port, &path, &user);
+            assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
+        }
+    };
+    let tasks = walk(&s, &format!("/api/intents/{i}/tasks"), &user, 500);
+    let last = tasks.last().unwrap();
+    bad(format!("/api/intents/{i}/tasks?after={}", forged("tasks", i, json!([last["no"], last["id"]]))));
+    let intents = walk(&s, &format!("/api/projects/{p}/sidebar"), &user, 50);
+    let one = &intents[0];
+    bad(format!("/api/projects/{p}/sidebar?after={}", forged("sidebar", p, json!([one["rank"], one["no"], one["id"], 0]))));
+    let agents = walk(&s, &format!("/api/agents?project={p}&state=live"), &user, 200);
+    bad(format!("/api/agents?project={p}&state=live&after={}", forged("agents:live", p, json!(["9999-12-31 23:59:59", agents[0]["id"]]))));
+    // A conversation's, of its place and page machine, at the oldest message there is.
+    let h = hub(&s, &user);
+    let (n, machine) = h.split_once(':').unwrap();
+    let cursor: String = "p|1".bytes().map(|b| format!("{b:02x}")).collect();
+    bad(format!("/api/chat?place=project:{p}&hub={h}&before={}", forged("chat", &format!("project:{p}||{n}:{machine}"), json!(cursor))));
+    // The positions it gave still go on.
+    let page = ok(get(s.port, &format!("/api/intents/{i}/tasks?limit=1"), &user));
+    assert_eq!(get(s.port, &format!("/api/intents/{i}/tasks?after={}", page["next"].as_str().unwrap()), &user).status, 200);
 }
 
 #[test]
@@ -1657,8 +1771,18 @@ fn a_page_holds_500_tasks_and_every_nested_list_goes_on() {
         // Its position is of that task and that list.
         let other = if task == &t { &r } else { &t };
         let a = get(s.port, &format!("/api/tasks/{}/{list}?after={}", other.as_str(), part["next"].as_str().unwrap()), &user);
-        assert_eq!(a.code(), "http.bad_position", "{list}");
+        assert_eq!(a.code(), "position.invalid", "{list}");
         assert_eq!(get(s.port, &format!("/api/tasks/{}/{list}", task.as_str()), &fx.other_worker).status, 403, "{list}");
+        // Its anchor gone, the same position is refused.
+        let table = match list {
+            "evidence" => "evidence",
+            "notes" => "note",
+            _ => "finding",
+        };
+        let anchor = ids(part["items"].as_array().unwrap()).pop().unwrap();
+        assert_eq!(store(&fx).execute(&format!("DELETE FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap(), 1);
+        let a = get(s.port, &format!("/api/tasks/{}/{list}?after={}", task.as_str(), part["next"].as_str().unwrap()), &user);
+        assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{list}: {}", a.body);
     }
 }
 
@@ -1681,6 +1805,24 @@ fn w24_marks_the_place_read() {
     // A lower mark leaves it where it is.
     ok(mark(top - 1));
     assert_eq!(upto(), Some(top));
+}
+
+/// W24 is written only while this daemon is the serving page machine, read in the unit that
+/// writes: once the recorded page machine is another, a mark under the page machine the store
+/// now names is refused and nothing is written.
+#[test]
+fn w24_is_refused_once_this_is_no_longer_the_page_machine() {
+    let (fx, s, user) = served();
+    let i = fx.team.intent.as_str();
+    let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
+    store(&fx).execute("INSERT INTO hub(id, owner, created_at, n, machine_id, how) SELECT ?1, owner, created_at, n + 1, ?2, how FROM hub ORDER BY n DESC LIMIT 1", [workriver_unit::new_id(), other.as_str().to_string()]).unwrap();
+    let h = hub(&s, &user);
+    assert!(h.ends_with(other.as_str()), "the store names the other machine: {h}");
+    let a = post(s.port, "/api/chat/read", &user, &json!({"place": format!("intent:{i}"), "upto": 1, "hub": h}));
+    assert_eq!((a.status, a.code().as_str()), (422, "projects.not_the_page_machine"), "{}", a.body);
+    assert_eq!(a.json()["refused"]["params"]["row"], json!("W24"));
+    let rows: i64 = store(&fx).query_row("SELECT count(*) FROM chat_read", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 0, "a read position was written");
 }
 
 #[test]

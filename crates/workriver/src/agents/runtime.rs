@@ -112,6 +112,12 @@ impl Process {
     fn json(&self) -> serde_json::Value {
         serde_json::json!({ "pid": self.pid, "start": self.start, "marker": self.marker })
     }
+
+    /// The process [`Process::json`] wrote; none for anything else.
+    fn of_json(v: &serde_json::Value) -> Option<Process> {
+        let o = v.as_object().filter(|o| o.len() == 3)?;
+        Some(Process { pid: u32::try_from(o.get("pid")?.as_u64()?).ok()?, start: o.get("start")?.as_str()?.to_string(), marker: o.get("marker")?.as_str()?.to_string() })
+    }
 }
 
 /// What a close found, in runtime.md 5's three kinds (data.md 6.2, `close_outcome`).
@@ -128,8 +134,22 @@ pub struct CloseOutcome {
 impl CloseOutcome {
     /// As `agent.close_outcome` keeps it.
     pub fn json(&self) -> String {
+        self.value().to_string()
+    }
+
+    /// As the API answers it: the same three lists.
+    pub fn value(&self) -> serde_json::Value {
         let list = |v: &[Process]| v.iter().map(Process::json).collect::<Vec<_>>();
-        serde_json::json!({ "ended": list(&self.ended), "alive": list(&self.alive), "unverifiable": list(&self.unverifiable) }).to_string()
+        serde_json::json!({ "ended": list(&self.ended), "alive": list(&self.alive), "unverifiable": list(&self.unverifiable) })
+    }
+
+    /// The outcome [`CloseOutcome::json`] kept; none for any other text (a damaged record),
+    /// which a reader takes for a broken store, never for data.
+    pub fn of_json(text: &str) -> Option<CloseOutcome> {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let o = v.as_object().filter(|o| o.len() == 3)?;
+        let list = |k: &str| o.get(k)?.as_array()?.iter().map(Process::of_json).collect::<Option<Vec<_>>>();
+        Some(CloseOutcome { ended: list("ended")?, alive: list("alive")?, unverifiable: list("unverifiable")? })
     }
 }
 

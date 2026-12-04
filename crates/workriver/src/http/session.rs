@@ -36,8 +36,9 @@ use crate::ids;
 
 /// The proof of this start of the daemon (rule 2, who receives the credential): SHA-256 over
 /// a fixed label, the instance's secret, the port the listener serves on and the nonce the
-/// command line chose, in hex. The command line computes it from the secret file and compares.
-pub fn proof(secret: &str, port: u16, nonce: &str) -> String {
+/// command line chose. The listener answers it in hex; the command line computes it from the
+/// secret file and compares the bytes in constant time.
+pub fn proof_bytes(secret: &str, port: u16, nonce: &str) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(b"workriver instance proof\0");
     h.update(secret.as_bytes());
@@ -45,7 +46,22 @@ pub fn proof(secret: &str, port: u16, nonce: &str) -> String {
     h.update(port.to_be_bytes());
     h.update(b"\0");
     h.update(nonce.as_bytes());
-    ids::hex(&h.finalize())
+    h.finalize().into()
+}
+
+/// [`proof_bytes`] in hex, as the listener answers it.
+pub fn proof(secret: &str, port: u16, nonce: &str) -> String {
+    ids::hex(&proof_bytes(secret, port, nonce))
+}
+
+/// The name of the page `open` writes for `code` in the private directory (`open-<name>.html`):
+/// a hash of the code, so that the exchange removes the page of the code it used, and the
+/// name tells nothing of the code.
+pub fn opener_name(code: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"workriver opener page\0");
+    h.update(code.as_bytes());
+    ids::hex(&h.finalize()[..16])
 }
 
 /// A nonce or a code: 64 lower-case hex digits.
@@ -158,7 +174,13 @@ async fn sign_in(State(e): State<Arc<Entry>>, body: Bytes) -> Answer {
     let Ok(Exchange { code }) = serde_json::from_slice::<Exchange>(&body) else {
         return Err(Refusal::invalid("http.bad_body", "the body is not {\"code\": \"…\"}"));
     };
-    if !e.codes.take(&code, Instant::now()) {
+    let good = e.codes.take(&code, Instant::now());
+    // The page `open` wrote for this code has had its use (or never had one): it goes now,
+    // whatever the exchange answers.
+    if is_hex64(&code) {
+        let _ = std::fs::remove_file(e.parts.data.join("user").join(format!("open-{}.html", opener_name(&code))));
+    }
+    if !good {
         return Err(Refusal::not_authenticated("http.bad_code", "this code is not one this service gave, is used, or is older than a minute: run `open` again"));
     }
     let (b, me) = (e.parts.b, e.parts.me);

@@ -99,15 +99,15 @@ fn main() {
             }
         },
         Cmd::Open { data, print, port } => match dev::user::open(&data, port) {
-            Ok(address) if print => {
-                println!("{address}");
+            Ok(opened) if print => {
+                println!("{}", opened.address);
                 0
             }
             // The browser opens a page of the private directory that sends it on to the
             // address: the code is never an argument of a process (rule 2).
-            Ok(address) => {
+            Ok(opened) => {
                 let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-                let page = match dev::user::opener_page(&data, &address) {
+                let page = match dev::user::opener_page(&data, &opened.address, &opened.code) {
                     Ok(p) => p,
                     Err(e) => {
                         eprintln!("{e:#}");

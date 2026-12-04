@@ -934,6 +934,14 @@ impl Port for Sqlite {
         all(view, NOTES_PAGE, params![task.as_str(), after.map_or(LOW.1, |a| a.as_str()), limit], five, note)
     }
 
+    fn evidence_in(&self, _: Own, view: &View<'_>, task: &TaskId, id: &EvidenceId) -> Result<bool, Fault> {
+        view.conn().prepare_cached("SELECT EXISTS (SELECT 1 FROM evidence WHERE id = ?1 AND task_id = ?2)").and_then(|mut st| st.query_row([id.as_str(), task.as_str()], |r| r.get(0))).map_err(fault)
+    }
+
+    fn note_in(&self, _: Own, view: &View<'_>, task: &TaskId, id: &NoteId) -> Result<bool, Fault> {
+        view.conn().prepare_cached("SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND task_id = ?2)").and_then(|mut st| st.query_row([id.as_str(), task.as_str()], |r| r.get(0))).map_err(fault)
+    }
+
     fn intents_page(&self, _: Own, view: &View<'_>, list: IntentList<'_>, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault> {
         let (rank, no, id) = after.map_or((LOW.0, LOW.0, LOW.1), |(r, n, i)| (r, n, i.as_str()));
         let (project, all_attempts, phase) = match list {

@@ -177,7 +177,9 @@ impl Node {
         };
         let mut a = self.row_of(id);
         let closed = life == "closed";
-        (a.state, a.closed_generation, a.close_outcome) = (state, closed.then_some(a.generation), closed.then(|| "{}".to_string()));
+        // A close found nothing: the three lists empty, as a close records it (never `{}`,
+        // which is no record a close makes, and which a reader takes for a broken store).
+        (a.state, a.closed_generation, a.close_outcome) = (state, closed.then_some(a.generation), closed.then(|| agents::CloseOutcome::default().json()));
         self.put_row(&a);
         // Who closed it and at which try are the close's own row, carried out (there is no
         // other record of a close), on the side that keeps the agent's deliveries (a manager's

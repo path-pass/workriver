@@ -5,15 +5,23 @@
 //! **A position names its list, its place and what it was read under** (rule 4): the list
 //! (`tasks`, `sidebar`, …), the place the list is of (an intent, a project, a conversation
 //! and the page machine it was read under), and the key of the last row, whole (never an id
-//! the service looks up again, which a removed row would turn into a restart). Given to
-//! another list or place, or not one this service wrote, it is the invalid-position refusal
-//! (`http.bad_position`, 422): never a restart and never a panic.
+//! the service looks up again, which a removed row would turn into a restart). **It is only
+//! one this service gave**: it carries a tag ([`tag`]) the service made with a key of this
+//! process, so a position a client wrote, however well formed and whatever row it names, is
+//! refused without any state kept per position. Given to another list or place, not one this
+//! service gave, or with its anchor gone (the module that reads the list checks that, in the
+//! read's view: `work::anchor_gone`), it is the invalid-position refusal (`position.invalid`,
+//! 422): never a restart and never a panic.
 
+use std::sync::OnceLock;
+
+use hmac::{KeyInit, Mac};
 use serde_json::{Value, json};
+use sha2::Sha256;
 
 use super::answer::Refusal;
 use crate::agents::{Agent, By};
-use crate::ids::{EvidenceId, FindingId, IntentId, MergeRequestId, NoteId, ProjectId, TaskId};
+use crate::ids::{self, EvidenceId, FindingId, IntentId, MergeRequestId, NoteId, ProjectId, TaskId};
 use crate::merges::{MergeResult, MergeView, Outcome, ProjectAt, RequestState, Shows, Showing, Way};
 use crate::agents::Harness;
 use crate::projects::{Model, ProjectView, Repository, Source};
@@ -44,38 +52,56 @@ pub fn limit(asked: Option<u32>, most: u32) -> u32 {
 
 /// The refusal of a position this service did not give for this list and place.
 pub fn bad_position() -> Refusal {
-    Refusal::invalid("http.bad_position", "not a position this service gave for this list")
+    Refusal::invalid("position.invalid", "not a position this service gave for this list")
 }
 
+/// How many bytes of a position's tag it carries: 128 bits of HMAC-SHA-256.
+const TAG: usize = 16;
+
+/// The key positions are tagged with: 32 random bytes this process makes at its first
+/// position and never writes anywhere. A position of an earlier process is then not one this
+/// service gave; its sessions ended with it too (rule 2), and the page reads its lists again.
+fn position_key() -> &'static [u8; 32] {
+    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+    KEY.get_or_init(|| {
+        let mut k = [0u8; 32];
+        ids::random(&mut k);
+        k
+    })
+}
+
+/// The tag of a position's `text`.
+fn tag(text: &[u8]) -> Hmac {
+    let mut mac = Hmac::new_from_slice(position_key()).expect("HMAC takes a key of any length");
+    mac.update(text);
+    mac
+}
+
+type Hmac = hmac::Hmac<Sha256>;
+
 /// A position written as text: its list, its place and the key of its last row as a JSON
-/// array, hex-encoded, so that the reader passes it back as it is and works nothing out of it.
+/// array, then its tag, hex-encoded, so that the reader passes it back as it is and works
+/// nothing out of it.
 pub fn position(list: &str, place: &str, key: Value) -> String {
-    json!([list, place, key]).to_string().bytes().map(|b| format!("{b:02x}")).collect()
+    let text = json!([list, place, key]).to_string();
+    let t = tag(text.as_bytes()).finalize().into_bytes();
+    format!("{}{}", ids::hex(text.as_bytes()), ids::hex(&t[..TAG]))
 }
 
 /// The longest position read: no list's key comes near it.
 const MOST_POSITION: usize = 4096;
 
-/// The value of one hex digit, of a byte (never of a character: text that is not ASCII is
-/// bytes like any other, and refused).
-fn hex_digit(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        _ => None,
-    }
-}
-
 /// The key of a position given back for `list` and `place`, or the invalid-position refusal:
-/// for one of another list or place, and for bytes this service did not write.
+/// for one of another list or place, and for one this service did not give (its tag does not
+/// hold, compared in constant time, before its text is read).
 pub fn key(text: &str, list: &str, place: &str) -> Result<Value, Refusal> {
-    let raw = text.as_bytes();
-    if raw.is_empty() || !raw.len().is_multiple_of(2) || raw.len() > MOST_POSITION {
+    if text.len() > MOST_POSITION || text.len() <= 2 * TAG {
         return Err(bad_position());
     }
-    let bytes: Option<Vec<u8>> = raw.as_chunks::<2>().0.iter().map(|[h, l]| Some(hex_digit(*h)? << 4 | hex_digit(*l)?)).collect();
-    let json: Value = bytes.and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(bad_position)?;
-    match json {
+    let raw = ids::unhex(text).ok_or_else(bad_position)?;
+    let (body, t) = raw.split_at(raw.len() - TAG);
+    tag(body).verify_truncated_left(t).map_err(|_| bad_position())?;
+    match serde_json::from_slice::<Value>(body).map_err(|_| bad_position())? {
         Value::Array(mut a) if a.len() == 3 && a[0] == list && a[1] == place => Ok(a.remove(2)),
         _ => Err(bad_position()),
     }
@@ -334,15 +360,13 @@ pub fn agent(a: &Agent) -> Value {
 }
 
 /// An agent as `agents` and `agents/{id}` answer it (rule 1): R12's base, and R19's part,
-/// what its last close found (as recorded, JSON; null when no close was accounted for),
-/// present only when R19 allows the caller.
+/// what its last close found (its three lists; null when no close was accounted for), present
+/// only when R19 allows the caller. A record that cannot be read never got here: `views` read
+/// it as a broken store.
 pub fn agent_parts(a: &AgentParts) -> Value {
     let mut out = agent(&a.agent);
     if let Some(outcome) = &a.close_outcome {
-        out["close_outcome"] = match outcome {
-            Some(text) => serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.clone())),
-            None => Value::Null,
-        };
+        out["close_outcome"] = outcome.as_ref().map_or(Value::Null, |o| o.value());
     }
     out
 }
@@ -356,4 +380,33 @@ pub fn message(m: &MessageParts) -> Value {
         out["record"]["task"] = task(t);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A position reads back as it was given, for its list and place only; one changed in any
+    /// byte, cut short, or made by hand without the tag is not a position.
+    #[test]
+    fn only_a_position_given_here_reads_back() {
+        let p = position("tasks", "i1", json!([3, "t"]));
+        assert_eq!(key(&p, "tasks", "i1").unwrap(), json!([3, "t"]));
+        assert!(key(&p, "tasks", "i2").is_err() && key(&p, "notes", "i1").is_err());
+        let flip = |at: usize| {
+            let mut b = p.clone().into_bytes();
+            b[at] = if b[at] == b'0' { b'1' } else { b'0' };
+            String::from_utf8(b).unwrap()
+        };
+        for changed in [flip(0), flip(p.len() / 2), flip(p.len() - 1), p[..p.len() - 2].to_string(), p[2..].to_string()] {
+            assert_eq!(key(&changed, "tasks", "i1").unwrap_err().status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let by_hand = ids::hex(json!(["tasks", "i1", [3, "t"]]).to_string().as_bytes());
+        assert!(key(&by_hand, "tasks", "i1").is_err());
+        assert!(key(&format!("{by_hand}{}", "00".repeat(TAG)), "tasks", "i1").is_err());
+        // Bytes that are not hex text, of any kind: refused, never a panic.
+        for junk in ["", "zz", "ä", "€€", &"ab".repeat(3000)] {
+            assert!(key(junk, "tasks", "i1").is_err(), "{junk}");
+        }
+    }
 }

@@ -17,14 +17,17 @@ mod shell;
 mod sidecar;
 pub mod wire;
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::Router;
 use axum::middleware::from_fn_with_state;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
-use tokio::sync::{Semaphore, oneshot, watch};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
 use crate::agents::sidecars::Attach;
 use crate::node::Parts;
@@ -54,16 +57,21 @@ impl Entry {
 /// How long a request's head may take to arrive, and how long a connection waits idle for
 /// its next request.
 pub const HEAD_WITHIN: Duration = Duration::from_secs(10);
-/// How many connections are served at once (the page's, the command lines', the sidecars'):
-/// past it a connection waits in the system's backlog until one ends.
+/// How many connections are served at once (the page's, the command lines', the sidecars'),
+/// each for its whole life, an upgraded one too ([`Admitted`]): past it a connection waits in
+/// the system's backlog until one ends.
 pub const MOST_CONNECTIONS: usize = 512;
 
 /// Serves `listener` until `stop`: each connection under the budgets of the listener (its
 /// heads within [`HEAD_WITHIN`], at most [`MOST_CONNECTIONS`] at once; [`answer::guard`] bounds
 /// the bodies), then the connections are asked to end after the request they serve.
 pub async fn serve(listener: tokio::net::TcpListener, entry: Arc<Entry>, stop: oneshot::Receiver<()>) {
-    let app = router(entry);
-    let admit = Arc::new(Semaphore::new(MOST_CONNECTIONS));
+    serve_within(listener, router(entry), stop, MOST_CONNECTIONS).await
+}
+
+/// [`serve`] of `app` with at most `most` connections at once.
+async fn serve_within(listener: tokio::net::TcpListener, app: Router, stop: oneshot::Receiver<()>, most: usize) {
+    let admit = Arc::new(Semaphore::new(most));
     let (closing, closed) = watch::channel(());
     tokio::pin!(stop);
     loop {
@@ -85,10 +93,9 @@ pub async fn serve(listener: tokio::net::TcpListener, entry: Arc<Entry>, stop: o
         let service = TowerToHyperService::new(app.clone());
         let mut closed = closed.clone();
         tokio::spawn(async move {
-            let _permit = permit;
             let mut b = hyper::server::conn::http1::Builder::new();
             b.timer(TokioTimer::new()).header_read_timeout(HEAD_WITHIN);
-            let conn = b.serve_connection(TokioIo::new(io), service).with_upgrades();
+            let conn = b.serve_connection(TokioIo::new(Admitted { io, _permit: permit }), service).with_upgrades();
             tokio::pin!(conn);
             tokio::select! {
                 _ = conn.as_mut() => {}
@@ -100,6 +107,42 @@ pub async fn serve(listener: tokio::net::TcpListener, entry: Arc<Entry>, stop: o
         });
     }
     drop(closing);
+}
+
+/// A connection's socket with its place in the budget: the place goes with the socket, so a
+/// connection upgraded to a WebSocket (a sidecar's), which hyper hands on with its socket and
+/// stops serving, holds it until the socket closes, as every other connection does.
+struct Admitted {
+    io: tokio::net::TcpStream,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl AsyncRead for Admitted {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().io).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Admitted {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().io).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[std::io::IoSlice<'_>]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().io).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
 }
 
 /// The local listener's routes, one line a file of them.
@@ -115,4 +158,59 @@ pub fn router(entry: Arc<Entry>) -> Router {
         .merge(shell::routes())
         .layer(from_fn_with_state(Arc::clone(&entry), answer::guard))
         .with_state(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    use axum::extract::ws::WebSocketUpgrade;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+
+    use super::*;
+
+    /// Whether `c` gets an answer's first bytes within `within`.
+    fn answered(c: &mut TcpStream, within: Duration) -> bool {
+        c.set_read_timeout(Some(within)).unwrap();
+        let mut b = [0u8; 64];
+        matches!(c.read(&mut b), Ok(n) if n > 0)
+    }
+
+    /// A connection counts against the budget for its whole life, one upgraded to a WebSocket
+    /// (a sidecar's) included: with a budget of one, an upgraded socket holds it until it
+    /// closes, and only then is the next connection served.
+    #[test]
+    fn an_upgraded_connection_holds_its_place_until_it_closes() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = Router::new()
+            .route(
+                "/up",
+                get(|u: WebSocketUpgrade| async move {
+                    u.on_upgrade(|mut socket| async move {
+                        while let Some(Ok(_)) = socket.recv().await {}
+                    })
+                    .into_response()
+                }),
+            )
+            .route("/plain", get(|| async { "ok" }));
+        let (stop, stopped) = oneshot::channel();
+        let served = rt.spawn(serve_within(listener, app, stopped, 1));
+        let mut up = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        up.write_all(b"GET /up HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").unwrap();
+        up.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut head = [0u8; 12];
+        up.read_exact(&mut head).unwrap();
+        assert_eq!(&head, b"HTTP/1.1 101", "upgraded");
+        let mut next = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        next.write_all(b"GET /plain HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").unwrap();
+        assert!(!answered(&mut next, Duration::from_millis(700)), "a connection was served past the budget while an upgraded one is open");
+        drop(up);
+        assert!(answered(&mut next, Duration::from_secs(5)), "the place came back when the upgraded socket closed");
+        let _ = stop.send(());
+        rt.block_on(served).unwrap();
+    }
 }

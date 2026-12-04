@@ -255,6 +255,8 @@ fn in_shape(response: Response) -> Response {
         StatusCode::PAYLOAD_TOO_LARGE => ("invalid", "http.body_too_large", format!("a body holds at most {BODY_MOST} bytes")),
         StatusCode::UNAUTHORIZED => ("not_authenticated", "http.not_authenticated", "this needs a bearer token: sign in".to_string()),
         StatusCode::FORBIDDEN => ("not_allowed", "http.not_allowed", "refused".to_string()),
+        // A fault that may pass (a store read that failed now): never a broken store.
+        StatusCode::SERVICE_UNAVAILABLE => ("unavailable", "unavailable", "the store cannot be read or written now; try again".to_string()),
         s if s.is_server_error() => ("broken", "broken", "the request ended without an answer".to_string()),
         _ => ("invalid", "http.bad_request", "this request's path, query or body cannot be read".to_string()),
     };
@@ -268,7 +270,22 @@ fn in_shape(response: Response) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::loopback;
+    use super::*;
+
+    /// A plain 503 (a read that may pass, as the sidecar's route answers one) keeps its kind:
+    /// a fault that may pass, never a broken store.
+    #[tokio::test]
+    async fn a_transient_plain_response_keeps_its_kind() {
+        let response = in_shape((StatusCode::SERVICE_UNAVAILABLE, "temporarily unavailable").into_response());
+        let status = response.status().as_u16();
+        let raw = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let v: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!((status, v["refused"]["kind"].as_str(), v["refused"]["code"].as_str()), (503, Some("unavailable"), Some("unavailable")));
+        let response = in_shape((StatusCode::INTERNAL_SERVER_ERROR, "no").into_response());
+        let raw = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let v: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(v["refused"]["kind"].as_str(), Some("broken"));
+    }
 
     #[test]
     fn only_loopback_names_pass() {

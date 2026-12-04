@@ -173,7 +173,10 @@ struct MarkIn {
 }
 
 /// W24 mark read: the place read up to `upto`, under the page machine given, in a unit of the
-/// side chat names for read positions (never one the entry picks).
+/// side chat names for read positions (never one the entry picks). The row's shared state is
+/// read in that unit too: this daemon is the serving page machine (`projects::require_serving`),
+/// so a daemon that was the page machine and is no longer writes nothing, even when the request
+/// names the page machine the store now records.
 async fn mark_read(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
     let m: MarkIn = body(&b)?;
     let asked = hub(Some(&m.hub))?;
@@ -182,7 +185,8 @@ async fn mark_read(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Ans
         let b = e.parts.b;
         b.write(&e.parts.chat.read_positions_side(), |unit| {
             let p = called.caller.principal(B::view(unit))?;
-            access::authorize(&p, access::Action::ChatMarkRead, &access::Target::none())?;
+            let row = access::authorize(&p, access::Action::ChatMarkRead, &access::Target::none())?;
+            crate::projects::require_serving(b, B::view(unit), e.parts.here, row)?;
             let scope = chat::scope(b, B::view(unit), &p)?;
             Ok::<_, Refusal>(e.parts.chat.mark_read(unit, &scope, at.clone(), m.upto, asked.clone())?)
         })?;

@@ -1608,9 +1608,11 @@ which this spells out and does not change).
    in this order: its environment (the marker, and no agent's token: else refused before
    anything is touched); the account's private data directory and its lock, made or
    taken; the store opened or made, and the standing token made if the table has none;
-   then **L2's case checked with the `Caller` of that token**, as any call is; then the
-   file written and the port listened on. Refused at L2, it ends having listened on
-   nothing. The same order on a new directory and on an old one. **L2's check reads the
+   then **L2's case checked with the `Caller` of that token**, as any call is, and in the
+   same unit, only once it passed, the sessions of the start before ended (point 4); then
+   the file written and the port listened on. Refused at L2, it ends having listened on
+   nothing and changed nothing: no session ended, no file written. The same order on a new
+   directory and on an old one. **L2's check reads the
    state it is the caller's to check**: a store whose page machine is another machine is
    refused. **Nothing listens before the credential exists**: the port is bound once,
    after the files are written, port 0 included (the system's port is then the one the
@@ -1620,8 +1622,13 @@ which this spells out and does not change).
    **with no proxy, whatever the environment says**, asks the public `GET
    /api/instance?nonce=` with a nonce of its own, and compares the proof (SHA-256 over the
    secret, the port that listener serves and the nonce, so that a relay on another port
-   proves nothing) with its own reading of the secret's file; only then, on that same
-   connection, does it send the token. A listener that cannot prove it gets the nonce and
+   proves nothing) with its own reading of the secret's file, as its 32 bytes and in
+   constant time; only then, on that same connection, does it send the token. **Each
+   exchange has one deadline**, 10 s from its request to its answer's last byte, however
+   the answer comes, and **an answer is framed one way**: HTTP/1.1, a final status, one
+   `Content-Length` of digits alone, no `Transfer-Encoding`, nothing after it. Any other
+   answer ends the connection, so the command line and the sender never disagree where an
+   answer ends. A listener that cannot prove it gets the nonce and
    nothing else. **An old address file names nobody**: with the lock not held there is no
    daemon, and a listener on that port is not asked. **The command line logs no request
    or response bytes at any level**: neither the credential nor a code is ever written.
@@ -1635,11 +1642,17 @@ which this spells out and does not change).
    every session ends at the daemon's next start (as at a sign-out), and the page then
    shows its sign-in page; the client signs in again by itself (client.md 3). **A
    session's end ends its streams** (a sign-out, a start), and standing is read in the unit
-   that acts: a request whose session ended before its write is refused.
+   that acts: a request whose session ended before its write is refused. **A stream and its
+   session's end cannot miss each other**: a stream is registered first and its session
+   read live after, in one step, and a sign-out ends the session's token before it ends the
+   streams registered; an end that commits before the read refuses the stream, one after it
+   finds it registered. A stream ended before its first event sends none.
    **The code is not an argument of a process**: `open` without `--print` writes a page in
    the private directory, the account's alone, that sends the browser on to the address,
-   and the opener is given that file's path, which holds no secret. Each `open` removes the
-   pages of the ones before; one left is worthless once its code is used or a minute old.
+   and the opener is given that file's path, which holds no secret. **Each `open` has its
+   own page**, named by a hash of its code: the code's exchange removes it, and each `open`
+   removes the pages past their code's minute, never a younger one, which a browser may not
+   have read yet. One left is worthless once its code is used or a minute old.
    What stays visible: that path in the opener's arguments, and the address with its code
    in the browser's address bar until the shell removes the fragment.
    **The page keeps it in its origin's storage (`localStorage`) and sends it as
@@ -1667,6 +1680,16 @@ which this spells out and does not change).
      user's browser was sent to by another way than `open`) can show the user a false
      sign-in page. It never gets the user's token, which goes only to a listener that
      proved this start.
+   - **A stated limit, decided: a forward that ends while the daemon stays up.** A browser
+     on another computer reaches the daemon through an ssh forward (below). When the
+     forward ends and the daemon does not, the session in that browser's storage stays
+     valid, and whoever later serves that loopback port on the browsing computer can read
+     it: no storage inside an origin is defended from the origin's later server. To use it
+     they must also reach the daemon's loopback, that is, already hold the user's ssh
+     access to the daemon's machine: the token gives them nothing they lack. Restoring the
+     forward does not end it; the daemon's next start does. **Sign out before dropping a
+     forward on a computer others use.** Nothing in N4 binds a session to a forward's
+     life.
 5. **A program that acts for the user** (the desktop client, started with no marker)
    builds the environment of each command it runs and inherits none of it into anything
    else ([client.md](client.md) section 3).
@@ -1698,8 +1721,9 @@ browser, and nothing said how it gets in):
   one** (an ordinary anchor stays), once it has read it, by code the shell itself carries,
   whatever build serves it (the not-built shell too).
 - **The listener's budgets**: a request's head within 10 s, its body within 10 s and at
-  most 1 MiB, at most 512 connections at once, at most 8 open streams per session and 64
-  in all; a subscriber is removed when its stream ends. **Every refusal leaves in the API's
+  most 1 MiB, at most 512 connections at once, each counted for its whole life (one
+  upgraded to a WebSocket, a sidecar's, until its socket closes), at most 8 open streams
+  per session and 64 in all; a subscriber is removed when its stream ends. **Every refusal leaves in the API's
   shape**, the framework's own too (a method not allowed, a path that does not decode, a
   body too large).
 
@@ -1716,7 +1740,7 @@ the end**: never "once". What it applies to:
 
 | Read | Its position, and what "the end" is |
 |---|---|
-| Every `{ items, next }` list (code.md 4.6) | `next`; none at the end. **A position names its list, its place (the project, the intent, the task, the conversation and thread) and the whole key of the row it was read up to, and what it was read under** (a conversation's page machine). Given to another list or place, with its anchor gone, or as bytes that are no position, it is the invalid-position refusal (422): never a restart, never a fault. **Every nested list that says `more` has its `next`**, which its own route takes (a task's evidence, findings and notes). A project's merge requests: its intent's rank, then the request's id. Live and closed agents are two lists (`state=live`, 200 a page; `state=closed`, 50 a page); a page of tasks holds 500 |
+| Every `{ items, next }` list (code.md 4.6) | `next`; none at the end. **A position names its list, its place (the project, the intent, the task, the conversation and thread) and the whole key of the row it was read up to, and what it was read under** (a conversation's page machine). **A position is only one the service gave**: it carries a tag, 128 bits of HMAC-SHA-256 under a key the daemon's process makes when it starts and holds in memory alone, so one a client made, however well formed and whatever row it names, is refused, and no state is kept per position. (The smaller of the two ways: checking a key against its list's rows cannot tell a forged reading's epoch or rank from a given one, since those change between pages by right. A position of an earlier start is refused too; its sessions ended with it.) **Its anchor is gone** when the row it names is no longer in its list's place (removed, as a whole content replaced by a sync can remove one, or moved to another place), read in the page's own view; a row still there at another key or in another state moved, and the reading goes on from the position. Given to another list or place, with its anchor gone, not one the service gave, or as bytes that are no position, it is the invalid-position refusal (422, `position.invalid`): never a restart, never a fault. **Every nested list that says `more` has its `next`**, which its own route takes (a task's evidence, findings and notes). A project's merge requests: its intent's rank, then the request's id. Live and closed agents are two lists (`state=live`, 200 a page; `state=closed`, 50 a page); a page of tasks holds 500 |
 | A conversation | **A position is two, one for each part of the order `read` has**: the `pos` reached among the placed, and the `ord` reached in the unplaced tail. Going on reads the placed past the first **and** the tail past the second. So a message placed ahead of one that was seen unplaced is read (the page held U unplaced; M is placed, then U after it: the placed part gives M and U, and U, known by its id, moves to its place), which no single cursor at "the newest seen" can do. A page says `older` and `newer`; no `newer` is the end |
 | A conversation around a message | **The message is in its page, wherever it is.** In the unplaced tail: the page around it in the tail's order, with the positions of both parts. Unreadable or elsewhere: "not here" |
 | Catching up (a tab shown again, a connection back, a gap) | Forward from the newest cursor held, page after page, until no `newer`. A notice during it makes one more read after it (14.3) |

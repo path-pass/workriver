@@ -540,6 +540,11 @@ pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Ca
         None => Target::project(project),
     };
     authorize(&p, Action::ReadAgent, &target)?;
+    if let Some(a) = after
+        && !b.agent(O, view, &a.id)?.is_some_and(|x| &x.project == project && intent.is_none_or(|i| x.intent.as_ref() == Some(i)))
+    {
+        return Err(work::anchor_gone());
+    }
     Ok(b.page(O, view, project, intent, closed, after, clamp(limit))?)
 }
 

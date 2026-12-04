@@ -20,6 +20,13 @@ terminal's output may do (section 4). Revision 3: decision 146 and the pane's on
   client is a window that loads that page from the daemon**: it holds no copy of the page,
   no data, no rule of the product, and it reaches the daemon only as a browser does. A
   remote browser and the client show the same build (decision 138).
+- **A remote browser through an ssh forward has a stated limit** (page.md 21.2 rule 2,
+  point 4, decided): when the forward ends and the daemon stays up, the session in that
+  browser's storage stays valid, and whoever later serves that loopback port on the
+  browsing computer can read it. Using it needs the daemon's loopback too, that is, the
+  user's own ssh access to that machine, so the token gives nothing more. Sign out before
+  dropping a forward on a computer others use. The client's own window is not this case:
+  its origin is the daemon's own port on this machine.
 - **Its shell is Tauri 2** (decision 138): on macOS the system's WKWebView. No Electron, no
   second user interface.
 - **It carries three things and no more** (decision 140): the window; the embedded

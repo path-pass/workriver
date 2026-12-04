@@ -365,6 +365,10 @@ pub trait Port: Backend {
     /// A page of one task's notes in the order added, by id: after the id `after`, at most
     /// `limit`.
     fn notes_page(&self, own: Own, view: &Self::View<'_>, task: &TaskId, after: Option<&NoteId>, limit: u32) -> Result<Vec<Note>, Fault>;
+    /// Whether the evidence `id` is one of `task`'s: a position's anchor is still in its list.
+    fn evidence_in(&self, own: Own, view: &Self::View<'_>, task: &TaskId, id: &EvidenceId) -> Result<bool, Fault>;
+    /// Whether the note `id` is one of `task`'s: a position's anchor is still in its list.
+    fn note_in(&self, own: Own, view: &Self::View<'_>, task: &TaskId, id: &NoteId) -> Result<bool, Fault>;
 
     /// Calls `f` after every committed change to these records, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn(WorkChanged) + Send + Sync>);

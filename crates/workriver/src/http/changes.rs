@@ -103,6 +103,17 @@ impl Changes {
         Ok(Held { sub, n, changes: Arc::clone(self) })
     }
 
+    /// A subscription of the session `token`, opened only if `live` (the read that finds the
+    /// session live and authorizes the stream) passes **after** it is registered. So the
+    /// subscription and its session's end cannot miss each other: an end committed before
+    /// `live` reads is seen by it and refuses; one committed after finds the subscription
+    /// registered and ends it ([`Changes::end_session`] runs after the token's end commits).
+    fn open<T>(self: &Arc<Changes>, token: &str, live: impl FnOnce() -> Result<T, Refusal>) -> Result<(Held, T), Refusal> {
+        let held = self.subscribe(token)?;
+        let got = live()?;
+        Ok((held, got))
+    }
+
     /// The subscribers fed by every owner's `watch`, once for the daemon.
     pub fn connect(self: &Arc<Changes>, parts: &Parts) {
         let b = parts.b;
@@ -135,17 +146,21 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
 async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response, Refusal> {
     let entry = Arc::clone(&e);
     let token = called.token.clone();
-    let hub: Option<workriver_chat::Hub> = blocking(move || {
+    // Registered first, then the session read live and the stream authorized in one view: a
+    // sign-out between the two cannot leave it open ([`Changes::open`]). A caller refused
+    // here held its place in the registry for that one read only. Registered before the
+    // first event, so a change committed after that event is noticed.
+    let (held, hub): (Held, Option<workriver_chat::Hub>) = blocking(move || {
         let b = entry.parts.b;
-        b.read(|v| {
-            let p = called.caller.principal(v)?;
-            access::authorize(&p, Action::ReadChanges, &Target::none())?;
-            Ok::<_, Refusal>(chat::hub(b, v).map(Some).or_else(|e| if e.code() == "chat.no_page_machine" { Ok(None) } else { Err(e) })?)
+        entry.changes.open(&token, || {
+            b.read(|v| {
+                let p = called.caller.principal(v)?;
+                access::authorize(&p, Action::ReadChanges, &Target::none())?;
+                Ok::<_, Refusal>(chat::hub(b, v).map(Some).or_else(|e| if e.code() == "chat.no_page_machine" { Ok(None) } else { Err(e) })?)
+            })
         })
     })
     .await?;
-    // Registered before the first event is sent.
-    let held = e.changes.subscribe(&token)?;
     let mut name = [0u8; 16];
     ids::random(&mut name);
     let first = json!({"stream": ids::hex(&name), "page_machine": hub.map(|h| json!({"n": h.n, "machine": h.machine.as_str()}))});
@@ -157,6 +172,9 @@ async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response
 fn events(held: Held, first: String) -> impl Stream<Item = Result<Event, Infallible>> {
     stream::unfold((held, Some(first)), |(held, first)| async move {
         if let Some(first) = first {
+            if held.sub.ended.load(Ordering::SeqCst) {
+                return None;
+            }
             return Some((Ok(Event::default().event("stream").data(first)), (held, None)));
         }
         loop {
@@ -224,6 +242,54 @@ mod tests {
         drop(mine);
         assert!(changes.subscribe("a").is_ok());
         drop(others);
+    }
+
+    /// A subscription and its session's end never miss each other: raced many times, every
+    /// subscription that opened is one its session's end reached.
+    #[test]
+    fn a_subscription_never_misses_its_sessions_end() {
+        use std::sync::Barrier;
+        let mut missed = 0;
+        for round in 0..400 {
+            let changes = Arc::new(Changes::default());
+            let alive = Arc::new(AtomicBool::new(true));
+            let start = Arc::new(Barrier::new(2));
+            let ending = {
+                let (changes, alive, start) = (Arc::clone(&changes), Arc::clone(&alive), Arc::clone(&start));
+                std::thread::spawn(move || {
+                    start.wait();
+                    std::thread::sleep(Duration::from_micros(round % 400));
+                    // A sign-out: the session's token ends, then its streams.
+                    alive.store(false, Ordering::SeqCst);
+                    changes.end_session("s");
+                })
+            };
+            start.wait();
+            std::thread::sleep(Duration::from_micros(200));
+            let opened = changes.open("s", || {
+                let live = alive.load(Ordering::SeqCst);
+                // The rest of the read that authorizes the stream (the page machine).
+                std::thread::sleep(Duration::from_micros(300));
+                if live { Ok(()) } else { Err(Refusal::not_authenticated("access.ended", "signed out")) }
+            });
+            ending.join().unwrap();
+            if let Ok((held, ())) = opened
+                && !held.sub.ended.load(Ordering::SeqCst)
+            {
+                missed += 1;
+            }
+        }
+        assert_eq!(missed, 0, "subscriptions that outlived their session's end");
+    }
+
+    /// An ended subscription sends nothing, not even its first event.
+    #[tokio::test]
+    async fn an_ended_subscription_sends_no_first_event() {
+        let changes = Arc::new(Changes::default());
+        let held = changes.subscribe("a").unwrap();
+        changes.end_session("a");
+        let mut events = Box::pin(events(held, "{}".into()));
+        assert!(events.next().await.is_none());
     }
 
     /// Signing out ends the session's streams, an idle one too; another session's stays.

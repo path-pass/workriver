@@ -135,6 +135,20 @@ impl<T, K> Page<T, K> {
     }
 }
 
+/// The refusal of a position whose anchor is gone (page.md 21.2 rule 4): the row it was
+/// read up to is not in its list's place any more (removed, as a whole content replaced by a
+/// sync can remove one, or moved to another place). A row that is still there, at another key
+/// or in another state, is a row that moved ([`Page`] 4), and the reading goes on from the
+/// position. It is the entry's invalid-position refusal, by the same code: never a restart.
+pub fn anchor_gone() -> Error {
+    Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start"))
+}
+
+/// [`anchor_gone`] unless `there`.
+fn anchored(there: bool) -> Result<(), Error> {
+    if there { Ok(()) } else { Err(anchor_gone()) }
+}
+
 /// Where a reading of a project's intents in rank order stands (R4): after this place
 /// (rank, number, id), among the intents whose rank was set before the reading began
 /// (`ranked` not above `epoch`).
@@ -1499,6 +1513,9 @@ pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, proje
 pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, phase: Option<Phase>, at: Option<&IntentAt>, limit: u32) -> Result<Page<Intent, IntentAt>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadIntent, &Target::project(project))?;
+    if let Some(a) = at {
+        anchored(b.intent(O, view, &a.id)?.is_some_and(|i| &i.project == project))?;
+    }
     let epoch = match at {
         Some(a) => a.epoch,
         None => rank_epoch(b, view)?,
@@ -1608,6 +1625,9 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &d
     let p = c.principal(view)?;
     let i = found("intent", intent, b.intent(O, view, intent)?)?;
     let limit = clamp(limit);
+    if let Some((_, id)) = at {
+        anchored(b.task(O, view, id)?.is_some_and(|t| &t.intent == intent))?;
+    }
     let rows = if let Some(blind) = p.blind() {
         let task = found("task", &blind.task, b.task(O, view, &blind.task)?)?;
         authorize(&p, Action::ReadTasks, &task_target(&i, &task))?;
@@ -1644,6 +1664,9 @@ pub fn findings<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task
     if p.blind().is_some() && !findings_seen(&p, &t) {
         return Ok(Page::none());
     }
+    if let Some((_, id)) = at {
+        anchored(b.finding(O, view, id)?.is_some_and(|f| &f.task == task))?;
+    }
     let limit = clamp(limit);
     Ok(Page::cut(b.findings_page(O, view, task, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |f| (f.no, f.id.clone())))
 }
@@ -1653,6 +1676,9 @@ pub fn findings<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task
 pub fn evidence<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId, at: Option<&EvidenceId>, limit: u32) -> Result<Page<Evidence, EvidenceId>, Error> {
     let p = c.principal(view)?;
     readable(b, view, &p, task)?;
+    if let Some(id) = at {
+        anchored(b.evidence_in(O, view, task, id)?)?;
+    }
     let limit = clamp(limit);
     Ok(Page::cut(b.evidence_page(O, view, task, only_by(&p).as_ref(), at, limit + 1)?, limit, |e| e.id.clone()))
 }
@@ -1664,6 +1690,9 @@ pub fn notes<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &
     readable(b, view, &p, task)?;
     if p.blind().is_some() {
         return Ok(Page::none());
+    }
+    if let Some(id) = at {
+        anchored(b.note_in(O, view, task, id)?)?;
     }
     let limit = clamp(limit);
     Ok(Page::cut(b.notes_page(O, view, task, at, limit + 1)?, limit, |n| n.id.clone()))

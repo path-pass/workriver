@@ -12,15 +12,16 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
+use subtle::ConstantTimeEq;
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
 use crate::access::{self, Action, Caller, Connection, Standing, Target};
 use crate::agents::AccessFacts;
-use crate::http::session::proof;
+use crate::http::session::{CODE_LIFE, opener_name, proof_bytes};
 use crate::ids::MachineId;
 use crate::node::{BeforeListening, Instance};
 use crate::projects;
@@ -80,26 +81,28 @@ fn write_private(file: &Path, secret: &str) -> anyhow::Result<()> {
 }
 
 /// What `serve` does after the store is open and before it listens (rule 2 point 3): the
-/// standing token made if the table has none; every session of an earlier start ended (a
-/// session lives no longer than the instance that issued it); L2's case checked with that
-/// token's caller, the state too (a store whose page machine is another machine is refused);
-/// then the token's file and this start's instance secret written. Refused at L2, nothing is
-/// written and nothing listens.
+/// standing token made if the table has none; then, in one unit, L2's case checked with that
+/// token's caller, the state too (a store whose page machine is another machine is refused),
+/// and only when it passes every session of an earlier start ended (a session lives no longer
+/// than the instance that issued it); then the token's file and this start's instance secret
+/// written. Refused at L2, no session ends, nothing is written and nothing listens.
 pub fn before_listening(data: PathBuf, me: MachineId) -> BeforeListening {
     Box::new(move |b: &'static Sqlite, instance: &Instance| {
         let secret = access::standing(b, &me, Standing::User).map_err(|e| anyhow!("the user's standing token cannot be made: {e}"))?;
-        access::end_sessions(b, &me).map_err(|e| anyhow!("the sessions of an earlier start cannot be ended: {e}"))?;
         let facts = AccessFacts { b };
         let caller = Caller::new(access::authenticate(b, secret.expose()).map_err(|e| anyhow!("{e}"))?, Connection::default(), &facts);
-        b.read(|v| {
+        let l2 = |v: &<Sqlite as Backend>::View<'_>| {
             let p = caller.principal(v)?;
             access::authorize(&p, Action::HubServe, &Target::none())?;
             match projects::newest_hub(b, v)? {
                 Some(h) if h.machine != me => Err(access::Error::NotAllowed(access::Why::new("dev.other_page_machine", format!("this store's page machine is machine {} (number {}), not this one", h.machine, h.n)))),
                 _ => Ok(()),
             }
-        })
-        .map_err(|e| anyhow!("L2 refuses this start: {e}"))?;
+        };
+        access::end_sessions(b, &me, l2).map_err(|e| match e {
+            access::Error::Fault(f) => anyhow!("the sessions of an earlier start cannot be ended: {f}"),
+            refused => anyhow!("L2 refuses this start: {refused}"),
+        })?;
         write_private(&token_file(&data), secret.expose())?;
         write_private(&instance_file(&data), instance.expose())
     })
@@ -133,56 +136,91 @@ pub fn serving_port(data: &Path) -> anyhow::Result<Option<u16>> {
     Ok(Some(text.trim().parse().with_context(|| format!("{} does not hold a port", serving_file(data).display()))?))
 }
 
-/// How long the command line waits for each answer of the daemon.
+/// How long the command line waits for each answer of the daemon, from sending its request to
+/// the answer's last byte: one deadline, however the answer comes.
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 /// The largest answer the command line reads.
 const MOST_ANSWER: usize = 64 * 1024;
 
 /// One plain HTTP/1.1 connection to 127.0.0.1:`port`, opened directly: no proxy, whatever the
 /// environment says, and nothing of it logged at any level (rule 2: no log carries the
-/// credential or the code).
+/// credential or the code). One request at a time, each answered within `within`, framed one
+/// way; any other answer ends the connection (it is dropped with the error).
 struct Direct {
     stream: TcpStream,
     read: Vec<u8>,
+    within: Duration,
 }
 
 impl Direct {
     fn open(port: u16) -> anyhow::Result<Direct> {
-        let stream = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), ANSWER_WITHIN).with_context(|| format!("nothing answers on 127.0.0.1:{port}"))?;
-        stream.set_read_timeout(Some(ANSWER_WITHIN))?;
-        stream.set_write_timeout(Some(ANSWER_WITHIN))?;
-        Ok(Direct { stream, read: Vec::new() })
+        Direct::with(port, ANSWER_WITHIN)
+    }
+
+    fn with(port: u16, within: Duration) -> anyhow::Result<Direct> {
+        let stream = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), within).with_context(|| format!("nothing answers on 127.0.0.1:{port}"))?;
+        Ok(Direct { stream, read: Vec::new(), within })
+    }
+
+    /// What is left of the exchange's time at `until`, or the error that it is spent.
+    fn left(&self, until: Instant) -> anyhow::Result<Duration> {
+        match until.checked_duration_since(Instant::now()) {
+            Some(d) if !d.is_zero() => Ok(d),
+            _ => bail!("the daemon did not answer within {} s", self.within.as_secs_f32()),
+        }
     }
 
     /// Sends `head` (the request line and its headers, without the blank line) and reads one
-    /// answer: its status and its body.
+    /// answer: its status and its body. The answer is HTTP/1.1, final (not 1xx), framed by one
+    /// `Content-Length` of digits alone and no `Transfer-Encoding`, and nothing follows it.
     fn ask(&mut self, head: &str, port: u16) -> anyhow::Result<(u16, Vec<u8>)> {
+        let until = Instant::now() + self.within;
+        if !self.read.is_empty() {
+            bail!("the daemon sent what was not asked for");
+        }
         let text = format!("{head}\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\n\r\n");
-        self.stream.write_all(text.as_bytes())?;
+        self.stream.set_write_timeout(Some(self.left(until)?))?;
+        self.stream.write_all(text.as_bytes()).context("the request could not be sent")?;
         loop {
             let mut headers = [httparse::EMPTY_HEADER; 32];
             let mut answer = httparse::Response::new(&mut headers);
             if let httparse::Status::Complete(at) = answer.parse(&self.read).map_err(|e| anyhow!("the daemon's answer cannot be read: {e}"))? {
                 let status = answer.code.unwrap_or(0);
-                let length = answer.headers.iter().find(|h| h.name.eq_ignore_ascii_case("content-length")).and_then(|h| std::str::from_utf8(h.value).ok()).and_then(|v| v.trim().parse::<usize>().ok()).ok_or_else(|| anyhow!("the daemon's answer has no length"))?;
+                if answer.version != Some(1) || !(200..=599).contains(&status) {
+                    bail!("the daemon's answer is not one this command takes (version or status)");
+                }
+                if answer.headers.iter().any(|h| h.name.eq_ignore_ascii_case("transfer-encoding")) {
+                    bail!("the daemon's answer is framed in a way this command does not take");
+                }
+                let lengths: Vec<&[u8]> = answer.headers.iter().filter(|h| h.name.eq_ignore_ascii_case("content-length")).map(|h| h.value).collect();
+                let length = match lengths.as_slice() {
+                    [v] if !v.is_empty() && v.iter().all(u8::is_ascii_digit) => std::str::from_utf8(v).ok().and_then(|v| v.parse::<usize>().ok()),
+                    _ => None,
+                }
+                .ok_or_else(|| anyhow!("the daemon's answer has not one length"))?;
                 if length > MOST_ANSWER {
                     bail!("the daemon's answer is too long");
                 }
                 while self.read.len() < at + length {
-                    self.fill()?;
+                    self.fill(until)?;
                 }
-                let body = self.read[at..at + length].to_vec();
-                self.read.drain(..at + length);
+                if self.read.len() > at + length {
+                    bail!("the daemon sent more than its answer");
+                }
+                let body = self.read[at..].to_vec();
+                self.read.clear();
                 return Ok((status, body));
             }
             if self.read.len() > MOST_ANSWER {
                 bail!("the daemon's answer is too long");
             }
-            self.fill()?;
+            self.fill(until)?;
         }
     }
 
-    fn fill(&mut self) -> anyhow::Result<()> {
+    /// Reads what has come, within what is left of the exchange's time at `until`.
+    fn fill(&mut self, until: Instant) -> anyhow::Result<()> {
+        self.stream.set_read_timeout(Some(self.left(until)?))?;
         let mut b = [0u8; 4096];
         let n = self.stream.read(&mut b).context("the daemon's answer did not come")?;
         if n == 0 {
@@ -191,6 +229,13 @@ impl Direct {
         self.read.extend_from_slice(&b[..n]);
         Ok(())
     }
+}
+
+/// Whether `shown` (a listener's answer, hex) is this start's proof for `port` and `nonce`:
+/// decoded to its 32 bytes and compared in constant time.
+fn proved(shown: Option<&str>, secret: &str, port: u16, nonce: &str) -> bool {
+    let expected = proof_bytes(secret, port, nonce);
+    shown.and_then(crate::ids::unhex).is_some_and(|got| got.len() == expected.len() && bool::from(got.as_slice().ct_eq(&expected)))
 }
 
 /// A one-time code from the daemon on `data` at `port`, for the standing `token`: on one
@@ -206,7 +251,7 @@ fn code(data: &Path, port: u16, token: &str) -> anyhow::Result<String> {
     let mut c = Direct::open(port)?;
     let (status, body) = c.ask(&format!("GET /api/instance?nonce={nonce} HTTP/1.1"), port)?;
     let shown: Option<String> = (status == 200).then(|| serde_json::from_slice::<serde_json::Value>(&body).ok()).flatten().and_then(|v| v["proof"].as_str().map(str::to_string));
-    if shown.as_deref() != Some(proof(secret.trim(), port, &nonce).as_str()) {
+    if !proved(shown.as_deref(), secret.trim(), port, &nonce) {
         bail!("the listener on 127.0.0.1:{port} is not the daemon that holds {}: the token was not sent", data.display());
     }
     let (status, body) = c.ask(&format!("POST /api/codes HTTP/1.1\r\nAuthorization: Bearer {token}\r\nConnection: close"), port)?;
@@ -217,33 +262,39 @@ fn code(data: &Path, port: u16, token: &str) -> anyhow::Result<String> {
     Ok(body["code"].as_str().ok_or_else(|| anyhow!("the daemon's answer has no code"))?.to_string())
 }
 
+/// What `open` got: the page's address with the code in its fragment, and the code.
+pub struct Opened {
+    pub address: String,
+    pub code: String,
+}
+
 /// `open --data <dir> [--print] [--port N]`: asks the daemon for a one-time code as the user
 /// and gives the page's address with the code in its fragment, which no request line and no
 /// log carries. `port` names a forward's local port instead of the daemon's own.
-pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<String> {
+pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<Opened> {
     let token = read_token(data)?;
     let Some(own) = serving_port(data)? else { bail!("no daemon serves {}: start it with `serve`", data.display()) };
     let code = code(data, own, &token)?;
-    Ok(format!("http://127.0.0.1:{}/#code={code}", port.unwrap_or(own)))
+    Ok(Opened { address: format!("http://127.0.0.1:{}/#code={code}", port.unwrap_or(own)), code })
 }
 
 /// Where the browser is sent to the address with the code (rule 2: the code is not an argument
 /// of a process): a page in the private directory, the account's alone, that sends the browser
 /// on to `address`. The opener's arguments name this file; its path holds no secret. Each
-/// `open` removes the pages of the ones before; a page left is worthless once the code is used
-/// or a minute old.
-pub fn opener_page(data: &Path, address: &str) -> anyhow::Result<PathBuf> {
+/// `open` has its own page, named by its code ([`opener_name`]): the daemon removes it when
+/// its code is used, and each `open` removes the pages past their code's minute, never a
+/// younger one, which a browser may not have read yet.
+pub fn opener_page(data: &Path, address: &str, code: &str) -> anyhow::Result<PathBuf> {
     let dir = data.join("user");
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for e in entries.flatten() {
-            if e.file_name().to_string_lossy().starts_with("open-") {
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= CODE_LIFE);
+            if e.file_name().to_string_lossy().starts_with("open-") && old {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     }
-    let mut n = [0u8; 16];
-    crate::ids::random(&mut n);
-    let file = dir.join(format!("open-{}.html", crate::ids::hex(&n)));
+    let file = dir.join(format!("open-{}.html", opener_name(code)));
     let page = format!("<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"refresh\" content=\"0;url={address}\"><title>workriver</title>");
     write_private(&file, &page)?;
     Ok(file)
@@ -258,4 +309,105 @@ pub fn status(data: &Path) -> anyhow::Result<serde_json::Value> {
         "address": port.map(|p| format!("http://127.0.0.1:{p}/")),
         "sign_in": format!("workriver-next open --data {}", data.display()),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+
+    /// A listener on a free port that answers one request on one connection with `answer`,
+    /// a piece at a time with `gap` between pieces.
+    fn answering(answer: Vec<Vec<u8>>, gap: Duration) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut got = Vec::new();
+            let mut b = [0u8; 1024];
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = c.read(&mut b).unwrap();
+                if n == 0 {
+                    return;
+                }
+                got.extend_from_slice(&b[..n]);
+            }
+            for piece in answer {
+                if c.write_all(&piece).is_err() {
+                    return;
+                }
+                std::thread::sleep(gap);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        port
+    }
+
+    fn ask(answer: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
+        let port = answering(vec![answer.to_vec()], Duration::ZERO);
+        Direct::with(port, Duration::from_secs(5))?.ask("GET / HTTP/1.1", port)
+    }
+
+    /// One answer, framed one way: a single `Content-Length`. Anything else is refused, so
+    /// that the command line and the sender never disagree where an answer ends.
+    #[test]
+    fn an_answer_framed_more_than_one_way_is_refused() {
+        assert_eq!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(), (200, b"ok".to_vec()));
+        for bad in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nok"[..],
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2, 2\r\n\r\nok",
+            b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        ] {
+            assert!(ask(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    /// One deadline for the whole answer: an answer that keeps coming a byte at a time does
+    /// not hold the command line past it.
+    #[test]
+    fn a_slow_answer_ends_at_one_deadline() {
+        let mut pieces = vec![b"HTTP/1.1 200 OK\r\n".to_vec()];
+        pieces.extend((0..30).map(|_| b"X".to_vec()));
+        pieces.push(b": y\r\nContent-Length: 0\r\n\r\n".to_vec());
+        let port = answering(pieces, Duration::from_millis(100));
+        let t = Instant::now();
+        let got = Direct::with(port, Duration::from_secs(1)).unwrap().ask("GET / HTTP/1.1", port);
+        assert!(got.is_err(), "answered past its deadline: {got:?}");
+        assert!(t.elapsed() < Duration::from_millis(1800), "{:?}", t.elapsed());
+    }
+
+    /// The proof is taken only as its 32 bytes, this start's for this port and nonce.
+    #[test]
+    fn only_this_starts_proof_is_taken() {
+        let nonce = "ab".repeat(32);
+        let good = crate::http::session::proof("s", 7, &nonce);
+        assert!(proved(Some(&good), "s", 7, &nonce));
+        for bad in [crate::http::session::proof("s", 8, &nonce), crate::http::session::proof("t", 7, &nonce), good.to_uppercase(), good[..62].to_string(), format!("{good}00"), String::new()] {
+            assert!(!proved(Some(&bad), "s", 7, &nonce), "{bad}");
+        }
+        assert!(!proved(None, "s", 7, &nonce));
+    }
+
+    /// Each `open` has its own page, kept for its code's minute: a second `open` leaves the
+    /// first's page; a page older than a minute is removed at the next.
+    #[test]
+    fn each_open_keeps_its_own_page_for_its_minute() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let data = dir.path();
+        let first = opener_page(data, "http://127.0.0.1:1/#code=a", "a").unwrap();
+        let second = opener_page(data, "http://127.0.0.1:1/#code=b", "b").unwrap();
+        assert!(first.exists() && second.exists() && first != second);
+        let old = std::time::SystemTime::now() - Duration::from_secs(61);
+        std::fs::File::options().write(true).open(&first).unwrap().set_modified(old).unwrap();
+        let third = opener_page(data, "http://127.0.0.1:1/#code=c", "c").unwrap();
+        assert!(!first.exists(), "a page past its minute is removed");
+        assert!(second.exists() && third.exists());
+    }
 }

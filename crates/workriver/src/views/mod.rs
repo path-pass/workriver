@@ -5,12 +5,12 @@
 //! One line a view.
 
 use workriver_store::Sqlite;
-use workriver_unit::Backend;
+use workriver_unit::{Backend, Fault, FaultKind};
 
 use workriver_chat::Message;
 
 use crate::access::{Action, Caller, Error, Target, authorize};
-use crate::agents::{self, Agent, AgentAt, Harness};
+use crate::agents::{self, Agent, AgentAt, CloseOutcome, Harness};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository};
@@ -106,12 +106,14 @@ pub fn tasks(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: 
 /// (the user; a teamlead for an agent of its intent): `None` when R19 refuses the caller.
 pub struct AgentParts {
     pub agent: Agent,
-    pub close_outcome: Option<Option<String>>,
+    pub close_outcome: Option<Option<CloseOutcome>>,
 }
 
 fn agent_parts(view: &View<'_>, c: &Caller<'_, Sqlite>, agent: Agent) -> Result<AgentParts, Error> {
     let p = c.principal(view)?;
-    let close_outcome = part(authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&agent))).map(|_| agent.close_outcome.clone()))?;
+    let close_outcome = part(authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&agent))).map(|_| ()))?
+        .map(|()| agent.close_outcome.as_deref().map(|text| CloseOutcome::of_json(text).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {}: its recorded close outcome cannot be read", agent.id))))).transpose())
+        .transpose()?;
     Ok(AgentParts { agent, close_outcome })
 }
 
