@@ -260,6 +260,37 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor(pub(crate) Mark);
 
+impl Cursor {
+    /// The cursor as text, for a reader that hands it back as it is (an API's position): what
+    /// it holds, in hex. [`Cursor::from_text`] reads it back.
+    pub fn to_text(&self) -> String {
+        let plain = match &self.0 {
+            Mark::TailOrd { ord, created_at, id, top } => format!("o|{ord}|{top}|{id}|{created_at}"),
+            Mark::TailRest { created_at, id, top } => format!("r|{top}|{id}|{created_at}"),
+            Mark::Placed(pos) => format!("p|{pos}"),
+        };
+        plain.bytes().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// A cursor [`Cursor::to_text`] wrote; none for any other text.
+    pub fn from_text(text: &str) -> Option<Cursor> {
+        if text.len() % 2 != 0 || text.len() > 1024 || !text.is_ascii() {
+            return None;
+        }
+        let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();
+        let plain = String::from_utf8(bytes?).ok()?;
+        let parts: Vec<&str> = plain.splitn(5, '|').collect();
+        let id = |s: &str| MessageId::parse(s).ok();
+        let mark = match parts.as_slice() {
+            ["o", ord, top, m, created_at] => Mark::TailOrd { ord: ord.parse().ok()?, created_at: created_at.to_string(), id: id(m)?, top: top.parse().ok()? },
+            ["r", top, m, created_at] => Mark::TailRest { created_at: created_at.to_string(), id: id(m)?, top: top.parse().ok()? },
+            ["p", pos] => Mark::Placed(pos.parse().ok()?),
+            _ => return None,
+        };
+        Some(Cursor(mark))
+    }
+}
+
 /// Reading back from the newest goes through the unplaced tail first, newest first (its
 /// messages with an `ord`, then those without), then the placed messages by `pos`. A cursor in
 /// the tail keeps `top`, the highest `pos` placed when the reading began: what is placed
