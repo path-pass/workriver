@@ -21,13 +21,21 @@ pub enum Moment {
     Died,
 }
 
-/// What a set of this launch is looked for by, the daemon read from `<data>/lock`, within
-/// the close's one deadline `by`.
-pub fn look(launch: &Launch, leader: Option<(ChildHold, Option<u64>)>, moment: Moment, second: Option<(String, String)>, by: Instant) -> Look {
+/// The one reader of the daemon's identity of an end (6.0, A2): the reader of the end already
+/// under way (`under_way`, its set), whose read still hanging no other joins; else a new one
+/// that reads `<data>/lock` again each time it is asked, at the scan and before each send
+/// (A2, A3), each of its calls within the close's deadline `by`.
+pub fn reader(under_way: Option<&Set>, launch: &Launch, by: Instant) -> Daemon {
+    if let Some(set) = under_way {
+        return set.daemon().clone();
+    }
     let lock = launch.home.join("lock");
-    // Read again each time it is asked: at the scan and before each send (A2, A3), each of its
-    // calls within the close's deadline.
-    let daemon = Daemon::read(move || crate::host::lock::Holder::read_by(&lock, Some(by)).map(|h| h.identity()));
+    Daemon::read(move || crate::host::lock::Holder::read_by(&lock, Some(by)).map(|h| h.identity()))
+}
+
+/// What a set of this launch is looked for by, the daemon read by `daemon` (the end's one
+/// [`reader`]), within the close's one deadline `by`.
+pub fn look(launch: &Launch, daemon: Daemon, leader: Option<(ChildHold, Option<u64>)>, moment: Moment, second: Option<(String, String)>, by: Instant) -> Look {
     Look { by: Some(by), ..look_for(std::process::id(), daemon, &launch.marker, leader, moment, second) }
 }
 

@@ -1649,12 +1649,16 @@ seems to need a rule of its own shows that one of these is read wrongly.
      `<data>/lock` once it holds that lock (2.1), into exactly that one file as a sidecar
      does (2.3, item 2: one name, no link, the same before and after). Whatever builds a
      set reads it there once its listing is made, and the deadline is asked before that
-     read and between its calls. **The read has a quarter of what is left of the close's
-     time**: one that has not answered by then is a daemon that could not be read (nothing
-     but the held child is sent to), and while it still hangs no other read of it is
-     started, so the close keeps the rest of its time for its sends; no hold is started
-     after the deadline, whatever the read took. One that names a process no longer there
-     names nothing. **It is this data directory's daemon and no other.**
+     read, between its calls and after the last of them. **The read has a quarter of what
+     is left of the close's time, one point in time taken before the read is started**: an
+     answer is taken only when the read ended by then (the read stamps the moment it ended),
+     however soon after it is received; one that ended later, or has not ended, is a daemon
+     that could not be read (nothing but the held child is sent to). **An end has one reader
+     of it**: a close that joins an end already under way (2.8) reads by that end's reader,
+     and while a read of it still hangs no other is started, so the close keeps the rest of
+     its time for its sends; once a read has ended, the next is a fresh one. No hold is
+     started after the deadline, whatever the read took. One that names a process no longer
+     there names nothing. **It is this data directory's daemon and no other.**
    - **"Under it"** is read from the scan's one listing, with nothing read again: a
      process whose parent chain in those rows reaches the daemon, **found by its identity
      whatever its pid** (a daemon that is pid 1 in a container is still found), before it

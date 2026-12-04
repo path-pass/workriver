@@ -201,8 +201,15 @@ impl Holder {
     }
 
     /// [`Holder::read`] within a deadline `by`: asked before each of its calls (the open, its
-    /// kind, the read), and past it an error, never an answer (sidecar.md 6.1 step 5).
+    /// kind, the read) and after the last of them, and past it an error, never an answer
+    /// (sidecar.md 6.1 step 5).
     pub fn read_by(path: &Path, by: Option<std::time::Instant>) -> Result<Holder, String> {
+        Holder::read_within(path, by, || {})
+    }
+
+    /// [`Holder::read_by`], with `after` called once its last file call has returned (a test's
+    /// pause there).
+    fn read_within(path: &Path, by: Option<std::time::Instant>, after: impl FnOnce()) -> Result<Holder, String> {
         use std::io::Read as _;
         let late = || {
             if by.is_some_and(|b| std::time::Instant::now() >= b) { Err(format!("{}: {}", path.display(), crate::process::table::LATE)) } else { Ok(()) }
@@ -217,6 +224,9 @@ impl Holder {
         late()?;
         let mut bytes = Vec::new();
         file.take(HOLDER_MOST).read_to_end(&mut bytes).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+        after();
+        // The read may have taken what was left: what it gave past the deadline is no answer.
+        late()?;
         if bytes.is_empty() {
             return Err(format!("{} names nobody", path.display()));
         }
@@ -257,6 +267,10 @@ mod tests {
         Holder::me(None).unwrap().write(&f, &path).unwrap();
         assert!(Holder::read_by(&path, Some(std::time::Instant::now() + std::time::Duration::from_secs(5))).is_ok());
         assert!(Holder::read_by(&path, Some(std::time::Instant::now())).is_err(), "read past its deadline");
+        // The deadline passes during the last file call: what it read is no answer.
+        let by = std::time::Instant::now() + std::time::Duration::from_millis(50);
+        let after = || std::thread::sleep(by.saturating_duration_since(std::time::Instant::now()));
+        assert!(Holder::read_within(&path, Some(by), after).is_err(), "an answer read past its deadline");
         let fifo = tmp.path().join("fifo");
         assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         assert!(open_file(&fifo).is_err(), "a FIFO opened as a lock's file");

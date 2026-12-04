@@ -307,7 +307,8 @@ impl Host {
                 let by = self.shutdown_by.get_or_insert(Instant::from_std(now + CLOSE_ALL)).into_std();
                 if self.ending.is_none() {
                     let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
-                    self.set = Some(tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Died, None, by)));
+                    let daemon = tied::reader(None, &self.launch, by);
+                    self.set = Some(tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Died, None, by)));
                     self.ending = Some(Ending::new(now, Duration::ZERO).within(by));
                 }
                 if let Some(e) = &mut self.ending {
@@ -477,7 +478,10 @@ impl Host {
                 // markers alone. A close while the end of 2.8 runs adds to that end's set.
                 let leader_lives = self.ending.as_ref().is_none_or(|e| !e.leader_gone());
                 let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
-                let snap = tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Close { leader_lives }, self.core.second_marker(), by));
+                // One read of the daemon's identity per end: a close that joins the end under way
+                // reads by that end's reader (6.0, A2).
+                let daemon = tied::reader(self.set.as_ref(), &self.launch, by);
+                let snap = tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, self.core.second_marker(), by));
                 match &mut self.set {
                     Some(set) => set.join(snap),
                     None => self.set = Some(snap),
@@ -516,7 +520,7 @@ impl Host {
         let by = e.deadline();
         // Every read of this end bounded by its one deadline (6.1 step 5).
         let table = crate::process::Until(by);
-        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, None, tied::Moment::Close { leader_lives: false }, None, by)));
+        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, None, by)));
         for sig in e.moment(now.into_std()) {
             set.rescan(&table);
             set.signal(&table, sig);

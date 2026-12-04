@@ -63,24 +63,41 @@ impl Tie {
 const DAEMON_SHARE: u32 = 4;
 
 /// Where the daemon's identity is read (6.0, A2: at the scan and again before each send),
-/// never kept from an earlier read.
+/// never kept from an earlier read. **One reader per end**: clones share it, and a close that
+/// joins an end already under way reads by that end's reader (`host::tied::reader`), so a read
+/// still hanging is never joined by a second one of the same file.
 #[derive(Clone)]
 pub struct Daemon {
     read: Arc<dyn Fn() -> Result<Identity, String> + Send + Sync>,
     /// A read is under way: one that ran out of its share and has not ended yet. No other is
     /// started while it runs, so a hung file costs one thread, not one a send.
     busy: Arc<AtomicBool>,
+    /// A test's pause of the caller between starting the reader and waiting for it (a caller
+    /// descheduled there).
+    #[cfg(test)]
+    stall: std::time::Duration,
 }
 
 impl Daemon {
     /// Read by `read` each time it is asked.
     pub fn read(read: impl Fn() -> Result<Identity, String> + Send + Sync + 'static) -> Daemon {
-        Daemon { read: Arc::new(read), busy: Arc::new(AtomicBool::new(false)) }
+        Daemon {
+            read: Arc::new(read),
+            busy: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            stall: std::time::Duration::ZERO,
+        }
     }
 
     /// The same answer each time (a test's).
     pub fn fixed(answer: Result<Identity, String>) -> Daemon {
         Daemon::read(move || answer.clone())
+    }
+
+    /// This reader, its caller paused for `d` after the reader is started (a test's).
+    #[cfg(test)]
+    pub(crate) fn stalled(self, d: std::time::Duration) -> Daemon {
+        Daemon { stall: d, ..self }
     }
 
     /// The daemon as it is named now, with no bound on the read.
@@ -89,14 +106,20 @@ impl Daemon {
     }
 
     /// The daemon as it is named now, the read given [`DAEMON_SHARE`] of what is left before
-    /// `by` (none: no bound): one that does not answer in it, or that a read still under way
-    /// keeps from starting, is why it is not named.
+    /// `by` (none: no bound). **The allowance is one point in time, taken before the reader
+    /// is started**, and an answer is taken only when the read ended by then (the reader
+    /// stamps the moment it ended): one that ends later, however soon it is received, is a
+    /// daemon that could not be read, and so is one a read still under way keeps from
+    /// starting.
     pub fn now_by(&self, by: Option<Instant>) -> Result<Identity, String> {
         let Some(by) = by else { return self.now() };
-        let left = by.saturating_duration_since(Instant::now());
+        let asked = Instant::now();
+        let left = by.saturating_duration_since(asked);
         if left.is_zero() {
             return Err(LATE.into());
         }
+        let cutoff = asked + left / DAEMON_SHARE;
+        let late = || format!("the daemon's identity was not read within its share of the close's time ({} ms)", (cutoff - asked).as_millis());
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err("an earlier read of the daemon's identity has not ended".into());
         }
@@ -104,15 +127,20 @@ impl Daemon {
         let (read, busy) = (Arc::clone(&self.read), Arc::clone(&self.busy));
         let spawned = std::thread::Builder::new().name("daemon-identity".into()).spawn(move || {
             let r = read();
+            let ended = Instant::now();
             busy.store(false, Ordering::SeqCst);
-            let _ = tx.send(r);
+            let _ = tx.send((r, ended));
         });
         if let Err(e) = spawned {
             self.busy.store(false, Ordering::SeqCst);
             return Err(format!("the daemon's identity cannot be read: {e}"));
         }
-        let share = left / DAEMON_SHARE;
-        rx.recv_timeout(share).unwrap_or_else(|_| Err(format!("the daemon's identity was not read within its share of the close's time ({} ms)", share.as_millis())))
+        #[cfg(test)]
+        std::thread::sleep(self.stall);
+        match rx.recv_timeout(cutoff.saturating_duration_since(Instant::now())) {
+            Ok((r, ended)) if ended <= cutoff => r,
+            _ => Err(late()),
+        }
     }
 }
 
@@ -585,6 +613,12 @@ impl Set {
             ChildState::Lost => e.state = State::Unverifiable(LOST.into()),
         }
         e
+    }
+
+    /// The reader of the daemon's identity this set is looked for by: the end's one reader,
+    /// which a close that joins this end reads by too (6.0, A2).
+    pub fn daemon(&self) -> &Daemon {
+        &self.look.daemon
     }
 
     /// When nothing could be read: the held child alone, and why (6.0, A4).

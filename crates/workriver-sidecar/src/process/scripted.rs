@@ -41,16 +41,18 @@ struct Inner {
     trace: Vec<String>,
     /// Changes made to the table right after a named call returned its answer, once.
     at: Vec<(String, Hook)>,
-    /// How long each call takes, and when each in the trace ended.
+    /// How long each call takes, and when each in the trace began.
     slow: std::time::Duration,
     times: Vec<std::time::Instant>,
 }
 
 /// Puts a call into the trace, after its answer was taken, and makes the changes named for it
-/// (the first waiting for that call, which is then spent).
+/// (the first waiting for that call, which is then spent). The call's answer is taken under the
+/// table's lock at once, so the moment stamped here, before the simulated latency, is when the
+/// call began.
 fn mark(i: &mut Inner, what: String) {
-    std::thread::sleep(i.slow);
     i.times.push(std::time::Instant::now());
+    std::thread::sleep(i.slow);
     if let Some(n) = i.at.iter().position(|(k, _)| *k == what) {
         let (_, mut h) = i.at.remove(n);
         h(&mut i.procs, 0);
@@ -154,8 +156,8 @@ impl Scripted {
         self.with(|i| i.slow = d);
     }
 
-    /// The calls that ended after `t`.
-    pub fn calls_after(&self, t: std::time::Instant) -> Vec<String> {
+    /// The calls that began after `t`.
+    pub fn calls_begun_after(&self, t: std::time::Instant) -> Vec<String> {
         self.with(|i| i.trace.iter().zip(&i.times).filter(|(_, at)| **at > t).map(|(w, _)| w.clone()).collect())
     }
 

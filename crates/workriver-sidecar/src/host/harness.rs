@@ -224,7 +224,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
     // The forced end's clock runs from before the snapshot: the snapshot counts.
     let began = std::time::Instant::now();
     let by = began + super::ending::CLOSE_ALL;
-    let mut set = super::tied::snapshot(super::tied::look(launch, Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, None, by));
+    let mut set = super::tied::snapshot(super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, None, by));
     let exited = || {
         let how = process::exited(pid).ok().flatten()?;
         let mut g = hold.lock();

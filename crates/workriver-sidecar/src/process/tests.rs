@@ -1171,8 +1171,9 @@ fn no_read_begins_after_the_close_deadline() {
             let _ = set.gone(&t);
             let _ = set.outcome(&t);
         }
-        // A call that began after the deadline ended more than its own time after it.
-        let late = t.calls_after(by + slow + Duration::from_millis(2));
+        // Each call's start is stamped before its latency: none began after the deadline,
+        // beyond the gap between the product's last look at the clock and its call.
+        let late = t.calls_begun_after(by + Duration::from_millis(1));
         assert!(late.is_empty(), "deadline at {d} ms: {late:?}");
     }
     // The system's own listing stops between rows.
@@ -1250,7 +1251,7 @@ fn a_send_that_runs_late_sends_nothing() {
     let mut set = Set::read(&t, look).unwrap();
     set.signal(&t, libc::SIGTERM);
     assert!(t.sends_to(300).is_empty(), "{:?}", t.sends());
-    let late = t.calls_after(by);
+    let late = t.calls_begun_after(by);
     assert!(!late.iter().any(|c| c.ends_with(" 300")), "{late:?}");
 }
 
@@ -1521,4 +1522,79 @@ fn role_two_colors() {
     // SAFETY: NUL-ended strings and lists this function owns until the call replaces it.
     unsafe { libc::execve(exe.as_ptr(), argv.as_ptr(), envp.as_ptr()) };
     std::process::exit(9);
+}
+
+// --- Part 1's last three: the daemon's one reader and its allowance ------------------------------------
+
+/// A launch for a look of the host's (`host::tied`); nothing of it is started.
+fn a_launch() -> crate::launch::Launch {
+    serde_json::from_value(serde_json::json!({
+        "protocol": 1, "agent": "a1", "generation": 1, "role": "worker", "name": "a", "harness": "fake",
+        "harness_path": "unused", "dir": ".", "approvals": "", "daemon": "", "home": ".", "port": 0, "path": "", "marker": M
+    }))
+    .unwrap()
+}
+
+/// One read of the daemon's identity per end (6.0, A2): a close that joins the end of 2.8
+/// while that end's read still hangs reads by that end's reader, so no second read of the same
+/// file is started; once the read has ended, the next one reads afresh.
+#[test]
+fn a_close_joining_an_end_starts_no_second_read_of_the_daemon() {
+    use crate::host::tied::{Moment, look, reader};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let launch = a_launch();
+    let t = world();
+    let until = Instant::now() + Duration::from_millis(600);
+    let (calls, finished, release) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+    let (c, f, g) = (calls.clone(), finished.clone(), release.clone());
+    // The file's reads alone are replaced: the first hangs until it is let go.
+    let file = Daemon::read(move || {
+        if c.fetch_add(1, Ordering::SeqCst) == 0 {
+            while !g.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        f.fetch_add(1, Ordering::SeqCst);
+        Ok(daemon_id())
+    });
+    // The harness died: the end of 2.8, its read hanging past its share.
+    let mut set = Set::read(&t, look(&launch, file, None, Moment::Died, None, until)).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // A close joins it, by the reader the host gives it.
+    let close = look(&launch, reader(Some(&set), &launch, until), None, Moment::Close { leader_lives: false }, None, until);
+    let later = Set::read(&t, close).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "a second read was started while the first hung");
+    set.join(later);
+    release.store(true, Ordering::SeqCst);
+    let stop = Instant::now() + Duration::from_secs(2);
+    while finished.load(Ordering::SeqCst) < 1 && Instant::now() < stop {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The read under way has ended: the next is a fresh one, and its answer is taken.
+    assert_eq!(set.daemon().now_by(Some(until)), Ok(daemon_id()));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+/// An answer is taken only if the read ended within its allowance, one point in time taken
+/// before the reader started (6.0, A2): a caller descheduled between starting the reader and
+/// waiting for it takes no answer that ended late, and does take one that ended in time.
+#[test]
+fn an_answer_is_taken_only_if_its_read_ended_within_the_allowance() {
+    for limit in [400, 100] {
+        let slow = Daemon::read(|| {
+            std::thread::sleep(Duration::from_millis(135));
+            Ok(daemon_id())
+        })
+        .stalled(Duration::from_millis(185));
+        let asked = Instant::now();
+        let answer = slow.now_by(Some(asked + Duration::from_millis(limit)));
+        assert!(answer.is_err(), "limit {limit} ms: an answer that ended at 135 ms was taken at {} ms", asked.elapsed().as_millis());
+    }
+    let quick = Daemon::read(|| {
+        std::thread::sleep(Duration::from_millis(10));
+        Ok(daemon_id())
+    })
+    .stalled(Duration::from_millis(185));
+    assert_eq!(quick.now_by(Some(Instant::now() + Duration::from_millis(400))), Ok(daemon_id()), "a read that ended in time");
 }
