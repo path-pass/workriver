@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use node::procs::{alive, unended};
 use node::world::World;
 use serde_json::json;
 use workriver::access::{self, Bound, Role};
@@ -987,11 +988,6 @@ fn take() -> String {
 
 // ---- processes ---------------------------------------------------------------------------
 
-/// A process named by its pid and start time, alive with that start time.
-fn alive(pid: u32, start: u64) -> bool {
-    workriver_sidecar::process::start(pid) == Some(start)
-}
-
 /// Sends `sig` to this case's own child through its handle, only while it is not reaped (an
 /// unreaped child's pid cannot be another process's). False, and nothing sent, when it is.
 fn signal_own(c: &mut Child, sig: i32) -> bool {
@@ -1071,27 +1067,6 @@ fn end_all(data: &Path) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-}
-
-/// What of the fixtures of the instance directory `dir` is not shown to have ended: its
-/// sidecar while its instance lock is held (or cannot be tried); its harness, once one ran
-/// there (its log exists), while its record names a process that runs, or names none whole.
-fn unended(dir: &Path) -> Vec<String> {
-    let mut left = Vec::new();
-    if workriver_sidecar::host::lock::try_once(dir).is_err() {
-        left.push(format!("the sidecar of {}: its lock is held or cannot be tried", dir.display()));
-    }
-    if dir.join("harness.log").exists() {
-        match HarnessFile::read_checked(dir) {
-            Ok(Some(HarnessFile { pid: Some(pid), start: Some(start), .. })) if start > 0 => {
-                if alive(pid, start) {
-                    left.push(format!("the harness {pid} of {}", dir.display()));
-                }
-            }
-            other => left.push(format!("the harness of {}: its identity cannot be read ({other:?})", dir.display())),
-        }
-    }
-    left
 }
 
 /// A case's directory and the owner of every process started under it: made before the first
