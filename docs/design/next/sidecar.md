@@ -1663,7 +1663,9 @@ seems to need a rule of its own shows that one of these is read wrongly.
      enters a subtree after its start (an orphan is given to an ancestor: init or a
      subreaper), so what the listing shows of an identity stands for it at every later
      moment. **Under the daemon is known, or it is unknown, and unknown is never
-     "outside"**: a parent that is not in the listing, a parent row that started after its
+     "outside"**: a parent that is not in the listing (another account's among them: a
+     process whose chain passes `login`, `sshd` or `sudo` is not known to stand outside the
+     daemon, since the daemon may be above that process), a parent row that started after its
      child's (the chain changed between two reads of the listing), or a chain the rows do
      not end, makes the answer unknown, and a tied process whose answer is unknown is
      `unverifiable` with why and not signalled, at the scan and at every later moment's;
