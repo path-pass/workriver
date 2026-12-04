@@ -6,7 +6,7 @@
 //! nothing more. Each method takes [`Own`], which only this crate can make, so not even
 //! generic code holding that bound can call one (code.md 4.5 item 2).
 
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault, Side, Where};
 
 use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Ord, Pos, ProjectId, Recipient, RecordRef, Seen, Source, Turn};
 
@@ -68,21 +68,27 @@ pub struct MentionPlace {
     pub orderer: Side,
 }
 
-/// What changed in chat's records; it may say more than changed, never less.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What changed in chat's records, and where (code.md 4.5, "Notices that say where"); it may
+/// say more than changed, never less.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChatChanged {
     /// Messages, or their place in a channel's order.
     pub messages: bool,
     pub read_positions: bool,
+    pub places: Where,
 }
 
 impl ChatChanged {
-    pub(crate) fn any(self) -> bool {
+    pub(crate) fn any(&self) -> bool {
         self.messages || self.read_positions
     }
 
-    pub(crate) fn with(self, o: ChatChanged) -> ChatChanged {
-        ChatChanged { messages: self.messages || o.messages, read_positions: self.read_positions || o.read_positions }
+    /// Both, joined: the kinds by "or", the places by union.
+    pub(crate) fn with(mut self, o: ChatChanged) -> ChatChanged {
+        self.messages |= o.messages;
+        self.read_positions |= o.read_positions;
+        self.places.join(o.places);
+        self
     }
 }
 

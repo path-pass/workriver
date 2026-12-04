@@ -1,0 +1,1886 @@
+//! A1, the entry (docs/design/next/page.md 21.2, 21.7): the local API through a real
+//! `workriver-next serve` process on a temporary data directory with made-up records, every
+//! request a plain HTTP/1.1 exchange on loopback, so that each header sent and answered is
+//! the test's own. The records are written before the daemon starts, through the owners'
+//! functions (tests/node/world.rs); the callers are the user (the standing token in the
+//! daemon's file, or a page's session), the project's manager, a worker of an intent and a
+//! blind reviewer, each by its own token.
+
+mod node;
+
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use node::world::*;
+use node::*;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use workriver::access::Role;
+use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, ProjectId, TaskId};
+use workriver::projects::{self, Approvals, NewProject};
+use workriver::views;
+use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
+use workriver_unit::Backend;
+
+const EXE: &str = env!("CARGO_BIN_EXE_workriver-next");
+
+// --- a daemon ---
+
+/// A `serve` process, held from its spawn: dropped, its sidecars are ended (the end file),
+/// it is killed and reaped, and nothing of its directory may be left running or listening.
+struct Serve {
+    child: Child,
+    data: PathBuf,
+    port: u16,
+    log: PathBuf,
+}
+
+impl Serve {
+    /// `serve` on `data` as the user, once it says it serves.
+    fn start(data: &Path) -> Serve {
+        Serve::with(data, &[("WORKRIVER_USER", "1")]).unwrap_or_else(|e| panic!("serve did not start: {e}"))
+    }
+
+    /// `serve` on `data` with `env` (and none of this process's markers), or what it said
+    /// when it ended first.
+    fn with(data: &Path, env: &[(&str, &str)]) -> Result<Serve, String> {
+        let log = data.with_extension(format!("serve-{}.log", std::process::id()));
+        let mut cmd = Command::new(EXE);
+        cmd.args(["serve", "--data"]).arg(data).args(["--port", "0"]).env("RUST_LOG", "debug").env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").envs(env.iter().copied());
+        let mut child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Ok(line) = rx.recv_timeout(Duration::from_millis(50))
+                && line.starts_with("serving ")
+            {
+                let port = line.rsplit(':').next().and_then(|p| p.trim().parse().ok()).expect("serving names its address");
+                return Ok(Serve { child, data: data.to_path_buf(), port, log });
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                return Err(format!("{status}: {}", std::fs::read_to_string(&log).unwrap_or_default()));
+            }
+            assert!(Instant::now() < until, "serve did not start in time");
+        }
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// The user's standing token, as the daemon wrote it.
+    fn standing(&self) -> String {
+        std::fs::read_to_string(self.data.join("user/token")).unwrap().trim().to_string()
+    }
+}
+
+impl Drop for Serve {
+    fn drop(&mut self) {
+        let end = workriver::dev::end_file(&self.data);
+        let _ = std::fs::write(&end, b"");
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let left = left(&self.data);
+            let open = TcpListener::bind(("127.0.0.1", self.port)).is_err();
+            if left.is_empty() && !open {
+                break;
+            }
+            if Instant::now() >= deadline {
+                eprintln!("left after serve on {}: {left:?}, listening: {open}", self.data.display());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_file(&end);
+    }
+}
+
+/// The processes that name `data`: what a stopped daemon must not leave.
+fn left(data: &Path) -> Vec<String> {
+    let out = Command::new("ps").args(["-E", "-axww", "-o", "pid=,command="]).output().unwrap();
+    let me = std::process::id().to_string();
+    let needle = data.display().to_string();
+    String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.contains(&needle) && !l.contains(" ps ") && l.split_whitespace().next() != Some(me.as_str())).map(str::to_string).collect()
+}
+
+/// `workriver-next <args>` with `env` and none of this process's markers: its exit, stdout
+/// and stderr.
+fn run(args: &[&str], env: &[(&str, &str)]) -> (bool, String, String) {
+    let out = Command::new(EXE).args(args).env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").envs(env.iter().copied()).output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+// --- plain HTTP ---
+
+struct Answer {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Answer {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{e}: {} {}", self.status, self.body))
+    }
+
+    /// The refusal's code, of an answer that is one.
+    fn code(&self) -> String {
+        self.json()["refused"]["code"].as_str().unwrap_or_else(|| panic!("not a refusal: {} {}", self.status, self.body)).to_string()
+    }
+}
+
+/// One request on its own connection: `head` lines beside the defaults (a `Host` given there
+/// replaces `127.0.0.1:<port>`).
+fn request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Option<&str>) -> Answer {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut text = format!("{method} {path} HTTP/1.1\r\n");
+    if !head.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
+        text.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    for (k, v) in head {
+        text.push_str(&format!("{k}: {v}\r\n"));
+    }
+    let body = body.unwrap_or("");
+    if method == "POST" {
+        text.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
+    }
+    text.push_str("Connection: close\r\n\r\n");
+    text.push_str(body);
+    s.write_all(text.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    parse(&raw)
+}
+
+fn parse(raw: &[u8]) -> Answer {
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("an answer's head");
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let mut lines = head.split("\r\n");
+    let status = lines.next().unwrap().split_whitespace().nth(1).unwrap().parse().unwrap();
+    let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+    let mut body = raw[split + 4..].to_vec();
+    if headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("transfer-encoding") && v.contains("chunked")) {
+        body = unchunk(&body);
+    }
+    Answer { status, headers, body: String::from_utf8_lossy(&body).into_owned() }
+}
+
+fn unchunk(mut b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let Some(end) = b.windows(2).position(|w| w == b"\r\n") else { return out };
+        let n = usize::from_str_radix(String::from_utf8_lossy(&b[..end]).trim(), 16).unwrap_or(0);
+        if n == 0 {
+            return out;
+        }
+        out.extend_from_slice(&b[end + 2..end + 2 + n]);
+        b = &b[end + 2 + n + 2..];
+    }
+}
+
+fn get(port: u16, path: &str, token: &str) -> Answer {
+    request(port, "GET", path, &[("Authorization", &format!("Bearer {token}"))], None)
+}
+
+fn post(port: u16, path: &str, token: &str, body: &Value) -> Answer {
+    request(port, "POST", path, &[("Authorization", &format!("Bearer {token}"))], Some(&body.to_string()))
+}
+
+/// A body that is JSON and answered 200.
+fn ok(a: Answer) -> Value {
+    assert_eq!(a.status, 200, "{}", a.body);
+    a.json()
+}
+
+/// A change stream read as the page reads it: its events as they come.
+struct Stream {
+    reader: BufReader<TcpStream>,
+}
+
+impl Stream {
+    fn open(port: u16, token: &str) -> Result<Stream, Answer> {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(s, "GET /api/changes HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nAccept: text/event-stream\r\n\r\n").unwrap();
+        let mut reader = BufReader::new(s);
+        let mut head = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+            head.push(line);
+        }
+        let status: u16 = head[0].split_whitespace().nth(1).unwrap().parse().unwrap();
+        if status != 200 {
+            let mut rest = Vec::new();
+            let _ = reader.read_to_end(&mut rest);
+            let raw = [head.concat().into_bytes(), b"\r\n".to_vec(), rest].concat();
+            return Err(parse(&raw));
+        }
+        Ok(Stream { reader })
+    }
+
+    /// The next event that is not a keep-alive: its name and data. The body is chunked: the
+    /// size lines are passed over.
+    fn next(&mut self) -> (String, Value) {
+        let (mut name, mut data) = (String::new(), String::new());
+        loop {
+            let mut line = String::new();
+            self.reader.read_line(&mut line).expect("an event in time");
+            let line = line.trim_end_matches(['\r', '\n']);
+            if let Some(n) = line.strip_prefix("event:") {
+                name = n.trim().to_string();
+            } else if let Some(d) = line.strip_prefix("data:") {
+                data.push_str(d.trim());
+            } else if line.is_empty() && !name.is_empty() {
+                return (name, serde_json::from_str(&data).unwrap());
+            }
+        }
+    }
+}
+
+// --- the records ---
+
+/// The records the daemon starts on, and who calls.
+struct Fx {
+    _dir: TempDir,
+    w: World,
+    data: PathBuf,
+    team: Team,
+    other: Team,
+    line: LineId,
+    implement: TaskId,
+    blind_task: TaskId,
+    requests: Vec<MergeRequestId>,
+    manager: String,
+    worker: String,
+    worker_caller: Calling,
+    blind: String,
+    blind_caller: Calling,
+    teamlead: String,
+    /// A gate of the first team, waiting: its card is in its thread.
+    gate: TaskId,
+    /// A worker of the second intent.
+    other_worker: String,
+    worker_id: AgentId,
+    /// A team that finished (W17 can be done), its teamlead closed.
+    finished: Team,
+    /// A second project whose manager is closed (W6 can start it again).
+    ended_project: ProjectId,
+    /// The manager, the teamlead, the worker, the blind reviewer and the other intent's
+    /// worker, for [`served`].
+    agents: Vec<AgentId>,
+}
+
+/// What the worker's last close found, as `agents` records it: the processes, R19's part.
+const CLOSE_OUTCOME: &str = r#"{"ended":[{"pid":4242,"start":"1700000000","marker":"wr-marker"}],"alive":[],"unverifiable":[]}"#;
+
+impl Fx {
+    /// A project with two teams; the first has a line with a merge request, an implement task
+    /// and a blind review of it, a worker and a blind reviewer; the second (ranked after) a
+    /// queued request. Then the data directory names its machine, for `serve`.
+    fn new() -> Fx {
+        Fx::with(|_, _, _| ())
+    }
+
+    /// [`Fx::new`], with `extra` written to the records before they are copied (the world, the
+    /// first team, the worker).
+    fn with(extra: impl FnOnce(&World, &Team, &(workriver::access::AgentRef, Calling))) -> Fx {
+        let w = World::new();
+        let team = w.team("first");
+        let other = w.team("second");
+        let line = w.line(&team, Some(&w.remote));
+        let implement = w.task(&team, Kind::Implement, Some(&line));
+        let blind_task = w.work().add_task(&team.tl, &team.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "blind review") }).unwrap();
+        let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
+        let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
+        w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
+        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap();
+        let other_line = w.line(&other, Some(&w.remote));
+        w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
+        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
+        w.merges().queue(&w.mc, &q).unwrap();
+        let (other_row, _) = w.worker(&other, &model("codex", None));
+        let gate = w.task(&team, Kind::Gate, None);
+        assert!(w.work().make_gate_wait(&workriver::access::Caller::workriver(), &gate).unwrap(), "the gate waits");
+        let finished = w.team("finished");
+        w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
+        w.n.set_life(&finished.lead.id, "closed", false, None);
+        let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None), approvals: Approvals::Ask }).unwrap();
+        let ended_manager = w.n.put_agent(Role::Manager, &ended_project, None, &w.n.me, &model("claude", None));
+        w.n.set_life(&ended_manager.id, "closed", false, None);
+        w.n.raw().execute("UPDATE agent SET close_outcome = ?1 WHERE id = ?2", workriver_store::rusqlite::params![CLOSE_OUTCOME, worker_row.id.as_str()]).unwrap();
+        let worker = (worker_row, worker_caller);
+        extra(&w, &team, &worker);
+        let (worker_row, worker_caller) = worker;
+        // A daemon starts the manager and the teamleads again at its start, each with a new
+        // generation and the token pair it issues for it: [`served`] takes each agent's token
+        // once it settled.
+        let agents = vec![w.manager.id.clone(), team.lead.id.clone(), worker_row.id.clone(), blind_row.id.clone(), other_row.id.clone()];
+        let (manager, worker, blind, teamlead, other_worker) = (String::new(), String::new(), String::new(), String::new(), String::new());
+        // The records copied whole into a directory of their own: the test's store keeps its
+        // write connection, and a daemon opens a store no other writes.
+        let dir = TempDir::new().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let from = workriver_store::rusqlite::Connection::open_with_flags(w.n.dir.path().join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        from.execute("VACUUM INTO ?1", [data.join("workriver.sqlite").to_str().unwrap()]).unwrap();
+        std::fs::write(data.join("machine"), w.n.me.as_str()).unwrap();
+        let worker_id = worker_row.id.clone();
+        Fx { _dir: dir, w, data, team, other, line, implement, blind_task, requests: vec![a, q], agents, manager, worker, worker_caller, blind, blind_caller, teamlead, gate, other_worker, worker_id, finished, ended_project }
+    }
+}
+
+/// A served directory of [`Fx`], and the user's standing token.
+fn served() -> (Fx, Serve, String) {
+    serve_fx(Fx::new())
+}
+
+/// `fx`'s directory served, each agent's token taken once it settled.
+fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
+    let s = Serve::start(&fx.data);
+    let user = s.standing();
+    let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id)).collect();
+    [fx.manager, fx.teamlead, fx.worker, fx.blind, fx.other_worker] = [tokens[0].clone(), tokens[1].clone(), tokens[2].clone(), tokens[3].clone(), tokens[4].clone()];
+    (fx, s, user)
+}
+
+/// The agent's token of `id`'s generation once the daemon's start has left it alone (the
+/// same generation and not `starting`, read as the user, for a second): the one the daemon
+/// issued for that generation, as its sidecar hands it to the harness, read from the store
+/// without writing.
+fn settled(s: &Serve, user: &str, id: &AgentId) -> String {
+    let until = Instant::now() + Duration::from_secs(60);
+    let mut last: Option<(u64, Instant)> = None;
+    loop {
+        let a = ok(get(s.port, &format!("/api/agents/{}", id.as_str()), user));
+        let g = a["agent"]["generation"].as_u64().unwrap();
+        let starting = a["agent"]["state"] == json!("starting");
+        match last {
+            Some((was, since)) if was == g && !starting && since.elapsed() >= Duration::from_secs(1) => {
+                let c = workriver_store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+                return c
+                    .query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver_store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
+                    .unwrap_or_else(|e| panic!("no live token of generation {g} of {}: {e}", id.as_str()));
+            }
+            Some((was, _)) if was == g && !starting => {}
+            _ => last = Some((g, Instant::now())),
+        }
+        assert!(Instant::now() < until, "agent {} did not settle", id.as_str());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A page's session: a code from `open`, exchanged.
+fn session(s: &Serve) -> String {
+    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &[("WORKRIVER_USER", "1")]);
+    assert!(good, "{err}");
+    let code = out.trim().split("#code=").nth(1).unwrap().to_string();
+    let a = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
+    ok(a)["token"].as_str().unwrap().to_string()
+}
+
+/// The page machine the page is loaded under, as `hub=`.
+fn hub(s: &Serve, user: &str) -> String {
+    let p = ok(get(s.port, "/api/session", user));
+    format!("{}:{}", p["page_machine"]["n"], p["page_machine"]["machine"].as_str().unwrap())
+}
+
+/// Every page of a list read `limit` at a time, until one says it is the end.
+fn walk(s: &Serve, path: &str, token: &str, limit: u32) -> Vec<Value> {
+    let mut items = Vec::new();
+    let mut after: Option<String> = None;
+    let sep = if path.contains('?') { '&' } else { '?' };
+    loop {
+        let url = match &after {
+            Some(a) => format!("{path}{sep}limit={limit}&after={a}"),
+            None => format!("{path}{sep}limit={limit}"),
+        };
+        let page = ok(get(s.port, &url, token));
+        let got = page["items"].as_array().unwrap().clone();
+        assert!(got.len() <= limit as usize, "{url}: {} items", got.len());
+        items.extend(got);
+        match page.get("next") {
+            Some(Value::String(n)) => after = Some(n.clone()),
+            None => return items,
+            other => panic!("next is {other:?}"),
+        }
+    }
+}
+
+fn ids(items: &[Value]) -> Vec<String> {
+    items.iter().map(|i| i["id"].as_str().unwrap().to_string()).collect()
+}
+
+fn keys(v: &Value) -> BTreeSet<String> {
+    v.as_object().unwrap().keys().cloned().collect()
+}
+
+// --- rule 2: the user's standing ---
+
+#[test]
+fn the_first_start_makes_the_users_token_and_its_file() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("data");
+    let s = Serve::start(&data);
+    let file = data.join("user/token");
+    let token = s.standing();
+    assert_eq!(token.len(), 64);
+    assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::metadata(data.join("user")).unwrap().permissions().mode() & 0o777, 0o700);
+    // It is the table's: it is the user.
+    let me = ok(get(s.port, "/api/session", &token));
+    assert_eq!(me["user"], json!(true));
+}
+
+#[test]
+fn a_token_not_in_the_table_is_nobody() {
+    let (_fx, s, _) = served();
+    // The present system's token file (`<home>/token`, 32 random bytes in hex) is not carried
+    // over: its token is nobody here, as any other.
+    let home = TempDir::new().unwrap();
+    let old = home.path().join("token");
+    std::fs::write(&old, "ab".repeat(32)).unwrap();
+    let theirs = std::fs::read_to_string(&old).unwrap();
+    for t in [theirs.as_str(), &"0".repeat(64), "short"] {
+        let a = get(s.port, "/api/projects", t);
+        assert_eq!(a.status, 401, "{t}: {}", a.body);
+        assert_eq!(a.json()["refused"]["kind"], json!("not_authenticated"));
+    }
+}
+
+#[test]
+fn the_command_line_reads_it_only_with_the_marker() {
+    let (_fx, s, _) = served();
+    let data = s.data.to_str().unwrap();
+    let open = |env: &[(&str, &str)]| run(&["open", "--data", data, "--print"], env);
+    let (good, out, _) = open(&[("WORKRIVER_USER", "1")]);
+    assert!(good);
+    assert!(out.trim().starts_with(&format!("http://127.0.0.1:{}/#code=", s.port)), "{out}");
+    for env in [&[][..], &[("WORKRIVER_USER", "0")][..], &[("WORKRIVER_USER", "yes")][..]] {
+        let (good, out, err) = open(env);
+        assert!(!good && out.is_empty(), "{env:?}: {out}");
+        assert!(err.contains("not the user's shell"), "{env:?}: {err}");
+    }
+}
+
+#[test]
+fn with_an_agents_token_nothing_of_the_users_is_tried() {
+    let (fx, s, _) = served();
+    let data = s.data.to_str().unwrap();
+    // Unreadable, the file would say so if it were tried.
+    let file = fx.data.join("user/token");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    for env in [&[("WORKRIVER_TOKEN", fx.worker.as_str())][..], &[("WORKRIVER_TOKEN", fx.worker.as_str()), ("WORKRIVER_USER", "1")][..]] {
+        let (good, out, err) = run(&["open", "--data", data, "--print"], env);
+        assert!(!good && out.is_empty());
+        assert!(err.contains("agent's") && !err.contains("cannot be read"), "{err}");
+    }
+    let (_, _, err) = run(&["open", "--data", data, "--print"], &[("WORKRIVER_TOKEN", "x"), ("WORKRIVER_USER", "1")]);
+    assert!(err.contains("this shell is an agent's"), "both set: {err}");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn a_code_is_used_once_and_ends_in_a_minute() {
+    // The minute is the unit test's (`http::session`, a code past 60 s on a set clock); here,
+    // once, through the daemon.
+    let (_fx, s, user) = served();
+    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
+    let exchange = || request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
+    assert_eq!(exchange().status, 200);
+    let again = exchange();
+    assert_eq!((again.status, again.code().as_str()), (401, "http.bad_code"));
+}
+
+#[test]
+fn the_code_is_in_no_request_line_and_no_log() {
+    let (_fx, s, _) = served();
+    let (_, out, _) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &[("WORKRIVER_USER", "1")]);
+    let address = out.trim();
+    let (before, code) = address.split_once("#code=").unwrap();
+    // Only in the fragment, which a browser never sends: the request line is the path.
+    assert_eq!(before, format!("http://127.0.0.1:{}/", s.port));
+    let token = ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())))["token"].as_str().unwrap().to_string();
+    ok(get(s.port, "/api/session", &token));
+    let log = s.log();
+    assert!(!log.is_empty(), "the daemon logs at debug");
+    for secret in [code, token.as_str(), s.standing().as_str()] {
+        assert!(!log.contains(secret), "a secret in the log");
+    }
+}
+
+#[test]
+fn a_first_serve_on_a_new_directory_makes_the_token_then_passes_l2() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("new");
+    let s = Serve::start(&data);
+    // Made, written, and the daemon listens with it: L2 passed for that token's caller.
+    let token = s.standing();
+    assert_eq!(ok(get(s.port, "/api/session", &token))["user"], json!(true));
+    assert!(s.log().contains("serving") || s.port != 0);
+}
+
+#[test]
+fn on_an_old_one_the_same() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("old");
+    let first = Serve::start(&data);
+    let token = first.standing();
+    drop(first);
+    let again = Serve::start(&data);
+    assert_eq!(again.standing(), token, "the table's standing token, written again");
+    assert_eq!(ok(get(again.port, "/api/session", &token))["user"], json!(true));
+}
+
+#[test]
+fn in_an_agents_environment_it_touches_nothing() {
+    let dir = TempDir::new().unwrap();
+    for (n, env) in [&[("WORKRIVER_TOKEN", "x"), ("WORKRIVER_USER", "1")][..], &[("WORKRIVER_TOKEN", "x")][..], &[][..]].into_iter().enumerate() {
+        let data = dir.path().join(format!("d{n}"));
+        let err = Serve::with(&data, env).err().expect("refused");
+        assert!(err.contains("agent's") || err.contains("not the user's shell"), "{err}");
+        assert!(!data.exists(), "{env:?}: the directory was touched");
+    }
+}
+
+#[test]
+fn the_exchange_answers_the_sessions_token_once() {
+    let (_fx, s, user) = served();
+    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
+    let first = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
+    let body = ok(first);
+    assert_eq!(keys(&body), BTreeSet::from(["token".to_string()]));
+    let token = body["token"].as_str().unwrap();
+    assert_ne!(token, user, "a session is its own token");
+    assert_eq!(ok(get(s.port, "/api/session", token))["user"], json!(true));
+    let second = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
+    assert_eq!(second.status, 401);
+    assert!(second.json().get("token").is_none());
+    // A body that is not one code is refused as not valid.
+    assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some("{\"code\": 1}")).status, 422);
+}
+
+/// Every route but the shell and the exchange, as a request with no session.
+fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
+    let (p, i, t, m, a) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.implement.as_str(), fx.w.n.me.as_str(), fx.w.manager.id.as_str());
+    let r = fx.w.remote.as_str();
+    vec![
+        ("GET", "/api/session".into()),
+        ("POST", "/api/codes".into()),
+        ("POST", "/api/sign-out".into()),
+        ("GET", "/api/projects".into()),
+        ("POST", "/api/projects".into()),
+        ("GET", format!("/api/projects/{p}")),
+        ("GET", format!("/api/projects/{p}/repositories")),
+        ("POST", format!("/api/projects/{p}/repositories")),
+        ("GET", format!("/api/projects/{p}/sidebar")),
+        ("GET", format!("/api/projects/{p}/intents?state=ended")),
+        ("POST", format!("/api/projects/{p}/intents")),
+        ("GET", format!("/api/projects/{p}/merges")),
+        ("POST", format!("/api/projects/{p}/edit")),
+        ("POST", format!("/api/projects/{p}/archive")),
+        ("POST", format!("/api/projects/{p}/start-again")),
+        ("POST", format!("/api/projects/{p}/machines/{m}/approvals")),
+        ("POST", format!("/api/repositories/{r}/edit")),
+        ("POST", format!("/api/repositories/{r}/remove")),
+        ("GET", "/api/machines".into()),
+        ("POST", "/api/machines".into()),
+        ("POST", format!("/api/machines/{m}/remove")),
+        ("GET", format!("/api/intents/{i}")),
+        ("GET", format!("/api/intents/{i}/tasks")),
+        ("GET", format!("/api/tasks/{t}")),
+        ("POST", format!("/api/intents/{i}/edit")),
+        ("POST", format!("/api/intents/{i}/lead")),
+        ("POST", format!("/api/intents/{i}/rank")),
+        ("POST", format!("/api/intents/{i}/delegate")),
+        ("POST", format!("/api/intents/{i}/start-again")),
+        ("POST", format!("/api/intents/{i}/abandon")),
+        ("POST", format!("/api/intents/{i}/supersede")),
+        ("POST", format!("/api/intents/{i}/split")),
+        ("POST", format!("/api/intents/{i}/done")),
+        ("GET", format!("/api/agents?project={p}&state=live")),
+        ("GET", format!("/api/agents/{a}")),
+        ("GET", format!("/api/chat?place=project:{p}&hub=1:{m}")),
+        ("POST", "/api/chat/read".into()),
+        ("GET", format!("/api/messages?ids={i}&hub=1:{m}")),
+        ("GET", format!("/api/messages/{i}?hub=1:{m}")),
+        ("GET", "/api/changes".into()),
+    ]
+}
+
+#[test]
+fn no_session_no_answer() {
+    let (fx, s, _) = served();
+    for (method, path) in every_route(&fx) {
+        let a = request(s.port, method, &path, &[], if method == "POST" { Some("{}") } else { None });
+        assert_eq!(a.status, 401, "{method} {path}: {}", a.body);
+        assert_eq!(a.json()["refused"]["kind"], json!("not_authenticated"), "{method} {path}");
+    }
+    // Public: the shell and the exchange (which refuses a code it did not give, not the caller).
+    assert_eq!(request(s.port, "GET", "/", &[], None).status, 200);
+    assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": "0".repeat(64)}).to_string())).code(), "http.bad_code");
+}
+
+#[test]
+fn no_answer_sets_a_cookie_and_none_is_read() {
+    let (fx, s, user) = served();
+    let token = session(&s);
+    // A cookie carrying a good token is nobody: only the header is read.
+    for cookie in [format!("session={token}"), format!("workriver={user}"), token.clone()] {
+        let a = request(s.port, "GET", "/api/session", &[("Cookie", &cookie)], None);
+        assert_eq!(a.status, 401, "{cookie}");
+    }
+    let mut answers = vec![request(s.port, "GET", "/", &[], None), request(s.port, "POST", "/api/sign-in", &[], Some("{\"code\":\"x\"}"))];
+    for (method, path) in every_route(&fx).into_iter().filter(|(m, p)| *m == "GET" && p != "/api/changes") {
+        answers.push(request(s.port, method, &path, &[("Authorization", &format!("Bearer {token}"))], None));
+    }
+    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
+    answers.push(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())));
+    for a in answers {
+        assert!(a.header("set-cookie").is_none(), "{} {}", a.status, a.body);
+    }
+}
+
+#[test]
+fn a_signed_out_token_is_nobody() {
+    let (_fx, s, user) = served();
+    let token = session(&s);
+    let out = ok(post(s.port, "/api/sign-out", &token, &json!({})));
+    assert_eq!(out["signed_out"], json!(true));
+    let a = get(s.port, "/api/session", &token);
+    assert_eq!(a.status, 401);
+    // The user's standing token is not a session and stays.
+    assert_eq!(ok(get(s.port, "/api/session", &user))["user"], json!(true));
+}
+
+#[test]
+fn a_forwarded_port_signs_in_by_its_own_code() {
+    let (_fx, s, _) = served();
+    let forward = 50_123u16;
+    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print", "--port", &forward.to_string()], &[("WORKRIVER_USER", "1")]);
+    assert!(good, "{err}");
+    let (address, code) = out.trim().split_once("#code=").unwrap();
+    assert_eq!(address, format!("http://127.0.0.1:{forward}/"));
+    // Through the forward the browser names its local port: the daemon answers any loopback
+    // port in `Host`.
+    let host = format!("127.0.0.1:{forward}");
+    let a = request(s.port, "POST", "/api/sign-in", &[("Host", &host)], Some(&json!({"code": code}).to_string()));
+    let token = ok(a)["token"].as_str().unwrap().to_string();
+    assert_eq!(ok(request(s.port, "GET", "/api/session", &[("Host", &host), ("Authorization", &format!("Bearer {token}"))], None))["user"], json!(true));
+}
+
+#[test]
+fn a_host_that_is_not_loopback_is_refused() {
+    let (_fx, s, user) = served();
+    let bearer = format!("Bearer {user}");
+    for host in ["example.org", "evil.localhost:80", "127.0.0.2", "10.0.0.1:47000", "localhost.example.org"] {
+        for (method, path) in [("GET", "/"), ("GET", "/api/session"), ("POST", "/api/sign-in")] {
+            let a = request(s.port, method, path, &[("Host", host), ("Authorization", &bearer)], Some("{}"));
+            assert_eq!((a.status, a.code().as_str()), (403, "http.host_not_loopback"), "{host} {path}");
+        }
+    }
+    for host in ["localhost:1", "127.0.0.1", "[::1]:8080", "LOCALHOST"] {
+        assert_eq!(request(s.port, "GET", "/api/session", &[("Host", host), ("Authorization", &bearer)], None).status, 200, "{host}");
+    }
+}
+
+#[test]
+fn no_cross_origin_header_is_sent() {
+    let (fx, s, user) = served();
+    let bearer = format!("Bearer {user}");
+    let origin = [("Origin", "http://evil.example"), ("Authorization", bearer.as_str())];
+    let mut answers = vec![
+        request(s.port, "OPTIONS", "/api/session", &[("Origin", "http://evil.example"), ("Access-Control-Request-Method", "GET"), ("Access-Control-Request-Headers", "authorization")], None),
+        request(s.port, "GET", "/", &origin, None),
+        request(s.port, "POST", "/api/sign-in", &origin, Some("{\"code\":\"x\"}")),
+    ];
+    for (method, path) in every_route(&fx).into_iter().filter(|(m, p)| *m == "GET" && p != "/api/changes") {
+        answers.push(request(s.port, method, &path, &origin, None));
+    }
+    for a in answers {
+        assert!(a.headers.iter().all(|(k, _)| !k.to_ascii_lowercase().starts_with("access-control-")), "{:?}", a.headers);
+    }
+}
+
+#[test]
+fn status_says_only_what_the_sign_in_page_shows() {
+    let (_fx, s, user) = served();
+    let data = s.data.to_str().unwrap().to_string();
+    let data = data.as_str();
+    // No marker needed: it reads no credential.
+    let (good, out, err) = run(&["status", "--data", data], &[]);
+    assert!(good, "{err}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(keys(&v), BTreeSet::from(["address".to_string(), "instance".to_string(), "serving".to_string(), "sign_in".to_string(), "starting".to_string()]));
+    assert_eq!((v["serving"].clone(), v["starting"].clone()), (json!(true), json!(false)));
+    assert_eq!(v["address"], json!(format!("http://127.0.0.1:{}/", s.port)));
+    // The tag of this start: 16 bytes, in hex.
+    let tag = v["instance"].as_str().unwrap();
+    assert!(tag.len() == 32 && tag.bytes().all(|b| b.is_ascii_hexdigit()), "{tag}");
+    assert!(!out.contains(&user) && !out.contains("#code="));
+    drop(s);
+    let (_, out, _) = run(&["status", "--data", data], &[]);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!((v["serving"].clone(), v["starting"].clone(), v["address"].clone(), v["instance"].clone()), (json!(false), json!(false), Value::Null, Value::Null));
+}
+
+// --- rule 4: paging ---
+
+#[test]
+fn paging_reads_each_row_once() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    // The sidebar, with an intent moved between pages: ranked before the reading's place
+    // after the reading began, it is left out of the rest; nothing is read twice.
+    for n in 0..4 {
+        ok(post(s.port, &format!("/api/projects/{p}/intents"), &user, &json!({"title": format!("extra {n}"), "goal": "g"})));
+    }
+    let all = ids(&walk(&s, &format!("/api/projects/{p}/sidebar"), &user, 200));
+    let first = ok(get(s.port, &format!("/api/projects/{p}/sidebar?limit=2"), &user));
+    let last = all.last().unwrap().clone();
+    ok(post(s.port, &format!("/api/intents/{last}/rank"), &user, &json!({"rank": -100})));
+    let mut seen = ids(first["items"].as_array().unwrap());
+    let mut after = first["next"].as_str().map(str::to_string);
+    while let Some(a) = after {
+        let page = ok(get(s.port, &format!("/api/projects/{p}/sidebar?limit=2&after={a}"), &user));
+        seen.extend(ids(page["items"].as_array().unwrap()));
+        after = page["next"].as_str().map(str::to_string);
+    }
+    let unique: BTreeSet<_> = seen.iter().collect();
+    assert_eq!(unique.len(), seen.len(), "a row read twice: {seen:?}");
+    // Every paged route, a row a page and all at once, gives the same rows once each.
+    let i = fx.team.intent.as_str();
+    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/merges"), format!("/api/intents/{i}/tasks"), format!("/api/agents?project={p}&state=live")] {
+        let one = ids(&walk(&s, &path, &user, 1));
+        let unique: BTreeSet<_> = one.iter().collect();
+        assert_eq!(unique.len(), one.len(), "{path}: {one:?}");
+        assert_eq!(one, ids(&walk(&s, &path, &user, 50)), "{path}");
+        assert!(!one.is_empty(), "{path}");
+    }
+    ok(post(s.port, &format!("/api/intents/{}/abandon", all[0]), &user, &json!({})));
+    ok(post(s.port, &format!("/api/intents/{}/abandon", all[1]), &user, &json!({})));
+    let ended = ids(&walk(&s, &format!("/api/projects/{p}/intents?state=ended"), &user, 1));
+    assert_eq!(ended.iter().collect::<BTreeSet<_>>(), [&all[0], &all[1]].into_iter().collect());
+    // A conversation, back from the newest, by its `older`.
+    let h = hub(&s, &user);
+    let mut texts = Vec::new();
+    let mut before: Option<String> = None;
+    loop {
+        let url = match &before {
+            Some(b) => format!("/api/chat?place=intent:{i}&hub={h}&limit=1&before={b}"),
+            None => format!("/api/chat?place=intent:{i}&hub={h}&limit=1"),
+        };
+        let page = ok(get(s.port, &url, &user));
+        texts.extend(ids(page["messages"].as_array().unwrap()));
+        match page.get("older") {
+            Some(Value::String(o)) => before = Some(o.clone()),
+            _ => break,
+        }
+    }
+    assert!(!texts.is_empty());
+    assert_eq!(texts.iter().collect::<BTreeSet<_>>().len(), texts.len());
+}
+
+#[test]
+fn limits_are_clamped() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let i = fx.team.intent.as_str();
+    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/merges"), format!("/api/intents/{i}/tasks"), format!("/api/agents?project={p}&state=live")] {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let zero = ok(get(s.port, &format!("{path}{sep}limit=0"), &user));
+        assert_eq!(zero["items"].as_array().unwrap().len(), 1, "{path}: 0 is 1");
+        let huge = ok(get(s.port, &format!("{path}{sep}limit=4000000000"), &user));
+        assert!(!huge["items"].as_array().unwrap().is_empty(), "{path}");
+        let bad = get(s.port, &format!("{path}{sep}limit=many"), &user);
+        assert_eq!((bad.status, bad.code().as_str()), (422, "http.bad_limit"), "{path}");
+        let bad = get(s.port, &format!("{path}{sep}after=zz"), &user);
+        assert_eq!((bad.status, bad.code().as_str()), (422, "position.invalid"), "{path}");
+    }
+    // The bounds: merges 50 a page, the ended intents 50, the sidebar 200.
+    for n in 0..55 {
+        ok(post(s.port, &format!("/api/projects/{p}/intents"), &user, &json!({"title": format!("n{n}"), "goal": "g"})));
+    }
+    let page = ok(get(s.port, &format!("/api/projects/{p}/sidebar?limit=1000"), &user));
+    assert!(page["items"].as_array().unwrap().len() > 50);
+    let all = ids(page["items"].as_array().unwrap());
+    for id in &all[..55] {
+        ok(post(s.port, &format!("/api/intents/{id}/abandon"), &user, &json!({})));
+    }
+    let ended = ok(get(s.port, &format!("/api/projects/{p}/intents?state=ended&limit=1000"), &user));
+    assert_eq!(ended["items"].as_array().unwrap().len(), 50);
+    assert!(ended.get("next").is_some());
+    let h = hub(&s, &user);
+    let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&hub={h}&limit=100000"), &user));
+    assert!(chat["messages"].as_array().unwrap().len() <= 200);
+}
+
+// --- the change stream ---
+
+#[test]
+fn the_subscription_is_registered_before_the_first_event() {
+    let (fx, s, user) = served();
+    let token = session(&s);
+    let mut stream = Stream::open(s.port, &token).ok().unwrap();
+    let (name, first) = stream.next();
+    assert_eq!(name, "stream");
+    assert!(first["stream"].as_str().is_some_and(|n| n.len() == 32), "{first}");
+    assert!(first["page_machine"]["n"].is_i64());
+    // A commit right after the first event is noticed.
+    ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "renamed"})));
+    let (name, notice) = stream.next();
+    assert_eq!(name, "change");
+    assert!(notice["kinds"].as_array().unwrap().contains(&json!("projects")), "{notice}");
+    // A7: the project's record names its project (code.md 4.5, "Notices that say where").
+    assert_eq!(notice["places"], json!([{"project": fx.w.project.as_str()}]));
+    assert_eq!(keys(&notice), BTreeSet::from(["kinds".to_string(), "places".to_string()]), "a notice carries no content");
+}
+
+/// Every event until none comes for `quiet`.
+fn drain(stream: &mut Stream, quiet: Duration) -> Vec<Value> {
+    let mut got = Vec::new();
+    loop {
+        stream.reader.get_ref().set_read_timeout(Some(quiet)).unwrap();
+        let mut name = String::new();
+        let mut line = String::new();
+        let ended = loop {
+            line.clear();
+            match stream.reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break true,
+                Ok(_) => {
+                    let l = line.trim_end();
+                    if let Some(n) = l.strip_prefix("event:") {
+                        name = n.trim().to_string();
+                    } else if let Some(d) = l.strip_prefix("data:")
+                        && name == "change"
+                    {
+                        got.push(serde_json::from_str(d.trim()).unwrap());
+                        break false;
+                    }
+                }
+            }
+        };
+        if ended {
+            stream.reader.get_ref().set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            return got;
+        }
+    }
+}
+
+#[test]
+fn a_commit_reaches_the_stream_once_joined() {
+    // The joining itself (several commits pending while the page is slow are one notice) is
+    // the unit test of the same name in `http::changes`; here, one commit through the daemon
+    // reaches an open stream once.
+    let (fx, s, user) = served();
+    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    stream.next();
+    drain(&mut stream, Duration::from_millis(1500));
+    ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "a"})));
+    let got = drain(&mut stream, Duration::from_millis(1500));
+    let with = got.iter().filter(|n| n["kinds"].as_array().unwrap().contains(&json!("projects"))).count();
+    assert_eq!(with, 1, "{got:?}");
+}
+
+#[test]
+fn the_stream_refuses_an_agent() {
+    let (fx, s, _) = served();
+    for token in [&fx.manager, &fx.worker, &fx.blind, &fx.teamlead] {
+        let a = Stream::open(s.port, token).err().expect("refused");
+        assert_eq!(a.status, 403, "{}", a.body);
+    }
+}
+
+// --- refusals ---
+
+#[test]
+fn a_refusal_has_its_kind_code_and_row() {
+    let (fx, s, user) = served();
+    // 403: a manager reading the user's level one (R1), with its row and the action.
+    let a = get(s.port, "/api/projects", &fx.manager);
+    assert_eq!(a.status, 403);
+    let r = &a.json()["refused"];
+    assert_eq!(keys(r), BTreeSet::from(["code", "kind", "message", "params"].map(String::from)));
+    assert_eq!(r["kind"], json!("not_allowed"));
+    assert!(r["code"].as_str().unwrap().starts_with("access."), "{r}");
+    assert_eq!(r["params"]["row"], json!("R1"), "{r}");
+    assert!(!r["message"].as_str().unwrap().is_empty());
+    // 422 in the wrong state, with its code: a done intent's team has not finished.
+    let a = post(s.port, &format!("/api/intents/{}/done", fx.team.intent.as_str()), &user, &json!({}));
+    assert_eq!((a.status, a.code().as_str(), a.json()["refused"]["kind"].clone()), (422, "work.team_not_finished", json!("invalid")));
+    assert_eq!(a.json()["refused"]["params"]["intent"], json!(fx.team.intent.as_str()));
+    // 404: not here.
+    let a = get(s.port, &format!("/api/intents/{}", IntentId::new().as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (404, "not_found"));
+    // 401.
+    assert_eq!(get(s.port, "/api/projects", "nobody").json()["refused"]["kind"], json!("not_authenticated"));
+}
+
+/// The store, under the daemon, made busy or broken from outside.
+fn store(fx: &Fx) -> workriver_store::rusqlite::Connection {
+    let c = workriver_store::rusqlite::Connection::open(fx.data.join("workriver.sqlite")).unwrap();
+    c.busy_timeout(Duration::from_secs(5)).unwrap();
+    c
+}
+
+#[test]
+fn a_passing_fault_is_503_and_a_broken_store_500() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    // Another holds the store's write lock: a write cannot be made now, and may be later.
+    let c = store(&fx);
+    c.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let a = post(s.port, &format!("/api/projects/{p}/edit"), &user, &json!({"title": "busy"}));
+    c.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(a.status, 503, "{}", a.body);
+    assert_eq!(a.json()["refused"]["kind"], json!("unavailable"));
+    assert_eq!(post(s.port, &format!("/api/projects/{p}/edit"), &user, &json!({"title": "later"})).status, 200);
+    // A table gone: the store is broken, 500, and its detail is in no answer.
+    c.execute_batch("DROP TABLE machine").unwrap();
+    let a = get(s.port, "/api/machines", &user);
+    assert_eq!((a.status, a.json()["refused"]["kind"].clone()), (500, json!("broken")), "{}", a.body);
+    assert!(!a.body.contains("no such table"));
+}
+
+#[test]
+fn never_an_empty_list() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let c = store(&fx);
+    c.execute_batch("DROP TABLE intent").unwrap();
+    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/intents?state=ended"), format!("/api/projects/{p}/merges")] {
+        let a = get(s.port, &path, &user);
+        assert!(a.status >= 500, "{path}: {} {}", a.status, a.body);
+        assert!(a.json().get("items").is_none(), "{path}: a failed read is not an empty list");
+    }
+}
+
+#[test]
+fn a_chat_read_under_another_page_machine_is_refused() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let me = fx.w.n.me.as_str();
+    let now = ok(get(s.port, "/api/session", &user))["page_machine"]["n"].as_i64().unwrap();
+    for h in [format!("{}:{me}", now + 1), format!("{}:{me}", now - 1), format!("{now}:{}", fx.w.n.me.as_str().replace('0', "1"))] {
+        for path in [format!("/api/chat?place=project:{p}&hub={h}"), format!("/api/messages?ids={}&hub={h}", fx.team.intent.as_str())] {
+            let a = get(s.port, &path, &user);
+            if a.status == 422 && a.code() == "http.bad_hub" {
+                continue;
+            }
+            assert_eq!(a.code(), "chat.other_page_machine", "{path}: {}", a.body);
+        }
+        let a = post(s.port, "/api/chat/read", &user, &json!({"place": format!("project:{p}"), "upto": 1, "hub": h}));
+        assert!(a.code() == "chat.other_page_machine" || a.code() == "http.bad_hub", "{}", a.body);
+    }
+    let h = format!("{now}:{me}");
+    ok(get(s.port, &format!("/api/chat?place=project:{p}&hub={h}"), &user));
+}
+
+#[test]
+fn merges_are_by_rank_then_request_queued_or_not() {
+    let (fx, s, user) = served();
+    // The second intent's request is queued, the first's (ranked before it) is not: the page
+    // reads the first's first, across two pages.
+    let p = fx.w.project.as_str();
+    let got = ids(&walk(&s, &format!("/api/projects/{p}/merges"), &user, 1));
+    let want: Vec<String> = fx.requests.iter().map(|r| r.as_str().to_string()).collect();
+    assert_eq!(got, want);
+    let page = ok(get(s.port, &format!("/api/projects/{p}/merges?limit=1"), &user));
+    for item in page["items"].as_array().unwrap() {
+        for absent in ["queue_no", "merge", "with_turn"] {
+            assert!(item.get(absent).is_none(), "{absent} in {item}");
+        }
+    }
+    // R9: the manager reads it; a worker of an intent is refused.
+    assert_eq!(get(s.port, &format!("/api/projects/{p}/merges"), &fx.manager).status, 200);
+    assert_eq!(get(s.port, &format!("/api/projects/{p}/merges"), &fx.worker).status, 403);
+}
+
+// --- the shell ---
+
+#[test]
+fn the_page_is_served_and_an_unknown_path_is_the_page() {
+    let (_fx, s, _) = served();
+    let root = request(s.port, "GET", "/", &[], None);
+    assert_eq!(root.status, 200);
+    assert!(root.header("content-type").unwrap().starts_with("text/html"));
+    let policy = root.header("content-security-policy").unwrap();
+    for part in ["script-src 'self';", "connect-src 'self';", "frame-src 'none';", "frame-ancestors 'none'", "default-src 'self';"] {
+        assert!(policy.contains(part), "{part} in {policy}");
+    }
+    assert!(!policy.split(';').any(|d| d.trim().starts_with("script-src") && d.contains("unsafe")), "no inline script: {policy}");
+    for path in ["/projects/x/intents/y", "/a", "/next.html", "/sign-in"] {
+        let a = request(s.port, "GET", path, &[], None);
+        assert_eq!((a.status, a.body.as_str()), (200, root.body.as_str()), "{path}");
+    }
+    let a = request(s.port, "GET", "/api/nothing/here", &[], None);
+    assert_eq!((a.status, a.code().as_str()), (404, "http.no_route"));
+}
+
+#[test]
+fn nothing_is_written_into_the_html() {
+    let (_fx, s, user) = served();
+    let before = request(s.port, "GET", "/", &[], None).body;
+    let token = session(&s);
+    let with = request(s.port, "GET", "/", &[("Authorization", &format!("Bearer {token}"))], None).body;
+    assert_eq!(before, with, "the same bytes to everyone");
+    let built = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../frontend/web/dist/next.html"));
+    if !built.exists() {
+        assert!(before.contains("not built"), "an unbuilt tree says so: {before}");
+    }
+    for secret in [user.as_str(), token.as_str()] {
+        assert!(!before.contains(secret));
+    }
+    assert!(!before.contains("<script>"), "no inline script");
+}
+
+// --- writes ---
+
+#[test]
+fn each_write_of_w1_to_w17_answers_the_row_written() {
+    let (fx, s, user) = served();
+    let me = fx.w.n.me.as_str();
+    // W1, W2, W5.
+    let made = ok(post(s.port, "/api/projects", &user, &json!({"title": "two", "manager": {"harness": "claude"}, "lead": {"harness": "codex", "model": "m"}, "approvals": "ask"})));
+    let p2 = made["project"]["id"].as_str().unwrap().to_string();
+    assert_eq!((made["project"]["title"].clone(), made["project"]["approvals"].clone(), made["project"]["lead"]["model"].clone()), (json!("two"), json!("ask"), json!("m")));
+    let edited = ok(post(s.port, &format!("/api/projects/{p2}/edit"), &user, &json!({"title": "2", "approvals": "auto"})));
+    assert_eq!((edited["project"]["title"].clone(), edited["project"]["approvals"].clone()), (json!("2"), json!("auto")));
+    // W3: add, edit, remove.
+    let r = ok(post(s.port, &format!("/api/projects/{p2}/repositories"), &user, &json!({"name": "web", "source": {"kind": "remote", "url": "https://example.org/web.git"}})));
+    let rid = r["repository"]["id"].as_str().unwrap().to_string();
+    assert_eq!((r["repository"]["name"].clone(), r["repository"]["source"]["url"].clone()), (json!("web"), json!("https://example.org/web.git")));
+    let r = ok(post(s.port, &format!("/api/repositories/{rid}/edit"), &user, &json!({"source": {"kind": "local", "path": "/srv/web", "machine": me}})));
+    assert_eq!((r["repository"]["source"]["kind"].clone(), r["repository"]["source"]["path"].clone()), (json!("local"), json!("/srv/web")));
+    let r = ok(post(s.port, &format!("/api/repositories/{rid}/remove"), &user, &json!({})));
+    assert_eq!(r["repository"]["state"], json!("removed"));
+    // W4: the override as stored, and apart what it comes to.
+    let a = ok(post(s.port, &format!("/api/projects/{p2}/machines/{me}/approvals"), &user, &json!({"approvals": "ask"})));
+    assert_eq!((a["approvals"].clone(), a["effective"].clone()), (json!("ask"), json!("ask")));
+    let a = ok(post(s.port, &format!("/api/projects/{p2}/machines/{me}/approvals"), &user, &json!({"approvals": null})));
+    assert_eq!((a["approvals"].clone(), a["effective"].clone()), (Value::Null, json!("auto")), "cleared: the project's own, not a value of the machine's");
+    // W7.
+    let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
+    let m = ok(post(s.port, "/api/machines", &user, &json!({"id": other.as_str(), "name": "far"})));
+    assert_eq!((m["machine"]["id"].clone(), m["machine"]["name"].clone(), m["machine"]["state"].clone()), (json!(other.as_str()), json!("far"), json!("active")));
+    let m = ok(post(s.port, &format!("/api/machines/{}/remove", other.as_str()), &user, &json!({})));
+    assert_ne!(m["machine"]["state"], json!("active"));
+    // W8 to W12, W14 to W16, as the project's manager.
+    let p = fx.w.project.as_str();
+    let mc = &fx.manager;
+    let i = ok(post(s.port, &format!("/api/projects/{p}/intents"), mc, &json!({"title": "x", "goal": "gx"})));
+    let id = i["intent"]["id"].as_str().unwrap().to_string();
+    assert_eq!((i["intent"]["title"].clone(), i["intent"]["goal"].clone(), i["intent"]["state"].clone()), (json!("x"), json!("gx"), json!("draft")));
+    let i = ok(post(s.port, &format!("/api/intents/{id}/edit"), mc, &json!({"title": "x2", "brief": "b"})));
+    assert_eq!((i["intent"]["title"].clone(), i["intent"]["brief"].clone()), (json!("x2"), json!("b")));
+    let i = ok(post(s.port, &format!("/api/intents/{id}/lead"), mc, &json!({"harness": "claude", "model": "opus"})));
+    assert_eq!(i["intent"]["lead"], json!({"harness": "claude", "model": "opus"}));
+    let i = ok(post(s.port, &format!("/api/intents/{id}/rank"), mc, &json!({"rank": 7})));
+    assert_eq!(i["intent"]["rank"], json!(7));
+    let split_from = ok(post(s.port, &format!("/api/projects/{p}/intents"), mc, &json!({"title": "s", "goal": "g"})))["intent"]["id"].as_str().unwrap().to_string();
+    let i = ok(post(s.port, &format!("/api/intents/{split_from}/delegate"), mc, &json!({"machine": me, "brief": "go"})));
+    assert_eq!((i["intent"]["state"].clone(), i["intent"]["machine"].clone()), (json!("delegated"), json!(me)));
+    let i = ok(post(s.port, &format!("/api/intents/{split_from}/split"), mc, &json!({"title": "part", "goal": "g"})));
+    assert_eq!((i["intent"]["split_from"].clone(), i["intent"]["title"].clone()), (json!(split_from), json!("part")));
+    let i = ok(post(s.port, &format!("/api/intents/{id}/supersede"), mc, &json!({"title": "y", "goal": "gy", "note": "better"})));
+    assert_eq!((i["intent"]["supersedes"].clone(), i["superseded"].clone()), (json!(id), json!(id)));
+    let newer = i["intent"]["id"].as_str().unwrap().to_string();
+    let i = ok(post(s.port, &format!("/api/intents/{newer}/abandon"), mc, &json!({"note": "no"})));
+    assert_eq!((i["intent"]["state"].clone(), i["intent"]["close_note"].clone()), (json!("abandoned"), json!("no")));
+    // W13: the team's teamlead stopped at the daemon's start; started again, the intent and
+    // its try. W17 is refused while the team works, and done on the finished team.
+    let a = ok(post(s.port, &format!("/api/intents/{}/start-again", fx.team.intent.as_str()), mc, &json!({})));
+    assert_eq!((a["intent"]["id"].clone(), a["start_try"].is_i64()), (json!(fx.team.intent.as_str()), true));
+    let a = post(s.port, &format!("/api/intents/{}/done", fx.team.intent.as_str()), mc, &json!({}));
+    assert_eq!(a.code(), "work.team_not_finished");
+    let fin = fx.finished.intent.as_str();
+    let until = Instant::now() + Duration::from_secs(20);
+    let done = loop {
+        let a = post(s.port, &format!("/api/intents/{fin}/done"), mc, &json!({"note": "shipped"}));
+        // The handoff is ordered by the page machine's own loop: until then, not here.
+        if a.status == 422 && a.code() == "work.handoff_not_here" && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        break ok(a);
+    };
+    assert_eq!((done["intent"]["id"].clone(), done["intent"]["state"].clone(), done["intent"]["close_note"].clone()), (json!(fin), json!("done"), json!("shipped")));
+    // W6: the ended project's manager is closed: started again, with its try.
+    let ended = fx.ended_project.as_str();
+    let a = ok(post(s.port, &format!("/api/projects/{ended}/start-again"), &user, &json!({})));
+    assert_eq!((a["project"]["id"].clone(), a["start_try"].as_i64()), (json!(ended), Some(1)));
+    // W5 last: an archived project.
+    let archived = ok(post(s.port, &format!("/api/projects/{p2}/archive"), &user, &json!({})));
+    assert_eq!(archived["project"]["state"], json!("archived"));
+    // A write a manager has no row for is refused with its row: W1 is the user's.
+    let a = post(s.port, "/api/projects", mc, &json!({"title": "t", "manager": {"harness": "c"}, "lead": {"harness": "c"}, "approvals": "ask"}));
+    assert_eq!(a.status, 403);
+}
+
+// --- rule 1: a response part by part ---
+
+/// The parts of `intents/{id}` the caller's rows give, read in-process on the same records.
+fn intent_parts(fx: &Fx, c: &Calling, id: &IntentId) -> BTreeSet<String> {
+    let parts = fx.w.n.b.read(|v| views::intent(fx.w.n.b, v, c, id)).unwrap();
+    let mut k = BTreeSet::from(["intent".to_string()]);
+    if parts.team.is_some() {
+        k.insert("team".into());
+    }
+    if parts.lines.is_some() {
+        k.insert("lines".into());
+    }
+    if parts.merges.is_some() {
+        k.insert("merge_requests".into());
+    }
+    k
+}
+
+#[test]
+fn each_response_with_parts_is_read_whole_by_each_principal() {
+    let (fx, s, user) = served();
+    let i = &fx.team.intent;
+    // `intents/{id}`: the user gets every part; a worker of the intent what its rows give;
+    // a blind reviewer is refused the base (R8 is its one task).
+    let as_user = ok(get(s.port, &format!("/api/intents/{}", i.as_str()), &user));
+    assert_eq!(keys(&as_user), BTreeSet::from(["intent", "lines", "merge_requests", "team"].map(String::from)));
+    assert_eq!(keys(&as_user), intent_parts(&fx, &fx.w.user, i));
+    assert!(as_user["lines"].as_array().unwrap().iter().any(|l| l["id"] == json!(fx.line.as_str())));
+    assert_eq!(as_user["merge_requests"][0]["id"], json!(fx.requests[0].as_str()));
+    let as_worker = ok(get(s.port, &format!("/api/intents/{}", i.as_str()), &fx.worker));
+    assert_eq!(keys(&as_worker), intent_parts(&fx, &fx.worker_caller, i));
+    for (k, v) in as_worker.as_object().unwrap() {
+        assert_eq!(&as_user[k], v, "{k}: the same part is the same for each who reads it");
+    }
+    let blind = get(s.port, &format!("/api/intents/{}", i.as_str()), &fx.blind);
+    assert_eq!(blind.status, 403, "{}", blind.body);
+    // `projects/{id}`: R2 and R2a for the user; a worker has R2a and not R2.
+    let p = fx.w.project.as_str();
+    let as_user = ok(get(s.port, &format!("/api/projects/{p}"), &user));
+    assert_eq!(keys(&as_user), BTreeSet::from(["project", "repositories"].map(String::from)));
+    assert_eq!(get(s.port, &format!("/api/projects/{p}"), &fx.worker).status, 403);
+    let repos = ok(get(s.port, &format!("/api/projects/{p}/repositories"), &fx.worker));
+    assert_eq!(repos["items"], as_user["repositories"]);
+    let manager = get(s.port, &format!("/api/projects/{p}"), &fx.manager);
+    if manager.status == 200 {
+        let m = manager.json();
+        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &fx.w.project)).unwrap();
+        assert_eq!(m.get("repositories").is_some(), parts.repositories.is_some());
+    }
+    // `tasks/{id}`: the user and a worker read R7; the blind reviewer its own task by R8,
+    // and nothing else.
+    let t = fx.blind_task.as_str();
+    let full = ok(get(s.port, &format!("/api/tasks/{t}"), &user));
+    let mine = ok(get(s.port, &format!("/api/tasks/{t}"), &fx.blind));
+    let expected = fx.w.n.b.read(|v| workriver::work::show_task(fx.w.n.b, v, fx.w.n.stand, &fx.blind_caller, &fx.blind_task)).unwrap();
+    assert_eq!(mine["task"]["after"].as_array().unwrap().len(), expected.after.len());
+    assert_eq!(keys(&mine["task"]), keys(&full["task"]));
+    assert_eq!(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &fx.blind).status, 403);
+    assert_eq!(ok(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &fx.worker))["task"]["id"], json!(fx.implement.as_str()));
+}
+
+#[test]
+fn each_read_route_answers_its_rows_principals() {
+    let (fx, s, user) = served();
+    let (p, i, t) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.implement.as_str());
+    let other = fx.other.intent.as_str();
+    // (path, user, manager, worker of the first intent, blind reviewer)
+    let rows: Vec<(String, [u16; 4])> = vec![
+        ("/api/projects".into(), [200, 403, 403, 403]),
+        (format!("/api/projects/{p}/sidebar"), [200, 403, 403, 403]),
+        (format!("/api/projects/{p}/intents?state=ended"), [200, 200, 403, 403]),
+        (format!("/api/projects/{p}/repositories"), [200, 200, 200, 403]),
+        (format!("/api/projects/{p}/merges"), [200, 200, 403, 403]),
+        (format!("/api/intents/{i}"), [200, 200, 200, 403]),
+        (format!("/api/intents/{other}"), [200, 200, 403, 403]),
+        // R8: a blind worker lists its one task (below).
+        (format!("/api/intents/{i}/tasks"), [200, 200, 200, 200]),
+        (format!("/api/tasks/{t}"), [200, 200, 200, 403]),
+        (format!("/api/agents?project={p}&state=live"), [200, 200, 403, 403]),
+        (format!("/api/agents?project={p}&intent={i}&state=live"), [200, 200, 200, 403]),
+        (format!("/api/agents/{}", fx.w.manager.id.as_str()), [200, 200, 403, 403]),
+        ("/api/session".into(), [200, 403, 403, 403]),
+    ];
+    let blind = ok(get(s.port, &format!("/api/intents/{i}/tasks"), &fx.blind));
+    assert_eq!(ids(blind["items"].as_array().unwrap()), vec![fx.blind_task.as_str().to_string()], "R8: its one task");
+    for (path, want) in rows {
+        let got: Vec<u16> = [&user, &fx.manager, &fx.worker, &fx.blind].iter().map(|tok| get(s.port, &path, tok).status).collect();
+        assert_eq!(got, want.to_vec(), "{path}");
+    }
+}
+
+
+// --- the review's first round: rule 1, a part by its own row ---
+
+/// The agent `id` as `token` reads it, or the status it was refused with.
+fn agent_as(s: &Serve, id: &AgentId, token: &str) -> Result<Value, u16> {
+    let a = get(s.port, &format!("/api/agents/{}", id.as_str()), token);
+    if a.status == 200 { Ok(a.json()["agent"].clone()) } else { Err(a.status) }
+}
+
+#[test]
+fn what_a_close_found_is_r19s_part_alone() {
+    let (fx, s, user) = served();
+    let outcome: Value = serde_json::from_str(CLOSE_OUTCOME).unwrap();
+    let full = agent_as(&s, &fx.worker_id, &user).unwrap();
+    assert_eq!(full["close_outcome"], outcome, "R19: the user");
+    assert_eq!(agent_as(&s, &fx.worker_id, &fx.teamlead).unwrap()["close_outcome"], outcome, "R19: the teamlead of its intent");
+    let mut base = keys(&full);
+    base.remove("close_outcome");
+    for (who, token) in [("the worker itself", &fx.worker), ("the manager", &fx.manager)] {
+        let a = agent_as(&s, &fx.worker_id, token).unwrap();
+        assert_eq!(keys(&a), base, "{who}: R12 and no more");
+        assert!(!a.to_string().contains("4242") && !a.to_string().contains("wr-marker"), "{who}: {a}");
+    }
+    for token in [&fx.other_worker, &fx.blind] {
+        assert_eq!(agent_as(&s, &fx.worker_id, token), Err(403));
+    }
+    // The list: the same part, by the same row.
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    let listed = |token: &str| {
+        let page = ok(get(s.port, &format!("/api/agents?project={p}&intent={i}&state=live"), token));
+        page["items"].as_array().unwrap().iter().find(|a| a["id"] == json!(fx.worker_id.as_str())).cloned().expect("the worker is listed")
+    };
+    assert_eq!(listed(&user)["close_outcome"], outcome);
+    assert_eq!(keys(&listed(&fx.worker)), base);
+}
+
+#[test]
+fn a_close_outcome_that_cannot_be_read_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let path = format!("/api/agents/{}", fx.worker_id.as_str());
+    assert!(ok(get(s.port, &path, &user))["agent"]["close_outcome"].is_object());
+    for damaged in ["incomplete record", r#"{"ended": [], "alive": []}"#, r#"{"ended": [{"pid": "x"}], "alive": [], "unverifiable": []}"#] {
+        assert_eq!(store(&fx).execute("UPDATE agent SET close_outcome = ?2 WHERE id = ?1", [fx.worker_id.as_str(), damaged]).unwrap(), 1);
+        let a = get(s.port, &path, &user);
+        assert_eq!((a.status, a.json()["refused"]["kind"].clone()), (500, json!("broken")), "{damaged}: {}", a.body);
+        // R12 alone does not read the part, so it is not refused for it.
+        assert_eq!(get(s.port, &path, &fx.worker).status, 200, "{damaged}");
+    }
+}
+
+#[test]
+fn each_part_by_its_row_for_four_callers() {
+    let (fx, s, user) = served();
+    let i = &fx.team.intent;
+    let h = hub(&s, &user);
+    // (who, token, reads the first intent, reads its worker's leftovers)
+    let callers = [("the user", user.as_str(), true, true), ("a worker of the intent", fx.worker.as_str(), true, false), ("a worker of another intent", fx.other_worker.as_str(), false, false), ("a blind reviewer", fx.blind.as_str(), false, false)];
+    let whole = ok(get(s.port, &format!("/api/intents/{}", i.as_str()), &user));
+    let agent = agent_as(&s, &fx.worker_id, &user).unwrap();
+    for (who, token, intent, leftovers) in callers {
+        // `intents/{id}`: R4 with R5, R6 and R9 as parts.
+        let a = get(s.port, &format!("/api/intents/{}", i.as_str()), token);
+        if intent {
+            let got = a.json();
+            let caller = if token == user { &fx.w.user } else { &fx.worker_caller };
+            assert_eq!(keys(&got), intent_parts(&fx, caller, i), "{who}");
+            for k in keys(&got) {
+                assert_eq!(got[&k], whole[&k], "{who}: {k}");
+            }
+        } else {
+            assert_eq!(a.status, 403, "{who}: {}", a.body);
+        }
+        // `agents/{id}`: R12, with R19's part.
+        match agent_as(&s, &fx.worker_id, token) {
+            Ok(a) => {
+                assert!(intent, "{who} reads the agent");
+                assert_eq!(a.get("close_outcome").is_some(), leftovers, "{who}");
+                for k in keys(&a) {
+                    assert_eq!(a[&k], agent[&k], "{who}: {k}");
+                }
+            }
+            Err(status) => assert!(!intent && status == 403, "{who}: {status}"),
+        }
+        // `machines`: R3, with its harness rows.
+        let m = get(s.port, "/api/machines", token);
+        if m.status == 200 {
+            let m = m.json();
+            let this = m["items"].as_array().unwrap().iter().find(|x| x["id"] == json!(fx.w.n.me.as_str())).cloned().expect("this machine");
+            assert_eq!(keys(&this), BTreeSet::from(["harnesses", "id", "name", "state"].map(String::from)), "{who}");
+            // What the daemon found at its start (X13), as the store holds it.
+            let found: BTreeSet<String> = this["harnesses"].as_array().unwrap().iter().map(|x| x["harness"].as_str().unwrap().to_string()).collect();
+            let held: BTreeSet<String> = store(&fx).prepare("SELECT harness FROM machine_harness WHERE machine_id = ?1").unwrap().query_map([fx.w.n.me.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+            assert!(!held.is_empty() && found == held, "{who}: {this}");
+        } else {
+            assert_eq!(m.status, 403, "{who}: R3 is not a blind reviewer's");
+            assert_eq!(token, fx.blind, "{who}");
+        }
+        // A gate's card, in its thread: R14, with R7's task part.
+        let card = card_of(&fx, &fx.gate);
+        let a = get(s.port, &format!("/api/messages/{card}?hub={h}"), token);
+        if intent {
+            let got = a.json();
+            assert_eq!(got["message"]["record"]["kind"], json!("task"), "{who}");
+            let task = &got["message"]["record"]["task"];
+            assert_eq!((task["id"].clone(), task["kind"].clone(), task["state"].clone()), (json!(fx.gate.as_str()), json!("gate"), json!("waiting")), "{who}");
+            let alone = ok(get(s.port, &format!("/api/tasks/{}", fx.gate.as_str()), token));
+            assert_eq!(task, &alone["task"], "{who}: the same part as the task's own route");
+        } else {
+            assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{who}: {}", a.body);
+        }
+    }
+    // The blind reviewer's own card carries its own task (R8), and no other.
+    let own = ok(get(s.port, &format!("/api/messages/{}?hub={h}", card_of(&fx, &fx.blind_task)), &fx.blind));
+    assert_eq!(own["message"]["record"]["task"]["id"], json!(fx.blind_task.as_str()));
+}
+
+/// The card of task `t` in its thread, as chat holds it.
+fn card_of(fx: &Fx, t: &TaskId) -> String {
+    store(fx).query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 ORDER BY created_at LIMIT 1", [t.as_str()], |r| r.get(0)).unwrap_or_else(|e| panic!("no card of task {}: {e}", t.as_str()))
+}
+
+// --- rule 2: the user's credential ---
+
+#[test]
+fn the_command_line_goes_to_the_daemon_directly_and_logs_nothing_of_it() {
+    let (_fx, s, _) = served();
+    let proxy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let url = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
+    let mut env: Vec<(&str, &str)> = vec![("WORKRIVER_USER", "1"), ("RUST_LOG", "trace"), ("NO_PROXY", ""), ("no_proxy", "")];
+    for k in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        env.push((k, url.as_str()));
+    }
+    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &env);
+    assert!(good, "{err}");
+    assert!(matches!(proxy.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "the proxy the environment names was asked");
+    let code = out.trim().split("#code=").nth(1).unwrap();
+    for secret in [code, s.standing().as_str()] {
+        assert!(!err.contains(secret), "a secret on the command line's log: {err}");
+    }
+}
+
+/// A listener on its own port that keeps every byte a client sent it; `answer` is given each
+/// read and may write back.
+fn listener(answer: impl Fn(&[u8], &mut TcpStream) + Send + Sync + 'static) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
+    let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = std::sync::Arc::clone(&heard);
+    let answer = std::sync::Arc::new(answer);
+    std::thread::spawn(move || {
+        for c in l.incoming().map_while(Result::ok) {
+            let (kept, answer) = (std::sync::Arc::clone(&kept), std::sync::Arc::clone(&answer));
+            std::thread::spawn(move || {
+                let mut c = c;
+                c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                let mut b = [0u8; 4096];
+                while let Ok(n) = c.read(&mut b) {
+                    if n == 0 {
+                        break;
+                    }
+                    kept.lock().unwrap().extend_from_slice(&b[..n]);
+                    answer(&b[..n], &mut c);
+                }
+            });
+        }
+    });
+    (port, heard)
+}
+
+#[test]
+fn the_token_goes_only_to_the_listener_that_proved_this_start() {
+    let (_fx, s, _) = served();
+    let token = s.standing();
+    let data = s.data.to_str().unwrap().to_string();
+    let file = workriver::dev::user::serving_file(&s.data);
+    let open = || run(&["open", "--data", &data, "--print"], &[("WORKRIVER_USER", "1")]);
+    let heard_nothing = |heard: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>| {
+        let text = String::from_utf8_lossy(&heard.lock().unwrap()).into_owned();
+        assert!(text.contains("/api/instance"), "the listener was asked to prove itself: {text}");
+        assert!(!text.contains(&token) && !text.contains("Authorization") && !text.contains("/api/codes"), "{text}");
+    };
+    // A relay to the daemon, on another port: what it passes on proves the daemon's port, not
+    // its own.
+    let daemon = s.port;
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    // A plain forward: one upstream per client connection.
+    let relay = {
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let kept = std::sync::Arc::clone(&heard);
+        std::thread::spawn(move || {
+            for c in l.incoming().map_while(Result::ok) {
+                let kept = std::sync::Arc::clone(&kept);
+                let up = TcpStream::connect(("127.0.0.1", daemon)).unwrap();
+                let (mut down_w, mut up_r) = (c.try_clone().unwrap(), up.try_clone().unwrap());
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut up_r, &mut down_w);
+                });
+                std::thread::spawn(move || {
+                    let (mut c, mut up) = (c, up);
+                    let mut b = [0u8; 4096];
+                    while let Ok(n) = c.read(&mut b) {
+                        if n == 0 || up.write_all(&b[..n]).is_err() {
+                            break;
+                        }
+                        kept.lock().unwrap().extend_from_slice(&b[..n]);
+                    }
+                });
+            }
+        });
+        port
+    };
+    std::fs::write(&file, relay.to_string()).unwrap();
+    let (good, out, err) = open();
+    assert!(!good && out.is_empty(), "{out}");
+    assert!(err.contains("not the daemon"), "{err}");
+    heard_nothing(&heard);
+    // A listener that answers a proof of its own making.
+    let (fake, heard) = listener(|got, c| {
+        if got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let body = json!({"proof": "0".repeat(64)}).to_string();
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        }
+    });
+    std::fs::write(&file, fake.to_string()).unwrap();
+    let (good, _, err) = open();
+    assert!(!good && err.contains("not the daemon"), "{err}");
+    heard_nothing(&heard);
+    // The daemon's own port: it proves this start, and gives a code.
+    std::fs::write(&file, s.port.to_string()).unwrap();
+    let (good, out, err) = open();
+    assert!(good && out.contains("#code="), "{err}");
+    // Once the daemon ended, its address file names nobody: a listener on that port hears
+    // nothing.
+    let port = s.port;
+    drop(s);
+    let after = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    after.set_nonblocking(true).unwrap();
+    let (good, _, err) = open();
+    assert!(!good && err.contains("no daemon serves"), "{err}");
+    assert!(matches!(after.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "the old port was asked");
+}
+
+#[test]
+fn a_session_lives_no_longer_than_the_daemon_that_issued_it() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("data");
+    let first = Serve::start(&data);
+    let page = session(&first);
+    ok(get(first.port, "/api/session", &page));
+    let standing = first.standing();
+    drop(first);
+    let again = Serve::start(&data);
+    let a = get(again.port, "/api/session", &page);
+    assert_eq!((a.status, a.json()["refused"]["kind"].clone()), (401, json!("not_authenticated")), "{}", a.body);
+    assert_eq!(ok(get(again.port, "/api/session", &standing))["user"], json!(true));
+    // The page signs in again by a new code.
+    ok(get(again.port, "/api/session", &session(&again)));
+}
+
+/// Each `open` has its own page, kept until its code is used: a second `open` leaves the
+/// first's page for a browser that has not read it yet; the exchange of a code removes its
+/// page, and only its.
+#[test]
+fn each_open_has_its_own_page_until_its_code_is_used() {
+    let (_fx, s, _) = served();
+    let bin = TempDir::new().unwrap();
+    let log = bin.path().join("opened");
+    for name in ["open", "xdg-open"] {
+        let f = bin.path().join(name);
+        std::fs::write(&f, format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
+    for _ in 0..2 {
+        let (good, _, err) = run(&["open", "--data", s.data.to_str().unwrap()], &[("WORKRIVER_USER", "1"), ("PATH", &path)]);
+        assert!(good, "{err}");
+    }
+    let pages: Vec<PathBuf> = std::fs::read_to_string(&log).unwrap().lines().map(PathBuf::from).collect();
+    assert_eq!(pages.len(), 2);
+    assert!(pages[0] != pages[1] && pages.iter().all(|p| p.exists()), "an open removed another's page: {pages:?}");
+    let text = std::fs::read_to_string(&pages[0]).unwrap();
+    let code = text.split("#code=").nth(1).and_then(|c| c.split('"').next()).unwrap().to_string();
+    ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())));
+    assert!(!pages[0].exists(), "the used code's page stays");
+    assert!(pages[1].exists(), "another code's page went with it");
+}
+
+#[test]
+fn only_the_standing_token_issues_a_code() {
+    let (fx, s, user) = served();
+    let page = session(&s);
+    let a = post(s.port, "/api/codes", &page, &json!({}));
+    assert_eq!((a.status, a.code().as_str()), (403, "http.only_the_standing_token"));
+    for agent in [&fx.manager, &fx.worker] {
+        assert_eq!(post(s.port, "/api/codes", agent, &json!({})).status, 403);
+    }
+    assert!(ok(post(s.port, "/api/codes", &user, &json!({})))["code"].is_string());
+    // Signed out, a session's write is refused too.
+    ok(post(s.port, "/api/sign-out", &page, &json!({})));
+    let a = post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &page, &json!({"title": "late"}));
+    assert_eq!(a.status, 401, "{}", a.body);
+}
+
+#[test]
+fn a_store_whose_page_machine_is_another_is_refused() {
+    let fx = Fx::new();
+    let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
+    let c = workriver_store::rusqlite::Connection::open(fx.data.join("workriver.sqlite")).unwrap();
+    c.execute("INSERT INTO hub(id, owner, created_at, n, machine_id, how) SELECT ?1, owner, created_at, n + 1, ?2, how FROM hub ORDER BY n DESC LIMIT 1", [workriver_unit::new_id(), other.as_str().to_string()]).unwrap();
+    drop(c);
+    let err = Serve::with(&fx.data, &[("WORKRIVER_USER", "1")]).err().expect("refused");
+    assert!(err.contains("page machine is machine"), "{err}");
+    assert!(!fx.data.join("user/token").exists() && !fx.data.join("user/instance").exists(), "nothing written");
+}
+
+/// A start refused at L2 changes nothing: the sessions of the start before are not ended.
+#[test]
+fn a_start_refused_at_l2_ends_no_session() {
+    let (fx, s, _) = served();
+    let page = session(&s);
+    drop(s);
+    let live = || store(&fx).query_row("SELECT count(*) FROM token WHERE secret = ?1 AND ended_at IS NULL", [page.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(live(), 1);
+    let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
+    store(&fx).execute("INSERT INTO hub(id, owner, created_at, n, machine_id, how) SELECT ?1, owner, created_at, n + 1, ?2, how FROM hub ORDER BY n DESC LIMIT 1", [workriver_unit::new_id(), other.as_str().to_string()]).unwrap();
+    let err = Serve::with(&fx.data, &[("WORKRIVER_USER", "1")]).err().expect("refused");
+    assert!(err.contains("L2 refuses"), "{err}");
+    assert_eq!(live(), 1, "the refused start ended the session of the start before");
+}
+
+// --- the change stream ---
+
+/// Whether the stream ends (its last chunk, or the connection) within `within`.
+fn ends(stream: &mut Stream, within: Duration) -> bool {
+    let until = Instant::now() + within;
+    stream.reader.get_ref().set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    loop {
+        let mut line = String::new();
+        match stream.reader.read_line(&mut line) {
+            Ok(0) => return true,
+            Ok(_) if line == "0\r\n" => return true,
+            Ok(_) => {}
+            Err(_) if Instant::now() < until => {}
+            Err(_) => return false,
+        }
+    }
+}
+
+#[test]
+fn a_session_that_ends_ends_its_streams() {
+    let (fx, s, user) = served();
+    let (a, b) = (session(&s), session(&s));
+    let mut sa = Stream::open(s.port, &a).ok().unwrap();
+    sa.next();
+    let mut sb = Stream::open(s.port, &b).ok().unwrap();
+    sb.next();
+    ok(post(s.port, "/api/sign-out", &a, &json!({})));
+    assert!(ends(&mut sa, Duration::from_secs(5)), "the signed-out session's stream goes on");
+    drain(&mut sb, Duration::from_millis(500));
+    ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "b"})));
+    let got = drain(&mut sb, Duration::from_millis(1500));
+    assert!(got.iter().any(|n| n["kinds"].as_array().unwrap().contains(&json!("projects"))), "another session's stream stays: {got:?}");
+}
+
+#[test]
+fn a_stream_whose_page_machine_cannot_be_read_does_not_open() {
+    let (fx, s, user) = served();
+    store(&fx).execute_batch("ALTER TABLE hub RENAME TO hub_gone").unwrap();
+    let a = Stream::open(s.port, &user).err().expect("not opened");
+    assert_eq!((a.status, a.json()["refused"]["kind"].clone()), (500, json!("broken")), "{}", a.body);
+}
+
+// --- rule 4: positions ---
+
+#[test]
+fn a_position_is_of_its_list_its_place_and_its_reading() {
+    let (fx, s, user) = served();
+    let (p, i, o) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.other.intent.as_str());
+    let next = |path: &str| ok(get(s.port, path, &user))["next"].as_str().unwrap_or_else(|| panic!("{path} goes on")).to_string();
+    let sidebar = next(&format!("/api/projects/{p}/sidebar?limit=1"));
+    let tasks = next(&format!("/api/intents/{i}/tasks?limit=1"));
+    let live = next(&format!("/api/agents?project={p}&state=live&limit=1"));
+    let merges = next(&format!("/api/projects/{p}/merges?limit=1"));
+    let bad = |path: String| {
+        let a = get(s.port, &path, &user);
+        assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
+    };
+    bad(format!("/api/projects/{p}/intents?state=ended&after={sidebar}"));
+    bad(format!("/api/projects/{}/sidebar?after={sidebar}", fx.ended_project.as_str()));
+    bad(format!("/api/projects/{p}/merges?after={sidebar}"));
+    bad(format!("/api/intents/{o}/tasks?after={tasks}"));
+    bad(format!("/api/intents/{i}/tasks?after={merges}"));
+    bad(format!("/api/agents?project={p}&state=closed&after={live}"));
+    bad(format!("/api/agents?project={p}&intent={i}&state=live&after={live}"));
+    // A conversation's: of that place, that thread, that page machine.
+    let h = hub(&s, &user);
+    let older = ok(get(s.port, &format!("/api/chat?place=project:{p}&hub={h}&limit=1"), &user))["older"].as_str().map(str::to_string);
+    if let Some(older) = older {
+        bad(format!("/api/chat?place=intent:{i}&hub={h}&before={older}"));
+        bad(format!("/api/chat?place=project:{p}&root={}&hub={h}&before={older}", card_of(&fx, &fx.gate)));
+        bad(format!("/api/projects/{p}/sidebar?after={older}"));
+    }
+    // Bytes that are no position, of any list: never a restart, never a panic.
+    let long = "ab".repeat(5000);
+    for junk in ["%C3%A4%C3%A4", "%E2%82%AC%E2%82%AC%E2%82%AC", "zz", "0", "", long.as_str()] {
+        bad(format!("/api/projects/{p}/sidebar?after={junk}"));
+        bad(format!("/api/intents/{i}/tasks?after={junk}"));
+        bad(format!("/api/agents?project={p}&state=live&after={junk}"));
+        bad(format!("/api/chat?place=project:{p}&hub={h}&before={junk}"));
+    }
+}
+
+/// A position whose anchor is gone (its row removed, as a whole content replaced by a sync
+/// can remove one) is the invalid-position refusal: never a restart, never a page that goes
+/// on as if it were there.
+#[test]
+fn a_position_whose_anchor_is_gone_is_refused() {
+    let (fx, s, user) = served();
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    for (path, table) in [
+        (format!("/api/agents?project={p}&state=live"), "agent"),
+        (format!("/api/intents/{i}/tasks"), "task"),
+        (format!("/api/projects/{p}/sidebar"), "intent"),
+        (format!("/api/projects/{p}/merges"), "merge_request"),
+    ] {
+        let first = ok(get(s.port, &format!("{path}{}limit=1", if path.contains('?') { "&" } else { "?" }), &user));
+        let next = first["next"].as_str().unwrap_or_else(|| panic!("{path} goes on")).to_string();
+        let anchor = ids(first["items"].as_array().unwrap()).pop().unwrap();
+        let c = store(&fx);
+        c.execute_batch(&format!("CREATE TABLE IF NOT EXISTS kept_{table} AS SELECT * FROM {table} WHERE 0")).unwrap();
+        c.execute(&format!("INSERT INTO kept_{table} SELECT * FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap();
+        assert_eq!(c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap(), 1, "{table}");
+        let a = get(s.port, &format!("{path}{}after={next}", if path.contains('?') { "&" } else { "?" }), &user);
+        assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
+        // Put back, the same position goes on.
+        c.execute(&format!("INSERT INTO {table} SELECT * FROM kept_{table} WHERE id = ?1"), [anchor.as_str()]).unwrap();
+        let a = get(s.port, &format!("{path}{}after={next}", if path.contains('?') { "&" } else { "?" }), &user);
+        assert_eq!(a.status, 200, "{path}: {}", a.body);
+    }
+}
+
+/// The text of a position as a client could make it: its list, its place and a key, well
+/// formed, never given by the service.
+fn forged(list: &str, place: &str, key: Value) -> String {
+    json!([list, place, key]).to_string().bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A position is only one the service gave: one made by a client, however well formed and
+/// whatever row it names, is the invalid-position refusal, never a page that skips rows or
+/// says it is the end.
+#[test]
+fn a_position_the_service_did_not_give_is_refused() {
+    let (fx, s, user) = served();
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    // Each made two ways: the text alone, and the text with a tag of the right length that
+    // the service did not make.
+    let bad = |path: String| {
+        for path in [path.clone(), format!("{path}{}", "00".repeat(16))] {
+            let a = get(s.port, &path, &user);
+            assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
+        }
+    };
+    let tasks = walk(&s, &format!("/api/intents/{i}/tasks"), &user, 500);
+    let last = tasks.last().unwrap();
+    bad(format!("/api/intents/{i}/tasks?after={}", forged("tasks", i, json!([last["no"], last["id"]]))));
+    let intents = walk(&s, &format!("/api/projects/{p}/sidebar"), &user, 50);
+    let one = &intents[0];
+    bad(format!("/api/projects/{p}/sidebar?after={}", forged("sidebar", p, json!([one["rank"], one["no"], one["id"], 0]))));
+    let agents = walk(&s, &format!("/api/agents?project={p}&state=live"), &user, 200);
+    bad(format!("/api/agents?project={p}&state=live&after={}", forged("agents:live", p, json!(["9999-12-31 23:59:59", agents[0]["id"]]))));
+    // A conversation's, of its place and page machine, at the oldest message there is.
+    let h = hub(&s, &user);
+    let (n, machine) = h.split_once(':').unwrap();
+    let cursor: String = "p|1".bytes().map(|b| format!("{b:02x}")).collect();
+    bad(format!("/api/chat?place=project:{p}&hub={h}&before={}", forged("chat", &format!("project:{p}||{n}:{machine}"), json!(cursor))));
+    // The positions it gave still go on.
+    let page = ok(get(s.port, &format!("/api/intents/{i}/tasks?limit=1"), &user));
+    assert_eq!(get(s.port, &format!("/api/intents/{i}/tasks?after={}", page["next"].as_str().unwrap()), &user).status, 200);
+}
+
+#[test]
+fn live_and_closed_agents_page_apart() {
+    let fx = Fx::with(|w, team, _| {
+        for _ in 0..60 {
+            let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model("codex", None));
+            w.n.set_life(&a.id, "closed", false, None);
+        }
+    });
+    let (fx, s, user) = serve_fx(fx);
+    let p = fx.w.project.as_str();
+    let live = ok(get(s.port, &format!("/api/agents?project={p}&state=live"), &user));
+    let items = live["items"].as_array().unwrap();
+    assert!(items.iter().all(|a| a["state"] != json!("closed")), "{live}");
+    assert!(ids(items).contains(&fx.worker_id.as_str().to_string()));
+    assert!(live.get("next").is_none());
+    let closed = ok(get(s.port, &format!("/api/agents?project={p}&state=closed&limit=1000"), &user));
+    assert_eq!(closed["items"].as_array().unwrap().len(), 50, "closed: 50 a page");
+    assert!(closed.get("next").is_some());
+    let all = walk(&s, &format!("/api/agents?project={p}&state=closed"), &user, 50);
+    assert!(all.len() >= 60 && all.iter().all(|a| a["state"] == json!("closed")), "{}", all.len());
+    let a = get(s.port, &format!("/api/agents?project={p}"), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "http.bad_state"));
+}
+
+#[test]
+fn a_page_holds_500_tasks_and_every_nested_list_goes_on() {
+    let made = std::cell::RefCell::new(None);
+    let fx = Fx::with(|w, team, (worker, wc)| {
+        let t = w.task(team, Kind::Implement, None);
+        w.work().assign(&team.tl, &t, &worker.id).unwrap();
+        w.work().start_task(wc, &t).unwrap();
+        for n in 0..51 {
+            w.work().add_evidence(wc, &t, &format!("check {n}"), "1 passed").unwrap();
+            w.work().add_note(wc, &t, &format!("note {n}")).unwrap();
+        }
+        let r = w.work().add_task(&team.tl, &team.intent, &NewTask { reviews: Some(t.clone()), ..new_task(Kind::Review, "review") }).unwrap();
+        w.work().assign(&team.tl, &r, &worker.id).unwrap();
+        w.work().start_task(wc, &r).unwrap();
+        let findings = (0..51).map(|n| NewFinding { level: Level::P3, text: format!("finding {n}") }).collect();
+        w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some("abc".into()) }).unwrap();
+        for _ in 0..500 {
+            w.task(team, Kind::Implement, None);
+        }
+        *made.borrow_mut() = Some((t, r));
+    });
+    let (t, r) = made.into_inner().unwrap();
+    let (fx, s, user) = serve_fx(fx);
+    let i = fx.team.intent.as_str();
+    let first = ok(get(s.port, &format!("/api/intents/{i}/tasks?limit=500"), &user));
+    assert_eq!(first["items"].as_array().unwrap().len(), 500, "500 a page");
+    let all = ids(&walk(&s, &format!("/api/intents/{i}/tasks"), &user, 500));
+    assert!(all.len() > 500 && all.iter().collect::<BTreeSet<_>>().len() == all.len());
+    // Each nested list: 50 in the task, the rest by its own route from the task's position.
+    for (task, list) in [(&t, "evidence"), (&t, "notes"), (&r, "findings")] {
+        let d = ok(get(s.port, &format!("/api/tasks/{}", task.as_str()), &user));
+        let part = &d["task"][list];
+        assert_eq!((part["items"].as_array().unwrap().len(), part["more"].clone()), (50, json!(true)), "{list}");
+        let rest = ok(get(s.port, &format!("/api/tasks/{}/{list}?after={}", task.as_str(), part["next"].as_str().unwrap()), &user));
+        assert_eq!(rest["items"].as_array().unwrap().len(), 1, "{list}: the 51st");
+        assert!(rest.get("next").is_none());
+        let mut every = ids(part["items"].as_array().unwrap());
+        every.extend(ids(rest["items"].as_array().unwrap()));
+        assert_eq!(every.iter().collect::<BTreeSet<_>>().len(), 51, "{list}");
+        // Its position is of that task and that list.
+        let other = if task == &t { &r } else { &t };
+        let a = get(s.port, &format!("/api/tasks/{}/{list}?after={}", other.as_str(), part["next"].as_str().unwrap()), &user);
+        assert_eq!(a.code(), "position.invalid", "{list}");
+        assert_eq!(get(s.port, &format!("/api/tasks/{}/{list}", task.as_str()), &fx.other_worker).status, 403, "{list}");
+        // Its anchor gone, the same position is refused.
+        let table = match list {
+            "evidence" => "evidence",
+            "notes" => "note",
+            _ => "finding",
+        };
+        let anchor = ids(part["items"].as_array().unwrap()).pop().unwrap();
+        assert_eq!(store(&fx).execute(&format!("DELETE FROM {table} WHERE id = ?1"), [anchor.as_str()]).unwrap(), 1);
+        let a = get(s.port, &format!("/api/tasks/{}/{list}?after={}", task.as_str(), part["next"].as_str().unwrap()), &user);
+        assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{list}: {}", a.body);
+    }
+}
+
+// --- writes ---
+
+#[test]
+fn w24_marks_the_place_read() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let h = hub(&s, &user);
+    let i = fx.team.intent.as_str();
+    let page = ok(get(s.port, &format!("/api/chat?place=intent:{i}&hub={h}"), &user));
+    let top = page["messages"].as_array().unwrap().iter().filter_map(|m| m["pos"].as_i64()).max().expect("a placed message in the intent's channel");
+    assert!(top > 1);
+    let upto = || store(&fx).query_row("SELECT upto FROM chat_read WHERE project_id = ?1 AND intent_id = ?2 AND thread_root = ''", [p, i], |r| r.get::<_, i64>(0)).ok();
+    let mark = |n: i64| post(s.port, "/api/chat/read", &user, &json!({"place": format!("intent:{i}"), "upto": n, "hub": h}));
+    let a = mark(top);
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert_eq!(upto(), Some(top), "read back");
+    // A lower mark leaves it where it is.
+    ok(mark(top - 1));
+    assert_eq!(upto(), Some(top));
+}
+
+/// W24 is written only while this daemon is the serving page machine, read in the unit that
+/// writes: once the recorded page machine is another, a mark under the page machine the store
+/// now names is refused and nothing is written.
+#[test]
+fn w24_is_refused_once_this_is_no_longer_the_page_machine() {
+    let (fx, s, user) = served();
+    let i = fx.team.intent.as_str();
+    let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
+    store(&fx).execute("INSERT INTO hub(id, owner, created_at, n, machine_id, how) SELECT ?1, owner, created_at, n + 1, ?2, how FROM hub ORDER BY n DESC LIMIT 1", [workriver_unit::new_id(), other.as_str().to_string()]).unwrap();
+    let h = hub(&s, &user);
+    assert!(h.ends_with(other.as_str()), "the store names the other machine: {h}");
+    let a = post(s.port, "/api/chat/read", &user, &json!({"place": format!("intent:{i}"), "upto": 1, "hub": h}));
+    assert_eq!((a.status, a.code().as_str()), (422, "projects.not_the_page_machine"), "{}", a.body);
+    assert_eq!(a.json()["refused"]["params"]["row"], json!("W24"));
+    let rows: i64 = store(&fx).query_row("SELECT count(*) FROM chat_read", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 0, "a read position was written");
+}
+
+#[test]
+fn a_written_row_is_answered_written_when_it_cannot_be_read_back() {
+    let (fx, s, user) = served();
+    // Another machine's row that cannot be read: the reply of W7 reads only the one written.
+    store(&fx).execute("INSERT INTO machine(id, owner, created_at, updated_at, name, state) SELECT ?1, owner, created_at, updated_at, 'broken', 'no such state' FROM machine LIMIT 1", [workriver_unit::new_id()]).unwrap();
+    let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
+    let m = ok(post(s.port, "/api/machines", &user, &json!({"id": other.as_str(), "name": "far"})));
+    assert_eq!(m["machine"]["id"], json!(other.as_str()));
+    // A write whose reply's read fails: written, and what was not read.
+    let p = fx.w.project.as_str();
+    let c = store(&fx);
+    c.execute_batch("CREATE TABLE repository_kept AS SELECT * FROM repository; DELETE FROM repository;").unwrap();
+    let a = post(s.port, &format!("/api/projects/{p}/edit"), &user, &json!({"title": "written"}));
+    assert_eq!(a.status, 200, "after the commit, never a failure: {}", a.body);
+    let body = a.json();
+    assert!(body.get("project").is_some() || (body["written"]["project"] == json!(p) && body["not_read"]["code"].is_string()), "{body}");
+    assert_eq!(store(&fx).query_row("SELECT title FROM project WHERE id = ?1", [p], |r| r.get::<_, String>(0)).unwrap(), "written");
+}
+
+// --- the listener ---
+
+#[test]
+fn every_refusal_leaves_in_the_apis_shape() {
+    let (_fx, s, user) = served();
+    let bearer = format!("Bearer {user}");
+    let a = request(s.port, "DELETE", "/api/projects", &[("Authorization", &bearer)], None);
+    assert_eq!((a.status, a.code().as_str()), (405, "http.method_not_allowed"), "{}", a.body);
+    assert!(a.header("allow").is_some());
+    // A body larger than the bound, refused on its length before it is read.
+    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+    write!(c, "POST /api/projects HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: {bearer}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", s.port, 8 << 20).unwrap();
+    let mut raw = Vec::new();
+    let _ = c.read_to_end(&mut raw);
+    let a = parse(&raw);
+    assert_eq!((a.status, a.code().as_str()), (413, "http.body_too_large"));
+    // A path segment that does not decode.
+    let a = get(s.port, "/api/intents/%FF%FE", &user);
+    assert!(a.status >= 400 && a.json()["refused"]["code"].is_string(), "{} {}", a.status, a.body);
+}
+
+#[test]
+fn a_head_that_does_not_come_is_not_waited_for() {
+    let (_fx, s, _) = served();
+    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+    c.write_all(b"GET /api/session HTTP/1.1\r\nHost: 127.0.0.1\r\n").unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let started = Instant::now();
+    let mut raw = Vec::new();
+    let _ = c.read_to_end(&mut raw);
+    assert!(started.elapsed() < Duration::from_secs(25), "the connection was held {:?}", started.elapsed());
+}

@@ -449,3 +449,67 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
     let rest = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id, first.next.as_ref(), 2)).unwrap();
     assert_eq!((rest.items.len(), rest.next), (1, None));
 }
+
+/// page.md 21.2, the table's merges row (and 21.7's
+/// `merges_are_by_rank_then_request_queued_or_not` through the route): every request of the
+/// project in one order, its intent's rank and then the request's id, queued or not.
+#[test]
+fn a_projects_requests_are_by_rank_then_request_queued_or_not() {
+    let w = World::new();
+    let high = w.team("high");
+    let low = w.team("low");
+    // The low-ranked intent's request is made first and queued; the high-ranked one's is not.
+    let q = w.merges().request(&low.tl, &closed_line(&w, &low, &w.remote), "q", "q1").unwrap();
+    w.merges().queue(&w.mc, &q).unwrap();
+    let a = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "a", "a1").unwrap();
+    let b = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "b", "b1").unwrap();
+    let read = |limit: u32| {
+        let mut seen = Vec::new();
+        let mut at = None;
+        loop {
+            let page = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project, at.as_ref(), limit)).unwrap();
+            assert!(page.items.len() <= limit as usize);
+            seen.extend(page.items.into_iter().map(|v| v.request.id));
+            match page.next {
+                Some(next) => at = Some(next),
+                None => break,
+            }
+        }
+        seen
+    };
+    assert_eq!(read(1), vec![a.clone(), b.clone(), q.clone()]);
+    assert_eq!(read(2), vec![a.clone(), b.clone(), q.clone()]);
+    assert_eq!(read(50), vec![a, b, q]);
+    // R9: the project's manager and the user; a teamlead is refused.
+    not_allowed(w.n.b.read(|v| merges::of_project(w.n.b, v, &high.tl, &w.project, None, 50)));
+    assert!(w.n.b.read(|v| merges::of_project(w.n.b, v, &w.user, &w.project, None, 50)).is_ok());
+}
+
+/// The table's merges row at equal ranks: by the request's id, whichever intent it is of, and
+/// so across pages of any size.
+#[test]
+fn at_equal_ranks_requests_are_by_their_id() {
+    let w = World::new();
+    let x = w.team("x");
+    let y = w.team("y");
+    w.work().rank_intent(&w.mc, &x.intent, 5).unwrap();
+    w.work().rank_intent(&w.mc, &y.intent, 5).unwrap();
+    let x1 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x1", "x1").unwrap();
+    let y1 = w.merges().request(&y.tl, &closed_line(&w, &y, &w.remote), "y1", "y1").unwrap();
+    let x2 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x2", "x2").unwrap();
+    let mut want = vec![x1, y1, x2];
+    want.sort();
+    for limit in [1, 2, 50] {
+        let mut seen = Vec::new();
+        let mut at = None;
+        loop {
+            let page = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project, at.as_ref(), limit)).unwrap();
+            seen.extend(page.items.into_iter().map(|v| v.request.id));
+            match page.next {
+                Some(next) => at = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(seen, want, "{limit} a page");
+    }
+}

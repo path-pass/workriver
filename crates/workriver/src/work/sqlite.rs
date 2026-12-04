@@ -5,10 +5,10 @@
 //! is not in N1.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind};
+use workriver_store::{Changed, Inserts, Places, Shown, Sqlite, Streams, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind, Place};
 
-use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
+use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::Model;
 
@@ -39,18 +39,24 @@ const INTENT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Project,
+    // An intent's id is drawn as its name, title and attempt in any conversation of any
+    // project (page.md 3.4): a change of its title or state (its end, which a supersede is
+    // part of), and an intent that arrives (it was "not here"), say everywhere.
+    places: Places::Shown(&Places::Columns(&["project_id"]), Shown { columns: &["title", "state"], inserts: Inserts::Arrived, keep: 0 }),
 };
 const TEAM: Table = Table {
     name: "team",
     columns: &["id", "owner", "created_at", "updated_at", "intent_id", "state", "lead_agent_id", "tried", "fail_reason", "handoff_message_id"],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Lookup(&["intent_id"], intent_place),
 };
 const LINE: Table = Table {
     name: "line",
     columns: &["id", "owner", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id"],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Lookup(&["intent_id"], intent_place),
 };
 const TASK: Table = Table {
     name: "task",
@@ -81,16 +87,36 @@ const TASK: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Machine,
+    // A task's id is drawn as its name and title anywhere, as an intent's: a change of its
+    // title, and a task that arrives, say everywhere; its state is shown in its intent only.
+    places: Places::Shown(&Places::Lookup(&["intent_id"], intent_place), Shown { columns: &["title"], inserts: Inserts::Arrived, keep: 0 }),
 };
-const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"], streams: Streams::Machine };
-const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"], streams: Streams::Machine };
+const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"], streams: Streams::Machine, places: Places::Lookup(&["task_id"], task_place) };
+const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"], streams: Streams::Machine, places: Places::Lookup(&["task_id"], task_place) };
 const FINDING: Table = Table {
     name: "finding",
     columns: &["id", "owner", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Lookup(&["task_id"], task_place),
 };
-const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"], streams: Streams::Machine };
+const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"], streams: Streams::Machine, places: Places::Lookup(&["intent_id"], intent_place) };
+
+/// Where a row that names its intent is: the intent's project, and the intent (code.md 4.5,
+/// a lookup in the same unit, after the change).
+fn intent_place(c: &Connection, values: &[Option<String>]) -> SqlResult<Option<Vec<Option<String>>>> {
+    let Some(intent) = &values[0] else { return Ok(None) };
+    let project: Option<String> = c.prepare_cached("SELECT project_id FROM intent WHERE id = ?1")?.query_row([intent], |r| r.get(0)).optional()?;
+    Ok(project.map(|p| vec![Some(p), Some(intent.clone())]))
+}
+
+/// Where a row that names its task is: the task's intent's project, and that intent.
+fn task_place(c: &Connection, values: &[Option<String>]) -> SqlResult<Option<Vec<Option<String>>>> {
+    let Some(task) = &values[0] else { return Ok(None) };
+    c.prepare_cached("SELECT i.project_id, t.intent_id FROM task t JOIN intent i ON i.id = t.intent_id WHERE t.id = ?1")?
+        .query_row([task], |r| Ok(vec![Some(r.get(0)?), Some(r.get(1)?)]))
+        .optional()
+}
 
 /// The synced tables `work` registers at schema version 1.
 pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
@@ -507,6 +533,7 @@ const LOW: (i64, &str) = (i64::MIN, "");
 const INTENTS_PAGE: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no
      FROM intent WHERE project_id = ?1 AND (rank, no, id) > (?2, ?3, ?4) AND ranked_no <= ?5
        AND (?7 OR NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id))
+       AND (?8 = 0 OR (?8 = 1) = (state IN ('draft', 'delegated')))
      ORDER BY rank, no, id LIMIT ?6";
 
 /// A page of an intent's lines.
@@ -933,13 +960,23 @@ impl Port for Sqlite {
         all(view, NOTES_PAGE, params![task.as_str(), after.map_or(LOW.1, |a| a.as_str()), limit], five, note)
     }
 
+    fn evidence_in(&self, _: Own, view: &View<'_>, task: &TaskId, id: &EvidenceId) -> Result<bool, Fault> {
+        view.conn().prepare_cached("SELECT EXISTS (SELECT 1 FROM evidence WHERE id = ?1 AND task_id = ?2)").and_then(|mut st| st.query_row([id.as_str(), task.as_str()], |r| r.get(0))).map_err(fault)
+    }
+
+    fn note_in(&self, _: Own, view: &View<'_>, task: &TaskId, id: &NoteId) -> Result<bool, Fault> {
+        view.conn().prepare_cached("SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND task_id = ?2)").and_then(|mut st| st.query_row([id.as_str(), task.as_str()], |r| r.get(0))).map_err(fault)
+    }
+
     fn intents_page(&self, _: Own, view: &View<'_>, list: IntentList<'_>, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault> {
         let (rank, no, id) = after.map_or((LOW.0, LOW.0, LOW.1), |(r, n, i)| (r, n, i.as_str()));
-        let (project, all_attempts) = match list {
-            IntentList::Current(project) => (project, false),
-            IntentList::All(project) => (project, true),
+        let (project, all_attempts, phase) = match list {
+            IntentList::Current(project) => (project, false, 0),
+            IntentList::All(project) => (project, true, 0),
+            IntentList::CurrentIn(project, Phase::UnderWay) => (project, false, 1),
+            IntentList::CurrentIn(project, Phase::Ended) => (project, false, 2),
         };
-        all(view, INTENTS_PAGE, params![project.as_str(), rank, no, id, epoch, limit, all_attempts], intent_row, intent)
+        all(view, INTENTS_PAGE, params![project.as_str(), rank, no, id, epoch, limit, all_attempts, phase], intent_row, intent)
     }
 
     fn lines_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<(i64, &LineId)>, limit: u32) -> Result<Vec<Line>, Fault> {
@@ -1014,20 +1051,32 @@ impl Port for Sqlite {
     }
 }
 
-/// The one mapping from changed tables to `work`'s notice.
-fn notice(tables: &[&str]) -> Option<WorkChanged> {
+/// The one mapping from changed tables, and where their rows are, to `work`'s notice.
+fn notice(tables: &[Changed<'_>]) -> Option<WorkChanged> {
     let mut n = WorkChanged::default();
+    let mut any = false;
     for t in tables {
-        match t.to_ascii_lowercase().as_str() {
+        match t.table.to_ascii_lowercase().as_str() {
             "intent" => n.intents = true,
             "team" => n.teams = true,
             "line" => n.lines = true,
             "task" | "task_dep" | "evidence" | "note" => n.tasks = true,
             "finding" => n.findings = true,
-            _ => {}
+            _ => continue,
         }
+        any = true;
+        // An intent's row is in its project; every other row (completed by its lookup) is in
+        // its project and its intent.
+        n.places.join(t.rows.places(|v| {
+            let project = ProjectId::parse(v.first()?.as_deref()?).ok()?;
+            let intent = match v.get(1) {
+                Some(i) => Some(IntentId::parse(i.as_deref()?).ok()?),
+                None => None,
+            };
+            Some(Place::intent(project, intent))
+        }));
     }
-    (n != WorkChanged::default()).then_some(n)
+    any.then_some(n)
 }
 
 #[cfg(test)]
@@ -1054,7 +1103,7 @@ mod tests {
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#]),
             ("finding_counts", FINDING_COUNTS, vec![&one]),
             ("implementations_page", IMPLEMENTATIONS_PAGE, vec![&"a", &low, &none, &10]),
-            ("intents_page", INTENTS_PAGE, vec![&"p", &low, &low, &none, &5, &10, &false]),
+            ("intents_page", INTENTS_PAGE, vec![&"p", &low, &low, &none, &5, &10, &false, &1]),
             ("lines_page", LINES_PAGE, vec![&"i", &low, &none, &10]),
             ("tasks_page", TASKS_PAGE, vec![&"i", &3, &"t", &10]),
             ("findings_page", FINDINGS_PAGE, vec![&"t", &3, &"f", &10]),

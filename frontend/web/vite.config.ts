@@ -25,6 +25,9 @@ export default defineConfig({
       '/api': { target: 'http://127.0.0.1:47820', changeOrigin: true, headers: { origin: 'http://127.0.0.1:47820' } },
     },
   },
+  // Two entries until the cutover (docs/design/next/page.md 21.4): the old page for the old
+  // binary, and `next.html`, which the next model's service serves at `/`.
+  build: { rollupOptions: { input: { index: path.resolve(import.meta.dirname, 'index.html'), next: path.resolve(import.meta.dirname, 'next.html') } } },
   // The script of the frame mermaid draws in (src/content/diagram/draw.ts) is built on its own,
   // as a worker's is; as modules, so each kind of diagram stays a chunk loaded when needed.
   worker: { format: 'es', plugins: () => [noElk()] },

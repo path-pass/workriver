@@ -15,12 +15,9 @@ export interface Project {
   repos: string[];
 }
 
-/** Where an item is tracked elsewhere (Jira, Linear, GitHub). Only shown, never synced yet. */
-export interface External {
-  system: string;
-  key: string;
-  url?: string | null;
-}
+/** Where an item is tracked elsewhere: kept with the chip that shows it (content/, used by both pages). */
+export type { External } from '@/content/Chips'
+import type { External } from '@/content/Chips'
 
 export interface BacklogFinding {
   /** The project's folder. */

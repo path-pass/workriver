@@ -5,7 +5,7 @@
 //! method takes [`Own`], which only `delivery` can make (code.md 4.5 item 2).
 
 use workriver_chat::{Recipient, Reply, Source};
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault, Side, Where};
 
 use super::table::{Kind, Reason, Sender, State};
 use crate::ids::{AgentId, IntentId, MessageId, ProjectId, ThingId};
@@ -79,10 +79,12 @@ pub struct Obj {
     pub request: Option<u64>,
 }
 
-/// What changed of `delivery`'s records. A notice may say more than changed, never less.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What changed of `delivery`'s records, and where (code.md 4.5, "Notices that say where").
+/// A notice may say more than changed, never less.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeliveryChanged {
     pub deliveries: bool,
+    pub places: Where,
 }
 
 /// `delivery`'s port. Only `delivery` names it. Every read seeks by what it is about and

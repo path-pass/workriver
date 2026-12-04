@@ -12,8 +12,8 @@ use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Conn
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TodoId};
 use workriver_chat::Chat;
 use workriver::projects::{self, Here, How, Machine, PageMachine, ProjectView, Repository, Todo};
-use workriver_store::rusqlite::{self, Result as SqlResult};
-use workriver_store::{Schema, Sqlite, Stream, Version, View};
+use workriver_store::rusqlite;
+use workriver_store::{Schema, Sqlite, Stream, View};
 use workriver_unit::{Backend, Fault, Read, Side};
 
 pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
@@ -26,7 +26,7 @@ pub mod deliver;
 pub mod daemon;
 pub mod doc;
 
-pub use stand::Stand;
+pub use workriver::dev::stand::Stand;
 
 pub type Calling = Caller<'static, Sqlite>;
 
@@ -40,20 +40,9 @@ pub fn mid(s: &str) -> MachineId {
     MachineId::parse(s).unwrap()
 }
 
-/// Version 1 of every module's tables, as `node` puts them together.
-fn v1(conn: &rusqlite::Connection) -> SqlResult<()> {
-    access::sqlite::v1(conn)?;
-    projects::sqlite::v1(conn)?;
-    workriver::work::sqlite::v1(conn)?;
-    workriver::merges::sqlite::v1(conn)?;
-    workriver::agents::sqlite::v1(conn)?;
-    stand::v1(conn)
-}
-
-/// The modules' schema as `node` puts it together: chat's whole share is one call.
+/// The modules' schema as `node` puts it together, with the stand-ins' tables.
 pub fn schema() -> Schema {
-    let tables = [access::sqlite::V1, projects::sqlite::V1, workriver::work::sqlite::V1, workriver::merges::sqlite::V1, workriver::agents::sqlite::V1].concat();
-    Schema::new(vec![Version { tables, step: v1 }]).unwrap().with_part(workriver_chat::sqlite::part()).unwrap().with_part(workriver::delivery::sqlite::part()).unwrap()
+    workriver::dev::schema()
 }
 
 /// What `agents` and `work` will answer for a binding, until they are built: the tests
@@ -76,6 +65,13 @@ impl Facts<Sqlite> for TestFacts {
 
     fn registered(&self, _: &View<'_>, machine: &MachineId) -> Result<bool, Fault> {
         Ok(self.machines.lock().unwrap().contains(machine))
+    }
+
+    /// The token table as the store holds it: the tests make real tokens.
+    fn live_token(&self, v: &View<'_>, secret: &str) -> Result<bool, Fault> {
+        use workriver_store::rusqlite::OptionalExtension;
+        let ended: Option<Option<String>> = v.conn().query_row("SELECT ended_at FROM token WHERE secret = ?1", [secret], |r| r.get(0)).optional().map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
+        Ok(matches!(ended, Some(None)))
     }
 }
 
@@ -132,7 +128,7 @@ impl Node {
         let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &me, &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::new(shared, |b: &Sqlite, v: &View<'_>, i: &IntentId| workriver::work::team_of(b, v, i))));
-        let stand: &'static Stand = Box::leak(Box::new(Stand { b, chat, data: dir.path().to_path_buf(), panic_once: Default::default(), panic_posts: Default::default() }));
+        let stand: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, dir.path().to_path_buf())));
         let posts = Box::leak(Box::new(workriver::work::ChatPosts { b, chat, counter: stand }));
         let merge_posts = Box::leak(Box::new(workriver::merges::ChatPosts { b, chat, counter: stand }));
         Node { dir, b, me, facts: Box::leak(Box::default()), stand, remembered: Arc::default(), chat, posts, merge_posts }
@@ -148,7 +144,7 @@ impl Node {
 
     /// The stand-in for the modules not built yet, over a store and chat.
     pub fn stand(b: &'static Sqlite, chat: &'static Chat<Sqlite>, data: &std::path::Path) -> &'static Stand {
-        Box::leak(Box::new(Stand { b, chat, data: data.to_path_buf(), panic_once: Default::default(), panic_posts: Default::default() }))
+        Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())))
     }
 
     /// This machine as `here`, reading what `remembered` holds.

@@ -1,0 +1,196 @@
+// The middle (page.md 1, 3.1, 11): what the left has picked. An intent's title line says where
+// it runs; its flow, code and agents, a project's merges, to-dos and manager, and the machines
+// are later slices' (views.ts), drawn as their frames. The switch is remembered per browser,
+// not per intent.
+import { useState } from 'react'
+import { Monitor } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { contentLang } from '@/i18n'
+import { remember } from '@/lib/storage'
+import { keptText } from './kept'
+import { Button } from '@/ui/primitives/button'
+import { Steps } from '@/ui/Steps'
+import * as calls from '../api/calls'
+import { useLive } from '../api/useLive'
+import { AddProject, IntentAct } from '../projects/acts'
+import { presentAttempt } from '../projects/sources'
+import type { Address, IntentView, ProjectView } from './address'
+import { FailedRead, isNotHere, Later, NotHere, Placeholder } from './frames'
+import { CHOICE } from './roles'
+import { go } from './route'
+import { useAppText } from './text'
+
+const INTENT_VIEW = 'workriver.next.intent-view'
+
+/** The intent view last chosen in this browser. */
+export function intentView(a: Extract<Address, { kind: 'intent' }>): IntentView {
+  const kept = keptText(INTENT_VIEW)
+  return a.view ?? (kept === 'code' || kept === 'agents' ? kept : 'flow')
+}
+
+export function rememberIntentView(v: IntentView) {
+  remember(INTENT_VIEW, v)
+}
+
+export function Middle({ address }: { address: Address }) {
+  switch (address.kind) {
+    case 'home':
+      return <Home />
+    case 'project':
+      return <ProjectMiddle address={address} />
+    case 'intent':
+      return <IntentMiddle address={address} />
+    case 'machines':
+      return <MachinesMiddle />
+    default:
+      return <NotHere />
+  }
+}
+
+/** The title line of the middle: what is shown, and its switch. */
+function TitleLine({ children, choices, picked, pick }: { children: React.ReactNode; choices?: readonly string[]; picked?: string; pick?: (c: string) => void }) {
+  const { t } = useAppText()
+  return (
+    <div className="flex min-h-12 flex-none items-center gap-3 border-b border-line px-5 py-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">{children}</div>
+      {choices && (
+        <div role="tablist" className="flex flex-none rounded-sm bg-sunken p-0.5 text-xs">
+          {choices.map(c => (
+            <button
+              key={c}
+              type="button"
+              role="tab"
+              aria-selected={picked === c}
+              className={cn('rounded-[5px] px-2.5 py-1', picked === c ? cn(CHOICE, 'bg-surface shadow-[inset_0_-2px_0_var(--mark)]') : 'text-ink-2 hover:text-ink')}
+              onClick={() => pick?.(c)}
+            >
+              {t(`views.${c}` as never)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** No project picked: the start, or "pick a project". */
+function Home() {
+  const { t } = useAppText()
+  const live = useLive('home', ['projects'], 'everything', calls.projects)
+  const [adding, setAdding] = useState(false)
+  if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
+  if (live.data === undefined) return <Placeholder />
+  if (live.data.length > 0) return <p className="px-6 py-8 text-sm text-ink-2">{t('pickProject')}</p>
+  return (
+    <div className="mx-auto flex max-w-[60ch] flex-col gap-3 px-6 py-10" data-first-project="">
+      <h2 className="text-xl font-[650]">{t('first.title')}</h2>
+      <p className="text-sm text-ink-2">{t('first.lead')}</p>
+      <div>
+        <Button onClick={() => setAdding(true)}>{t('first.add')}</Button>
+      </div>
+      <Steps steps={[{ text: t('first.command'), command: 'workriver project add "<title>"' }]} />
+      {adding && <AddProject open onOpenChange={o => !o && setAdding(false)} />}
+    </div>
+  )
+}
+
+function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project' }> }) {
+  const { t } = useAppText()
+  const live = useLive(`project:${address.project}`, ['projects'], { project: address.project }, () => calls.project(address.project))
+  const view: ProjectView = address.view ?? 'todos'
+  if (live.error !== undefined && live.data === undefined) return isNotHere(live.error) ? <NotHere /> : <FailedRead error={live.error} retry={live.retry} />
+  return (
+    <>
+      <TitleLine choices={['merges', 'todos', 'manager']} picked={view} pick={v => go({ ...address, view: v as ProjectView })}>
+        {live.data ? (
+          <>
+            <b className="min-w-0 truncate font-[650]" lang={contentLang(live.data.project.title)}>
+              {live.data.project.title}
+            </b>
+            <span className="flex-none text-ink-2">· {t('project')}</span>
+          </>
+        ) : null}
+      </TitleLine>
+      <Later what={`project.${view}`} />
+    </>
+  )
+}
+
+function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' }> }) {
+  const { t } = useAppText()
+  const live = useLive(`intent:${address.intent}`, ['work', 'projects'], { project: address.project, intent: address.intent }, async life => {
+    const [parts, m] = await Promise.all([calls.intent(address.intent), calls.machines()])
+    // An earlier attempt names its present one: the end of the chain of attempts after it.
+    const present = parts.intent.state === 'abandoned' && parts.intent.project === address.project ? await presentAttempt(parts.intent, life) : undefined
+    return { parts, machines: m.items, present }
+  })
+  const [delegating, setDelegating] = useState(false)
+  const view = intentView(address)
+  if (live.error !== undefined && live.data === undefined) return isNotHere(live.error) ? <NotHere /> : <FailedRead error={live.error} retry={live.retry} />
+  const d = live.data
+  if (d && d.parts.intent.project !== address.project) return <NotHere />
+  const i = d?.parts.intent
+  const machine = i?.machine ? d!.machines.find(m => m.id === i.machine) : undefined
+  return (
+    <>
+      <TitleLine
+        choices={['flow', 'code', 'agents']}
+        picked={view}
+        pick={v => {
+          rememberIntentView(v as IntentView)
+          go({ ...address, view: v as IntentView, task: undefined, agent: undefined })
+        }}
+      >
+        {i && (
+          <>
+            <span className="flex-none font-mono text-xs text-ink-2">i{i.no}</span>
+            <b className="min-w-0 truncate font-[650]" lang={contentLang(i.title)}>
+              {i.title}
+            </b>
+            <span className="flex-none text-ink-2">·</span>
+            {i.machine ? (
+              <button type="button" className="inline-flex flex-none items-center gap-1 font-mono text-xs text-ink underline decoration-dotted underline-offset-[3px]" onClick={() => go({ kind: 'machines', machine: i.machine! })}>
+                <Monitor aria-hidden size={12} strokeWidth={1.5} />
+                {t('on', { machine: machine?.name ?? i.machine.slice(0, 8) })}
+              </button>
+            ) : (
+              <span className="flex-none text-xs text-ink-2 italic">{t('noMachine')}</span>
+            )}
+            {/* absent-part: the machine's state on the title line, "在线" / "离线，自 14:02" (GET /api/machines, R3: connection; N5) */}
+          </>
+        )}
+      </TitleLine>
+      {d && d.present && (
+        <p className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2 text-xs text-ink-2" data-earlier="">
+          {t('earlier')}
+          <button type="button" className="text-you-ink underline underline-offset-2" onClick={() => go({ kind: 'intent', project: address.project, intent: d.present!.id })}>
+            {t('present', { name: `i${d.present.no}` })}
+          </button>
+        </p>
+      )}
+      {!d ? (
+        <Placeholder />
+      ) : i!.state === 'draft' ? (
+        <div className="flex flex-col items-start gap-3 px-6 py-8" data-not-delegated="">
+          <p className="text-sm text-ink-2">{t('delegateToStart')}</p>
+          <Button onClick={() => setDelegating(true)}>{t('delegate')}</Button>
+          {delegating && <IntentAct act="delegate" intent={i!} machines={d.machines} onClose={() => setDelegating(false)} />}
+        </div>
+      ) : (
+        <Later what={`intent.${view}`} />
+      )}
+    </>
+  )
+}
+
+function MachinesMiddle() {
+  const { t } = useAppText()
+  return (
+    <>
+      <TitleLine>
+        <b className="font-[650]">{t('machines')}</b>
+      </TitleLine>
+      <Later what="machines" />
+    </>
+  )
+}

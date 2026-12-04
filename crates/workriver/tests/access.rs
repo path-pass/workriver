@@ -438,3 +438,29 @@ fn ids_made_one_after_another_sort_in_that_order() {
     sorted.sort();
     assert_eq!(ids, sorted);
 }
+
+/// page.md 21.2 rule 2 point 4: the page's session is a row of the `token` table bound to the
+/// user, ended by signing out; it is never the standing token, and a signed-out one is
+/// nobody.
+#[test]
+fn a_session_is_the_user_until_it_is_signed_out() {
+    let n = Node::new(A);
+    let standing = access::standing(n.b, &n.me, Standing::User).unwrap();
+    let session = access::sign_in(n.b, &n.me).unwrap();
+    assert_ne!(session, standing);
+    assert_ne!(access::sign_in(n.b, &n.me).unwrap(), session, "each sign-in is its own session");
+    let c = access::authenticate(n.b, session.expose()).unwrap();
+    assert_eq!(c.bound(), &Bound::Session);
+    assert_eq!(n.bind(&Caller::new(c, Connection::default(), n.facts)), Ok(Who::User));
+    // The standing token stays the oldest standing one, whatever sessions there are.
+    assert_eq!(access::standing(n.b, &n.me, Standing::User).unwrap(), standing);
+    // Signing out ends that session and no other token.
+    assert!(access::sign_out(n.b, &n.me, session.expose()).unwrap());
+    not_authenticated(access::authenticate(n.b, session.expose()), "signed out");
+    assert!(access::authenticate(n.b, standing.expose()).is_ok());
+    // The standing token is not a session: it is not signed out.
+    assert!(matches!(access::sign_out(n.b, &n.me, standing.expose()), Err(Error::Invalid(_))));
+    assert!(access::authenticate(n.b, standing.expose()).is_ok());
+    // A session already ended, or none, ends nothing.
+    assert!(!access::sign_out(n.b, &n.me, session.expose()).unwrap());
+}

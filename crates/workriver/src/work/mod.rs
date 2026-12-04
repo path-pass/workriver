@@ -30,13 +30,13 @@ pub mod sqlite;
 mod store;
 
 pub use posts::ChatPosts;
-pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
+pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 
 use store::{IntentList, Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
-use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, authorize, sight};
+use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
 use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::merges::{self, MergesStore};
 use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Source, require_serving};
@@ -133,6 +133,20 @@ impl<T, K> Page<T, K> {
     pub fn map<U>(self, f: impl FnMut(T) -> U) -> Page<U, K> {
         Page { items: self.items.into_iter().map(f).collect(), next: self.next }
     }
+}
+
+/// The refusal of a position whose anchor is gone (page.md 21.2 rule 4): the row it was
+/// read up to is not in its list's place any more (removed, as a whole content replaced by a
+/// sync can remove one, or moved to another place). A row that is still there, at another key
+/// or in another state, is a row that moved ([`Page`] 4), and the reading goes on from the
+/// position. It is the entry's invalid-position refusal, by the same code: never a restart.
+pub fn anchor_gone() -> Error {
+    Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start"))
+}
+
+/// [`anchor_gone`] unless `there`.
+fn anchored(there: bool) -> Result<(), Error> {
+    if there { Ok(()) } else { Err(anchor_gone()) }
 }
 
 /// Where a reading of a project's intents in rank order stands (R4): after this place
@@ -274,11 +288,11 @@ pub struct Work<'a, B: Backend> {
 }
 
 fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, Error> {
-    t.ok_or_else(|| Error::Missing(format!("{what} {id}")))
+    t.ok_or_else(|| Error::Missing(Why::new("not_found", format!("{what} {id}")).with("what", &what).with("id", &id)))
 }
 
 fn nonempty(what: &str, s: &str) -> Result<(), Error> {
-    if s.trim().is_empty() { Err(Error::Invalid(format!("{what} is empty"))) } else { Ok(()) }
+    if s.trim().is_empty() { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
 }
 
 fn model(m: &Model) -> Result<(), Error> {
@@ -347,7 +361,7 @@ fn task_target(intent: &Intent, task: &Task) -> Target {
 pub fn require_on_machine(p: &Principal<'_>, me: &MachineId, row: &Row) -> Result<(), Error> {
     match p.agent() {
         Some(a) if &a.machine == me => Ok(()),
-        _ => Err(Error::Invalid(format!("{row}: the caller's agent row is not on this machine"))),
+        _ => Err(Error::Invalid(Why::new("work.agent_elsewhere", format!("{row}: the caller's agent row is not on this machine")).with("row", row.id))),
     }
 }
 
@@ -356,8 +370,8 @@ pub fn require_on_machine(p: &Principal<'_>, me: &MachineId, row: &Row) -> Resul
 pub fn require_working<B: WorkStore>(b: &B, view: &B::View<'_>, me: &MachineId, row: &Row, intent: &IntentId) -> Result<Team, Error> {
     match b.team(O, view, intent, me)? {
         Some(t) if t.state == TeamState::Working => Ok(t),
-        Some(t) => Err(Error::Invalid(format!("{row}: the team of intent {intent} is {:?}, not working", t.state))),
-        None => Err(Error::Invalid(format!("{row}: intent {intent} has no team on this machine"))),
+        Some(t) => Err(Error::Invalid(Why::new("work.team_not_working", format!("{row}: the team of intent {intent} is {:?}, not working", t.state)).with("row", row.id).with("intent", &intent))),
+        None => Err(Error::Invalid(Why::new("work.no_team_here", format!("{row}: intent {intent} has no team on this machine")).with("row", row.id).with("intent", &intent))),
     }
 }
 
@@ -518,7 +532,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let row = authorize(&p, Action::IntentMake, &Target::project(project))?;
             require_serving(self.b, view, self.here, row)?;
             if proj.state != ProjectState::Open {
-                return Err(Error::Invalid(format!("{row}: project {project} is not open")));
+                return Err(Error::Invalid(Why::new("work.project_not_open", format!("{row}: project {project} is not open")).with("row", row.id).with("project", &project)));
             }
             let intent = self.make(view, project, new, None)?;
             self.b.insert_intent(O, unit, &intent)?;
@@ -578,7 +592,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             draft(row, &intent)?;
             match projects::machine(self.b, B::view(unit), machine)? {
                 Some(m) if m.state == MachineState::Active => {}
-                _ => return Err(Error::Invalid(format!("{row}: machine {machine} is not registered and active"))),
+                _ => return Err(Error::Invalid(Why::new("work.machine_not_active", format!("{row}: machine {machine} is not registered and active")).with("row", row.id).with("machine", &machine))),
             }
             if let Some(lead) = lead {
                 model(lead)?;
@@ -604,24 +618,24 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         self.page(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
             let view = B::view(unit);
             if intent.state != IntentState::Delegated {
-                return Err(Error::Invalid(format!("{row}: intent {id} is {:?}, not delegated", intent.state)));
+                return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));
             }
             let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
-            let team = self.b.team(O, view, id, &machine)?.ok_or_else(|| Error::Invalid(format!("{row}: intent {id} has no team yet")))?;
+            let team = self.b.team(O, view, id, &machine)?.ok_or_else(|| Error::Invalid(Why::new("work.no_team_yet", format!("{row}: intent {id} has no team yet")).with("row", row.id).with("intent", &id)))?;
             if matches!(team.state, TeamState::Finished | TeamState::Stopped) {
-                return Err(Error::Invalid(format!("{row}: the team of intent {id} is {:?}; nothing starts it again", team.state)));
+                return Err(Error::Invalid(Why::new("work.team_ended", format!("{row}: the team of intent {id} is {:?}; nothing starts it again", team.state)).with("row", row.id).with("intent", &id)));
             }
             let lead = match &team.lead {
                 Some(a) => self.others.agent(view, a)?,
                 None => None,
             };
             if by.agent.is_some() && lead.as_ref().is_some_and(|l| l.closed_by_human().is_some()) {
-                return Err(Error::Invalid(format!("{row}: the user closed the teamlead; only the user starts it again")));
+                return Err(Error::Invalid(Why::new("work.teamlead_closed_by_user", format!("{row}: the user closed the teamlead; only the user starts it again")).with("row", row.id)));
             }
             // A close that arrived decides it, whatever the state says meanwhile (runtime.md 12.4).
             let lead_ended = lead.as_ref().is_some_and(|l| matches!(l.life, Life::Closed | Life::Stopped) || l.close.is_some());
             if team.state != TeamState::Failed && !lead_ended {
-                return Err(Error::Invalid(format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)));
+                return Err(Error::Invalid(Why::new("work.teamlead_not_ended", format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)).with("row", row.id)));
             }
             intent.start_try = next(Some(intent.start_try), "the intent's start_try")?;
             intent.start_by = Some(match by.agent {
@@ -677,7 +691,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let row = authorize(&p, Action::IntentSplit, &target)?;
             require_serving(self.b, view, self.here, row)?;
             if from.state != IntentState::Delegated {
-                return Err(Error::Invalid(format!("{row}: intent {source} is {:?}, not delegated", from.state)));
+                return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {source} is {:?}, not delegated", from.state)).with("row", row.id).with("intent", &source)));
             }
             let mut intent = self.make(view, &from.project, new, None)?;
             intent.split_from = Some(source.clone());
@@ -694,25 +708,25 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         self.page(c, id, Action::IntentDone, |unit, _, row, mut intent| {
             let view = B::view(unit);
             if intent.state != IntentState::Delegated {
-                return Err(Error::Invalid(format!("{row}: intent {id} is {:?}, not delegated", intent.state)));
+                return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));
             }
             let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
             if self.others.stale(view, &machine)? {
-                return Err(Error::Invalid(format!("{row}: this copy of machine {machine}'s records is not based on the present schema")));
+                return Err(Error::Invalid(Why::new("work.copy_not_based", format!("{row}: this copy of machine {machine}'s records is not based on the present schema")).with("row", row.id).with("machine", &machine)));
             }
             let team = self.b.team(O, view, id, &machine)?;
             let Some(team) = team.filter(|t| t.state == TeamState::Finished) else {
-                return Err(Error::Invalid(format!("{row}: the team of intent {id} has not finished")));
+                return Err(Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)));
             };
             let handoff = team.handoff.clone().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
             if !self.others.ordered_in(view, &handoff, &channel(&intent))? {
-                return Err(Error::Invalid(format!("{row}: the team's handoff {handoff} is not here in the intent's channel with its order row")));
+                return Err(Error::Invalid(Why::new("work.handoff_not_here", format!("{row}: the team's handoff {handoff} is not here in the intent's channel with its order row")).with("row", row.id)));
             }
             if let Some(a) = self.others.agents_of(view, id)?.iter().find(|a| !a.closed()) {
-                return Err(Error::Invalid(format!("{row}: agent {} of the intent is not closed", a.agent.id)));
+                return Err(Error::Invalid(Why::new("work.agent_not_closed", format!("{row}: agent {} of the intent is not closed", a.agent.id)).with("row", row.id).with("agent", &a.agent.id)));
             }
             if self.others.pending_approval(view, id)? {
-                return Err(Error::Invalid(format!("{row}: an approval of the intent's agents is pending")));
+                return Err(Error::Invalid(Why::new("work.approval_pending", format!("{row}: an approval of the intent's agents is pending")).with("row", row.id)));
             }
             intent.state = IntentState::Done;
             intent.close_note = note.map(str::to_string);
@@ -871,19 +885,19 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let mut team = self.working(view, row, id)?;
             nonempty("the handoff", handoff)?;
             if let Some(t) = self.b.unsettled_task(O, view, id)? {
-                return Err(Error::Invalid(format!("{row}: task {} is {:?}", t.no, t.state)));
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}", t.no, t.state).into()));
             }
             if let Some(l) = self.b.open_line(O, view, id)? {
-                return Err(Error::Invalid(format!("{row}: line {} is open", l.no)));
+                return Err(Error::Invalid(format!("{row}: line {} is open", l.no).into()));
             }
             if self.others.pending_approval(view, id)? {
-                return Err(Error::Invalid(format!("{row}: an approval of the team's agents is pending")));
+                return Err(Error::Invalid(format!("{row}: an approval of the team's agents is pending").into()));
             }
             if let Some(a) = self.others.agents_of(view, id)?.iter().find(|a| a.agent.role == Role::Worker && !a.closed()) {
-                return Err(Error::Invalid(format!("{row}: worker {} is not closed ({:?})", a.agent.id, a.life)));
+                return Err(Error::Invalid(format!("{row}: worker {} is not closed ({:?})", a.agent.id, a.life).into()));
             }
             if merges::unsettled(self.b, view, id)? {
-                return Err(Error::Invalid(format!("{row}: a merge request of the intent has no result and is not withdrawn")));
+                return Err(Error::Invalid(format!("{row}: a merge request of the intent has no result and is not withdrawn").into()));
             }
             let message = self.posts.team_finished(unit, by.poster()?, &channel(&intent), &team.id, handoff)?;
             team.handoff = Some(message.clone());
@@ -903,7 +917,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = self.intent(view, intent)?;
-            let repository = new.repository.as_ref().map(|r| projects::repository(self.b, view, r)?.ok_or_else(|| Error::Missing(format!("repository {r}")))).transpose()?;
+            let repository = new.repository.as_ref().map(|r| projects::repository(self.b, view, r)?.ok_or_else(|| Error::Missing(format!("repository {r}").into()))).transpose()?;
             let target = Target::intent(&i.project, intent).and(Target::project(repository.as_ref().map_or(&i.project, |r| &r.project)));
             let row = authorize(&p, Action::LineWrite, &target)?;
             require_on_machine(&p, &self.here.me, row)?;
@@ -912,7 +926,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             match &repository {
                 Some(r) => self.usable(row, r)?,
                 None if new.branch.is_some() || new.base.is_some() || new.worktree.is_some() => {
-                    return Err(Error::Invalid(format!("{row}: a line with no repository produces no code and has no branch, base or worktree")));
+                    return Err(Error::Invalid(format!("{row}: a line with no repository produces no code and has no branch, base or worktree").into()));
                 }
                 None => {}
             }
@@ -937,7 +951,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// this machine's.
     fn usable(&self, row: &Row, r: &projects::Repository) -> Result<(), Error> {
         if r.state != RepositoryState::Active {
-            return Err(Error::Invalid(format!("{row}: repository {} is removed", r.name)));
+            return Err(Error::Invalid(format!("{row}: repository {} is removed", r.name).into()));
         }
         if let Source::Local { machine, .. } = &r.source
             && machine != &self.here.me
@@ -945,7 +959,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             return Err(Error::Invalid(format!(
                 "{row}: repository {} is a local path on machine {machine}; a line in it is made only by a team on that machine, and this is machine {}",
                 r.name, self.here.me
-            )));
+            ).into()));
         }
         Ok(())
     }
@@ -977,7 +991,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             match &line.repository {
                 Some(r) => self.usable(row, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?,
                 None if edit.branch.is_some() || edit.base.is_some() || edit.worktree.is_some() => {
-                    return Err(Error::Invalid(format!("{row}: a line with no repository has no branch, base or worktree")));
+                    return Err(Error::Invalid(format!("{row}: a line with no repository has no branch, base or worktree").into()));
                 }
                 None => {}
             }
@@ -998,7 +1012,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn close_line(&self, c: &Caller<'_, B>, id: &LineId, handoff: &str) -> Result<MessageId, Error> {
         self.line_unit(c, id, Action::LineEnd, |unit, by, row, intent, mut line| {
             if line.state != LineState::Open {
-                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state)));
+                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state).into()));
             }
             nonempty("the handoff", handoff)?;
             let message = self.posts.line_closed(unit, by.poster()?, &channel(&intent), &line.id, handoff)?;
@@ -1013,7 +1027,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn drop_line(&self, c: &Caller<'_, B>, id: &LineId) -> Result<(), Error> {
         self.line_unit(c, id, Action::LineEnd, |unit, _, row, _, mut line| {
             if line.state != LineState::Open {
-                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state)));
+                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state).into()));
             }
             line.state = LineState::Dropped;
             self.b.update_line(O, unit, &line)?;
@@ -1025,7 +1039,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn reopen_line(&self, c: &Caller<'_, B>, id: &LineId) -> Result<(), Error> {
         self.line_unit(c, id, Action::LineReopen, |unit, _, row, _, mut line| {
             if line.state != LineState::Closed {
-                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", line.no, line.state)));
+                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", line.no, line.state).into()));
             }
             line.state = LineState::Open;
             self.b.update_line(O, unit, &line)?;
@@ -1050,13 +1064,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.working(view, row, intent)?;
             nonempty("the title", &new.title)?;
             let of_intent = |what: &str, of: &IntentId| -> Result<(), Error> {
-                if of != intent { Err(Error::Invalid(format!("{row}: {what} is of another intent"))) } else { Ok(()) }
+                if of != intent { Err(Error::Invalid(format!("{row}: {what} is of another intent").into())) } else { Ok(()) }
             };
             if let Some(l) = &new.line {
                 of_intent("the line", &found("line", l, self.b.line(O, view, l)?)?.intent)?;
             }
             if new.kind != Kind::Review && (new.blind || new.reviews.is_some()) {
-                return Err(Error::Invalid(format!("{row}: only a review is blind or reviews a task")));
+                return Err(Error::Invalid(format!("{row}: only a review is blind or reviews a task").into()));
             }
             if let Some(t) = &new.reviews {
                 of_intent("the reviewed task", &found("task", t, self.b.task(O, view, t)?)?.intent)?;
@@ -1069,7 +1083,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                     let finding = found("finding", f, self.b.finding(O, view, f)?)?;
                     of_intent("the finding", &found("task", &finding.task, self.b.task(O, view, &finding.task)?)?.intent)?;
                     if finding.state != FindingState::Accepted {
-                        return Err(Error::Invalid(format!("{row}: finding {f} is {:?}, not accepted", finding.state)));
+                        return Err(Error::Invalid(format!("{row}: finding {f} is {:?}, not accepted", finding.state).into()));
                     }
                     Some(finding)
                 }
@@ -1172,22 +1186,22 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.working(view, row, &task.intent)?;
             let a = found("agent", agent, self.others.agent(view, agent)?)?;
             if task.kind == Kind::Gate {
-                return Err(Error::Invalid(format!("{row}: a gate is the user's and has no agent")));
+                return Err(Error::Invalid(format!("{row}: a gate is the user's and has no agent").into()));
             }
             if !matches!(task.state, TaskState::Todo | TaskState::Doing) {
-                return Err(Error::Invalid(format!("{row}: task {} is {:?}", task.no, task.state)));
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}", task.no, task.state).into()));
             }
             if a.closed() {
-                return Err(Error::Invalid(format!("{row}: agent {agent} is closed")));
+                return Err(Error::Invalid(format!("{row}: agent {agent} is closed").into()));
             }
             if a.agent.machine != self.here.me {
-                return Err(Error::Invalid(format!("{row}: agent {agent} is not on this machine")));
+                return Err(Error::Invalid(format!("{row}: agent {agent} is not on this machine").into()));
             }
             if task.blind {
-                return Err(Error::Invalid(format!("{row}: a blind review is given only to a worker made for it (T6a)")));
+                return Err(Error::Invalid(format!("{row}: a blind review is given only to a worker made for it (T6a)").into()));
             }
             if a.blind.is_some() {
-                return Err(Error::Invalid(format!("{row}: agent {agent} is a blind worker; it has its one task")));
+                return Err(Error::Invalid(format!("{row}: agent {agent} is a blind worker; it has its one task").into()));
             }
             task.agent = Some(agent.clone());
             self.b.update_task(O, unit, &task)?;
@@ -1210,10 +1224,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.working(view, row, &task.intent)?;
             let a = found("agent", agent, self.others.agent(view, agent)?)?;
             if !task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) || task.agent.is_some() {
-                return Err(Error::Invalid(format!("{row}: task {} is not a blind review waiting for its worker", task.no)));
+                return Err(Error::Invalid(format!("{row}: task {} is not a blind review waiting for its worker", task.no).into()));
             }
             if a.blind.as_ref() != Some(&task.id) || a.agent.role != Role::Worker {
-                return Err(Error::Invalid(format!("{row}: agent {agent} was not made for this blind review")));
+                return Err(Error::Invalid(format!("{row}: agent {agent} was not made for this blind review").into()));
             }
             task.agent = Some(agent.clone());
             self.b.update_task(O, unit, &task)?;
@@ -1228,7 +1242,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         self.task_unit(c, id, Action::TaskDrop, Self::plain, |unit, _, row, _, mut task| {
             self.working(B::view(unit), row, &task.intent)?;
             if matches!(task.state, TaskState::Delivered | TaskState::Answered | TaskState::Dropped) {
-                return Err(Error::Invalid(format!("{row}: task {} is {:?}", task.no, task.state)));
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}", task.no, task.state).into()));
             }
             task.state = TaskState::Dropped;
             self.b.update_task(O, unit, &task)?;
@@ -1244,13 +1258,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let view = B::view(unit);
             self.working(view, row, &task.intent)?;
             if task.kind == Kind::Gate || task.state != TaskState::Todo {
-                return Err(Error::Invalid(format!("{row}: task {} is a {:?} that is {:?}, not a task to start", task.no, task.kind, task.state)));
+                return Err(Error::Invalid(format!("{row}: task {} is a {:?} that is {:?}, not a task to start", task.no, task.kind, task.state).into()));
             }
             if task.blind && by.who == Who::Teamlead {
-                return Err(Error::Invalid(format!("{row}: a teamlead never takes a blind review")));
+                return Err(Error::Invalid(format!("{row}: a teamlead never takes a blind review").into()));
             }
             let taken = task.agent.is_none();
-            let agent = task.agent.clone().or(by.agent.clone()).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent")))?;
+            let agent = task.agent.clone().or(by.agent.clone()).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent").into()))?;
             // The task gets its agent here: the reply T6 makes goes to it (chat.md 6).
             let to = if taken { Some(found("agent", &agent, self.others.agent(view, &agent)?)?.agent) } else { None };
             task.agent = Some(agent.clone());
@@ -1273,13 +1287,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let view = B::view(unit);
             self.working(view, row, &task.intent)?;
             if task.state != TaskState::Doing {
-                return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state)));
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state).into()));
             }
             nonempty("the delivery note", &d.note)?;
             match task.kind {
                 Kind::Review => nonempty("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?,
                 _ if !d.findings.is_empty() || d.reviewed_sha.is_some() => {
-                    return Err(Error::Invalid(format!("{row}: only a review delivers findings and a reviewed commit")));
+                    return Err(Error::Invalid(format!("{row}: only a review delivers findings and a reviewed commit").into()));
                 }
                 _ => {}
             }
@@ -1346,10 +1360,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let row = authorize(&p, Action::FindingDecide, &Target::intent(&intent.project, &intent.id))?;
             require_on_machine(&p, &self.here.me, row)?;
             if finding.state != FindingState::Open {
-                return Err(Error::Invalid(format!("{row}: finding {id} is {:?}, not open", finding.state)));
+                return Err(Error::Invalid(format!("{row}: finding {id} is {:?}, not open", finding.state).into()));
             }
             if decision == FindingState::Open {
-                return Err(Error::Invalid(format!("{row}: a decision accepts, rejects or defers")));
+                return Err(Error::Invalid(format!("{row}: a decision accepts, rejects or defers").into()));
             }
             finding.state = decision;
             finding.decided_note = note.map(str::to_string);
@@ -1414,7 +1428,7 @@ pub fn answer_gate<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, p: &Principal<'_
     let intent = found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
     let row = authorize(p, Action::AcceptInput, &task_target(&intent, &task))?;
     if task.kind != Kind::Gate || task.state != TaskState::Waiting {
-        return Err(Error::Invalid(format!("{row}: task {} is a {:?} that is {:?}, not a waiting gate", task.no, task.kind, task.state)));
+        return Err(Error::Invalid(format!("{row}: task {} is a {:?} that is {:?}, not a waiting gate", task.no, task.kind, task.state).into()));
     }
     task.state = TaskState::Answered;
     task.result = Some(result);
@@ -1449,20 +1463,20 @@ pub fn launched<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, p: &Principal<'_>, 
 fn open(row: &Row, intent: &Intent) -> Result<(), Error> {
     match intent.state {
         IntentState::Draft | IntentState::Delegated => Ok(()),
-        s => Err(Error::Invalid(format!("{row}: intent {} is {s:?}", intent.id))),
+        s => Err(Error::Invalid(Why::new("work.intent_not_open", format!("{row}: intent {} is {s:?}", intent.id)).with("row", row.id).with("intent", &intent.id))),
     }
 }
 
 fn draft(row: &Row, intent: &Intent) -> Result<(), Error> {
     match intent.state {
         IntentState::Draft => Ok(()),
-        s => Err(Error::Invalid(format!("{row}: intent {} is {s:?}, not a draft", intent.id))),
+        s => Err(Error::Invalid(Why::new("work.intent_not_draft", format!("{row}: intent {} is {s:?}, not a draft", intent.id)).with("row", row.id).with("intent", &intent.id))),
     }
 }
 
 fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
     if task.state == TaskState::Dropped {
-        return Err(Error::Invalid(format!("{row}: task {} is dropped", task.no)));
+        return Err(Error::Invalid(format!("{row}: task {} is dropped", task.no).into()));
     }
     Ok(())
 }
@@ -1491,14 +1505,27 @@ pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
 /// after `at`; the user; its manager. An intent ranked or made after the reading began is left
 /// out of the rest of it ([`Page`] 4).
 pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&IntentAt>, limit: u32) -> Result<Page<Intent, IntentAt>, Error> {
+    intents_of(b, view, c, project, None, at, limit)
+}
+
+/// R4 as [`intents`], those in `phase` only when one is named: the page's sidebar (under
+/// way) and its list of ended intents (page.md 14.1).
+pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, phase: Option<Phase>, at: Option<&IntentAt>, limit: u32) -> Result<Page<Intent, IntentAt>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadIntent, &Target::project(project))?;
+    if let Some(a) = at {
+        anchored(b.intent(O, view, &a.id)?.is_some_and(|i| &i.project == project))?;
+    }
     let epoch = match at {
         Some(a) => a.epoch,
         None => rank_epoch(b, view)?,
     };
     let limit = clamp(limit);
-    let rows = b.intents_page(O, view, IntentList::Current(project), at.map(|a| (a.rank, a.no, &a.id)), epoch, limit + 1)?;
+    let list = match phase {
+        Some(phase) => IntentList::CurrentIn(project, phase),
+        None => IntentList::Current(project),
+    };
+    let rows = b.intents_page(O, view, list, at.map(|a| (a.rank, a.no, &a.id)), epoch, limit + 1)?;
     Ok(Page::cut(rows, limit, |i| IntentAt { rank: i.rank, no: i.no, id: i.id.clone(), epoch }))
 }
 
@@ -1598,6 +1625,9 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &d
     let p = c.principal(view)?;
     let i = found("intent", intent, b.intent(O, view, intent)?)?;
     let limit = clamp(limit);
+    if let Some((_, id)) = at {
+        anchored(b.task(O, view, id)?.is_some_and(|t| &t.intent == intent))?;
+    }
     let rows = if let Some(blind) = p.blind() {
         let task = found("task", &blind.task, b.task(O, view, &blind.task)?)?;
         authorize(&p, Action::ReadTasks, &task_target(&i, &task))?;
@@ -1634,6 +1664,9 @@ pub fn findings<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task
     if p.blind().is_some() && !findings_seen(&p, &t) {
         return Ok(Page::none());
     }
+    if let Some((_, id)) = at {
+        anchored(b.finding(O, view, id)?.is_some_and(|f| &f.task == task))?;
+    }
     let limit = clamp(limit);
     Ok(Page::cut(b.findings_page(O, view, task, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |f| (f.no, f.id.clone())))
 }
@@ -1643,6 +1676,9 @@ pub fn findings<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task
 pub fn evidence<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId, at: Option<&EvidenceId>, limit: u32) -> Result<Page<Evidence, EvidenceId>, Error> {
     let p = c.principal(view)?;
     readable(b, view, &p, task)?;
+    if let Some(id) = at {
+        anchored(b.evidence_in(O, view, task, id)?)?;
+    }
     let limit = clamp(limit);
     Ok(Page::cut(b.evidence_page(O, view, task, only_by(&p).as_ref(), at, limit + 1)?, limit, |e| e.id.clone()))
 }
@@ -1654,6 +1690,9 @@ pub fn notes<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &
     readable(b, view, &p, task)?;
     if p.blind().is_some() {
         return Ok(Page::none());
+    }
+    if let Some(id) = at {
+        anchored(b.note_in(O, view, task, id)?)?;
     }
     let limit = clamp(limit);
     Ok(Page::cut(b.notes_page(O, view, task, at, limit + 1)?, limit, |n| n.id.clone()))

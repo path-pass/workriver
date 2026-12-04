@@ -151,7 +151,7 @@ inside the operation's own transaction, not at the entry.
 
 | Principal | Token from | Bound to | Carried |
 |---|---|---|---|
-| The user, page | Issued at sign-in | The user | Cookie |
+| The user, page | Issued at sign-in | The user | A header, from the page's own storage ([page.md](page.md) 21.2 rule 2) |
 | The user, command line | Made at the daemon's first start, kept in the data directory | The user | Read by the command line only when `WORKRIVER_USER=1` is in its environment |
 | Agent | Issued when workriver starts it | Agent id, role, project, intent, generation | In its environment (`WORKRIVER_TOKEN`) |
 | Sidecar | Issued when it is started | Agent id, generation; `/api/sidecar` only | In its environment |

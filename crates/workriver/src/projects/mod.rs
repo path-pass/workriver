@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use workriver_unit::{Backend, Fault, Side};
 
-use crate::access::{Action, Caller, Error, Row, Target, authorize};
+use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
 use crate::ids::{Fresh, HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
 /// The page machine as a machine remembers it: its number and its machine (sync.md 5).
@@ -57,13 +57,13 @@ pub fn serving<B: ProjectsStore>(b: &B, view: &B::View<'_>, here: &Here<B>) -> R
 /// after `authorize`: every module that writes such a row calls this.
 pub fn require_serving<B: ProjectsStore>(b: &B, view: &B::View<'_>, here: &Here<B>, row: &Row) -> Result<(), Error> {
     if row.needs_page_machine() && !serving(b, view, here)? {
-        return Err(Error::Invalid(format!("{row}: only on the page machine while its page service runs")));
+        return Err(Error::Invalid(Why::new("projects.not_the_page_machine", format!("{row}: only on the page machine while its page service runs")).with("row", row.id)));
     }
     Ok(())
 }
 
 fn nonempty(what: &str, s: &str) -> Result<(), Error> {
-    if s.trim().is_empty() { Err(Error::Invalid(format!("{what} is empty"))) } else { Ok(()) }
+    if s.trim().is_empty() { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
 }
 
 fn model(what: &str, m: &Model) -> Result<(), Error> {
@@ -75,7 +75,7 @@ fn model(what: &str, m: &Model) -> Result<(), Error> {
 }
 
 fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, Error> {
-    t.ok_or_else(|| Error::Missing(format!("{what} {id}")))
+    t.ok_or_else(|| Error::Missing(Why::new("not_found", format!("{what} {id}")).with("what", &what).with("id", &id)))
 }
 
 // --- projects (W1, W2, W5, W6) ---
@@ -130,7 +130,7 @@ pub fn edit_project<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_,
         let row = authorize(p, Action::ProjectEdit, &Target::project(id))?;
         require_serving(b, B::view(unit), here, row)?;
         if project.state == ProjectState::Archived {
-            return Err(Error::Invalid(format!("project {id} is archived")));
+            return Err(Error::Invalid(Why::new("projects.archived", format!("project {id} is archived")).with("project", &id)));
         }
         if let Some(title) = &edit.title {
             nonempty("the title", title)?;
@@ -160,7 +160,7 @@ pub fn archive_project<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<
         let row = authorize(p, Action::ProjectArchive, &Target::project(id))?;
         require_serving(b, B::view(unit), here, row)?;
         if project.state != ProjectState::Open {
-            return Err(Error::Invalid(format!("project {id} is not open")));
+            return Err(Error::Invalid(Why::new("projects.not_open", format!("project {id} is not open")).with("project", &id)));
         }
         project.state = ProjectState::Archived;
         b.update_project(unit, &project)?;
@@ -184,7 +184,7 @@ pub fn start_manager_again<B: ProjectsStore>(
         let row = authorize(p, Action::ProjectStartManager, &Target::project(id))?;
         require_serving(b, B::view(unit), here, row)?;
         if !manager_ended(B::view(unit))? {
-            return Err(Error::Invalid(format!("the manager of project {id} is neither closed nor stopped")));
+            return Err(Error::Invalid(Why::new("projects.manager_not_ended", format!("the manager of project {id} is neither closed nor stopped")).with("project", &id)));
         }
         project.start_try += 1;
         b.update_project(unit, &project)?;
@@ -235,7 +235,7 @@ pub(crate) fn bad_source(source: &Source) -> Option<String> {
 /// A source as W3 takes it, its local machine registered.
 fn check_source<B: ProjectsStore>(b: &B, view: &B::View<'_>, source: &Source) -> Result<(), Error> {
     if let Some(why) = bad_source(source) {
-        return Err(Error::Invalid(why));
+        return Err(Error::Invalid(Why::new("projects.bad_source", why)));
     }
     match source {
         Source::Local { machine, .. } => registered(b, view, machine),
@@ -246,7 +246,7 @@ fn check_source<B: ProjectsStore>(b: &B, view: &B::View<'_>, source: &Source) ->
 fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<(), Error> {
     match b.machine(view, machine)? {
         Some(m) if m.state == MachineState::Active => Ok(()),
-        _ => Err(Error::Invalid(format!("machine {machine} is not registered"))),
+        _ => Err(Error::Invalid(Why::new("projects.machine_not_registered", format!("machine {machine} is not registered")).with("machine", &machine))),
     }
 }
 
@@ -261,10 +261,10 @@ pub fn add_repository<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'
         let row = authorize(p, Action::ProjectRepository, &Target::project(project))?;
         require_serving(b, view, here, row)?;
         if let Some(why) = bad_name(name) {
-            return Err(Error::Invalid(format!("{name:?} cannot name a repository: {why}")));
+            return Err(Error::Invalid(Why::new("projects.repository_name", format!("{name:?} cannot name a repository: {why}")).with("name", &name)));
         }
         if b.repositories(view, project)?.iter().any(|r| r.name.eq_ignore_ascii_case(name)) {
-            return Err(Error::Invalid(format!("project {project} already has a repository named {name:?}, in some case")));
+            return Err(Error::Invalid(Why::new("projects.repository_name_taken", format!("project {project} already has a repository named {name:?}, in some case")).with("name", &name)));
         }
         check_source(b, view, source)?;
         let repository = Repository { id: RepositoryId::new(), project: project.clone(), name: name.to_string(), source: source.clone(), state: RepositoryState::Active };
@@ -277,10 +277,10 @@ pub fn add_repository<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'
 /// `work` module's read, in this unit's view).
 fn closable<B: ProjectsStore>(view: &B::View<'_>, r: &Repository, open_line: &impl Fn(&B::View<'_>, &RepositoryId) -> Result<bool, Fault>) -> Result<(), Error> {
     if r.state != RepositoryState::Active {
-        return Err(Error::Invalid(format!("repository {} is removed", r.id)));
+        return Err(Error::Invalid(Why::new("projects.repository_removed", format!("repository {} is removed", r.id)).with("repository", &r.id)));
     }
     if open_line(view, &r.id)? {
-        return Err(Error::Invalid(format!("a line in repository {} is open", r.id)));
+        return Err(Error::Invalid(Why::new("projects.repository_has_open_line", format!("a line in repository {} is open", r.id)).with("repository", &r.id)));
     }
     Ok(())
 }
@@ -376,7 +376,7 @@ pub fn add_machine<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, 
         match b.machine(B::view(unit), id)? {
             None => b.insert_machine(unit, &machine)?,
             Some(m) if m.state == MachineState::Removed => b.update_machine(unit, &machine)?,
-            Some(_) => return Err(Error::Invalid(format!("machine {id} is registered already"))),
+            Some(_) => return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id))),
         }
         Ok(())
     })
@@ -390,7 +390,7 @@ pub fn remove_machine<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'
         let row = authorize(p, Action::MachineRegister, &Target::none())?;
         require_serving(b, B::view(unit), here, row)?;
         if m.state != MachineState::Active {
-            return Err(Error::Invalid(format!("machine {id} is removed")));
+            return Err(Error::Invalid(Why::new("projects.machine_removed", format!("machine {id} is removed")).with("machine", &id)));
         }
         m.state = MachineState::Removed;
         b.update_machine(unit, &m)?;
@@ -418,6 +418,18 @@ pub fn set_machine_approvals<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &C
 pub fn approvals_for<B: ProjectsStore>(b: &B, view: &B::View<'_>, project: &ProjectId, machine: &MachineId) -> Result<Approvals, Error> {
     let p = found("project", project, b.project(view, project)?)?;
     Ok(b.machine_approvals(view, project, machine)?.unwrap_or(p.approvals))
+}
+
+/// R2 a project's approval mode on `machine`, as the project's page shows it: the override
+/// stored for that machine (none when the machine follows the project's own), and the mode it
+/// comes to. W4's receipt: a later change of the project's mode reaches the machine exactly
+/// when `set` is none.
+pub fn machine_approvals<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, machine: &MachineId) -> Result<(Option<Approvals>, Approvals), Error> {
+    let p = caller.principal(view)?;
+    let proj = found("project", project, b.project(view, project)?)?;
+    authorize(&p, Action::ReadProject, &Target::project(project))?;
+    let set = b.machine_approvals(view, project, machine)?;
+    Ok((set, set.unwrap_or(proj.approvals)))
 }
 
 /// L1 `machine route`: the user, on this machine, sets how it reaches a machine known here.
@@ -456,9 +468,9 @@ pub fn take_page_machine<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Calle
         let newest = b.newest_hub(B::view(unit))?;
         let n = match (&newest, how) {
             (None, How::First) => 1,
-            (Some(_), How::First) => return Err(Error::Invalid("a page machine is on record; this is not the first".into())),
-            (None, _) => return Err(Error::Invalid("no page machine is on record; the first is `first`".into())),
-            (Some(h), _) => h.n.checked_add(1).ok_or_else(|| Error::Invalid("the page machine number is at its end".into()))?,
+            (Some(_), How::First) => return Err(Error::Invalid(Why::new("projects.page_machine_on_record", "a page machine is on record; this is not the first"))),
+            (None, _) => return Err(Error::Invalid(Why::new("projects.no_page_machine", "no page machine is on record; the first is `first`"))),
+            (Some(h), _) => h.n.checked_add(1).ok_or_else(|| Error::Invalid(Why::new("projects.page_machine_number_at_end", "the page machine number is at its end")))?,
         };
         b.insert_hub(unit, &Hub { id: HubId::new(), n, machine: here.me.clone(), how })?;
         Ok(n)
@@ -493,7 +505,7 @@ pub fn add_todo<B: ProjectsStore>(
         if let Some(intent) = intent {
             let of = found("intent", intent, intent_project(B::view(unit), intent)?)?;
             if &of != project {
-                return Err(Error::Invalid(format!("intent {intent} is of another project")));
+                return Err(Error::Invalid(Why::new("projects.intent_of_another_project", format!("intent {intent} is of another project")).with("intent", &intent)));
             }
         }
         let todo = Todo { id: TodoId::new(), project: project.clone(), intent: intent.cloned(), text: text.to_string(), state: TodoState::Open };
@@ -568,6 +580,12 @@ pub fn machines<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_,
     Ok(b.machines(view)?)
 }
 
+/// R3 one machine (a write's receipt reads only the row it wrote).
+pub fn show_machine<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &MachineId) -> Result<Machine, Error> {
+    authorize(&caller.principal(view)?, Action::ReadMachines, &Target::none())?;
+    found("machine", id, b.machine(view, id)?)
+}
+
 /// R21 a project's to-dos, a page at a time in the order they were written: those after
 /// `after` (from the first when none), at most `limit` (at most 500). The user; its manager.
 pub fn todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, after: Option<&TodoId>, limit: u32) -> Result<Vec<Todo>, Error> {
@@ -578,7 +596,7 @@ pub fn todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>
     if let Some(after) = after
         && found("to-do", after, b.todo(view, after)?)?.project != *project
     {
-        return Err(Error::Invalid(format!("to-do {after} is of another project")));
+        return Err(Error::Invalid(Why::new("projects.todo_of_another_project", format!("to-do {after} is of another project")).with("todo", &after)));
     }
     Ok(b.todos(view, project, after, limit.clamp(1, MOST))?)
 }

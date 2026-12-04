@@ -35,18 +35,101 @@ pub use store::{AccessChanged, AccessStore, Bound, Standing, Token};
 use crate::ids::{self, AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 
 /// Why an operation did not happen. A refusal says which kind it was (permissions.md
-/// section 1 rule 6); a storage fault is never replaced by a value.
+/// section 1 rule 6) and why ([`Why`]); a storage fault is never replaced by a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// No principal: the credential is unknown, ended, or bound to what no longer holds.
-    NotAuthenticated(String),
+    NotAuthenticated(Why),
     /// Authorization: no row allows this principal this action on this target.
-    NotAllowed(String),
+    NotAllowed(Why),
     /// Validation: the state or the input does not allow it.
-    Invalid(String),
+    Invalid(Why),
     /// The target is not here.
-    Missing(String),
+    Missing(Why),
     Fault(Fault),
+}
+
+/// Why a refusal: a stable code the page's dictionaries key their text by, its parameters,
+/// and the service's own English sentence (page.md 21.2, "A refusal"). A refusal given no
+/// code of its own has its kind's (`code` empty here; [`Error::code`] answers the kind's).
+/// It reads as its sentence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Why {
+    code: &'static str,
+    params: Vec<(&'static str, String)>,
+    text: String,
+}
+
+impl Why {
+    /// A refusal with its own stable code.
+    pub fn new(code: &'static str, text: impl Into<String>) -> Why {
+        Why { code, params: Vec::new(), text: text.into() }
+    }
+
+    /// The same, with one more parameter.
+    pub fn with<T: ToString + ?Sized>(mut self, name: &'static str, value: &T) -> Why {
+        self.params.push((name, value.to_string()));
+        self
+    }
+
+    /// Its own code; empty when it has none.
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    pub fn params(&self) -> &[(&'static str, String)] {
+        &self.params
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+impl From<String> for Why {
+    fn from(text: String) -> Why {
+        Why { code: "", params: Vec::new(), text }
+    }
+}
+
+impl From<&str> for Why {
+    fn from(text: &str) -> Why {
+        Why::from(text.to_string())
+    }
+}
+
+impl std::ops::Deref for Why {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl Error {
+    /// The refusal's stable code: its own, or its kind's (`not_authenticated`, `not_allowed`,
+    /// `invalid`, `missing`); a fault's kind (`unavailable`, `broken`, `refused`).
+    pub fn code(&self) -> &str {
+        let (why, kind) = match self {
+            Error::NotAuthenticated(w) => (w, "not_authenticated"),
+            Error::NotAllowed(w) => (w, "not_allowed"),
+            Error::Invalid(w) => (w, "invalid"),
+            Error::Missing(w) => (w, "missing"),
+            Error::Fault(f) => {
+                return match f.kind {
+                    FaultKind::Unavailable => "unavailable",
+                    FaultKind::Broken => "broken",
+                    FaultKind::Refused => "refused",
+                };
+            }
+        };
+        if why.code.is_empty() { kind } else { why.code }
+    }
 }
 
 impl From<Fault> for Error {
@@ -124,9 +207,11 @@ impl fmt::Debug for Secret {
 }
 
 /// What a good token is bound to: the first half of token → principal. Only
-/// [`authenticate`] makes one.
+/// [`authenticate`] makes one. It keeps the token, so that the user's standing (the standing
+/// token's, or a session's) is read again in the unit or view that acts
+/// ([`Caller::principal`]): a session that ended before it is nobody there.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Credential(Bound);
+pub struct Credential(Bound, Secret);
 
 impl Credential {
     pub fn bound(&self) -> &Bound {
@@ -282,9 +367,9 @@ impl<'v> Principal<'v> {
 /// closed and at the token's generation; a sidecar's also only on the connection that sent
 /// `hello`. Only [`Caller::principal`] calls it, with what it read in that view.
 fn principal<'v>(c: &Credential, binding: Binding<'_>) -> Result<Principal<'v>, Error> {
-    let refuse = |why: String| Err(Error::NotAuthenticated(why));
+    let refuse = |why: String| Err(Error::NotAuthenticated(why.into()));
     match (&c.0, binding) {
-        (Bound::User, Binding::User) => Ok(Principal::new(Inner::User)),
+        (Bound::User | Bound::Session, Binding::User) => Ok(Principal::new(Inner::User)),
         (Bound::Agent { agent, generation }, Binding::Agent { row, blind }) => {
             let a = live(agent, *generation, row)?;
             consistent(a, blind.as_ref())?;
@@ -326,7 +411,7 @@ pub(crate) fn consistent(a: &AgentRef, blind: Option<&BlindTask>) -> Result<(), 
 
 /// The agent's row, when the token's agent and generation still hold.
 fn live<'a>(agent: &AgentId, generation: u32, row: Option<&'a AgentRow>) -> Result<&'a AgentRef, Error> {
-    let refuse = |why: String| Err(Error::NotAuthenticated(why));
+    let refuse = |why: String| Err(Error::NotAuthenticated(why.into()));
     let Some(row) = row.filter(|r| &r.agent.id == agent) else { return refuse(format!("agent {agent} is not here")) };
     if row.closed {
         return refuse(format!("agent {agent} is closed"));
@@ -350,6 +435,9 @@ pub trait Facts<B: Backend>: Send + Sync {
     fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault>;
     /// The machine is registered.
     fn registered(&self, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault>;
+    /// The token with this secret is here and has not ended: the user's standing, read in
+    /// the operation's own view (page.md 21.2 rule 2: standing is read in the unit that acts).
+    fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault>;
 }
 
 /// What the entry knows of the connection a call came on.
@@ -403,7 +491,16 @@ impl<'a, B: Backend> Caller<'a, B> {
         match (&self.turn, p.agent()) {
             (None, _) => Ok(AuthorTurn(None)),
             (Some(t), Some(a)) if t.agent == a.id && t.generation == a.generation => Ok(AuthorTurn(Some(t.clone()))),
-            (Some(t), _) => Err(Error::NotAllowed(format!("turn {} of agent {} generation {} is not the caller's", t.n, t.agent, t.generation))),
+            (Some(t), _) => Err(Error::NotAllowed(Why::new("access.turn_of_another", format!("turn {} of agent {} generation {} is not the caller's", t.n, t.agent, t.generation)))),
+        }
+    }
+
+    /// What the caller's token is bound to; none for workriver's own reactions. Only the
+    /// standing token ([`Bound::User`]) issues a page's code.
+    pub fn bound(&self) -> Option<&Bound> {
+        match &self.who {
+            Calling::Credential(c, _) => Some(c.bound()),
+            Calling::Workriver => None,
         }
     }
 
@@ -419,9 +516,14 @@ impl<'a, B: Backend> Caller<'a, B> {
             Calling::Workriver => return Ok(Principal::workriver()),
             Calling::Credential(c, connection) => (c, connection),
         };
-        let facts = self.facts.ok_or_else(|| Error::NotAuthenticated("no facts to bind with".into()))?;
+        let facts = self.facts.ok_or_else(|| Error::NotAuthenticated(Why::new("access.no_facts", "no facts to bind with")))?;
         match &c.0 {
-            Bound::User => principal(c, Binding::User),
+            Bound::User | Bound::Session => {
+                if !facts.live_token(view, c.1.expose())? {
+                    return Err(Error::NotAuthenticated(Why::new("access.token_ended", "the token has ended")));
+                }
+                principal(c, Binding::User)
+            }
             Bound::Agent { agent, .. } => {
                 let row = facts.agent(view, agent)?.here_or(not_here)?;
                 let blind = facts.blind(view, agent)?.here_or(not_here)?;
@@ -432,7 +534,7 @@ impl<'a, B: Backend> Caller<'a, B> {
                 principal(c, Binding::Sidecar { row: Some(&row), on_hello_connection: connection.on_hello })
             }
             Bound::Peer => {
-                let machine = connection.peer.clone().ok_or_else(|| Error::NotAuthenticated("a peer's connection names no machine".into()))?;
+                let machine = connection.peer.clone().ok_or_else(|| Error::NotAuthenticated(Why::new("access.peer_names_no_machine", "a peer's connection names no machine")))?;
                 let confirmed = facts.registered(view, &machine)?;
                 principal(c, Binding::Peer { machine, confirmed })
             }
@@ -442,12 +544,13 @@ impl<'a, B: Backend> Caller<'a, B> {
 
 /// A binding to a record that is not here yet: no principal, until it is.
 fn not_here(what: String) -> Error {
-    Error::NotAuthenticated(format!("{what} is not here yet"))
+    Error::NotAuthenticated(Why::new("access.not_here_yet", format!("{what} is not here yet")))
 }
 
 fn kind(bound: &Bound) -> &'static str {
     match bound {
         Bound::User => "user",
+        Bound::Session => "session",
         Bound::Peer => "peer",
         Bound::Agent { .. } => "agent",
         Bound::Sidecar { .. } => "sidecar",
@@ -458,21 +561,21 @@ fn kind(bound: &Bound) -> &'static str {
 /// token, or one that ended (with its reason), is refused and taken for nobody.
 pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Error> {
     if given.len() != 64 || !given.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
-        return Err(Error::NotAuthenticated("not a token".into()));
+        return Err(Error::NotAuthenticated(Why::new("access.not_a_token", "not a token")));
     }
     let token = b.read(|view| b.token(view, given).map_err(Error::from))?;
     match token {
-        None => Err(Error::NotAuthenticated("an unknown token".into())),
-        Some(Token { ended: Some(reason), .. }) => Err(Error::NotAuthenticated(format!("the token has ended: {reason}"))),
-        Some(Token { bound, ended: None }) => Ok(Credential(bound)),
+        None => Err(Error::NotAuthenticated(Why::new("access.unknown_token", "an unknown token"))),
+        Some(Token { ended: Some(reason), .. }) => Err(Error::NotAuthenticated(Why::new("access.token_ended", format!("the token has ended: {reason}")))),
+        Some(Token { bound, ended: None }) => Ok(Credential(bound, Secret(given.to_string()))),
     }
 }
 
 /// Issues a token for an agent's or a sidecar's generation, in the caller's unit (opened
 /// for this machine's side: tokens are local). The agent's start writes it with the row.
 pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Result<Secret, Error> {
-    if matches!(bound, Bound::User | Bound::Peer) {
-        return Err(Error::Invalid("the user's and the peers' tokens are standing tokens".into()));
+    if matches!(bound, Bound::User | Bound::Session | Bound::Peer) {
+        return Err(Error::Invalid(Why::new("access.standing_token", "the user's and the peers' tokens are standing tokens")));
     }
     let secret = Secret::new();
     b.put_token(unit, secret.expose(), bound)?;
@@ -494,6 +597,41 @@ pub fn standing<B: AccessStore>(b: &B, me: &MachineId, kind: Standing) -> Result
         };
         b.put_token(unit, secret.expose(), &bound)?;
         Ok(secret)
+    })
+}
+
+/// A new session of the page (page.md 21.2 rule 2 point 4): a token bound to the user, made
+/// at a sign-in (the one-time code is the entry's), local to this machine.
+pub fn sign_in<B: AccessStore>(b: &B, me: &MachineId) -> Result<Secret, Error> {
+    b.write(&Side::Machine(me.clone()), |unit| {
+        let secret = Secret::new();
+        b.put_token(unit, secret.expose(), &Bound::Session)?;
+        Ok(secret)
+    })
+}
+
+/// Signs the session `secret` out: its token ends, and is nobody after. Whether a live session
+/// ended; a token that is not a session (the standing token) is refused.
+pub fn sign_out<B: AccessStore>(b: &B, me: &MachineId, secret: &str) -> Result<bool, Error> {
+    b.write(&Side::Machine(me.clone()), |unit| {
+        if let Some(t) = b.token(B::view(unit), secret)?
+            && t.bound != Bound::Session
+        {
+            return Err(Error::Invalid(Why::new("access.not_a_session", "only a session of the page is signed out")));
+        }
+        Ok(b.end_session(unit, secret, "signed out")?)
+    })
+}
+
+/// A new instance of the daemon starts (page.md 21.2 rule 2 point 4): every session of the
+/// page ends, whoever held it. A session lives no longer than the instance that issued it, so
+/// a token a later listener at the same address read is worthless once the user's daemon is
+/// back. `admit` (the start's own check, L2's case) is read in the same unit first: refused,
+/// nothing ends and its refusal is returned. Returns how many ended.
+pub fn end_sessions<B: AccessStore>(b: &B, me: &MachineId, admit: impl Fn(&B::View<'_>) -> Result<(), Error>) -> Result<usize, Error> {
+    b.write(&Side::Machine(me.clone()), |unit| {
+        admit(B::view(unit))?;
+        Ok(b.end_sessions(unit, "the daemon started again")?)
     })
 }
 

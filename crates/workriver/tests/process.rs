@@ -282,14 +282,14 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     }
     let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: o.bounds };
     let opened = daemon_node::Node::open(
-        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { launch: o.launch, observe_again: o.again, ..Timings::default() } },
+        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { launch: o.launch, observe_again: o.again, ..Timings::default() }, before_listening: None },
         node::schema(),
         |b, chat| {
             let st = node::Node::stand(b, chat, data);
             stand = Some(st);
-            Unbuilt { others: st, counter: st, here: node::Node::here_of(&me, &remembered, true) }
+            Unbuilt { others: st, work: st, counter: st, here: node::Node::here_of(&me, &remembered, true) }
         },
-        |h| {
+        |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
             let _ = spy.queue.set(h.clone());
@@ -1994,14 +1994,17 @@ fn private_data() {
     assert!(!other.data.join("lock").exists() && !other.data.join("workriver.sqlite").exists(), "nothing opened in it");
 }
 
-/// W8's daemon: started with an agent's marker and second marker in its environment, it
-/// calls what a process running `node` calls first, opens `node` on `<data>` (which writes
-/// its identity into `<data>/lock`), reads the login shell's PATH (`$SHELL`, the case's
-/// probe), and waits for `<data>.stop`.
+/// W8's daemon: started by the user with an agent's marker in its environment, it does what
+/// the development daemon's entry does first (the one place every `WORKRIVER_*` is removed),
+/// opens `node` on `<data>` (which writes its identity into `<data>/lock`), reads the login
+/// shell's PATH (`$SHELL`, the case's probe), and waits for `<data>.stop`.
 fn named(args: &[String]) -> i32 {
     let data = PathBuf::from(&args[0]);
     // SAFETY: the first thing this process does; no other thread runs.
-    unsafe { daemon_node::as_a_process(&["FAKE_SESSION"]) };
+    if let Err(e) = unsafe { workriver::dev::serve::the_users_marker_consumed() } {
+        eprintln!("{e:#}");
+        return 3;
+    }
     let _up = match open(&data, 0, &Opts::default()) {
         Ok(up) => up,
         Err(e) => {
@@ -2154,10 +2157,10 @@ fn n1() {
     }
 }
 
-/// W8: the daemon started with the marker and the second marker of an agent in its
-/// environment starts a process (through the PATH read's shell) that shows neither. Its own,
-/// read by the table, still shows what it was started with, which is why it is named: its
-/// identity is in `<data>/lock`.
+/// W8: the daemon started with the marker of an agent in its environment starts a process
+/// (through the PATH read's shell) that does not show it. Its own, read by the table, still
+/// shows what it was started with: the daemon is excluded by its identity in `<data>/lock`,
+/// never by an environment.
 fn daemon_hands_no_marker_on() {
     use workriver_sidecar::process::{System, Table, Var};
     let dir = tempfile::tempdir().unwrap();
@@ -2171,8 +2174,9 @@ fn daemon_hands_no_marker_on() {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .arg("--named")
         .arg(&data)
+        .env("WORKRIVER_USER", "1")
+        .env_remove("WORKRIVER_TOKEN")
         .env("WORKRIVER_AGENT", "a1/1/abc")
-        .env("FAKE_SESSION", "s1")
         .env("SHELL", &probe)
         .env("PROBE", &seen)
         .stdin(Stdio::null())
@@ -2182,9 +2186,8 @@ fn daemon_hands_no_marker_on() {
     until("the login shell's PATH read", || data.with_extension("path").exists().then_some(()));
     let env = std::fs::read_to_string(&seen).unwrap();
     assert!(env.lines().any(|l| l.starts_with("PROBE=")), "the probe saw its environment: {env}");
-    assert!(!env.lines().any(|l| l.starts_with("WORKRIVER_AGENT=") || l.starts_with("FAKE_SESSION=")), "an agent's marker was handed on: {env}");
+    assert!(!env.lines().any(|l| l.starts_with("WORKRIVER_")), "a WORKRIVER_ variable was handed on: {env}");
     assert_eq!(System.var(pid, "WORKRIVER_AGENT"), Var::Value("a1/1/abc".into()), "the daemon's own still shows it");
-    assert_eq!(System.var(pid, "FAKE_SESSION"), Var::Value("s1".into()));
     let named = workriver_sidecar::host::lock::Holder::read(&data.join("lock")).unwrap();
     let row = System.row(pid).unwrap().unwrap();
     assert_eq!((named.pid, named.start, named.boot.as_str(), named.generation), (pid, row.start, workriver_sidecar::process::boot().unwrap().as_str(), None));

@@ -18,6 +18,7 @@ use workriver_unit::{Backend, Fault, FaultKind, MachineId, Side};
 use crate::apply::Applied;
 use crate::error::{Error, Result};
 use crate::local::{Commit, Packet};
+use crate::places::{Changed, Rows};
 use crate::read::ReadHandle;
 use crate::registry::Schema;
 use crate::store::Store;
@@ -25,7 +26,7 @@ use crate::stream::Stream;
 use crate::whole::{Replace, Whole};
 use crate::write::WriteTx;
 
-type Listener = dyn Fn(&[&str]) + Send + Sync;
+type Listener = dyn Fn(&[Changed<'_>]) + Send + Sync;
 
 thread_local! {
     static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
@@ -177,9 +178,10 @@ impl Sqlite {
     }
 
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the
-    /// tables it changed: the synced ones of its packet, and the local ones a write wrote
-    /// (also when it made no packet). A listener only passes the notice on.
-    pub fn on_commit(&self, f: impl Fn(&[&str]) + Send + Sync + 'static) {
+    /// tables it changed and where their changed rows are: the synced ones of its packet,
+    /// and the local ones a write wrote (also when it made no packet), which are "anywhere".
+    /// A listener only passes the notice on.
+    pub fn on_commit(&self, f: impl Fn(&[Changed<'_>]) + Send + Sync + 'static) {
         self.listeners.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(f));
     }
 
@@ -226,7 +228,7 @@ impl Sqlite {
     /// [`Store::apply_whole`]; what it changed reaches the hook.
     pub fn apply_whole(&self, w: &Whole, replace: Replace) -> Result<Commit> {
         let commit = self.store().apply_whole(w, replace)?;
-        self.tell(&names(Some(&commit)));
+        self.tell(&reported(&commit));
         Ok(commit)
     }
 
@@ -236,7 +238,7 @@ impl Sqlite {
             let _callback = Callback::enter();
             verify(&View { conn })
         })?;
-        self.tell(&names(Some(&commit)));
+        self.tell(&reported(&commit));
         Ok(commit)
     }
 
@@ -248,18 +250,18 @@ impl Sqlite {
 
     fn tell_applied(&self, applied: &Applied) {
         if let Applied::Applied(commit) = applied {
-            self.tell(&names(Some(commit)));
+            self.tell(&reported(commit));
         }
     }
 
     /// Calls every listener with `tables`, unless nothing changed. The listeners are taken
     /// out first, so one may register another.
-    fn tell(&self, tables: &[String]) {
+    fn tell(&self, tables: &[(String, Rows)]) {
         if tables.is_empty() {
             return;
         }
         let listeners: Vec<Arc<Listener>> = self.listeners.read().unwrap_or_else(PoisonError::into_inner).clone();
-        let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
+        let tables: Vec<Changed<'_>> = tables.iter().map(|(table, rows)| Changed { table, rows }).collect();
         for listener in listeners {
             if let Err(payload) = catch_unwind(AssertUnwindSafe(|| listener(&tables))) {
                 let _ = writeln!(std::io::stderr().lock(), "workriver-store: a post-commit listener panicked");
@@ -272,15 +274,17 @@ impl Sqlite {
     }
 }
 
-fn names(commit: Option<&Commit>) -> Vec<String> {
-    commit.map_or_else(Vec::new, |c| c.tables.iter().map(|t| t.to_string()).collect())
+/// What a commit reports: each table it changed, with where its rows are.
+fn reported(commit: &Commit) -> Vec<(String, Rows)> {
+    commit.changed().map(|c| (c.table.to_string(), c.rows.clone())).collect()
 }
 
 /// What a write changed: the synced tables of its packet, then the local tables its
-/// statements wrote. The store's own tables are never written by a write's statements.
-fn changed(store: &Store, commit: Option<Commit>) -> Vec<String> {
-    let mut tables = names(commit.as_ref());
+/// statements wrote, "anywhere". The store's own tables are never written by a write's
+/// statements.
+fn changed(store: &Store, commit: Option<Commit>) -> Vec<(String, Rows)> {
+    let mut tables = commit.as_ref().map_or_else(Vec::new, reported);
     let synced = |t: &str| store.tables.iter().any(|s| s.name.eq_ignore_ascii_case(t));
-    tables.extend(store.guard.written().into_iter().filter(|t| !synced(t)));
+    tables.extend(store.guard.written().into_iter().filter(|t| !synced(t)).map(|t| (t, Rows::Anywhere)));
     tables
 }

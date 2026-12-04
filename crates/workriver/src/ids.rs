@@ -94,6 +94,18 @@ macro_rules! fresh {
 
 fresh!(AgentId, IntentId, ProjectId);
 
+/// The time a record is written at, the one clock of the model's Rust side: the system's,
+/// unless the development build's generator set one (page.md 21.3, A0;
+/// `workriver_unit::seeded`). What SQLite writes as `now` is the same clock in that build
+/// (`dev::clock`).
+pub fn now() -> std::time::SystemTime {
+    #[cfg(feature = "dev")]
+    if let Some(t) = workriver_unit::seeded::now() {
+        return t;
+    }
+    std::time::SystemTime::now()
+}
+
 /// Fills `buf` from the system's random source. Without it nothing safe can be made, so a
 /// failure to read it is a panic, not a value.
 pub(crate) fn random(buf: &mut [u8]) {
@@ -102,6 +114,21 @@ pub(crate) fn random(buf: &mut [u8]) {
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The bytes [`hex`] wrote: lower-case digits in pairs, read byte by byte (text that is not
+/// ASCII is bytes like any other, and refused); none for anything else.
+pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
+    let digit = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    };
+    let raw = text.as_bytes();
+    if !raw.len().is_multiple_of(2) {
+        return None;
+    }
+    raw.as_chunks::<2>().0.iter().map(|[h, l]| Some(digit(*h)? << 4 | digit(*l)?)).collect()
 }
 
 #[cfg(test)]

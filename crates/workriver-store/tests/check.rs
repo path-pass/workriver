@@ -6,7 +6,7 @@ mod common;
 use common::bytes::{self, V};
 use common::*;
 use workriver_store::rusqlite::{self, Connection};
-use workriver_store::{ChangeFault, ConflictKind, EnvelopeFault, Error, Schema, SchemaFault, Streams, Table, Version};
+use workriver_store::{ChangeFault, ConflictKind, EnvelopeFault, Error, Places, Schema, SchemaFault, Streams, Table, Version};
 
 fn change_fault<T: std::fmt::Debug>(r: Result<T, Error>) -> ChangeFault {
     match r {
@@ -184,8 +184,8 @@ fn an_unknown_table_name_from_a_peer_is_shown_bounded_and_escaped() {
 
 #[test]
 fn a_row_in_the_wrong_kind_of_stream_is_refused() {
-    const INTENT: Table = Table { name: "intent", columns: &["id", "owner", "title"], key: &["id"], streams: Streams::Project };
-    const TEAM: Table = Table { name: "team", columns: &["id", "owner", "state"], key: &["id"], streams: Streams::Machine };
+    const INTENT: Table = Table { name: "intent", columns: &["id", "owner", "title"], key: &["id"], streams: Streams::Project, places: Places::Anywhere };
+    const TEAM: Table = Table { name: "team", columns: &["id", "owner", "state"], key: &["id"], streams: Streams::Machine, places: Places::Anywhere };
     fn create(c: &Connection) -> rusqlite::Result<()> {
         c.execute_batch(
             "CREATE TABLE intent(id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, title TEXT);

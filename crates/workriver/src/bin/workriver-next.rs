@@ -1,0 +1,168 @@
+//! `workriver-next`, the development build's executable (docs/design/next/page.md 21.3, A0),
+//! built only with the feature `dev`; the product's `main.rs` is untouched.
+//!
+//! - `serve --data <dir> --port <n>`: the next model's daemon on `<dir>`, its agents on the
+//!   fake harness, until it is stopped. Creating `<dir>/end` ends its sidecars and harnesses.
+//! - `seed --data <dir> --profile small|year|demo --seed <n>`: a new data directory with that
+//!   profile of made-up records; prints what it wrote, with its time and size, as JSON.
+//! - `open --data <dir> [--print] [--port N]`: the page's address with a one-time code, as the
+//!   user (page.md 21.2 rule 2); `--port` names a forward's local port.
+//! - `status --data <dir>`: what the sign-in page shows: whether the daemon serves, where.
+//! - `host <dir>` and `--fake-harness`: the roles its sidecars and their harness play.
+//!
+//! `serve` and `open` act as the user: only in a shell with `WORKRIVER_USER=1` and no
+//! `WORKRIVER_TOKEN`; anything else is refused before anything is touched.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use workriver::dev;
+
+#[derive(Parser)]
+#[command(name = "workriver-next", about = "The next model's development daemon and data generator")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the daemon on a data directory, its agents on the fake harness.
+    Serve {
+        #[arg(long)]
+        data: PathBuf,
+        #[arg(long)]
+        port: u16,
+    },
+    /// Write a profile of made-up records into a new data directory.
+    Seed {
+        #[arg(long)]
+        data: PathBuf,
+        #[arg(long)]
+        profile: String,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+    },
+    /// The page's address with a one-time code in it, as the user.
+    Open {
+        #[arg(long)]
+        data: PathBuf,
+        /// Print the address; without it the browser is opened on it.
+        #[arg(long)]
+        print: bool,
+        /// The local port of a forward to name instead of the daemon's own.
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Whether the daemon serves the directory, and where: what the sign-in page shows.
+    Status {
+        #[arg(long)]
+        data: PathBuf,
+    },
+    /// A sidecar with the fake adapter (started by the daemon), born holding its instance lock
+    /// (`--lock-fd`, sidecar.md 2.2).
+    #[command(hide = true)]
+    Host {
+        #[arg(long = "lock-fd")]
+        lock_fd: Option<i32>,
+        dir: PathBuf,
+    },
+}
+
+/// The log, as `RUST_LOG` asks, never with an HTTP client's own lines: what a client logs of a
+/// request or an answer at any level would carry the user's token or a code (rule 2).
+fn log() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::{EnvFilter, Layer, filter};
+    let no_client = filter::filter_fn(|m| !(m.target().starts_with("ureq") || m.target().starts_with("hyper") || m.target().starts_with("httparse")));
+    let layer = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(EnvFilter::from_default_env()).with_filter(no_client);
+    let _ = tracing_subscriber::registry().with(layer).try_init();
+}
+
+fn main() {
+    log();
+    if std::env::args().nth(1).as_deref() == Some("--fake-harness") {
+        std::process::exit(dev::fake_harness());
+    }
+    let code = match Cli::parse().cmd {
+        Cmd::Host { lock_fd, dir } => dev::host(&dir, lock_fd),
+        // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
+        // removed before anything is started (rule 2 point 3).
+        Cmd::Serve { data, port } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port)) {
+            Ok(mut served) => {
+                println!("serving {} on {}", data.display(), served.node.addr());
+                match served.node.run() {
+                    Ok(()) => 0,
+                    Err(e) => {
+                        eprintln!("the daemon ended: {e}");
+                        1
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        },
+        Cmd::Open { data, print, port } => match dev::user::open(&data, port) {
+            Ok(opened) if print => {
+                println!("{}", opened.address);
+                0
+            }
+            // The browser opens a page of the private directory that sends it on to the
+            // address: the code is never an argument of a process (rule 2).
+            Ok(opened) => {
+                let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                let page = match dev::user::opener_page(&data, &opened.address, &opened.code) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("{e:#}");
+                        std::process::exit(1);
+                    }
+                };
+                match std::process::Command::new(opener).arg(&page).status() {
+                    Ok(s) if s.success() => 0,
+                    _ => {
+                        eprintln!("the browser could not be opened; run again with --print and open the address yourself");
+                        1
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        },
+        Cmd::Status { data } => match dev::user::status(&data) {
+            Ok(s) => {
+                println!("{s}");
+                0
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        },
+        Cmd::Seed { data, profile, seed } => {
+            let Some(p) = dev::seed::profile::named(&profile) else {
+                eprintln!("no profile {profile}: small, year or demo");
+                std::process::exit(2);
+            };
+            match dev::seed::run(&data, p, seed) {
+                Ok(r) => {
+                    let rows: serde_json::Map<String, serde_json::Value> = r.rows.iter().map(|(k, v)| (k.clone(), (*v).into())).collect();
+                    let out = serde_json::json!({"profile": r.profile, "seed": r.seed, "seconds": r.seconds, "bytes": r.bytes, "output_files": r.output_files, "output_rows": r.output_rows, "rows": rows,
+                        "spent": {"forward_and_apply": r.spent.forward.as_secs_f64(), "order_arrived": r.spent.order.as_secs_f64(), "arrive_messages": r.spent.arrive.as_secs_f64(), "output_files": r.spent.output.as_secs_f64()}});
+                    println!("{out}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    1
+                }
+            }
+        }
+    };
+    std::process::exit(code);
+}

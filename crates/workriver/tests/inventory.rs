@@ -534,3 +534,14 @@ fn p6_is_for_a_serve_session_to_the_page_machine_and_p5_is_not() {
         assert!(access::authorize(peer, A::PeerStoppedSource, &serve).is_ok());
     });
 }
+
+/// page.md 21.2, "A refusal": an authorization's refusal has a stable code and names its row.
+#[test]
+fn a_refusal_of_a_row_has_its_code_and_row() {
+    use workriver::access::{Action, Target, authorize};
+    let p = workriver::access::Principal::workriver();
+    let e = authorize(&p, Action::ReadSidebar, &Target::none()).unwrap_err();
+    assert_eq!(e.code(), "access.no_row", "{e:?}");
+    let Error::NotAllowed(why) = &e else { panic!("{e:?}") };
+    assert!(why.params().iter().any(|(k, _)| *k == "action"), "{why:?}");
+}

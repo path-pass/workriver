@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+html, body { margin: 0; height: 100%; }
+body { background: Canvas; color: CanvasText; }
+.service { display: flex; align-items: center; justify-content: center; height: 100%; }
+.service main { max-width: 34rem; padding: 2rem; }
+.service h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+.service p { margin: .5rem 0; }
+.service code, .service pre { font: 12px/1.4 ui-monospace, Menlo, monospace; }
+.service pre { padding: .5rem .75rem; border-radius: 6px; background: color-mix(in srgb, CanvasText 8%, Canvas); white-space: pre-wrap; word-break: break-all; }
+.service button { font: inherit; padding: .35rem 1rem; border-radius: 6px; border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas); background: color-mix(in srgb, CanvasText 6%, Canvas); color: inherit; }
+.service button:disabled { opacity: .5; }
+.service .muted { opacity: .7; font-size: 12px; word-break: break-all; }
+.terminal { height: 100%; display: flex; flex-direction: column; background: #1e1e1e; color: #ddd; }
+.terminal .handle { height: 4px; cursor: ns-resize; background: #333; }
+.terminal .bar { height: 24px; display: flex; align-items: center; padding: 0 .75rem; font-size: 12px; border-bottom: 1px solid #333; }
+.terminal .screen { flex: 1; }

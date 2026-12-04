@@ -1215,3 +1215,34 @@ fn r7_a_blind_reviewer_is_not_told_of_notes_it_cannot_read() {
     let lead = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!((lead.notes.items.len(), lead.notes.next.is_some()), (EACH_IN_A_LIST as usize, true));
 }
+
+/// page.md 14.1: the sidebar lists the intents under way (draft, delegated) and the ended
+/// list the done and abandoned, each in rank order, each a current attempt.
+#[test]
+fn the_intents_under_way_and_the_ended_are_two_lists() {
+    let w = World::new();
+    let draft = w.work().add_intent(&w.mc, &w.project, &new_intent("draft")).unwrap();
+    let gone = w.work().add_intent(&w.mc, &w.project, &new_intent("gone")).unwrap();
+    let t = w.team("delegated");
+    w.work().abandon(&w.mc, &gone, None).unwrap();
+    let list = |phase: Option<Phase>| -> Vec<IntentId> {
+        let mut seen = Vec::new();
+        let mut at = None;
+        loop {
+            let page = w.n.b.read(|v| work::intents_of(w.n.b, v, &w.user, &w.project, phase, at.as_ref(), 1)).unwrap();
+            seen.extend(page.items.into_iter().map(|i| i.id));
+            match page.next {
+                Some(n) => at = Some(n),
+                None => break,
+            }
+        }
+        seen
+    };
+    let under_way = list(Some(Phase::UnderWay));
+    assert!(under_way.contains(&draft) && under_way.contains(&t.intent) && !under_way.contains(&gone), "{under_way:?}");
+    assert_eq!(list(Some(Phase::Ended)), vec![gone.clone()]);
+    assert_eq!(list(None).len(), under_way.len() + 1);
+    // R4: a worker of another project's intent is refused either list.
+    let (_, wc) = w.worker(&t, &model("codex", None));
+    assert!(matches!(w.n.b.read(|v| work::intents_of(w.n.b, v, &wc, &w.project, Some(Phase::Ended), None, 50)), Err(Error::NotAllowed(_))));
+}
