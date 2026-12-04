@@ -92,7 +92,7 @@ fn an_applied_packet_names_the_same_places_as_the_write_did() {
     let mut written = vec![write(&a, &P, "INSERT INTO topic VALUES ('t1', 'hub', 'p1'), ('t2', 'hub', 'p2')")];
     written.push(write(&a, &P, "UPDATE topic SET project_id = 'p3' WHERE id = 't1'"));
     let own = m(A).owner().to_string();
-    let mine = vec![
+    let mine = [
         write(&a, &m(A), &format!("INSERT INTO post VALUES ('x', '{own}', 't1', 'one'); INSERT INTO post VALUES ('y', '{own}', 't2', 'one'); INSERT INTO log VALUES ('l', '{own}', 'l')")),
         write(&a, &m(A), "UPDATE post SET topic_id = 't2' WHERE id = 'x'"),
         write(&a, &m(A), "UPDATE post SET text = 'two' WHERE id = 'y'"),
