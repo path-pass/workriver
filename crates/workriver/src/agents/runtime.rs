@@ -25,6 +25,18 @@ impl ActionId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The sweep before the spawn of `agent`'s `generation` (sidecar.md 6.4):
+    /// `launch:<agent id>/<generation>`, kept in `machine.sqlite` only.
+    pub fn launch(agent: &AgentId, generation: u32) -> ActionId {
+        ActionId(format!("launch:{}/{generation}", agent.as_str()))
+    }
+
+    /// The agent and generation a launch's action id names; none for any other action.
+    pub fn launch_of(&self) -> Option<(AgentId, u32)> {
+        let (a, g) = self.0.strip_prefix("launch:")?.rsplit_once('/')?;
+        Some((AgentId::parse(a).ok()?, g.parse().ok()?))
+    }
 }
 
 impl fmt::Display for ActionId {
@@ -149,6 +161,11 @@ pub struct CloseOutcome {
 }
 
 impl CloseOutcome {
+    /// Nothing found and nothing missing.
+    pub fn is_empty(&self) -> bool {
+        self.ended.is_empty() && self.alive.is_empty() && self.unverifiable.is_empty() && self.incomplete.is_empty()
+    }
+
     /// As `agent.close_outcome` keeps it.
     pub fn json(&self) -> String {
         self.value().to_string()
@@ -270,12 +287,14 @@ pub enum ProcessOutcome {
     Unverifiable,
 }
 
-/// What a sweep is to signal (runtime.md 12.8): the processes the user named, or what is left
-/// with a dead generation's marker, for its close.
+/// What a sweep is to signal (runtime.md 12.8): the entries the user named, as the list gave
+/// them; what is left with a dead generation's marker, for its close; or what every
+/// generation below one to be started left, before its spawn (sidecar.md 6.4, section 9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SweepTarget {
-    Processes(Vec<Process>),
+    Processes(Vec<Entry>),
     Marker { agent: AgentId, generation: u32 },
+    Before { agent: AgentId, generation: u32 },
 }
 
 /// A sweep's completion (runtime.md 12.8), an event of the daemon's one queue. `of`: the agent
@@ -290,6 +309,9 @@ pub struct Swept {
     pub outcome: Vec<(Process, ProcessOutcome)>,
     /// What it needed and could not read (6.0, A4), by name.
     pub incomplete: Vec<String>,
+    /// A start happened since its right was read (6.0, B5), or its launch was told off while
+    /// it was put aside: nothing was sent, and it starts nothing.
+    pub superseded: bool,
     pub failed: Option<String>,
 }
 
@@ -377,6 +399,10 @@ pub trait Runtime: Send + Sync {
     /// sidecar left, read with the processes as one fact. `Err`: the boot or the table as a
     /// whole cannot be read (nothing is listed then).
     fn processes(&self, second: &[(String, String)]) -> Result<Seen, String>;
+    /// What is left of the launch deadline of `agent`'s `generation`, by the time kept with
+    /// the launch (sidecar.md 2.7, 6.0 B8): zero once it has passed. A launch with no such
+    /// record gets one when it is first asked. `Err`: it cannot be read now.
+    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<std::time::Duration, String>;
     /// Starts a sweep on this machine, under `action` (the machine's record keeps it one
     /// effect). It always ends in exactly one [`Event::Swept`], its failure included (sidecar.md
     /// 12.2).
@@ -401,6 +427,9 @@ pub enum Killed {
 pub enum Observed {
     Dead,
     NotKnown,
+    /// The sweep before that generation's spawn was asked, and neither the spawn was made nor
+    /// the launch failed (sidecar.md 2.2, 2.6): nothing of it runs, and it is not dead.
+    NotStarted,
 }
 
 #[cfg(test)]
@@ -439,7 +468,7 @@ mod tests {
     /// A sweep's outcome as a close's carries what the sweep could not read.
     #[test]
     fn a_swept_carries_its_incomplete_into_the_close() {
-        let s = Swept { of: None, action: ActionId("order:1".into()), outcome: vec![(p(3, Some("gone")), ProcessOutcome::Unverifiable)], incomplete: vec!["its record could not be read".into()], failed: None };
+        let s = Swept { of: None, action: ActionId("order:1".into()), outcome: vec![(p(3, Some("gone")), ProcessOutcome::Unverifiable)], incomplete: vec!["its record could not be read".into()], superseded: false, failed: None };
         let o = s.as_close();
         assert_eq!((o.unverifiable, o.incomplete), (vec![p(3, Some("gone"))], vec!["its record could not be read".to_string()]));
     }

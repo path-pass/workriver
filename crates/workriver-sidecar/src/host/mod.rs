@@ -196,6 +196,14 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         exit: None,
     };
     let status = rt.block_on(host.run());
+    // A test's hold before the exit, the lock still held (sidecar.md 14.1.2, V10): a sidecar
+    // that said `stopped` and has not exited. Only where the test's fail points are on.
+    if std::env::var(FAIL).is_ok() {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while dir.join("hold-exit").exists() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     drop(lock);
     status
 }

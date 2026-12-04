@@ -41,6 +41,9 @@ pub enum Tie {
     Second,
     /// The session of a recorded command, its leader the same process at the read.
     Command(u32),
+    /// Its maker's record (`harness.json`, the harness a dead sidecar left, 6.3): checked
+    /// again by that record, under the agent's lock, by whoever signals it.
+    Record,
 }
 
 impl Tie {
@@ -48,7 +51,7 @@ impl Tie {
     /// marker, its recorded command's session. Not the held child, nor what the held leader's
     /// pid gave (its tree, session, group), which are facts only while it is held.
     fn own(&self) -> bool {
-        matches!(self, Tie::Marker(_) | Tie::Second | Tie::Command(_))
+        matches!(self, Tie::Marker(_) | Tie::Second | Tie::Command(_) | Tie::Record)
     }
 
     /// A fact an environment showed: the only ties for which one is read (R2).
@@ -384,7 +387,7 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), 
     let mut missing = Vec::new();
     for t in ties {
         let holds = match t {
-            Tie::Held | Tie::Parent => true,
+            Tie::Held | Tie::Parent | Tie::Record => true,
             Tie::Session => Some(row.session) == held,
             Tie::Group => Some(row.group) == held,
             Tie::Command(s) => row.session == *s,
@@ -398,7 +401,7 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), 
             Tie::Group => "its group",
             Tie::Marker(_) => "its marker",
             Tie::Second => "its second marker",
-            Tie::Held | Tie::Parent => "",
+            Tie::Held | Tie::Parent | Tie::Record => "",
         });
     }
     Err(format!("what it was taken by no longer shows: {}", missing.join(", ")))
@@ -621,6 +624,36 @@ impl Set {
     /// which a close that joins this end reads by too (6.0, A2).
     pub fn daemon(&self) -> &Daemon {
         &self.look.daemon
+    }
+
+    /// A set of entries already taken (6.0, B4: an execution's record cut short; 6.4: the
+    /// entries of the user's sweep, each by what it was listed as), with no new scan: each
+    /// open by its ties, under the boot it was read in, and checked again at each send as
+    /// every entry is. The boot and the daemon are read now; when the boot cannot be, nothing
+    /// compares and nothing is sent.
+    pub fn recorded(table: &dyn Table, look: Look, entries: Vec<(Identity, Vec<Tie>, String)>) -> Set {
+        let boot = match table.boot() {
+            Ok(b) => b,
+            Err(e) => {
+                let why = format!("the boot cannot be read: {e}");
+                let entries = entries.into_iter().map(|(id, ties, listed)| Entry::unverifiable(id, ties, listed, why.clone())).collect();
+                return Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why] };
+            }
+        };
+        let named = look.daemon.now_by(look.by);
+        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new() };
+        if let Err(why) = &set.named {
+            set.note(format!("the daemon's identity: {why}"));
+        }
+        for (id, ties, listed) in entries {
+            let mut ties = ties.into_iter();
+            set.entries.push(match ties.next() {
+                Some(first) if first != Tie::Held => Entry::open(id, first, ties.collect(), listed),
+                // A held child is none of this process's: the record names no child it holds.
+                _ => Entry::unverifiable(id, Vec::new(), listed, "nothing this process holds took it".into()),
+            });
+        }
+        set
     }
 
     /// When nothing could be read: the held child alone, and why (6.0, A4).

@@ -1104,19 +1104,26 @@ returns without waiting for another process (12.1 item 4). Its shape (names **[t
 ```rust
 pub trait Runtime: Send + Sync {
     /// Starts the sidecar child of a claimed launch. Returns when the child is started or
-    /// could not be; what the sidecar does, and the child's exit, come as events.
+    /// could not be; what the sidecar does, and the child's exit, come as events. It uses
+    /// the instance lock kept since that generation's `Before` sweep (sidecar.md 6.0, B3),
+    /// and refuses a launch it keeps none for, and one past its deadline, read at the last
+    /// step before the child (2.7). (N2.3)
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail>;
     /// Ends the sidecar child this runtime holds for that generation, by its handle, and
-    /// returns; the exit comes as `ChildExited`. It holds none: nothing. (N2.2)
-    fn kill(&self, agent: &AgentId, generation: u32);
+    /// returns; the exit comes as `ChildExited`. It holds none: nothing. It also tells that
+    /// launch off: the lock kept for it goes, it is `NotStarted` no more, and its `Before`
+    /// still to come ends with nothing sent (2.7). (N2.2; N2.3)
+    fn kill(&self, agent: &AgentId, generation: u32) -> Killed;
     /// Writes one frame to a connection and returns. `false`: that connection is gone.
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool;
     fn hang_up(&self, conn: Conn);
     /// Includes connections that have yet to bind.
     fn hang_up_all(&self);
-    /// What this machine shows of a generation with no connection: `Dead` or `NotKnown`
-    /// (12.2). With `NotKnown` it has arranged the event that brings the next look
-    /// (sidecar.md 2.6). May signal the recorded harness after its sidecar is gone (6.5).
+    /// What this machine shows of a generation with no connection: `Dead`, `NotKnown`, or
+    /// `NotStarted` (its `Before` was asked and neither its spawn made nor its launch told
+    /// off: nothing of it runs and it is not dead) (12.2; sidecar.md 2.2, 2.6). With
+    /// `NotKnown` it has arranged the event that brings the next look (sidecar.md 2.6). May
+    /// signal the recorded harness after its sidecar is gone (6.5).
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// What the file of a generation known dead shows of one action (sidecar.md 4.2).
     fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence;
@@ -1131,8 +1138,14 @@ pub trait Runtime: Send + Sync {
     /// sidecar left, read as one fact; `Agents::processes()` groups it by the rows read
     /// around it. `Err`: the boot or the table as a whole cannot be read. (N2.3)
     fn processes(&self, second: &[(String, String)]) -> Result<Seen, String>;
-    /// Starts a sweep on this machine. It always ends in exactly one `Swept`, its failure
-    /// included (sidecar.md 12.2).
+    /// What is left of the launch deadline of that generation, by the time kept with the
+    /// launch in `machine.sqlite` (sidecar.md 2.7, 6.0 B8): zero once it has passed. A launch
+    /// with no such record gets one when it is first asked. The consumer arms its timer with
+    /// it and reads it again when the timer fires; it keeps no time of its own. (N2.3)
+    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Duration, String>;
+    /// Starts a sweep on this machine, under `action` (`machine.sqlite` keeps it one effect:
+    /// asked again, it is the same sweep, and one that runs starts nothing). It always ends
+    /// in exactly one `Swept`, its failure included (sidecar.md 12.2; 6.0, B7).
     fn sweep(&self, action: &ActionId, target: &SweepTarget);
 }
 
@@ -1166,20 +1179,35 @@ pub enum Event {
 }
 
 pub enum SweepTarget {
-    Processes(Vec<Process>),
+    /// The entries the user named, as `Agents::processes()` gave them (sidecar.md 6.3).
+    Processes(Vec<Entry>),
     Marker { agent: AgentId, generation: u32 },
-    /// What was before the generation being started (sidecar.md 6.4, section 9). (N2.3)
+    /// What was before the generation being started (sidecar.md 6.4, section 9), under the
+    /// action `launch:<agent>/<generation>`; its end keeps the lock for the spawn. (N2.3)
     Before { agent: AgentId, generation: u32 },
 }
 /// `of`: the agent and generation the sweep was for (built as `close`); a user's sweep
 /// names none and settles its order by the action id. `failed`: why it did not run to its
 /// end; then `outcome` says nothing. (N2.2) `incomplete`: what it needed and could not
-/// read, by name (sidecar.md 6.0, A4); each `unverifiable` process carries why. (N2.3)
+/// read, by name (sidecar.md 6.0, A4); each `unverifiable` process carries why.
+/// `superseded`: a start happened since its right was read (6.0, B5), or its launch was told
+/// off while it was put aside: nothing was sent, and it starts nothing. (N2.3)
 pub struct Swept {
     of: Option<(AgentId, u32)>, action: ActionId,
-    outcome: Vec<(Process, ProcessOutcome)>, incomplete: Vec<String>, failed: Option<String>,
+    outcome: Vec<(Process, ProcessOutcome)>, incomplete: Vec<String>, superseded: bool,
+    failed: Option<String>,
 }
+
+pub enum Observed { Dead, NotKnown, NotStarted }
+pub enum Killed { NoChild, Signalled, NotNow(String) }
 ```
+
+**The consumer's asks** (N2.3). An action it has asked and whose `Swept` has not come is
+not asked again; one whose `Swept` said `failed` is asked again only after the pause
+(`PASS_AGAIN`), and a pass that held one back is followed by another. A user's order
+names the entries it ends; an order that names a generation's own entry, or the entry its
+lock's file names as the sidecar, goes through the sequence for a generation that does
+not answer (sidecar.md 6.4), never through a wait for the lock.
 
 What a sidecar says is section 2's list, with `take`, `outcome {action, how}` and `used`: `how` is
 done (for a prompt the turn its echo is in; for an answer that the harness took it; for a

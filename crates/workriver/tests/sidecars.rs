@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use workriver::access::Role;
 use workriver::agents::sidecars::{Bounds, Settings, Sidecars};
-use workriver::agents::{Fail, Handle, Killed, Launch, Observed, Runtime};
+use workriver::agents::{ActionId, Fail, Handle, Killed, Launch, Observed, Runtime, SweepTarget};
 use workriver::ids::{AgentId, Fresh, ProjectId};
 use workriver::node::login_path_of;
 use workriver::projects::Approvals;
@@ -22,14 +22,27 @@ fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     FORKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn runtime(data: &Path) -> Sidecars {
+fn runtime(data: &Path) -> (Sidecars, Handle) {
     runtime_with(data, "/usr/bin/true")
 }
 
 /// A runtime whose sidecar is `command` (given the instance directory).
-fn runtime_with(data: &Path, command: &str) -> Sidecars {
+fn runtime_with(data: &Path, command: &str) -> (Sidecars, Handle) {
     let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec![command.into()], bounds: Bounds::default(), second: workriver::agents::sidecars::Second::none() };
-    Sidecars::new(s, Handle::new())
+    let h = Handle::new();
+    (Sidecars::new(s, h.clone()), h)
+}
+
+/// The sweep before the spawn of `agent`'s first generation, ended: the lock kept for the
+/// spawn (sidecar.md 6.0, B3), as the consumer has it before every spawn.
+fn before(rt: &Sidecars, h: &Handle, agent: &AgentId) {
+    let action = ActionId::launch(agent, 1);
+    rt.sweep(&action, &SweepTarget::Before { agent: agent.clone(), generation: 1 });
+    let until = Instant::now() + Duration::from_secs(10);
+    while !h.swept_waiting(&action) {
+        assert!(Instant::now() < until, "the sweep before the spawn did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn launch(agent: &AgentId) -> Launch {
@@ -78,7 +91,7 @@ fn exited_unreaped() -> (std::process::Child, u32, u64) {
 fn observe_answers_dead_only_on_evidence() {
     let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
-    let rt = runtime(data.path());
+    let (rt, _) = runtime(data.path());
     let agent = AgentId::new();
     let dir = rt.dir(&agent);
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "no directory: nothing was spawned");
@@ -191,7 +204,7 @@ fn within<T: Send + 'static>(bound: Duration, pipe: &Path, f: impl FnOnce() -> T
 fn a_linked_instance_directory_is_refused_before_anything_is_changed() {
     let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
-    let rt = runtime(data.path());
+    let (rt, _) = runtime(data.path());
     let agent = AgentId::new();
     let elsewhere = data.path().join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
@@ -210,12 +223,13 @@ fn a_linked_instance_directory_is_refused_before_anything_is_changed() {
 fn a_spawn_makes_an_open_instance_directory_private() {
     let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
-    let rt = runtime(data.path());
+    let (rt, h) = runtime(data.path());
     let agent = AgentId::new();
     let dir = rt.dir(&agent);
     private(dir.parent().unwrap());
     fs::create_dir(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    before(&rt, &h, &agent);
     rt.spawn(&launch(&agent)).expect("a spawn in an instance directory of mode 755");
     assert_eq!(mode(&dir), 0o700);
 }
@@ -227,7 +241,7 @@ fn files_in_the_instance_directory_are_not_followed_through_links() {
     let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
     // A sidecar that writes to its log: `echo` of its instance directory.
-    let rt = runtime_with(data.path(), "/bin/echo");
+    let (rt, h) = runtime_with(data.path(), "/bin/echo");
     let agent = AgentId::new();
     let dir = rt.dir(&agent);
     private(&dir);
@@ -237,6 +251,7 @@ fn files_in_the_instance_directory_are_not_followed_through_links() {
     }
     symlink(&victims[0], dir.join("launch.json.tmp")).unwrap();
     symlink(&victims[1], dir.join("sidecar.log")).unwrap();
+    before(&rt, &h, &agent);
     let r = rt.spawn(&launch(&agent));
     // The echo has written to the log, and exited.
     let until = Instant::now() + Duration::from_secs(10);
@@ -293,9 +308,10 @@ fn the_login_path_needs_both_markers_a_successful_exit_and_the_bound() {
 fn an_exited_childs_entry_goes() {
     let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
-    let rt = runtime(data.path());
+    let (rt, h) = runtime(data.path());
     let agent = AgentId::new();
     // The sidecar command here is `true`: it exits at once.
+    before(&rt, &h, &agent);
     rt.spawn(&launch(&agent)).unwrap();
     let until = Instant::now() + Duration::from_secs(10);
     while rt.held() > 0 && Instant::now() < until {
@@ -310,12 +326,13 @@ fn an_exited_childs_entry_goes() {
 fn a_log_that_is_not_a_file_refuses_the_spawn() {
     let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
-    let rt = runtime(data.path());
+    let (rt, h) = runtime(data.path());
     let agent = AgentId::new();
     let dir = rt.dir(&agent);
     private(&dir);
     let log = dir.join("sidecar.log");
     fifo(&log);
+    before(&rt, &h, &agent);
     let r = within(Duration::from_secs(3), &log, || rt.spawn(&launch(&agent)));
     assert!(matches!(r, Some(Err(Fail::Failed(_)))), "{r:?}");
     assert_eq!(rt.held(), 0, "no child");
@@ -327,9 +344,11 @@ fn a_kill_says_what_it_did() {
     let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
     let s = Settings { data: data.path().to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec!["/bin/sh".into(), "-c".into(), "exec /bin/sleep 30".into(), "sh".into()], bounds: Bounds::default(), second: workriver::agents::sidecars::Second::none() };
-    let rt = Sidecars::new(s, Handle::new());
+    let h = Handle::new();
+    let rt = Sidecars::new(s, h.clone());
     let agent = AgentId::new();
     assert_eq!(rt.kill(&agent, 1), Killed::NoChild);
+    before(&rt, &h, &agent);
     rt.spawn(&launch(&agent)).unwrap();
     assert_eq!(rt.kill(&agent, 1), Killed::Signalled);
     let until = Instant::now() + Duration::from_secs(10);

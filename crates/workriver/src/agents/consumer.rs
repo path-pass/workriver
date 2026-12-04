@@ -100,9 +100,11 @@ pub struct Handled {
     /// step of the consumer's own that did not complete. Never after `NotKnown`: the runtime
     /// owes that look (sidecar.md 2.6).
     pub deadlines: Vec<AgentId>,
-    /// The launch timers asked for: a generation met `starting` for the first time in this
-    /// consumer's life (sidecar.md 2.7). At each, [`Event::LaunchDue`].
-    pub launches: Vec<(AgentId, u32)>,
+    /// The launch timers asked for, each with what is left by the time kept with the launch
+    /// (sidecar.md 2.7: the runtime's [`Runtime::deadline`]): a generation met `starting` for
+    /// the first time in this consumer's life, or one whose timer fired before its time. At
+    /// each, [`Event::LaunchDue`].
+    pub launches: Vec<(AgentId, u32, std::time::Duration)>,
     /// The launch deadlines whose handling failed: each comes again after the pause, until a
     /// read settles it (sidecar.md 2.7; an owed event is never dropped).
     pub launches_again: Vec<(AgentId, u32)>,
@@ -175,10 +177,6 @@ pub struct Consumer {
     unreadable: HashSet<AgentId>,
     /// How many things one arrival of a pass takes at most.
     page: u32,
-    /// The sweeps it started, by the close's action id, whose end has not come back: the
-    /// rows say a sweep is owed (a close handed to a dead generation), this says it is
-    /// started in this consumer's life, so none is started twice (runtime.md 12.2).
-    sweeping: HashSet<String>,
     /// The report of a bound sidecar it is applying now: the agent, its generation, its file
     /// and the report's `seq`. A panic of its handling is counted on it
     /// ([`Consumer::panicked`]).
@@ -190,6 +188,14 @@ pub struct Consumer {
     /// of each side stands, and whether a change came meanwhile. None when the last one ended
     /// on rows that did not change. Memory only: the bounds and rows are the record.
     walk: Option<Walk>,
+    /// The sweeps asked whose `Swept` has not come back: not asked again meanwhile (its one
+    /// end comes, sidecar.md 6.0 B7).
+    asked: HashSet<String>,
+    /// The sweeps whose last `Swept` failed, and when: each is asked again only after the
+    /// pause ([`PASS_AGAIN`], sidecar.md 14.1.2 W5), whatever pass comes before it.
+    failed_sweeps: HashMap<String, std::time::Instant>,
+    /// A sweep was held back for its pause in this handling: a pass comes again.
+    held_back: bool,
 }
 
 /// One walk over what this machine keeps (runtime.md 12.1 item 4).
@@ -250,7 +256,7 @@ enum At {
 
 impl Default for Consumer {
     fn default() -> Consumer {
-        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), unreadable: HashSet::new(), page: MOST_PER_PAGE, sweeping: HashSet::new(), applying: None, met: HashSet::new(), walk: None }
+        Consumer { agents: HashMap::new(), conns: HashMap::new(), unsure: HashSet::new(), unreadable: HashSet::new(), page: MOST_PER_PAGE, applying: None, met: HashSet::new(), walk: None, asked: HashSet::new(), failed_sweeps: HashMap::new(), held_back: false }
     }
 }
 
@@ -279,7 +285,7 @@ impl Consumer {
                 Ok(Some(a)) => {
                     if a.state == AgentState::Starting {
                         c.unsure.insert((a.id.clone(), a.generation));
-                        c.meet(&a, &mut out);
+                        c.meet(ag, &a, &mut out);
                     }
                     read.push(id);
                 }
@@ -348,6 +354,17 @@ impl Consumer {
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
+        let mut out = self.handle_one(ag, event);
+        if std::mem::take(&mut self.held_back) {
+            out.pass_again = true;
+        }
+        out
+    }
+
+    fn handle_one<B>(&mut self, ag: &Agents<'_, B>, event: Event) -> Handled
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
         let mut out = Handled::default();
         let mut more = More::new();
         match event {
@@ -401,7 +418,7 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LaunchDue { agent, generation } => {
-                let r = self.launch_due(ag, &agent, generation);
+                let r = self.launch_due(ag, &agent, generation, &mut out);
                 if !matches!(r, Ok(Due::Settled)) {
                     // Not settled: the deadline comes again after the pause, and its row and
                     // generation are read again then (2.7).
@@ -411,13 +428,30 @@ impl Consumer {
             }
             Event::Swept(s) => {
                 // Its end came back: if it is not applied, the rows still say a sweep is owed
-                // and the next pass starts it again.
-                self.sweeping.remove(&s.action.0);
+                // and the next pass asks for it again (one execution per action id is the
+                // runtime's, sidecar.md 6.0 B4).
+                self.asked.remove(&s.action.0);
+                if s.failed.is_some() {
+                    self.failed_sweeps.insert(s.action.0.clone(), std::time::Instant::now());
+                } else {
+                    self.failed_sweeps.remove(&s.action.0);
+                }
                 if let Some(why) = &s.failed {
                     // A sweep that could not run to its end changes no row (sidecar.md 12.2):
-                    // a pass again after the pause, which starts it again while the rows owe it.
+                    // a pass again after the pause, which asks for it again while the rows owe
+                    // it; the sweep before a spawn, the look again after the pause.
                     tracing::warn!(action = %s.action, why, "a sweep failed; the pass asks for it again after a pause");
                     out.pass_again = true;
+                    if let Some((agent, _)) = s.action.launch_of() {
+                        out.deadlines.push(agent);
+                    }
+                    return out;
+                }
+                if let Some((agent, generation)) = s.action.launch_of() {
+                    let r = self.launch_swept(ag, &agent, generation, &s);
+                    self.failed(ag, &agent, r, &mut out);
+                    self.retire(ag, &agent);
+                    self.tell_more(ag, &more);
                     return out;
                 }
                 let Some((agent, generation)) = s.of.clone() else {
@@ -827,15 +861,42 @@ impl Consumer {
         }
     }
 
-    /// Starts the sweep of a close handed to a dead generation, under the close's action id
-    /// (delivery.md 9), unless this consumer started it and its end has not come back.
+    /// Asks for the sweep of a close handed to a dead generation, under the close's action id
+    /// (delivery.md 9): one that runs starts nothing again, one that is done is answered from
+    /// its record (the runtime's, sidecar.md 6.0 B4).
     fn sweep<B>(&mut self, ag: &Agents<'_, B>, s: delivery::Sweep)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if self.sweeping.insert(s.action.clone()) {
-            ag.runtime.sweep(&ActionId(s.action), &SweepTarget::Marker { agent: s.agent, generation: s.generation });
+        self.ask(ag, ActionId(s.action), SweepTarget::Marker { agent: s.agent, generation: s.generation });
+    }
+
+    /// The one place the consumer asks for a sweep: one asked whose `Swept` has not come is not
+    /// asked again; one whose last `Swept` failed is held back until the pause has passed
+    /// since, and a pass comes again for it.
+    fn ask<B>(&mut self, ag: &Agents<'_, B>, action: ActionId, target: SweepTarget)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        if self.asked.contains(&action.0) {
+            return;
         }
+        if self.failed_sweeps.get(&action.0).is_some_and(|at| at.elapsed() < PASS_AGAIN) {
+            self.held_back = true;
+            return;
+        }
+        self.asked.insert(action.0.clone());
+        ag.runtime.sweep(&action, &target);
+    }
+
+    /// Asks for the sweep before the spawn of `id`'s generation `g` (section 9; sidecar.md
+    /// 6.4): every generation it may spawn, or that the runtime says was not started, has it,
+    /// and its spawn comes at the `Swept` whose action names it.
+    fn before<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        self.ask(ag, ActionId::launch(id, g), SweepTarget::Before { agent: id.clone(), generation: g });
     }
 
     /// "Rows changed" (runtime.md 12.1 item 4): the frames held are tried again; what this
@@ -1210,14 +1271,15 @@ impl Consumer {
         }
         let g = a.generation;
         if a.state == AgentState::Starting {
-            self.meet(&a, out);
+            self.meet(ag, &a, out);
         }
         if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
             if ag.closes_now(&a)?.closed() {
                 ag.never_ran(id, g)?;
+                ag.runtime.kill(id, g);
                 return Ok(());
             }
-            return self.spawn(ag, &a);
+            self.before(ag, id, g);
         }
         Ok(())
     }
@@ -1255,6 +1317,15 @@ impl Consumer {
         // A row `stopped` or `closed` is known dead (12.4); else the machine says.
         let shows = if matches!(a.state, AgentState::Stopped | AgentState::Closed) { Observed::Dead } else { ag.runtime.observe(id, g) };
         match shows {
+            Observed::NotStarted => {
+                // Nothing of it runs and it is not dead (sidecar.md 2.6): the row is left as it
+                // is, nothing is claimed over it, and its sweep before the spawn is asked for.
+                if a.state == AgentState::Starting && !a.accounted() {
+                    self.meet(ag, &a, out);
+                    self.before(ag, id, g);
+                }
+                Ok(())
+            }
             Observed::NotKnown => {
                 // The runtime arranged the next look (sidecar.md 2.6): no timer here.
                 if a.state.running() {
@@ -1401,9 +1472,40 @@ impl Consumer {
         Ok(())
     }
 
+    /// The sweep before the spawn of `id`'s `g` came back (section 9): its spawn, in the unit
+    /// that checks the row, a close and the team. One that was superseded kept nothing and
+    /// starts nothing; for a row that has left `g`, a launch that failed or a close, the
+    /// runtime is told (`kill`), and lets go the lock it keeps.
+    fn launch_swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept) -> Result<(), Step>
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        if s.superseded {
+            return Ok(());
+        }
+        let a = self.read(ag, id)?;
+        let failed = self.agents.get(id).and_then(|e| e.failed_launch.as_ref()).is_some_and(|f| f.generation == g);
+        let Some(a) = a.filter(|a| a.state == AgentState::Starting && a.generation == g && !a.accounted() && &a.machine == ag.me() && !failed) else {
+            ag.runtime.kill(id, g);
+            return Ok(());
+        };
+        // The runtime said nothing of it was started: it is this consumer's to spawn.
+        self.unsure.remove(&(id.clone(), g));
+        if !self.may_spawn(id, g) {
+            return Ok(());
+        }
+        if ag.closes_now(&a)?.closed() {
+            ag.never_ran(id, g)?;
+            ag.runtime.kill(id, g);
+            return Ok(());
+        }
+        self.spawn(ag, &a, &s.as_close())
+    }
+
     /// X25: the spawn of a claimed launch, from the unit that issues the generation's tokens,
-    /// the last before it (12.1 item 5); then the child, outside the unit.
-    fn spawn<B>(&mut self, ag: &Agents<'_, B>, a: &Agent) -> Result<(), Step>
+    /// the last before it (12.1 item 5); then the child, outside the unit. What the sweep
+    /// before it found is the row's last outcome (sidecar.md 6.3, section 9).
+    fn spawn<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, before: &CloseOutcome) -> Result<(), Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -1417,6 +1519,11 @@ impl Consumer {
             }
             let approvals = projects::approvals_for(ag.b, view, &now.project, ag.me())?;
             let harness_path = ag.b.harnesses(O, view, ag.me())?.into_iter().find(|h| h.harness == now.harness).and_then(|h| h.path);
+            if !before.is_empty() {
+                let mut found = now.clone();
+                found.close_outcome = Some(before.json());
+                ag.b.update_agent(O, unit, &found)?;
+            }
             access::end(ag.b, unit, id, End::Reissued(g))?;
             let agent_token = access::issue(ag.b, unit, &access::Bound::Agent { agent: id.clone(), generation: g })?;
             let sidecar_token = access::issue(ag.b, unit, &access::Bound::Sidecar { agent: id.clone(), generation: g })?;
@@ -1437,7 +1544,10 @@ impl Consumer {
                 sidecar_token: sidecar_token.expose().to_string(),
             }))
         })?;
-        let Some(launch) = launch else { return Ok(()) };
+        let Some(launch) = launch else {
+            ag.runtime.kill(id, g);
+            return Ok(());
+        };
         self.entry(id).spawned = Some(g);
         match ag.runtime.spawn(&launch) {
             Ok(child) => {
@@ -1455,9 +1565,20 @@ impl Consumer {
     /// for that generation's launch timer (sidecar.md 2.7). For a first generation that is its
     /// spawn; for one claimed by a reaction, its claim; for a row found `starting`, the
     /// consumer's start.
-    fn meet(&mut self, a: &Agent, out: &mut Handled) {
-        if self.met.insert((a.id.clone(), a.generation)) {
-            out.launches.push((a.id.clone(), a.generation));
+    fn meet<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, out: &mut Handled)
+    where
+        B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        if !self.met.insert((a.id.clone(), a.generation)) {
+            return;
+        }
+        // Armed for what is left by the recorded clock (2.7): the consumer keeps no time.
+        match ag.runtime.deadline(&a.id, a.generation) {
+            Ok(left) => out.launches.push((a.id.clone(), a.generation, left)),
+            Err(why) => {
+                tracing::warn!(agent = %a.id, generation = a.generation, why, "the launch's deadline cannot be read; asked again after the pause");
+                out.launches_again.push((a.id.clone(), a.generation));
+            }
         }
     }
 
@@ -1466,12 +1587,33 @@ impl Consumer {
     /// exit and the observation then fail the launch. A runtime that holds none (a daemon's
     /// restart) does nothing: nothing of the daemon ends a sidecar it did not start (decision
     /// 88).
-    fn launch_due<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32) -> Result<Due, Step>
+    fn launch_due<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, out: &mut Handled) -> Result<Due, Step>
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(a) = self.read(ag, id)? else { return Ok(Due::Settled) };
         if a.state == AgentState::Starting && a.generation == g {
+            // The timer is a prompt, not the deadline (2.7): the time is read again.
+            let left = match ag.runtime.deadline(id, g) {
+                Ok(left) => left,
+                Err(why) => {
+                    tracing::warn!(agent = %id, generation = g, why, "the launch's deadline cannot be read; asked again after the pause");
+                    return Ok(Due::Again);
+                }
+            };
+            if !left.is_zero() {
+                out.launches.push((id.clone(), g, left));
+                return Ok(Due::Settled);
+            }
+            if self.bound(id).is_none() && ag.runtime.observe(id, g) == Observed::NotStarted {
+                // No spawn made yet: the launch fails as a failed spawn does, and the runtime,
+                // told, lets go the lock it keeps and answers `NotStarted` no longer.
+                tracing::info!(agent = %id, generation = g, "the launch deadline passed before its spawn: the launch fails");
+                ag.runtime.kill(id, g);
+                self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: "the launch deadline passed before its sidecar was started".into(), missing: false });
+                self.fail_launch(ag, id)?;
+                return Ok(Due::Settled);
+            }
             tracing::info!(agent = %id, generation = g, "the launch deadline: its sidecar child is ended");
             if let Killed::NotNow(why) = ag.runtime.kill(id, g) {
                 // The child is held and could not be signalled now: the kill stays owed.

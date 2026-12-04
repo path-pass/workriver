@@ -4,7 +4,8 @@
 //! dead generation's file through the sidecar crate's reader, reads this machine's processes
 //! for the list (6.3, `processes.rs`), and holds the connections the entry attaches (3.1,
 //! 3.6). It never waits for another process in a call, and it sends no signal but the `kill`
-//! of its own child (6.5 is N2.3's). Its sweep only reports that it failed (N2.3 builds it).
+//! of its own child (6.5 is N2.3's), but what a sweep sends (6.4, `sweep.rs`), every one
+//! through the sidecar crate's one send.
 //!
 //! What comes back goes into the daemon's one queue through [`Handle`]: a child's exit, a
 //! sweep's end, a look it owes after answering `NotKnown`, and every frame of a connection
@@ -13,9 +14,11 @@
 //! Here: the settings, the bounds, the type and `Runtime` for it. A connection from its
 //! upgrade to its end, `publish` and the hang-ups are `connection.rs`'s; what is opened,
 //! removed and renamed inside an instance directory, `launch.json` and `sidecar.log`,
-//! `files.rs`'s; the list's one read of the table, `processes.rs`'s.
+//! `files.rs`'s; the list's one read of the table, `processes.rs`'s; the agent's lock, its
+//! one waiter and the executions in their turn, `hand.rs`'s (rule B); a sweep, `sweep.rs`'s;
+//! the record of the executions, `<data>/agents/machine.sqlite`, `record.rs`'s.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
@@ -36,13 +39,16 @@ use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
 
-use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget, Swept};
+use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget};
 use super::daemon::Handle;
 use crate::ids::AgentId;
 
 mod connection;
 mod files;
+mod hand;
 mod processes;
+mod record;
+mod sweep;
 
 pub use files::{read_tag, tag};
 
@@ -69,6 +75,9 @@ pub struct Bounds {
     /// this, doubling up to [`Bounds::look_most`] (2.6).
     pub look_first: Duration,
     pub look_most: Duration,
+    /// `T_launch` (2.7): a launch's deadline is this long after its sweep before the spawn is
+    /// first asked, kept with the launch.
+    pub launch: Duration,
 }
 
 impl Default for Bounds {
@@ -82,6 +91,7 @@ impl Default for Bounds {
             young: Duration::from_secs(5),
             look_first: Duration::from_millis(250),
             look_most: Duration::from_secs(5),
+            launch: Duration::from_secs(120),
         }
     }
 }
@@ -170,14 +180,10 @@ pub struct Sidecars {
     next_child: AtomicU64,
     conns: Mutex<HashMap<Conn, Line>>,
     next_conn: AtomicU64,
-    /// The generations a thread waits on the instance lock of (2.6: a sidecar not this
-    /// daemon's child).
-    waiting: Arc<Mutex<HashSet<(AgentId, u32)>>>,
     /// Per generation, the pause of its next repeated look (2.6: 250 ms doubling to 5 s).
     pauses: Mutex<HashMap<(AgentId, u32), Pause>>,
-    /// The points a test holds a spawn at (N1).
-    #[cfg(feature = "stand-in")]
-    gates: Mutex<Gates>,
+    /// What a sweep's worker acts with, the hands and the record among it (rule B).
+    exec: Arc<sweep::Exec>,
 }
 
 /// Where a test holds a spawn (sidecar.md 14.1.2, N1): with the lock held, after
@@ -193,6 +199,17 @@ pub struct Gates {
     pub forked: Option<(PathBuf, PathBuf)>,
     /// Called by the list's read after its first read of the fences, before the table (G2).
     pub listing: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The table a sweep reads and signals by, in place of the machine's (14.1.2: one that
+    /// refuses a send, cannot be listed, or gives another boot).
+    pub table: Option<Arc<dyn process::Table + Send + Sync>>,
+    /// Called by a sweep's worker at a named point (`lock`: before it takes the agent's turn
+    /// and lock; `issued`: after its record is `possibly_issued`, before its first signal;
+    /// `termed`: after the first TERM; `launch_written` and `marked`: a spawn's, after its
+    /// `launch.json` and after its record's mark; `swept:done` and `swept:failed`: as its
+    /// `Swept` goes), with its action: a test holds or panics it there.
+    pub sweep_at: Option<Arc<dyn Fn(&str, &ActionId) + Send + Sync>>,
+    /// A sweep's worker cannot be started.
+    pub no_thread: bool,
 }
 
 /// Whether the lock's file names a live sidecar of the generation `launch.json` names (2.6;
@@ -299,28 +316,33 @@ fn executable(p: &Path) -> bool {
 }
 
 impl Sidecars {
-    /// The runtime, sending into the queue `queue`.
+    /// The runtime, sending into the queue `queue`. Its record is opened at its first use,
+    /// once the daemon holds its data directory (2.1).
     pub fn new(s: Settings, queue: Handle) -> Sidecars {
-        Sidecars {
-            s,
-            queue,
-            children: Arc::default(),
-            next_child: AtomicU64::new(1),
-            conns: Mutex::default(),
-            next_conn: AtomicU64::new(1),
-            waiting: Arc::default(),
-            pauses: Mutex::default(),
+        let exec = Arc::new(sweep::Exec {
+            s: s.clone(),
+            queue: queue.clone(),
+            hands: hand::Hands::new(queue.clone()),
+            record: Mutex::default(),
+            running: Arc::default(),
             #[cfg(feature = "stand-in")]
-            gates: Mutex::default(),
-        }
+            gates: Arc::default(),
+        });
+        Sidecars { s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), exec }
     }
 
-    /// The points the next spawns are held at (a test's).
+    /// The points the next spawns and sweeps are held at, and the table a sweep reads (a
+    /// test's).
     #[cfg(feature = "stand-in")]
     pub fn gate(&self, g: Gates) {
-        *lock(&self.gates) = g;
+        *lock(&self.exec.gates) = g;
     }
 
+    /// The points and table set now (a test's, to change one of them).
+    #[cfg(feature = "stand-in")]
+    pub fn gates(&self) -> Gates {
+        lock(&self.exec.gates).clone()
+    }
 }
 
 /// Who the lock's file of the instance directory `dir` names, checked (2.6): read without a
@@ -433,52 +455,27 @@ impl Sidecars {
         };
         self.look_after(agent, after);
     }
-
-    /// One thread per generation blocked on the instance lock of a sidecar that is not this
-    /// daemon's child: when it is gone the lock comes free, the thread lets it go at once, and
-    /// the look follows (2.6). A thread that cannot start leaves no mark, and the repeated
-    /// look takes its place.
-    fn wait_lock(&self, agent: &AgentId, generation: u32, dir: PathBuf) {
-        let key = (agent.clone(), generation);
-        if !lock(&self.waiting).insert(key.clone()) {
-            return;
-        }
-        let (queue, waiting, who) = (self.queue.clone(), Arc::clone(&self.waiting), agent.clone());
-        let k = key.clone();
-        let started = helper("sidecar-lock", move || {
-            match lock::wait(&dir) {
-                Ok(l) => drop(l),
-                Err(e) => tracing::warn!(dir = %dir.display(), error = ?e, "the wait for an instance lock failed"),
-            }
-            lock(&waiting).remove(&k);
-            queue.put(Event::Look { agent: who });
-        });
-        if let Err(e) = started {
-            tracing::error!(error = %e, "the thread that waits for an instance lock cannot start; looked at again");
-            lock(&self.waiting).remove(&key);
-            self.look_again(agent, generation, Look::Uncertain);
-        }
-    }
 }
 
-impl Runtime for Sidecars {
-    /// 2.2, in order, without waiting for the child. The lock is held from before
-    /// `launch.json` is written (6.0, B1): the child is born holding it.
-    fn spawn(&self, l: &Launch) -> Result<ChildId, Fail> {
+impl Sidecars {
+    /// [`Runtime::spawn`] with the lock it was given (none: the sweep before it did not keep
+    /// one).
+    fn spawn_held(&self, l: &Launch, held: Option<lock::Lock>) -> Result<ChildId, Fail> {
         reaps_its_children().map_err(Fail::Failed)?;
         let harness_path = l.harness_path.as_deref().map(PathBuf::from).filter(|p| executable(p)).ok_or(Fail::HarnessMissing)?;
         let path = self.dir(&l.agent);
         let repair = |p: &Path| dir::private(p, Policy::Repair).map_err(|r| r.to_string()).and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())));
         let dir = repair(&self.s.data.join("agents")).and_then(|_| repair(&path)).map_err(|e| Fail::Failed(format!("the instance directory: {e}")))?;
-        // Opened to close at an exec from its opening; one try.
-        let held = match lock::try_once(&path) {
-            Ok(h) => h,
-            Err(lock::Refused::Held) => return Err(Fail::Failed("the instance lock is held".into())),
-            Err(lock::Refused::Directory(e) | lock::Refused::NotTheLock(e)) => return Err(Fail::Failed(format!("the instance lock: {e}"))),
-        };
+        // Kept since the sweep before this spawn, opened to close at an exec from its opening.
+        let held = held.ok_or_else(|| Fail::Failed("no lock is kept for this launch: its sweep before the spawn has not ended".into()))?;
         self.launch_file(l, harness_path, &dir).map_err(Fail::Failed)?;
+        let action = ActionId::launch(&l.agent, l.generation);
+        self.exec.at("launch_written", &action);
+        // Then the mark, before the child: a mark always has a `launch.json` beside it (2.2).
+        self.exec.mark(&l.agent, l.generation).map_err(Fail::Failed)?;
+        self.exec.at("marked", &action);
         #[cfg(feature = "stand-in")]
-        let gates = lock(&self.gates).clone();
+        let gates = self.gates();
         #[cfg(feature = "stand-in")]
         if let Some(written) = &gates.written {
             written();
@@ -527,6 +524,13 @@ impl Runtime for Sidecars {
                 Ok(())
             });
         }
+        // Read where the effect is made, at the last step before the child (2.7): nothing that
+        // delayed the consumer or this spawn starts it late.
+        match self.exec.launch_left(&l.agent, l.generation) {
+            Ok(left) if left.is_zero() => return Err(Fail::Failed("the launch is past its deadline".into())),
+            Ok(_) => {}
+            Err(why) => return Err(Fail::Failed(format!("the launch's deadline: {why}"))),
+        }
         let spawned = c.spawn();
         // The daemon's copy, closed without an unlock: the child holds the lock from its fork.
         drop(held);
@@ -541,8 +545,25 @@ impl Runtime for Sidecars {
         }
         Ok(id)
     }
+}
+
+impl Runtime for Sidecars {
+    /// 2.2, in order, without waiting for the child. The lock is the one kept since the sweep
+    /// before this spawn (6.0, B3), held from before `launch.json` is written (B1): the child
+    /// is born holding it. A spawn the runtime keeps no lock for is refused, and so is one past
+    /// its launch's deadline (2.7), read at the last step before the child. `launch.json`, then
+    /// the launch's mark, then the deadline, then the child.
+    fn spawn(&self, l: &Launch) -> Result<ChildId, Fail> {
+        let held = self.exec.hands.kept(&l.agent, l.generation);
+        let r = self.spawn_held(l, held);
+        self.exec.hands.spawned(&l.agent, l.generation);
+        r
+    }
 
     fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
+        // The launch is told off (2.7): the lock kept for it goes, it is not started any more,
+        // and a sweep before it still to come ends with nothing sent.
+        self.exec.hands.told_off(agent, generation);
         let Some(h) = lock(&self.children).get(&(agent.clone(), generation)).cloned() else { return Killed::NoChild };
         let exited = lock(&h.exited);
         if *exited {
@@ -594,17 +615,34 @@ impl Runtime for Sidecars {
             lock(&self.pauses).remove(&key);
             Observed::Dead
         };
+        // The sweep before its spawn was asked, and neither the spawn was made nor the launch
+        // failed: nothing of it runs, and it is not dead (2.2), without a look.
+        if self.exec.hands.not_started(agent, generation) {
+            fresh();
+            return Observed::NotStarted;
+        }
         let dir = self.dir(agent);
         match std::fs::symlink_metadata(&dir) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return dead(),
             Err(e) => return not_known(&format!("{}: {e}", dir.display())),
         }
+        // An execution of this runtime has the agent's turn: the look comes again at its end.
+        if self.exec.hands.busy(agent) {
+            fresh();
+            self.exec.hands.look_at_end(agent);
+            return Observed::NotKnown;
+        }
         // The look, whatever this runtime holds or did: the lock is held from before
         // `launch.json` (6.0, B1), so a sidecar it started is found by it.
-        let _held = match lock::try_once(&dir) {
-            Ok(l) => l,
-            Err(lock::Refused::Held) => {
+        let _held = match self.exec.hands.try_lock(agent, &dir) {
+            hand::Tried::Taken(l) => l,
+            hand::Tried::Ours => {
+                fresh();
+                self.exec.hands.look_at_end(agent);
+                return Observed::NotKnown;
+            }
+            hand::Tried::Held => {
                 fresh();
                 match holding(&dir) {
                     Holding::Sidecar(id) => tracing::debug!(agent = %agent, generation, pid = id.pid, "the instance lock is held by its sidecar"),
@@ -612,12 +650,13 @@ impl Runtime for Sidecars {
                 }
                 // A child of this daemon that has not exited: its exit is the event (2.2).
                 // Anything else: the lock's one waiter.
-                if !lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) {
-                    self.wait_lock(agent, generation, dir);
+                if !lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) && !self.exec.hands.wait(agent, dir) {
+                    // No waiter could start: the repeated look takes its place.
+                    self.look_again(agent, generation, Look::Uncertain);
                 }
                 return Observed::NotKnown;
             }
-            Err(lock::Refused::Directory(e) | lock::Refused::NotTheLock(e)) => return not_known(&e),
+            hand::Tried::Failed(e) => return not_known(&e),
         };
         let h = match HarnessFile::read_checked(&dir) {
             Ok(Some(h)) if h.generation == generation => h,
@@ -676,13 +715,14 @@ impl Runtime for Sidecars {
         self.read_processes(second)
     }
 
-    /// The sweep is N2.3's: this one ends at once, `failed` (sidecar.md 12.2).
+    /// 6.4: one execution per action id, in a worker of its own; its one `Swept` comes
+    /// through the queue (sweep.rs).
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
-        let of = match target {
-            SweepTarget::Marker { agent, generation } => Some((agent.clone(), *generation)),
-            SweepTarget::Processes(_) => None,
-        };
-        self.queue.put(Event::Swept(Swept { of, action: action.clone(), outcome: Vec::new(), incomplete: Vec::new(), failed: Some("the sweep is not built in this version".into()) }));
+        self.exec.ask(action, target);
+    }
+
+    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Duration, String> {
+        self.exec.launch_left(agent, generation)
     }
 }
 
@@ -707,6 +747,16 @@ mod tests {
         let h = Handle::new();
         let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command, bounds: Bounds::default(), second: Second::none() };
         (Sidecars::new(s, h.clone()), h)
+    }
+
+    /// The sweep before the spawn of `agent`'s first generation, ended: its lock kept.
+    fn before(rt: &Sidecars, agent: &AgentId) {
+        rt.sweep(&ActionId::launch(agent, 1), &SweepTarget::Before { agent: agent.clone(), generation: 1 });
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !rt.exec.hands.has_kept(agent, 1) {
+            assert!(std::time::Instant::now() < until, "the sweep before the spawn kept no lock");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn launch(agent: &AgentId) -> Launch {
@@ -735,6 +785,7 @@ mod tests {
         let ran = data.path().join("ran");
         let (rt, _h) = runtime(data.path(), vec!["/usr/bin/touch".into(), ran.clone().into_os_string()]);
         let agent = AgentId::new();
+        before(&rt, &agent);
         NO_THREADS.with(|n| n.set(true));
         let r = rt.spawn(&launch(&agent));
         NO_THREADS.with(|n| n.set(false));
@@ -750,6 +801,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let (rt, _h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exec /bin/sleep 30".into(), "sh".into()]);
         let agent = AgentId::new();
+        before(&rt, &agent);
         rt.spawn(&launch(&agent)).unwrap();
         NO_PARENT.with(|n| n.set(true));
         let k = rt.kill(&agent, 1);
@@ -814,7 +866,7 @@ mod tests {
         let seen = rt.observe(&agent, 1);
         NO_THREADS.with(|n| n.set(false));
         assert_eq!(seen, Observed::NotKnown);
-        assert!(lock(&rt.waiting).is_empty(), "no thread waits on the lock: no mark says one does");
+        assert!(!rt.exec.hands.waiting(&agent), "no thread waits on the lock: no mark says one does");
         assert!(h.look_pending(&agent), "the next look is arranged");
         drop(held);
     }

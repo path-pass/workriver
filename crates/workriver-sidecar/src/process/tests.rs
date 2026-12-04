@@ -1811,3 +1811,100 @@ fn an_unreadable_row_of_another_account_is_a_hole() {
     assert!(gather(&[10, 14, 13], None, &read).is_err(), "this account's failed read is no answer");
     assert!(gather(&[10], Some(Instant::now()), &read).is_err(), "past the deadline");
 }
+
+/// W3 (sidecar.md 14.1.2): the recorded sessions of a marker sweep (6.4). The members are taken
+/// when the leader is the same process; when the command does not lead its session and its
+/// leader lives; and with a member born after the command's row. With the leader gone at the
+/// read, in both histories (the recorded session's own orphans; a number that came round,
+/// whose new leader has exited), nothing is sent and the members are `unverifiable`. With the
+/// leader gone between TERM and KILL, the member already in the set gets KILL and one that
+/// appears after gets nothing: the tie is asked once, at the read (A1). And what is read again
+/// on the candidate: a member that called `setsid` after it was taken, and one taken by its
+/// marker whose new image shows none, get no send and are each `unverifiable` with which.
+#[test]
+fn w3_the_recorded_sessions() {
+    let rec = |sid, leader| Recorded { sid, leader, boot: BOOT.into() };
+    let crash = |sessions| Look { held: None, within: Vec::new(), second: None, sessions, ..look() };
+    let base = || {
+        let t = Scripted::new(BOOT);
+        t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));
+        t
+    };
+    let taken = |t: &Scripted, sessions| -> Vec<u32> { Set::read(t, crash(sessions)).unwrap().entries.iter().map(|e| e.id().pid).collect() };
+
+    // The leader the same process.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 500, 500, 500, 51, None);
+    assert_eq!(taken(&t, vec![rec(500, 50)]), vec![500, 501]);
+    // A command that does not lead its session, its leader alive.
+    let t = base();
+    t.add(590, 1, 590, 590, 59, None);
+    t.add(600, 590, 600, 590, 60, None);
+    t.add(601, 600, 600, 590, 61, None);
+    assert_eq!(taken(&t, vec![rec(590, 59)]), vec![590, 600, 601]);
+    // A member born after the command's row.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(509, 500, 500, 500, 99, None);
+    assert_eq!(taken(&t, vec![rec(500, 50)]), vec![500, 509]);
+
+    // The leader gone at the read: its own orphans; a number that came round whose new
+    // leader has exited.
+    for history in ["orphans", "came round"] {
+        // Came round: the number 500 led a new session (start 77) whose members are these,
+        // and that leader has exited and is gone. The table shows the same either way.
+        let born = if history == "came round" { 78 } else { 51 };
+        let t = base();
+        t.add(501, 1, 500, 500, born, None);
+        t.add(502, 1, 500, 500, born + 1, Some(&[("HOME", "/h")]));
+        let mut set = Set::read(&t, crash(vec![rec(500, 50)])).unwrap();
+        set.signal(&t, libc::SIGTERM);
+        set.signal(&t, libc::SIGKILL);
+        assert!(t.sends().is_empty(), "{history}: {:?}", t.sends());
+        assert_eq!(pids(&set.outcome(&t).unverifiable), vec![501, 502], "{history}");
+    }
+
+    // The leader gone between TERM and KILL: the member in the set gets KILL, one that
+    // appears after gets nothing.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 500, 500, 500, 51, None);
+    t.edit(501, |p| p.dies_at = Some(libc::SIGKILL));
+    let mut set = Set::read(&t, crash(vec![rec(500, 50)])).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(!t.alive(500), "the leader went at the TERM");
+    t.add(503, 1, 500, 500, 53, None);
+    set.signal(&t, libc::SIGKILL);
+    assert_eq!(t.sends_to(501), vec![libc::SIGTERM, libc::SIGKILL]);
+    assert!(t.sends_to(503).is_empty(), "{:?}", t.sends());
+    set.gone(&t);
+    assert_eq!(pids(&set.outcome(&t).ended), vec![500, 501]);
+
+    // A leader's pid with another start; another boot: nothing.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 500, 500, 500, 51, None);
+    assert!(taken(&t, vec![rec(500, 49)]).is_empty(), "another start");
+    assert!(taken(&t, vec![Recorded { sid: 500, leader: 50, boot: "another".into() }]).is_empty(), "another boot");
+
+    // Read again on the candidate: `setsid` after it was taken; a new image without the marker.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 500, 500, 500, 51, None);
+    t.add(700, 1, 700, 700, 70, Some(&[(MARKER, M)]));
+    let mut set = Set::read(&t, crash(vec![rec(500, 50)])).unwrap();
+    assert_eq!(set.entries.iter().map(|e| e.id().pid).collect::<Vec<_>>(), vec![500, 501, 700]);
+    t.edit(501, |p| {
+        p.row.session = 501;
+        p.row.group = 501;
+    });
+    t.edit(700, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(501).is_empty() && t.sends_to(700).is_empty(), "{:?}", t.sends());
+    let o = set.outcome(&t);
+    for pid in [501, 700] {
+        let p = o.unverifiable.iter().find(|p| p.pid == pid).unwrap_or_else(|| panic!("{pid} unverifiable: {o:?}"));
+        assert!(p.why.as_deref().is_some_and(|w| !w.is_empty()), "{pid}: with which: {p:?}");
+    }
+}

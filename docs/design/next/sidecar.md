@@ -415,8 +415,10 @@ and that no setting of the calendar moves (Linux `CLOCK_BOOTTIME`, macOS
 every reader: the consumer that started again, the daemon that started again (under
 another boot nothing of that launch runs any more, and the look says `Dead`). **It is
 read where the effect is made**: `spawn`, holding the lock, refuses a launch that is past
-it, so nothing that delays the consumer between a `Swept` and the spawn can start a
-launch late. The consumer asks the runtime for the time (`Runtime::deadline`) wherever it
+it, read at its last step (after `launch.json` and the launch's mark, just before the
+child), so nothing that delays the consumer between a `Swept` and the spawn, or the spawn
+itself, can start a launch late. A launch refused there has its `launch.json` and its mark:
+it is one that may have run, and the next start's sweep treats it so (6.0, B5). The consumer asks the runtime for the time (`Runtime::deadline`) wherever it
 arms its timer; it keeps none of its own. **The row's `state_since` is what the page
 shows, never this clock**: what passes between the claim's commit and that first ask is
 the consumer's own delay and is not counted. A row found `starting` with a sidecar that

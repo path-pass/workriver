@@ -559,8 +559,10 @@ impl Drop for Shapes {
                 _ => unknown(format!("shape {k} was being started and was not recorded: {entry:?}")),
             }
             let path = format!("{}.{k}", self.list.display());
+            // What a shape started later (`spawner`), in a file of its own beside its manifest.
+            let late = std::fs::read_to_string(format!("{path}.late")).unwrap_or_default();
             let text = match std::fs::read_to_string(&path) {
-                Ok(t) if !t.trim().is_empty() => t,
+                Ok(t) if !t.trim().is_empty() => format!("{t}\n{late}"),
                 Ok(_) => {
                     unknown(format!("{path} is empty"));
                     continue;
@@ -570,7 +572,7 @@ impl Drop for Shapes {
                     continue;
                 }
             };
-            for l in text.lines() {
+            for l in text.lines().filter(|l| !l.trim().is_empty()) {
                 let mut w = l.split_whitespace();
                 let (Some(role), Some(pid), Some(start)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next().and_then(|s| s.parse::<u64>().ok())) else {
                     unknown(format!("a line of {path} names no identity: {l:?}"));
@@ -736,7 +738,14 @@ pub mod program {
             let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
             match v["t"].as_str().unwrap_or_default() {
                 "begin" if mute => {}
-                "begin" => say(json!({"t": "up", "session": session, "model": "fake-1", "version": "0.1"})),
+                "begin" => {
+                    say(json!({"t": "up", "session": session, "model": "fake-1", "version": "0.1"}));
+                    // The script's shapes at once, with no prompt, when `<FAKE_SPAWN>.now` is
+                    // there (an agent no test prompts: a manager).
+                    if std::env::var("FAKE_SPAWN").is_ok_and(|f| Path::new(&format!("{f}.now")).exists()) {
+                        spawn(&session);
+                    }
+                }
                 "prompt" => {
                     n += 1;
                     let t = format!("h{n}");
@@ -747,6 +756,26 @@ pub mod program {
                     let script = text.split_whitespace().rev().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric())).find(|w| !w.is_empty()).unwrap_or_default();
                     match script {
                         "refuse" => say(json!({"t": "refused", "id": id, "error": "no"})),
+                        "hide" => {
+                            // U4: the turn ends, then the harness becomes a program whose
+                            // environment the system does not show (macOS `/bin/sh`, Linux not
+                            // dumpable) and outlives its sidecar, until `FAKE_STOP` (or its FIFO).
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                            let stop = std::env::var("FAKE_STOP").unwrap();
+                            // TERM ignored, as across its exec: a sweep needs its KILL.
+                            // SAFETY: sets this process's disposition of one signal.
+                            unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+                            fifo(&stop);
+                            return become_hidden(&stop, || {
+                                let until = Instant::now() + Duration::from_secs(60);
+                                while !Path::new(&stop).exists() && Instant::now() < until {
+                                    std::thread::sleep(Duration::from_millis(10));
+                                }
+                                0
+                            });
+                        }
                         "chatty" => {
                             // SAFETY: sets this process's disposition of one signal.
                             unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
@@ -1209,6 +1238,37 @@ pub mod program {
             "session" => {
                 setsid();
                 record(&[("session", pid)]);
+                wait()
+            }
+            "spawner" => {
+                // W7: a session of its own, our marker as it came, TERM ignored; at its first
+                // TERM it starts two processes, one with the marker and one without, and names
+                // them, with their starts, in `<out>.late`.
+                static TERMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                extern "C" fn on_term(_: libc::c_int) {
+                    TERMED.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                setsid();
+                // SAFETY: sets this process's disposition of one signal; the handler only
+                // stores to an atomic.
+                unsafe { libc::signal(libc::SIGTERM, on_term as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+                record(&[("spawner", pid)]);
+                let until = Instant::now() + Duration::from_secs(60);
+                while !TERMED.load(std::sync::atomic::Ordering::SeqCst) && !Path::new(&stop).exists() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if TERMED.load(std::sync::atomic::Ordering::SeqCst) {
+                    let marked = under("wait", &|_| {});
+                    let bare = under("wait", &|c| {
+                        c.env_remove(MARKER);
+                    });
+                    let line = |r: &str, p: u32| format!("{r} {p} {}", start_of(p).map_or_else(|| "?".to_string(), |s| s.to_string()));
+                    let tmp = format!("{out}.late.tmp");
+                    std::fs::write(&tmp, [line("late-marked", marked), line("late-bare", bare)].join("\n")).unwrap();
+                    std::fs::rename(&tmp, format!("{out}.late")).unwrap();
+                    // Its own manifest as it was: what it started is in `.late`.
+                    record(&[("spawner", pid)]);
+                }
                 wait()
             }
             "alone" => {

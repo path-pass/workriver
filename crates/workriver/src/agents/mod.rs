@@ -57,7 +57,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
-pub use daemon::{Daemon, Handle, LAUNCH, Queue, SHARE, Timings};
+pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
 pub use store::{Agent, AgentAt, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};
@@ -851,11 +851,11 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// X6 for a sweep: the processes named, each checked again at the signal by the runtime.
     /// The user's alone (W30); its acceptance and receipt are `inputs`', and its outcome comes
     /// to the machine as a [`Swept`]. An empty list is refused: there is no "all".
-    pub fn dispatch_sweep(&self, action: &ActionId, processes: &[Process]) -> Result<(), Error> {
-        if processes.is_empty() {
+    pub fn dispatch_sweep(&self, action: &ActionId, entries: &[Entry]) -> Result<(), Error> {
+        if entries.is_empty() {
             return Err(Error::Invalid("a sweep names its processes; there is no \"all\"".into()));
         }
-        self.runtime.sweep(action, &SweepTarget::Processes(processes.to_vec()));
+        self.runtime.sweep(action, &SweepTarget::Processes(entries.to_vec()));
         Ok(())
     }
 

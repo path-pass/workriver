@@ -86,19 +86,19 @@ impl Sidecars {
     pub(super) fn read_processes(&self, second: &[(String, String)]) -> Result<Seen, String> {
         for _ in 0..TRIES {
             let agents = self.instance_dirs()?;
-            let before: Vec<Result<u32, String>> = agents.iter().map(|a| fence(&self.dir(a))).collect();
+            let before: Vec<Result<u32, String>> = agents.iter().map(|a| self.exec.fence(a)).collect();
             let boot = process::boot().map_err(|e| format!("the boot cannot be read: {e}"))?;
             let dirs: Vec<DirSeen> = agents.iter().zip(before.iter()).map(|(a, f)| self.dir_seen(a, f.clone(), &boot)).collect();
             #[cfg(feature = "stand-in")]
             {
                 // Taken out first: the gates' lock is not held while the test holds the read.
-                let listing = guard(&self.gates).listing.clone();
+                let listing = guard(&self.exec.gates).listing.clone();
                 if let Some(held) = listing {
                     held();
                 }
             }
             let (procs, incomplete) = self.table(&System, &boot, second)?;
-            let after: Vec<Result<u32, String>> = agents.iter().map(|a| fence(&self.dir(a))).collect();
+            let after: Vec<Result<u32, String>> = agents.iter().map(|a| self.exec.fence(a)).collect();
             if before == after && self.instance_dirs()? == agents {
                 return Ok(Seen { boot, procs, dirs, incomplete });
             }

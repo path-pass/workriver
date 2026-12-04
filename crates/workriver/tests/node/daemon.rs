@@ -47,6 +47,9 @@ pub struct Machine {
     /// Each generation's file.
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
     pub children: AtomicU64,
+    /// The sweeps running, by action id: one asked again while it runs starts nothing
+    /// (sidecar.md 6.0, B4), as the real runtime's.
+    pub running: Mutex<HashSet<String>>,
 }
 
 impl Runtime for Machine {
@@ -96,8 +99,14 @@ impl Runtime for Machine {
         Err("the test's machine lists no processes".into())
     }
 
+    fn deadline(&self, _: &AgentId, _: u32) -> Result<Duration, String> {
+        Ok(Duration::from_secs(120))
+    }
+
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
-        self.out.lock().unwrap().push(Out::Sweep(action.clone(), target.clone()));
+        if self.running.lock().unwrap().insert(action.0.clone()) {
+            self.out.lock().unwrap().push(Out::Sweep(action.clone(), target.clone()));
+        }
     }
 }
 
@@ -149,6 +158,8 @@ pub struct T {
     pub marked: RefCell<HashSet<String>>,
     /// Every sweep the consumer started: under which action id, of what.
     pub sweeps: RefCell<Vec<(ActionId, SweepTarget)>>,
+    /// The sweeps before a spawn asked, in order.
+    pub befores: RefCell<Vec<ActionId>>,
     /// How many handlings panicked (each caught as the daemon's loop catches it).
     pub panics: Cell<usize>,
     /// The page the consumer is begun with.
@@ -186,6 +197,7 @@ impl T {
             auto_end: Cell::new(true),
             marked: RefCell::default(),
             sweeps: RefCell::default(),
+            befores: RefCell::default(),
             panics: Cell::new(0),
             page: Cell::new(agents::MOST_PER_PAGE),
         };
@@ -247,6 +259,16 @@ impl T {
                 self.restart_quiet();
             }
         }
+    }
+
+    /// The `Swept` of the sweep before `a`'s generation `g`, waiting in the queue, handled; what
+    /// it asked carried out.
+    pub fn before_answered(&self, a: &AgentId, g: u32) {
+        let action = ActionId::launch(a, g);
+        let at = self.queue.borrow().iter().position(|e| matches!(e, Event::Swept(s) if s.action == action)).expect("the sweep before the spawn answered");
+        let e = self.queue.borrow_mut().remove(at).unwrap();
+        self.handle(e);
+        self.carry_out();
     }
 
     pub fn tell(&self, e: Event) {
@@ -336,12 +358,19 @@ impl T {
                     self.tell(Event::Disconnected { conn });
                 }
                 Out::Sweep(action, target) => {
-                    self.sweeps.borrow_mut().push((action.clone(), target.clone()));
-                    let close = match &target {
-                        SweepTarget::Marker { agent, generation } => Some((agent.clone(), *generation)),
-                        _ => None,
+                    // The sweep before a spawn is answered at once, as for a first generation
+                    // (it names nothing); the others are what the tests look at.
+                    let of = match &target {
+                        SweepTarget::Marker { agent, generation } | SweepTarget::Before { agent, generation } => Some((agent.clone(), *generation)),
+                        SweepTarget::Processes(_) => None,
                     };
-                    self.tell(Event::Swept(Swept { of: close, action, outcome: Vec::new(), incomplete: Vec::new(), failed: None }));
+                    if matches!(target, SweepTarget::Before { .. }) {
+                        self.befores.borrow_mut().push(action.clone());
+                    } else {
+                        self.sweeps.borrow_mut().push((action.clone(), target.clone()));
+                    }
+                    self.m.running.lock().unwrap().remove(&action.0);
+                    self.tell(Event::Swept(Swept { of, action, outcome: Vec::new(), incomplete: Vec::new(), superseded: false, failed: None }));
                 }
                 // The launch timer is the shell's: this queue sets none, so nothing asks it.
                 Out::Kill(..) => {}
@@ -523,6 +552,8 @@ impl T {
         }
         drop(cars);
         self.m.out.lock().unwrap().clear();
+        // A new runtime: no sweep of the last one runs in it.
+        self.m.running.lock().unwrap().clear();
         self.begin();
     }
 

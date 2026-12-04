@@ -505,7 +505,7 @@ fn the_check_sees_a_held_sidecar_and_a_live_harness() {
     use std::os::unix::fs::DirBuilderExt;
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("data");
-    let dir = data.join("agents").join("a1");
+    let dir = data.join("agents").join(<workriver::ids::AgentId as workriver::ids::Fresh>::new().as_str());
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
     assert!(left(&data).is_empty(), "{:?}", left(&data));
     let mut child = Command::new("/bin/sleep").arg("15").spawn().unwrap();
@@ -579,7 +579,7 @@ fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
         .collect();
     assert!(synced.len() > 20 && synced.iter().any(|t| t == "machine"), "{synced:?}");
     dump(&c, &synced, "store/", &mut out);
-    let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path().join("output.sqlite")).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path()).filter(|p| node::procs::instance(p)).map(|p| p.join("output.sqlite")).collect();
     files.sort();
     for f in files {
         let c = rusqlite::Connection::open_with_flags(&f, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -702,7 +702,7 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
     for t in synced.iter().filter(|t| !LATER_TABLES.contains(&t.as_str())) {
         out.insert(format!("store/{t}"), digest(&c, t));
     }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path().join("output.sqlite")).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path()).filter(|p| node::procs::instance(p)).map(|p| p.join("output.sqlite")).collect();
     files.sort();
     for f in files {
         let c = rusqlite::Connection::open_with_flags(&f, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -1295,6 +1295,9 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
     let mut closed_files = 0;
     for e in std::fs::read_dir(data.join("agents")).unwrap() {
         let dir = e.unwrap().path();
+        if !node::procs::instance(&dir) {
+            continue;
+        }
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700, "{}", dir.display());
         let id = dir.file_name().unwrap().to_string_lossy().into_owned();
