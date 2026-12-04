@@ -14,9 +14,11 @@ mod commits;
 pub use branches::*;
 pub use commits::*;
 
-/// The top folder of the work tree `path` is in; an error if it is not in one.
+/// The top folder of the work tree `path` is in; an error if it is not in one. The one call
+/// that is not bound to its place (`BOUND`): it finds the place, which every read then is.
 pub fn toplevel(at: &Runner, path: &Path) -> Result<PathBuf> {
-    Ok(PathBuf::from(git(at, path, &["rev-parse", "--show-toplevel"])?.trim()))
+    let out = exec(at, path, &["rev-parse", "--show-toplevel"], &[], None, false)?;
+    Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
 }
 
 /// The commit HEAD points at.
@@ -42,7 +44,7 @@ pub fn git_dirs(at: &Runner, dir: &Path) -> Result<(PathBuf, PathBuf)> {
 
 /// Whether `rev` names a commit in `repo`.
 pub fn has_rev(at: &Runner, repo: &Path, rev: &str) -> bool {
-    run(at, repo, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")], &[]).is_ok()
+    resolve(at, repo, rev).is_ok()
 }
 
 /// A commit as it is named and what it says, without its content.
@@ -66,9 +68,11 @@ pub fn names(at: &Runner, repo: &Path, base: &str, branch: &str) -> Result<Vec<N
     since(at, repo, base, branch)
 }
 
-/// The full hash `rev` names in `repo`; an error if it names no commit.
+/// The full hash `rev` names in `repo`; an error if it names no commit. **The one way a
+/// stored ref (a branch, a base) reaches git**: after the end of options, so a name spelt as
+/// an option is no commit, and every other call is given the id this verified.
 pub fn resolve(at: &Runner, repo: &Path, rev: &str) -> Result<String> {
-    Ok(git(at, repo, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])?.trim().to_string())
+    Ok(git(at, repo, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")])?.trim().to_string())
 }
 
 /// Every branch, tag and remote ref of a repository with the commit it points at: one call

@@ -11,6 +11,7 @@ mod node;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -649,6 +650,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/messages/{i}?hub=1:{m}")),
         ("GET", format!("/api/chat?place=intent:{i}&around={i}&hub=1:{m}")),
         ("GET", format!("/api/unread?hub=1:{m}")),
+        ("GET", format!("/api/lines/{}/diff", fx.line.as_str())),
         ("GET", "/api/changes".into()),
     ]
 }
@@ -2384,4 +2386,345 @@ fn a_rank_beyond_the_bound_is_refused_and_appending_still_works() {
     let r = post(s.port, &format!("/api/intents/{i}/rank"), &user, &json!({"rank": i64::MAX}));
     assert_eq!((r.status, r.code().as_str()), (422, "rank.out_of_range"), "{}", r.body);
     ok(post(s.port, &format!("/api/intents/{i}/rank"), &user, &json!({"rank": most})));
+}
+
+// --- A5a: a line's diff (R17) ---
+
+/// `git <args>` in `dir` as a made-up author, with no configuration of the account's: its
+/// output, trimmed.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "someone")
+        .env("GIT_AUTHOR_EMAIL", "someone@example.org")
+        .env("GIT_COMMITTER_NAME", "someone")
+        .env("GIT_COMMITTER_EMAIL", "someone@example.org")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// `text` written to `name` in `dir` and committed with `message`: the commit's hash.
+fn commit(dir: &Path, name: &str, text: &str, message: &str) -> String {
+    std::fs::write(dir.join(name), text).unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", message]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// The first team's line's repository (`app`, a remote one) at its place in the served data
+/// directory: `main` with a.txt; the line's branch `feat/x` made from it, with two commits
+/// (a.txt changed, b.txt added); then `main` moved on (c.txt), which is not the line's.
+struct Repo {
+    dir: PathBuf,
+    fork: String,
+    c1: String,
+    c2: String,
+    on_main: String,
+}
+
+fn repo(fx: &Fx) -> Repo {
+    let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    let fork = commit(&dir, "a.txt", "1\n", "the base");
+    git(&dir, &["switch", "-q", "-c", "feat/x"]);
+    let c1 = commit(&dir, "a.txt", "1\n2\n", "c1: a second line\n\nTask: u1#3");
+    let c2 = commit(&dir, "b.txt", "b\n", "c2: b");
+    git(&dir, &["switch", "-q", "main"]);
+    let on_main = commit(&dir, "c.txt", "c\n", "main moves on");
+    Repo { dir, fork, c1, c2, on_main }
+}
+
+fn paths(files: &Value) -> Vec<String> {
+    files["items"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_string()).collect()
+}
+
+fn hashes(d: &Value) -> Vec<String> {
+    d["commits"].as_array().unwrap().iter().map(|c| c["hash"].as_str().unwrap().to_string()).collect()
+}
+
+/// R17: the line's change against its base (`base...head`: what `main` did since is not
+/// in it), with each file's texts, and the line's commits newest first; the same for the
+/// user, the teamlead and a worker of the intent. A line with no base is against what its
+/// repository's HEAD is.
+#[test]
+fn a_lines_diff_is_base_to_head_in_its_repository() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    let path = format!("/api/lines/{}/diff", fx.line.as_str());
+    for token in [&user, &fx.teamlead, &fx.worker] {
+        let d = ok(get(s.port, &path, token));
+        assert_eq!((d["line"].clone(), d["from"].clone(), d["to"].clone()), (json!(fx.line.as_str()), json!(r.fork), json!(r.c2)), "{d}");
+        assert_eq!(d.get("commit"), None, "the whole line");
+        assert_eq!(paths(&d["files"]), vec!["a.txt", "b.txt"], "{d}");
+        assert_eq!(d["files"].get("next"), None, "one page");
+        let a = &d["files"]["items"][0];
+        assert_eq!((a["status"].clone(), a["add"].clone(), a["del"].clone(), a["before"].clone(), a["after"].clone()), (json!("M"), json!(1), json!(0), json!("1\n"), json!("1\n2\n")));
+        let b = &d["files"]["items"][1];
+        assert_eq!((b["status"].clone(), b["before"].clone(), b["after"].clone()), (json!("A"), Value::Null, json!("b\n")));
+        assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()], "newest first");
+        assert_eq!(d["commits"][1]["subject"], json!("c1: a second line"));
+        assert_eq!(d["commits"][1]["task"], json!("u1#3"));
+    }
+    assert!(!hashes(&ok(get(s.port, &path, &user))).contains(&r.on_main));
+}
+
+/// `?commit=`: one commit of the line, against its parent, with the line's commits beside it;
+/// a commit that is not the line's is not here.
+#[test]
+fn one_commits_diff() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    let path = format!("/api/lines/{}/diff", fx.line.as_str());
+    let d = ok(get(s.port, &format!("{path}?commit={}", r.c1), &user));
+    assert_eq!(d["commit"], json!(r.c1));
+    assert_eq!(paths(&d["files"]), vec!["a.txt"]);
+    assert_eq!((d["files"]["items"][0]["before"].clone(), d["files"]["items"][0]["after"].clone()), (json!("1\n"), json!("1\n2\n")));
+    assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()]);
+    for other in [r.on_main.as_str(), r.fork.as_str(), "0123456789012345678901234567890123456789"] {
+        let a = get(s.port, &format!("{path}?commit={other}"), &user);
+        assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
+    }
+    // A commit is named by its full id: anything else, an empty one too, is no parameter.
+    for bad in ["", "main", "--all", &r.c1[..9]] {
+        let a = get(s.port, &format!("{path}?commit={bad}"), &user);
+        assert_eq!((a.status, a.code().as_str()), (422, "http.bad_commit"), "{bad:?}: {}", a.body);
+    }
+}
+
+/// A line with no repository produces no code, so it has no diff (the page lists no such
+/// line in its picker).
+#[test]
+fn a_line_with_no_repository_has_no_diff() {
+    let made = std::cell::RefCell::new(None);
+    // The records' directory outlives the daemon: dropped first, its sidecars would miss the end.
+    let (_fx, s, user) = serve_fx(Fx::with(|w, team, _| *made.borrow_mut() = Some(w.line(team, None))));
+    let line = made.into_inner().unwrap();
+    let a = get(s.port, &format!("/api/lines/{}/diff", line.as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.no_code"), "{}", a.body);
+    assert_eq!(a.json()["refused"]["params"]["line"], json!(line.as_str()));
+}
+
+/// R17: a manager never touches code; a blind reviewer and a worker of another intent are
+/// refused too, by the row; a line that is not here is not here.
+#[test]
+fn a_manager_is_refused_code() {
+    let (fx, s, user) = served();
+    repo(&fx);
+    let path = format!("/api/lines/{}/diff", fx.line.as_str());
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    for token in [&fx.manager, &fx.blind, &fx.other_worker] {
+        let a = get(s.port, &path, token);
+        assert_eq!(a.status, 403, "{}", a.body);
+        assert_eq!(a.json()["refused"]["params"]["row"], json!("R17"), "{}", a.body);
+    }
+    let a = get(s.port, &format!("/api/lines/{}/diff", LineId::new().as_str()), &user);
+    assert_eq!(a.status, 404, "{}", a.body);
+}
+
+/// Rule 4: a large diff is paged by file, in one snapshot: going on reads the commits the
+/// first page was read at, however the branch moved since; a fresh read sees the move. A
+/// position is of its line and of its commit.
+#[test]
+fn the_diff_pages_by_file_in_one_snapshot() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    let path = format!("/api/lines/{}/diff", fx.line.as_str());
+    let first = ok(get(s.port, &format!("{path}?limit=1"), &user));
+    assert_eq!(paths(&first["files"]), vec!["a.txt"]);
+    let next = first["files"]["next"].as_str().unwrap().to_string();
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let c3 = commit(&r.dir, "b.txt", "b2\n", "c3: b again");
+    git(&r.dir, &["switch", "-q", "main"]);
+    let second = ok(get(s.port, &format!("{path}?limit=1&after={next}"), &user));
+    assert_eq!((second["from"].clone(), second["to"].clone()), (json!(r.fork), json!(r.c2)), "the first page's snapshot");
+    assert_eq!(paths(&second["files"]), vec!["b.txt"]);
+    assert_eq!(second["files"]["items"][0]["after"], json!("b\n"));
+    assert_eq!(second["files"].get("next"), None, "the end");
+    assert_eq!(hashes(&second), vec![r.c2.clone(), r.c1.clone()]);
+    let fresh = ok(get(s.port, &path, &user));
+    assert_eq!((fresh["to"].clone(), hashes(&fresh).len()), (json!(c3), 3));
+    let a = get(s.port, &format!("{path}?limit=1&after={next}&commit={}", r.c1), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
+    let line = fx.other.intent.as_str();
+    let a = get(s.port, &format!("/api/intents/{line}/tasks?after={next}"), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
+}
+
+/// P11 on one machine: a line's code is read on its team's machine, at its repository's
+/// place there. A line of an intent delegated to another machine is not read here; where the
+/// place holds no repository (yet), git's words say why.
+#[test]
+fn code_that_is_not_here_is_not_read() {
+    let made = std::cell::RefCell::new(None);
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, _| {
+        let away = w.team("away");
+        let line = w.line(&away, Some(&w.remote));
+        w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver_store::rusqlite::params![node::mid(node::B).as_str(), away.intent.as_str()]).unwrap();
+        *made.borrow_mut() = Some(line);
+    }));
+    repo(&fx);
+    let line = made.into_inner().unwrap();
+    let a = get(s.port, &format!("/api/lines/{}/diff", line.as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.elsewhere"), "{}", a.body);
+    std::fs::remove_dir_all(projects::project_dir(&fx.data, &fx.w.project).join("app")).unwrap();
+    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
+}
+
+/// `n` files of `size` bytes each, named `name-<k>.txt`, committed at once on the branch
+/// checked out in `dir`.
+fn many(dir: &Path, name: &str, n: usize, size: usize, message: &str) {
+    for k in 0..n {
+        std::fs::write(dir.join(format!("{name}-{k:02}.txt")), "x\n".repeat(size / 2)).unwrap();
+    }
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", message]);
+}
+
+/// One request reads a bounded amount: a page holds at most 4 MiB of text (one file at
+/// least), a file over the size limit of a text keeps its path and state with its text
+/// omitted, a text that is not UTF-8 is not shown as text (what is counted is what is
+/// returned), and the commits listed are the newest 200, saying that more are there, while
+/// any of the line's commits can still be read.
+#[test]
+fn one_request_reads_a_bounded_amount() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    std::fs::write(r.dir.join("big.txt"), "y\n".repeat(300 * 1024)).unwrap();
+    std::fs::write(r.dir.join("latin1.txt"), vec![0xe9; 400 * 1024]).unwrap();
+    many(&r.dir, "half", 10, 500 * 1024, "ten files of 500 KiB");
+    for k in 0..200 {
+        git(&r.dir, &["commit", "-q", "--allow-empty", "-m", &format!("empty {k}")]);
+    }
+    git(&r.dir, &["switch", "-q", "main"]);
+    let path = format!("/api/lines/{}/diff", fx.line.as_str());
+    let first = ok(get(s.port, &path, &user));
+    let n = first["files"]["items"].as_array().unwrap().len();
+    assert!(n < 14 && first["files"]["next"].is_string(), "{n} files on the first page");
+    let mut texts = 0;
+    let mut files = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let url = match &after {
+            Some(a) => format!("{path}?after={a}"),
+            None => path.clone(),
+        };
+        let page = ok(get(s.port, &url, &user));
+        let items = page["files"]["items"].as_array().unwrap();
+        let bytes: usize = items.iter().map(|f| f["before"].as_str().map_or(0, str::len) + f["after"].as_str().map_or(0, str::len)).sum();
+        assert!(bytes <= 4 << 20 || items.len() == 1, "{bytes} bytes of text on one page");
+        texts += bytes;
+        files.extend(items.iter().cloned());
+        match page["files"].get("next") {
+            Some(Value::String(n)) => after = Some(n.clone()),
+            _ => break,
+        }
+    }
+    assert_eq!(files.len(), 14, "a.txt, b.txt, big.txt, latin1.txt and the ten");
+    assert_eq!(texts, 10 * 500 * 1024 + "1\n".len() + "1\n2\n".len() + "b\n".len());
+    let big = files.iter().find(|f| f["path"] == json!("big.txt")).unwrap();
+    assert_eq!((big["status"].clone(), big["omitted"].clone(), big["after"].clone()), (json!("A"), json!(true), Value::Null), "{big}");
+    let latin1 = files.iter().find(|f| f["path"] == json!("latin1.txt")).unwrap();
+    assert_eq!((latin1["status"].clone(), latin1["omitted"].clone(), latin1["after"].clone()), (json!("A"), json!(true), Value::Null), "{latin1}");
+    assert_eq!(first["commits"].as_array().unwrap().len(), 200);
+    assert_eq!(first["more_commits"], json!(true));
+    let old = ok(get(s.port, &format!("{path}?commit={}", r.c1), &user));
+    assert_eq!((old["commit"].clone(), paths(&old["files"])), (json!(r.c1), vec!["a.txt".to_string()]), "an older commit than those listed is the line's still");
+}
+
+/// Rule 4 with git's own paths: a position names the place in the diff's list, not a path, so
+/// a path too long for a position and two paths that read alike once made text both page to
+/// the end, each file once.
+#[test]
+fn any_path_pages_to_the_end() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let blob = git(&r.dir, &["hash-object", "-w", "--stdin"]);
+    let deep = format!("{}/z.txt", vec!["d".repeat(200); 15].join("/"));
+    git(&r.dir, &["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{deep}")]);
+    for bytes in [&b"same\xff.txt"[..], &b"same\xfe.txt"[..]] {
+        let out = Command::new("git").arg("-C").arg(&r.dir).args(["update-index", "--add", "--cacheinfo"]).arg(std::ffi::OsStr::from_bytes(&[format!("100644,{blob},").as_bytes(), bytes].concat())).status().unwrap();
+        assert!(out.success());
+    }
+    // Made in the index only: no file system takes the deep path, and main has none of them.
+    git(&r.dir, &["commit", "-q", "-m", "paths"]);
+    git(&r.dir, &["switch", "-q", "-f", "main"]);
+    let path = format!("/api/lines/{}/diff", fx.line.as_str());
+    let mut seen = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..20 {
+        let url = match &after {
+            Some(a) => format!("{path}?limit=1&after={a}"),
+            None => format!("{path}?limit=1"),
+        };
+        let page = ok(get(s.port, &url, &user));
+        seen.extend(paths(&page["files"]));
+        match page["files"].get("next") {
+            Some(Value::String(n)) => after = Some(n.clone()),
+            _ => break,
+        }
+    }
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    assert!(seen.contains(&deep));
+}
+
+/// A repository's place is read and nothing above it: a place whose .git is gone inside a
+/// folder that is a repository with the line's branch is not that repository.
+#[test]
+fn nothing_above_the_place_is_read() {
+    let (fx, s, user) = served();
+    let above = projects::project_dir(&fx.data, &fx.w.project);
+    std::fs::create_dir_all(above.join("app")).unwrap();
+    git(&above, &["init", "-q", "-b", "main"]);
+    commit(&above, "secret.txt", "not the line's\n", "another repository");
+    git(&above, &["switch", "-q", "-c", "feat/x"]);
+    commit(&above, "secret.txt", "still not\n", "on its feat/x");
+    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
+}
+
+/// An answer never carries this machine's paths or git's own words: what git could not read
+/// is said in the service's words; git's go to the log.
+#[test]
+fn an_unreadable_answer_names_no_path_and_no_git_words() {
+    let (fx, s, user) = served();
+    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
+    let data = fx.data.to_string_lossy().into_owned();
+    for said in [data.as_str(), "fatal", "git ", "repos/"] {
+        assert!(!a.body.contains(said), "{said:?} in {}", a.body);
+    }
+}
+
+/// "Base" is the base or its upstream, whichever the branch forked from: a local base behind
+/// its upstream, with the line's branch made from the newer upstream, gives the line only its
+/// own commits; what the upstream has beyond the local base is the base's.
+#[test]
+fn a_stale_local_base_is_measured_from_its_upstream() {
+    let (fx, s, user) = served();
+    let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    commit(&dir, "a.txt", "1\n", "the base");
+    git(&dir, &["remote", "add", "origin", "https://example.invalid/app.git"]);
+    let upstream = commit(&dir, "u.txt", "upstream\n", "on the upstream only");
+    git(&dir, &["update-ref", "refs/remotes/origin/main", &upstream]);
+    git(&dir, &["reset", "-q", "--hard", "HEAD~1"]);
+    git(&dir, &["branch", "-q", "--set-upstream-to=origin/main", "main"]);
+    git(&dir, &["switch", "-q", "-c", "feat/x", "origin/main"]);
+    let mine = commit(&dir, "m.txt", "mine\n", "the line's own");
+    git(&dir, &["switch", "-q", "main"]);
+    let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    assert_eq!(d["from"], json!(upstream));
+    assert_eq!(hashes(&d), vec![mine]);
+    assert_eq!(paths(&d["files"]), vec!["m.txt"]);
 }

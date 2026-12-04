@@ -1,0 +1,132 @@
+//! `lines/{id}/diff` (R17; page.md 5.2 and 21.3's A5a): a line's change against its base, or
+//! one commit of it, and the line's commits, read by `workriver-scan` at its repository's
+//! place on this machine (`projects::places`: P11, on one machine the same function locally).
+//!
+//! **One reading is one snapshot** (rule 4): it is read between two commits, where the line's
+//! branch meets its base and the branch's tip, resolved by the first page; a position carries
+//! both, so going on reads the same diff however the branch moved since, and a new reading
+//! sees the move. With the two commits fixed, the list of changed files is the same on every
+//! read: a position names the place in it reached (an ordinal, in git's order), never a path.
+//!
+//! **One request reads a bounded amount**: the changed files are listed by their entries
+//! first, no text read; a page's texts are then read for that page alone, each blob's size
+//! asked before it is read ([`FILES_PER_PAGE`], [`PAGE_BYTES`], and the size limit of one text
+//! in `workriver-scan`, over which a file keeps its path and state with its text omitted);
+//! the line's commits are listed up to [`COMMITS_LISTED`], newest first.
+
+use std::path::{Path, PathBuf};
+
+use workriver_scan::{self as scan, FileChange, Named, Runner};
+use workriver_store::Sqlite;
+use workriver_unit::Backend;
+
+use super::View;
+use crate::access::{Action, Caller, Error, Target, Why, authorize};
+use crate::ids::{LineId, MachineId};
+use crate::projects;
+use crate::work::{self, Page, anchor_gone};
+
+/// How many files a page holds at most (page.md 14.1: a large diff is paged by file).
+pub const FILES_PER_PAGE: u32 = 50;
+/// How many bytes of text a page holds at most; a page holds one file at least.
+pub const PAGE_BYTES: u64 = 4 << 20;
+/// How many of the line's commits an answer lists, the newest; any of the line's commits can
+/// be asked for.
+pub const COMMITS_LISTED: usize = 200;
+
+/// Where a reading of a line's diff is: the two commits it is read between, and how many of
+/// its changed files were given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffAt {
+    pub from: String,
+    pub to: String,
+    pub given: u64,
+}
+
+/// A page of a line's diff.
+pub struct Diff {
+    /// Where the line's branch meets its base (`base...head`), and the branch's tip.
+    pub from: String,
+    pub to: String,
+    /// The one commit read, when one was asked for.
+    pub commit: Option<String>,
+    /// The line's newest commits between `from` and `to`, newest first, at most
+    /// [`COMMITS_LISTED`]; `more_commits` when older ones are not listed.
+    pub commits: Vec<Named>,
+    pub more_commits: bool,
+    /// The changed files with their texts: from `from` to `to`, or the commit's own change.
+    pub files: Page<FileChange, DiffAt>,
+}
+
+/// The line's diff as the caller may read it (R17), from `at` on: the whole line's, or the
+/// one `commit` of it (an id); up to `limit` files (the entry clamps it to
+/// [`FILES_PER_PAGE`]) within [`PAGE_BYTES`].
+#[allow(clippy::too_many_arguments)]
+pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId, commit: Option<&str>, at: Option<&DiffAt>, limit: u32) -> Result<Diff, Error> {
+    let code = b.read(|v| code(b, v, c, me, data, id))?;
+    let git = Runner::Local;
+    let repo = code.repo.as_path();
+    let unreadable = |e: scan::Error| {
+        tracing::warn!(line = %id, error = %e, "a line's code could not be read");
+        Error::Invalid(Why::new("diff.unreadable", format!("line {id}'s code cannot be read here: its repository, its branch or its base is not there")).with("line", id))
+    };
+    let (from, to) = match at {
+        Some(a) => (a.from.clone(), a.to.clone()),
+        None => {
+            let to = scan::resolve(&git, repo, &code.branch).map_err(unreadable)?;
+            let from = scan::merge_base(&git, repo, &code.base, &to).map_err(unreadable)?.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", code.branch, code.base)).with("line", id)))?;
+            (from, to)
+        }
+    };
+    let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
+    let more_commits = commits.len() > COMMITS_LISTED;
+    commits.truncate(COMMITS_LISTED);
+    // A commit is of the line when it is in the line's range, however old: the range decides,
+    // not the commits listed. Its change is read as git reads one commit's.
+    let entries = match commit {
+        None => scan::changed(&git, repo, &from, &to),
+        Some(h) => {
+            if !scan::in_range(&git, repo, &from, &to, h).map_err(unreadable)? {
+                return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
+            }
+            scan::changed_in(&git, repo, h)
+        }
+    }
+    .map_err(unreadable)?;
+    let given = at.map_or(0, |p| p.given) as usize;
+    let rest = entries.get(given..).ok_or_else(anchor_gone)?;
+    let items = scan::window(&git, repo, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
+    let reached = given + items.len();
+    let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
+    Ok(Diff { from, to, commit: commit.map(str::to_string), commits, more_commits, files: Page { items, next } })
+}
+
+/// Where a line's code is read here, and against what.
+struct Code {
+    /// The repository's base place on this machine.
+    repo: PathBuf,
+    /// The line's base; what the repository's HEAD is when the line names none.
+    base: String,
+    branch: String,
+}
+
+/// R17 for the line, and where its code is: on the line's team's machine (P11), which is
+/// this one, at its repository's place here. A line that names no repository and branch
+/// produces no code.
+fn code(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId) -> Result<Code, Error> {
+    let p = c.principal(view)?;
+    let line = work::line(b, view, id)?.ok_or_else(|| not_found("line", id))?;
+    let intent = work::intent(b, view, &line.intent)?.ok_or_else(|| not_found("intent", &line.intent))?;
+    authorize(&p, Action::ReadDiff, &Target::intent(&intent.project, &intent.id))?;
+    let (Some(repository), Some(branch)) = (&line.repository, &line.branch) else {
+        return Err(Error::Invalid(Why::new("diff.no_code", format!("line {id} produces no code: it names no repository and branch")).with("line", id)));
+    };
+    let r = projects::repository(b, view, repository)?.ok_or_else(|| not_found("repository", repository))?;
+    let places = (intent.machine.as_ref() == Some(me)).then(|| projects::places(data, &r, me)).flatten();
+    let places = places.ok_or_else(|| Error::Invalid(Why::new("diff.elsewhere", format!("line {id}'s code is not on this machine: on one machine it is not read")).with("line", id)))?;
+    Ok(Code { repo: places.base, base: line.base.unwrap_or_else(|| "HEAD".into()), branch: branch.clone() })
+}
+
+fn not_found(what: &str, id: &impl std::fmt::Display) -> Error {
+    Error::Missing(Why::new("not_found", format!("{what} {id}")).with("what", &what).with("id", id))
+}

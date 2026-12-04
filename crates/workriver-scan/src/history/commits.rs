@@ -6,9 +6,6 @@ use serde::Serialize;
 
 use crate::*;
 
-/// git's empty tree, the "before" of a commit without a parent.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
 #[derive(Serialize, Clone, PartialEq, Debug)]
 pub struct Commit {
     /// Short hash.
@@ -126,10 +123,9 @@ pub fn commit(at: &Runner, repo: &Path, hash: &str) -> Result<Commit> {
     let [id, author, date, parents, task, subject] = f[..] else {
         return Err(Error::Git(format!("unexpected git log output for {hash}")));
     };
-    let parent = parents.split(' ').next().filter(|p| !p.is_empty()).unwrap_or(EMPTY_TREE);
     let task = task.split(',').next().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
     let mut files = vec![];
-    for f in raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", parent, hash], &[])?)) {
+    for f in changed_in(at, repo, hash)? {
         // By object id, as `commits` reads them; a submodule's pointer has no text.
         let text = |id: &String| blobs(at, repo, std::slice::from_ref(id)).map(|mut b| b.pop().flatten().unwrap_or_default());
         let before = if f.texted(0) { Some(text(&f.ids[0])?) } else { None };
@@ -164,9 +160,12 @@ fn texted(f: &Raw) -> Vec<String> {
     (0..2).filter(|&k| f.texted(k)).map(|k| f.ids[k].clone()).collect()
 }
 
-/// Where two commits meet: their merge base, None when they never do.
+/// Where two commits meet: their merge base, None when they never do. Each rev is resolved
+/// first (`resolve`): merge-base is given commit ids only.
 fn meet(at: &Runner, repo: &Path, revs: &[&str]) -> Result<Option<String>> {
-    let out = run(at, repo, &[&["merge-base"][..], revs].concat(), &[1])?;
+    let ids = revs.iter().map(|r| resolve(at, repo, r)).collect::<Result<Vec<_>>>()?;
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let out = run(at, repo, &[&["merge-base", "--end-of-options"][..], &ids].concat(), &[1])?;
     Ok(Some(String::from_utf8_lossy(&out).trim().to_string()).filter(|h| !h.is_empty()))
 }
 
@@ -190,18 +189,18 @@ pub fn merge_base(at: &Runner, repo: &Path, base: &str, tip: &str) -> Result<Opt
 /// got it by a fast-forward: their line is the branch's then, and where they stood before is
 /// not in the history.
 pub fn base_before(at: &Runner, repo: &Path, base: &str, tip: &str) -> Result<Option<String>> {
+    // Both names turned into ids first; only the ids are used after.
     let upstream = format!("{base}@{{upstream}}");
-    for into in [base, upstream.as_str()] {
-        if has_rev(at, repo, into)
-            && let Some(met) = before_on(at, repo, into, tip)?
-        {
+    let ids: Vec<String> = [base, upstream.as_str()].into_iter().filter_map(|n| resolve(at, repo, n).ok()).collect();
+    for into in &ids {
+        if let Some(met) = before_on(at, repo, into, tip)? {
             return Ok(Some(met));
         }
     }
     Ok(None)
 }
 
-/// `base_before` on one ref.
+/// `base_before` on one ref's id.
 fn before_on(at: &Runner, repo: &Path, into: &str, tip: &str) -> Result<Option<String>> {
     let range = format!("{tip}..{into}");
     let line = git(at, repo, &["rev-list", "--first-parent", "--ancestry-path", "--reverse", &range, "--"])?;
@@ -229,4 +228,79 @@ pub fn brings_base(at: &Runner, repo: &Path, c: &Commit, base_at: &str) -> Resul
         }
     }
     Ok(false)
+}
+
+/// What changed from commit `from` to commit `to` (two ids), by git's entries alone and in
+/// git's order: no text is read. One git call. [`window`] reads the texts of a part of it.
+pub fn changed(at: &Runner, repo: &Path, from: &str, to: &str) -> Result<Vec<Raw>> {
+    Ok(raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", from, to], &[])?)))
+}
+
+/// The first of `entries`, up to `most_files` of them and as many as their texts fit in
+/// `most_bytes` (at least one), each with its texts and counts. **A blob's size is asked
+/// before it is read**: a change with a side over the size limit is not read at all, and is
+/// listed by its path and state without texts or counts (`uncounted`), as uncommitted work
+/// over the limit is, and so is one with a side that is not UTF-8 and not binary (a text is
+/// shown as it is or not at all). An object that is not there fails the window. Two git
+/// calls: the sizes, then the texts.
+pub fn window(at: &Runner, repo: &Path, entries: &[Raw], most_files: usize, most_bytes: u64) -> Result<Vec<FileChange>> {
+    let entries = &entries[..entries.len().min(most_files)];
+    let specs: Vec<String> = entries.iter().flat_map(texted).collect();
+    let sizes: HashMap<String, Option<u64>> = specs.iter().cloned().zip(blob_sizes(at, repo, &specs)?).collect();
+    let mut taken = Vec::new();
+    let mut bytes = 0u64;
+    for f in entries {
+        let sides = texted(f).iter().map(|id| sizes.get(id).copied().flatten().ok_or_else(|| missing(id))).collect::<Result<Vec<u64>>>()?;
+        let large = sides.iter().any(|n| *n > MAX_TEXT as u64);
+        let cost = if large { 0 } else { sides.iter().sum() };
+        if !taken.is_empty() && bytes + cost > most_bytes {
+            break;
+        }
+        bytes += cost;
+        taken.push((f, large));
+    }
+    let read: Vec<String> = taken.iter().filter(|(_, large)| !large).flat_map(|(f, _)| texted(f)).collect();
+    let texts: HashMap<String, Vec<u8>> = read.iter().cloned().zip(blobs(at, repo, &read)?).map(|(id, b)| Ok((id.clone(), b.ok_or_else(|| missing(&id))?))).collect::<Result<_>>()?;
+    let text = |k: usize, f: &Raw| f.texted(k).then(|| texts[&f.ids[k]].clone());
+    Ok(taken
+        .into_iter()
+        .filter_map(|(f, large)| {
+            if large {
+                return Some(named(f, None));
+            }
+            let (b, a) = (text(0, f), text(1, f));
+            // What is shown is what was read: a text that is not UTF-8 is shown as none.
+            if [&b, &a].into_iter().flatten().any(|t| !shown(t)) {
+                return Some(named(f, None));
+            }
+            change(f.clone(), b, a)
+        })
+        .collect())
+}
+
+/// A read that failed: an object a change names that this repository does not have.
+fn missing(id: &str) -> Error {
+    Error::Git(format!("object {id} is not in the repository"))
+}
+
+/// What commit `hash` (an id) changed, as git reads one commit's change: against its first
+/// parent, and a root's against nothing (`--root`, whatever the repository's hash). One git
+/// call; entries alone, as [`changed`] gives them.
+pub fn changed_in(at: &Runner, repo: &Path, hash: &str) -> Result<Vec<Raw>> {
+    Ok(raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", hash], &[])?)))
+}
+
+/// The newest commits of `from..to` (two ids, first parent), newest first, at most `most`.
+pub fn newest(at: &Runner, repo: &Path, from: &str, to: &str, most: usize) -> Result<Vec<Named>> {
+    let not = format!("^{from}");
+    log(at, repo, &["-n", &most.to_string(), "--end-of-options", to, &not])
+}
+
+
+/// Whether commit `hash` is one of `from..to` (two ids, first parent), however far back: git
+/// lists the range newest first and the list is read as it comes, one id held at a time, and
+/// left as soon as `hash` is in it.
+pub fn in_range(at: &Runner, repo: &Path, from: &str, to: &str, hash: &str) -> Result<bool> {
+    let not = format!("^{from}");
+    run_until(at, repo, &["rev-list", "--first-parent", "--end-of-options", to, &not, "--"], |id| id == hash)
 }

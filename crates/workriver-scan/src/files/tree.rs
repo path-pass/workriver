@@ -17,19 +17,21 @@ pub struct Module {
     pub children: Option<Vec<Module>>,
 }
 
-/// The repository's files at HEAD as a tree of folders, with line counts.
+/// The repository's files at HEAD as a tree of folders, with line counts: `repo` is its top
+/// folder, and nothing above it is read.
 pub fn tree(at: &Runner, repo: &Path) -> Result<Module> {
-    let top = toplevel(at, repo)?;
+    let top = repo;
+    git(at, top, &["rev-parse", "--git-dir"])?;
     let name = top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut root = Module { name, children: Some(vec![]), ..Default::default() };
-    if !has_rev(at, &top, "HEAD") {
+    if !has_rev(at, top, "HEAD") {
         return Ok(root);
     }
     // `git grep -c ''` counts lines of every text file at HEAD in one go: "HEAD:path\0count\n"
     // each. A path may carry a line break, a count never does: split at the NULs, then each
     // count from the next path at its line break.
     let mut loc = HashMap::new();
-    let out = String::from_utf8_lossy(&run(at, &top, &["grep", "-I", "-z", "-c", "", "HEAD", "--"], &[1])?).into_owned();
+    let out = String::from_utf8_lossy(&run(at, top, &["grep", "-I", "-z", "-c", "", "HEAD", "--"], &[1])?).into_owned();
     let mut parts = out.split('\0');
     let mut path = parts.next().unwrap_or_default();
     for part in parts {
@@ -37,7 +39,7 @@ pub fn tree(at: &Runner, repo: &Path) -> Result<Module> {
         loc.insert(path.strip_prefix("HEAD:").unwrap_or(path).to_string(), n.parse().unwrap_or(0));
         path = next;
     }
-    for path in split0(&run(at, &top, &["ls-tree", "-r", "--name-only", "-z", "HEAD"], &[])?) {
+    for path in split0(&run(at, top, &["ls-tree", "-r", "--name-only", "-z", "HEAD"], &[])?) {
         let n = loc.get(&path).copied().unwrap_or(0);
         insert(&mut root, &path, n);
     }
