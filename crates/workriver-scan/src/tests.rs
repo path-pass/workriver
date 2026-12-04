@@ -1168,8 +1168,8 @@ fn a_window_of_a_diff_reads_only_its_own_texts() {
     assert_eq!(window(&at, repo, &list, 10, 0).unwrap().len(), 1);
 }
 
-/// A commit's own change is against its first parent, or the empty tree for a root commit;
-/// the newest commits of a range, newest first, at most as many as asked.
+/// A commit's own change is against its first parent, a root commit's against nothing; the
+/// newest commits of a range, newest first, at most as many as asked.
 #[test]
 fn a_commits_parent_and_the_newest_of_a_range() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1186,10 +1186,272 @@ fn a_commits_parent_and_the_newest_of_a_range() {
         sh(repo, &["commit", "-q", "-am", &format!("c{n}")]);
         made.push(resolve(&at, repo, "HEAD").unwrap());
     }
-    assert_eq!(first_parent(&at, repo, &made[0]).unwrap(), root);
-    let empty = first_parent(&at, repo, &root).unwrap();
-    assert_eq!(changed(&at, repo, &empty, &root).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    assert_eq!(changed_in(&at, repo, &made[0]).unwrap(), changed(&at, repo, &root, &made[0]).unwrap());
+    assert_eq!(changed_in(&at, repo, &root).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
     let got: Vec<String> = newest(&at, repo, &root, &made[4], 3).unwrap().into_iter().map(|n| n.hash).collect();
     assert_eq!(got, [made[4].clone(), made[3].clone(), made[2].clone()]);
     assert_eq!(newest(&at, repo, &root, &made[4], 10).unwrap().len(), 5);
+}
+
+/// A stand-in for ssh that runs each command here and watches it: every command, one line
+/// each, in `ran`; what each `cat-file --batch` was asked to read, in `read`.
+fn watching(dir: &Path) -> (Runner, std::path::PathBuf, std::path::PathBuf) {
+    let (ran, read) = (dir.join("ran.log"), dir.join("read.log"));
+    let script = format!(
+        "while [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nprintf '%s\\n' \"$1\" >> '{}'\ncase \"$1\" in *\"'--batch'\"*) tee -a '{}' | sh -c \"$1\";; *) exec sh -c \"$1\";; esac\n",
+        ran.display(),
+        read.display()
+    );
+    let fake = fake_ssh(dir, &script);
+    (Runner::Ssh { program: "/bin/sh".into(), options: vec![fake, "-o".into(), "BatchMode=yes".into()], target: "box".into() }, ran, read)
+}
+
+fn lines(p: &Path) -> Vec<String> {
+    std::fs::read_to_string(p).unwrap_or_default().lines().map(str::to_string).collect()
+}
+
+/// The read is bound to the place itself, whatever its path holds: a place inside a folder
+/// whose name has a colon, with no repository of its own, reads nothing of the repository
+/// around it; a place with an empty .git is none either. A linked work tree and a bare
+/// repository are places, here and over ssh.
+#[test]
+fn a_place_is_read_as_itself_whatever_its_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outer = tmp.path().join("with:colon");
+    std::fs::create_dir(&outer).unwrap();
+    sh(&outer, &["init", "-q", "-b", "main"]);
+    write(&outer, "a.txt", "one\n");
+    sh(&outer, &["add", "."]);
+    sh(&outer, &["commit", "-q", "-m", "base"]);
+    let head = resolve(&Runner::Local, &outer, "main").unwrap();
+    let inner = outer.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    let empty = outer.join("empty");
+    std::fs::create_dir_all(empty.join(".git")).unwrap();
+    sh(&outer, &["worktree", "add", "-q", "-b", "w", tmp.path().join("linked:tree").to_str().unwrap()]);
+    let bare = tmp.path().join("bare:repo.git");
+    assert!(Command::new("git").args(["clone", "-q", "--bare"]).arg(&outer).arg(&bare).status().unwrap().success());
+    let (ssh, _, _) = watching(tmp.path());
+    for at in [Runner::Local, ssh] {
+        assert!(resolve(&at, &inner, "main").is_err(), "{at:?}");
+        assert!(resolve(&at, &empty, "main").is_err(), "{at:?}");
+        assert!(tree(&at, &inner).is_err(), "{at:?}");
+        assert!(patch_ids(&at, &inner, std::slice::from_ref(&head)).map_or(true, |ids| ids.is_empty()), "{at:?}");
+        assert_eq!(resolve(&at, &tmp.path().join("linked:tree"), "w").unwrap(), head);
+        assert_eq!(resolve(&at, &bare, "main").unwrap(), head);
+        assert_eq!(std::fs::canonicalize(toplevel(&at, &inner).unwrap()).unwrap(), std::fs::canonicalize(&outer).unwrap());
+    }
+}
+
+/// Objects are read as they are: a replacement ref made between two reads changes nothing
+/// of what two fixed ids give.
+#[test]
+fn objects_are_read_as_they_are() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    write(repo, "b.txt", "two\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "b"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    let before = changed(&at, repo, &from, &to).unwrap();
+    sh(repo, &["switch", "-q", "--orphan", "other"]);
+    write(repo, "0.txt", "zero\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "other"]);
+    sh(repo, &["replace", &to, "HEAD"]);
+    assert_eq!(changed(&at, repo, &from, &to).unwrap(), before);
+    assert_eq!(resolve(&at, repo, &to).unwrap(), to);
+}
+
+/// A bound counts what is returned: a text that is not valid UTF-8 is not shown as text (its
+/// path and state, omitted), never converted with losses.
+#[test]
+fn a_text_that_is_not_utf8_is_omitted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    std::fs::write(repo.join("latin1.txt"), [b'c', b'a', b'f', 0xe9, b'\n']).unwrap();
+    write(repo, "a.txt", "one\ntwo\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "two"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    let got = window(&at, repo, &changed(&at, repo, &from, &to).unwrap(), 10, 1 << 20).unwrap();
+    let shape: Vec<_> = got.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.uncounted, f.after.as_deref())).collect();
+    assert_eq!(shape, [("a.txt", "M", false, Some("one\ntwo\n")), ("latin1.txt", "A", true, None)]);
+}
+
+/// An upstream that does not resolve is no upstream: a tracking branch pruned since, and the
+/// squash is still found on the local base.
+#[test]
+fn a_pruned_upstream_is_no_upstream() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "shared.rs", "a\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    sh(repo, &["remote", "add", "origin", "https://example.invalid/r.git"]);
+    sh(repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    sh(repo, &["branch", "-q", "--set-upstream-to=origin/main", "main"]);
+    let at = Runner::Local;
+    let fork = resolve(&at, repo, "main").unwrap();
+    sh(repo, &["switch", "-q", "-c", "f"]);
+    write(repo, "f1.rs", "1\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "One"]);
+    sh(repo, &["switch", "-q", "main"]);
+    sh(repo, &["merge", "-q", "--squash", "f"]);
+    sh(repo, &["commit", "-q", "-m", "squashed"]);
+    let squash = resolve(&at, repo, "main").unwrap();
+    sh(repo, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    assert_eq!(squashed(&at, repo, "main", "f", &fork).unwrap(), Some(("main".into(), squash)));
+}
+
+/// A failed read is never an answer: an object the diff needs that is not there fails the
+/// window, instead of a file shown as too large or as empty.
+#[test]
+fn a_missing_object_fails_the_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    write(repo, "a.txt", "one\ntwo\n");
+    sh(repo, &["commit", "-q", "-am", "two"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    let list = changed(&at, repo, &from, &to).unwrap();
+    let id = &list[0].ids[1];
+    std::fs::remove_file(repo.join(".git/objects").join(&id[..2]).join(&id[2..])).unwrap();
+    assert!(window(&at, repo, &list, 10, 1 << 20).is_err());
+}
+
+/// The bound is on what is read, not only on what is returned: a window asks git for the
+/// texts of its own files and no other, and never for a side over the size limit.
+#[test]
+fn a_window_reads_only_its_own_blobs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("r");
+    std::fs::create_dir(&repo).unwrap();
+    sh(&repo, &["init", "-q", "-b", "main"]);
+    write(&repo, "a.txt", "one\n");
+    sh(&repo, &["add", "."]);
+    sh(&repo, &["commit", "-q", "-m", "base"]);
+    write(&repo, "a.txt", "one\ntwo\n");
+    std::fs::write(repo.join("big.txt"), vec![b'a'; 512 * 1024 + 1]).unwrap();
+    write(&repo, "c.txt", "c\n");
+    write(&repo, "d.txt", "d\n");
+    sh(&repo, &["add", "."]);
+    sh(&repo, &["commit", "-q", "-m", "four"]);
+    let (at, _, read) = watching(tmp.path());
+    let (from, to) = (resolve(&at, &repo, "HEAD~1").unwrap(), resolve(&at, &repo, "HEAD").unwrap());
+    let list = changed(&at, &repo, &from, &to).unwrap();
+    let got = window(&at, &repo, &list, 3, 1 << 20).unwrap();
+    assert_eq!(got.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt", "big.txt", "c.txt"]);
+    let want: Vec<String> = [&list[0].ids[0], &list[0].ids[1], &list[2].ids[1]].into_iter().cloned().collect();
+    assert_eq!(lines(&read), want, "the texts of a.txt and c.txt, nothing of big.txt or d.txt");
+}
+
+/// Whether a commit is of a range is the range's answer however old the commit is, read as
+/// a stream: the oldest of a range is, the commit it starts from and one off its first-parent
+/// line are not.
+#[test]
+fn a_commit_is_of_its_range_however_old() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "0\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "root"]);
+    let at = Runner::Local;
+    let from = resolve(&at, repo, "HEAD").unwrap();
+    sh(repo, &["switch", "-q", "-c", "side"]);
+    write(repo, "s.txt", "s\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "side"]);
+    let side = resolve(&at, repo, "HEAD").unwrap();
+    sh(repo, &["switch", "-q", "main"]);
+    let mut made = vec![];
+    for n in 1..=30 {
+        write(repo, "a.txt", &format!("{n}\n"));
+        sh(repo, &["commit", "-q", "-am", &format!("c{n}")]);
+        made.push(resolve(&at, repo, "HEAD").unwrap());
+    }
+    sh(repo, &["merge", "-q", "--no-edit", "side"]);
+    let to = resolve(&at, repo, "HEAD").unwrap();
+    assert!(in_range(&at, repo, &from, &to, &made[0]).unwrap());
+    assert!(in_range(&at, repo, &from, &to, &to).unwrap());
+    assert!(!in_range(&at, repo, &from, &to, &from).unwrap());
+    assert!(!in_range(&at, repo, &from, &to, &side).unwrap(), "not on the first-parent line");
+}
+
+/// A root commit's change is read as git reads a root, whatever the hash: in a SHA-256
+/// repository too; a merge's against its first parent.
+#[test]
+fn a_root_commits_change_is_read_as_git_reads_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main", "--object-format=sha256"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "root"]);
+    let at = Runner::Local;
+    let root = resolve(&at, repo, "HEAD").unwrap();
+    assert_eq!(root.len(), 64);
+    assert_eq!(changed_in(&at, repo, &root).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    sh(repo, &["switch", "-q", "-c", "side"]);
+    write(repo, "s.txt", "s\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "side"]);
+    sh(repo, &["switch", "-q", "main"]);
+    write(repo, "m.txt", "m\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "main"]);
+    sh(repo, &["merge", "-q", "--no-edit", "side"]);
+    let merge = resolve(&at, repo, "HEAD").unwrap();
+    assert_eq!(changed_in(&at, repo, &merge).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["s.txt"]);
+}
+
+/// A stored name is turned into an id once, and only the id is used after: every git call
+/// that names the base is a `rev-parse`, and all of them come before any other call.
+#[test]
+fn a_stored_name_is_used_only_to_find_its_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("r");
+    std::fs::create_dir(&repo).unwrap();
+    sh(&repo, &["init", "-q", "-b", "trunk"]);
+    write(&repo, "shared.rs", "a\n");
+    sh(&repo, &["add", "."]);
+    sh(&repo, &["commit", "-q", "-m", "base"]);
+    let fork = resolve(&Runner::Local, &repo, "trunk").unwrap();
+    sh(&repo, &["switch", "-q", "-c", "f"]);
+    write(&repo, "f1.rs", "1\n");
+    sh(&repo, &["add", "."]);
+    sh(&repo, &["commit", "-q", "-m", "One"]);
+    let tip = resolve(&Runner::Local, &repo, "f").unwrap();
+    sh(&repo, &["switch", "-q", "trunk"]);
+    sh(&repo, &["merge", "-q", "--no-ff", "--no-edit", "f"]);
+    let (at, ran, _) = watching(tmp.path());
+    let only_to_find = |what: &str| {
+        let calls = lines(&ran);
+        let first_other = calls.iter().position(|c| !c.contains("'rev-parse'")).unwrap_or(calls.len());
+        for (k, c) in calls.iter().enumerate().filter(|(_, c)| c.contains("trunk")) {
+            assert!(c.contains("'rev-parse'") && k < first_other, "{what}: {c}");
+        }
+        std::fs::remove_file(&ran).unwrap();
+    };
+    base_before(&at, &repo, "trunk", &tip).unwrap();
+    only_to_find("base_before");
+    squashed(&at, &repo, "trunk", "f", &fork).unwrap();
+    only_to_find("squashed");
 }

@@ -101,14 +101,19 @@ const NAMED_PATHS: usize = 50;
 pub fn squashed(at: &Runner, repo: &Path, base: &str, branch: &str, fork: &str) -> Result<Option<(String, String)>> {
     let changed = |a: &str, b: &str| -> Result<std::collections::HashSet<String>> { Ok(split0(&run(at, repo, &["diff", "--name-only", "--no-renames", "-z", a, b, "--"], &[])?).collect()) };
     // Stored refs as the ids `resolve` verified; a name that resolved is no option either.
+    // An upstream that does not resolve is no upstream; its name is asked only of one that does.
     let (base_id, branch, fork) = (resolve(at, repo, base)?, resolve(at, repo, branch)?, resolve(at, repo, fork)?);
+    let up = format!("{base}@{{upstream}}");
+    let upstream_id = resolve(at, repo, &up).ok();
+    let upstream = match upstream_id {
+        Some(_) => String::from_utf8_lossy(&run(at, repo, &["rev-parse", "--abbrev-ref", &up], &[])?).trim().to_string(),
+        None => String::new(),
+    };
     let (branch, fork) = (branch.as_str(), fork.as_str());
     let mine = changed(fork, branch)?;
     if mine.is_empty() {
         return Ok(None);
     }
-    let upstream = String::from_utf8_lossy(&run(at, repo, &["rev-parse", "--abbrev-ref", &format!("{base}@{{upstream}}")], &[128])?).trim().to_string();
-    let upstream_id = (!upstream.is_empty()).then(|| resolve(at, repo, &upstream)).transpose()?;
     for (into, id) in [(base, Some(base_id)), (upstream.as_str(), upstream_id)].into_iter().filter_map(|(n, id)| Some((n, id?))) {
         if !changed(&id, branch)?.is_disjoint(&mine) {
             continue;
@@ -129,9 +134,10 @@ pub fn squashed(at: &Runner, repo: &Path, base: &str, branch: &str, fork: &str) 
 /// A commit's patch id (`git patch-id --stable`): the same for the same change after a
 /// rebase, when its hash is another. Empty for a commit that changes nothing.
 pub fn patch_id(at: &Runner, repo: &Path, hash: &str) -> Result<String> {
-    // Two gits and a pipe: through a shell, here as over ssh. The arguments are quoted.
-    let script = format!("env {} git --no-optional-locks -C {} show --format= --end-of-options {} -- | git patch-id --stable", quote(&ceiling(repo)), quote(&repo.to_string_lossy()), quote(hash));
-    let out = at.command(&["sh", "-c", &script]).output()?;
+    // Two gits and a pipe: through a shell, here as over ssh; the place and the hash are its
+    // arguments, never part of its text.
+    let script = format!("{BOUND}; $G show --format= --end-of-options \"$1\" -- | git patch-id --stable");
+    let out = at.command(&["sh", "-c", &script, "sh", &repo.to_string_lossy(), hash]).output()?;
     if !out.status.success() {
         return Err(Error::Git(format!("git patch-id of {hash} in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim())));
     }
@@ -144,10 +150,11 @@ pub fn patch_ids(at: &Runner, repo: &Path, hashes: &[String]) -> Result<HashMap<
     if hashes.is_empty() {
         return Ok(HashMap::new());
     }
-    let list: Vec<String> = hashes.iter().map(|h| quote(h)).collect();
-    let script = format!("env {} git --no-optional-locks -C {} log --no-walk=unsorted -p --no-color --format='commit %H' --end-of-options {} -- | git patch-id --stable", quote(&ceiling(repo)), quote(&repo.to_string_lossy()), list.join(" "));
+    let script = format!("{BOUND}; $G log --no-walk=unsorted -p --no-color --format='commit %H' --end-of-options \"$@\" -- | git patch-id --stable");
+    let repo_s = repo.to_string_lossy();
+    let words: Vec<&str> = ["sh", "-c", &script, "sh", &repo_s].into_iter().chain(hashes.iter().map(String::as_str)).collect();
     CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let out = at.command(&["sh", "-c", &script]).output()?;
+    let out = at.command(&words).output()?;
     if !out.status.success() {
         return Err(Error::Git(format!("git patch-id in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim())));
     }

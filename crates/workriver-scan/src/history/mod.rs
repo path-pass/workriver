@@ -15,9 +15,9 @@ pub use branches::*;
 pub use commits::*;
 
 /// The top folder of the work tree `path` is in; an error if it is not in one. The one call
-/// that looks above `path` (no `ceiling`): it finds the place, which every read then stays in.
+/// that is not bound to its place (`BOUND`): it finds the place, which every read then is.
 pub fn toplevel(at: &Runner, path: &Path) -> Result<PathBuf> {
-    let out = exec(at, path, &["rev-parse", "--show-toplevel"], &[], None, None)?;
+    let out = exec(at, path, &["rev-parse", "--show-toplevel"], &[], None, false)?;
     Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
 }
 

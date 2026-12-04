@@ -2590,13 +2590,16 @@ fn many(dir: &Path, name: &str, n: usize, size: usize, message: &str) {
 
 /// One request reads a bounded amount: a page holds at most 4 MiB of text (one file at
 /// least), a file over the size limit of a text keeps its path and state with its text
-/// omitted, and the commits listed are the newest 200, saying that more are there.
+/// omitted, a text that is not UTF-8 is not shown as text (what is counted is what is
+/// returned), and the commits listed are the newest 200, saying that more are there, while
+/// any of the line's commits can still be read.
 #[test]
 fn one_request_reads_a_bounded_amount() {
     let (fx, s, user) = served();
     let r = repo(&fx);
     git(&r.dir, &["switch", "-q", "feat/x"]);
     std::fs::write(r.dir.join("big.txt"), "y\n".repeat(300 * 1024)).unwrap();
+    std::fs::write(r.dir.join("latin1.txt"), vec![0xe9; 400 * 1024]).unwrap();
     many(&r.dir, "half", 10, 500 * 1024, "ten files of 500 KiB");
     for k in 0..200 {
         git(&r.dir, &["commit", "-q", "--allow-empty", "-m", &format!("empty {k}")]);
@@ -2605,7 +2608,7 @@ fn one_request_reads_a_bounded_amount() {
     let path = format!("/api/lines/{}/diff", fx.line.as_str());
     let first = ok(get(s.port, &path, &user));
     let n = first["files"]["items"].as_array().unwrap().len();
-    assert!(n < 13 && first["files"]["next"].is_string(), "{n} files on the first page");
+    assert!(n < 14 && first["files"]["next"].is_string(), "{n} files on the first page");
     let mut texts = 0;
     let mut files = Vec::new();
     let mut after: Option<String> = None;
@@ -2625,14 +2628,16 @@ fn one_request_reads_a_bounded_amount() {
             _ => break,
         }
     }
-    assert_eq!(files.len(), 13, "a.txt, b.txt, big.txt and the ten");
+    assert_eq!(files.len(), 14, "a.txt, b.txt, big.txt, latin1.txt and the ten");
     assert_eq!(texts, 10 * 500 * 1024 + "1\n".len() + "1\n2\n".len() + "b\n".len());
     let big = files.iter().find(|f| f["path"] == json!("big.txt")).unwrap();
     assert_eq!((big["status"].clone(), big["omitted"].clone(), big["after"].clone()), (json!("A"), json!(true), Value::Null), "{big}");
+    let latin1 = files.iter().find(|f| f["path"] == json!("latin1.txt")).unwrap();
+    assert_eq!((latin1["status"].clone(), latin1["omitted"].clone(), latin1["after"].clone()), (json!("A"), json!(true), Value::Null), "{latin1}");
     assert_eq!(first["commits"].as_array().unwrap().len(), 200);
     assert_eq!(first["more_commits"], json!(true));
-    let a = get(s.port, &format!("{path}?commit={}", r.c1), &user);
-    assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "an older commit than those listed");
+    let old = ok(get(s.port, &format!("{path}?commit={}", r.c1), &user));
+    assert_eq!((old["commit"].clone(), paths(&old["files"])), (json!(r.c1), vec!["a.txt".to_string()]), "an older commit than those listed is the line's still");
 }
 
 /// Rule 4 with git's own paths: a position names the place in the diff's list, not a path, so

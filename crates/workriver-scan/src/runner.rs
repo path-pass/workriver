@@ -133,23 +133,31 @@ pub(crate) fn run(at: &Runner, dir: &Path, args: &[&str], ok: &[i32]) -> Result<
 
 /// The same, with `input` on git's stdin.
 pub(crate) fn run_with(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>) -> Result<Vec<u8>> {
-    exec(at, dir, args, ok, input, Some(&ceiling(dir)))
+    exec(at, dir, args, ok, input, true)
 }
 
-/// `GIT_CEILING_DIRECTORIES=` the folder above `dir`: **a read happens in its place and
-/// nowhere above it**. A place that is no repository (its `.git` gone) inside another
-/// repository is then not a repository, instead of being read as that other one. Every git
-/// call of this crate has it but `toplevel`'s, which finds the place a path is in.
-pub(crate) fn ceiling(dir: &Path) -> String {
-    format!("GIT_CEILING_DIRECTORIES={}", dir.parent().map(|p| p.to_string_lossy()).unwrap_or_default())
-}
+/// **A read happens in its place and nowhere above it**: git is bound to the place itself
+/// (`--git-dir`), never left to look for a repository from there. The place is one when it
+/// holds its own `.git` (a folder, or a linked work tree's file) or is a bare repository: this
+/// shell decides which in the place, here as over ssh, and git refuses anything else as no
+/// repository. It leaves git with its options in `$G`, for a script that goes on with the
+/// place as `$1` (shifted away) and its own words after. **Objects are read as they are**
+/// (`--no-replace-objects`): a replacement ref changes nothing of what two ids give.
+pub(crate) const BOUND: &str = r#"cd -- "$1" || exit 128; shift; if [ -e .git ]; then G="git --no-optional-locks --no-replace-objects --git-dir=.git --work-tree=."; else G="git --no-optional-locks --no-replace-objects --git-dir=."; fi"#;
 
-/// Runs git in `dir`, under `ceiling` when one is given (through `env`, here as over ssh).
-pub(crate) fn exec(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>, ceiling: Option<&str>) -> Result<Vec<u8>> {
-    let dir_s = dir.to_string_lossy();
-    let mut words: Vec<&str> = ceiling.map(|c| vec!["env", c]).unwrap_or_default();
-    words.extend(["git", "--no-optional-locks", "-C", &dir_s]);
+/// The words that run git with `args` in `dir`: bound to the place ([`BOUND`]), or, for
+/// `toplevel` alone, which finds the place a path is in, from there.
+fn words<'a>(dir: &'a str, args: &[&'a str], bound: &'a str) -> Vec<&'a str> {
+    let mut words = if bound.is_empty() { vec!["git", "--no-optional-locks", "--no-replace-objects", "-C", dir] } else { vec!["sh", "-c", bound, "sh", dir] };
     words.extend_from_slice(args);
+    words
+}
+
+/// Runs git in `dir`, bound to it as a place ([`BOUND`]) or not.
+pub(crate) fn exec(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>, bound: bool) -> Result<Vec<u8>> {
+    let dir_s = dir.to_string_lossy();
+    let script = format!("{BOUND}; exec $G \"$@\"");
+    let words = words(&dir_s, args, if bound { &script } else { "" });
     let started = std::time::Instant::now();
     CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut cmd = at.command(&words);
@@ -177,4 +185,37 @@ pub(crate) fn exec(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Op
 
 pub(crate) fn git(at: &Runner, dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&run(at, dir, args, &[])?).into_owned())
+}
+
+/// Runs git in its place ([`BOUND`]) and reads its output line by line until `hit` says one
+/// is what was looked for: then git is ended and the answer is yes. Nothing is held but the
+/// line read. To the end without a hit, git's own end decides: no, or its failure.
+pub(crate) fn run_until(at: &Runner, dir: &Path, args: &[&str], mut hit: impl FnMut(&str) -> bool) -> Result<bool> {
+    use std::io::BufRead;
+    let dir_s = dir.to_string_lossy();
+    let script = format!("{BOUND}; exec $G \"$@\"");
+    CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut child = at.command(&words(&dir_s, args, &script)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    let stderr = child.stderr.take().expect("piped");
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::BufReader::new(stderr), &mut text);
+        text
+    });
+    let mut lines = std::io::BufReader::new(child.stdout.take().expect("piped"));
+    let mut line = String::new();
+    while lines.read_line(&mut line)? > 0 {
+        if hit(line.trim_end_matches('\n')) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(true);
+        }
+        line.clear();
+    }
+    let status = child.wait()?;
+    let err = errors.join().unwrap_or_default();
+    if !status.success() {
+        return Err(Error::Git(format!("git {} in {}: {}", args.join(" "), dir.display(), err.trim())));
+    }
+    Ok(false)
 }

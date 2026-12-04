@@ -30,8 +30,8 @@ use crate::work::{self, Page, anchor_gone};
 pub const FILES_PER_PAGE: u32 = 50;
 /// How many bytes of text a page holds at most; a page holds one file at least.
 pub const PAGE_BYTES: u64 = 4 << 20;
-/// How many of the line's commits an answer lists, the newest; a commit asked for is one of
-/// them.
+/// How many of the line's commits an answer lists, the newest; any of the line's commits can
+/// be asked for.
 pub const COMMITS_LISTED: usize = 200;
 
 /// Where a reading of a line's diff is: the two commits it is read between, and how many of
@@ -54,8 +54,7 @@ pub struct Diff {
     /// [`COMMITS_LISTED`]; `more_commits` when older ones are not listed.
     pub commits: Vec<Named>,
     pub more_commits: bool,
-    /// The changed files with their texts: from `from` to `to`, or the commit's against its
-    /// first parent.
+    /// The changed files with their texts: from `from` to `to`, or the commit's own change.
     pub files: Page<FileChange, DiffAt>,
 }
 
@@ -82,16 +81,18 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
     let more_commits = commits.len() > COMMITS_LISTED;
     commits.truncate(COMMITS_LISTED);
-    // A commit's own change is between its first parent and it, as the line's is between
-    // `from` and `to`: one way to read either.
-    let (older, newer) = match commit {
-        None => (from.clone(), to.clone()),
+    // A commit is of the line when it is in the line's range, however old: the range decides,
+    // not the commits listed. Its change is read as git reads one commit's.
+    let entries = match commit {
+        None => scan::changed(&git, repo, &from, &to),
         Some(h) => {
-            let one = commits.iter().find(|n| n.hash == h).ok_or_else(|| Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of the commits listed of line {id}")).with("line", id).with("commit", h)))?;
-            (scan::first_parent(&git, repo, &one.hash).map_err(unreadable)?, one.hash.clone())
+            if !scan::in_range(&git, repo, &from, &to, h).map_err(unreadable)? {
+                return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
+            }
+            scan::changed_in(&git, repo, h)
         }
-    };
-    let entries = scan::changed(&git, repo, &older, &newer).map_err(unreadable)?;
+    }
+    .map_err(unreadable)?;
     let given = at.map_or(0, |p| p.given) as usize;
     let rest = entries.get(given..).ok_or_else(anchor_gone)?;
     let items = scan::window(&git, repo, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
