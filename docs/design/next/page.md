@@ -2237,7 +2237,8 @@ a stand-in for the page's part, which P1 builds:
 `a_refusing_daemon_does_not_make_the_client_loop`;
 `the_limit_of_one_sign_in_is_per_start_of_the_daemon`;
 `only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in`;
-`closing_the_page_ends_what_it_was_waiting_for`; `a_burst_of_navigations_makes_no_threads`. Decision 146's first check:
+`closing_the_page_ends_what_it_was_waiting_for`; `a_burst_of_navigations_makes_no_threads`;
+`a_slow_sign_in_page_is_signed_in_once_it_is_the_document` (C2's second review). Decision 146's first check:
 `the_pane_is_a_second_view_of_the_window`. Measured in the window, by the report's method: memory after load and
 idle, and idle CPU (decision 148).
 
@@ -2247,7 +2248,8 @@ counter; each with its allowed call, which must arrive once, and its refused cal
 must arrive never.** `the_daemons_page_reaches_no_command` (it tries the call itself, not
 only looks for the interface); `only_the_bundled_terminal_document_reaches_the_pty` (another
 label, another bundled document, a frame, a redirect, a new window, a second start's
-arguments); `only_the_service_document_reaches_the_start`; `the_registered_commands_are_these_seven_and_the_capabilities_these_two`;
+arguments); `only_the_service_document_reaches_the_start`; `the_registered_commands_are_these_eight_and_the_capabilities_these_two`;
+`a_command_from_its_view_with_another_document_is_refused_by_its_handler`;
 `the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked` (the two views'
 real frames in the packaged window, a height past the window clamped);
 `the_terminal_view_navigates_nowhere`; `open_takes_no_program`; `the_client_listens_on_nothing`;
@@ -2255,7 +2257,14 @@ real frames in the packaged window, a height past the window clamped);
 under the marker and under an agent's token); `what_the_far_side_prints_changes_no_clipboard_opens_nothing_and_titles_nothing`
 (OSC 52, OSC 8, a title, from a script standing for an ssh's far side) beside
 `the_users_copy_and_paste_work`; `it_is_a_login_shell_with_a_terminal`; `resize_reaches_the_shell`;
-`the_shell_ends_with_the_client`; CJK input and paste, by hand.
+`the_shell_ends_with_the_client`; `an_input_methods_committed_text_reaches_the_shell` (the
+composition as AppKit gives it to the view); `the_page_view_has_no_screen_time_controller`
+(client.md 2). The packaged application is the `.app` built
+with the test feature, its executable given to the tests (`WR_DESKTOP_EXE`). Without a
+window: `tests/pty.rs` (the shell's handle, reaping, open and close in sequence, the
+environment without `SHELL`) and the document's `tests/terminal.test.mjs`. By hand: the input method's own candidate window,
+the system's Copy and Paste keys with the real pasteboard, and a drag of the handle with the
+mouse (client.md 4, "How these are tested").
 
 **C3** — on a clean account: the core alone runs the service and a browser opens the
 page; the client installs after it and opens the same page; each upgrades alone.
