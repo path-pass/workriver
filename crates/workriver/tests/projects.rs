@@ -446,6 +446,30 @@ fn archive_and_restore_to_the_end() {
     assert_eq!(titles(rd::todos(&w.n, &w.user, &w.project).unwrap()), ["a", "c"]);
 }
 
+/// A rank is bounded where it is accepted, and appending (a new to-do, a restore) at the
+/// end, one above the highest open rank, never overflows.
+#[test]
+fn a_rank_beyond_the_bound_is_refused_and_appending_after_the_bound_works() {
+    let w = world();
+    let a = add_todo(&w, &w.user, "a").unwrap();
+    let b = add_todo(&w, &w.user, "b").unwrap();
+    for rank in [MOST_RANK + 1, -MOST_RANK - 1, i64::MAX, i64::MIN] {
+        match projects::rank_todo(w.n.b, &w.here, &w.user, &a, rank) {
+            Err(Error::Invalid(why)) => assert_eq!(why.code(), "rank.out_of_range", "{rank}: {why:?}"),
+            other => panic!("{rank}: {other:?} is not refused as out of range"),
+        }
+    }
+    assert_eq!(todo(&w, &a).rank, 1, "a refused rank writes nothing");
+    projects::rank_todo(w.n.b, &w.here, &w.user, &a, -MOST_RANK).unwrap();
+    projects::rank_todo(w.n.b, &w.here, &w.user, &a, MOST_RANK).unwrap();
+    projects::archive_todo(w.n.b, &w.here, &w.user, &b).unwrap();
+    let c = add_todo(&w, &w.user, "c").unwrap();
+    projects::restore_todo(w.n.b, &w.here, &w.user, &b).unwrap();
+    let order = rd::todos(&w.n, &w.user, &w.project).unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>();
+    assert_eq!(order, ["a", "c", "b"]);
+    assert_eq!((todo(&w, &c).rank, todo(&w, &b).rank), (MOST_RANK + 1, MOST_RANK + 2));
+}
+
 #[test]
 fn a_reading_of_todos_leaves_out_what_was_ranked_after_it_began() {
     let w = world();

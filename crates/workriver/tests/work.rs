@@ -118,6 +118,26 @@ fn w9_to_w12_edit_rank_lead_and_delegate_in_their_states() {
     not_allowed(w.work().rank_intent(&t.tl, &t.intent, 1));
 }
 
+/// W11 bounds a rank as W18 does (`projects::MOST_RANK`); a new intent after one ranked at
+/// the bound is made as ever.
+#[test]
+fn w11_a_rank_beyond_the_bound_is_refused() {
+    let w = World::new();
+    let id = w.intent("one");
+    for rank in [projects::MOST_RANK + 1, -projects::MOST_RANK - 1, i64::MAX, i64::MIN] {
+        match w.work().rank_intent(&w.mc, &id, rank) {
+            Err(Error::Invalid(why)) => assert_eq!(why.code(), "rank.out_of_range", "{rank}: {why:?}"),
+            other => panic!("{rank}: {other:?} is not refused as out of range"),
+        }
+    }
+    assert_eq!(intent_of(&w, &id).rank, 1, "a refused rank writes nothing");
+    w.work().rank_intent(&w.mc, &id, -projects::MOST_RANK).unwrap();
+    w.work().rank_intent(&w.mc, &id, projects::MOST_RANK).unwrap();
+    assert_eq!(intent_of(&w, &id).rank, projects::MOST_RANK);
+    let two = w.intent("two");
+    assert_eq!(intent_of(&w, &two).rank, 2);
+}
+
 #[test]
 fn w15_superseding_is_one_packet_and_the_new_teamlead_reads_the_old_intent() {
     let w = World::new();

@@ -511,6 +511,20 @@ fn added_by(p: &Principal<'_>) -> Result<AddedBy, Error> {
     }
 }
 
+/// The largest rank a request may set, either way (W11, W18): 2^52. The page reads every
+/// rank exactly (a JavaScript number is exact up to 2^53), and appending at the end of an
+/// order, one above the highest rank, has room for 2^52 appends before a rank leaves that
+/// range: it never overflows.
+pub const MOST_RANK: i64 = 1 << 52;
+
+/// `rank` as W11 and W18 accept it: within [`MOST_RANK`] either way, or refused.
+pub fn bounded_rank(row: &Row, rank: i64) -> Result<i64, Error> {
+    if rank.unsigned_abs() > MOST_RANK.unsigned_abs() {
+        return Err(Error::Invalid(Why::new("rank.out_of_range", format!("{row}: a rank is within {MOST_RANK} either way, not {rank}")).with("row", row.id).with("rank", &rank).with("most", &MOST_RANK)));
+    }
+    Ok(rank)
+}
+
 /// The number after `last`: a counter at its end is damage, never a panic.
 fn after_last(last: Option<i64>, what: &str) -> Result<i64, Error> {
     last.unwrap_or(0).checked_add(1).ok_or_else(|| Error::Fault(Fault::new(workriver_unit::FaultKind::Broken, format!("{what} is at its end"))))
@@ -610,11 +624,13 @@ pub fn edit_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>
     })
 }
 
-/// W18 `todo rank`: the to-do `open`. A new rank takes the next `ranked` number, as an
-/// intent's does (W11): a reading in rank order under way leaves it out of the rest of it.
+/// W18 `todo rank`: the to-do `open`; the rank within [`MOST_RANK`]. A new rank takes the
+/// next `ranked` number, as an intent's does (W11): a reading in rank order under way leaves
+/// it out of the rest of it.
 pub fn rank_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &TodoId, rank: i64) -> Result<(), Error> {
     todo_write(b, here, caller, id, |view, row, todo| {
         in_state(row, todo, TodoState::Open)?;
+        let rank = bounded_rank(row, rank)?;
         if todo.rank != rank {
             todo.ranked = after_last(b.last_todo_ranked(view)?, "the to-dos' rank number")?;
         }

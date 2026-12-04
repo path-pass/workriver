@@ -2077,3 +2077,27 @@ fn size_is_carried_and_shown() {
     assert_eq!(started["intent"]["size"], json!("M"));
     assert_eq!(side(started["intent"]["id"].as_str().unwrap())["size"], json!("M"));
 }
+
+/// W18 and W11 refuse a rank beyond the bound with its code; a to-do ranked at the bound
+/// leaves the project's to-dos open to adding and restoring.
+#[test]
+fn a_rank_beyond_the_bound_is_refused_and_appending_still_works() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let most = workriver::projects::MOST_RANK;
+    let list = format!("/api/projects/{p}/todos");
+    let add = |title: &str| ok(post(s.port, &list, &user, &json!({"title": title})))["todo"]["id"].as_str().unwrap().to_string();
+    let (a, b) = (add("upper"), add("restorable"));
+    for rank in [most + 1, i64::MAX, i64::MIN] {
+        let r = post(s.port, &format!("/api/todos/{a}/rank"), &user, &json!({"rank": rank}));
+        assert_eq!((r.status, r.code().as_str()), (422, "rank.out_of_range"), "{rank}: {}", r.body);
+    }
+    ok(post(s.port, &format!("/api/todos/{a}/rank"), &user, &json!({"rank": most})));
+    ok(post(s.port, &format!("/api/todos/{b}/archive"), &user, &json!({})));
+    add("normal");
+    assert_eq!(ok(post(s.port, &format!("/api/todos/{b}/restore"), &user, &json!({})))["todo"]["rank"], json!(most + 2));
+    let i = ok(post(s.port, &format!("/api/projects/{p}/intents"), fx.manager.as_str(), &json!({"title": "ranked", "goal": "g"})))["intent"]["id"].as_str().unwrap().to_string();
+    let r = post(s.port, &format!("/api/intents/{i}/rank"), &user, &json!({"rank": i64::MAX}));
+    assert_eq!((r.status, r.code().as_str()), (422, "rank.out_of_range"), "{}", r.body);
+    ok(post(s.port, &format!("/api/intents/{i}/rank"), &user, &json!({"rank": most})));
+}

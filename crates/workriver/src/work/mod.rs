@@ -581,11 +581,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// W11 `intent rank`: draft or delegated. A new rank takes the next `ranked` number: a
+    /// W11 `intent rank`: draft or delegated; the rank within `projects::MOST_RANK`, as a
+    /// to-do's (W18). A new rank takes the next `ranked` number: a
     /// reading in rank order under way leaves the intent out of the rest of it (`Page`).
     pub fn rank_intent(&self, c: &Caller<'_, B>, id: &IntentId, rank: i64) -> Result<(), Error> {
         self.page(c, id, Action::IntentRank, |unit, _, row, mut intent| {
             open(row, &intent)?;
+            let rank = projects::bounded_rank(row, rank)?;
             if intent.rank != rank {
                 intent.ranked = next(self.b.last_ranked(O, B::view(unit))?, "the intents' rank number")?;
             }
