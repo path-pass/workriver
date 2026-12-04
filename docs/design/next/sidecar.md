@@ -2923,10 +2923,17 @@ is the tests' binary in a role that only waits, unless the shape says otherwise.
 reads each shape's relation to the harness (parent, group, session, what its marker read
 gives) before it acts, and fails on a shape that is not what it says.**
 
+Every process of a shape ends through its own stop channel (the stop file, or on macOS
+the FIFO beside it for those that are `/bin/sh`), and each line it writes carries the start
+its creator read while it held the process; **the test's guards end nothing by a number**:
+what the test holds it ends by its handle, the rest through those channels (the fake
+harness and the member of its group watch a stop file of their own), and every recorded
+identity is checked gone after each test by reads that fail the test when they fail.
+
 | Shape | Is |
 |---|---|
 | `child` | A child in the harness's session and group, the marker inherited |
-| `own` | A child that leads a session of its own and whose environment cannot be read, with one process under it, started before the child became unreadable. macOS: `/bin/sleep` after a fork. Linux: the role made not dumpable |
+| `own` | A child that leads a session of its own and whose environment cannot be read, with one process under it, started before the child became unreadable. macOS: `/bin/sh` after a fork, waiting for a line of the stop channel's FIFO. Linux: the role made not dumpable |
 | `quiet` | As `own`, but it stays in the harness's session and leaves only its group |
 | `session` | A child that called `setsid`, the marker inherited |
 | `far` | `setsid`, then forked twice: parent 1, the marker inherited |

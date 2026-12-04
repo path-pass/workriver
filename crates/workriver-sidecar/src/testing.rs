@@ -503,10 +503,24 @@ pub mod program {
             let _ = writeln!(o, "{v}");
             let _ = o.flush();
         };
+        // Its stop channel (`FAKE_STOP`): a test's guard ends it by that file, never by its
+        // number.
+        if let Ok(stop) = std::env::var("FAKE_STOP") {
+            std::thread::spawn(move || {
+                loop {
+                    if Path::new(&stop).exists() {
+                        std::process::exit(0);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+        }
         // With FAKE_MEMBER it starts at once a process of its own group that outlives it, and
-        // names it in that file by pid and start time.
+        // names it in that file by pid and start time, read while it holds it; the member
+        // watches the same stop file.
         if let Ok(path) = std::env::var("FAKE_MEMBER") {
-            let mut member = Command::new("/bin/sleep").arg("60").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            let stop = std::env::var("FAKE_STOP").unwrap_or_else(|_| format!("{path}.stop"));
+            let mut member = Command::new(std::env::current_exe().unwrap()).arg("--shape").arg("wait").arg(&stop).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
             let tmp = format!("{path}.tmp");
             // Its pid and start time: whoever ends it later checks it is still this process.
             let start = crate::process::start(member.id()).map(|s| s.to_string()).unwrap_or_default();
@@ -757,10 +771,12 @@ pub mod program {
 
     /// The script `spawn` (sidecar.md 14.1.2): the shapes named one a line in the file
     /// `FAKE_SPAWN`, each started; what each is, as `shape role pid start` lines, written whole
-    /// to the file `FAKE_SPAWNED`. Every process of it waits until the file `<FAKE_SPAWNED>.stop`
-    /// exists (the test's guard ends them by it), but those whose environment is made
-    /// unreadable on macOS (`/bin/sleep`, which ends by itself after 60 s). For a `command`,
-    /// its pid, which the harness reports in a `tool` line `started`.
+    /// to the file `FAKE_SPAWNED`, each start the one its creator read while it held it (the
+    /// process itself, or its parent right after making it). Every process of it ends through
+    /// its own stop channel: the file `<FAKE_SPAWNED>.stop`, or, for those whose environment is
+    /// made unreadable on macOS (`/bin/sh`), a line of the FIFO beside it; the test's guard
+    /// uses both and signals none. For a `command`, its pid, which the harness reports in a
+    /// `tool` line `started`.
     fn spawn(session: &str) -> Vec<(Option<u32>, String)> {
         use crate::launch::MARKER;
         use crate::process::{System, Table, Var};
@@ -771,6 +787,7 @@ pub mod program {
         let (other_agent, other_tag) = others();
         let mut lines = Vec::new();
         let mut tools = Vec::new();
+        fifo(&stop);
         for (k, shape) in shapes.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate() {
             let out = format!("{spawned}.{k}");
             let mut c = Command::new(&me);
@@ -801,7 +818,7 @@ pub mod program {
             }
             for l in std::fs::read_to_string(&out).unwrap_or_default().lines() {
                 let mut w = l.split_whitespace();
-                let (Some(role), Some(pid)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok())) else { continue };
+                let (Some(role), Some(pid), Some(start)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next().and_then(|s| s.parse::<u64>().ok())) else { continue };
                 if role.ends_with('!') {
                     // Shown as it is only once its environment cannot be read any more.
                     let until = Instant::now() + Duration::from_secs(10);
@@ -810,7 +827,8 @@ pub mod program {
                     }
                 }
                 let role = role.trim_end_matches('!');
-                let start = crate::process::start(pid).unwrap_or(0);
+                // The start its creator recorded while it held it, never one read from the
+                // number now.
                 lines.push(format!("{shape} {role} {pid} {start}"));
                 if role == "command" {
                     tools.push((Some(pid), format!("{shape} {role}")));
@@ -848,8 +866,14 @@ pub mod program {
             }
             0
         };
+        // Each process's start, read while its creator holds it: this process's own, and each
+        // child's right after it is made, unreaped (`made`); a line of a process below gives
+        // its own.
+        let made: std::cell::RefCell<std::collections::HashMap<u32, u64>> = Default::default();
+        let own = crate::process::start(std::process::id()).unwrap_or(0);
+        let start_of = |p: u32| if p == std::process::id() { own } else { made.borrow().get(&p).copied().unwrap_or(0) };
         let record = |lines: &[(&str, u32)]| {
-            let text: Vec<String> = lines.iter().map(|(r, p)| format!("{r} {p}")).collect();
+            let text: Vec<String> = lines.iter().map(|(r, p)| format!("{r} {p} {}", start_of(*p))).collect();
             let tmp = format!("{out}.tmp");
             std::fs::write(&tmp, text.join("\n")).unwrap();
             std::fs::rename(&tmp, &out).unwrap();
@@ -859,7 +883,9 @@ pub mod program {
             let mut c = Command::new(&me);
             c.arg("--shape").arg(role).arg(&stop).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             env(&mut c);
-            c.spawn().unwrap().id()
+            let pid = c.spawn().unwrap().id();
+            made.borrow_mut().insert(pid, crate::process::start(pid).unwrap_or(0));
+            pid
         };
         let pid = std::process::id();
         // SAFETY: system calls on this process alone.
@@ -924,7 +950,8 @@ pub mod program {
                 let mut lines: Vec<(String, u32)> = vec![(name.to_string(), pid)];
                 for l in below.lines() {
                     let mut w = l.split_whitespace();
-                    if let (Some(r), Some(p)) = (w.next(), w.next().and_then(|p| p.parse().ok())) {
+                    if let (Some(r), Some(p), Some(st)) = (w.next(), w.next().and_then(|p| p.parse().ok()), w.next().and_then(|s| s.parse().ok())) {
+                        made.borrow_mut().insert(p, st);
                         lines.push((if r == "far" { "foreign-far".into() } else { r.to_string() }, p));
                     }
                 }
@@ -966,9 +993,10 @@ pub mod program {
                     unsafe { libc::setpgid(0, 0) };
                 }
                 let p = hidden_under(&stop);
+                made.borrow_mut().insert(p, crate::process::start(p).unwrap_or(0));
                 let (a, b) = (format!("{name}!"), format!("{name}-under!"));
                 record(&[(a.as_str(), pid), (b.as_str(), p)]);
-                become_hidden(wait)
+                become_hidden(&stop, wait)
             }
             "other" => {
                 let p = under("wait", &|c| {
@@ -990,7 +1018,7 @@ pub mod program {
                     c.env(MARKER, &other_tag);
                 });
                 record(&[("command!", pid), ("command-quiet", quiet), ("command-agent", agent), ("command-tag", tag)]);
-                become_hidden(wait)
+                become_hidden(&stop, wait)
             }
             "daemon" => {
                 let p = under("wait", &|_| {});
@@ -1015,13 +1043,28 @@ pub mod program {
     #[cfg(target_os = "macos")]
     fn hide() {}
 
-    /// A process under this one whose environment cannot be read: macOS `/bin/sleep` (it ends
-    /// by itself after 60 s), Linux the role made not dumpable.
+    /// The stop channel of the processes that cannot watch the stop file (macOS: they are
+    /// `/bin/sh`, whose environment the system withholds): a FIFO beside it, `<stop>.fifo`,
+    /// each of them waiting for a line of it (at most 60 s). The guard writes lines into it.
+    fn fifo(stop: &str) {
+        let path = std::ffi::CString::new(format!("{stop}.fifo")).unwrap();
+        // SAFETY: a path that is a valid C string.
+        unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+    }
+
+    /// A command for a process whose environment cannot be read and that ends through its
+    /// stop channel (macOS): `/bin/sh` waiting for a line of the FIFO.
+    fn hidden_sh(stop: &str) -> Command {
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c").arg("exec 3<>\"$1\"; read -t 60 x <&3").arg("sh").arg(format!("{stop}.fifo"));
+        c
+    }
+
+    /// A process under this one whose environment cannot be read: macOS `/bin/sh` on the
+    /// stop channel's FIFO, Linux the role made not dumpable.
     fn hidden_under(stop: &str) -> u32 {
         let mut c = if cfg!(target_os = "macos") {
-            let mut c = Command::new("/bin/sleep");
-            c.arg("60");
-            c
+            hidden_sh(stop)
         } else {
             let mut c = Command::new(std::env::current_exe().unwrap());
             c.arg("--shape").arg("hidden").arg(stop).arg("-");
@@ -1031,12 +1074,12 @@ pub mod program {
     }
 
     /// This process made one whose environment cannot be read, then waiting: macOS by its
-    /// image becoming `/bin/sleep`, Linux by being made not dumpable.
-    fn become_hidden(wait: impl FnOnce() -> i32) -> i32 {
+    /// image becoming `/bin/sh` on the stop channel's FIFO, Linux by being made not dumpable.
+    fn become_hidden(stop: &str, wait: impl FnOnce() -> i32) -> i32 {
         if cfg!(target_os = "macos") {
             use std::os::unix::process::CommandExt;
-            let e = Command::new("/bin/sleep").arg("60").exec();
-            eprintln!("cannot become /bin/sleep: {e}");
+            let e = hidden_sh(stop).exec();
+            eprintln!("cannot become /bin/sh: {e}");
             return 2;
         }
         hide();
