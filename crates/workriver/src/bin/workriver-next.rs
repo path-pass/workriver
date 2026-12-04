@@ -50,9 +50,9 @@ fn main() {
     let code = match Cli::parse().cmd {
         Cmd::Host { dir } => dev::host(&dir),
         Cmd::Serve { data, port } => match dev::serve::start(&data, port) {
-            Ok(mut node) => {
-                println!("serving {} on {}", data.display(), node.addr());
-                match node.run() {
+            Ok(mut served) => {
+                println!("serving {} on {}", data.display(), served.node.addr());
+                match served.node.run() {
                     Ok(()) => 0,
                     Err(e) => {
                         eprintln!("the daemon ended: {e}");

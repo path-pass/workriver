@@ -49,6 +49,12 @@ type Calling = Caller<'static, Sqlite>;
 const BEGIN: u64 = 1_767_225_600;
 /// How many posts one unit writes at most.
 const BATCH: usize = 200;
+/// The states of the live intents' workers, in turn: as their daemon left them when it
+/// stopped (what `serve` makes of each is the profile document's).
+const LIVE: [AgentState; 5] = [AgentState::Stopped, AgentState::Working, AgentState::Idle, AgentState::Lost, AgentState::Idle];
+/// The user's message that the fake harness holds a turn open on: its script is the text's
+/// last word (`hold`).
+const HOLD: &str = "Run the long check and keep the turn open: hold";
 
 /// What a run wrote and how long it took.
 #[derive(Debug)]
@@ -72,8 +78,7 @@ struct Mach {
     me: MachineId,
     name: &'static str,
     data: PathBuf,
-    /// The data directory the records name (an agent's directory is under it): made up, the
-    /// same in every run and nobody's path.
+    /// The data directory the records name (an agent's directory is under it).
     root: PathBuf,
     b: &'static Sqlite,
     chat: &'static Chat<Sqlite>,
@@ -92,9 +97,12 @@ fn leak<T>(t: T) -> &'static T {
 impl Mach {
     fn open(data: &Path, me: MachineId, name: &'static str, page: &std::sync::Arc<std::sync::Mutex<Option<PageMachine>>>, serving: bool) -> anyhow::Result<Mach> {
         let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &me, &super::schema()).context("the store cannot be opened")?);
-        let b: &'static Sqlite = &**leak(std::sync::Arc::clone(&shared));
+        let b: &'static Sqlite = leak::<std::sync::Arc<Sqlite>>(std::sync::Arc::clone(&shared));
         let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i)));
-        let root = Path::new("/srv/workriver").join(name);
+        // The page machine's agents' places are under its data directory, where `serve` starts
+        // them; another machine's are under a made-up one, the same in every run and nobody's
+        // path (nothing starts them here).
+        let root = if serving { data.to_path_buf() } else { Path::new("/srv/workriver").join(name) };
         let stand: &'static Stand = leak(Stand::new(b, chat, root.clone()));
         let p = std::sync::Arc::clone(page);
         let here: &'static Here<Sqlite> = leak(Here { me: me.clone(), service_runs: serving, remembered: Box::new(move |_| Ok(p.lock().unwrap().clone())) });
@@ -221,18 +229,29 @@ struct Gen {
     focus: usize,
     /// The workers made for a blind review whose review is delivered.
     blind_done: Vec<AgentId>,
+    /// Seconds of the clock for one minute of [`Gen::minutes`]: what fits an intent's work
+    /// into its share of the profile's days.
+    pace: f64,
+    /// The live intents' workers so far: their states go round the cycle across the run.
+    live_workers: usize,
+    /// Whether a teamlead of the page machine has been left the message that holds its turn.
+    held: bool,
 }
 
 /// Writes profile `p` with `seed` into the new data directory `data`.
 pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
     let began = Instant::now();
+    p.check().map_err(|e| anyhow!("{e}"))?;
+    // The records name the directory (an agent's place is under it): named whole.
+    let data = &std::path::absolute(data).with_context(|| format!("{} cannot be made absolute", data.display()))?;
     if data.join("workriver.sqlite").exists() {
         bail!("{} holds a store already: seed writes a new data directory", data.display());
     }
-    workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow!("the data directory: {e}"))?;
     let at = UNIX_EPOCH + Duration::from_secs(BEGIN);
     workriver_unit::seeded::start(seed, at);
-    let result = generate(data, p, seed, at);
+    // The directory and its machine (the seed's first id), held until the run ends: no daemon
+    // opens it meanwhile.
+    let result = super::claim(data).and_then(|claim| generate(data, claim.me.clone(), p, seed, at));
     workriver_unit::seeded::stop();
     let (p, files, rows, counted, spent) = result?;
     let bytes = ["workriver.sqlite", "workriver.sqlite-wal"].iter().filter_map(|f| std::fs::metadata(data.join(f)).ok()).map(|m| m.len()).sum();
@@ -250,13 +269,13 @@ fn count(b: &Sqlite) -> anyhow::Result<Vec<(String, i64)>> {
     })?)
 }
 
-fn generate(data: &Path, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
+fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
     let others_dir = tempfile::tempdir().context("a temporary directory for the other machines")?;
     let page_machine = std::sync::Arc::new(std::sync::Mutex::new(None));
     let mut machines = Vec::new();
     for i in 0..p.machines {
         let (dir, me) = if i == 0 {
-            (data.to_path_buf(), super::machine_of(data, true)?.expect("made"))
+            (data.to_path_buf(), me.clone())
         } else {
             let d = others_dir.path().join(format!("m{i}"));
             workriver_sidecar::dir::private(&d, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow!("{e}"))?;
@@ -270,7 +289,7 @@ fn generate(data: &Path, p: Profile, seed: u64, at: SystemTime) -> anyhow::Resul
     let not_serving = Here { me: a.me.clone(), service_runs: false, remembered: Box::new(|_| Ok(None)) };
     let n = m("take the page machine's role", projects::take_page_machine(a.b, &not_serving, &user, How::First))?;
     *page_machine.lock().unwrap() = Some(PageMachine { n, machine: a.me.clone() });
-    let mut g = Gen { r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), focus: 0, spent: Spent::default(), p };
+    let mut g = Gen { r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), focus: 0, spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup()?;
     g.intents()?;
     g.top_up()?;
@@ -279,9 +298,37 @@ fn generate(data: &Path, p: Profile, seed: u64, at: SystemTime) -> anyhow::Resul
     let managers: Vec<AgentId> = g.projects.iter().map(|p| p.2.a.id.clone()).collect();
     for id in &managers {
         g.settle(0, id, 1)?;
+        let turns = g.turns();
+        g.lived(0, id, turns, output::Last::Idle, None)?;
     }
+    met(g.page().b, &g.p)?;
     let counted = count(g.page().b)?;
     Ok((g.p, g.output_files, g.output_rows, counted, g.spent))
+}
+
+/// What the run wrote against what the profile declares exactly: a run that missed a count is
+/// refused, never reported as the profile.
+fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
+    let want = [
+        ("intents", "SELECT COUNT(*) FROM intent", p.intents),
+        ("drafts", "SELECT COUNT(*) FROM intent WHERE state = 'draft'", p.drafts),
+        ("live intents", "SELECT COUNT(*) FROM intent WHERE state = 'delegated'", p.live),
+        ("intents needing the user", "SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'", p.needing_you),
+        ("lines", "SELECT COUNT(*) FROM line", p.lines),
+        ("tasks", "SELECT COUNT(*) FROM task", p.tasks),
+        ("findings", "SELECT COUNT(*) FROM finding", p.findings),
+        ("messages", "SELECT COUNT(*) FROM message", p.messages),
+        ("agents", "SELECT COUNT(*) FROM agent", p.agents),
+        ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed'", p.live_agents),
+    ];
+    let mut missed = Vec::new();
+    for (what, sql, n) in want {
+        let have: i64 = b.read(|v| v.conn().query_row(sql, [], |r| r.get(0)).map_err(workriver_store::fault))?;
+        if have != n as i64 {
+            missed.push(format!("{what} {have}, not {n}"));
+        }
+    }
+    if missed.is_empty() { Ok(()) } else { bail!("profile {} cannot be met: {}", p.name, missed.join(", ")) }
 }
 
 impl Gen {
@@ -295,9 +342,16 @@ impl Gen {
         workriver_unit::seeded::set(self.now);
     }
 
+    /// About `n` minutes of work, at the run's pace: between half and the whole of it.
     fn minutes(&mut self, n: u64) {
-        let s = self.r.u64(30..60 * n.max(1));
-        self.tick(Duration::from_secs(s));
+        let whole = n.max(1) as f64 * self.pace;
+        let s = whole * (0.5 + self.r.f64() / 2.0);
+        self.tick(Duration::from_secs_f64(s));
+    }
+
+    /// Turns in an output file: enough for the profile's rows a file.
+    fn turns(&self) -> u32 {
+        (self.p.output_rows / 12).max(1) as u32
     }
 
     // ---- the exchange, as far as the generator needs it -------------------------------
@@ -384,6 +438,8 @@ impl Gen {
                 approvals: if i % 2 == 0 { Approvals::Ask } else { Approvals::Auto },
             };
             let project = m("project add", projects::add_project(a.b, a.here, &self.user, &new))?;
+            // Its agents' places on the page machine, as `serve` makes them.
+            super::places(&a.data, &project)?;
             let mut repos = Vec::new();
             for (k, repo) in ["app", "infra", "docs"].iter().enumerate().take(2 + i % 2) {
                 let source = if k == 1 && self.machines.len() > 1 {
@@ -439,13 +495,23 @@ impl Gen {
         Ok(Member { a: r, c })
     }
 
-    /// An agent's end: its row `closed` by workriver at its generation, accounted for, and the
-    /// close's own row on the side that keeps its deliveries (agents::keeper), carried out.
-    fn close_agent(&mut self, id: &AgentId, by_user: bool, closed_try: Option<i64>) -> anyhow::Result<()> {
+    /// An agent's end: its row `closed` by workriver at its generation, accounted for, its
+    /// tokens ended with it (runtime.md 4.1), and the close's own row on the side that keeps
+    /// its deliveries (agents::keeper), carried out. With `turns`, its output file first: that
+    /// many turns ended, then the close.
+    fn close_agent(&mut self, id: &AgentId, by_user: bool, closed_try: Option<i64>, turns: Option<u32>) -> anyhow::Result<()> {
         // The agent's own machine: its row is that machine's record (others hold copies).
-        let mi = self.machines.iter().position(|x| x.b.read(|v| agents::agent(x.b, v, id)).ok().flatten().is_some_and(|a| a.machine == x.me)).ok_or_else(|| anyhow!("agent {id} is nowhere"))?;
+        let mut mi = None;
+        for (i, x) in self.machines.iter().enumerate() {
+            let row = x.b.read(|v| agents::agent(x.b, v, id)).with_context(|| format!("agent {id} on {}", x.name))?;
+            if row.is_some_and(|a| a.machine == x.me) {
+                mi = Some(i);
+                break;
+            }
+        }
+        let mi = mi.ok_or_else(|| anyhow!("agent {id} is on none of the machines"))?;
         let mc = &self.machines[mi];
-        let mut a = mc.agent(id)?;
+        let a = mc.agent(id)?;
         let keeper = agents::keeper(&a);
         let d = delivery::Delivery {
             kind: DKind::Close,
@@ -474,11 +540,49 @@ impl Gen {
         // A manager's deliveries are kept on the page machine's side, of the page machine.
         let km = if keeper == Side::Project { &self.machines[0] } else { mc };
         km.b.write(&keeper, |u| delivery::dev::put_delivery(km.b, u, &d))?;
+        if let Some(turns) = turns {
+            self.lived(mi, id, turns, output::Last::Closed, Some(d.action()))?;
+        }
+        let mc = &self.machines[mi];
+        let mut a = mc.agent(id)?;
         a.state = AgentState::Closed;
         a.state_since = self.now;
         a.closed_generation = Some(a.generation);
-        a.close_outcome = Some(r#"{"ended":[],"alive":[],"unverifiable":[]}"#.into());
-        mc.put_agent(&a)
+        a.close_outcome = Some(serde_json::to_string(&workriver_sidecar::protocol::CloseOutcome::default())?);
+        // The row closed and its tokens ended in one unit of its machine, as the consumer does.
+        mc.b.write(&mc.side(), |u| -> anyhow::Result<()> {
+            agents::dev::put_agent(mc.b, u, &a)?;
+            access::end(mc.b, u, &a.id, access::End::Closed).map_err(|e| anyhow!("{e}"))?;
+            Ok(())
+        })
+    }
+
+    /// An agent's generation lived: `ended` turns, then `last`. Its row's turn says so, and on
+    /// the page machine its output file holds that history, from the same session and model.
+    fn lived(&mut self, mi: usize, id: &AgentId, ended: u32, last: output::Last, close: Option<String>) -> anyhow::Result<()> {
+        let mut a = self.machines[mi].agent(id)?;
+        let session = a.session.clone().ok_or_else(|| anyhow!("agent {id} has no session"))?;
+        let life = output::Life {
+            generation: a.generation,
+            harness: &a.harness,
+            session: &session,
+            runs_model: a.runs_model.as_deref().unwrap_or("made-up-model-2"),
+            runs_version: a.runs_version.as_deref().unwrap_or("0.9.1"),
+            ended,
+            last,
+            close,
+        };
+        a.turn = life.turn();
+        a.ended_turn = (ended > 0).then_some(ended);
+        if mi == 0 {
+            let began = Instant::now();
+            let dir = super::instance(&self.machines[0].data, id)?;
+            let n = output::write(&dir, &mut self.r, self.now, &life)?;
+            self.spent.output += began.elapsed();
+            self.output_files += 1;
+            self.output_rows += n;
+        }
+        self.machines[mi].put_agent(&a)
     }
 
     /// The waiting deliveries of `id` carried out, all but the newest `keep` (handed, then
@@ -573,16 +677,22 @@ impl Gen {
         plans
     }
 
+    /// The intents, one after another over the profile's days: each starts at its share of
+    /// them, and its work takes most of that share at most (the pace is set by its size).
     fn intents(&mut self) -> anyhow::Result<()> {
         let plans = self.plans();
-        let span = Duration::from_secs(360 * 24 * 3600 / plans.len().max(1) as u64);
+        // A little of the days is left for what the managers say after the last intent.
+        let slot = self.p.days as f64 * 86_400.0 * 0.97 / plans.len().max(1) as f64;
         let begin = self.now;
         for (i, plan) in plans.into_iter().enumerate() {
-            let at = begin + span * i as u32;
+            let at = begin + Duration::from_secs_f64(slot * i as f64);
             if at > self.now {
                 self.now = at;
                 workriver_unit::seeded::set(at);
             }
+            let (pairs, _) = plan.pairs();
+            let weight = 30 + 50 * pairs + 25 * plan.lines + 10;
+            self.pace = slot * 0.8 / weight as f64;
             self.intent(&plan).with_context(|| format!("intent {i} ({plan:?})"))?;
         }
         Ok(())
@@ -606,6 +716,7 @@ impl Gen {
         // Its channel's posts so far are placed on its machine when its team ends (or the run).
         self.pass()?;
         // The team, on its machine: X1 claims the teamlead, its launch completes.
+        let session = format!("session-{}", self.r.u32(..));
         let mx = &self.machines[x];
         let lead = m("team start", mx.work().start_team(&Caller::workriver(), &intent))?.ok_or_else(|| anyhow!("no teamlead claimed"))?;
         m("launched", mx.b.write(&mx.side(), |u| work::launched(mx.b, u, &Principal::workriver(), &mx.me, &intent, Ok(()))))?;
@@ -613,6 +724,8 @@ impl Gen {
         la.state = AgentState::Idle;
         la.state_since = self.now;
         la.runs_model = Some("made-up-model-2".into());
+        la.runs_version = Some("0.9.1".into());
+        la.session = Some(session);
         mx.put_agent(&la)?;
         let lr = agents::reference(&la);
         let tl = Member { c: mx.caller(&lr)?, a: lr };
@@ -623,7 +736,10 @@ impl Gen {
         // Lines, in the project's repositories (a local one only on its machine).
         let mut lines: Vec<(LineId, Option<RepositoryId>)> = Vec::new();
         for l in 0..plan.lines {
-            let repo = repos.get(l % (repos.len() + 1)).cloned().filter(|r| self.usable(r, x));
+            let repo = match repos.get(l % (repos.len() + 1)) {
+                Some(r) if self.usable(r, x)? => Some(r.clone()),
+                _ => None,
+            };
             let branch = repo.as_ref().map(|_| format!("feat/{}-{l}", self.r.u32(1000..9999)));
             let new = NewLine { title: words::title(&mut self.r), repository: repo.clone(), branch, base: None, worktree: None };
             lines.push((m("line add", self.machines[x].work().add_line(&tl.c, &intent, &new))?, repo));
@@ -648,15 +764,13 @@ impl Gen {
     }
 
     /// Whether repository `r` can be worked in on machine `x`.
-    fn usable(&self, r: &RepositoryId, x: usize) -> bool {
+    fn usable(&self, r: &RepositoryId, x: usize) -> anyhow::Result<bool> {
         let a = &self.machines[0];
-        match a.b.read(|v| projects::repository(a.b, v, r)).ok().flatten() {
-            Some(repo) => match repo.source {
-                Source::Remote { .. } => true,
-                Source::Local { machine, .. } => machine == self.machines[x].me,
-            },
-            None => false,
-        }
+        let repo = a.b.read(|v| projects::repository(a.b, v, r)).with_context(|| format!("repository {r}"))?.ok_or_else(|| anyhow!("repository {r} is not there"))?;
+        Ok(match repo.source {
+            Source::Remote { .. } => true,
+            Source::Local { machine, .. } => machine == self.machines[x].me,
+        })
     }
 
     /// The tasks of an intent: implements, each reviewed; the reviews find the findings,
@@ -813,6 +927,20 @@ impl Gen {
         Ok(())
     }
 
+    /// One message of the user's to `to`, on the page machine.
+    fn post_user_to(&mut self, place: Place, text: &str, to: &Member) -> anyhow::Result<()> {
+        self.tick(Duration::from_secs(5));
+        let a = &self.machines[0];
+        let user = &self.user;
+        a.b.write(&Side::Project, |u| -> anyhow::Result<()> {
+            let scope = access::chat::scope(a.b, <Sqlite as Backend>::view(u), &user.principal(<Sqlite as Backend>::view(u))?)?;
+            let ord = a.stand.next_ord(u)?;
+            let routing = Routing { side: Some(Side::Machine(to.a.machine.clone())), recipient: Some(Recipient::Agent(to.a.id.clone())), ord: Some(ord) };
+            a.chat.post(u, &scope, place.clone(), text, routing, AuthorTurn(None), None).map_err(|e| anyhow!("post: {e}"))?;
+            Ok(())
+        })
+    }
+
     /// The end of a team: lines closed and merged, workers closed, the team finished (or,
     /// abandoned, its team stopped), the teamlead closed.
     fn end_team(&mut self, x: usize, tl: &Member, workers: &[Member], intent: &IntentId, lines: &[(LineId, Option<RepositoryId>)], merge: bool) -> anyhow::Result<()> {
@@ -821,12 +949,12 @@ impl Gen {
             self.settle(x, &w.a.id, 0)?;
         }
         self.settle(x, &tl.a.id, 0)?;
-        let try_of = |me: &Self| me.machines[0].b.read(|v| work::intent(me.machines[0].b, v, intent)).ok().flatten().map(|i| i.start_try);
-        let start_try = try_of(self);
+        let a = &self.machines[0];
+        let start_try = Some(a.b.read(|v| work::intent(a.b, v, intent)).with_context(|| format!("intent {intent}"))?.ok_or_else(|| anyhow!("intent {intent} is not there"))?.start_try);
         let blind = std::mem::take(&mut self.blind_done);
         for w in workers.iter().map(|w| &w.a.id).chain(&blind) {
             self.settle(x, w, 0)?;
-            self.close_agent(w, false, start_try)?;
+            self.close_agent(w, false, start_try, None)?;
         }
         let mut requests = Vec::new();
         for (line, repo) in lines {
@@ -859,41 +987,43 @@ impl Gen {
         // What was sent to the teamlead up to here is placed, arrived and taken in before it ends.
         self.sync()?;
         self.settle(x, &tl.a.id, 0)?;
-        self.output(x, &tl.a.id, 6, "idle")?;
-        self.close_agent(&tl.a.id, false, start_try)?;
+        let turns = self.turns().max(6);
+        self.close_agent(&tl.a.id, false, start_try, Some(turns))?;
         Ok(())
     }
 
-    /// A live intent: its agents stay; some deliveries are still on their way.
+    /// A live intent: its agents stay, as the daemon that ran them left them when it stopped;
+    /// some deliveries are still on their way. The workers' states go round [`LIVE`] across
+    /// the run, so that a small profile has each. The first teamlead of the page machine is
+    /// left one message, which its fake harness's script holds a turn open on once `serve`
+    /// starts it again (page.md 21.5): an agent at work, made by the harness, not by a row.
     fn live(&mut self, x: usize, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
         self.sync()?;
+        let turns = self.turns();
         for (i, w) in workers.iter().enumerate() {
             self.settle(x, &w.a.id, i % 3)?;
+            let state = LIVE[self.live_workers % LIVE.len()];
+            self.live_workers += 1;
+            let last = match state {
+                AgentState::Working => output::Last::Working,
+                AgentState::Stopped => output::Last::Stopped,
+                _ => output::Last::Idle,
+            };
+            self.lived(x, &w.a.id, turns, last, None)?;
             let mut a = self.machines[x].agent(&w.a.id)?;
-            a.state = [AgentState::Idle, AgentState::Working, AgentState::Idle, AgentState::Lost, AgentState::Stopped][i % 5];
-            a.turn = 4;
-            a.ended_turn = Some(if a.state == AgentState::Working { 3 } else { 4 });
+            a.state = state;
             a.state_since = self.now;
             self.machines[x].put_agent(&a)?;
-            let last = if a.state == AgentState::Working { "working" } else { "idle" };
-            self.output(x, &w.a.id, 4, last)?;
         }
-        self.settle(x, &tl.a.id, 1)?;
-        self.output(x, &tl.a.id, 8, "idle")
-    }
-
-    /// The output file of an agent of the page machine (another machine's stays there).
-    fn output(&mut self, x: usize, id: &AgentId, turns: usize, last: &str) -> anyhow::Result<()> {
-        if x != 0 {
-            return Ok(());
+        let hold = x == 0 && !self.held;
+        self.settle(x, &tl.a.id, if hold { 0 } else { 1 })?;
+        self.lived(x, &tl.a.id, turns.max(8), output::Last::Idle, None)?;
+        if hold {
+            self.held = true;
+            let place = Place { channel: Channel::Intent(tl.a.intent.clone().ok_or_else(|| anyhow!("a teamlead without an intent"))?), root: None };
+            self.post_user_to(place, HOLD, tl)?;
+            self.sync()?;
         }
-        let path = self.machines[0].data.join("agents").join(id.as_str()).join("output.sqlite");
-        let turns = turns.max(self.p.output_rows / 12);
-        let began = Instant::now();
-        let n = output::write(&path, &mut self.r, self.now, turns, last)?;
-        self.spent.output += began.elapsed();
-        self.output_files += 1;
-        self.output_rows += n;
         Ok(())
     }
 

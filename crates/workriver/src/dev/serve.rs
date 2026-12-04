@@ -4,7 +4,6 @@
 //! [`super::stand`] for `inputs` and `sync`. On a new directory this machine takes the page
 //! machine's role before anything starts; on one it served before, it keeps it.
 
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -27,11 +26,32 @@ fn here(me: &crate::ids::MachineId, remembered: &Remembered, service_runs: bool)
     Here { me: me.clone(), service_runs, remembered: Box::new(move |_| Ok(r.lock().unwrap_or_else(PoisonError::into_inner).clone())) }
 }
 
-/// The daemon put together on `data`, not started: [`start`] is this and its start.
-pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
-    // A new directory is made private; one that is not is refused (`node` checks it again).
-    workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow!("the data directory: {e}"))?;
-    let me = super::machine_of(data, true)?.expect("made when not there");
+/// A daemon of the development build, started, with its data directory's claim.
+pub struct Served {
+    pub node: Node,
+    _claim: super::Claim,
+}
+
+/// The port to serve on: `port`, or for 0 one the system gives now. The sidecars are told the
+/// port before the daemon binds it (their settings are made first), so 0 is never passed
+/// on: a port is taken here and bound again by `node` at once; if another process takes it
+/// between the two, `node` says it cannot listen on it, and nothing was started.
+fn port_of(port: u16) -> anyhow::Result<u16> {
+    if port != 0 {
+        return Ok(port);
+    }
+    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).context("no port can be had from the system")?;
+    Ok(l.local_addr()?.port())
+}
+
+/// The daemon put together on `data`, not started, and the directory's claim, which must
+/// live as long as it: [`start`] is this and its start.
+pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Claim)> {
+    // The directory, made private if it is not there, and its machine, under its lock.
+    let data = &std::path::absolute(data).with_context(|| format!("{} cannot be made absolute", data.display()))?;
+    let claim = super::claim(data)?;
+    let me = claim.me.clone();
+    let port = port_of(port)?;
     let exe = std::env::current_exe().context("this executable cannot be named")?;
     let settings = super::sidecar_settings(data, port, &exe);
     let remembered: Remembered = Arc::default();
@@ -68,14 +88,13 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     // them for the projects there are when it starts.
     let projects = b.read(|v| projects::open_projects_here(b, v)).context("the projects cannot be read")?;
     for p in projects {
-        for dir in [projects::manager_dir(data, &p.id), projects::project_dir(data, &p.id)] {
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).with_context(|| format!("{} cannot be made", dir.display()))?;
-        }
+        super::places(data, &p.id)?;
     }
-    Ok(opened)
+    Ok((opened, claim))
 }
 
 /// [`open`], then started: the consumer's thread and the listener.
-pub fn start(data: &Path, port: u16) -> anyhow::Result<Node> {
-    open(data, port)?.start()
+pub fn start(data: &Path, port: u16) -> anyhow::Result<Served> {
+    let (opened, claim) = open(data, port)?;
+    Ok(Served { node: opened.start()?, _claim: claim })
 }

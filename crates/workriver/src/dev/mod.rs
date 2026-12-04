@@ -9,6 +9,9 @@ pub mod serve;
 pub mod stand;
 
 use std::ffi::OsString;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -42,20 +45,77 @@ pub fn schema() -> Schema {
 /// made for and opens for no other.
 const MACHINE: &str = "machine";
 
-/// The machine of the data directory `data`: the one it names, or a new one, named from here
-/// on. `None` when it names none and `make` is false.
-pub fn machine_of(data: &Path, make: bool) -> anyhow::Result<Option<MachineId>> {
+/// A data directory's machine, held: the file that names it is locked for as long as this
+/// lives, so a second `serve` or `seed` on the directory is refused before it changes
+/// anything in it.
+pub struct Claim {
+    pub me: MachineId,
+    _file: File,
+}
+
+/// Takes the data directory `data` (made private if it is not there) and its machine: the
+/// one its file names, or a new one, written under the file's lock. A directory another
+/// `serve` or `seed` holds is refused with nothing written.
+pub fn claim(data: &Path) -> anyhow::Result<Claim> {
+    workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow::anyhow!("the data directory: {e}"))?;
+    let path = data.join(MACHINE);
+    let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&path).with_context(|| format!("{} cannot be opened", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => anyhow::bail!("another daemon runs on {} (or a seed writes it)", data.display()),
+        Err(TryLockError::Error(e)) => return Err(e).with_context(|| format!("{} cannot be locked", path.display())),
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).with_context(|| format!("{} cannot be read", path.display()))?;
+    let me = if text.trim().is_empty() {
+        // Empty: made by this claim, or by one that ended before it wrote.
+        let me = MachineId::parse(&workriver_unit::new_id()).expect("a new UUIDv7 is a machine id");
+        file.set_len(0).and_then(|()| file.write_all(me.as_str().as_bytes())).and_then(|()| file.sync_all()).with_context(|| format!("{} cannot be written", path.display()))?;
+        me
+    } else {
+        MachineId::parse(text.trim()).map_err(|e| anyhow::anyhow!("{} does not name a machine: {e}", path.display()))?
+    };
+    Ok(Claim { me, _file: file })
+}
+
+/// The machine the data directory `data` names, read without its lock (a stopped
+/// directory's, for a reader); `None` when it names none.
+pub fn machine_of(data: &Path) -> anyhow::Result<Option<MachineId>> {
     let file = data.join(MACHINE);
     match std::fs::read_to_string(&file) {
+        Ok(text) if text.trim().is_empty() => Ok(None),
         Ok(text) => MachineId::parse(text.trim()).map(Some).map_err(|e| anyhow::anyhow!("{} does not name a machine: {e}", file.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && make => {
-            let me = MachineId::parse(&workriver_unit::new_id()).expect("a new UUIDv7 is a machine id");
-            std::fs::write(&file, me.as_str()).with_context(|| format!("{} cannot be written", file.display()))?;
-            Ok(Some(me))
-        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("{} cannot be read", file.display())),
     }
+}
+
+/// Each directory from `under` down to `path` made, or found, a directory of this account
+/// with mode 700, whatever the process's mask: as the runtime makes an instance directory
+/// (`dir::Policy::Repair`).
+fn private_down(under: &Path, path: &Path) -> anyhow::Result<()> {
+    let rest = path.strip_prefix(under).with_context(|| format!("{} is not under {}", path.display(), under.display()))?;
+    let mut at = under.to_path_buf();
+    for part in rest.components() {
+        at.push(part);
+        workriver_sidecar::dir::private(&at, workriver_sidecar::dir::Policy::Repair).map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    Ok(())
+}
+
+/// The places a project's agents start in on this machine, under the data directory `data`:
+/// the manager's and the project's (`projects::manager_dir`, `projects::project_dir`). Nothing
+/// of the next model makes them yet, and a start runs its harness there.
+pub fn places(data: &Path, project: &crate::ids::ProjectId) -> anyhow::Result<()> {
+    private_down(data, &crate::projects::manager_dir(data, project))?;
+    private_down(data, &crate::projects::project_dir(data, project))
+}
+
+/// An agent's instance directory, `<data>/agents/<id>/`, as the runtime makes it.
+pub fn instance(data: &Path, agent: &crate::ids::AgentId) -> anyhow::Result<PathBuf> {
+    let dir = data.join("agents").join(agent.as_str());
+    private_down(data, &dir)?;
+    Ok(dir)
 }
 
 /// The file whose appearance ends every sidecar and fake harness of a data directory: the
