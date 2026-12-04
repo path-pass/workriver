@@ -823,7 +823,14 @@ conversation stays the one that was open.
   head names the worker made for it.
 - **Messages** are windowed (`react-virtuoso` 4.18.24) and read in pages of 50 (perf.md
   3.1). Scrolling up reads the page before. A jump (from "needs you", an address) needs a
-  read anchored at a message (section 14.1).
+  read anchored at a message (section 14.1). A page is read when the list draws a row near
+  that end (not by the list's `startReached`, which waits 200 ms), and an ask made of a
+  list drawn before the last page came reads nothing. When a page comes above, the row at
+  the top of the view stays where it was: the list scrolls to it by index unless the user is
+  moving it (the list's own correction holds it then, and only then).
+- **A draft has no conversation yet**: an intent's channel is usable once it is delegated
+  (chat.md section 1). The page reads an intent's list once the intent read says it has a
+  machine; a draft's conversation says it starts once delegated, and reads nothing.
 - **A message**: the author's mark and name (an agent: name and role; the user: "you"; the
   system: no mark, a quieter line), its time, its recipient as a chip ("→ teamlead", "→
   you"), its text as Markdown with its references drawn as chips (a task: `i14#5` and its

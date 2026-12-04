@@ -30,6 +30,7 @@ const ja: OneForm<typeof en> = {
   machines: 'マシン',
   projectChannel: 'プロジェクトのチャンネル',
   intentChannel: 'intent のチャンネル',
+  noChannel: '下書きにはまだチャンネルがありません。委任すると会話が始まります。',
   goTo: '移動',
   goToPlaceholder: 'プロジェクトか intent（名前かタイトル）',
   nothingFound: 'その名前はありません。',
