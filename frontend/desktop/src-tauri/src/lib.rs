@@ -10,6 +10,7 @@ mod pipe;
 pub mod pty;
 pub mod single;
 pub mod start;
+mod webkit;
 #[cfg(feature = "test-hooks")]
 mod hooks;
 
@@ -411,8 +412,12 @@ fn put(app: &AppHandle, shown: Shown, generation: u64) -> tauri::Result<()> {
                         eprintln!("what WebKit says of a navigation cannot be read: the page can cause nothing in the client");
                     }
                     let (nav, load) = (app.clone(), app.clone());
-                    let b = WebviewBuilder::new(PAGE, WebviewUrl::External(url))
-                        .incognito(TEST_STORE)
+                    let mut b = WebviewBuilder::new(PAGE, WebviewUrl::External(url)).incognito(TEST_STORE);
+                    // On the main thread here (`put`): the configuration is always made.
+                    if let Some(config) = webkit::page_configuration(TEST_STORE) {
+                        b = b.with_webview_configuration(config);
+                    }
+                    let b = b
                         .on_navigation(move |u| page_navigation(&nav, u))
                         .on_new_window(|u, _| {
                             leave(&u, action::now());

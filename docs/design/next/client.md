@@ -111,6 +111,19 @@ terminal's output may do (section 4). Revision 3: decision 146 and the pane's on
   of the user's own click (a click handler that changes the link's address, or opens
   another) still counts as that click, as it does in any browser; only addresses the
   user's click started open, and only in the browser, never in the window.
+- **The `page` view has WebKit's Screen Time off** (`frontend/desktop/src-tauri/src/webkit.rs`).
+  With it on, WebKit asks the system's extension service for its Screen Time controller,
+  synchronously on the main thread, when an `http` page appears in a view (the bundled
+  views, of the client's own scheme, never ask). Seen on the development Mac: once
+  the system stopped launching that extension (every launch of it waited, for every
+  program), that call waited behind the extension's launch for good in about half the
+  starts, and the whole window with it: no repaint, no event, no answer. Screen Time's
+  limits for a website mean nothing for the daemon's page on `127.0.0.1`. The switch is
+  WebKit's own feature `ScreenTimeEnabled`, not in its public headers: the client sets it
+  on a configuration of its own for the `page` view (storage as wry's: in memory in the test
+  build, the default store in a release), only when WebKit answers to it; otherwise Screen
+  Time stays as WebKit has it and the client says so on its standard error. Tested by
+  `the_page_view_has_no_screen_time_controller` **[two-way]**.
 - **Closing the window or quitting the client stops nothing**: the daemon and every agent
   go on, as they do when a browser tab closes ([sidecar.md](sidecar.md): a daemon's stop
   signals no child; the same reasoning one level up), whether the client quit or was

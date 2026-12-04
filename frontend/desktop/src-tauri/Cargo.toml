@@ -33,9 +33,10 @@ serde_json = "1"
 libc = "0.2"
 
 # What WebKit says of a navigation and Tauri does not pass on (src/action.rs): its frame and
-# whether a user's click started it. MIT, already in the lock file through Tauri and wry.
+# whether a user's click started it; and the page view's configuration (src/webkit.rs). MIT,
+# already in the lock file through Tauri and wry.
 objc2 = "0.6"
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo", "WKPreferences", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 # The system's languages, for the one menu item's text (the bundled documents pick theirs from
 # the web view's); and, for the test build, a point in a window. MIT, already in the lock file
 # through Tauri.

@@ -220,6 +220,29 @@ fn a_client_started_with_no_marker_opens_the_page_as_the_user() {
     let _ = user.wait();
 }
 
+/// Client.md 2: the page view has Screen Time off. With it on, WebKit asks the system's
+/// extension service for its Screen Time controller, synchronously on the main thread, when
+/// the daemon's page appears; once the system stops launching that extension (seen on this
+/// machine: every launch of it waited forever), the call can wait behind it for good, and the
+/// window stops answering: no script's answer, no event, no repaint.
+#[test]
+fn the_page_view_has_no_screen_time_controller() {
+    let _one = one_at_a_time();
+    let w = World::new();
+    let mut user = w.serve(0);
+    let mut c = w.client(&[]);
+    page(&mut c);
+    assert_eq!(session(&mut c), 200, "the window is signed in as the user");
+    for view in ["page", "terminal"] {
+        c.send(json!({"screen_time": view}));
+        let v = c.wait(|v| v["screen_time"] == view, Duration::from_secs(10));
+        assert_eq!(v["installed"], false, "{view}: {v}");
+    }
+    assert!(c.quit().success());
+    let _ = user.kill();
+    let _ = user.wait();
+}
+
 /// Rule 2: started from an agent's shell (its token in the client's environment), the client
 /// runs nothing as the user and its `service` view says so.
 #[test]

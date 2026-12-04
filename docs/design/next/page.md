@@ -2250,7 +2250,8 @@ under the marker and under an agent's token); `what_the_far_side_prints_changes_
 (OSC 52, OSC 8, a title, from a script standing for an ssh's far side) beside
 `the_users_copy_and_paste_work`; `it_is_a_login_shell_with_a_terminal`; `resize_reaches_the_shell`;
 `the_shell_ends_with_the_client`; `an_input_methods_committed_text_reaches_the_shell` (the
-composition as AppKit gives it to the view). The packaged application is the `.app` built
+composition as AppKit gives it to the view); `the_page_view_has_no_screen_time_controller`
+(client.md 2). The packaged application is the `.app` built
 with the test feature, its executable given to the tests (`WR_DESKTOP_EXE`). Without a
 window: `tests/pty.rs` (the shell's handle, reaping, open and close in sequence, the
 environment without `SHELL`) and the document's `tests/terminal.test.mjs`. By hand: the input method's own candidate window,

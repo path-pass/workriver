@@ -14,6 +14,9 @@
 //! - `{"size": [<width>, <height>]}`: the window's inner size, in logical pixels.
 //! - `{"click": "<view>", "at": [<x>, <y>]}`: a click of the left button at that point of the
 //!   view's document (CSS pixels from its top left), sent to the window through AppKit.
+//! - `{"screen_time": "<view>"}`: whether WebKit installed its Screen Time controller in the
+//!   view (`{"screen_time": "<view>", "installed": true | false | null}`, null when WebKit does
+//!   not say).
 //! - `{"close": true}`: the window is closed, as by its close button.
 //! - `{"quit": true}`: the client quits as its menu's Quit does.
 
@@ -108,6 +111,14 @@ pub fn listen(app: AppHandle) {
                     let n = objc2_app_kit::NSPasteboard::generalPasteboard().changeCount();
                     tell(json!({"pasteboard": n}));
                 });
+            } else if let Some(label) = asked["screen_time"].as_str() {
+                match app.get_webview(label) {
+                    Some(v) => {
+                        let l = label.to_string();
+                        let _ = v.with_webview(move |w| tell(json!({"screen_time": l, "installed": screen_time(&w)})));
+                    }
+                    None => tell(json!({"screen_time": label, "error": "no such view"})),
+                }
             } else if asked["close"] == true {
                 if let Some(w) = app.get_window(crate::WINDOW) {
                     let _ = w.close();
@@ -213,6 +224,24 @@ fn compose(w: &tauri::webview::PlatformWebview, marked: &[String], text: &str) -
         let _: () = msg_send![view, insertText: &*t, replacementRange: none];
     }
     true
+}
+
+/// Whether WebKit installed its Screen Time controller in `w` (`_screenTimeWebpageController`,
+/// WebKit's own, asked only when the view answers to it): `None` when it does not say.
+fn screen_time(w: &tauri::webview::PlatformWebview) -> Option<bool> {
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+    // SAFETY: the live WKWebView, on the main thread, where `with_webview` runs this; the
+    // selector is checked before it is sent, and its answer is an object or nil.
+    unsafe {
+        let view: &AnyObject = &*w.inner().cast::<AnyObject>();
+        let responds: bool = msg_send![view, respondsToSelector: sel!(_screenTimeWebpageController)];
+        if !responds {
+            return None;
+        }
+        let controller: *mut AnyObject = msg_send![view, _screenTimeWebpageController];
+        Some(!controller.is_null())
+    }
 }
 
 /// Tells each view's frame as AppKit has it, from the window's content's top left, and its
