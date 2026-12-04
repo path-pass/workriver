@@ -288,6 +288,15 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     // Reads. A long message comes with its beginning only; `full` fetches it.
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>,
                 limit: u32, hub: Hub) -> Result<Page>;
+    /// A page around a message of the place, wherever it is in the place's order.
+    pub fn read_around(&self, read: &B::View<'_>, scope: &Scope, place: Place, at: MessageId,
+                       limit: u32, hub: Hub) -> Result<Page>;
+    /// A page forward from a page's `newer` or `upto`.
+    pub fn read_after(&self, read: &B::View<'_>, scope: &Scope, place: Place, after: Cursor,
+                      limit: u32, hub: Hub) -> Result<Page>;
+    /// The user's unread messages themselves, in pages (`unread` counts them).
+    pub fn unread_messages(&self, read: &B::View<'_>, scope: &Scope, within: Within,
+                           after: Option<UnreadAt>, limit: u32, hub: Hub) -> Result<Unreads>;
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message>;
     /// Several messages by id, each as a page gives it: a long one as its beginning.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
@@ -374,6 +383,53 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   to 1..=200). `Cursor` is opaque and comes from the `Page` before: reading back from the
   newest goes through the unplaced tail first, newest first, then the placed messages by
   `pos`. A page says which of its messages are unplaced, and whether older ones remain.
+- **A page says where it stands both ways** (page.md 21.2 rule 4): `older`, where the next
+  older page starts (none: nothing older); `newer`, where the next newer page starts, only
+  when more remains (none: the page reaches the newest, the end); and **`upto`, always**,
+  where it was read up to. Every one of them is read in the page's one view. **A forward
+  cursor (`newer`, `upto`) holds two positions, one for each part of the order**: the `pos`
+  reached among the placed messages, and the place reached in the unplaced tail (its order:
+  those without an `ord` first, by time and id, then by `ord`, time and id). Going on reads
+  the placed past the first **and** the tail past the second, the placed first: a message
+  placed since, ahead of one a reader saw unplaced, is read, and the one seen unplaced comes
+  again at its place (the reader knows it by its id). A page read back from the newest has
+  as `upto` the highest `pos` placed and the newest of the tail; read back from a cursor,
+  its newest message's place. Catching up is `read_after` from the `upto` held, then from
+  each answer's `newer` until an answer has none, holding the last answer's `upto`. A
+  forward page that reaches the end has as its tail position the newest message with an
+  `ord` the channel holds, placed or not, when that is further: what is not placed then
+  is in that page, and a later input takes a higher `ord`; a message of another machine's
+  stream that arrives later behind it is read once it is placed.
+- **`read_around`**: the message is in its page, wherever it is: about half the page older
+  than it, it, and the rest newer; fewer on one side, more on the other. Placed, the older
+  part goes back from it by `pos`; in the unplaced tail, back through the tail in its order
+  and then the placed. The page has `older`, `newer` and `upto` as any page. A message the
+  scope may not read, one of another place (another channel, thread or the main line) and
+  one not here are all "no such message" (not here); a place the scope may not read is
+  refused as `read` refuses it.
+- A page read forward has as `older` where its first message stands, read back; going back
+  from it may give an empty page, which says no `older`.
+- **`read_after`** takes a forward cursor only, and `read` a backward one only: the other
+  is refused (`Refusal::WrongWay`), as is a cursor of another place (the caller's position
+  names its place, page.md 21.2 rule 4).
+- **`unread_messages`**: the user's alone (`NotTheUser` otherwise; permissions.md R15:
+  which messages those are). `within` is one place (`Within::Place`), one project
+  (`Within::Project`: its channel and its intents' channels, with their threads) or
+  everything (`Within::All`). Which messages: what `unread` counts, the `chat_order` rows
+  of the channel's ordering side with `at_human = 1` after the user's read position, joined
+  to their message. **Each is read as any message (R14)**: one the scope may not read, or
+  whose channel's intent is not here, is left out. The order is the mention index's own
+  key: project, intent, thread root, ordering side, `pos`; so by conversation (a channel,
+  then its threads), oldest first inside one, and no order across conversations by time.
+  `UnreadAt` is opaque: the place and `pos` of the last row given; `next` is there only
+  when more remains. Each row as a page gives it (a long text as its beginning). Limit
+  clamped to 1..=200.
+- **A root carries `replies` in every page** (`read`, `read_around`, `read_after`,
+  `unread_messages`): the count of its thread's replies the channel's ordering side has
+  placed, joined to their messages, on the place index. A reply has none, and `full` and
+  `beginnings` give none. A reply not placed yet is not counted.
+- `read`, `read_around`, `read_after` and `unread_messages` take the page machine the page
+  was loaded under and refuse another (3.3).
 - A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200
   characters and at most 12 lines, marked long; `full` returns it whole.
 - **`beginnings`** returns the messages named, each as `read` gives it in a page (a long
@@ -405,7 +461,7 @@ the SQLite backend (`impl ChatStore for Sqlite`) and is the only one that names
 
 | Caller | Uses | For |
 |---|---|---|
-| Page service | `read`, `full`, `post`, `mark_read`, `request_void`, `subscribe`, `unread` | The user reads and speaks. A message's state it reads from `delivery` |
+| Page service | `read`, `read_around`, `read_after`, `full`, `post`, `mark_read`, `request_void`, `subscribe`, `unread`, `unread_messages` | The user reads and speaks. A message's state it reads from `delivery` |
 | Command line, through the local API | `post`, `read`, `full` | An agent speaks and looks back |
 | Work rules, merges | `post` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
