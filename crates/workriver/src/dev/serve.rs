@@ -67,6 +67,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     // Its machine, named under its lock, which is let go just before `node` takes it: a
     // start that loses changes nothing in the directory.
     let me = super::claim(data)?.me;
+    super::user::earlier_start_forgotten(data)?;
     let exe = std::env::current_exe().context("this executable cannot be named")?;
     let remembered: Remembered = Arc::default();
     let mut stand: Option<&'static Stand> = None;
@@ -109,15 +110,15 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     Ok(opened)
 }
 
-/// [`open`], then started: the consumer's thread and the listener; then its address written
-/// for `open` and `status` (rule 2: the token file was written before it listened), with a tag
+/// [`open`], then started: the consumer's thread and the listener; then its address written,
+/// whole and at once, for `open` and `status` (rule 2: the token file was written before it
+/// listened; client.md 3: until then `status` says it is starting), with a tag
 /// of this start beside it: 16 random bytes, public, which prove nothing and tell one start
 /// from another on the same port (client.md 3: the sign-in path's limit is per start).
 pub fn start(data: &Path, port: u16) -> anyhow::Result<Served> {
     let node = open(data, port)?.start()?;
-    let file = super::user::serving_file(&std::path::absolute(data)?);
     let mut tag = [0u8; 16];
     crate::ids::random(&mut tag);
-    std::fs::write(&file, format!("{}\n{}\n", node.addr().port(), crate::ids::hex(&tag))).with_context(|| format!("{} cannot be written", file.display()))?;
+    super::user::write_serving(&std::path::absolute(data)?, node.addr().port(), &crate::ids::hex(&tag))?;
     Ok(Served { node })
 }

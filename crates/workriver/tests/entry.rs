@@ -734,8 +734,8 @@ fn status_says_only_what_the_sign_in_page_shows() {
     let (good, out, err) = run(&["status", "--data", data], &[]);
     assert!(good, "{err}");
     let v: Value = serde_json::from_str(out.trim()).unwrap();
-    assert_eq!(keys(&v), BTreeSet::from(["address".to_string(), "instance".to_string(), "serving".to_string(), "sign_in".to_string()]));
-    assert_eq!(v["serving"], json!(true));
+    assert_eq!(keys(&v), BTreeSet::from(["address".to_string(), "instance".to_string(), "serving".to_string(), "sign_in".to_string(), "starting".to_string()]));
+    assert_eq!((v["serving"].clone(), v["starting"].clone()), (json!(true), json!(false)));
     assert_eq!(v["address"], json!(format!("http://127.0.0.1:{}/", s.port)));
     // The tag of this start: 16 bytes, in hex.
     let tag = v["instance"].as_str().unwrap();
@@ -744,7 +744,7 @@ fn status_says_only_what_the_sign_in_page_shows() {
     drop(s);
     let (_, out, _) = run(&["status", "--data", data], &[]);
     let v: Value = serde_json::from_str(out.trim()).unwrap();
-    assert_eq!((v["serving"].clone(), v["address"].clone(), v["instance"].clone()), (json!(false), Value::Null, Value::Null));
+    assert_eq!((v["serving"].clone(), v["starting"].clone(), v["address"].clone(), v["instance"].clone()), (json!(false), json!(false), Value::Null, Value::Null));
 }
 
 // --- rule 4: paging ---

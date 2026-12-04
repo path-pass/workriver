@@ -54,9 +54,48 @@ pub fn token_file(data: &Path) -> PathBuf {
 }
 
 /// The daemon's address, written once it listens: what `open` and `status` read. It holds no
-/// credential.
+/// credential. A start removes the one an earlier start left before it does anything else
+/// under the directory's lock ([`forget_earlier_start`]), and writes its own whole, at once.
 pub fn serving_file(data: &Path) -> PathBuf {
     data.join("serving")
+}
+
+/// What a start does first under `data`'s lock (client.md 3: a start's record is invalid until
+/// that start writes it): the address file an earlier start left is removed, so that until this
+/// start writes its own, `status` says a daemon is starting and names no port and no tag, never
+/// the earlier one's. Called only by the holder of the lock.
+pub fn forget_earlier_start(data: &Path) -> anyhow::Result<()> {
+    let file = serving_file(data);
+    match std::fs::remove_file(&file) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("{} cannot be removed", file.display())),
+    }
+}
+
+/// What `serve` does first under `data`'s lock, before `node` takes the lock for its life and
+/// opens the store: when no daemon holds the lock, it is taken for a moment and the earlier
+/// start's address removed under it ([`forget_earlier_start`]); when one holds it, nothing is
+/// touched (this start will lose, and that daemon's address is its own).
+pub fn earlier_start_forgotten(data: &Path) -> anyhow::Result<()> {
+    let path = data.join("lock");
+    let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&path).with_context(|| format!("{} cannot be opened", path.display()))?;
+    match lock.try_lock() {
+        Ok(()) => forget_earlier_start(data),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(()),
+        Err(std::fs::TryLockError::Error(e)) => Err(e).with_context(|| format!("{} cannot be locked", path.display())),
+    }
+}
+
+/// Writes this start's address file, whole: its port and its tag, put in place at once, so that
+/// `status` reads all of it or none.
+pub fn write_serving(data: &Path, port: u16, tag: &str) -> anyhow::Result<()> {
+    let file = serving_file(data);
+    let part = file.with_extension("new");
+    let _ = std::fs::remove_file(&part);
+    let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&part).with_context(|| format!("{} cannot be written", part.display()))?;
+    f.write_all(format!("{port}\n{tag}\n").as_bytes())?;
+    std::fs::rename(&part, &file).with_context(|| format!("{} cannot be put in place", file.display()))
 }
 
 /// The instance secret's file in `data`, beside the token's (rule 2: who receives the
@@ -88,6 +127,9 @@ fn write_private(file: &Path, secret: &str) -> anyhow::Result<()> {
 /// written. Refused at L2, no session ends, nothing is written and nothing listens.
 pub fn before_listening(data: PathBuf, me: MachineId) -> BeforeListening {
     Box::new(move |b: &'static Sqlite, instance: &Instance| {
+        // Under the lock: an earlier start's address left by a start that won the lock between
+        // `serve`'s own removal and `node`'s lock is no more this one's than the first.
+        forget_earlier_start(&data)?;
         let secret = access::standing(b, &me, Standing::User).map_err(|e| anyhow!("the user's standing token cannot be made: {e}"))?;
         let facts = AccessFacts { b };
         let caller = Caller::new(access::authenticate(b, secret.expose()).map_err(|e| anyhow!("{e}"))?, Connection::default(), &facts);
@@ -116,9 +158,20 @@ pub fn read_token(data: &Path) -> anyhow::Result<String> {
     Ok(t.trim().to_string())
 }
 
-/// The port the daemon on `data` listens on, if it serves now: its address file, and its
-/// lock held. Who listens there is not known by this: [`open`] has the listener prove it.
-pub fn serving_port(data: &Path) -> anyhow::Result<Option<u16>> {
+/// What `data` says of its daemon.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Daemon {
+    /// None holds the directory's lock.
+    None,
+    /// One holds it and has not written its address yet: it does not serve yet.
+    Starting,
+    /// One serves on `port`; `tag` is its start's, when the file holds one.
+    Serving { port: u16, tag: Option<String> },
+}
+
+/// What `data` says of its daemon: its lock held, and the address file its start wrote. Who
+/// listens there is not known by this: [`open`] has the listener prove it.
+pub fn daemon(data: &Path) -> anyhow::Result<Daemon> {
     let lock = data.join("lock");
     let held = match std::fs::File::open(&lock) {
         Ok(f) => match f.try_lock_shared() {
@@ -130,18 +183,17 @@ pub fn serving_port(data: &Path) -> anyhow::Result<Option<u16>> {
         Err(e) => return Err(e).with_context(|| format!("{} cannot be read", lock.display())),
     };
     if !held {
-        return Ok(None);
+        return Ok(Daemon::None);
     }
-    Ok(Some(serving(data)?.0))
-}
-
-/// The address file's port, and the tag of the start that wrote it when it holds one.
-fn serving(data: &Path) -> anyhow::Result<(u16, Option<String>)> {
     let file = serving_file(data);
-    let text = std::fs::read_to_string(&file).with_context(|| format!("{} cannot be read", file.display()))?;
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Daemon::Starting),
+        Err(e) => return Err(e).with_context(|| format!("{} cannot be read", file.display())),
+    };
     let mut lines = text.lines();
     let port = lines.next().unwrap_or_default().trim().parse().with_context(|| format!("{} does not hold a port", file.display()))?;
-    Ok((port, lines.next().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())))
+    Ok(Daemon::Serving { port, tag: lines.next().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) })
 }
 
 /// How long the command line waits for each answer of the daemon, from sending its request to
@@ -281,7 +333,11 @@ pub struct Opened {
 /// log carries. `port` names a forward's local port instead of the daemon's own.
 pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<Opened> {
     let token = read_token(data)?;
-    let Some(own) = serving_port(data)? else { bail!("no daemon serves {}: start it with `serve`", data.display()) };
+    let own = match daemon(data)? {
+        Daemon::Serving { port, .. } => port,
+        Daemon::Starting => bail!("the daemon on {} is starting and does not serve yet: try again in a moment", data.display()),
+        Daemon::None => bail!("no daemon serves {}: start it with `serve`", data.display()),
+    };
     let code = code(data, own, &token)?;
     Ok(Opened { address: format!("http://127.0.0.1:{}/#code={code}", port.unwrap_or(own)), code })
 }
@@ -309,15 +365,19 @@ pub fn opener_page(data: &Path, address: &str, code: &str) -> anyhow::Result<Pat
 }
 
 /// `status --data <dir>`: what the sign-in page shows, and nothing more: whether the daemon
-/// serves, its address, the tag of its start (public: it tells one start from another and
-/// proves nothing), and the command that signs the page in. No token, no code.
+/// serves, or holds the directory and does not serve yet (`starting`), its address, the tag of
+/// its start (public: it tells one start from another and proves nothing), and the command that
+/// signs the page in. No token, no code. A start that does not serve yet names no address and
+/// no tag: never an earlier start's.
 pub fn status(data: &Path) -> anyhow::Result<serde_json::Value> {
-    let (port, instance) = match serving_port(data)? {
-        Some(_) => serving(data).map(|(p, i)| (Some(p), i))?,
-        None => (None, None),
+    let d = daemon(data)?;
+    let (port, instance) = match &d {
+        Daemon::Serving { port, tag } => (Some(*port), tag.clone()),
+        Daemon::None | Daemon::Starting => (None, None),
     };
     Ok(serde_json::json!({
         "serving": port.is_some(),
+        "starting": d == Daemon::Starting,
         "address": port.map(|p| format!("http://127.0.0.1:{p}/")),
         "instance": instance,
         "sign_in": format!("workriver-next open --data {}", data.display()),

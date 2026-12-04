@@ -252,6 +252,48 @@ fn status_tells_one_start_from_the_next() {
     assert!(a.len() == 32 && b.len() == 32 && a != b, "{a} {b}");
 }
 
+/// A start's record is invalid until that start writes it (client.md 3): while a second start
+/// on the same directory and port holds the lock and does not serve yet (here, held in the
+/// login shell it reads PATH from), `status` says it is starting and names no port and no tag,
+/// never the first start's; once it serves, its own tag.
+#[test]
+fn status_names_no_earlier_start_while_the_next_one_starts() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    let port = free_port();
+    let status = || -> serde_json::Value {
+        let out = Command::new(EXE).args(["status", "--data"]).arg(&data).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let first = Serve::on(&data, port, &[]).unwrap();
+    let a = status()["instance"].as_str().unwrap().to_string();
+    first.end();
+    // A login shell that says it was entered, then waits for the test.
+    let (entered, go) = (tmp.path().join("entered"), tmp.path().join("go"));
+    let shell = tmp.path().join("login-sh");
+    std::fs::write(&shell, "#!/bin/sh\ntouch \"$ENTERED\"\nwhile [ ! -f \"$GO\" ]; do /bin/sleep 0.05; done\nexec /bin/sh -c \"$3\"\n").unwrap();
+    std::fs::set_permissions(&shell, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let env = [("SHELL", shell.to_str().unwrap().to_string()), ("ENTERED", entered.to_str().unwrap().to_string()), ("GO", go.to_str().unwrap().to_string())];
+    let second = {
+        let (data, env) = (data.clone(), env.clone());
+        std::thread::spawn(move || Serve::on(&data, port, &env.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>()))
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while !entered.exists() {
+        assert!(std::time::Instant::now() < until, "the second start never read its login shell");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let early = status();
+    std::fs::write(&go, "").unwrap();
+    let second = second.join().unwrap().unwrap();
+    let late = status();
+    second.end();
+    assert_eq!((early["serving"].clone(), early["starting"].clone(), early["address"].clone(), early["instance"].clone()), (serde_json::json!(false), serde_json::json!(true), serde_json::Value::Null, serde_json::Value::Null), "{early}");
+    let b = late["instance"].as_str().unwrap();
+    assert!(late["serving"] == serde_json::json!(true) && late["starting"] == serde_json::json!(false) && b != a, "{late}");
+}
+
 #[test]
 fn a_new_directory_takes_the_page_machines_role() {
     let tmp = TempDir::new().unwrap();
