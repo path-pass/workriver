@@ -1636,8 +1636,9 @@ seems to need a rule of its own shows that one of these is read wrongly.
    of these that fails, differs or cannot be read: no signal, `unverifiable`, with which.
    **A process the tree or a session ties is never asked for its environment** (the user's
    decision 154), neither when it is taken nor at a send, and neither are its ancestors.
-   One tied by the harness's tree whose chain to the harness cannot be read to its end is
-   `unverifiable` with why, never left out. **Only an entry of a set is signalled**: the
+   One tied by the harness's tree whose chain to the harness cannot be read to its end (a
+   parent the listing does not show among them) is `unverifiable` with why, never left out;
+   one that started before the harness does not stand under it. **Only an entry of a set is signalled**: the
    send takes the entry, so the held child is the one its tie names and the proof is the
    entry's own ties, never one handed in.
 2. **What is in the agent's tree or held session is the agent's** (decision 154): a
@@ -1659,12 +1660,25 @@ seems to need a rule of its own shows that one of these is read wrongly.
      its time for its sends; once a read has ended, the next is a fresh one. No hold is
      started after the deadline, whatever the read took. One that names a process no longer
      there names nothing. **It is this data directory's daemon and no other.**
+   - **The deadline's unit is one read: one call of the process table** (a listing, a row,
+     an environment, a hold, a signal), asked before the read begins and never between the
+     system calls one read is made of (macOS's whole table: its size, then its rows, is one
+     read). What a read begins anew is a new read and is asked again: the whole table asked
+     again because it grew, the fallback to this account's rows, each row of this account a
+     listing reads.
    - **"Under it"** is read from the scan's one listing, with nothing read again. **The
      listing holds a row of every process the system shows, whatever its account**: of
      another account's process its pid, parent and start alone (macOS: `KERN_PROC_ALL`,
      which an account may read of other accounts' processes, where `proc_pidinfo` is refused;
-     Linux: `/proc/<pid>/stat`), and nothing else of it is read, no environment and no
-     descriptor; it is never a candidate and never signalled. A process is under the daemon
+     Linux: `/proc/<pid>/stat`), and nothing else of it is read, no environment, no
+     descriptor, no session, group or state, in the listing and when its row is read again
+     for a chain; it is never a candidate and never signalled. **Wherever a row is used its
+     account is asked first**: a row of another account takes nothing, and an entry whose row
+     turns out another account's (the same pid and start) is `unverifiable` and is held, read
+     and signalled no more. A row of another account that cannot be read is a hole in the
+     listing, never its failure; one of this account that cannot be read fails it. Only a
+     refusal of the whole table for permission (macOS `EPERM`, `EACCES`: a sandbox) gives
+     this account's rows alone; any other failure of that read fails the listing. A process is under the daemon
      when its parent chain in those rows reaches the daemon, **found by its identity
      whatever its pid** (a daemon that is pid 1 in a container is still found), before it
      reaches this launch's own sidecar, the held leader while it is held, or the root (pid
@@ -1976,8 +1990,8 @@ TERM gives no event, so this one deadline stays.
    the earlier end does not have it again. **KILL is due a look (50 ms) before the
    deadline**, so that what it ended is seen gone by then; a look that comes late gives
    what is overdue and the end finishes at the deadline. **The deadline bounds the reads
-   too**: it is asked before every read, and between the system calls one read is made
-   of: before the processes are listed and between their rows, before the daemon's
+   too**: it is asked before every read (one call of the process table, 6.0 A2): before the
+   processes are listed and between the rows of this account they are read by, before the daemon's
    identity is read and between its calls (its open, its kind, its read; within its share,
    6.0 A2), before each process's reads (a parent chain's links, an environment, and the
    row read when an environment was not shown), before every send, after the daemon's read

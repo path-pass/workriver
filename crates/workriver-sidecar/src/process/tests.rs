@@ -1526,56 +1526,6 @@ fn role_two_colors() {
 
 // --- Part 1's last three: the daemon's one reader and its allowance ------------------------------------
 
-/// A launch for a look of the host's (`host::tied`); nothing of it is started.
-fn a_launch() -> crate::launch::Launch {
-    serde_json::from_value(serde_json::json!({
-        "protocol": 1, "agent": "a1", "generation": 1, "role": "worker", "name": "a", "harness": "fake",
-        "harness_path": "unused", "dir": ".", "approvals": "", "daemon": "", "home": ".", "port": 0, "path": "", "marker": M
-    }))
-    .unwrap()
-}
-
-/// One read of the daemon's identity per end (6.0, A2): a close that joins the end of 2.8
-/// while that end's read still hangs reads by that end's reader, so no second read of the same
-/// file is started; once the read has ended, the next one reads afresh.
-#[test]
-fn a_close_joining_an_end_starts_no_second_read_of_the_daemon() {
-    use crate::host::tied::{Moment, look, reader};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    let launch = a_launch();
-    let t = world();
-    let until = Instant::now() + Duration::from_millis(600);
-    let (calls, finished, release) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
-    let (c, f, g) = (calls.clone(), finished.clone(), release.clone());
-    // The file's reads alone are replaced: the first hangs until it is let go.
-    let file = Daemon::read(move || {
-        if c.fetch_add(1, Ordering::SeqCst) == 0 {
-            while !g.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
-        f.fetch_add(1, Ordering::SeqCst);
-        Ok(daemon_id())
-    });
-    // The harness died: the end of 2.8, its read hanging past its share.
-    let mut set = Set::read(&t, look(&launch, file, None, Moment::Died, None, until)).unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    // A close joins it, by the reader the host gives it.
-    let close = look(&launch, reader(Some(&set), &launch, until), None, Moment::Close { leader_lives: false }, None, until);
-    let later = Set::read(&t, close).unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "a second read was started while the first hung");
-    set.join(later);
-    release.store(true, Ordering::SeqCst);
-    let stop = Instant::now() + Duration::from_secs(2);
-    while finished.load(Ordering::SeqCst) < 1 && Instant::now() < stop {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    // The read under way has ended: the next is a fresh one, and its answer is taken.
-    assert_eq!(set.daemon().now_by(Some(until)), Ok(daemon_id()));
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-}
-
 /// An answer is taken only if the read ended within its allowance, one point in time taken
 /// before the reader started (6.0, A2): a caller descheduled between starting the reader and
 /// waiting for it takes no answer that ended late, and does take one that ended in time.
@@ -1667,33 +1617,197 @@ fn hidden_rows_of_another_account_leave_the_answer_unknown() {
     }
 }
 
-/// On this system, the walk from this test process reaches pid 1 through the listing, whatever
-/// accounts its ancestors run as: a daemon named as pid 1 is above it (known: under), and one
-/// that is no process of the chain is not (known: outside).
+/// The walk from this test process over the rows this system shows (6.0, A2): where the chain
+/// reaches its root through visible rows, the root named as the daemon is above it (known:
+/// under) and an identity of no process of the chain is not (known: outside); where a parent's
+/// row is not shown, the answer is unknown, never outside (pid 1 not shown is the root, as
+/// the walk has it). No assumption that pid 1 is shown, or of another account.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn the_walk_from_this_process_reaches_pid_1() {
-    let rows = System.list(None).unwrap();
+fn walk_over(rows: &[Row], what: &str) {
     let by_pid: std::collections::HashMap<u32, Row> = rows.iter().map(|r| (r.pid, r.clone())).collect();
     let boot = System.boot().unwrap();
-    let me = by_pid.get(&std::process::id()).expect("this process is listed").clone();
+    let me = by_pid.get(&std::process::id()).unwrap_or_else(|| panic!("{what}: this process is listed")).clone();
     let mut chain = vec![me.pid];
     let mut x = me.clone();
-    while x.pid != 1 {
-        let parent = by_pid.get(&x.parent).unwrap_or_else(|| panic!("{} is not in the listing (the chain: {chain:?})", x.parent));
-        assert!(parent.start <= x.start, "{} started after its child {}", parent.pid, x.pid);
-        x = parent.clone();
-        chain.push(x.pid);
-    }
-    // macOS gives pid 1 its start in time of day; Linux counts in ticks since the boot, and
-    // pid 1 starts at tick 0 (measured on Ubuntu 24.04).
-    #[cfg(target_os = "macos")]
-    assert!(by_pid[&1].start > 0, "pid 1 has its start");
-    if unsafe { libc::geteuid() } != 0 {
-        assert!(!by_pid[&1].mine, "pid 1 is another account's");
-    }
-    let init = Identity { pid: 1, start: by_pid[&1].start, boot: boot.clone() };
-    assert_eq!(super::set::under_daemon(&by_pid, &me, &init, &boot, &[]), Ok(true), "the chain {chain:?}");
+    let missing = loop {
+        if x.parent == 0 {
+            break None;
+        }
+        match by_pid.get(&x.parent) {
+            Some(p) => {
+                assert!(p.start <= x.start, "{what}: {} started after its child {}", p.pid, x.pid);
+                x = p.clone();
+                chain.push(x.pid);
+            }
+            None => break Some(x.parent),
+        }
+    };
     let nobody = Identity { pid: u32::MAX - 1, start: 1, boot: boot.clone() };
-    assert_eq!(super::set::under_daemon(&by_pid, &me, &nobody, &boot, &[]), Ok(false), "the chain {chain:?}");
+    let outside = super::set::under_daemon(&by_pid, &me, &nobody, &boot, &[]);
+    match missing {
+        None => {
+            let root = Identity { pid: x.pid, start: x.start, boot: boot.clone() };
+            assert_eq!(super::set::under_daemon(&by_pid, &me, &root, &boot, &[]), Ok(true), "{what}: the chain {chain:?}");
+            assert_eq!(outside, Ok(false), "{what}: the chain {chain:?}");
+        }
+        Some(1) => assert_eq!(outside, Ok(false), "{what}: pid 1 not shown is the root (the chain {chain:?})"),
+        Some(p) => assert!(outside.as_ref().is_err_and(|w| w.contains(&p.to_string())), "{what}: {p} not shown leaves it unknown: {outside:?} (the chain {chain:?})"),
+    }
+}
+
+/// The listing this system gives, walked as it is.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_walk_from_this_process_goes_by_the_rows_shown() {
+    walk_over(&System.list(None).unwrap(), "the listing");
+}
+
+/// macOS, the whole table allowed: the chain is read to pid 1 whatever accounts its ancestors
+/// run as; refused (a sandbox), this account's rows alone are walked, and a parent of another
+/// account leaves the answer unknown.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_whole_table_and_this_accounts_alone_are_walked_apart() {
+    if let Ok(all) = super::table::records(None) {
+        let rows = super::table::listed(None, Ok(all), &|_| panic!("no fallback when the table is read")).unwrap();
+        assert!(rows.iter().any(|r| r.pid == 1), "the whole table shows pid 1");
+        walk_over(&rows, "the whole table");
+    }
+    let refused = super::table::listed(None, Err(std::io::Error::from_raw_os_error(libc::EPERM)), &|by| super::table::own(by)).unwrap();
+    assert!(refused.iter().all(|r| r.mine), "this account's rows alone");
+    walk_over(&refused, "this account's rows alone");
+}
+
+/// A row of another account says its pid, parent and start and nothing else (6.0, A2), in the
+/// listing and when one row is read again: no group, no session, no state.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_row_of_another_account_is_pid_parent_and_start_alone() {
+    let rows = System.list(None).unwrap();
+    let foreign: Vec<&Row> = rows.iter().filter(|r| !r.mine).collect();
+    for r in &foreign {
+        assert_eq!((r.group, r.session, r.exited), (0, 0, false), "{r:?}");
+        if let Ok(Some(again)) = System.row(r.pid) {
+            if !again.mine && again.start == r.start {
+                assert_eq!((again.group, again.session, again.exited), (0, 0, false), "read again: {again:?}");
+            }
+        }
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        if let Ok(Some(init)) = System.row(1) {
+            if !init.mine {
+                assert_eq!((init.group, init.session, init.exited), (0, 0, false), "{init:?}");
+            }
+        }
+    }
+}
+
+// --- The decisions on the ancestry slice's review ---------------------------------------
+
+/// A process of this account whose only tie would be the harness's tree, below a parent whose
+/// row is not shown, is unknown, never absent: listed `unverifiable` with why. One that
+/// started before the harness cannot stand under it, and is not listed.
+#[test]
+fn a_tree_child_below_a_hidden_parent_is_listed_unverifiable() {
+    let t = world();
+    t.foreign(930, HARNESS, 25);
+    t.add(931, 930, 931, 931, 96, None);
+    t.foreign(940, 1, 2);
+    t.add(941, 940, 941, 941, 15, None);
+    t.hide_foreign();
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    let o = set.outcome(&t);
+    assert!(t.sends_to(931).is_empty(), "{:?}", t.sends());
+    let p = o.unverifiable.iter().find(|p| p.pid == 931).unwrap_or_else(|| panic!("931 is absent: {o:?}"));
+    assert!(p.why.as_deref().is_some_and(|w| w.contains("930")), "{:?}", p.why);
+    assert!(![&o.ended, &o.alive, &o.unverifiable].iter().any(|l| pids(l).contains(&941)), "a process older than the harness is not under it: {o:?}");
+}
+
+/// An entry a later moment's listing shows as another account's (the same pid and start, its
+/// account changed) is never held, read or signalled again: the account is the first thing
+/// asked of a row.
+#[test]
+fn an_entry_that_turned_another_accounts_is_never_held_read_or_signalled() {
+    let t = world();
+    t.add(950, 1, 950, 950, 95, Some(&[(MARKER, M)]));
+    let mut set = Set::read(&t, look()).unwrap();
+    assert!(set.entries().iter().any(|e| e.id().pid == 950));
+    t.edit(950, |p| {
+        p.row = Row { mine: false, group: 0, session: 0, ..p.row.clone() };
+        p.env = None;
+    });
+    t.clear_trace();
+    set.rescan(&t);
+    set.signal(&t, libc::SIGTERM);
+    for call in ["hold 950", "env 950", "signal 950", "row 950"] {
+        assert!(!t.trace().contains(&call.to_owned()), "{call}: {:?}", t.trace());
+    }
+    assert!(t.sends_to(950).is_empty());
+    let o = set.outcome(&t);
+    let p = o.unverifiable.iter().find(|p| p.pid == 950).unwrap_or_else(|| panic!("950: {o:?}"));
+    assert!(p.why.as_deref().is_some_and(|w| w.contains("account")), "{:?}", p.why);
+}
+
+/// macOS: only a refusal for permission of the whole table's read takes this account's rows
+/// alone; any other failure of it is the listing's failure, never an answer. The fallback is a
+/// new read: it is not begun past the deadline.
+#[cfg(target_os = "macos")]
+#[test]
+fn only_a_refused_table_falls_back_to_this_accounts_rows() {
+    use std::cell::Cell;
+    use std::io::Error;
+    let called = Cell::new(0);
+    let own = |_: Option<Instant>| {
+        called.set(called.get() + 1);
+        Ok(vec![Row { pid: 7, start: 1, parent: 1, group: 7, session: 7, exited: false, mine: true }])
+    };
+    for errno in [libc::EPERM, libc::EACCES] {
+        assert_eq!(super::table::listed(None, Err(Error::from_raw_os_error(errno)), &own).unwrap().len(), 1, "refused ({errno})");
+    }
+    assert_eq!(called.get(), 2);
+    for e in [Error::from_raw_os_error(libc::EIO), Error::other("the process table kept growing while it was read")] {
+        assert!(super::table::listed(None, Err(e), &own).is_err(), "a failed read is no answer");
+    }
+    assert_eq!(called.get(), 2, "no fallback for a failure");
+    let past = Instant::now();
+    assert!(super::table::listed(Some(past), Err(Error::from_raw_os_error(libc::EPERM)), &own).is_err());
+    assert_eq!(called.get(), 2, "no fallback begun past the deadline");
+}
+
+/// macOS: the whole table's read asked again because the table grew is a new read: none is
+/// begun past the deadline. (Its two calls, the size and the rows, are one read.)
+#[cfg(target_os = "macos")]
+#[test]
+fn no_retry_of_the_whole_table_begins_past_the_deadline() {
+    let by = Instant::now() + Duration::from_millis(30);
+    let mut tries = 0;
+    let mut attempt = || {
+        tries += 1;
+        std::thread::sleep(by.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+        Ok(None)
+    };
+    assert!(super::table::records_by(Some(by), &mut attempt).is_err());
+    assert_eq!(tries, 1, "a retry begun past the deadline");
+}
+
+/// One read of a row gives its account, its fields and whether it is gone together: a row of
+/// another account that cannot be read is a hole, whatever became of the process after; one of
+/// this account that cannot be read fails the listing; a gone one is no row; a read past the
+/// deadline is begun for none.
+#[test]
+fn an_unreadable_row_of_another_account_is_a_hole() {
+    use super::table::{Unread, gather};
+    let mine = |pid| Row { pid, start: 1, parent: 1, group: pid, session: pid, exited: false, mine: true };
+    let read = |pid: u32| match pid {
+        10 => Ok(Some(mine(10))),
+        11 => Err(Unread { foreign: true, error: std::io::Error::from_raw_os_error(libc::EACCES) }),
+        12 => Ok(None),
+        13 => Ok(Some(mine(13))),
+        _ => Err(Unread { foreign: false, error: std::io::Error::from_raw_os_error(libc::EIO) }),
+    };
+    let rows = gather(&[10, 11, 12, 13], None, &read).unwrap();
+    assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), [10, 13]);
+    assert!(gather(&[10, 14, 13], None, &read).is_err(), "this account's failed read is no answer");
+    assert!(gather(&[10], Some(Instant::now()), &read).is_err(), "past the deadline");
 }

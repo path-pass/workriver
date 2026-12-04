@@ -666,6 +666,16 @@ impl Set {
             // failed, taken by nothing of its own, is: a fact of its own it shows now takes it
             // as any process (A1), never as the child it was.
             let existing = self.entries.iter().position(|e| e.id.pid == r.pid && e.id.start == r.start);
+            // The account first (6.0, A2): another account's row is never a candidate, and an
+            // entry it shows is held, read and signalled no more.
+            if !r.mine {
+                if let Some(k) = existing
+                    && self.entries[k].state == State::Open
+                {
+                    self.entries[k].state = State::Unverifiable("it is not this account's".into());
+                }
+                continue;
+            }
             if existing.is_some_and(|k| !(lost && self.bare(&self.entries[k]))) {
                 continue;
             }
@@ -989,19 +999,24 @@ fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn 
 /// Whether the listed process `pid` stands under the held leader `top` (had [`Live`], its
 /// start `top_start`): each link the parent as read with its child, that is the parent read
 /// again, then the child read again with the same start and still that parent. `edges`
-/// keeps what each child's link gave. A read that failed, or a chain longer than its bound,
-/// is no answer: why.
+/// keeps what each child's link gave. A read that failed, a parent whose row the listing does
+/// not show, or a chain longer than its bound, is no answer: why (unknown is never absent). A
+/// process that started before the leader cannot stand under it, and nothing below it can
+/// reach the leader through it (an ancestor never started after its child).
 fn under(by_pid: &HashMap<u32, Row>, table: &dyn Table, edges: &mut HashMap<u32, Result<bool, String>>, pid: u32, top: &Live, top_start: Option<u64>, by: Option<Instant>) -> Result<bool, String> {
     let Some(mut x) = by_pid.get(&pid) else { return Ok(false) };
     let late = || by.is_some_and(|b| Instant::now() >= b);
     for _ in 0..STEPS {
+        if top_start.is_some_and(|t| x.start < t) {
+            return Ok(false);
+        }
         let y = x.parent;
         if y <= 1 {
             return Ok(false);
         }
         let leader = y == top.pid();
         let want = if leader { top_start } else { by_pid.get(&y).map(|r| r.start) };
-        let Some(want) = want.or(leader.then_some(0)) else { return Ok(false) };
+        let Some(want) = want.or(leader.then_some(0)) else { return Err(format!("its ancestor {y} is not in the listing")) };
         let known = !leader || top_start.is_some();
         let child = x.clone();
         let edge = edges
@@ -1031,7 +1046,7 @@ fn under(by_pid: &HashMap<u32, Row>, table: &dyn Table, edges: &mut HashMap<u32,
         if leader {
             return Ok(true);
         }
-        let Some(next) = by_pid.get(&y) else { return Ok(false) };
+        let Some(next) = by_pid.get(&y) else { return Err(format!("its ancestor {y} is not in the listing")) };
         x = next;
     }
     Err(format!("its ancestors go on beyond {STEPS} links"))

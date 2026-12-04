@@ -636,15 +636,23 @@ fn a_sidecar_takes_its_lock_once_and_only_its_own() {
         bind(&mut d, vec![]);
         up(&mut d);
         let (harness, start) = i.harness().expect("the owner's harness");
+        // The owner's files, as they are before the second starts: what it was given, what it
+        // made, who holds the lock; and no stop asked of its harness.
+        let files = |i: &Instance| ["launch.json", "harness.json", "lock"].map(|f| std::fs::read(i.dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}")));
+        let before = files(&i);
+        assert!(!i.dir.join("stop").exists());
         let mut second = i.spawn(None).refused();
         assert_eq!(exits(&mut second, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED));
         assert_eq!(d.connections(), 1);
+        assert!(files(&i) == before, "the refused sidecar changed the owner's launch.json, harness.json or lock");
+        assert!(!i.dir.join("stop").exists(), "the refused sidecar asked the owner's harness to stop");
         // The refused one is let go while the owner runs: the owner's harness is not its. Alive
         // by its identity and not exited (a harness that exited and is not reaped yet is no
         // live one).
         drop(second);
         let runs = System.row(harness).ok().flatten().is_some_and(|r| r.start == start && !r.exited);
         assert!(runs, "the refused sidecar's guard ended the owner's harness");
+        assert!(files(&i) == before && !i.dir.join("stop").exists(), "the refused sidecar's guard changed the owner's files");
         kill(&mut first, libc::SIGTERM);
         assert_eq!(exits(&mut first, WAIT).and_then(|s| s.code()), Some(0));
     }

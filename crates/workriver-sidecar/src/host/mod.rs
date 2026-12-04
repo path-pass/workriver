@@ -705,3 +705,88 @@ pub(crate) fn under(table: &dyn crate::process::Table, pid: u32, harness: u32) -
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::process::Identity;
+
+    /// A host of the instance directory `dir` as `run` makes it, with the fake adapter and no
+    /// harness, connection or loop: its events and effects are called by the test.
+    fn host(dir: &Path) -> Host {
+        let launch: Launch = serde_json::from_value(serde_json::json!({
+            "protocol": 1, "agent": "a1", "generation": 1, "role": "worker", "name": "a", "harness": "fake",
+            "harness_path": "unused", "dir": dir, "approvals": "", "daemon": "ws://127.0.0.1:9/api/sidecar",
+            "home": dir, "port": 9, "path": "", "marker": "a1/1/host-test"
+        }))
+        .unwrap();
+        let (writer, loaded) = Writer::open(&dir.join("output.sqlite"), launch.generation).unwrap();
+        let core = Core::new(launch.clone(), Box::new(crate::testing::fake::Fake::default()), loaded);
+        let (tx, rx) = unbounded_channel();
+        Host {
+            dir: dir.to_path_buf(),
+            launch,
+            core,
+            writer,
+            sidecar_token: String::new(),
+            agent_token: String::new(),
+            fail: None,
+            target: None,
+            tx,
+            rx,
+            conn: 0,
+            ws: None,
+            retry: RECONNECT_FIRST,
+            reconnect_at: None,
+            timers: Vec::new(),
+            harness: None,
+            stdout_closed: false,
+            ending: None,
+            set: None,
+            inputs: VecDeque::new(),
+            began: std::time::Instant::now(),
+            shutdown_by: None,
+            exit: None,
+        }
+    }
+
+    /// One read of the daemon's identity per end (6.0, A2), through the host itself: the
+    /// harness's own death starts the end of 2.8, whose read of `<data>/lock` hangs past its
+    /// share; a close then joins that end, and starts no second read of the file while the
+    /// first hangs; once it has ended, the next read is a fresh one.
+    #[test]
+    fn a_close_joining_the_hosts_end_starts_no_second_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let (calls, finished, release) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (c, f, g) = (calls.clone(), finished.clone(), release.clone());
+        let named = Identity { pid: 1_000_000, start: 1, boot: "b".into() };
+        let answer = named.clone();
+        tied::tests::read_file_by(&dir.join("lock"), Arc::new(move || {
+            if c.fetch_add(1, Ordering::SeqCst) == 0 {
+                while !g.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            f.fetch_add(1, Ordering::SeqCst);
+            Ok(answer.clone())
+        }));
+        let mut h = host(&dir);
+        h.event(Ev::LeaderExited("exit status: 0".into()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the end's scan reads the daemon once");
+        h.began = std::time::Instant::now();
+        h.perform(Effect::EndHarness);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the joining close started a second read while the first hung");
+        release.store(true, Ordering::SeqCst);
+        let stop = std::time::Instant::now() + Duration::from_secs(2);
+        while finished.load(Ordering::SeqCst) < 1 && std::time::Instant::now() < stop {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let by = std::time::Instant::now() + Duration::from_secs(2);
+        assert_eq!(h.set.as_ref().unwrap().daemon().now_by(Some(by)), Ok(named), "a fresh read once the first has ended");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+}

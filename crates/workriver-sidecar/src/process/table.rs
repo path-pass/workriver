@@ -38,6 +38,14 @@ pub struct Row {
     pub mine: bool,
 }
 
+impl Row {
+    /// A process of another account as a row says it: its pid, parent and start, and nothing
+    /// else of it (6.0, A2): no group, no session, no state.
+    pub fn foreign(pid: u32, parent: u32, start: u64) -> Row {
+        Row { pid, start, parent, group: 0, session: 0, exited: false, mine: false }
+    }
+}
+
 /// One named variable of one process (6.0, A4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Var {
@@ -276,11 +284,23 @@ impl Table for Until {
 /// of every other account's process the system shows ([`Table::list`]).
 #[cfg(target_os = "macos")]
 fn list(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
-    let all = match records() {
+    listed(by, records(by), &|by| own(by))
+}
+
+/// [`list`] from what the read of the whole table gave (`all`), with `own`, this account's
+/// rows alone, where that read was refused.
+#[cfg(target_os = "macos")]
+pub(super) fn listed(by: Option<std::time::Instant>, all: io::Result<Vec<libproc::kinfo::KinfoProc>>, own: &dyn Fn(Option<std::time::Instant>) -> io::Result<Vec<Row>>) -> io::Result<Vec<Row>> {
+    let all = match all {
         Ok(all) => all,
-        // The system shows no other account's rows here (a sandbox): this account's alone,
-        // and a chain that passes another account's process stays unknown.
-        Err(_) => return own(by),
+        // The system refuses the whole table here (a sandbox): this account's alone, a new
+        // read begun only before the deadline, and a chain that passes another account's
+        // process stays unknown. Any other failure is the listing's: never an answer.
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES)) => {
+            past(by)?;
+            return own(by);
+        }
+        Err(e) => return Err(e),
     };
     let mut rows = Vec::new();
     for k in &all {
@@ -293,8 +313,7 @@ fn list(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
             }
         } else {
             let start = (k.kp_proc.p_un.tv_sec.max(0) as u64) * 1_000_000 + k.kp_proc.p_un.tv_usec.max(0) as u64;
-            let exited = k.kp_proc.p_stat as u32 == libc::SZOMB;
-            rows.push(Row { pid, start, parent: k.kp_eproc.e_ppid.max(0) as u32, group: 0, session: 0, exited, mine: false });
+            rows.push(Row::foreign(pid, k.kp_eproc.e_ppid.max(0) as u32, start));
         }
     }
     Ok(rows)
@@ -302,7 +321,7 @@ fn list(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
 
 /// Every process of this account alone, each row read before `by` has passed.
 #[cfg(target_os = "macos")]
-fn own(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
+pub(super) fn own(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
     let mut rows = Vec::new();
     for pid in pids()? {
         past(by)?;
@@ -316,11 +335,11 @@ fn own(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
 /// The record of every process the system shows (macOS: one `KERN_PROC_ALL` read, which an
 /// account may make of other accounts' processes; a sandbox may refuse it).
 #[cfg(target_os = "macos")]
-fn records() -> io::Result<Vec<libproc::kinfo::KinfoProc>> {
+pub(super) fn records(by: Option<std::time::Instant>) -> io::Result<Vec<libproc::kinfo::KinfoProc>> {
     let mut mib: [libc::c_int; 4] = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL, 0];
     let one = std::mem::size_of::<libproc::kinfo::KinfoProc>();
-    // The table may grow between the size asked and the read: asked again a few times.
-    for _ in 0..8 {
+    // One attempt: the size asked, then the rows; none when the table grew in between.
+    let mut attempt = || -> io::Result<Option<Vec<libproc::kinfo::KinfoProc>>> {
         let mut size = 0;
         // SAFETY: a null buffer asks only for the size.
         if unsafe { libc::sysctl(mib.as_mut_ptr(), 4, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 {
@@ -333,13 +352,27 @@ fn records() -> io::Result<Vec<libproc::kinfo::KinfoProc>> {
         // SAFETY: the buffer and its size are this vector's own.
         if unsafe { libc::sysctl(mib.as_mut_ptr(), 4, all.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
             let e = io::Error::last_os_error();
-            if e.raw_os_error() == Some(libc::ENOMEM) {
-                continue;
-            }
-            return Err(e);
+            return if e.raw_os_error() == Some(libc::ENOMEM) { Ok(None) } else { Err(e) };
         }
         all.truncate(size / one);
-        return Ok(all);
+        Ok(Some(all))
+    };
+    records_by(by, &mut attempt)
+}
+
+/// The whole table by `attempt`, asked again a few times while the table grows between its
+/// size and its rows.
+#[cfg(target_os = "macos")]
+pub(super) fn records_by(by: Option<std::time::Instant>, attempt: &mut dyn FnMut() -> io::Result<Option<Vec<libproc::kinfo::KinfoProc>>>) -> io::Result<Vec<libproc::kinfo::KinfoProc>> {
+    for k in 0..8 {
+        // An attempt is one read (its two calls, the size and the rows, are not parted); one
+        // asked again is a new read, begun only before the deadline.
+        if k > 0 {
+            past(by)?;
+        }
+        if let Some(all) = attempt()? {
+            return Ok(all);
+        }
     }
     Err(io::Error::other("the process table kept growing while it was read"))
 }
@@ -349,32 +382,34 @@ fn records() -> io::Result<Vec<libproc::kinfo::KinfoProc>> {
 /// be read is left out (`hidepid`), never a failure of the whole.
 #[cfg(target_os = "linux")]
 fn list(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
+    gather(&pids()?, by, &|pid| read_row(pid, by))
+}
+
+/// Why one row could not be read: the error, and whether the read had shown the process to
+/// be another account's (then it is a hole in the listing, never its failure).
+#[derive(Debug)]
+pub(super) struct Unread {
+    pub foreign: bool,
+    pub error: io::Error,
+}
+
+/// The rows of `pids`, each from one read by `read` (account, fields and gone together),
+/// each begun before `by` has passed.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn gather(pids: &[u32], by: Option<std::time::Instant>, read: &dyn Fn(u32) -> Result<Option<Row>, Unread>) -> io::Result<Vec<Row>> {
     let mut rows = Vec::new();
-    for pid in pids()? {
+    for &pid in pids {
         past(by)?;
-        match row(pid, by) {
-            Ok(Some(r)) if r.mine => rows.push(r),
-            // Another account's: its pid, parent and start, nothing else of it.
-            Ok(Some(r)) => rows.push(Row { group: 0, session: 0, ..r }),
+        match read(pid) {
+            Ok(Some(r)) => rows.push(r),
             Ok(None) => {}
-            Err(e) => match owner(pid) {
-                Ok(Some(o)) if o != me() => {}
-                _ => return Err(e),
-            },
+            // Another account's row that cannot be read: a hole in the chains, never the
+            // listing's failure. This account's: the listing fails.
+            Err(Unread { foreign: true, .. }) => {}
+            Err(u) => return Err(u.error),
         }
     }
     Ok(rows)
-}
-
-/// The account `/proc/<pid>` belongs to; none when there is no such process.
-#[cfg(target_os = "linux")]
-fn owner(pid: u32) -> io::Result<Option<u32>> {
-    use std::os::unix::fs::MetadataExt;
-    match std::fs::metadata(format!("/proc/{pid}")) {
-        Ok(m) => Ok(Some(m.uid())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -572,6 +607,10 @@ fn record(pid: u32) -> io::Result<Option<(u64, u32, u32, bool, bool)>> {
 #[cfg(target_os = "macos")]
 fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
     let Some((start, parent, group, mine, exited)) = record(pid)? else { return Ok(None) };
+    if !mine {
+        // Another account's: its pid, parent and start, nothing else asked of it (6.0, A2).
+        return Ok(Some(Row::foreign(pid, parent, start)));
+    }
     past(by)?;
     // SAFETY: getsid takes a pid and touches no memory.
     let sid = unsafe { libc::getsid(pid as libc::pid_t) };
@@ -581,8 +620,6 @@ fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
             // An exited process, not reaped yet, has no session to give: it is there, exited.
             Some(libc::ESRCH) if exited => Ok(Some(Row { pid, start, parent, group, session: 0, exited, mine })),
             Some(libc::ESRCH) => Ok(None),
-            // Another account's, which `getsid` does not answer for.
-            Some(libc::EPERM) if !mine => Ok(Some(Row { pid, start, parent, group, session: 0, exited, mine })),
             _ => Err(e),
         };
     }
@@ -597,17 +634,35 @@ fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
 
 #[cfg(target_os = "linux")]
 fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
+    read_row(pid, by).map_err(|u| u.error)
+}
+
+/// One read of `/proc/<pid>`: its account, its fields and whether it is gone, together. Of
+/// another account's process its pid, parent and start alone. A read that fails says whether
+/// it had shown the process to be another account's; one begun past the deadline is no hole.
+#[cfg(target_os = "linux")]
+fn read_row(pid: u32, by: Option<std::time::Instant>) -> Result<Option<Row>, Unread> {
+    use std::os::unix::fs::MetadataExt;
     let dir = format!("/proc/{pid}");
-    let Some(owner) = owner(pid)? else { return Ok(None) };
-    past(by)?;
+    let owner = match std::fs::metadata(&dir) {
+        Ok(m) => m.uid(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Unread { foreign: false, error }),
+    };
+    let foreign = owner != me();
+    past(by).map_err(|error| Unread { foreign: false, error })?;
     // Bytes, not text: the name is whatever bytes the process gave itself.
     let bytes = match std::fs::read(format!("{dir}/stat")) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
-        Err(e) => return Err(e),
+        Err(error) => return Err(Unread { foreign, error }),
     };
-    let s = stat(&bytes).ok_or_else(|| io::Error::other(format!("/proc/{pid}/stat makes no sense")))?;
-    Ok(Some(Row { pid, start: s.ticks * 1_000_000 / procfs::ticks_per_second(), parent: s.parent, group: s.group, session: s.session, exited: s.exited(), mine: owner == me() }))
+    let s = stat(&bytes).ok_or_else(|| Unread { foreign, error: io::Error::other(format!("/proc/{pid}/stat makes no sense")) })?;
+    let start = s.ticks * 1_000_000 / procfs::ticks_per_second();
+    if foreign {
+        return Ok(Some(Row::foreign(pid, s.parent, start)));
+    }
+    Ok(Some(Row { pid, start, parent: s.parent, group: s.group, session: s.session, exited: s.exited(), mine: true }))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

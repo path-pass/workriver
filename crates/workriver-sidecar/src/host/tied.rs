@@ -30,6 +30,10 @@ pub fn reader(under_way: Option<&Set>, launch: &Launch, by: Instant) -> Daemon {
         return set.daemon().clone();
     }
     let lock = launch.home.join("lock");
+    #[cfg(test)]
+    if let Some(read) = tests::file_read(&lock) {
+        return Daemon::read(move || read());
+    }
     Daemon::read(move || crate::host::lock::Holder::read_by(&lock, Some(by)).map(|h| h.identity()))
 }
 
@@ -69,4 +73,28 @@ pub fn snapshot(look: Look) -> Set {
         None => Set::read(&System, look.clone()),
     };
     read.unwrap_or_else(|why| Set::held_only(look, why))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    use crate::process::Identity;
+
+    type Read = Arc<dyn Fn() -> Result<Identity, String> + Send + Sync>;
+
+    /// What a test reads in place of a lock's file, by the file's path (tests run in parallel:
+    /// each names its own directory's).
+    static READS: Mutex<Vec<(PathBuf, Read)>> = Mutex::new(Vec::new());
+
+    /// From now on the file `lock` is read by `read` (only the file's read is replaced: the
+    /// reader and its guard are the product's).
+    pub(crate) fn read_file_by(lock: &Path, read: Read) {
+        READS.lock().unwrap().push((lock.to_path_buf(), read));
+    }
+
+    pub(super) fn file_read(lock: &Path) -> Option<Read> {
+        READS.lock().unwrap().iter().find(|(p, _)| p == lock).map(|(_, r)| Arc::clone(r))
+    }
 }
