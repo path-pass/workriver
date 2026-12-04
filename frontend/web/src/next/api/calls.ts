@@ -1,0 +1,74 @@
+// The calls of the page (page.md 14.1, 14.2; 21.2's A1 row), each one request (a list, to its
+// end: pages.ts). One POST per act of the user, naming the exact target.
+import { http, type Receipt } from './client'
+import { toTheEnd, withQuery, type Page } from './pages'
+import type { Agent, Intent, IntentParts, Machine, Model, Project, Repository, SessionInfo, Source } from './types'
+
+const enc = encodeURIComponent
+
+export const session = () => http().get<SessionInfo>('/api/session')
+
+// --- reads ---
+
+export const projects = () => http().get<{ items: Project[] }>('/api/projects').then(r => r.items)
+
+export const project = (id: string) => http().get<{ project: Project; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
+
+/** Level two's intents under way, in rank order, to the end. */
+export const sidebar = (project: string) =>
+  toTheEnd<Intent>(after => http().get<Page<Intent>>(withQuery(`/api/projects/${enc(project)}/sidebar`, { after })))
+
+/** A project's ended intents, one page (50). */
+export const endedIntents = (project: string, after?: string) =>
+  http().get<Page<Intent>>(withQuery(`/api/projects/${enc(project)}/intents`, { state: 'ended', after }))
+
+export const intent = (id: string) => http().get<IntentParts>(`/api/intents/${enc(id)}`)
+
+/** A project's live agents (or an intent's), to the end. */
+export const liveAgents = (project: string, intent?: string) =>
+  toTheEnd<Agent>(after => http().get<Page<Agent>>(withQuery('/api/agents', { project, intent, state: 'live', after })))
+
+export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
+
+export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
+
+// --- writes: W1 to W6 (a project), W8 to W17 (an intent) ---
+
+export interface NewProject {
+  title: string
+  manager: Model
+  lead: Model
+  approvals: 'ask' | 'auto'
+}
+
+export const addProject = (p: NewProject) => http().post<{ project: Project }>('/api/projects', p)
+export const editProject = (id: string, p: Partial<NewProject>) => http().post<{ project: Project }>(`/api/projects/${enc(id)}/edit`, p)
+export const archiveProject = (id: string) => http().post<{ project: Project }>(`/api/projects/${enc(id)}/archive`)
+export const startManagerAgain = (id: string) => http().post<{ project: Project; start_try: number }>(`/api/projects/${enc(id)}/start-again`)
+export const setMachineApprovals = (project: string, machine: string, approvals: 'ask' | 'auto' | null) =>
+  http().post<{ approvals: string | null; effective: string }>(`/api/projects/${enc(project)}/machines/${enc(machine)}/approvals`, { approvals })
+export const addRepository = (project: string, name: string, source: Source) =>
+  http().post<{ repository: Repository }>(`/api/projects/${enc(project)}/repositories`, { name, source })
+export const editRepository = (id: string, source: Source) => http().post<{ repository: Repository }>(`/api/repositories/${enc(id)}/edit`, { source })
+export const removeRepository = (id: string) => http().post<{ repository: Repository }>(`/api/repositories/${enc(id)}/remove`)
+
+export interface NewIntent {
+  title: string
+  goal: string
+  lead?: Model
+}
+
+type IntentReceipt = Receipt<{ intent: Intent }>
+export const addIntent = (project: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/projects/${enc(project)}/intents`, i)
+export const editIntent = (id: string, e: { title?: string; goal?: string; brief?: string }): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/edit`, e)
+export const setLead = (id: string, m: Model): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/lead`, m)
+export const rankIntent = (id: string, rank: number): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/rank`, { rank })
+export const delegate = (id: string, machine: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/delegate`, { machine })
+export const startTeamAgain = (id: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/start-again`)
+export const abandon = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/abandon`, note ? { note } : {})
+export const supersede = (id: string, i: NewIntent & { note?: string }): Promise<Receipt<{ intent: Intent; superseded: string }>> =>
+  http().post(`/api/intents/${enc(id)}/supersede`, i)
+export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
+export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
+
+export const signOut = () => http().post<unknown>('/api/sign-out')

@@ -1,0 +1,107 @@
+// The only way to the service (page.md 21.2): every request to /api carries the session's
+// token as `Authorization: Bearer` (session.ts), and its answer is read here in one shape.
+//
+// - A refusal is the API's one shape (`{refused: {kind, code, params, message}}`), thrown
+//   as `Refused`; the page shows the dictionaries' text for its code, the service's sentence
+//   when they have none.
+// - "Not authenticated" drops the token (session.ts) and **navigates the top document to
+//   `/sign-in`** of this origin: a real navigation, the one thing the page can cause in the
+//   desktop client (client.md 3, the sign-in path). It carries nothing.
+// - No answer at all (the service down, the connection lost) is `Unreachable`.
+// - A write that committed answers the row as read now, or, when that read failed, what was
+//   written (`written`, `not_read`): never a failure after the commit.
+import { api, browser, type Deps as SessionDeps } from './session'
+
+/** The path a refused session goes to. */
+export const SIGN_IN = '/sign-in'
+
+/** A refusal as the API answers it. */
+export interface Refusal {
+  kind: string
+  code: string
+  params: Record<string, string>
+  message: string
+}
+
+/** A request the service refused, with its status and its refusal. */
+export class Refused extends Error {
+  constructor(readonly status: number, readonly refusal: Refusal) {
+    super(refusal.message)
+  }
+}
+
+/** A request that got no answer: the service cannot be reached. */
+export class Unreachable extends Error {}
+
+/** The session was refused: the page is on its way to the sign-in page. */
+export class SignedOut extends Error {}
+
+/** What a write answers: the row read after the commit, or that it was written. */
+export type Receipt<T> = T | { written: Record<string, unknown>; not_read: { refused: Refusal } }
+
+export interface Deps extends SessionDeps {
+  /** Loads another document in the top window (location.assign). */
+  readonly navigate: (path: string) => void
+}
+
+export interface Client {
+  get<T>(path: string): Promise<T>
+  post<T>(path: string, body?: unknown): Promise<Receipt<T>>
+}
+
+function refusalOf(status: number, body: unknown): Refusal {
+  const r = (body as { refused?: Partial<Refusal> } | null)?.refused
+  return {
+    kind: r?.kind ?? 'broken',
+    code: r?.code ?? `http.${status}`,
+    params: r?.params ?? {},
+    message: r?.message ?? `the service answered ${status}`,
+  }
+}
+
+/** A client over `d`. */
+export function client(d: Deps): Client {
+  async function request<T>(path: string, init: RequestInit): Promise<T> {
+    let r: Response
+    try {
+      r = await api(d, path, init)
+    } catch {
+      throw new Unreachable(path)
+    }
+    if (r.status === 401) {
+      // session.ts has dropped the token.
+      d.navigate(SIGN_IN)
+      throw new SignedOut(path)
+    }
+    if (!r.ok) {
+      const body = await r.json().catch(() => null)
+      throw new Refused(r.status, refusalOf(r.status, body))
+    }
+    try {
+      return (await r.json()) as T
+    } catch {
+      throw new Unreachable(path)
+    }
+  }
+  return {
+    get: path => request(path, { method: 'GET' }),
+    post: (path, body) =>
+      request(path, body === undefined ? { method: 'POST' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+  }
+}
+
+/** The browser's own dependencies, with the top document's navigation. */
+export function browserDeps(): Deps {
+  return { ...browser(), navigate: path => window.location.assign(path) }
+}
+
+let shared: Client | null = null
+/** The page's client. */
+export function http(): Client {
+  return (shared ??= client(browserDeps()))
+}
+
+/** Whether a write's answer says it was written but could not be read back. */
+export function notRead<T>(r: Receipt<T>): r is { written: Record<string, unknown>; not_read: { refused: Refusal } } {
+  return typeof r === 'object' && r !== null && 'not_read' in r && 'written' in r
+}
