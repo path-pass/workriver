@@ -523,7 +523,9 @@ pub mod program {
             let mut member = Command::new(std::env::current_exe().unwrap()).arg("--shape").arg("wait").arg(&stop).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
             let tmp = format!("{path}.tmp");
             // Its pid and start time: whoever ends it later checks it is still this process.
-            let start = crate::process::start(member.id()).map(|s| s.to_string()).unwrap_or_default();
+            // A start that cannot be read is written `?`: the test then knows it has a process
+            // it cannot identify, and fails.
+            let start = crate::process::start(member.id()).map_or_else(|| "?".to_string(), |s| s.to_string());
             std::fs::write(&tmp, format!("{} {start}", member.id())).unwrap();
             std::fs::rename(&tmp, &path).unwrap();
             // Reaped here if it ends while the harness lives; it outlives the harness otherwise.
@@ -869,11 +871,13 @@ pub mod program {
         // Each process's start, read while its creator holds it: this process's own, and each
         // child's right after it is made, unreaped (`made`); a line of a process below gives
         // its own.
-        let made: std::cell::RefCell<std::collections::HashMap<u32, u64>> = Default::default();
-        let own = crate::process::start(std::process::id()).unwrap_or(0);
-        let start_of = |p: u32| if p == std::process::id() { own } else { made.borrow().get(&p).copied().unwrap_or(0) };
+        // A start that could not be read is written `?`, never left out: the test then knows it
+        // has a process it cannot identify, and fails.
+        let made: std::cell::RefCell<std::collections::HashMap<u32, Option<u64>>> = Default::default();
+        let own = crate::process::start(std::process::id());
+        let start_of = |p: u32| if p == std::process::id() { own } else { made.borrow().get(&p).copied().flatten() };
         let record = |lines: &[(&str, u32)]| {
-            let text: Vec<String> = lines.iter().map(|(r, p)| format!("{r} {p} {}", start_of(*p))).collect();
+            let text: Vec<String> = lines.iter().map(|(r, p)| format!("{r} {p} {}", start_of(*p).map_or_else(|| "?".to_string(), |s| s.to_string()))).collect();
             let tmp = format!("{out}.tmp");
             std::fs::write(&tmp, text.join("\n")).unwrap();
             std::fs::rename(&tmp, &out).unwrap();
@@ -884,7 +888,7 @@ pub mod program {
             c.arg("--shape").arg(role).arg(&stop).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             env(&mut c);
             let pid = c.spawn().unwrap().id();
-            made.borrow_mut().insert(pid, crate::process::start(pid).unwrap_or(0));
+            made.borrow_mut().insert(pid, crate::process::start(pid));
             pid
         };
         let pid = std::process::id();
@@ -946,17 +950,38 @@ pub mod program {
                 if next == "far" {
                     let _ = child.wait();
                 }
-                let below = std::fs::read_to_string(&sub).unwrap_or_default();
+                // What the process below wrote, passed on with the start it wrote (`?` where it
+                // had none); what cannot be read or makes no sense is passed on as a line that
+                // names no identity, so that the test fails rather than leaves it out.
                 let mut lines: Vec<(String, u32)> = vec![(name.to_string(), pid)];
-                for l in below.lines() {
-                    let mut w = l.split_whitespace();
-                    if let (Some(r), Some(p), Some(st)) = (w.next(), w.next().and_then(|p| p.parse().ok()), w.next().and_then(|s| s.parse().ok())) {
-                        made.borrow_mut().insert(p, st);
-                        lines.push((if r == "far" { "foreign-far".into() } else { r.to_string() }, p));
+                let mut senseless = Vec::new();
+                match std::fs::read_to_string(&sub) {
+                    Ok(below) => {
+                        for l in below.lines() {
+                            let mut w = l.split_whitespace();
+                            match (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next()) {
+                                (Some(r), Some(p), Some(st)) => {
+                                    made.borrow_mut().insert(p, st.parse().ok());
+                                    lines.push((if r == "far" { "foreign-far".into() } else { r.to_string() }, p));
+                                }
+                                _ => senseless.push(format!("{name}-below ? {l:?}")),
+                            }
+                        }
                     }
+                    Err(e) => senseless.push(format!("{name}-below ? {e}")),
                 }
                 let refs: Vec<(&str, u32)> = lines.iter().map(|(r, p)| (r.as_str(), *p)).collect();
                 record(&refs);
+                if !senseless.is_empty() {
+                    let mut text = std::fs::read_to_string(&out).unwrap();
+                    for l in senseless {
+                        text.push('\n');
+                        text.push_str(&l);
+                    }
+                    let tmp = format!("{out}.tmp");
+                    std::fs::write(&tmp, text).unwrap();
+                    std::fs::rename(&tmp, &out).unwrap();
+                }
                 wait()
             }
             "session" => {
@@ -993,7 +1018,7 @@ pub mod program {
                     unsafe { libc::setpgid(0, 0) };
                 }
                 let p = hidden_under(&stop);
-                made.borrow_mut().insert(p, crate::process::start(p).unwrap_or(0));
+                made.borrow_mut().insert(p, crate::process::start(p));
                 let (a, b) = (format!("{name}!"), format!("{name}-under!"));
                 record(&[(a.as_str(), pid), (b.as_str(), p)]);
                 become_hidden(&stop, wait)
@@ -1043,9 +1068,10 @@ pub mod program {
     #[cfg(target_os = "macos")]
     fn hide() {}
 
-    /// The stop channel of the processes that cannot watch the stop file (macOS: they are
-    /// `/bin/sh`, whose environment the system withholds): a FIFO beside it, `<stop>.fifo`,
-    /// each of them waiting for a line of it (at most 60 s). The guard writes lines into it.
+    /// The stop channel of the processes that are `/bin/sh` (macOS, whose environment the
+    /// system withholds): a FIFO beside the stop file, `<stop>.fifo`. Each waits for a line of
+    /// it, a second at a time, and looks for the stop file between (at most 60 s): a guard's
+    /// line written before it opened the FIFO is lost, the stop file is not.
     fn fifo(stop: &str) {
         let path = std::ffi::CString::new(format!("{stop}.fifo")).unwrap();
         // SAFETY: a path that is a valid C string.
@@ -1053,10 +1079,14 @@ pub mod program {
     }
 
     /// A command for a process whose environment cannot be read and that ends through its
-    /// stop channel (macOS): `/bin/sh` waiting for a line of the FIFO.
+    /// stop channel (macOS): `/bin/sh` waiting for a line of the FIFO or the stop file.
     fn hidden_sh(stop: &str) -> Command {
         let mut c = Command::new("/bin/sh");
-        c.arg("-c").arg("exec 3<>\"$1\"; read -t 60 x <&3").arg("sh").arg(format!("{stop}.fifo"));
+        c.arg("-c")
+            .arg("exec 3<>\"$1\"; i=0; while [ ! -e \"$2\" ] && [ $i -lt 60 ]; do read -t 1 x <&3 && exit 0; i=$((i+1)); done")
+            .arg("sh")
+            .arg(format!("{stop}.fifo"))
+            .arg(stop);
         c
     }
 

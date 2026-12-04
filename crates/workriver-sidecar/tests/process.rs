@@ -185,19 +185,22 @@ impl Started {
         Started { child, dir: Some(dir.to_path_buf()), harness: None }
     }
 
-    /// Takes the harness `harness.json` names as this sidecar's, if it is now its child (this
-    /// sidecar unreaped, so its pid is its own).
+    /// Takes the harness as `harness.json` names it, the record of the sidecar that made it,
+    /// written while it held it: checked gone after the test, never signalled. No file: no
+    /// harness was made yet. A file that cannot be read or makes no sense: a process the
+    /// test cannot identify, which fails it.
     fn own(&mut self) {
-        if self.child.try_wait().ok().flatten().is_some() {
-            return;
-        }
-        let named = self.dir.as_ref().and_then(|d| std::fs::read(d.join("harness.json")).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| {
-            let (pid, start) = (u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?);
-            let row = System.row(pid).ok().flatten()?;
-            (row.start == start && row.parent == self.child.id() && !row.exited).then_some((pid, start))
-        });
-        if named.is_some() {
-            self.harness = named;
+        let Some(dir) = &self.dir else { return };
+        let path = dir.join("harness.json");
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => return unknown(format!("{} cannot be read: {e}", path.display())),
+        };
+        let named = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| Some((u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?)));
+        match named {
+            Some(h) => self.harness = Some(h),
+            None => unknown(format!("{} names no process: {}", path.display(), String::from_utf8_lossy(&bytes))),
         }
     }
 }
@@ -223,11 +226,19 @@ impl Drop for Started {
             // The stop channel of the harness and of the member of its group.
             let _ = std::fs::write(dir.join("stop"), "");
             theirs.extend(self.harness);
-            if let Some(m) = std::fs::read_to_string(dir.join("member")).ok().and_then(|t| {
-                let mut w = t.split_whitespace();
-                Some((w.next()?.parse().ok()?, w.next()?.parse().ok()?))
-            }) {
-                theirs.push(m);
+            // The member of its group, as the harness wrote it while it held it: none written,
+            // none made; one that cannot be read, or without its start, cannot be identified.
+            let path = dir.join("member");
+            match std::fs::read_to_string(&path) {
+                Ok(t) => {
+                    let mut w = t.split_whitespace();
+                    match (w.next().and_then(|p| p.parse().ok()), w.next().and_then(|s| s.parse().ok())) {
+                        (Some(pid), Some(start)) => theirs.push((pid, start)),
+                        _ => unknown(format!("{} names no identity: {t:?}", path.display())),
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => unknown(format!("{} cannot be read: {e}", path.display())),
             }
         }
         let _ = self.child.kill();
@@ -246,9 +257,17 @@ impl Drop for Started {
 /// after the test, each must be gone, whether it is still this process's child or not.
 static MADE: std::sync::Mutex<Vec<(u32, u64)>> = std::sync::Mutex::new(Vec::new());
 
+/// What a fixture made and could not identify (its start not read, its record not read or
+/// without sense): each fails the test, since it cannot be checked gone.
+static UNKNOWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn unknown(why: String) {
+    UNKNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(why);
+}
+
 fn made(pid: u32, start: u64) {
     let mut m = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if start != 0 && !m.contains(&(pid, start)) {
+    if !m.contains(&(pid, start)) {
         m.push((pid, start));
     }
 }
@@ -264,9 +283,10 @@ fn left_made() -> Vec<String> {
             Ok(_) => None,
             Err(e) => Some(format!("{pid} (start {start}) could not be checked: {e}")),
         })
-        .collect();
+        .collect::<Vec<_>>();
     m.clear();
-    left
+    let mut u = UNKNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    left.into_iter().chain(u.drain(..).map(|w| format!("a process that could not be identified: {w}"))).collect()
 }
 
 fn exits(child: &mut Started, within: Duration) -> Option<ExitStatus> {
@@ -1032,14 +1052,27 @@ impl Drop for Shapes {
         }
         // What the shapes wrote they started, though the script's list was never read: with
         // the start recorded then, never one read from the number now.
+        // A file that cannot be read, a line without sense or without a start: a process the
+        // test cannot identify, which fails it; never left out.
         let mut procs = self.procs.clone();
         for k in 0.. {
-            let Ok(text) = std::fs::read_to_string(format!("{}.{k}", self.list.display())) else { break };
+            let path = format!("{}.{k}", self.list.display());
+            let text = match std::fs::read_to_string(&path) {
+                Ok(t) => t,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) => {
+                    unknown(format!("{path} cannot be read: {e}"));
+                    continue;
+                }
+            };
             for l in text.lines() {
                 let mut w = l.split_whitespace();
-                let (Some(role), Some(pid), Some(start)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next().and_then(|s| s.parse::<u64>().ok())) else { continue };
+                let (Some(role), Some(pid), Some(start)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next().and_then(|s| s.parse::<u64>().ok())) else {
+                    unknown(format!("a line of {path} names no identity: {l:?}"));
+                    continue;
+                };
                 let role = role.trim_end_matches('!').to_string();
-                if start != 0 && !procs.values().any(|(p, s)| *p == pid && *s == start) {
+                if !procs.values().any(|(p, s)| *p == pid && *s == start) {
                     procs.insert(format!("{role}#{k}"), (pid, start));
                 }
             }
@@ -1056,20 +1089,65 @@ impl Drop for Shapes {
 
 /// The guard never ends a process it only remembers by number: a shape's file that names a
 /// pid with no start recorded by its creator (here the number of a process this test holds,
-/// unrelated to any shape) is not taken, whatever process has that number now; and the
-/// guard signals nothing at all.
+/// unrelated to any shape) is not taken, whatever process has that number now, and the
+/// guard signals nothing at all; and such a line is a process the test cannot identify,
+/// which fails the check after it.
 fn a_guard_never_ends_a_process_it_only_remembers() {
     let tmp = tempfile::tempdir().unwrap();
     let mut decoy = Command::new(std::env::current_exe().unwrap()).arg("--shape").arg("wait").arg(tmp.path().join("decoy.stop")).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let list = tmp.path().join("spawned");
-    for (k, line) in [format!("own! {}", decoy.id()), format!("command! {} 0", decoy.id())].iter().enumerate() {
+    for (k, line) in [format!("own! {}", decoy.id()), format!("command! {} ?", decoy.id())].iter().enumerate() {
         std::fs::write(format!("{}.{k}", list.display()), line).unwrap();
     }
     drop(Shapes { stop: PathBuf::from(format!("{}.stop", list.display())), list, procs: Default::default() });
     let alive = decoy.try_wait().unwrap().is_none();
     let _ = decoy.kill();
     let _ = decoy.wait();
+    let left = left_made();
     assert!(alive, "the guard ended a process it only remembered by number");
+    assert_eq!(left.iter().filter(|w| w.contains("could not be identified")).count(), 2, "{left:?}");
+}
+
+/// A shape whose process cannot watch the stop file by itself (macOS: `/bin/sh` on the FIFO)
+/// and that starts after its guard has written the stop file and the FIFO's line (no reader
+/// was there then) still ends, by the stop file, within seconds; and the one under it too.
+fn a_shape_started_after_its_stop_still_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let list = tmp.path().join("spawned");
+    let out = PathBuf::from(format!("{}.0", list.display()));
+    let stop = PathBuf::from(format!("{}.stop", list.display()));
+    // The FIFO as a sidecar's fixture makes it, then the guard's teardown before any reader:
+    // the stop file, and a line nobody reads.
+    let fifo = std::ffi::CString::new(format!("{}.fifo", stop.display())).unwrap();
+    // SAFETY: a path that is a valid C string.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "{}", std::io::Error::last_os_error());
+    drop(Shapes { stop: stop.clone(), list: list.clone(), procs: Default::default() });
+    let mut own = Command::new(std::env::current_exe().unwrap()).arg("--shape").arg("own").arg(&stop).arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    let mut ended = None;
+    while Instant::now() < until && ended.is_none() {
+        ended = own.try_wait().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if ended.is_none() {
+        let _ = own.kill();
+        let _ = own.wait();
+    }
+    // What it made, by the starts it wrote: gone within the same bound.
+    let text = std::fs::read_to_string(&out).unwrap();
+    let mut below = Vec::new();
+    for l in text.lines() {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        let (pid, start) = (w[1].parse::<u32>().unwrap(), w[2].parse::<u64>().unwrap());
+        made(pid, start);
+        below.push((pid, start));
+    }
+    let until = Instant::now() + Duration::from_secs(3);
+    while below.iter().any(|(p, s)| still(*p, *s)) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(ended.is_some(), "the shape started after its stop waited on");
+    assert!(!below.iter().any(|(p, s)| still(*p, *s)), "what it made started after its stop waited on: {below:?}");
 }
 
 /// A sidecar bound to `d` whose harness is up and ran the script `spawn` with `shapes`, the
@@ -1453,6 +1531,7 @@ fn main() {
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
         ("a_guard_never_ends_a_process_it_only_remembers", a_guard_never_ends_a_process_it_only_remembers),
+        ("a_shape_started_after_its_stop_still_ends", a_shape_started_after_its_stop_still_ends),
         ("a_start_that_fails_ends_the_harness_group", a_start_that_fails_ends_the_harness_group),
         ("a_dead_sidecars_guard_ends_its_reparented_harness", a_dead_sidecars_guard_ends_its_reparented_harness),
         ("a_shutdown_ends_by_one_deadline_whatever_holds_it", a_shutdown_ends_by_one_deadline_whatever_holds_it),
