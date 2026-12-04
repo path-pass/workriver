@@ -133,8 +133,22 @@ pub(crate) fn run(at: &Runner, dir: &Path, args: &[&str], ok: &[i32]) -> Result<
 
 /// The same, with `input` on git's stdin.
 pub(crate) fn run_with(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    exec(at, dir, args, ok, input, Some(&ceiling(dir)))
+}
+
+/// `GIT_CEILING_DIRECTORIES=` the folder above `dir`: **a read happens in its place and
+/// nowhere above it**. A place that is no repository (its `.git` gone) inside another
+/// repository is then not a repository, instead of being read as that other one. Every git
+/// call of this crate has it but `toplevel`'s, which finds the place a path is in.
+pub(crate) fn ceiling(dir: &Path) -> String {
+    format!("GIT_CEILING_DIRECTORIES={}", dir.parent().map(|p| p.to_string_lossy()).unwrap_or_default())
+}
+
+/// Runs git in `dir`, under `ceiling` when one is given (through `env`, here as over ssh).
+pub(crate) fn exec(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>, ceiling: Option<&str>) -> Result<Vec<u8>> {
     let dir_s = dir.to_string_lossy();
-    let mut words = vec!["git", "--no-optional-locks", "-C", &dir_s];
+    let mut words: Vec<&str> = ceiling.map(|c| vec!["env", c]).unwrap_or_default();
+    words.extend(["git", "--no-optional-locks", "-C", &dir_s]);
     words.extend_from_slice(args);
     let started = std::time::Instant::now();
     CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

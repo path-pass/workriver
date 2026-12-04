@@ -1088,3 +1088,108 @@ fn ignored_paths_are_what_gitignore_says() {
     assert_eq!(got, ["build/out.o", "run.log"]);
     assert!(ignored(&Runner::Local, &repo, &[repo.join("src/a.rs")]).unwrap().is_empty());
 }
+
+/// A read happens in its place and nowhere above it: a place that is no repository (its .git
+/// gone) inside another repository reads nothing of that one. Only `toplevel`, which finds
+/// the place a path is in, looks above.
+#[test]
+fn nothing_is_read_above_the_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outer = tmp.path().join("outer");
+    std::fs::create_dir(&outer).unwrap();
+    sh(&outer, &["init", "-q", "-b", "main"]);
+    write(&outer, "a.txt", "one\n");
+    sh(&outer, &["add", "."]);
+    sh(&outer, &["commit", "-q", "-m", "base"]);
+    sh(&outer, &["branch", "feat/x"]);
+    let inner = outer.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    let at = Runner::Local;
+    let hash = resolve(&at, &outer, "feat/x").unwrap();
+    assert!(resolve(&at, &inner, "feat/x").is_err());
+    assert!(!has_rev(&at, &inner, "feat/x"));
+    assert!(tree(&at, &inner).is_err());
+    // A pipe into `git patch-id` ends well whatever the first git did: nothing comes of it.
+    assert!(patch_ids(&at, &inner, std::slice::from_ref(&hash)).map_or(true, |ids| ids.is_empty()));
+    assert!(patch_id(&at, &inner, &hash).map_or(true, |id| id.is_empty()));
+    assert_eq!(std::fs::canonicalize(toplevel(&at, &inner).unwrap()).unwrap(), std::fs::canonicalize(&outer).unwrap());
+}
+
+/// A stored ref reaches git only as a verified commit id: a base or a branch spelt as an
+/// option is no commit, never an option of the git call that uses it.
+#[test]
+fn a_stored_ref_is_never_an_option() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    sh(repo, &["switch", "-q", "-c", "f"]);
+    write(repo, "a.txt", "two\n");
+    sh(repo, &["commit", "-q", "-am", "two"]);
+    let at = Runner::Local;
+    assert!(merge_base(&at, repo, "--octopus", "f").is_err());
+    assert!(merge_base(&at, repo, "main", "--octopus").is_err());
+    assert!(resolve(&at, repo, "--all").is_err());
+    assert!(!has_rev(&at, repo, "--all"));
+    assert!(is_ancestor(&at, repo, "main", "--octopus").is_err());
+    assert!(names(&at, repo, "--octopus", "f").is_err());
+    assert_eq!(merge_base(&at, repo, "main", "f").unwrap(), Some(resolve(&at, repo, "main").unwrap()));
+}
+
+/// A diff is listed by its entries first, with no text read, and only a window's texts are
+/// read: as many files as asked within a byte budget, at least one. A change with a side over
+/// the size limit keeps its path and state, without texts or counts (`uncounted`).
+#[test]
+fn a_window_of_a_diff_reads_only_its_own_texts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    write(repo, "a.txt", "one\ntwo\n");
+    std::fs::write(repo.join("big.txt"), vec![b'a'; 512 * 1024 + 1]).unwrap();
+    write(repo, "c.txt", "0123456789");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "three"]);
+    let at = Runner::Local;
+    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
+    let list = changed(&at, repo, &from, &to).unwrap();
+    assert_eq!(list.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt", "big.txt", "c.txt"]);
+    let all = window(&at, repo, &list, 10, 1 << 20).unwrap();
+    let shape: Vec<_> = all.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.uncounted, f.before.as_deref(), f.after.as_deref(), f.add)).collect();
+    assert_eq!(shape, [("a.txt", "M", false, Some("one\n"), Some("one\ntwo\n"), 1), ("big.txt", "A", true, None, None, 0), ("c.txt", "A", false, None, Some("0123456789"), 1)]);
+    assert_eq!(window(&at, repo, &list, 2, 1 << 20).unwrap().len(), 2, "as many files as asked");
+    assert_eq!(window(&at, repo, &list[2..], 10, 1).unwrap().len(), 1, "at least one");
+    // a.txt's sides are 4 and 8 bytes, big.txt's are not read, c.txt's 10 would pass 15.
+    assert_eq!(window(&at, repo, &list, 10, 15).unwrap().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt", "big.txt"]);
+    assert_eq!(window(&at, repo, &list, 10, 0).unwrap().len(), 1);
+}
+
+/// A commit's own change is against its first parent, or the empty tree for a root commit;
+/// the newest commits of a range, newest first, at most as many as asked.
+#[test]
+fn a_commits_parent_and_the_newest_of_a_range() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "root"]);
+    let at = Runner::Local;
+    let root = resolve(&at, repo, "HEAD").unwrap();
+    let mut made = vec![];
+    for n in 0..5 {
+        write(repo, "a.txt", &format!("{n}\n"));
+        sh(repo, &["commit", "-q", "-am", &format!("c{n}")]);
+        made.push(resolve(&at, repo, "HEAD").unwrap());
+    }
+    assert_eq!(first_parent(&at, repo, &made[0]).unwrap(), root);
+    let empty = first_parent(&at, repo, &root).unwrap();
+    assert_eq!(changed(&at, repo, &empty, &root).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    let got: Vec<String> = newest(&at, repo, &root, &made[4], 3).unwrap().into_iter().map(|n| n.hash).collect();
+    assert_eq!(got, [made[4].clone(), made[3].clone(), made[2].clone()]);
+    assert_eq!(newest(&at, repo, &root, &made[4], 10).unwrap().len(), 5);
+}

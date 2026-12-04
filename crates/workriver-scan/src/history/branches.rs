@@ -7,19 +7,20 @@ use crate::*;
 
 /// `base..branch` (first parent), oldest first, and not what the base's upstream has either
 /// when it has one: a local `main` is often behind `origin/main`, and a branch made from (or
-/// rebased onto) the newer one would otherwise take in every commit in between. Two git calls.
+/// rebased onto) the newer one would otherwise take in every commit in between. The branch,
+/// the base and its upstream resolved first (`resolve`), then one `git log`: four git calls.
 pub(super) fn since(at: &Runner, repo: &Path, base: &str, branch: &str) -> Result<Vec<Named>> {
-    let upstream = format!("^{base}@{{upstream}}");
-    let not_base = format!("^{base}");
-    let mut args = vec!["--reverse", branch, &not_base];
-    if has_rev(at, repo, &upstream[1..]) {
-        args.push(&upstream);
+    let tip = resolve(at, repo, branch)?;
+    let mut not = vec![format!("^{}", resolve(at, repo, base)?)];
+    if let Ok(up) = resolve(at, repo, &format!("{base}@{{upstream}}")) {
+        not.push(format!("^{up}"));
     }
+    let args: Vec<&str> = ["--reverse", "--end-of-options", &tip].into_iter().chain(not.iter().map(String::as_str)).collect();
     log(at, repo, &args)
 }
 
 /// `git log --first-parent` with `args`, by name only.
-fn log(at: &Runner, repo: &Path, args: &[&str]) -> Result<Vec<Named>> {
+pub(crate) fn log(at: &Runner, repo: &Path, args: &[&str]) -> Result<Vec<Named>> {
     let fmt = "--format=%H%x00%aI%x00%an%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s";
     let out = git(at, repo, &[&["log", "--first-parent", fmt][..], args, &["--"]].concat())?;
     Ok(out
@@ -67,16 +68,17 @@ pub fn branch(at: &Runner, repo: &Path, base: &str, branch: &str, fork: Option<&
     if !has_rev(at, repo, branch) {
         return Ok(Found::Gone);
     }
+    let branch = &resolve(at, repo, branch)?;
     let ahead = since(at, repo, base, branch)?;
     if let Some(oldest) = ahead.first() {
         let fork = format!("{}^", oldest.hash);
         return Ok(Found::Ahead { commits: ahead, fork });
     }
-    if let Some(fork) = fork.filter(|f| has_rev(at, repo, f)) {
-        let since = log(at, repo, &["--reverse", &format!("{fork}..{branch}")])?;
+    if let Some(fork) = fork.and_then(|f| resolve(at, repo, f).ok()) {
+        let since = log(at, repo, &["--reverse", "--end-of-options", &format!("{fork}..{branch}")])?;
         return Ok(if since.is_empty() { Found::Fresh } else { Found::Merged(since) });
     }
-    let back = log(at, repo, &["-n", WALK, branch])?;
+    let back = log(at, repo, &["-n", WALK, "--end-of-options", branch])?;
     Ok(match back.iter().rposition(ours) {
         Some(k) => Found::Merged(back[..=k].iter().rev().cloned().collect()),
         None => Found::Fresh,
@@ -95,23 +97,27 @@ const NAMED_PATHS: usize = 50;
 /// lines, so another patch id, and finding it would mean reading the patch of every commit
 /// on the base since the fork. A base that moved on since in other files still shows it; one
 /// that changed one of the same files again does not (the reminder after a long ready period
-/// covers that). At most five git calls, all by name only.
+/// covers that). At most ten git calls, all by name only: the refs resolved first (`resolve`).
 pub fn squashed(at: &Runner, repo: &Path, base: &str, branch: &str, fork: &str) -> Result<Option<(String, String)>> {
     let changed = |a: &str, b: &str| -> Result<std::collections::HashSet<String>> { Ok(split0(&run(at, repo, &["diff", "--name-only", "--no-renames", "-z", a, b, "--"], &[])?).collect()) };
+    // Stored refs as the ids `resolve` verified; a name that resolved is no option either.
+    let (base_id, branch, fork) = (resolve(at, repo, base)?, resolve(at, repo, branch)?, resolve(at, repo, fork)?);
+    let (branch, fork) = (branch.as_str(), fork.as_str());
     let mine = changed(fork, branch)?;
     if mine.is_empty() {
         return Ok(None);
     }
     let upstream = String::from_utf8_lossy(&run(at, repo, &["rev-parse", "--abbrev-ref", &format!("{base}@{{upstream}}")], &[128])?).trim().to_string();
-    for into in [base, upstream.as_str()].into_iter().filter(|i| !i.is_empty()) {
-        if !changed(into, branch)?.is_disjoint(&mine) {
+    let upstream_id = (!upstream.is_empty()).then(|| resolve(at, repo, &upstream)).transpose()?;
+    for (into, id) in [(base, Some(base_id)), (upstream.as_str(), upstream_id)].into_iter().filter_map(|(n, id)| Some((n, id?))) {
+        if !changed(&id, branch)?.is_disjoint(&mine) {
             continue;
         }
         let mut paths: Vec<String> = mine.iter().map(|p| format!(":(literal){p}")).collect();
         paths.sort();
         paths.truncate(NAMED_PATHS);
-        let range = format!("{fork}..{into}");
-        let args: Vec<&str> = ["log", "-1", "--format=%H", &range, "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
+        let range = format!("{fork}..{id}");
+        let args: Vec<&str> = ["log", "-1", "--format=%H", "--end-of-options", &range, "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
         let hash = git(at, repo, &args)?.trim().to_string();
         if !hash.is_empty() {
             return Ok(Some((into.to_string(), hash)));
@@ -124,7 +130,7 @@ pub fn squashed(at: &Runner, repo: &Path, base: &str, branch: &str, fork: &str) 
 /// rebase, when its hash is another. Empty for a commit that changes nothing.
 pub fn patch_id(at: &Runner, repo: &Path, hash: &str) -> Result<String> {
     // Two gits and a pipe: through a shell, here as over ssh. The arguments are quoted.
-    let script = format!("git --no-optional-locks -C {} show --format= {} -- | git patch-id --stable", quote(&repo.to_string_lossy()), quote(hash));
+    let script = format!("env {} git --no-optional-locks -C {} show --format= --end-of-options {} -- | git patch-id --stable", quote(&ceiling(repo)), quote(&repo.to_string_lossy()), quote(hash));
     let out = at.command(&["sh", "-c", &script]).output()?;
     if !out.status.success() {
         return Err(Error::Git(format!("git patch-id of {hash} in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim())));
@@ -139,7 +145,7 @@ pub fn patch_ids(at: &Runner, repo: &Path, hashes: &[String]) -> Result<HashMap<
         return Ok(HashMap::new());
     }
     let list: Vec<String> = hashes.iter().map(|h| quote(h)).collect();
-    let script = format!("git --no-optional-locks -C {} log --no-walk=unsorted -p --no-color --format='commit %H' {} -- | git patch-id --stable", quote(&repo.to_string_lossy()), list.join(" "));
+    let script = format!("env {} git --no-optional-locks -C {} log --no-walk=unsorted -p --no-color --format='commit %H' --end-of-options {} -- | git patch-id --stable", quote(&ceiling(repo)), quote(&repo.to_string_lossy()), list.join(" "));
     CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let out = at.command(&["sh", "-c", &script]).output()?;
     if !out.status.success() {

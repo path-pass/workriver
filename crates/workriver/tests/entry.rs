@@ -11,6 +11,7 @@ mod node;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -2486,9 +2487,14 @@ fn one_commits_diff() {
     assert_eq!(paths(&d["files"]), vec!["a.txt"]);
     assert_eq!((d["files"]["items"][0]["before"].clone(), d["files"]["items"][0]["after"].clone()), (json!("1\n"), json!("1\n2\n")));
     assert_eq!(hashes(&d), vec![r.c2.clone(), r.c1.clone()]);
-    for other in [r.on_main.as_str(), r.fork.as_str(), "0123456789012345678901234567890123456789", "main"] {
+    for other in [r.on_main.as_str(), r.fork.as_str(), "0123456789012345678901234567890123456789"] {
         let a = get(s.port, &format!("{path}?commit={other}"), &user);
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
+    }
+    // A commit is named by its full id: anything else, an empty one too, is no parameter.
+    for bad in ["", "main", "--all", &r.c1[..9]] {
+        let a = get(s.port, &format!("{path}?commit={bad}"), &user);
+        assert_eq!((a.status, a.code().as_str()), (422, "http.bad_commit"), "{bad:?}: {}", a.body);
     }
 }
 
@@ -2570,4 +2576,150 @@ fn code_that_is_not_here_is_not_read() {
     std::fs::remove_dir_all(projects::project_dir(&fx.data, &fx.w.project).join("app")).unwrap();
     let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
+}
+
+/// `n` files of `size` bytes each, named `name-<k>.txt`, committed at once on the branch
+/// checked out in `dir`.
+fn many(dir: &Path, name: &str, n: usize, size: usize, message: &str) {
+    for k in 0..n {
+        std::fs::write(dir.join(format!("{name}-{k:02}.txt")), "x\n".repeat(size / 2)).unwrap();
+    }
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", message]);
+}
+
+/// One request reads a bounded amount: a page holds at most 4 MiB of text (one file at
+/// least), a file over the size limit of a text keeps its path and state with its text
+/// omitted, and the commits listed are the newest 200, saying that more are there.
+#[test]
+fn one_request_reads_a_bounded_amount() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    std::fs::write(r.dir.join("big.txt"), "y\n".repeat(300 * 1024)).unwrap();
+    many(&r.dir, "half", 10, 500 * 1024, "ten files of 500 KiB");
+    for k in 0..200 {
+        git(&r.dir, &["commit", "-q", "--allow-empty", "-m", &format!("empty {k}")]);
+    }
+    git(&r.dir, &["switch", "-q", "main"]);
+    let path = format!("/api/lines/{}/diff", fx.line.as_str());
+    let first = ok(get(s.port, &path, &user));
+    let n = first["files"]["items"].as_array().unwrap().len();
+    assert!(n < 13 && first["files"]["next"].is_string(), "{n} files on the first page");
+    let mut texts = 0;
+    let mut files = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let url = match &after {
+            Some(a) => format!("{path}?after={a}"),
+            None => path.clone(),
+        };
+        let page = ok(get(s.port, &url, &user));
+        let items = page["files"]["items"].as_array().unwrap();
+        let bytes: usize = items.iter().map(|f| f["before"].as_str().map_or(0, str::len) + f["after"].as_str().map_or(0, str::len)).sum();
+        assert!(bytes <= 4 << 20 || items.len() == 1, "{bytes} bytes of text on one page");
+        texts += bytes;
+        files.extend(items.iter().cloned());
+        match page["files"].get("next") {
+            Some(Value::String(n)) => after = Some(n.clone()),
+            _ => break,
+        }
+    }
+    assert_eq!(files.len(), 13, "a.txt, b.txt, big.txt and the ten");
+    assert_eq!(texts, 10 * 500 * 1024 + "1\n".len() + "1\n2\n".len() + "b\n".len());
+    let big = files.iter().find(|f| f["path"] == json!("big.txt")).unwrap();
+    assert_eq!((big["status"].clone(), big["omitted"].clone(), big["after"].clone()), (json!("A"), json!(true), Value::Null), "{big}");
+    assert_eq!(first["commits"].as_array().unwrap().len(), 200);
+    assert_eq!(first["more_commits"], json!(true));
+    let a = get(s.port, &format!("{path}?commit={}", r.c1), &user);
+    assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "an older commit than those listed");
+}
+
+/// Rule 4 with git's own paths: a position names the place in the diff's list, not a path, so
+/// a path too long for a position and two paths that read alike once made text both page to
+/// the end, each file once.
+#[test]
+fn any_path_pages_to_the_end() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let blob = git(&r.dir, &["hash-object", "-w", "--stdin"]);
+    let deep = format!("{}/z.txt", vec!["d".repeat(200); 15].join("/"));
+    git(&r.dir, &["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{deep}")]);
+    for bytes in [&b"same\xff.txt"[..], &b"same\xfe.txt"[..]] {
+        let out = Command::new("git").arg("-C").arg(&r.dir).args(["update-index", "--add", "--cacheinfo"]).arg(std::ffi::OsStr::from_bytes(&[format!("100644,{blob},").as_bytes(), bytes].concat())).status().unwrap();
+        assert!(out.success());
+    }
+    // Made in the index only: no file system takes the deep path, and main has none of them.
+    git(&r.dir, &["commit", "-q", "-m", "paths"]);
+    git(&r.dir, &["switch", "-q", "-f", "main"]);
+    let path = format!("/api/lines/{}/diff", fx.line.as_str());
+    let mut seen = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..20 {
+        let url = match &after {
+            Some(a) => format!("{path}?limit=1&after={a}"),
+            None => format!("{path}?limit=1"),
+        };
+        let page = ok(get(s.port, &url, &user));
+        seen.extend(paths(&page["files"]));
+        match page["files"].get("next") {
+            Some(Value::String(n)) => after = Some(n.clone()),
+            _ => break,
+        }
+    }
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    assert!(seen.contains(&deep));
+}
+
+/// A repository's place is read and nothing above it: a place whose .git is gone inside a
+/// folder that is a repository with the line's branch is not that repository.
+#[test]
+fn nothing_above_the_place_is_read() {
+    let (fx, s, user) = served();
+    let above = projects::project_dir(&fx.data, &fx.w.project);
+    std::fs::create_dir_all(above.join("app")).unwrap();
+    git(&above, &["init", "-q", "-b", "main"]);
+    commit(&above, "secret.txt", "not the line's\n", "another repository");
+    git(&above, &["switch", "-q", "-c", "feat/x"]);
+    commit(&above, "secret.txt", "still not\n", "on its feat/x");
+    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
+}
+
+/// An answer never carries this machine's paths or git's own words: what git could not read
+/// is said in the service's words; git's go to the log.
+#[test]
+fn an_unreadable_answer_names_no_path_and_no_git_words() {
+    let (fx, s, user) = served();
+    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
+    let data = fx.data.to_string_lossy().into_owned();
+    for said in [data.as_str(), "fatal", "git ", "repos/"] {
+        assert!(!a.body.contains(said), "{said:?} in {}", a.body);
+    }
+}
+
+/// "Base" is the base or its upstream, whichever the branch forked from: a local base behind
+/// its upstream, with the line's branch made from the newer upstream, gives the line only its
+/// own commits; what the upstream has beyond the local base is the base's.
+#[test]
+fn a_stale_local_base_is_measured_from_its_upstream() {
+    let (fx, s, user) = served();
+    let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    commit(&dir, "a.txt", "1\n", "the base");
+    git(&dir, &["remote", "add", "origin", "https://example.invalid/app.git"]);
+    let upstream = commit(&dir, "u.txt", "upstream\n", "on the upstream only");
+    git(&dir, &["update-ref", "refs/remotes/origin/main", &upstream]);
+    git(&dir, &["reset", "-q", "--hard", "HEAD~1"]);
+    git(&dir, &["branch", "-q", "--set-upstream-to=origin/main", "main"]);
+    git(&dir, &["switch", "-q", "-c", "feat/x", "origin/main"]);
+    let mine = commit(&dir, "m.txt", "mine\n", "the line's own");
+    git(&dir, &["switch", "-q", "main"]);
+    let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
+    assert_eq!(d["from"], json!(upstream));
+    assert_eq!(hashes(&d), vec![mine]);
+    assert_eq!(paths(&d["files"]), vec!["m.txt"]);
 }

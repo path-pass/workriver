@@ -164,9 +164,12 @@ fn texted(f: &Raw) -> Vec<String> {
     (0..2).filter(|&k| f.texted(k)).map(|k| f.ids[k].clone()).collect()
 }
 
-/// Where two commits meet: their merge base, None when they never do.
+/// Where two commits meet: their merge base, None when they never do. Each rev is resolved
+/// first (`resolve`): merge-base is given commit ids only.
 fn meet(at: &Runner, repo: &Path, revs: &[&str]) -> Result<Option<String>> {
-    let out = run(at, repo, &[&["merge-base"][..], revs].concat(), &[1])?;
+    let ids = revs.iter().map(|r| resolve(at, repo, r)).collect::<Result<Vec<_>>>()?;
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let out = run(at, repo, &[&["merge-base", "--end-of-options"][..], &ids].concat(), &[1])?;
     Ok(Some(String::from_utf8_lossy(&out).trim().to_string()).filter(|h| !h.is_empty()))
 }
 
@@ -229,4 +232,60 @@ pub fn brings_base(at: &Runner, repo: &Path, c: &Commit, base_at: &str) -> Resul
         }
     }
     Ok(false)
+}
+
+/// What changed from commit `from` to commit `to` (two ids), by git's entries alone and in
+/// git's order: no text is read. One git call. [`window`] reads the texts of a part of it.
+pub fn changed(at: &Runner, repo: &Path, from: &str, to: &str) -> Result<Vec<Raw>> {
+    Ok(raw(&String::from_utf8_lossy(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", from, to], &[])?)))
+}
+
+/// The first of `entries`, up to `most_files` of them and as many as their texts fit in
+/// `most_bytes` (at least one), each with its texts and counts. **A blob's size is asked
+/// before it is read**: a change with a side over the size limit is not read at all, and is
+/// listed by its path and state without texts or counts (`uncounted`), as uncommitted work
+/// over the limit is. Two git calls: the sizes, then the texts.
+pub fn window(at: &Runner, repo: &Path, entries: &[Raw], most_files: usize, most_bytes: u64) -> Result<Vec<FileChange>> {
+    let entries = &entries[..entries.len().min(most_files)];
+    let specs: Vec<String> = entries.iter().flat_map(texted).collect();
+    let sizes: HashMap<String, Option<u64>> = specs.iter().cloned().zip(blob_sizes(at, repo, &specs)?).collect();
+    let size = |f: &Raw| texted(f).iter().map(|id| sizes.get(id).copied().flatten()).collect::<Vec<_>>();
+    let mut taken = Vec::new();
+    let mut bytes = 0u64;
+    for f in entries {
+        let sides = size(f);
+        let large = sides.iter().any(|s| s.is_none_or(|n| n > MAX_TEXT as u64));
+        let cost = if large { 0 } else { sides.iter().flatten().sum() };
+        if !taken.is_empty() && bytes + cost > most_bytes {
+            break;
+        }
+        bytes += cost;
+        taken.push((f, large));
+    }
+    let read: Vec<String> = taken.iter().filter(|(_, large)| !large).flat_map(|(f, _)| texted(f)).collect();
+    let texts: HashMap<String, Option<Vec<u8>>> = read.iter().cloned().zip(blobs(at, repo, &read)?).collect();
+    let text = |b: &str| texts.get(b).cloned().flatten().unwrap_or_default();
+    Ok(taken
+        .into_iter()
+        .filter_map(|(f, large)| {
+            if large {
+                return Some(named(f, None));
+            }
+            let (b, a) = (f.texted(0).then(|| text(&f.ids[0])), f.texted(1).then(|| text(&f.ids[1])));
+            change(f.clone(), b, a)
+        })
+        .collect())
+}
+
+/// The commit a commit's own change is against: its first parent, or the empty tree for a
+/// commit without one. `hash` is an id.
+pub fn first_parent(at: &Runner, repo: &Path, hash: &str) -> Result<String> {
+    let parents = git(at, repo, &["show", "-s", "--format=%P", "--end-of-options", hash, "--"])?;
+    Ok(parents.split_whitespace().next().unwrap_or(EMPTY_TREE).to_string())
+}
+
+/// The newest commits of `from..to` (two ids, first parent), newest first, at most `most`.
+pub fn newest(at: &Runner, repo: &Path, from: &str, to: &str, most: usize) -> Result<Vec<Named>> {
+    let not = format!("^{from}");
+    log(at, repo, &["-n", &most.to_string(), "--end-of-options", to, &not])
 }

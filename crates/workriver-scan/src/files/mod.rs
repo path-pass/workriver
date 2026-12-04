@@ -11,7 +11,7 @@ mod tree;
 pub use tree::*;
 
 /// ponytail: a text file version larger than this is left out of the diff; stream or page when needed.
-const MAX_TEXT: usize = 512 * 1024;
+pub(crate) const MAX_TEXT: usize = 512 * 1024;
 /// How far git looks for a NUL to call a file binary (its `FIRST_FEW_BYTES`).
 const FIRST_FEW: usize = 8000;
 
@@ -357,7 +357,7 @@ pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Res
 }
 
 /// A file by its name and git entries only: its texts not read, its lines not counted.
-fn named(r: &Raw, stat: Option<FileStat>) -> FileChange {
+pub(crate) fn named(r: &Raw, stat: Option<FileStat>) -> FileChange {
     FileChange { path: r.path.clone(), status: r.status.clone(), add: 0, del: 0, before: None, after: None, before_mode: r.modes[0].clone(), before_id: r.ids[0].clone(), after_mode: r.modes[1].clone(), after_id: r.ids[1].clone(), before_binary: false, after_binary: false, uncounted: true, stamp: stat }
 }
 
@@ -460,7 +460,8 @@ pub(crate) const GITLINK: &str = "160000";
 
 /// One file of `--raw` output: its status ("A", "M" or "D"; a type change and the like show
 /// as modified), path, and each side's mode and object id.
-pub(crate) struct Raw {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Raw {
     pub status: String,
     pub path: String,
     pub modes: [String; 2],

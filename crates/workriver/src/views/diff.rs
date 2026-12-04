@@ -5,7 +5,14 @@
 //! **One reading is one snapshot** (rule 4): it is read between two commits, where the line's
 //! branch meets its base and the branch's tip, resolved by the first page; a position carries
 //! both, so going on reads the same diff however the branch moved since, and a new reading
-//! sees the move. Its files are paged in git's order.
+//! sees the move. With the two commits fixed, the list of changed files is the same on every
+//! read: a position names the place in it reached (an ordinal, in git's order), never a path.
+//!
+//! **One request reads a bounded amount**: the changed files are listed by their entries
+//! first, no text read; a page's texts are then read for that page alone, each blob's size
+//! asked before it is read ([`FILES_PER_PAGE`], [`PAGE_BYTES`], and the size limit of one text
+//! in `workriver-scan`, over which a file keeps its path and state with its text omitted);
+//! the line's commits are listed up to [`COMMITS_LISTED`], newest first.
 
 use std::path::{Path, PathBuf};
 
@@ -21,14 +28,19 @@ use crate::work::{self, Page, anchor_gone};
 
 /// How many files a page holds at most (page.md 14.1: a large diff is paged by file).
 pub const FILES_PER_PAGE: u32 = 50;
+/// How many bytes of text a page holds at most; a page holds one file at least.
+pub const PAGE_BYTES: u64 = 4 << 20;
+/// How many of the line's commits an answer lists, the newest; a commit asked for is one of
+/// them.
+pub const COMMITS_LISTED: usize = 200;
 
-/// Where a reading of a line's diff is: the two commits it is read between, and the path of
-/// the last file given.
+/// Where a reading of a line's diff is: the two commits it is read between, and how many of
+/// its changed files were given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffAt {
     pub from: String,
     pub to: String,
-    pub path: String,
+    pub given: u64,
 }
 
 /// A page of a line's diff.
@@ -38,20 +50,27 @@ pub struct Diff {
     pub to: String,
     /// The one commit read, when one was asked for.
     pub commit: Option<String>,
-    /// The line's commits between `from` and `to`, newest first.
+    /// The line's newest commits between `from` and `to`, newest first, at most
+    /// [`COMMITS_LISTED`]; `more_commits` when older ones are not listed.
     pub commits: Vec<Named>,
+    pub more_commits: bool,
     /// The changed files with their texts: from `from` to `to`, or the commit's against its
     /// first parent.
     pub files: Page<FileChange, DiffAt>,
 }
 
 /// The line's diff as the caller may read it (R17), from `at` on: the whole line's, or the
-/// one `commit` of it; up to `limit` files (the entry clamps it to [`FILES_PER_PAGE`]).
+/// one `commit` of it (an id); up to `limit` files (the entry clamps it to
+/// [`FILES_PER_PAGE`]) within [`PAGE_BYTES`].
 #[allow(clippy::too_many_arguments)]
 pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId, commit: Option<&str>, at: Option<&DiffAt>, limit: u32) -> Result<Diff, Error> {
     let code = b.read(|v| code(b, v, c, me, data, id))?;
     let git = Runner::Local;
     let repo = code.repo.as_path();
+    let unreadable = |e: scan::Error| {
+        tracing::warn!(line = %id, error = %e, "a line's code could not be read");
+        Error::Invalid(Why::new("diff.unreadable", format!("line {id}'s code cannot be read here: its repository, its branch or its base is not there")).with("line", id))
+    };
     let (from, to) = match at {
         Some(a) => (a.from.clone(), a.to.clone()),
         None => {
@@ -60,23 +79,25 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
             (from, to)
         }
     };
-    let mut commits = scan::names(&git, repo, &from, &to).map_err(unreadable)?;
-    commits.reverse();
-    // ponytail: every page reads the whole diff's texts and keeps its window; read only the
-    // window's texts if a diff of thousands of files is ever walked page by page.
-    let files = match commit {
-        None => scan::diff(&git, repo, &from, &to).map_err(unreadable)?,
+    let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
+    let more_commits = commits.len() > COMMITS_LISTED;
+    commits.truncate(COMMITS_LISTED);
+    // A commit's own change is between its first parent and it, as the line's is between
+    // `from` and `to`: one way to read either.
+    let (older, newer) = match commit {
+        None => (from.clone(), to.clone()),
         Some(h) => {
-            let one = commits.iter().find(|n| n.hash == h).ok_or_else(|| Error::Missing(Why::new("diff.not_in_line", format!("{h} is not a commit of line {id}")).with("line", id).with("commit", h)))?;
-            scan::commits(&git, repo, std::slice::from_ref(&one.hash)).map_err(unreadable)?.into_iter().flat_map(|c| c.files).collect()
+            let one = commits.iter().find(|n| n.hash == h).ok_or_else(|| Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of the commits listed of line {id}")).with("line", id).with("commit", h)))?;
+            (scan::first_parent(&git, repo, &one.hash).map_err(unreadable)?, one.hash.clone())
         }
     };
-    let start = match at {
-        None => 0,
-        Some(a) => files.iter().position(|f| f.path == a.path).ok_or_else(anchor_gone)? + 1,
-    };
-    let files = Page::cut(files.into_iter().skip(start).collect(), limit, |f| DiffAt { from: from.clone(), to: to.clone(), path: f.path.clone() });
-    Ok(Diff { from, to, commit: commit.map(str::to_string), commits, files })
+    let entries = scan::changed(&git, repo, &older, &newer).map_err(unreadable)?;
+    let given = at.map_or(0, |p| p.given) as usize;
+    let rest = entries.get(given..).ok_or_else(anchor_gone)?;
+    let items = scan::window(&git, repo, rest, limit as usize, PAGE_BYTES).map_err(unreadable)?;
+    let reached = given + items.len();
+    let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
+    Ok(Diff { from, to, commit: commit.map(str::to_string), commits, more_commits, files: Page { items, next } })
 }
 
 /// Where a line's code is read here, and against what.
@@ -107,10 +128,4 @@ fn code(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &MachineId, dat
 
 fn not_found(what: &str, id: &impl std::fmt::Display) -> Error {
     Error::Missing(Why::new("not_found", format!("{what} {id}")).with("what", &what).with("id", id))
-}
-
-/// What git could not read at the line's place (the branch or the base is not there, the
-/// place is not a repository): refused with git's words.
-fn unreadable(e: scan::Error) -> Error {
-    Error::Invalid(Why::new("diff.unreadable", format!("the line's code cannot be read here: {e}")))
 }

@@ -424,10 +424,10 @@ pub fn message(m: &MessageParts) -> Value {
     out
 }
 
-/// A changed file of a diff with its texts: a side that does not exist, is binary or is too
-/// large to send has none.
+/// A changed file of a diff with its texts: a side that does not exist or is binary has none;
+/// a change with a side over the size limit of a text is `omitted`, with no texts or counts.
 pub fn file_change(f: &workriver_scan::FileChange) -> Value {
-    json!({"path": f.path, "status": f.status, "add": f.add, "del": f.del, "before": f.before, "after": f.after, "before_binary": f.before_binary, "after_binary": f.after_binary})
+    json!({"path": f.path, "status": f.status, "add": f.add, "del": f.del, "before": f.before, "after": f.after, "before_binary": f.before_binary, "after_binary": f.after_binary, "omitted": f.uncounted})
 }
 
 /// A commit as it is named, without its content.
