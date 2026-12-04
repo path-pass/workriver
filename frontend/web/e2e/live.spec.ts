@@ -13,6 +13,9 @@ test.afterEach(async () => net.close())
 test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page, d }) => {
   await enter(page, d, 'harbor', net)
   await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
+  // Silence first (the daemon's start settles), so that nothing but the reconnection can
+  // make the page read: one commit while no connection is open, then silence.
+  await settled(page)
   net.cut()
   await expect(page.locator('[data-connection="lost"]')).toBeVisible()
   // A change made while the page has no stream: no notice reaches it.

@@ -9,7 +9,7 @@ const OUT = resolve(import.meta.dirname, '../../../.local/shots')
 let d: Daemon
 test.beforeAll(async () => {
   mkdirSync(OUT, { recursive: true })
-  d = await daemon('demo')
+  d = await daemon('small')
 })
 test.afterAll(async () => d.stop())
 
