@@ -216,14 +216,17 @@ Measured:
     it). What is still there after that and is tied
     to the agent **by the process tree read while the harness lived, or by its session**,
     is ended with the rest, each after its pid and start time are checked again, marker
-    readable or not.
+    readable or not: its environment is not read at all, and a workriver the agent started
+    under itself is ended with it (decision 154). Only this data directory's daemon and
+    what stands under it are left, by the daemon's identity.
   - **At a crash** the tree is gone. Only a marker ties a process then, and one whose
     marker cannot be read is not signalled.
   "Unverifiable" is what could not be checked again before a signal, and is not signalled.
 - **A second marker where the harness gives one** (the user's decision 96): a variable of
-  the harness's own that names the session (Codex: `CODEX_THREAD_ID`). A process counts
-  as the agent's when it carries workriver's marker for this start or that variable
-  equal to `agent.session` with no readable marker of ours for another start. An extra clue only, with its limits in
+  the harness's own that names the session (Codex: `CODEX_THREAD_ID`). A process that
+  nothing structural ties counts as the agent's when a complete read of its environment
+  shows workriver's marker for this start, or that variable equal to `agent.session` and
+  no other value of our marker. An extra clue only, with its limits in
   [sidecar.md](sidecar.md) section 6.2.
 - **At a crash, also the session of each command process the dead generation recorded**
   (the user's decision 97): the output keeps a command's process id, start time and
