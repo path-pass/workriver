@@ -92,11 +92,11 @@ async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response
     let entry = Arc::clone(&e);
     let hub: Option<workriver_chat::Hub> = blocking(move || {
         let b = entry.parts.b;
-        Ok(b.read(|v| {
+        b.read(|v| {
             let p = called.caller.principal(v)?;
             access::authorize(&p, Action::ReadChanges, &Target::none())?;
             Ok::<_, Refusal>(chat::hub(b, v).ok())
-        })?)
+        })
     })
     .await?;
     // Registered before the first event is sent.

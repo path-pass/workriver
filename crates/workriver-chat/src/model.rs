@@ -274,7 +274,7 @@ impl Cursor {
 
     /// A cursor [`Cursor::to_text`] wrote; none for any other text.
     pub fn from_text(text: &str) -> Option<Cursor> {
-        if text.len() % 2 != 0 || text.len() > 1024 || !text.is_ascii() {
+        if !text.len().is_multiple_of(2) || text.len() > 1024 || !text.is_ascii() {
             return None;
         }
         let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();

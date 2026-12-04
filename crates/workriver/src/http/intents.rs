@@ -112,7 +112,7 @@ struct IntentIn {
 }
 
 impl IntentIn {
-    fn new(self) -> (NewIntent, Option<String>) {
+    fn into_parts(self) -> (NewIntent, Option<String>) {
         (NewIntent { title: self.title, goal: self.goal, lead: self.lead.map(Into::into) }, self.note)
     }
 }
@@ -120,7 +120,7 @@ impl IntentIn {
 /// W8 `intent add`.
 async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<String>, b: Bytes) -> Answer {
     let project = id(&project, ProjectId::parse, "project id")?;
-    let (new, note) = body::<IntentIn>(&b)?.new();
+    let (new, note) = body::<IntentIn>(&b)?.into_parts();
     if note.is_some() {
         return Err(Refusal::invalid("http.bad_body", "a new intent takes no note"));
     }
@@ -240,7 +240,7 @@ async fn abandon(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 /// W15 `intent supersede`: answers the new intent, with the old one's id.
 async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
     let id = intent_id(&id)?;
-    let (new, note) = body::<IntentIn>(&b)?.new();
+    let (new, note) = body::<IntentIn>(&b)?.into_parts();
     blocking(move || {
         let made = e.parts.work.supersede(&called.caller, &id, &new, note.as_deref())?;
         let mut out = intent_now(&e, &called, &made)?.0;
@@ -253,7 +253,7 @@ async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
 /// W16 `intent split`: answers the new intent.
 async fn split(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
     let id = intent_id(&id)?;
-    let (new, note) = body::<IntentIn>(&b)?.new();
+    let (new, note) = body::<IntentIn>(&b)?.into_parts();
     if note.is_some() {
         return Err(Refusal::invalid("http.bad_body", "a split takes no note"));
     }

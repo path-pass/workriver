@@ -43,7 +43,7 @@ pub fn position(parts: Value) -> String {
 /// A position given back: its parts, or a refusal of a position this service did not make.
 pub fn parts(text: &str) -> Result<Vec<Value>, Refusal> {
     let bad = || Refusal::invalid("http.bad_position", "not a position this service gave");
-    if text.len() % 2 != 0 || text.len() > 4096 {
+    if !text.len().is_multiple_of(2) || text.len() > 4096 {
         return Err(bad());
     }
     let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();
