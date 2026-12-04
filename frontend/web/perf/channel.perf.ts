@@ -7,7 +7,7 @@
 //   the request's own time; the end asserted on the DOM: the newest message drawn at the bottom.
 // - Item 11, paging up 50: the list scrolled to its top → the older page drawn by the virtual
 //   list (not only the list's counts) and the anchor at its place, both; the anchor (the message that was first, at the top of the view)
-//   is watched on every frame of the wait and ten frames after.
+//   is watched on every frame of the wait and ten frames after; the page raises no error.
 // - Item 12, 10 s of scrolling up the channel from its newest, older pages coming in on the
 //   way: every frame interval, the first included, and every 1 s window starting at a frame;
 //   3 warm-ups and 50 samples.
@@ -181,6 +181,9 @@ test('item 3: open the long channel (a click on its intent → usable), mount an
 test('item 11: paging up 50 (the top reached → the older page drawn, the anchor holding)', async ({ page, browserName }) => {
   await open(page)
   await channel(page)
+  // Errors the page raises while it pages up (a ResizeObserver loop among them): none.
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(String(e)))
   const off: number[] = []
   // 50 samples and 3 warm-ups, as many as the channel has pages above its first (all on `year`).
   const n = Math.min(50, Math.floor(long.messages / 50) - 4)
@@ -241,11 +244,13 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
     data: t.data,
     ms,
     anchor_off_any_frame_px: stats(off.slice(3)),
+    page_errors: errors,
     tiers_ms: ITEM_11,
     met: met(p95(xs), ITEM_11),
   })
   // The anchor holds on every frame of every sample; the blocking tier fails the script.
   expect(Math.max(...off.slice(3))).toBeLessThanOrEqual(1)
+  expect(errors).toEqual([])
   expect(p95(xs)).toBeLessThanOrEqual(ITEM_11.blocking)
 })
 

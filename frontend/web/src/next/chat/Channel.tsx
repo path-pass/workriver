@@ -8,8 +8,8 @@
 // The page's marks (perf.md 5, `?perf=1`): `chat:mount` when the list first draws messages,
 // `chat:bottom` when it is first aligned to the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
-import { useEffect, useRef, useState } from 'react'
-import { Virtuoso, type ListItem, type VirtuosoHandle } from 'react-virtuoso'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Virtuoso, type ListItem } from 'react-virtuoso'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
@@ -21,7 +21,6 @@ import { perfMark } from '../app/perf'
 import { PICKED } from '../app/roles'
 import type { Held } from './list'
 import { Reads } from './reads'
-import { scrolling, type Scrolling } from './scrolling'
 import { useChatText } from './text'
 
 /** How near either end of the list a drawn row reads the next page that way. */
@@ -68,75 +67,71 @@ export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
 function List({ held, at, older, onward }: { held: Held; at?: string; older: (first: string) => void; onward: (last: string) => void }) {
   const { t } = useChatText()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
-  const marked = useRef({ mount: false, bottom: false, at: false, top: held.first, older: false })
+  const marked = useRef({ mount: false, bottom: false, at: false, older: false })
   const scroller = useRef<HTMLElement | null>(null)
-  const virtuoso = useRef<VirtuosoHandle>(null)
-  // Who moves the view: the list or the reader (scrolling.ts).
-  const watch = useRef<Scrolling | null>(null)
-  useEffect(() => () => watch.current?.stop(), [])
-  // The row at the top of the view when rows came above, and where it was.
-  const anchor = useRef<{ id: string; top: number } | null>(null)
-  // An older page came above (the first index went down): its mark is the next drawing's, and
-  // the row at the top of the view is held where it is, read before the list draws the page.
-  if (held.first < marked.current.top) {
-    marked.current.top = held.first
+  // Rows put above the list come with their heights: they are drawn first, hidden, at the
+  // list's width (`measure`), and given to the virtual list with the heights they have
+  // (`heightEstimates`, which it takes for the rows a lower first index puts above:
+  // patches/README.md). So nothing in the view moves when they are drawn, and the list moves
+  // the view by their sum alone, whoever else moves it.
+  const given = useRef(held)
+  const measure = useRef<HTMLDivElement>(null)
+  const [above, setAbove] = useState<{ of: Held; heights: number[] }>()
+  const coming = held.first < given.current.first && above?.of !== held ? held.items.slice(0, given.current.first - held.first) : []
+  const shown = coming.length > 0 ? given.current : held
+  useLayoutEffect(() => {
+    given.current = shown
+    const m = measure.current
+    if (coming.length === 0 || !m) return
+    m.style.width = `${scroller.current?.clientWidth ?? m.clientWidth}px`
+    // Rounded as the virtual list rounds what it measures.
+    const heights = [...m.children].map(r => Math.round(r.getBoundingClientRect().height))
     marked.current.older = true
-    anchor.current = scroller.current && topRow(scroller.current)
-  }
-  if (held.items.length === 0) {
+    setAbove({ of: held, heights })
+  })
+  if (shown.items.length === 0) {
     return (
       <p className="px-4 py-6 text-sm text-ink-2" data-conversation-list="" data-count={0}>
         {t('empty')}
       </p>
     )
   }
-  const jumped = at === undefined ? -1 : held.items.findIndex(m => m.id === at)
-  const rendered = (items: ListItem<Message>[]) => {
+  const items = shown.items
+  const jumped = at === undefined ? -1 : items.findIndex(m => m.id === at)
+  const rendered = (drawn: ListItem<Message>[]) => {
     const m = marked.current
-    if (items.length === 0) return
+    if (drawn.length === 0) return
     // A page is read when the list draws a row within NEAR of either of its ends: older at the
     // top; newer at the bottom of a list that does not reach the newest (the reads ignore the
     // ask when there is nothing that way or a read of it is on its way). Not by the list's own
     // startReached and endReached, which wait 200 ms after scrolling.
     // The ask names the list drawn: one drawn before the last page came asks for nothing.
-    if ((items[0]!.originalIndex ?? NEAR) < NEAR) older(held.items[0]!.id)
-    if ((items[items.length - 1]!.originalIndex ?? 0) >= held.items.length - NEAR) onward(held.items[held.items.length - 1]!.id)
+    if ((drawn[0]!.originalIndex ?? NEAR) < NEAR) older(items[0]!.id)
+    if ((drawn[drawn.length - 1]!.originalIndex ?? 0) >= items.length - NEAR) onward(items[items.length - 1]!.id)
     if (!m.mount) {
       m.mount = true
       perfMark('chat:mount')
     }
-    if (!m.at && at !== undefined && items.some(i => i.data?.id === at)) {
+    if (!m.at && at !== undefined && drawn.some(i => i.data?.id === at)) {
       m.at = true
       perfMark('chat:at')
     }
     if (m.older) {
       m.older = false
       perfMark('chat:older')
-      // The row that was at the top of the view goes back there, by the list's own scroll to an
-      // index: it measures the rows that came above and scrolls again until they stop changing.
-      // Never while the reader moves the view (scrolling.ts): then the list's own correction
-      // holds it (it works only while one scrolls up; a list put at its top, by a drag or a
-      // jump, is scrolled down by the list itself, by the page it put above).
-      const a = anchor.current
-      const index = a ? held.items.findIndex(x => x.id === a.id) : -1
-      if (a && index >= 0) watch.current?.restore(() => virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -a.top }))
     }
   }
   return (
-    <div className="min-h-0 flex-1" data-conversation-list="" data-count={held.items.length} data-first={held.items[0]!.id} data-last={held.items[held.items.length - 1]!.id} data-end={held.end ? '' : undefined} role="log" aria-label={t('list')}>
+    <div className="relative min-h-0 flex-1" data-conversation-list="" data-count={items.length} data-first={items[0]!.id} data-last={items[items.length - 1]!.id} data-end={shown.end ? '' : undefined} role="log" aria-label={t('list')}>
       <Virtuoso
-        ref={virtuoso}
         style={{ height: '100%' }}
         scrollerRef={e => {
-          const el = e instanceof HTMLElement ? e : null
-          if (el === scroller.current) return
-          watch.current?.stop()
-          scroller.current = el
-          watch.current = el && scrolling(el)
+          scroller.current = e instanceof HTMLElement ? e : null
         }}
-        data={held.items}
-        firstItemIndex={held.first}
-        initialTopMostItemIndex={jumped >= 0 ? { index: jumped, align: 'center' } : { index: held.items.length - 1, align: 'end' }}
+        data={items}
+        firstItemIndex={shown.first}
+        heightEstimates={above?.of === shown ? above.heights : undefined}
+        initialTopMostItemIndex={jumped >= 0 ? { index: jumped, align: 'center' } : { index: items.length - 1, align: 'end' }}
         alignToBottom
         // A row's height before it is measured: given, the list skips its probe drawing (measured
         // on `small`: data to aligned at the bottom about 116 ms without it, 66 ms with it).
@@ -153,18 +148,15 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
         }}
         itemContent={(_, m) => <Row m={m} at={m.id === at} />}
       />
+      {coming.length > 0 && (
+        <div ref={measure} className="invisible absolute top-0 left-0 h-0 overflow-hidden" aria-hidden>
+          {coming.map(m => (
+            <Row key={m.id} m={m} at={m.id === at} />
+          ))}
+        </div>
+      )}
     </div>
   )
-}
-
-/** The first message drawn in the view of `scroller`, and its distance from the view's top. */
-function topRow(scroller: HTMLElement): { id: string; top: number } | null {
-  const box = scroller.getBoundingClientRect().top
-  for (const r of scroller.querySelectorAll<HTMLElement>('[data-message]')) {
-    const b = r.getBoundingClientRect()
-    if (b.bottom > box) return { id: r.dataset.message!, top: b.top - box }
-  }
-  return null
 }
 
 /** A message, plain: its author, its time, its text. */

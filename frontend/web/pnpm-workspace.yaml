@@ -7,3 +7,5 @@ packageImportMethod: hardlink
 # asks for ^10; versions below 11.0.1 carry GHSA-g3hv-75wg-m249.
 overrides:
   minimatch@<11.0.1: ^11.0.1
+patchedDependencies:
+  react-virtuoso@4.18.24: patches/react-virtuoso@4.18.24.patch
