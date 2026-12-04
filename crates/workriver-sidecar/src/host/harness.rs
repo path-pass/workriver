@@ -11,7 +11,6 @@ use std::process::{Child, Stdio};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::Ev;
-use super::ending::{CLOSE_ALL, TICK};
 use super::input::Pipe;
 use crate::adapter::Command;
 use crate::protocol::CloseOutcome;
@@ -24,6 +23,8 @@ pub const LINE: usize = 64 * 1024 * 1024;
 pub struct Harness {
     pub child: Child,
     pub pid: u32,
+    /// Whether its pid is still its own; every reap and every signal to it take its lock.
+    pub hold: process::ChildHold,
     /// Its start time; none when it could not be read (an identity not known, never 0).
     pub start: Option<u64>,
     /// The boot it was started under; none when it could not be read (2.4).
@@ -46,6 +47,14 @@ impl Harness {
     /// The fence (6.1 step 1): nothing more is written to the harness; its input stays open.
     pub fn fence(&mut self) {
         self.input.close();
+    }
+
+    /// Reaps the harness, which has exited, under the lock every signal to it takes: its pid
+    /// is nobody's after that, and nothing is sent to it.
+    pub fn reap(&mut self) {
+        let mut g = self.hold.lock();
+        let _ = self.child.wait();
+        *g = process::ChildState::Reaped;
     }
 
     /// Closes the harness's input (6.1 step 4), the fence first.
@@ -107,19 +116,20 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     let pid = child.id();
     let start = process::start(pid);
     let boot = process::boot().ok();
-    match ready(&mut child, dir, launch, start, boot.clone(), ev, fail) {
-        Ok(input) => Ok(Harness { child, pid, start, boot, input }),
+    let hold = process::ChildHold::new(pid);
+    match ready(&mut child, dir, launch, start, boot.clone(), ev, fail, hold.clone()) {
+        Ok(input) => Ok(Harness { child, pid, hold, start, boot, input }),
         // Until everything the harness needs exists, a failure ends it here, and the start
         // failed: a harness whose pipes nobody reads, or whose exit nobody waits for, is
         // never left behind, nor anything its launch ties (6.1 step 3), each process by a
         // signal of its own (A5).
-        Err(reason) => Err((reason, end_failed(&mut child, start, launch))),
+        Err(reason) => Err((reason, end_failed(child, hold, start, launch))),
     }
 }
 
 /// What a running harness needs before it counts as started: `harness.json` naming it, its
 /// input, and the threads that read its output and errors and wait for its exit.
-fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boot: Option<String>, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Pipe, String> {
+fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boot: Option<String>, ev: UnboundedSender<Ev>, fail: Option<&str>, hold: process::ChildHold) -> Result<Pipe, String> {
     let pid = child.id();
     // A start or a boot that could not be read is left out: the daemon reads such a record as
     // an identity it cannot check, never as a process that is gone (2.6).
@@ -164,11 +174,25 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
     helper(
         "exit",
         Box::new(move || {
-            let status = match process::wait_exit(pid, || ()) {
-                Ok(process::Waited::Held(s)) => s,
-                // Reaped already: the loop's reap finds nothing, and no signal goes to it.
-                Ok(process::Waited::Reaped(s, ())) => s,
-                Err(e) => format!("its exit cannot be read: {e}"),
+            // Held and reaped stay two facts: a wait that may reap takes the lock every
+            // signal to the child takes, and says so under it; a wait that failed is no
+            // evidence that it is still held, and nothing is sent to it after that either.
+            let status = match process::wait_exit(pid, || hold.lock()) {
+                Ok(process::Waited::Held(s)) => {
+                    let mut g = hold.lock();
+                    if *g == process::ChildState::Running {
+                        *g = process::ChildState::Exited;
+                    }
+                    s
+                }
+                Ok(process::Waited::Reaped(s, mut g)) => {
+                    *g = process::ChildState::Reaped;
+                    s
+                }
+                Err(e) => {
+                    *hold.lock() = process::ChildState::Reaped;
+                    format!("its exit cannot be read: {e}")
+                }
             };
             let _ = ev.send(Ev::LeaderExited(status));
         }),
@@ -176,21 +200,40 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
     Ok(input)
 }
 
-/// Ends what a harness whose start failed left, as a close does (2.4; 6.1), while its leader
-/// is held unreaped: the snapshot of what is tied to it, KILL to each of it (nothing of it
-/// was ever up), one process a signal; it is looked at until it is gone or the forced end's
-/// time is up, and then the leader is reaped. The outcome is the set's.
-fn end_failed(child: &mut Child, start: Option<u64>, launch: &Launch) -> CloseOutcome {
+/// Ends what a harness whose start failed left, as every end is (2.4; 6.1): the
+/// snapshot of what is tied to it while its leader is held, then TERM and KILL by the ending
+/// machine's moments, one process a signal, each moment's rescan with it, until it is gone or
+/// the forced end's time is up (never longer). The leader is reaped only once its exit
+/// is seen; one still there at the deadline is reported `alive` and reaped by a thread of its
+/// own when it exits, nothing more sent to it. The outcome is the set's.
+fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, launch: &Launch) -> CloseOutcome {
     use crate::process::System;
     let pid = child.id();
-    let mut set = super::tied::snapshot(super::tied::look(launch, Some((pid, start)), super::tied::Moment::Close { leader_lives: true }, None));
-    set.signal(&System, libc::SIGKILL);
-    let until = std::time::Instant::now() + CLOSE_ALL;
-    while !set.gone(&System) && std::time::Instant::now() < until {
-        std::thread::sleep(TICK);
+    let mut set = super::tied::snapshot(super::tied::look(launch, Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, None));
+    let exited = || {
+        let how = process::exited(pid).ok().flatten()?;
+        let mut g = hold.lock();
+        if *g == process::ChildState::Running {
+            *g = process::ChildState::Exited;
+        }
+        Some(how)
+    };
+    let wait = |d| {
+        std::thread::sleep(d);
+        std::time::Instant::now()
+    };
+    let (out, exit) = super::ending::drive(&System, &mut set, std::time::Instant::now(), exited, wait);
+    if exit.is_some() {
+        let mut g = hold.lock();
+        let _ = child.wait();
+        *g = process::ChildState::Reaped;
+    } else {
+        // Still there: nothing more is sent to it, and its wait is its own thread's.
+        *hold.lock() = process::ChildState::Reaped;
+        let _ = std::thread::Builder::new().name("reap".into()).spawn(move || {
+            let _ = child.wait();
+        });
     }
-    let out = set.outcome(&System);
-    let _ = child.wait();
     out
 }
 

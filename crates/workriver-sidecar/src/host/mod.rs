@@ -65,7 +65,7 @@ pub const RECONNECT_FIRST: Duration = Duration::from_millis(250);
 pub const RECONNECT_MOST: Duration = Duration::from_secs(5);
 pub const RECONNECT_SLOW: Duration = Duration::from_secs(60);
 pub use ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM};
-use ending::{Act, Ending};
+use ending::Ending;
 
 /// What the threads and tasks hand to the loop.
 pub(crate) enum Ev {
@@ -299,7 +299,7 @@ impl Host {
                 // unreaped, are ended, each by a signal of its own.
                 self.shutdown_by.get_or_insert(Instant::now() + CLOSE_ALL);
                 if self.ending.is_none() {
-                    let leader = self.harness.as_ref().map(|h| (h.pid, h.start));
+                    let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
                     self.set = Some(tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Died, None)));
                     self.ending = Some(Ending::new(std::time::Instant::now(), Duration::ZERO));
                 }
@@ -468,7 +468,7 @@ impl Host {
                 // session while it is held; once it is reaped, or none was started, the two
                 // markers alone. A close while the end of 2.8 runs adds to that end's set.
                 let leader_lives = self.ending.as_ref().is_none_or(|e| !e.leader_gone());
-                let leader = self.harness.as_ref().map(|h| (h.pid, h.start));
+                let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
                 let snap = tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Close { leader_lives }, self.core.second_marker()));
                 match &mut self.set {
                     Some(set) => set.join(snap),
@@ -477,8 +477,10 @@ impl Host {
                 if let Some(h) = &mut self.harness {
                     h.close_input();
                 }
-                if self.ending.is_none() {
-                    self.ending = Some(if self.harness.is_some() { Ending::new(self.began, CLOSE_TERM) } else { Ending::without_leader(self.began) });
+                match &mut self.ending {
+                    // What the close added gets moments of its own, from the close.
+                    Some(e) => e.join(self.began),
+                    None => self.ending = Some(if self.harness.is_some() { Ending::new(self.began, CLOSE_TERM) } else { Ending::without_leader(self.began) }),
                 }
             }
             Effect::Reconnect(r) => {
@@ -505,30 +507,25 @@ impl Host {
         let Some(e) = self.ending.as_mut() else { return };
         let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, None, tied::Moment::Close { leader_lives: false }, None)));
         let left = e.deadline().saturating_duration_since(now.into_std());
+        for sig in e.moment(now.into_std()) {
+            set.rescan(&System);
+            set.signal(&System, sig);
+        }
+        // Decided on what is read after this look's signals. With no harness there is
+        // no output to wait for.
         let gone = set.gone(&System);
-        // With no harness there is no output to wait for.
-        let acts = e.tick(now.into_std(), gone, self.stdout_closed || self.harness.is_none());
-        for act in acts {
-            match act {
-                Act::Signal(sig) => {
-                    set.rescan(&System);
-                    set.signal(&System, sig);
-                }
-                Act::Finish(f) => {
-                    let group = set.outcome(&System);
-                    if f.leader.is_some()
-                        && let Some(h) = &mut self.harness
-                    {
-                        let _ = h.child.wait();
-                        self.harness = None;
-                    }
-                    self.ending = None;
-                    self.set = None;
-                    let unlisted = !group.incomplete.is_empty();
-                    self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left });
-                    return;
-                }
+        if let Some(f) = e.finish(now.into_std(), gone, self.stdout_closed || self.harness.is_none()) {
+            let group = set.outcome(&System);
+            if f.leader.is_some()
+                && let Some(h) = &mut self.harness
+            {
+                h.reap();
+                self.harness = None;
             }
+            self.ending = None;
+            self.set = None;
+            let unlisted = !group.incomplete.is_empty();
+            self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left });
         }
     }
 

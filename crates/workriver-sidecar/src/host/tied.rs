@@ -4,8 +4,8 @@
 //! a signal by the ending machine (`ending.rs`); no group is a target.
 
 use crate::launch::Launch;
-use crate::process::{Identity, System};
-use crate::process::set::{Held, Look, Set};
+use crate::process::{ChildHold, System};
+use crate::process::set::{Daemon, Held, Look, Set};
 
 /// The moment the snapshot is taken at, and so which ties it asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,25 +20,30 @@ pub enum Moment {
 }
 
 /// What a set of this launch is looked for by, the daemon read from `<data>/lock`.
-pub fn look(launch: &Launch, leader: Option<(u32, Option<u64>)>, moment: Moment, second: Option<(String, String)>) -> Look {
+pub fn look(launch: &Launch, leader: Option<(ChildHold, Option<u64>)>, moment: Moment, second: Option<(String, String)>) -> Look {
     let lock = launch.home.join("lock");
-    let daemon = crate::host::lock::Holder::read(&lock).map(|h| h.identity()).map_err(|why| format!("{}: {why}", lock.display()));
+    // Read again each time it is asked: at the scan and before each send (A2, A3).
+    let daemon = Daemon::read(move || crate::host::lock::Holder::read(&lock).map(|h| h.identity()));
     look_for(std::process::id(), daemon, &launch.marker, leader, moment, second)
 }
 
 /// What a set is looked for by: `me`, the sidecar; `leader`, the harness, held unreaped, and
 /// its start, none once it is reaped (or never started), when only the markers can tie
 /// anything; `marker`, this generation's.
-pub fn look_for(me: u32, daemon: Result<Identity, String>, marker: &str, leader: Option<(u32, Option<u64>)>, moment: Moment, second: Option<(String, String)>) -> Look {
-    let held = leader.map(|(pid, start)| match moment {
-        Moment::Close { leader_lives } => Held { pid, start, tree: leader_lives, session: true, group: false },
-        Moment::Died => Held { pid, start, tree: false, session: false, group: true },
+pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold, Option<u64>)>, moment: Moment, second: Option<(String, String)>) -> Look {
+    let pid_of = leader.as_ref().map(|(c, _)| c.pid());
+    let held = leader.map(|(child, start)| {
+        let pid = child.pid();
+        match moment {
+            Moment::Close { leader_lives } => Held { child, pid, start, tree: leader_lives, session: true, group: false },
+            Moment::Died => Held { child, pid, start, tree: false, session: false, group: true },
+        }
     });
     let close = matches!(moment, Moment::Close { .. });
     Look {
         me,
         daemon,
-        within: std::iter::once(me).chain(leader.map(|(p, _)| p)).collect(),
+        within: std::iter::once(me).chain(pid_of).collect(),
         held,
         markers: vec![marker.to_string()],
         by_marker: close,

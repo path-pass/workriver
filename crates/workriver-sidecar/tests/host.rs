@@ -6,15 +6,23 @@ use std::io::Read as _;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::time::{Duration, Instant};
 
-use workriver_sidecar::host::ending::{Act, CLOSE_ALL, CLOSE_TERM, Ending, TICK};
+use workriver_sidecar::host::ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM, Ending, TICK};
 use workriver_sidecar::host::input::Pipe;
 
-fn signals(acts: &[Act]) -> Vec<i32> {
-    acts.iter().filter_map(|a| if let Act::Signal(s) = a { Some(*s) } else { None }).collect()
+/// One look as the loop takes it, `gone` being what is read after its signals: the signals,
+/// and whether the end finished.
+fn look(e: &mut Ending, now: Instant, gone: bool, closed: bool) -> (Vec<i32>, bool) {
+    let sigs = e.moment(now);
+    let done = e.finish(now, gone, closed).is_some();
+    (sigs, done)
 }
 
-fn finished(acts: &[Act]) -> bool {
-    acts.iter().any(|a| matches!(a, Act::Finish(_)))
+fn signals(acts: &(Vec<i32>, bool)) -> Vec<i32> {
+    acts.0.clone()
+}
+
+fn finished(acts: &(Vec<i32>, bool)) -> bool {
+    acts.1
 }
 
 #[test]
@@ -23,11 +31,11 @@ fn a_late_first_look_kills_before_the_end_finishes() {
     let mut e = Ending::new(t0, CLOSE_TERM);
     // The loop was busy: its first look comes after the deadline. What is overdue is done.
     let late = t0 + CLOSE_ALL + Duration::from_millis(1);
-    let acts = e.tick(late, false, false);
+    let acts = look(&mut e, late, false, false);
     assert_eq!(signals(&acts), vec![libc::SIGTERM, libc::SIGKILL]);
     assert!(!finished(&acts), "it finished at the look that sent KILL");
     e.leader_exited("ended by signal 9".into());
-    let acts = e.tick(late + TICK, true, true);
+    let acts = look(&mut e, late + TICK, true, true);
     assert!(finished(&acts));
 }
 
@@ -36,9 +44,9 @@ fn a_close_already_past_its_deadline_kills_at_its_first_look() {
     let now = Instant::now();
     let mut e = Ending::new(now.checked_sub(Duration::from_secs(6)).unwrap(), CLOSE_TERM);
     assert!(e.next_due() <= now);
-    let acts = e.tick(now, false, false);
+    let acts = look(&mut e, now, false, false);
     assert_eq!(signals(&acts), vec![libc::SIGTERM, libc::SIGKILL]);
-    let acts = e.tick(now + TICK, false, false);
+    let acts = look(&mut e, now + TICK, false, false);
     assert!(finished(&acts));
 }
 
@@ -46,11 +54,154 @@ fn a_close_already_past_its_deadline_kills_at_its_first_look() {
 fn a_term_late_in_the_end_is_followed_by_kill_by_the_deadline() {
     let t0 = Instant::now();
     let mut e = Ending::new(t0, CLOSE_TERM);
-    let acts = e.tick(t0 + Duration::from_millis(4500), false, false);
+    let acts = look(&mut e, t0 + Duration::from_millis(4500), false, false);
     assert_eq!(signals(&acts), vec![libc::SIGTERM]);
     assert!(e.next_due() <= t0 + CLOSE_ALL);
-    let acts = e.tick(t0 + CLOSE_ALL, false, false);
+    let acts = look(&mut e, t0 + CLOSE_ALL, false, false);
     assert_eq!(signals(&acts), vec![libc::SIGKILL]);
+}
+
+/// The review's probe, on the machine's calls: a close that joins an end whose KILL is
+/// past gets moments of its own from when it joined: TERM, then KILL, before it finishes.
+#[test]
+fn a_close_that_joins_an_end_gets_its_own_moments() {
+    let t0 = Instant::now();
+    let mut e = Ending::new(t0, Duration::ZERO);
+    e.leader_exited("exited with status 0".into());
+    assert_eq!(signals(&look(&mut e, t0, false, false)), vec![libc::SIGTERM]);
+    assert_eq!(signals(&look(&mut e, t0 + CLOSE_KILL, false, false)), vec![libc::SIGKILL]);
+    let joined = t0 + CLOSE_KILL + Duration::from_millis(50);
+    e.join(joined);
+    let mut sigs = Vec::new();
+    let mut now = joined;
+    let done = loop {
+        let acts = look(&mut e, now, false, true);
+        sigs.extend(signals(&acts));
+        if finished(&acts) {
+            break now;
+        }
+        now = e.next_due().max(now + TICK);
+    };
+    assert_eq!(sigs, vec![libc::SIGTERM, libc::SIGKILL], "the joined close's own moments");
+    assert!(done >= joined + CLOSE_ALL, "its own forced end, from when it joined");
+}
+
+/// The end decides it is over on what it reads after a look's
+/// signals. A rescan at TERM that finds a process which survives TERM keeps the end open.
+#[test]
+fn the_end_is_decided_after_the_signals() {
+    use workriver_sidecar::process::scripted::Scripted;
+    use workriver_sidecar::process::set::{Daemon, Look, Set};
+    use workriver_sidecar::process::Identity;
+    let table = Scripted::new("test");
+    let l = Look {
+        me: 500,
+        daemon: Daemon::fixed(Ok(Identity { pid: 501, start: 1, boot: "test".into() })),
+        within: vec![500],
+        held: None,
+        markers: vec!["ours".into()],
+        by_marker: true,
+        second: None,
+        sessions: vec![],
+    };
+    let mut set = Set::read(&table, l).unwrap();
+    let start = Instant::now();
+    let mut end = Ending::without_leader(start);
+    table.add(520, 1, 520, 520, 8, Some(&[("WORKRIVER_AGENT", "ours")]));
+    table.edit(520, |p| p.dies_at = Some(libc::SIGKILL));
+    for sig in end.moment(start) {
+        set.rescan(&table);
+        set.signal(&table, sig);
+    }
+    let gone = set.gone(&table);
+    assert_eq!(table.sends_to(520), vec![libc::SIGTERM]);
+    assert!(end.finish(start, gone, true).is_none(), "finished with a surviving TERM recipient");
+}
+
+/// T6's second claim made able to fail: a close while the leader has exited and is held
+/// does not ask the parent chain. On a scripted table a process stays listed under the exited
+/// leader (a real one is moved to another parent when its parent exits, so T6 on real
+/// processes cannot see the tree asked): with the leader exited it is not taken; the control,
+/// with the leader alive, takes it by the parent.
+#[test]
+fn an_exited_leader_ties_by_its_session_not_its_tree() {
+    use workriver_sidecar::host::tied::{Moment, look_for};
+    use workriver_sidecar::process::scripted::Scripted;
+    use workriver_sidecar::process::set::{Daemon, Set, Tie};
+    use workriver_sidecar::process::{ChildHold, Identity};
+    const MARK: &str = "a1/1/000000000001";
+    let t = Scripted::new("b");
+    t.add(40, 1, 40, 40, 1, Some(&[("HOME", "/h")]));
+    t.add(50, 40, 50, 50, 1, Some(&[("WORKRIVER_AGENT", MARK)]));
+    t.add(100, 50, 100, 100, 1, Some(&[("WORKRIVER_AGENT", MARK)]));
+    t.add(101, 100, 101, 101, 2, Some(&[("HOME", "/h")]));
+    t.add(102, 1, 102, 100, 3, None);
+    let taken = |leader_lives: bool| {
+        let look = look_for(50, Daemon::fixed(Ok(Identity { pid: 40, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(100), Some(1))), Moment::Close { leader_lives }, None);
+        Set::read(&t, look).unwrap().entries.into_iter().map(|e| (e.id.pid, e.ties)).collect::<Vec<_>>()
+    };
+    let alive = taken(true);
+    assert!(alive.iter().any(|(p, ties)| *p == 101 && ties.contains(&Tie::Parent)), "the control: {alive:?}");
+    // The table still lists the leader running (its exit seen by the wait, not yet by this
+    // read): what decides is the moment the close was taken at, not the table.
+    let exited = taken(false);
+    assert!(exited.iter().all(|(p, _)| *p != 101), "the tree asked of an exited leader: {exited:?}");
+    assert!(exited.iter().any(|(p, ties)| *p == 102 && ties.contains(&Tie::Session)), "{exited:?}");
+}
+
+/// A start that failed, on a scripted table: the harness (held), a member of its session,
+/// and the sidecar `50` above it.
+fn failed_start() -> (workriver_sidecar::process::scripted::Scripted, workriver_sidecar::process::set::Set) {
+    use workriver_sidecar::host::tied::{Moment, look_for};
+    use workriver_sidecar::process::scripted::Scripted;
+    use workriver_sidecar::process::set::{Daemon, Set};
+    use workriver_sidecar::process::{ChildHold, Identity};
+    const MARK: &str = "a1/1/000000000001";
+    let t = Scripted::new("b");
+    t.add(40, 1, 40, 40, 1, Some(&[("HOME", "/h")]));
+    t.add(50, 40, 50, 50, 1, Some(&[("WORKRIVER_AGENT", MARK)]));
+    t.add(100, 50, 100, 100, 1, Some(&[("WORKRIVER_AGENT", MARK)]));
+    t.add(101, 1, 101, 100, 2, None);
+    let look = look_for(50, Daemon::fixed(Ok(Identity { pid: 40, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(100), Some(1))), Moment::Close { leader_lives: true }, None);
+    let set = Set::read(&t, look).unwrap();
+    (t, set)
+}
+
+/// A start that failed is ended as every end is: TERM first, to the harness and to
+/// what its launch ties beside it, then KILL only to what is still there.
+#[test]
+fn a_failed_start_gives_term_first() {
+    let (t, mut set) = failed_start();
+    t.edit(101, |p| p.dies_at = Some(libc::SIGKILL));
+    let t0 = Instant::now();
+    let mut now = t0;
+    let probe = t.clone();
+    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, || (!probe.alive(100)).then(|| "ended by signal 15".to_string()), |d| {
+        now += d.max(Duration::from_millis(1));
+        now
+    });
+    assert_eq!(t.sends_to(100), vec![libc::SIGTERM]);
+    assert_eq!(t.sends_to(101), vec![libc::SIGTERM, libc::SIGKILL], "TERM first, KILL after it did not end it");
+    assert!(exit.is_some() && out.alive.is_empty(), "{out:?}");
+}
+
+/// What cannot be ended does not hold the failed start past its forced end: it returns
+/// by the deadline with what is still there `alive`, and no exit seen (nothing to reap yet).
+#[test]
+fn a_failed_start_ends_by_its_deadline() {
+    let (t, mut set) = failed_start();
+    t.refuse(100);
+    t.refuse(101);
+    let t0 = Instant::now();
+    let mut now = t0;
+    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, || None, |d| {
+        now += d.max(Duration::from_millis(1));
+        now
+    });
+    assert!(now <= t0 + CLOSE_ALL + TICK, "{:?}", now - t0);
+    assert!(exit.is_none());
+    let alive: Vec<u32> = out.alive.iter().map(|p| p.pid).collect();
+    assert_eq!(alive, vec![100, 101], "{out:?}");
 }
 
 fn os_pipe() -> (File, File) {
@@ -100,9 +251,9 @@ fn closing_the_pipe_stops_every_write_and_keeps_the_input_open_until_its_end() {
 #[test]
 fn t2_the_close_sends_to_single_processes_only() {
     use workriver_sidecar::host::tied::{Moment, look_for};
-    use workriver_sidecar::process::Identity;
     use workriver_sidecar::process::scripted::Scripted;
-    use workriver_sidecar::process::set::Set;
+    use workriver_sidecar::process::set::{Daemon, Set};
+    use workriver_sidecar::process::{ChildHold, Identity};
     const MARK: &str = "a1/1/000000000001";
     let (daemon, sidecar, harness, child, other, under) = (40, 50, 100, 101, 102, 103);
     let t = Scripted::new("b");
@@ -115,7 +266,7 @@ fn t2_the_close_sends_to_single_processes_only() {
     for pid in [child, other, under] {
         t.edit(pid, |p| p.dies_at = None);
     }
-    let look = look_for(sidecar, Ok(Identity { pid: daemon, start: 1, boot: "b".into() }), MARK, Some((harness, Some(1))), Moment::Close { leader_lives: true }, None);
+    let look = look_for(sidecar, Daemon::fixed(Ok(Identity { pid: daemon, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(harness), Some(1))), Moment::Close { leader_lives: true }, None);
     let mut set = Set::read(&t, look).unwrap();
     for sig in [libc::SIGTERM, libc::SIGKILL] {
         set.rescan(&t);

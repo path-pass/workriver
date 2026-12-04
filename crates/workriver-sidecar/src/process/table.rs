@@ -52,6 +52,27 @@ pub enum Var {
     Gone,
 }
 
+/// Several named variables of one process, from **one read of its environment** (6.0, A4;
+/// a decision is never made of two images of it): the value of each, none where the
+/// readable environment has no such variable; or why there are none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Env {
+    Values(Vec<Option<String>>),
+    Unreadable,
+    Gone,
+}
+
+impl Env {
+    /// The answer for the `i`-th name asked.
+    pub fn var(&self, i: usize) -> Var {
+        match self {
+            Env::Values(v) => v.get(i).cloned().flatten().map_or(Var::Absent, Var::Value),
+            Env::Unreadable => Var::Unreadable,
+            Env::Gone => Var::Gone,
+        }
+    }
+}
+
 /// A file as the kernel names it: its device and its inode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FileId {
@@ -113,8 +134,12 @@ pub trait Table: Send + Sync {
     fn list(&self) -> io::Result<Vec<Row>>;
     /// One process, read again; none when no process has that pid.
     fn row(&self, pid: u32) -> io::Result<Option<Row>>;
+    /// The variables `names` of one process, from one read of its environment.
+    fn env(&self, pid: u32, names: &[&str]) -> Env;
     /// One variable of one process's environment, and nothing else of it.
-    fn var(&self, pid: u32, name: &str) -> Var;
+    fn var(&self, pid: u32, name: &str) -> Var {
+        self.env(pid, &[name]).var(0)
+    }
     /// Whether `pid` holds a descriptor of `file`; an error when its descriptors cannot be
     /// listed (no answer).
     fn holds(&self, pid: u32, file: FileId) -> io::Result<Holds>;
@@ -164,16 +189,25 @@ impl Table for System {
         row(pid)
     }
 
-    fn var(&self, pid: u32, name: &str) -> Var {
-        let want = format!("{name}=");
-        match environment(pid, &mut |v| v.strip_prefix(want.as_bytes()).map(|v| String::from_utf8_lossy(v).into_owned())) {
-            Ok(Some(v)) => Var::Value(v),
-            Ok(None) => Var::Absent,
+    fn env(&self, pid: u32, names: &[&str]) -> Env {
+        let wants: Vec<String> = names.iter().map(|n| format!("{n}=")).collect();
+        let mut values = vec![None; names.len()];
+        let read = environment(pid, &mut |v| {
+            for (i, w) in wants.iter().enumerate() {
+                if values[i].is_none()
+                    && let Some(rest) = v.strip_prefix(w.as_bytes())
+                {
+                    values[i] = Some(String::from_utf8_lossy(rest).into_owned());
+                }
+            }
+        });
+        match read {
+            Ok(()) => Env::Values(values),
             // Whether it went or withheld its environment: the table says.
             Err(()) => match self.row(pid) {
-                Ok(Some(r)) if !r.exited => Var::Unreadable,
-                Ok(_) => Var::Gone,
-                Err(_) => Var::Unreadable,
+                Ok(Some(r)) if !r.exited => Env::Unreadable,
+                Ok(_) => Env::Gone,
+                Err(_) => Env::Unreadable,
             },
         }
     }
@@ -365,10 +399,10 @@ fn row(_: u32) -> io::Result<Option<Row>> {
     Err(io::Error::other("no process table on this system"))
 }
 
-/// Each variable of `pid`'s environment, as `NAME=value` bytes, until `pick` takes one.
-/// `Err`: it cannot be read; no variable at all is that too (A4).
+/// Each variable of `pid`'s environment, as `NAME=value` bytes, given to `each`, from one
+/// read. `Err`: it cannot be read; no variable at all is that too (A4).
 #[cfg(target_os = "macos")]
-fn environment(pid: u32, pick: &mut dyn FnMut(&[u8]) -> Option<String>) -> Result<Option<String>, ()> {
+fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), ()> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
     let mut len = 0;
     // SAFETY: the first call sizes the buffer and the second fills at most `len` bytes of it.
@@ -393,21 +427,23 @@ fn environment(pid: u32, pick: &mut dyn FnMut(&[u8]) -> Option<String>) -> Resul
     if vars.peek().is_none() {
         return Err(());
     }
-    Ok(vars.find_map(|s| pick(s)))
+    vars.for_each(|s| each(s));
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn environment(pid: u32, pick: &mut dyn FnMut(&[u8]) -> Option<String>) -> Result<Option<String>, ()> {
+fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), ()> {
     let bytes = std::fs::read(format!("/proc/{pid}/environ")).map_err(|_| ())?;
     // A file that is there and empty is a refusal too (6.2), and so is an empty environment (A4).
     if bytes.iter().all(|b| *b == 0) {
         return Err(());
     }
-    Ok(bytes.split(|&b| b == 0).find_map(|s| pick(s)))
+    bytes.split(|&b| b == 0).filter(|s| !s.is_empty()).for_each(|s| each(s));
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn environment(_: u32, _: &mut dyn FnMut(&[u8]) -> Option<String>) -> Result<Option<String>, ()> {
+fn environment(_: u32, _: &mut dyn FnMut(&[u8])) -> Result<(), ()> {
     Err(())
 }
 

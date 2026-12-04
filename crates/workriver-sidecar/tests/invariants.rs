@@ -34,11 +34,12 @@ use common::*;
 use serde_json::{Value, json};
 use workriver_sidecar::core::{Effect, Input, Timer};
 use workriver_sidecar::file::{Item, Page, Read as Query, Reader, Row, Step, Tx};
-use workriver_sidecar::host::ending::{Act, CLOSE_ALL, CLOSE_TERM, Ending, TICK};
+use workriver_sidecar::host::ending::{CLOSE_ALL, CLOSE_TERM, Ending, TICK};
 use workriver_sidecar::host::tied::{self, Moment};
 use workriver_sidecar::process::Identity;
 use workriver_sidecar::process::scripted::Scripted;
-use workriver_sidecar::process::set::Set;
+use workriver_sidecar::process::ChildHold;
+use workriver_sidecar::process::set::{Daemon, Set};
 use workriver_sidecar::host::input::Pipe;
 use workriver_sidecar::protocol::{CloseOutcome, Done, FromDaemon, How, Request, ToDaemon, What};
 use workriver_sidecar::testing::fake::Fake;
@@ -558,8 +559,8 @@ impl History {
     /// One read of the table, with the ties `moment` asks, as the loop takes it.
     fn snapshot(&mut self, moment: Moment) -> Set {
         let t = self.table();
-        let leader = (self.started_harness && !self.reaped).then_some((LEADER, Some(1)));
-        let look = tied::look_for(SIDECAR, Ok(Identity { pid: DAEMON, start: 1, boot: "b".into() }), MARK, leader, moment, None);
+        let leader = (self.started_harness && !self.reaped).then(|| (ChildHold::new(LEADER), Some(1)));
+        let look = tied::look_for(SIDECAR, Daemon::fixed(Ok(Identity { pid: DAEMON, start: 1, boot: "b".into() })), MARK, leader, moment, None);
         Set::read(&t, look.clone()).unwrap_or_else(|why| Set::held_only(look, why))
     }
 
@@ -612,24 +613,19 @@ impl History {
             end.past += 1;
         }
         let left = end.e.deadline().saturating_duration_since(self.now);
-        let gone = end.set.gone(&t);
         let held = self.started_harness && !self.reaped;
-        let acts = end.e.tick(self.now, gone, self.h.stdout_closed || !held);
-        let mut finished = None;
-        for a in acts {
-            match a {
-                Act::Signal(sig) => {
-                    if sig == libc::SIGKILL {
-                        end.kill = true;
-                    } else {
-                        end.term = true;
-                    }
-                    end.set.rescan(&t);
-                    end.set.signal(&t, sig);
-                }
-                Act::Finish(f) => finished = Some(f),
+        for sig in end.e.moment(self.now) {
+            if sig == libc::SIGKILL {
+                end.kill = true;
+            } else {
+                end.term = true;
             }
+            end.set.rescan(&t);
+            end.set.signal(&t, sig);
         }
+        // Decided on what is read after the signals.
+        let gone = end.set.gone(&t);
+        let finished = end.e.finish(self.now, gone, self.h.stdout_closed || !held);
         for (pid, sig) in t.sends() {
             end.sent.entry(pid).or_default().push(sig);
         }

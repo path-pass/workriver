@@ -12,7 +12,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::scripted::Scripted;
-use super::set::{Held, Look, Recorded, Sent, Set, send};
+use super::ChildHold;
+use super::set::{Daemon, Held, Look, Recorded, Sent, Set, send};
 use super::table::{FileId, Holds, Identity, Row, System, Table, Var};
 use super::{Waited, wait_exit};
 
@@ -272,9 +273,9 @@ fn daemon_id() -> Identity {
 fn look() -> Look {
     Look {
         me: ME,
-        daemon: Ok(daemon_id()),
+        daemon: Daemon::fixed(Ok(daemon_id())),
         within: vec![ME, HARNESS],
-        held: Some(Held { pid: HARNESS, start: Some(20), tree: true, session: true, group: false }),
+        held: Some(Held { child: ChildHold::new(HARNESS), pid: HARNESS, start: Some(20), tree: true, session: true, group: false }),
         markers: vec![M.into()],
         by_marker: true,
         second: Some(("FAKE_SESSION".into(), "s1".into())),
@@ -297,7 +298,7 @@ fn the_acting_process_is_never_signalled() {
     assert!(t.sends_to(ME).is_empty());
     assert_eq!(t.sends_to(201), vec![libc::SIGTERM]);
     assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "the held leader, through its hold");
-    assert_eq!(send(&t, ME, Ok(&daemon_id()), BOOT, &Identity { pid: ME, start: 10, boot: BOOT.into() }, |_| Ok(()), libc::SIGTERM), Sent::Unverifiable("it is the process that acts".into()));
+    assert_eq!(send(&t, &look(), BOOT, &Identity { pid: ME, start: 10, boot: BOOT.into() }, None, &[], libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
     assert!(t.sends_to(ME).is_empty());
 }
 
@@ -328,7 +329,7 @@ fn the_daemon_is_in_no_set_by_any_tie() {
         assert!(t.sends_to(DAEMON).is_empty() && t.sends_to(301).is_empty(), "{tie}: {:?}", t.sends());
         let o = set.outcome(&t);
         assert!(!pids(&o.ended).contains(&DAEMON) && !pids(&o.alive).contains(&DAEMON) && !pids(&o.unverifiable).contains(&DAEMON), "{tie}: in no list");
-        assert_eq!(send(&t, ME, Ok(&daemon_id()), BOOT, &daemon_id(), |_| Ok(()), libc::SIGTERM), Sent::Unverifiable("it is the daemon".into()));
+        assert_eq!(send(&t, &look(), BOOT, &daemon_id(), None, &[], libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
     }
 }
 
@@ -379,10 +380,10 @@ fn what_the_read_before_a_signal_finds() {
 fn another_boot_names_nothing_and_no_boot_compares_nothing() {
     let t = world();
     let old = Identity { pid: 201, start: 21, boot: "another".into() };
-    assert_eq!(send(&t, ME, Ok(&daemon_id()), BOOT, &old, |_| Ok(()), libc::SIGTERM), Sent::Ended);
+    assert_eq!(send(&t, &look(), BOOT, &old, None, &[], libc::SIGTERM, &mut None), Sent::Ended);
     assert!(t.sends().is_empty());
     let mut l = look();
-    l.daemon = Ok(Identity { pid: 201, start: 21, boot: "another".into() });
+    l.daemon = Daemon::fixed(Ok(Identity { pid: 201, start: 21, boot: "another".into() }));
     let set = Set::read(&t, l).unwrap();
     assert!(set.entries.iter().any(|e| e.id.pid == 201), "a daemon of another boot names nothing here");
 
@@ -401,7 +402,7 @@ fn another_boot_names_nothing_and_no_boot_compares_nothing() {
 fn with_no_daemon_identity_only_the_held_child_is_signalled() {
     let t = world();
     let mut l = look();
-    l.daemon = Err("<data>/lock cannot be read".into());
+    l.daemon = Daemon::fixed(Err("<data>/lock cannot be read".into()));
     let mut set = Set::read(&t, l).unwrap();
     set.signal(&t, libc::SIGTERM);
     set.signal(&t, libc::SIGKILL);
@@ -452,4 +453,202 @@ fn the_real_table_reads_this_process() {
     assert!(r.mine && !r.exited && r.start > 0);
     assert!(System.list().unwrap().iter().any(|x| x.pid == r.pid));
     let _: &dyn Table = &System;
+}
+
+// The one send, in one order (6.0 A1's last paragraph, A2, A3), and what each P1 of the
+// review found it did not do. Each test here failed on the send before it was made one order.
+
+/// A table and its daemon source, the daemon's reads noted in the table's trace.
+fn traced(t: &Scripted) -> Daemon {
+    let t = t.clone();
+    Daemon::read(move || {
+        t.note("daemon");
+        Ok(daemon_id())
+    })
+}
+
+fn look_on(t: &Scripted) -> Look {
+    Look { daemon: traced(t), ..look() }
+}
+
+/// The order of one send to a process two links under the harness (A1, A2, A3): the daemon
+/// read again; the hold (Linux: the pid descriptor, before anything is read); each process
+/// from the candidate up to the harness with its one environment read between two reads of
+/// its row, and each link a read of the child, of the parent, and of the child again; and
+/// last, adjacent to the signal, the candidate's identity. Moving or dropping any step
+/// changes this trace.
+#[test]
+fn the_one_send_is_one_order() {
+    let t = world();
+    t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("WORKRIVER_AGENT", M)]));
+    let mut set = Set::read(&t, look_on(&t)).unwrap();
+    set.entries.retain(|e| e.id.pid == 202);
+    t.clear_trace();
+    set.signal(&t, libc::SIGTERM);
+    // 202 read, its environment, its parent 201 read, 202 again (the environment and the link
+    // bound to 202's identity); 201's environment and 201 again (above it the harness); then
+    // 202 last, and the signal.
+    let want = ["daemon", "hold 202", "row 202", "env 202", "row 201", "row 202", "env 201", "row 201", "row 202", "signal 202"];
+    assert_eq!(t.trace(), want, "{:?}", t.trace());
+    assert_eq!(t.sends_to(202), vec![libc::SIGTERM]);
+}
+
+/// The held child's pid is its own only while it is held. Reaped, it is never sent to,
+/// whatever process has its number now.
+#[test]
+fn a_reaped_child_is_never_sent_to() {
+    let t = world();
+    let l = look();
+    let child = l.held.as_ref().unwrap().child.clone();
+    let mut set = Set::read(&t, l).unwrap();
+    *child.lock() = super::ChildState::Reaped;
+    t.remove(HARNESS);
+    t.add(HARNESS, 1, 77, 77, 99, Some(&[("HOME", "/h")]));
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(HARNESS).is_empty(), "{:?}", t.sends());
+    assert!(pids(&set.outcome(&t).ended).contains(&HARNESS));
+}
+
+/// The candidate becomes another process while its ancestors are read: its identity is
+/// read last, after the walk, and nothing is sent.
+#[test]
+fn the_identity_is_read_after_the_walk() {
+    let t = world();
+    t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("WORKRIVER_AGENT", M)]));
+    let mut set = Set::read(&t, look()).unwrap();
+    set.entries.retain(|e| e.id.pid == 202);
+    t.at("env 201", Box::new(|procs, _| procs.get_mut(&202).unwrap().row.start = 99));
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(202).is_empty(), "{:?}", t.sends());
+    assert!(pids(&set.outcome(&t).unverifiable).contains(&202));
+}
+
+/// The daemon is named again before each send. A process that has become the daemon of
+/// this data directory since the set was read gets nothing; a lock that cannot be read at a
+/// moment leaves the held child alone signalled, and says so.
+#[test]
+fn the_daemon_is_read_again_before_each_send() {
+    let named = std::sync::Arc::new(std::sync::Mutex::new(Ok(daemon_id())));
+    let source = named.clone();
+    let l = Look { daemon: Daemon::read(move || source.lock().unwrap().clone()), ..look() };
+    let t = world();
+    let mut set = Set::read(&t, l.clone()).unwrap();
+    *named.lock().unwrap() = Ok(Identity { pid: 201, start: 21, boot: BOOT.into() });
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(201).is_empty(), "{:?}", t.sends());
+    assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM]);
+
+    *named.lock().unwrap() = Ok(daemon_id());
+    let t = world();
+    let mut set = Set::read(&t, l).unwrap();
+    *named.lock().unwrap() = Err("<data>/lock is cut short".into());
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends(), vec![(HARNESS, libc::SIGTERM)]);
+    let o = set.outcome(&t);
+    assert!(pids(&o.unverifiable).contains(&201), "{o:?}");
+    assert!(o.incomplete.iter().any(|w| w.contains("cut short")), "{o:?}");
+}
+
+/// A walk that cannot be finished (too many links, or a row that cannot be read) is no
+/// permission: no send, `unverifiable`, and why. (The review's probe asked that the member be
+/// in no set; it is listed `unverifiable` instead, which A1 asks of what cannot be read.)
+#[test]
+fn an_unfinished_walk_is_no_permission() {
+    let t = Scripted::new(BOOT);
+    t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));
+    t.add(ME, DAEMON, ME, ME, 10, Some(&[("WORKRIVER_AGENT", M)]));
+    t.add(HARNESS, ME, HARNESS, HARNESS, 20, None);
+    t.add(600, HARNESS, HARNESS, HARNESS, 3, Some(&[("WORKRIVER_AGENT", "a9/1/abc")]));
+    for pid in 601..=665 {
+        t.add(pid, pid - 1, HARNESS, HARNESS, pid as u64, None);
+    }
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(665).is_empty(), "a walk cut short admitted a member under another start");
+    let o = set.outcome(&t);
+    assert!(o.unverifiable.iter().any(|p| p.pid == 665 && p.why.as_deref().is_some_and(|w| w.contains("ancestors"))), "{o:?}");
+
+    let t = world();
+    t.add(202, 201, HARNESS, HARNESS, 22, None);
+    let mut set = Set::read(&t, look()).unwrap();
+    t.unreadable_row(201);
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(202).is_empty(), "{:?}", t.sends());
+    assert!(pids(&set.outcome(&t).unverifiable).contains(&202));
+}
+
+/// A link of the parent chain is the parent as read with its child. A process whose
+/// parent's number came to name a child of the harness after the list was read is not
+/// under the harness.
+#[test]
+fn a_link_is_the_parent_read_with_its_child() {
+    let t = world();
+    // 250 is a child of the harness by the list; 300 was listed under 250, but under the
+    // 250 of before, which exited: read again, 300's parent is init.
+    t.add(250, HARNESS, 250, 250, 50, Some(&[("HOME", "/h")]));
+    t.add(300, 250, 300, 300, 30, Some(&[("HOME", "/h")]));
+    t.at("list", Box::new(|procs, _| procs.get_mut(&300).unwrap().row.parent = 1));
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(300).is_empty(), "{:?}", t.sends());
+    assert!(set.entries.iter().all(|e| e.id.pid != 300), "{:?}", set.entries);
+}
+
+/// Evidence that a process is another's beats every tie, the held one included: a held
+/// harness that shows another start's marker is in no set; one that is the daemon, too.
+#[test]
+fn evidence_against_beats_the_held_tie() {
+    let t = world();
+    t.edit(HARNESS, |p| p.env = Some([("WORKRIVER_AGENT".to_string(), "a9/1/abc".to_string())].into()));
+    let mut set = Set::read(&t, look()).unwrap();
+    assert!(set.entries.iter().all(|e| e.id.pid != HARNESS), "{:?}", set.entries);
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(HARNESS).is_empty());
+
+    // Taken into the set, it shows another start's marker before the send: nothing is sent.
+    let t = world();
+    let mut set = Set::read(&t, look()).unwrap();
+    t.edit(HARNESS, |p| p.env = Some([("WORKRIVER_AGENT".to_string(), "a9/1/abc".to_string())].into()));
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(HARNESS).is_empty(), "{:?}", t.sends());
+    assert!(pids(&set.outcome(&t).unverifiable).contains(&HARNESS));
+}
+
+/// Both markers come from one read of the environment. A process taken by the second
+/// marker whose environment, between two reads of it, went from neither marker to both (an
+/// exec) has no image in which a send was allowed: nothing is sent.
+#[test]
+fn both_markers_come_from_one_image() {
+    let t = world();
+    t.add(210, 1, 210, 210, 30, Some(&[("FAKE_SESSION", "s1")]));
+    let mut set = Set::read(&t, look()).unwrap();
+    assert!(set.entries.iter().any(|e| e.id.pid == 210), "taken by the second marker");
+    t.edit(210, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
+    t.at(
+        "env 210",
+        Box::new(|procs, _| {
+            procs.get_mut(&210).unwrap().env = Some([("WORKRIVER_AGENT".to_string(), "a9/1/abc".to_string()), ("FAKE_SESSION".to_string(), "s1".to_string())].into());
+        }),
+    );
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(210).is_empty(), "{:?}", t.sends());
+}
+
+/// A recorded command's leader that has exited and is not reaped yet is gone as a
+/// leader: its members are shown `unverifiable`, never signalled, as with a leader no longer
+/// there; a leader's pid with another start is still neither.
+#[test]
+fn an_exited_recorded_leader_does_not_hide_its_members() {
+    let crash = |sessions| Look { held: None, within: Vec::new(), second: None, sessions, ..look() };
+    let rec = |leader| vec![Recorded { sid: 500, leader, boot: BOOT.into() }];
+    let t = Scripted::new(BOOT);
+    t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 1, 500, 500, 51, Some(&[("HOME", "/h")]));
+    t.edit(500, |p| p.row.exited = true);
+    let mut set = Set::read(&t, crash(rec(50))).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends().is_empty(), "{:?}", t.sends());
+    assert_eq!(pids(&set.outcome(&t).unverifiable), vec![501]);
+    assert!(Set::read(&t, crash(rec(49))).unwrap().entries.is_empty(), "another start of that pid");
 }

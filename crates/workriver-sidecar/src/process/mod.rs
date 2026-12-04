@@ -18,7 +18,53 @@ pub mod scripted;
 #[cfg(test)]
 mod tests;
 
-pub use table::{FileId, Holds, Identity, Row, System, Table, Var, boot};
+pub use table::{Env, FileId, Holds, Identity, Row, System, Table, Var, boot};
+
+/// A child this process holds, and whether it still holds it (6.0, A1 "we made it"; A3):
+/// running, exited and held unreaped (its pid names nothing else), or reaped (its pid is
+/// nobody's). **Every reap and every signal to the child take its one lock**, so a signal is
+/// never sent to a pid that a wait reaped meanwhile. Clones share it.
+#[derive(Clone, Debug)]
+pub struct ChildHold {
+    pid: u32,
+    state: std::sync::Arc<std::sync::Mutex<ChildState>>,
+}
+
+/// Where a held child stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildState {
+    Running,
+    /// It exited and is held unreaped.
+    Exited,
+    /// It was reaped, or a wait failed and nothing says it is still held: never signalled.
+    Reaped,
+}
+
+impl ChildHold {
+    /// A child just started, running.
+    pub fn new(pid: u32) -> ChildHold {
+        ChildHold { pid, state: std::sync::Arc::new(std::sync::Mutex::new(ChildState::Running)) }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// The lock every reap and every signal to the child takes.
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, ChildState> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Where it stands now.
+    pub fn state(&self) -> ChildState {
+        *self.lock()
+    }
+
+    /// Whether its pid is still its own: running, or exited and held.
+    pub fn held(&self) -> bool {
+        self.state() != ChildState::Reaped
+    }
+}
 
 /// When process `pid` of this account started, in the system's own measure (microseconds
 /// on macOS, from boot on Linux); none if it is not this account's or not there.
@@ -205,6 +251,28 @@ pub enum Waited<G> {
     Held(String),
     /// The wait that took a stop's report reaped it after all, under the caller's hold `G`.
     Reaped(String, G),
+}
+
+/// Whether `pid`, a child of this process, has exited, without waiting and without reaping
+/// it (`WNOWAIT`): how, if it has. A stop or a continue is no exit.
+pub fn exited(pid: u32) -> io::Result<Option<String>> {
+    loop {
+        // SAFETY: waitid writes a siginfo_t to an initialized, valid pointer.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG) } == -1 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(e);
+        }
+        // SAFETY: si_pid and si_status are valid for a child's report; zero: nothing to report.
+        let (code, status) = (info.si_code, unsafe { info.si_status() });
+        if unsafe { info.si_pid() } == 0 || matches!(code, libc::CLD_STOPPED | libc::CLD_CONTINUED | libc::CLD_TRAPPED) {
+            return Ok(None);
+        }
+        return Ok(Some(ended(code, status)));
+    }
 }
 
 /// How a child ended, from what `waitid` reported.
