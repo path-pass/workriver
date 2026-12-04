@@ -120,7 +120,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
     };
     // Who holds the lock, written into its file (2.3, item 2): the one record by which
     // anything else may call a process the sidecar of this agent (6.0, A1).
-    if let Err(e) = lock::Holder::me(Some(launch.generation)).and_then(|h| h.write(lock.file())) {
+    if let Err(e) = lock::Holder::me(Some(launch.generation)).and_then(|h| h.write(lock.file(), &dir.join("lock"))) {
         log(&format!("who holds the lock cannot be written into it: {e}"));
         return EXIT_LAUNCH;
     }

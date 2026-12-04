@@ -13,9 +13,8 @@
 //! subcommand of the one binary, `workriver host --dir <dir>`, which calls
 //! `workriver_sidecar::host::run` with the adapters' table (sidecar.md 14.1.1).
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -139,14 +138,16 @@ impl Node {
         // The directory keeps others out of everything in it, whatever each file's own mode:
         // no process-wide mask is set, which the harness would inherit in the user's project.
         private_data(&s.data)?;
-        let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(s.data.join("lock")).context("the data directory's lock cannot be opened")?;
+        // Never through a link: the file locked is the one the daemon names itself in.
+        let lock_path = s.data.join("lock");
+        let lock = workriver_sidecar::host::lock::open_file(&lock_path).context("the data directory's lock cannot be opened")?;
         if let Err(e) = lock.try_lock() {
             return Err(anyhow!("another daemon runs on {} ({e})", s.data.display()));
         }
         // The daemon is a named identity (2.1; 6.0, A2): whatever builds a set of processes to
         // end reads it here and drops it. Before the listener and anything that could act.
         workriver_sidecar::host::lock::Holder::me(None)
-            .and_then(|h| h.write(&lock))
+            .and_then(|h| h.write(&lock, &lock_path))
             .context("the daemon's identity cannot be written into its lock")?;
         let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &s.me, &schema).context("the store cannot be opened")?);
         // Before anything that could act: a daemon that cannot have its port stops here.

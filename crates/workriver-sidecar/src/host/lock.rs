@@ -40,15 +40,19 @@ fn open(dir: &Path) -> Result<File, Refused> {
         crate::dir::Refused::Unread(e) => Refused::Directory(format!("{}: {e}", dir.display())),
         crate::dir::Refused::Other(why) => Refused::Directory(why),
     })?;
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join("lock"))
-        .map_err(|e| Refused::Directory(format!("the lock cannot be opened: {e}")))
+    open_file(&dir.join("lock")).map_err(|e| Refused::Directory(format!("the lock cannot be opened: {e}")))
+}
+
+/// A lock's file, opened to be locked and to have its holder written into it (the daemon's
+/// `<data>/lock`, an agent's instance lock): made if missing, never truncated here, **never
+/// through a link** (a link would have the holder written into the file it names), and
+/// a regular file.
+pub fn open_file(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(format!("{} is not a regular file", path.display())));
+    }
+    Ok(file)
 }
 
 /// One try, never a wait: what the daemon's `observe` and `spawn` do (2.2, 2.6), and a
@@ -147,9 +151,17 @@ impl Holder {
         crate::process::Identity { pid: self.pid, start: self.start, boot: self.boot.clone() }
     }
 
-    /// Writes it into the lock's open file, whole, in place of what was there.
-    pub fn write(&self, file: &File) -> io::Result<()> {
+    /// Writes it into the lock's open file `file`, whole, in place of what was there: the one
+    /// way a holder is written, by the daemon and by a sidecar. Only when `file` is the
+    /// regular file `path` names, that name not a link: the file that was locked is
+    /// the one written, and no other is touched.
+    pub fn write(&self, file: &File, path: &Path) -> io::Result<()> {
         use std::os::unix::fs::FileExt;
+        let given = file.metadata()?;
+        let named = std::fs::symlink_metadata(path)?;
+        if !given.is_file() || !named.is_file() || (given.dev(), given.ino()) != (named.dev(), named.ino()) {
+            return Err(io::Error::other(format!("the open file is not {}", path.display())));
+        }
         let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
         file.set_len(0)?;
         file.write_all_at(&bytes, 0)?;
@@ -186,16 +198,37 @@ mod tests {
     fn a_holder_is_read_back_whole_or_not_at_all() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("lock");
-        let f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).unwrap();
+        let f = open_file(&path).unwrap();
         assert!(Holder::read(&path).is_err(), "an empty file names nobody");
         let me = Holder::me(Some(3)).unwrap();
         std::fs::write(&path, "x".repeat(100)).unwrap();
-        me.write(&f).unwrap();
+        me.write(&f, &path).unwrap();
         assert_eq!(Holder::read(&path).unwrap(), me, "written whole over what was longer");
         let text = std::fs::read(&path).unwrap();
         std::fs::write(&path, &text[..text.len() / 2]).unwrap();
         assert!(Holder::read(&path).is_err(), "cut short");
         assert!(Holder::read(&tmp.path().join("missing")).is_err());
+    }
+
+    /// A lock's name that is a link is not opened, and a holder is written only into
+    /// the file the name itself is: the file a link names is never touched.
+    #[test]
+    fn a_holder_is_never_written_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::write(&elsewhere, "not a lock").unwrap();
+        let path = tmp.path().join("lock");
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert!(open_file(&path).is_err(), "opened through a link");
+        let followed = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        assert!(Holder::me(None).unwrap().write(&followed, &path).is_err());
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "not a lock");
+        // Another regular file than the one the name is: refused too.
+        let other = tmp.path().join("other");
+        std::fs::write(&other, "").unwrap();
+        let real = tmp.path().join("real");
+        let f = open_file(&real).unwrap();
+        assert!(Holder::me(None).unwrap().write(&f, &other).is_err());
     }
 
     /// The lock is taken only in an instance directory that is there with mode 700: a

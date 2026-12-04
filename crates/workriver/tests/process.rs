@@ -2303,6 +2303,24 @@ fn taken_port() {
     drop(taken);
 }
 
+/// A data directory whose lock is a link to another file. The daemon opens its lock
+/// without following a link, so it neither locks nor writes the file the link names: that
+/// file is as it was, and the daemon does not open.
+fn lock_link() {
+    use std::os::unix::fs::DirBuilderExt;
+    let owner = Owner::new();
+    std::fs::DirBuilder::new().mode(0o700).create(&owner.data).unwrap();
+    let elsewhere = owner.data.with_extension("elsewhere");
+    std::fs::write(&elsewhere, "not a lock").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, owner.data.join("lock")).unwrap();
+    let why = match open(&owner.data, free_port(), &Opts::default()) {
+        Ok(_) => "it opened".to_string(),
+        Err(e) => format!("{e:#}"),
+    };
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "not a lock", "{why}");
+    assert_ne!(why, "it opened");
+}
+
 /// Y3: a connection whose frame's handling panics still ends: its line goes, its writer ends
 /// (the socket closes) and its end is told.
 fn frame_panic_ends_the_connection() {
@@ -2518,7 +2536,7 @@ fn t7() {
     assert!(outcome["ended"].as_array().unwrap().iter().any(|p| p["pid"] == hp), "{outcome}");
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

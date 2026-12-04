@@ -82,8 +82,9 @@ impl Instance {
         std::fs::write(dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
         // This test's process is the daemon: named in the data directory's lock (2.1), as a
         // daemon names itself, so that what a close looks for can drop it (6.0, A2).
-        let lock = std::fs::File::create(tmp.path().join("lock")).unwrap();
-        workriver_sidecar::host::lock::Holder::me(None).unwrap().write(&lock).unwrap();
+        let path = tmp.path().join("lock");
+        let lock = workriver_sidecar::host::lock::open_file(&path).unwrap();
+        workriver_sidecar::host::lock::Holder::me(None).unwrap().write(&lock, &path).unwrap();
         Instance { _tmp: tmp, dir }
     }
 

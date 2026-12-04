@@ -905,8 +905,9 @@ pub mod program {
                         }
                         let data = format!("{out}.data");
                         std::fs::create_dir_all(&data).unwrap();
-                        let f = std::fs::File::create(format!("{data}/lock")).unwrap();
-                        crate::host::lock::Holder::me(None).unwrap().write(&f).unwrap();
+                        let path = std::path::PathBuf::from(format!("{data}/lock"));
+                        let f = crate::host::lock::open_file(&path).unwrap();
+                        crate::host::lock::Holder::me(None).unwrap().write(&f, &path).unwrap();
                         "fsidecar"
                     }
                     "fsidecar" => "fharness",
