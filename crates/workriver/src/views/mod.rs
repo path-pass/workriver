@@ -4,6 +4,8 @@
 //!
 //! One line a view.
 
+pub mod diff;
+
 use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 

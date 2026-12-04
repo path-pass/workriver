@@ -11,7 +11,7 @@ mod tree;
 pub use tree::*;
 
 /// ponytail: a text file version larger than this is left out of the diff; stream or page when needed.
-const MAX_TEXT: usize = 512 * 1024;
+pub(crate) const MAX_TEXT: usize = 512 * 1024;
 /// How far git looks for a NUL to call a file binary (its `FIRST_FEW_BYTES`).
 const FIRST_FEW: usize = 8000;
 
@@ -357,7 +357,7 @@ pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Res
 }
 
 /// A file by its name and git entries only: its texts not read, its lines not counted.
-fn named(r: &Raw, stat: Option<FileStat>) -> FileChange {
+pub(crate) fn named(r: &Raw, stat: Option<FileStat>) -> FileChange {
     FileChange { path: r.path.clone(), status: r.status.clone(), add: 0, del: 0, before: None, after: None, before_mode: r.modes[0].clone(), before_id: r.ids[0].clone(), after_mode: r.modes[1].clone(), after_id: r.ids[1].clone(), before_binary: false, after_binary: false, uncounted: true, stamp: stat }
 }
 
@@ -441,6 +441,12 @@ pub(crate) fn change(r: Raw, before: Option<Vec<u8>>, after: Option<Vec<u8>>) ->
     Some(FileChange { add, del, before, after, path, status, before_mode, before_id, after_mode, after_id, before_binary, after_binary, uncounted: false, stamp: None })
 }
 
+/// Whether bytes can be shown as they are: binary (git's rule: a NUL in the first bytes),
+/// which shows no text, or UTF-8.
+pub(crate) fn shown(b: &[u8]) -> bool {
+    b[..b.len().min(FIRST_FEW)].contains(&0) || std::str::from_utf8(b).is_ok()
+}
+
 pub(crate) fn split0(out: &[u8]) -> impl Iterator<Item = String> + '_ {
     out.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned())
 }
@@ -460,7 +466,8 @@ pub(crate) const GITLINK: &str = "160000";
 
 /// One file of `--raw` output: its status ("A", "M" or "D"; a type change and the like show
 /// as modified), path, and each side's mode and object id.
-pub(crate) struct Raw {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Raw {
     pub status: String,
     pub path: String,
     pub modes: [String; 2],

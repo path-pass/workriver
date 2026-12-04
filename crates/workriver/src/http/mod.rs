@@ -10,6 +10,7 @@ pub mod answer;
 mod agents;
 mod changes;
 mod chat;
+mod diff;
 mod intents;
 mod projects;
 pub mod session;
@@ -157,6 +158,7 @@ pub fn router(entry: Arc<Entry>) -> Router {
         .merge(agents::routes())
         .merge(chat::routes())
         .merge(changes::routes())
+        .merge(diff::routes())
         .merge(shell::routes())
         .layer(from_fn_with_state(Arc::clone(&entry), answer::guard))
         .with_state(entry)
