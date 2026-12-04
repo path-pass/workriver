@@ -37,6 +37,7 @@ const TEXT: &[(&str, &[Action], &str)] = &[
     ("W16", &[A::IntentSplit], "user; manager:project; second:project"),
     ("W17", &[A::IntentDone], "user; manager:project"),
     ("W18", &[A::TodoWrite], "user; manager:project"),
+    ("W18a", &[A::TodoStart], "user; manager:project"),
     ("W19", &[A::MergeQueue], "user; manager:project"),
     ("W20", &[A::MergeTurn], "user; manager:project"),
     ("W21", &[A::MergeReturn], "user; manager:project"),

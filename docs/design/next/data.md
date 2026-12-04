@@ -407,7 +407,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 | `project_id`, `no` INTEGER | Display number, unique within the project among intents that have no successor. A successor takes the number of the intent it supersedes. A split gets a new number |
 | `title`, `goal` | |
 | `state` | `draft` / `delegated` / `done` / `abandoned` |
-| `rank` INTEGER | Order within the project |
+| `rank` INTEGER | Order within the project. A rank a request sets (W11) is within 2^52 either way, refused beyond (`rank.out_of_range`): the page reads it exactly, and one above the highest, as an append takes, never overflows |
 | `size?` | `S` / `M` / `L`. From the to-do the intent was started from, or set on the intent (decision 130) |
 | `machine_id?` | The machine it is delegated to; not changed after |
 | `brief?` | The delegation note |
@@ -428,7 +428,7 @@ There is no range of worker models: a worker's harness and model are the teamlea
 | `project_id` | |
 | `title`, `text` | `text`: a few sentences |
 | `size?` | `S` / `M` / `L` |
-| `rank` INTEGER, `ranked_no` INTEGER | Its place in the order of the project's to-dos. Both as an intent's, counted among to-dos |
+| `rank` INTEGER, `ranked_no` INTEGER | Its place in the order of the project's to-dos. Both as an intent's, counted among to-dos (W18 bounds a rank as W11 does); a new or restored to-do is ranked one above the highest open one |
 | `added_by` | `human`, or the manager's agent id |
 | `state` | `open` / `started` / `archived` (decision 132: a to-do that leaves the list without being started is archived, never "dropped"); `archived` → `open` by `todo restore` (decision 135) |
 | `intent_id?` | Set with `started`: the intent it became |
@@ -438,7 +438,8 @@ in the project stream**: it makes an intent as `intent add` does (`draft`), with
 `title`, its `text` as `goal` and its `size`, sets the to-do `started` with that
 intent's id, and writes the record card of [chat.md](chat.md) section 7 in the project
 channel (`record_kind` `todo`, `record_id` the to-do, no recipient; decision 134), whoever
-started it. No row is deleted through a stream: the to-do is gone from the list because
+started it: written by workriver, as a task's card is (a post with no recipient is not the
+user's or a manager's), its text naming who started it. No row is deleted through a stream: the to-do is gone from the list because
 its state is no longer `open`. A to-do that is `started` is not written again. **An `archived` one may be restored** (`todo restore`, decision 135): it is `open` again, ranked at the end of the project's open to-dos. The archived ones are read newest first, by `todo(project_id, state, updated_at)`.
 There is no second list: what a manager notes as unfinished
 ([runtime.md](runtime.md) section 7) are rows of this one, and the brief reads the open

@@ -18,6 +18,19 @@
 //! the work is done in one order on one thread. What is not the same twice is what the
 //! records do not hold: the tokens' secrets (random, local, never compared) and the store's
 //! file layout.
+//!
+//! **A kind added later moves no row of the kinds before it.** The kinds the generator wrote
+//! first (everything up to the managers' last turns in `generate`) share the run's own
+//! stream of ids, its clock and its content generator, and stay as they are: making them
+//! independent of each other would change today's rows. Each kind added since has its own:
+//! it runs after all of them, inside `workriver_unit::seeded::kind` with its name (its ids
+//! counted apart, its time its own), and draws its words from a generator seeded with
+//! `seeded::of(seed, name)`; it reads no time and no randomness of the run's. So a profile's
+//! rows of the earlier kinds are the same with it and without it, and what it adds is rows of
+//! its own (the to-dos' drafts and cards are rows of tables that existed). A slice that adds a kind
+//! does the same, after the last kind added, and extends the pin of the earlier rows
+//! (`tests/dev.rs`, `earlier_rows`) by its own rows and columns, never by changing a digest.
+//! The to-dos are the first such kind.
 
 mod output;
 pub mod profile;
@@ -39,7 +52,7 @@ use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Send
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::inputs::Counter;
 use crate::merges::{self, Merges, Way};
-use crate::projects::{self, Approvals, Here, How, Model, NewProject, PageMachine, Source};
+use crate::projects::{self, Approvals, Here, How, Model, NewProject, NewTodo, PageMachine, Size, Source};
 use crate::work::{self, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Work};
 pub use profile::Profile;
 
@@ -159,6 +172,9 @@ fn split(total: usize, n: usize) -> Vec<usize> {
     (0..n).map(|i| total / n + usize::from(i < total % n)).collect()
 }
 
+/// The sizes the seeded intents and to-dos go round.
+const SIZES: [Option<Size>; 4] = [None, Some(Size::S), Some(Size::M), Some(Size::L)];
+
 /// What one intent is to become.
 #[derive(Clone, Debug)]
 struct Plan {
@@ -173,6 +189,8 @@ struct Plan {
     chatter: usize,
     thread: usize,
     gate: bool,
+    /// Its size (decision 130): the intents go round none, S, M and L.
+    size: Option<Size>,
 }
 
 impl Plan {
@@ -216,6 +234,7 @@ struct Member {
 
 struct Gen {
     p: Profile,
+    seed: u64,
     r: Rng,
     machines: Vec<Mach>,
     user: Calling,
@@ -292,7 +311,7 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     let not_serving = Here { me: a.me.clone(), service_runs: false, remembered: Box::new(|_| Ok(None)) };
     let n = m("take the page machine's role", projects::take_page_machine(a.b, &not_serving, &user, How::First))?;
     *page_machine.lock().unwrap() = Some(PageMachine { n, machine: a.me.clone() });
-    let mut g = Gen { r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), focus: 0, spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
+    let mut g = Gen { seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), focus: 0, spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup()?;
     g.intents()?;
     g.top_up()?;
@@ -304,6 +323,8 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
         let turns = g.turns();
         g.lived(0, id, turns, output::Last::Idle, None)?;
     }
+    // The kinds added later, each on its own stream, after every kind before them.
+    g.todos()?;
     met(g.page().b, &g.p)?;
     let counted = count(g.page().b)?;
     Ok((g.p, g.output_files, g.output_rows, counted, g.spent))
@@ -313,16 +334,23 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
 /// refused, never reported as the profile.
 fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
     let want = [
-        ("intents", "SELECT COUNT(*) FROM intent", p.intents),
-        ("drafts", "SELECT COUNT(*) FROM intent WHERE state = 'draft'", p.drafts),
+        // The profile's intents and messages are those of the kinds before the to-dos: a
+        // started to-do's draft and record card come beside them.
+        ("intents", "SELECT COUNT(*) FROM intent WHERE id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)", p.intents),
+        ("drafts", "SELECT COUNT(*) FROM intent WHERE state = 'draft' AND id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)", p.drafts),
         ("live intents", "SELECT COUNT(*) FROM intent WHERE state = 'delegated'", p.live),
         ("intents needing the user", "SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'", p.needing_you),
         ("lines", "SELECT COUNT(*) FROM line", p.lines),
         ("tasks", "SELECT COUNT(*) FROM task", p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding", p.findings),
-        ("messages", "SELECT COUNT(*) FROM message", p.messages),
+        ("messages", "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'", p.messages),
         ("agents", "SELECT COUNT(*) FROM agent", p.agents),
         ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed'", p.live_agents),
+        ("open to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'open'", p.open_todos),
+        ("archived to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'archived'", p.archived_todos),
+        ("started to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'started'", p.started_todos),
+        ("started to-dos' drafts", "SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.state = 'draft' WHERE t.state = 'started'", p.started_todos),
+        ("started to-dos' cards", "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'", p.started_todos),
     ];
     let mut missed = Vec::new();
     for (what, sql, n) in want {
@@ -644,7 +672,7 @@ impl Gen {
         let mut t = 0;
         for (i, end) in ends.into_iter().enumerate() {
             let machine = i % p.machines.max(1);
-            let mut plan = Plan { project: i % p.projects, machine, end, lines: 0, tasks: 0, findings: 0, workers: 0, chatter: 0, thread: 0, gate: false };
+            let mut plan = Plan { project: i % p.projects, machine, end, lines: 0, tasks: 0, findings: 0, workers: 0, chatter: 0, thread: 0, gate: false, size: SIZES[i % SIZES.len()] };
             if end != End::Draft {
                 // The large intent is the first, the long channels and threads the first ones.
                 let k = t - usize::from(p.large.is_some() && t > 0);
@@ -707,7 +735,7 @@ impl Gen {
         let title = words::title(&mut self.r);
         let goal = words::sentence(&mut self.r, 18);
         let a = &self.machines[0];
-        let intent = m("intent add", a.work().add_intent(&mc_c, &project, &NewIntent { title, goal, lead: None }))?;
+        let intent = m("intent add", a.work().add_intent(&mc_c, &project, &NewIntent { title, goal, lead: None, size: plan.size }))?;
         if plan.end == End::Draft {
             return Ok(());
         }
@@ -1044,6 +1072,63 @@ impl Gen {
             }
             Ok(())
         })
+    }
+
+    /// The projects' to-dos (A6), a kind added after the others and written after them, on
+    /// its own stream (`seeded::kind`): its ids, its time and its words (a generator seeded
+    /// with the seed and the kind's name) are its own, so the rows of every kind before it are
+    /// what they were without it. Their times are spread over the profile's days from its
+    /// first; by turns of the projects, each added by the user or the manager, through
+    /// `projects`' commands: the open ones (every fifth archived once and restored, to the
+    /// end of the order; the last moved to the front of its project's order), the archived
+    /// ones, then the started ones, each started by the user an hour after it was added: a
+    /// draft and its record card (W18a), beside the profile's intents and messages.
+    fn todos(&mut self) -> anyhow::Result<()> {
+        let seed = self.seed;
+        workriver_unit::seeded::kind("todo", || self.todos_on_their_stream(seed))
+    }
+
+    fn todos_on_their_stream(&mut self, seed: u64) -> anyhow::Result<()> {
+        let mut r = Rng::with_seed(workriver_unit::seeded::of(seed, "todo"));
+        let (open, archived, started) = (self.p.open_todos, self.p.archived_todos, self.p.started_todos);
+        let total = open + archived + started;
+        let step = Duration::from_secs(self.p.days * 86_400) / (total as u32 + 2);
+        let begin = UNIX_EPOCH + Duration::from_secs(BEGIN);
+        let at = |k: usize, r: &mut Rng| begin + step * (k as u32 + 1) + Duration::from_secs(r.u64(0..600));
+        let mut last = None;
+        for k in 0..total {
+            let t0 = at(k, &mut r);
+            workriver_unit::seeded::set(t0);
+            let (project, mgr) = {
+                let p = &self.projects[k % self.projects.len()];
+                (p.0.clone(), p.2.c.clone())
+            };
+            let by = if k % 3 == 0 { self.user.clone() } else { mgr };
+            let new = NewTodo { title: words::title(&mut r), text: words::sentence(&mut r, 12), size: SIZES[(k + 1) % SIZES.len()] };
+            let a = &self.machines[0];
+            let t = m("todo add", projects::add_todo(a.b, a.here, &by, &project, &new))?;
+            if k >= open + archived {
+                workriver_unit::seeded::set(t0 + Duration::from_secs(3600));
+                m("todo start", projects::start_todo(a.b, a.here, &self.user, &t, &a.work()))?;
+                continue;
+            }
+            workriver_unit::seeded::set(t0 + Duration::from_secs(600));
+            if k >= open || k % 5 == 2 {
+                m("todo archive", projects::archive_todo(a.b, a.here, &by, &t))?;
+            }
+            if k < open && k % 5 == 2 {
+                m("todo restore", projects::restore_todo(a.b, a.here, &self.user, &t))?;
+            }
+            if k < open {
+                last = Some((t, by, t0));
+            }
+        }
+        if let Some((t, by, t0)) = last {
+            workriver_unit::seeded::set(t0 + Duration::from_secs(1200));
+            let a = &self.machines[0];
+            m("todo rank", projects::rank_todo(a.b, a.here, &by, &t, 0))?;
+        }
+        Ok(())
     }
 
     /// The managers' words in their project channels, up to the profile's messages.

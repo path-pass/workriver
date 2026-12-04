@@ -2,7 +2,7 @@
 //!
 //! It owns `hub` (who the page machine is), `machine`, `project`, `repository`,
 //! `project_machine` and `todo`, all the project stream's (data.md 2 and 6.1), and `route`,
-//! local to this machine (data.md 6.3). Its commands are permissions.md W1-W7, W18 and L1;
+//! local to this machine (data.md 6.3). Its commands are permissions.md W1-W7, W18, W18a and L1;
 //! the `hub` row of L2-L4 is written here when `sync` has decided that this machine takes
 //! the role (sync.md 5.1 is `sync`'s). Its reads
 //! are R1's open projects, R2, R2a, R3's machines and R21, and the reads other modules
@@ -16,14 +16,14 @@
 pub mod sqlite;
 mod store;
 
-pub use store::{Approvals, How, Hub, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Route, Source, Todo, TodoState};
+pub use store::{AddedBy, Approvals, ArchivedAt, How, Hub, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Route, Size, Source, Todo, TodoAt, TodoState};
 
 use std::path::{Path, PathBuf};
 
 use workriver_unit::{Backend, Fault, Side};
 
-use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
-use crate::ids::{Fresh, HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
+use crate::access::{Action, Caller, Error, Principal, Row, Target, Who, Why, authorize};
+use crate::ids::{Fresh, HubId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, TodoId};
 
 /// The page machine as a machine remembers it: its number and its machine (sync.md 5).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -482,50 +482,229 @@ pub fn newest_hub<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Option<
     b.newest_hub(view)
 }
 
-// --- to-dos (W18) ---
+// --- to-dos (W18, W18a) ---
 
-/// W18 `todo add`: the user or the project's manager. The intent it names, if one, is
-/// resolved in this unit (`intent_project`: `work`'s read of the intent's project) and must
-/// be of the same project.
-pub fn add_todo<B: ProjectsStore>(
-    b: &B,
-    here: &Here<B>,
-    caller: &Caller<'_, B>,
-    project: &ProjectId,
-    intent: Option<&IntentId>,
-    text: &str,
-    intent_project: impl Fn(&B::View<'_>, &IntentId) -> Result<Option<ProjectId>, Fault>,
-) -> Result<TodoId, Error> {
+/// What `todo add` makes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewTodo {
+    pub title: String,
+    /// A few sentences.
+    pub text: String,
+    pub size: Option<Size>,
+}
+
+/// What `todo edit` changes; a field left out stays. `size: Some(None)` takes the size away.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TodoEdit {
+    pub title: Option<String>,
+    pub text: Option<String>,
+    pub size: Option<Option<Size>>,
+}
+
+/// Who adds or starts a to-do: the user, or the project's manager. Any other principal was
+/// refused by `authorize` before this is asked.
+fn added_by(p: &Principal<'_>) -> Result<AddedBy, Error> {
+    match (p.who(), p.agent_id()) {
+        (Who::User, _) => Ok(AddedBy::Human),
+        (_, Some(a)) => Ok(AddedBy::Agent(a.clone())),
+        _ => Err(Error::Fault(Fault::new(workriver_unit::FaultKind::Broken, "a to-do's author is neither the user nor an agent"))),
+    }
+}
+
+/// The largest rank a request may set, either way (W11, W18): 2^52. The page reads every
+/// rank exactly (a JavaScript number is exact up to 2^53), and appending at the end of an
+/// order, one above the highest rank, has room for 2^52 appends before a rank leaves that
+/// range: it never overflows.
+pub const MOST_RANK: i64 = 1 << 52;
+
+/// `rank` as W11 and W18 accept it: within [`MOST_RANK`] either way, or refused.
+pub fn bounded_rank(row: &Row, rank: i64) -> Result<i64, Error> {
+    if rank.unsigned_abs() > MOST_RANK.unsigned_abs() {
+        return Err(Error::Invalid(Why::new("rank.out_of_range", format!("{row}: a rank is within {MOST_RANK} either way, not {rank}")).with("row", row.id).with("rank", &rank).with("most", &MOST_RANK)));
+    }
+    Ok(rank)
+}
+
+/// The number after `last`: a counter at its end is damage, never a panic.
+fn after_last(last: Option<i64>, what: &str) -> Result<i64, Error> {
+    last.unwrap_or(0).checked_add(1).ok_or_else(|| Error::Fault(Fault::new(workriver_unit::FaultKind::Broken, format!("{what} is at its end"))))
+}
+
+/// A to-do's place at the end of its project's open to-dos, with the next `ranked` number.
+fn at_the_end<B: ProjectsStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<(i64, i64), Error> {
+    Ok((after_last(b.last_open_rank(view, project)?, "the to-dos' rank")?, after_last(b.last_todo_ranked(view)?, "the to-dos' rank number")?))
+}
+
+/// W18's and W18a's state that every to-do write shares: the project open.
+fn project_open<B: ProjectsStore>(b: &B, view: &B::View<'_>, row: &Row, project: &ProjectId) -> Result<(), Error> {
+    let proj = found("project", project, b.project(view, project)?)?;
+    if proj.state != ProjectState::Open {
+        return Err(Error::Invalid(Why::new("projects.not_open", format!("{row}: project {project} is not open")).with("row", row.id).with("project", &project)));
+    }
+    Ok(())
+}
+
+/// A to-do in `state`, or the refusal that it is not.
+fn in_state(row: &Row, todo: &Todo, state: TodoState) -> Result<(), Error> {
+    if todo.state == state {
+        return Ok(());
+    }
+    let word = |s: TodoState| match s {
+        TodoState::Open => "open",
+        TodoState::Started => "started",
+        TodoState::Archived => "archived",
+    };
+    Err(Error::Invalid(
+        Why::new("projects.todo_state", format!("{row}: to-do {} is {}, not {}", todo.id, word(todo.state), word(state))).with("row", row.id).with("todo", &todo.id).with("state", &word(todo.state)),
+    ))
+}
+
+/// W18 `todo add`: the user or the project's manager; the project open. The to-do goes at
+/// the end of the project's open to-dos.
+pub fn add_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, project: &ProjectId, new: &NewTodo) -> Result<TodoId, Error> {
     b.write(&Side::Project, |unit| {
-        let p = &caller.principal(B::view(unit))?;
-        found("project", project, b.project(B::view(unit), project)?)?;
+        let view = B::view(unit);
+        let p = &caller.principal(view)?;
+        found("project", project, b.project(view, project)?)?;
         let row = authorize(p, Action::TodoWrite, &Target::project(project))?;
-        require_serving(b, B::view(unit), here, row)?;
-        nonempty("the to-do", text)?;
-        if let Some(intent) = intent {
-            let of = found("intent", intent, intent_project(B::view(unit), intent)?)?;
-            if &of != project {
-                return Err(Error::Invalid(Why::new("projects.intent_of_another_project", format!("intent {intent} is of another project")).with("intent", &intent)));
-            }
-        }
-        let todo = Todo { id: TodoId::new(), project: project.clone(), intent: intent.cloned(), text: text.to_string(), state: TodoState::Open };
+        require_serving(b, view, here, row)?;
+        project_open(b, view, row, project)?;
+        nonempty("the title", &new.title)?;
+        let (rank, ranked) = at_the_end(b, view, project)?;
+        let todo = Todo {
+            id: TodoId::new(),
+            project: project.clone(),
+            title: new.title.clone(),
+            text: new.text.clone(),
+            size: new.size,
+            rank,
+            ranked,
+            added_by: added_by(p)?,
+            state: TodoState::Open,
+            intent: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
         b.insert_todo(unit, &todo)?;
         Ok(todo.id)
     })
 }
 
-/// W18 `todo done`: the user or the project's manager. Done again changes nothing.
-pub fn done_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &TodoId) -> Result<(), Error> {
+/// One W18 write of a to-do that is here: binds, resolves, authorizes, checks serving and that
+/// its project is open, then `f` changes it (or says no) and it is written.
+fn todo_write<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &TodoId, f: impl Fn(&B::View<'_>, &Row, &mut Todo) -> Result<(), Error>) -> Result<(), Error> {
     b.write(&Side::Project, |unit| {
-        let p = &caller.principal(B::view(unit))?;
-        let mut todo = found("to-do", id, b.todo(B::view(unit), id)?)?;
+        let view = B::view(unit);
+        let p = &caller.principal(view)?;
+        let mut todo = found("to-do", id, b.todo(view, id)?)?;
         let row = authorize(p, Action::TodoWrite, &Target::project(&todo.project))?;
-        require_serving(b, B::view(unit), here, row)?;
-        if todo.state == TodoState::Open {
-            todo.state = TodoState::Done;
-            b.update_todo(unit, &todo)?;
+        require_serving(b, view, here, row)?;
+        project_open(b, view, row, &todo.project)?;
+        f(view, row, &mut todo)?;
+        b.update_todo(unit, &todo)?;
+        Ok(())
+    })
+}
+
+/// W18 `todo edit` (title, text, size): the to-do `open`.
+pub fn edit_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &TodoId, edit: &TodoEdit) -> Result<(), Error> {
+    todo_write(b, here, caller, id, |_, row, todo| {
+        in_state(row, todo, TodoState::Open)?;
+        if let Some(title) = &edit.title {
+            nonempty("the title", title)?;
+            todo.title = title.clone();
+        }
+        if let Some(text) = &edit.text {
+            todo.text = text.clone();
+        }
+        if let Some(size) = edit.size {
+            todo.size = size;
         }
         Ok(())
+    })
+}
+
+/// W18 `todo rank`: the to-do `open`; the rank within [`MOST_RANK`]. A new rank takes the
+/// next `ranked` number, as an intent's does (W11): a reading in rank order under way leaves
+/// it out of the rest of it.
+pub fn rank_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &TodoId, rank: i64) -> Result<(), Error> {
+    todo_write(b, here, caller, id, |view, row, todo| {
+        in_state(row, todo, TodoState::Open)?;
+        let rank = bounded_rank(row, rank)?;
+        if todo.rank != rank {
+            todo.ranked = after_last(b.last_todo_ranked(view)?, "the to-dos' rank number")?;
+        }
+        todo.rank = rank;
+        Ok(())
+    })
+}
+
+/// W18 `todo archive` (decision 132): the to-do `open`; it is kept, `archived`.
+pub fn archive_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &TodoId) -> Result<(), Error> {
+    todo_write(b, here, caller, id, |_, row, todo| {
+        in_state(row, todo, TodoState::Open)?;
+        todo.state = TodoState::Archived;
+        Ok(())
+    })
+}
+
+/// W18 `todo restore` (decision 135): the to-do `archived`; it is `open` again, at the end of
+/// the project's open to-dos.
+pub fn restore_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &TodoId) -> Result<(), Error> {
+    todo_write(b, here, caller, id, |view, row, todo| {
+        in_state(row, todo, TodoState::Archived)?;
+        (todo.rank, todo.ranked) = at_the_end(b, view, &todo.project)?;
+        todo.state = TodoState::Open;
+        Ok(())
+    })
+}
+
+/// What W18a writes of the records `projects` does not own, in its own unit: `node` gives it
+/// (`work` makes the draft and posts the card through chat). Each refuses as its owner does.
+pub trait TodoStarts<B: Backend>: Send + Sync {
+    /// The intent as W8 makes it (`draft`, ranked at its project's end), with this title, goal
+    /// and size: its id and its display number.
+    fn draft(&self, unit: &mut B::Unit<'_>, project: &ProjectId, title: &str, goal: &str, size: Option<Size>) -> Result<(IntentId, i64), Error>;
+    /// The record card of a started to-do (chat.md 7, decision 134): in the project's channel,
+    /// written by workriver, with no recipient (no delivery, nobody prompted), showing the
+    /// to-do. `text` is its one sentence.
+    fn card(&self, unit: &mut B::Unit<'_>, project: &ProjectId, todo: &TodoId, text: &str) -> Result<MessageId, Error>;
+}
+
+/// What W18a made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Started {
+    pub intent: IntentId,
+    /// The intent's display number.
+    pub no: i64,
+    pub card: MessageId,
+}
+
+/// W18a `todo start`: the user or the project's manager; the to-do `open` and W8's state
+/// (the project open). **One unit** (data.md 6.1): the intent a draft with the to-do's title,
+/// its text as the goal and its size; the to-do `started`, naming it; the record card in the
+/// project channel, saying who started it (`<@human>` or `<@agent:ID>`, chat.md 2's
+/// references). Whatever part is refused, nothing of it is written.
+pub fn start_todo<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, id: &TodoId, starts: &dyn TodoStarts<B>) -> Result<Started, Error> {
+    b.write(&Side::Project, |unit| {
+        let view = B::view(unit);
+        let p = &caller.principal(view)?;
+        let mut todo = found("to-do", id, b.todo(view, id)?)?;
+        let row = authorize(p, Action::TodoStart, &Target::project(&todo.project))?;
+        require_serving(b, view, here, row)?;
+        in_state(row, &todo, TodoState::Open)?;
+        project_open(b, view, row, &todo.project)?;
+        let who = match added_by(p)? {
+            AddedBy::Human => "<@human>".to_string(),
+            AddedBy::Agent(a) => format!("<@agent:{a}>"),
+        };
+        let (intent, no) = starts.draft(unit, &todo.project, &todo.title, &todo.text, todo.size)?;
+        todo.state = TodoState::Started;
+        todo.intent = Some(intent.clone());
+        b.update_todo(unit, &todo)?;
+        let text = format!("{who} started the to-do \u{201c}{}\u{201d} as intent {no}.", todo.title);
+        let card = starts.card(unit, &todo.project, &todo.id, &text)?;
+        Ok(Started { intent, no, card })
     })
 }
 
@@ -586,27 +765,81 @@ pub fn show_machine<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller
     found("machine", id, b.machine(view, id)?)
 }
 
-/// R21 a project's to-dos, a page at a time in the order they were written: those after
-/// `after` (from the first when none), at most `limit` (at most 500). The user; its manager.
-pub fn todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, after: Option<&TodoId>, limit: u32) -> Result<Vec<Todo>, Error> {
-    const MOST: u32 = 500;
-    let p = caller.principal(view)?;
-    found("project", project, b.project(view, project)?)?;
-    authorize(&p, Action::ReadTodos, &Target::project(project))?;
-    if let Some(after) = after
-        && found("to-do", after, b.todo(view, after)?)?.project != *project
-    {
-        return Err(Error::Invalid(Why::new("projects.todo_of_another_project", format!("to-do {after} is of another project")).with("todo", &after)));
-    }
-    Ok(b.todos(view, project, after, limit.clamp(1, MOST))?)
+/// One page of to-dos, and where the next goes on from: none at the end (page.md 21.2 rule 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TodoPage<K> {
+    pub items: Vec<Todo>,
+    pub next: Option<K>,
 }
 
-/// R21, the open to-dos of a project, all of them: what the manager's brief reads.
-pub fn open_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<Todo>, Error> {
+impl<K> TodoPage<K> {
+    /// The page of `rows`, read one beyond `limit`.
+    fn cut(mut rows: Vec<Todo>, limit: u32, key: impl Fn(&Todo) -> K) -> TodoPage<K> {
+        if rows.len() <= limit as usize {
+            return TodoPage { items: rows, next: None };
+        }
+        rows.truncate(limit as usize);
+        let next = rows.last().map(key);
+        TodoPage { items: rows, next }
+    }
+}
+
+/// The most to-dos one page holds (page.md 14.1: 50).
+pub const TODOS_PER_PAGE: u32 = 50;
+
+/// R21's readers, and a position whose anchor is gone: the to-do it was read up to is not a
+/// to-do of this project (page.md 21.2 rule 4, `position.invalid`). One still there in
+/// another state or at another rank moved, and the reading goes on from the position.
+fn todos_of<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, anchor: Option<&TodoId>) -> Result<(), Error> {
     let p = caller.principal(view)?;
     found("project", project, b.project(view, project)?)?;
     authorize(&p, Action::ReadTodos, &Target::project(project))?;
-    Ok(b.open_todos(view, project)?)
+    if let Some(a) = anchor
+        && b.todo(view, a)?.is_none_or(|t| &t.project != project)
+    {
+        return Err(Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")));
+    }
+    Ok(())
+}
+
+/// R21, the project's open to-dos and how many are archived (page.md 14.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenTodos {
+    pub page: TodoPage<TodoAt>,
+    pub archived: i64,
+}
+
+/// R21 a project's `open` to-dos in rank order (rank, then id), a page after `at`, with the
+/// count of its archived ones; the user; its manager. A to-do ranked, restored or added after
+/// the reading began is left out of the rest of it: its place may have moved (as an
+/// intent's, `work::Page` 4).
+pub fn open_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, at: Option<&TodoAt>, limit: u32) -> Result<OpenTodos, Error> {
+    todos_of(b, view, caller, project, at.map(|a| &a.id))?;
+    let epoch = match at {
+        Some(a) => a.epoch,
+        None => b.last_todo_ranked(view)?.unwrap_or(0),
+    };
+    let limit = limit.clamp(1, TODOS_PER_PAGE);
+    let rows = b.open_todos_page(view, project, at.map(|a| (a.rank, &a.id)), epoch, limit + 1)?;
+    let page = TodoPage::cut(rows, limit, |t| TodoAt { rank: t.rank, id: t.id.clone(), epoch });
+    Ok(OpenTodos { page, archived: b.archived_count(view, project)? })
+}
+
+/// R21 a project's `archived` to-dos, newest first (decision 135), a page before `at`; the
+/// user; its manager.
+pub fn archived_todos<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, at: Option<&ArchivedAt>, limit: u32) -> Result<TodoPage<ArchivedAt>, Error> {
+    todos_of(b, view, caller, project, at.map(|a| &a.id))?;
+    let limit = limit.clamp(1, TODOS_PER_PAGE);
+    let rows = b.archived_todos_page(view, project, at.map(|a| (a.at.as_str(), &a.id)), limit + 1)?;
+    Ok(TodoPage::cut(rows, limit, |t| ArchivedAt { at: t.updated_at.clone(), id: t.id.clone() }))
+}
+
+/// R21 one to-do, in any state; the user; its project's manager.
+pub fn show_todo<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &TodoId) -> Result<Todo, Error> {
+    let p = caller.principal(view)?;
+    let todo = found("to-do", id, b.todo(view, id)?)?;
+    authorize(&p, Action::ReadTodos, &Target::project(&todo.project))?;
+    Ok(todo)
 }
 
 // --- reads for other modules, in their own unit or view ---

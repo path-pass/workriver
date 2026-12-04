@@ -590,6 +590,165 @@ fn the_comparison_of_two_runs_sees_one_changed_value_of_any_synced_table() {
     assert_ne!(after, generated(&data));
 }
 
+/// What [`earlier_rows`] leaves out: the kinds of records the generator came to write after
+/// the rows it pins were made, and the columns added since. A slice that adds a kind adds
+/// its rows here (a whole table, or a filter on a table that existed) and its new columns;
+/// the pinned digests never change.
+const LATER_TABLES: &[&str] = &["todo"];
+const LATER_COLUMNS: &[(&str, &str)] = &[("intent", "size")];
+const LATER_ROWS: &[(&str, &str)] = &[
+    // A started to-do's draft, its record card and the card's place in the order.
+    ("intent", "id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)"),
+    ("message", "record_kind IS NOT 'todo'"),
+    ("chat_order", "message_id NOT IN (SELECT id FROM message WHERE record_kind = 'todo')"),
+];
+
+/// A digest of each synced table's rows (and of each output file's tables, by agent) of a
+/// data directory, leaving out what [`LATER_TABLES`], [`LATER_COLUMNS`] and [`LATER_ROWS`]
+/// name: the rows a profile had before those kinds were generated. The directory's path is
+/// written `<data>`.
+fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
+    use sha2::{Digest, Sha256};
+    let at = data.components().collect::<PathBuf>().display().to_string();
+    let digest = |c: &rusqlite::Connection, t: &str| -> String {
+        let cols: Vec<String> = c
+            .prepare(&format!("SELECT name FROM pragma_table_info('{t}') ORDER BY cid"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|n: &String| !LATER_COLUMNS.contains(&(t, n.as_str())))
+            .collect();
+        let filter: Vec<&str> = LATER_ROWS.iter().filter(|(x, _)| *x == t).map(|(_, f)| *f).collect();
+        let filter = if filter.is_empty() { String::new() } else { format!(" WHERE {}", filter.join(" AND ")) };
+        let list = cols.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+        let mut st = c.prepare(&format!("SELECT {list} FROM \"{t}\"{filter}")).unwrap();
+        let mut rows: Vec<Vec<u8>> = st
+            .query_map([], |r| {
+                let mut b = Vec::new();
+                for i in 0..cols.len() {
+                    let (tag, bytes): (u8, Vec<u8>) = match r.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Null => (0, Vec::new()),
+                        rusqlite::types::ValueRef::Integer(v) => (1, v.to_be_bytes().to_vec()),
+                        rusqlite::types::ValueRef::Real(v) => (2, v.to_bits().to_be_bytes().to_vec()),
+                        rusqlite::types::ValueRef::Text(v) => (3, String::from_utf8_lossy(v).replace(&at, "<data>").into_bytes()),
+                        rusqlite::types::ValueRef::Blob(v) => (4, v.to_vec()),
+                    };
+                    b.push(tag);
+                    b.extend((bytes.len() as u64).to_be_bytes());
+                    b.extend(bytes);
+                }
+                Ok(b)
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        rows.sort();
+        let mut h = Sha256::new();
+        h.update(cols.join(",").as_bytes());
+        for r in &rows {
+            h.update((r.len() as u64).to_be_bytes());
+            h.update(r);
+        }
+        format!("{} {}", rows.len(), h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>())
+    };
+    let mut out = BTreeMap::new();
+    let c = peek(data);
+    let synced: Vec<String> = c
+        .prepare("SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'owner') ORDER BY m.name")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for t in synced.iter().filter(|t| !LATER_TABLES.contains(&t.as_str())) {
+        out.insert(format!("store/{t}"), digest(&c, t));
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path().join("output.sqlite")).collect();
+    files.sort();
+    for f in files {
+        let c = rusqlite::Connection::open_with_flags(&f, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        // `meta` holds the file's own identity, random: not a row of the output.
+        let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'meta' ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        let name = f.parent().unwrap().file_name().unwrap().to_string_lossy().to_string();
+        for t in tables {
+            out.insert(format!("file/{name}/{t}"), digest(&c, &t));
+        }
+    }
+    out
+}
+
+
+/// The rows of `demo` seed 17 as the generator wrote them before it wrote to-dos (at
+/// 4a86edf): [`earlier_rows`]' digest of each table and output file, by this same function
+/// run on that tree.
+const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
+    ("file/019b76df-1027-7006-9c85-649b41efeb30/action", "5 9ad79003ad24aed70514d64485db0b3fca6ddeeea7e7eb94842d0ab56aaa3c92"),
+    ("file/019b76df-1027-7006-9c85-649b41efeb30/event", "77 cd64947a31a9a10306555b09a89d016d17c5129dba7a0d53025edfbe64c898f7"),
+    ("file/019b76df-1027-7006-9c85-649b41efeb30/sqlite_sequence", "1 4e387af2c336d47abd9f4c58c9182cd7b89b5a0b204606c886494fcb0a004d23"),
+    ("file/019b76e3-5ea2-7008-b8fc-45bd26158ada/action", "5 9a9700a3d2941df12857cec3607b6be55fee088dc8169a95e36d4a625c89ddbb"),
+    ("file/019b76e3-5ea2-7008-b8fc-45bd26158ada/event", "75 cc215c291525b3231455ac318b15809837a9f8bb5d34351ce8a45e820de3d7b6"),
+    ("file/019b76e3-5ea2-7008-b8fc-45bd26158ada/sqlite_sequence", "1 0efaa76dc465553484f06a0dfcf52ed8f455fac0614b72cf7180763348ab90b7"),
+    ("file/019b7724-5759-7002-9d04-e3fc8a498873/action", "7 41f0081d18d0e05662a6e6d710e63f407f4225caa614a7a940fbc1e951510d45"),
+    ("file/019b7724-5759-7002-9d04-e3fc8a498873/event", "91 9f3af0751f17dd0f7e8d733766f305d011f26c3345fc9d2099b4a9f79941985f"),
+    ("file/019b7724-5759-7002-9d04-e3fc8a498873/sqlite_sequence", "1 a76b6616087b4e6e3e5a40b890f675fa090290bf82cb44576e6d58ebea248e6c"),
+    ("file/019b888c-5e60-7002-88fc-e62ab679dc35/action", "8 e51e9bf6946e58f7bc6a873716f4f2c906c28640364305d40adbc15dca826d21"),
+    ("file/019b888c-5e60-7002-88fc-e62ab679dc35/event", "118 27c4aae16913358d3596a558044e3e018f65e69341a2a3a76ba4057e3f0350fc"),
+    ("file/019b888c-5e60-7002-88fc-e62ab679dc35/sqlite_sequence", "1 5eb1bf3c7e2be8a7381095e4512f00c32014e9c7d80470ada69cfa398d8fd1b9"),
+    ("file/019b888c-5e60-7006-a71d-5e55cf691525/action", "5 557b32ae94be9f915c9ece3543f713df37c99e78d621955d129346f0824ceaed"),
+    ("file/019b888c-5e60-7006-a71d-5e55cf691525/event", "80 fe87dc22674789c7c57470804623ff9c635838fe0d5a9846ea33f37eb1fd4135"),
+    ("file/019b888c-5e60-7006-a71d-5e55cf691525/sqlite_sequence", "1 164ae874403ec54898a3e4632b2437b6fbb607b2605c6c43d13e327a96ca1a0b"),
+    ("file/019b9164-84d9-7002-8ba7-be66fd6d3d9e/action", "8 d0246e3b2f0ec84c9c2515c650978d93779879028b112d3e6fd02c800a81cd2b"),
+    ("file/019b9164-84d9-7002-8ba7-be66fd6d3d9e/event", "121 d1e83ac52169c1acf4f29f103aaa35c670a987d6e328ca2bc3161910043682eb"),
+    ("file/019b9164-84d9-7002-8ba7-be66fd6d3d9e/sqlite_sequence", "1 0539f31744736ebd8002e61b7ab5318c0b1872ac87d7e308150e8760576279d7"),
+    ("file/019b9164-84d9-7006-a657-dd100db356f6/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
+    ("file/019b9164-84d9-7006-a657-dd100db356f6/event", "78 0e042a27726bb057bb46a450b7531077da6470f49c5c0da4468159ead531ca04"),
+    ("file/019b9164-84d9-7006-a657-dd100db356f6/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
+    ("store/agent", "30 d76756860f3cb35d84c7681cd51bcdcb69353016b6b48bf05cada7f107f6421b"),
+    ("store/chat_order", "400 952112e363922ff1739dbd99f5e74690fd429ac9e21e5077121ff2968af7b406"),
+    ("store/chat_read", "2 5546d4e50984ba0313e88ad9afa56facdbffb79652ab7e17ad78f0962f26af96"),
+    ("store/counter", "3 1e16989375c0bd56cc8042530abe920052d15be6fff2487a056d7b9b140e13a4"),
+    ("store/delivery", "155 820a9363b888549361838c71f084d76a2e7f64b4bd1e5a39e679a9e539173e76"),
+    ("store/delivery_attempt", "0 b874ab03a84f31a14fd2b9edef5929b73af4db777eca364c575869bc60846564"),
+    ("store/delivery_seen", "3 a12134cd203c0fbcf9eb48c2f2cdd8e00eb6abe69a77587c0426050c89b40817"),
+    ("store/evidence", "16 b8eabb075570df113c87a174a3115b1bf8f8e33b0a906e8ea7d296c1787df362"),
+    ("store/finding", "50 b88f3f337379a32e88fe99bd93e77b28e9c3ed139377e7b78b7c98a2ddc92913"),
+    ("store/hub", "1 d3e7f300e6c3328eb35505ec90eae46d0334995e926a8861b0ce07a174af2145"),
+    ("store/intent", "8 0cd880d28aef24cccf147bfb04df344b03907efa5ed366c9dfd950926cecce57"),
+    ("store/line", "14 544561f08c72977280948e6356c40edad69d58abc0c74e791e44b7a38d7a9423"),
+    ("store/machine", "2 85865b680d1463f7f7ba935e34e9a4356456ad65172b2ea7287e1abdbd2cef07"),
+    ("store/machine_harness", "0 39b868d46a8d660cf7d9b92e5e10a73326f1dbfec1b994e634554bb45e786d3d"),
+    ("store/merge", "4 959c78dedb011cdd53913fa7a0c7a179695b57d07a4a51b455fae0c9292391af"),
+    ("store/merge_request", "4 8f19b2038abc92d0d239f21744504f115f83bd49f2bdc771ec1e30729d6c5c7d"),
+    ("store/merge_result", "4 476289c911696b625eb7d993d5709bc9c73943ce6083f459df9cea180056923b"),
+    ("store/message", "400 911807d755a4664200307fd5bf6da6930234b490a37e35b64453e9aef1a80075"),
+    ("store/note", "0 df4d546d31418fc94545cdadce8fde450a536ebcd0027bd2b72171417fef7359"),
+    ("store/project", "2 c15735a6a3fbf11ba4a81fc646d61a56162fdfe4a94e0f2028da893ec6b46d8b"),
+    ("store/project_machine", "0 8ed4cff40eeddf5051e1a558568a1b17968d1fe993de0b3732ce6dc6f20065c7"),
+    ("store/reminder", "0 23ccd2ce88b0c112bc591c02a555790367016b7ee1b7e649401aaf643ace0fdf"),
+    ("store/repository", "5 02737d904b949f340628b7f3fa55edb2ec6fe4b1b1f91a379a7a8e2706aa7652"),
+    ("store/task", "60 c777a4358564bac68f56a94c95b01e2f3a1e876cbc231d8abba8d7910ff15bcc"),
+    ("store/task_dep", "28 a43394a23e116853853287dab306dfa073278acfd0e60bf558eb7d752efca092"),
+    ("store/team", "6 7e5305e56b5fb6c3020d006615614ad7765eb2a702f6a179dfc4e9b8e525740d"),
+];
+
+/// A kind added to the generator moves no row of the kinds before it (the module's rule):
+/// `demo` seed 17 has the rows it had before the to-dos, beside the to-dos' own.
+#[test]
+fn a_kind_added_to_the_generator_moves_no_earlier_row() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 17);
+    let now = earlier_rows(&data);
+    let before: BTreeMap<String, String> = DEMO_17_BEFORE_TODOS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let differ: Vec<String> = before.keys().chain(now.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|k| before.get(*k) != now.get(*k)).map(|k| format!("{k}: {:?} then, {:?} now", before.get(k), now.get(k))).collect();
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+    // The to-dos are there beside them, with their drafts and cards.
+    let c = peek(&data);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM todo"), 9);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'"), 2);
+}
+
 /// The shapes perf.md 1 asks of a profile, for A0's tables: the one check of a profile's
 /// shape, given the numbers to meet.
 struct Shape {
@@ -613,6 +772,8 @@ struct Shape {
     needing_you: usize,
     /// Lines, tasks and findings of the largest intent.
     large: Option<(usize, usize, usize)>,
+    /// The to-dos: open, archived, started.
+    todos: (usize, usize, usize),
     /// The days from the first message to the last, at most.
     days: u64,
 }
@@ -636,6 +797,8 @@ const YEAR: Shape = Shape {
     live_agents: 200,
     needing_you: 30,
     large: Some((120, 1500, 4000)),
+    // perf.md names none: the generator's own numbers (profile.rs).
+    todos: (120, 60, 20),
     // 26 times today's two weeks.
     days: 364,
 };
@@ -664,6 +827,7 @@ impl Shape {
             live_agents: p.live_agents,
             needing_you: p.needing_you,
             large: p.large,
+            todos: (p.open_todos, p.archived_todos, p.started_todos),
             days: p.days,
         }
     }
@@ -677,11 +841,15 @@ fn has_shape(data: &Path, want: &Shape) {
     // The counts.
     assert_eq!(n("SELECT COUNT(*) FROM project"), want.projects);
     assert_eq!(n("SELECT COUNT(*) FROM machine"), want.machines);
-    assert_eq!(n("SELECT COUNT(*) FROM intent"), want.intents);
+    // The intents and messages perf.md counts; a started to-do's draft and card come beside
+    // them (`todos` below).
+    assert_eq!(n("SELECT COUNT(*) FROM intent"), want.intents + want.todos.2);
+    assert_eq!(n("SELECT COUNT(*) FROM intent WHERE id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)"), want.intents);
     assert_eq!(n("SELECT COUNT(*) FROM line"), want.lines);
     assert_eq!(n("SELECT COUNT(*) FROM task"), want.tasks);
     assert_eq!(n("SELECT COUNT(*) FROM finding"), want.findings);
-    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages);
+    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2);
+    assert_eq!(n("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'"), want.messages);
     assert_eq!(n("SELECT COUNT(*) FROM agent"), want.agents);
     // Long channels and threads, the longest first.
     let (more, over) = want.channels_over;
@@ -713,6 +881,12 @@ fn has_shape(data: &Path, want: &Shape) {
             .unwrap();
         assert_eq!((have.0 as usize, have.1 as usize, have.2 as usize), large);
     }
+    // The to-dos in each state; a started one names a draft of its title, with its card.
+    let todos = (n("SELECT COUNT(*) FROM todo WHERE state = 'open'"), n("SELECT COUNT(*) FROM todo WHERE state = 'archived'"), n("SELECT COUNT(*) FROM todo WHERE state = 'started'"));
+    assert_eq!(todos, want.todos);
+    let begun = n("SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.title = t.title AND i.state = 'draft' AND i.size IS t.size
+                   WHERE t.state = 'started' AND EXISTS (SELECT 1 FROM message m WHERE m.record_kind = 'todo' AND m.record_id = t.id AND coalesce(m.intent_id, '') = '')");
+    assert_eq!(begun, want.todos.2);
     has_days(data, want.days);
 }
 
@@ -745,6 +919,26 @@ fn seed_year_scaled_down_has_perfs_shapes() {
     let data = tmp.path().join("year-10");
     seed(&data, "year/10", 1);
     has_shape(&data, &Shape::declared(&profile::named("year/10").unwrap()));
+}
+
+/// The demo's to-dos, for the page: some in each state, sizes on to-dos and intents, a
+/// restored one among the open ones, the order not the order they were added in.
+#[test]
+fn the_demo_has_to_dos_in_each_state_and_sizes() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let c = peek(&data);
+    let n = |sql: &str| one::<i64>(&c, sql);
+    for (state, want) in [("open", 5), ("archived", 2), ("started", 2)] {
+        assert_eq!(n(&format!("SELECT COUNT(*) FROM todo WHERE state = '{state}'")), want, "{state}");
+    }
+    assert!(n("SELECT COUNT(DISTINCT project_id) FROM todo WHERE state = 'open'") >= 2, "in every project");
+    assert!(n("SELECT COUNT(DISTINCT size) FROM todo") == 3 && n("SELECT COUNT(*) FROM todo WHERE size IS NULL") > 0, "every size, and none");
+    assert!(n("SELECT COUNT(DISTINCT size) FROM intent") == 3 && n("SELECT COUNT(*) FROM intent WHERE size IS NULL") > 0, "every size, and none");
+    assert!(n("SELECT COUNT(*) FROM todo WHERE added_by = 'human'") > 0 && n("SELECT COUNT(*) FROM todo WHERE added_by <> 'human'") > 0, "by the user and by a manager");
+    // Restored: open, last written after a later one was added.
+    assert!(n("SELECT COUNT(*) FROM todo t WHERE t.state = 'open' AND EXISTS (SELECT 1 FROM todo u WHERE u.created_at > t.created_at AND u.rank < t.rank AND u.project_id = t.project_id AND u.state = 'open')") > 0, "an order that is not the order of adding");
 }
 
 #[test]
@@ -805,7 +999,7 @@ fn every_seeded_row_is_in_its_writers_stream() {
             "message",
             format!(
                 "CASE WHEN x.author = 'human' THEN 'hub'
-                      WHEN x.author = 'system' THEN CASE WHEN x.record_kind IN ('merge', 'intent', '') THEN 'hub' ELSE {team} END
+                      WHEN x.author = 'system' THEN CASE WHEN x.record_kind IN ('merge', 'intent', 'todo', '') THEN 'hub' ELSE {team} END
                       ELSE (SELECT CASE WHEN a.role = 'manager' THEN 'hub' ELSE a.owner END FROM agent a WHERE a.id = x.author) END"
             ),
         ),
