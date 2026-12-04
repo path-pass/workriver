@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, openSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { BINARY, daemon, endChild, endHosts, freePort, type Daemon } from '../e2e/daemon'
+import { BINARY, daemon, endAgents, endChild, freePort, type Daemon } from '../e2e/daemon'
 
 export const OUT = resolve(import.meta.dirname, '../../../.local/perf')
 
@@ -26,7 +26,7 @@ export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'a
   // each waited for: at the end, and when the start fails.
   const stop = async () => {
     await endChild(child)
-    await endHosts(data)
+    await endAgents(data)
   }
   try {
     const end = Date.now() + 120_000

@@ -4,11 +4,11 @@
 // with a temporary HOME, on a port the system gives. Never the user's own data or service.
 //
 // Every temporary directory is under one parent in the repository's target/ (TEMP, or
-// WORKRIVER_E2E_TMP). Whatever a daemon started (the daemon, its agents' hosts and their fake
-// harnesses) ends with `stop`, which waits for each to exit before its directory is removed,
-// and with a start that throws, before the throw.
+// WORKRIVER_E2E_TMP). Whatever a daemon started (the daemon, its agents' hosts, which end
+// their harnesses) ends with `stop`, which waits for each to exit before its directory is
+// removed, and with a start that throws, before the throw.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { join, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
@@ -51,47 +51,101 @@ export interface Daemon {
   stop(): Promise<void>
   /** The API as the user, with a session of its own (for what the test sets up or checks). */
   api: Api
-  /** Ends the host of one agent (its process dies: the agent is stopped). */
+  /** Ends the host of one agent, the process its lock names (it dies: the agent is stopped). */
   kill(agent: string): void
 }
 
-/** The pids of the processes started for `data`'s agents (hosts), and theirs (harnesses). */
-export function hostsOf(data: string, agent = ''): number[] {
-  let out = ''
+/**
+ * An agent's host as its instance lock names it (`<data>/agents/<id>/lock`: the pid and the
+ * start of the process that holds it). Hosts outlive their daemon by design; they are found
+ * and ended by this alone, never by a name or a pattern.
+ */
+interface Holder {
+  lock: string
+  pid: number
+  start: number
+}
+
+/** The holders the locks of `data`'s agents name (one agent's, given `agent`). */
+function holders(data: string, agent?: string): Holder[] {
+  const dir = join(data, 'agents')
+  let ids: string[]
   try {
-    out = execFileSync('pgrep', ['-f', `workriver-next host ${data}/agents/${agent}`], { encoding: 'utf8' })
+    ids = agent === undefined ? readdirSync(dir) : [agent]
   } catch {
-    return [] // none
+    return [] // no agent ever started
   }
-  const hosts = out.split('\n').filter(Boolean).map(Number)
-  const children = hosts.flatMap(h => {
+  return ids.flatMap(id => {
+    const lock = join(dir, id, 'lock')
     try {
-      return execFileSync('pgrep', ['-P', String(h)], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number)
+      const h = JSON.parse(readFileSync(lock, 'utf8')) as { pid: number; start: number }
+      return Number.isInteger(h.pid) && h.pid > 0 ? [{ lock, pid: h.pid, start: h.start }] : []
     } catch {
-      return []
+      return [] // no lock, or none written into it yet: nobody named
     }
   })
-  return [...children, ...hosts]
 }
 
-function killAll(pids: number[]) {
-  for (const p of pids) {
-    try {
-      process.kill(p, 'SIGKILL')
-    } catch {
-      /* gone already */
+/** Whether process `pid` started when the lock says (`start`, µs: since the epoch on macOS, since boot on Linux). */
+function startedAt(pid: number, start: number): boolean {
+  try {
+    if (process.platform === 'linux') {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19])
+      const hz = Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }))
+      return Math.floor((ticks * 1_000_000) / hz) === start
     }
+    // `ps` gives the start to the second, in local time.
+    const lstart = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim()
+    return Math.floor(Date.parse(lstart) / 1000) === Math.floor(start / 1_000_000)
+  } catch {
+    return false // not there
   }
 }
 
-/** Ends the hosts of `data`'s agents and their harnesses, and waits until none is left. */
-export async function endHosts(data: string, agent = '') {
-  const end = Date.now() + 10_000
-  for (let pids = hostsOf(data, agent); pids.length > 0; pids = hostsOf(data, agent)) {
-    if (Date.now() > end) throw new Error(`the hosts of ${data} did not end: ${pids.join(' ')}`)
-    killAll(pids)
-    await new Promise(r => setTimeout(r, 100))
+/** Whether process `pid` has the file `path` open. */
+function opened(pid: number, path: string): boolean {
+  try {
+    if (process.platform === 'linux') return readdirSync(`/proc/${pid}/fd`).some(fd => readlinkSync(`/proc/${pid}/fd/${fd}`) === path)
+    execFileSync('lsof', ['-a', '-p', String(pid), '--', path], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
   }
+}
+
+/** Whether the process the lock names is there, is that process, and holds the lock open. */
+function holds(h: Holder): boolean {
+  return startedAt(h.pid, h.start) && opened(h.pid, h.lock)
+}
+
+/** Signals the process `h` names, only while it is the one that holds its lock. */
+function signal(h: Holder, sig: NodeJS.Signals) {
+  if (!holds(h)) return
+  try {
+    process.kill(h.pid, sig)
+  } catch {
+    /* gone meanwhile */
+  }
+}
+
+/**
+ * Ends the hosts still holding the locks of `data`'s agents (after their daemon stopped): each
+ * by the identity its lock names, SIGTERM, up to 10 s, then SIGKILL, up to 5 s. Then every lock
+ * is free, or this throws, before anything of `data` is removed.
+ */
+export async function endAgents(data: string) {
+  const left = () => holders(data).filter(holds)
+  const wait = async (ms: number) => {
+    const end = Date.now() + ms
+    while (left().length > 0 && Date.now() < end) await new Promise(r => setTimeout(r, 100))
+  }
+  for (const h of left()) signal(h, 'SIGTERM')
+  await wait(10_000)
+  for (const h of left()) signal(h, 'SIGKILL')
+  await wait(5_000)
+  const held = left()
+  if (held.length > 0) throw new Error(`instance locks of ${data} still held: ${held.map(h => `${h.lock} by ${h.pid}`).join(', ')}`)
 }
 
 /** Ends `child` (SIGTERM, then SIGKILL after 10 s) and waits for its exit. */
@@ -182,11 +236,14 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
     const built = readdirSync(resolve(import.meta.dirname, '../dist/assets')).find(f => /^next-.*\.js$/.test(f))
     if (!built || !shell.includes(built)) throw new Error(`the daemon serves another build than dist/ (${built}): build it again after pnpm build`)
   }
-  // Everything this daemon started ends, each waited for, then its directory goes.
+  // Everything this daemon started ends, each waited for: the daemon, then the hosts it
+  // started (the daemon cannot close an agent yet: W29 is not built), each by the identity its
+  // lock names. Its directory goes only once every lock is free; else the run fails, and the
+  // directory stays to be looked at.
   const end = async () => {
     await endChild(child)
     child = null
-    await endHosts(data)
+    await endAgents(data)
     rmSync(dir, { recursive: true, force: true })
   }
   try {
@@ -228,7 +285,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
     code,
     api,
     stop: end,
-    kill: agent => killAll(hostsOf(data, agent)),
+    kill: agent => holders(data, agent).forEach(h => signal(h, 'SIGKILL')),
   }
 }
 
