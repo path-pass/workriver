@@ -15,13 +15,17 @@
 // while more remains, else `upto`: list.ts `forward`), never at another field taken to be
 // equal.
 //
-// **A read's answer is for the list shown when it was asked.** Once that list is gone (read
-// anew after a refused position, ended by a failure, closed with its view), the answer changes
-// nothing: a page as much as a failure, so a late failure never replaces the list shown and
-// another page machine asks for the page's reload once, from the list still shown. An ask made
-// of a list drawn before the last page came (its first or last message no longer the list's)
-// reads nothing. A position the service no longer takes (`position.invalid`) has the reader
-// read from the newest again; another page machine reloads the page (page.md 21.2, "Chat").
+// **A read's answer is for the list shown when it was asked.** Each list is a generation
+// (`Gen`) that owns everything it holds: its messages and positions, its page up and its page
+// on under way, the notice it heard. A list read anew is a new generation with none of that
+// set. An answer is checked against the generation shown and used in one step, with nothing
+// awaited between; an answer of another generation is neither used nor clears anything, a
+// failure as much as a page. A failure ends its generation: a position no longer taken
+// (`position.invalid`) has the reader read from the newest again; another page machine asks
+// for the page's reload once, and nothing is read after it (page.md 21.2, "Chat"); any other
+// shows its frame, and the next read starts again. A closed view's reads end the same way.
+// An ask made of a list drawn before the last page came (its first or last message no longer
+// the list's) reads nothing.
 import { Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
@@ -38,17 +42,21 @@ export interface Deps {
 
 const code = (e: unknown) => (e instanceof Refused ? e.refusal.code : undefined)
 
-/** What a read gave for a list no longer shown. */
-const GONE = Symbol('gone')
+/** One list, and what it has on its way. */
+class Gen {
+  held: Held | undefined
+  /** A page up is on its way. */
+  up = false
+  /** A page on is on its way. */
+  on = false
+  /** A notice came while the list did not reach the newest: read once it does. */
+  heard = false
+  constructor(readonly n: number) {}
+}
 
 export class Reads {
-  private held: Held | undefined
-  /** Counts the lists made: an answer for an earlier one changes nothing. */
-  private made = 0
-  private up = false
-  private on = false
-  /** A notice came while the list did not reach the newest: read once it does. */
-  private heard = false
+  /** The list shown; none once the reads ended (the view closed, or the page reloads). */
+  private gen: Gen | null = new Gen(0)
 
   constructor(
     private readonly deps: Deps,
@@ -60,103 +68,103 @@ export class Reads {
 
   /** The reader's read: the first page, or catching up. */
   async read(life: Life): Promise<void> {
-    if (this.held === undefined) {
-      const p = await this.ask(this.at === undefined ? {} : { around: this.at })
-      if (p === GONE) return
-      this.at = undefined
-      this.set(start(p))
+    const g = this.gen
+    if (g === null) return
+    if (g.held === undefined) {
+      await this.ask(g, this.at === undefined ? {} : { around: this.at }, p => {
+        this.at = undefined
+        this.set(g, start(p))
+      })
       return
     }
     // A list that does not reach the newest goes on from its bottom (`onward`), not here.
-    if (!this.held.end) {
-      this.heard = true
+    if (!g.held.end) {
+      g.heard = true
       return
     }
-    this.heard = false
-    for (let first = true; ; first = false) {
+    g.heard = false
+    for (let first = true, more = true; more; first = false) {
       if (!first) going(life)
-      const p = await this.ask({ after: forward(this.held) })
-      if (p === GONE) return
-      this.set(after(this.held!, p))
-      if (p.newer === undefined) return
+      more = false
+      await this.ask(g, { after: forward(g.held) }, p => {
+        this.set(g, after(g.held!, p))
+        more = p.newer !== undefined
+      })
     }
   }
 
   /** One page back from the top of the list that starts at `first`, when there is one and none is on its way. */
   async older(first: string): Promise<void> {
-    const h = this.held
-    if (h?.older === undefined || this.up || h.items[0]?.id !== first) return
-    this.up = true
-    try {
-      const p = await this.ask({ before: h.older })
-      if (p !== GONE) this.set(before(this.held!, p))
-    } finally {
-      this.up = false
-    }
+    const g = this.gen
+    const h = g?.held
+    if (g == null || h?.older === undefined || g.up || h.items[0]?.id !== first) return
+    g.up = true
+    await this.ask(g, { before: h.older }, p => this.set(g, before(g.held!, p)))
+    g.up = false
   }
 
   /** One page on from the bottom of the list that ends at `last`, when it does not reach the newest. */
   async onward(last: string): Promise<void> {
-    const h = this.held
-    if (h === undefined || h.end || this.on || h.items[h.items.length - 1]?.id !== last) return
-    this.on = true
-    try {
-      const p = await this.ask({ after: forward(h) })
-      if (p === GONE) return
-      this.set(after(this.held!, p))
+    const g = this.gen
+    const h = g?.held
+    if (g == null || h === undefined || h.end || g.on || h.items[h.items.length - 1]?.id !== last) return
+    g.on = true
+    await this.ask(g, { after: forward(h) }, p => {
+      this.set(g, after(g.held!, p))
       // What was heard on the way is read now that the list reaches the newest.
-      if (this.held!.end && this.heard) this.deps.again()
-    } finally {
-      this.on = false
-    }
+      if (g.held!.end && g.heard) this.deps.again()
+    })
+    g.on = false
   }
 
-  /** The view closed: whatever is on its way changes nothing. */
+  /** The view closed: nothing on its way is used, and nothing more is read. */
   close(): void {
-    this.made++
-    this.held = undefined
+    this.gen = null
   }
 
   /**
-   * One request for the list shown now, and its answer: the page, or GONE when that list is no
-   * longer shown (whatever came: a page or a failure) or the failure ended it. A failure that is
-   * not this list's to handle (a read stopped because its view closed or hid) goes on up.
+   * One request for the list `g`; its answer is used (`use`) or handled as a failure only while
+   * `g` is the list shown, checked in the same step. A failure that is not the list's to handle
+   * (a read stopped because its view closed or hid) goes on up.
    */
-  private async ask(way: Way): Promise<ChatPage | typeof GONE> {
-    const made = this.made
+  private async ask(g: Gen, way: Way, use: (p: ChatPage) => void): Promise<void> {
+    let p: ChatPage
     try {
-      const p = await this.deps.read(way)
-      return made === this.made ? p : GONE
+      p = await this.deps.read(way)
     } catch (e) {
-      if (made !== this.made) return GONE
-      if (!this.failed(e)) throw e
-      return GONE
+      if (g !== this.gen) return
+      if (!this.failed(g, e)) throw e
+      return
     }
+    if (g === this.gen) use(p)
   }
 
-  private set(h: Held) {
-    this.held = h
-    this.shown(h, undefined, this.made)
+  private set(g: Gen, h: Held) {
+    g.held = h
+    this.shown(h, undefined, g.n)
   }
 
   /**
    * A failure for the list shown; false when it is not this list's to handle. The service
    * unreachable: what is shown stays (with nothing shown, the failure is). The session ended:
-   * the page is leaving. Any refusal ends the list: another page machine reloads the page; a
-   * position no longer taken reads from the newest again (what is shown stays until then); any
-   * other replaces the list with its frame, and the next read starts again.
+   * the page is leaving. Any refusal ends the list: another page machine reloads the page and
+   * ends the reads; a position no longer taken reads from the newest again (what is shown stays
+   * until then); any other replaces the list with its frame, and the next read starts again.
    */
-  private failed(e: unknown): boolean {
+  private failed(g: Gen, e: unknown): boolean {
     if (e instanceof SignedOut) return true
     if (e instanceof Unreachable) {
-      if (this.held === undefined) this.shown(undefined, e)
+      if (g.held === undefined) this.shown(undefined, e)
       return true
     }
     if (!(e instanceof Refused)) return false
-    this.made++
-    this.held = undefined
-    if (code(e) === 'chat.other_page_machine') this.deps.reload()
-    else if (code(e) === 'position.invalid') this.deps.again()
+    if (code(e) === 'chat.other_page_machine') {
+      this.gen = null
+      this.deps.reload()
+      return true
+    }
+    this.gen = new Gen(g.n + 1)
+    if (code(e) === 'position.invalid') this.deps.again()
     else this.shown(undefined, e)
     return true
   }

@@ -828,9 +828,11 @@ conversation stays the one that was open.
   the position the service gave for going on (`newer` while more remains, else `upto`),
   never at another field taken to be equal. **A read's answer is for the list shown when it
   was asked**: once that list is gone (read anew, ended by a failure, closed with its view)
-  the answer changes nothing, a failure as much as a page; so another page machine reloads
-  the page once, from the list still shown, and an ask made of a list drawn before the last
-  page came reads nothing. A notice that comes while a list that does not reach the newest
+  the answer changes nothing, a failure as much as a page, and clears nothing of the list
+  shown. Everything a list holds is its own (its positions, its page up and its page on under
+  way): a list read anew starts with none of it, and an answer is checked and used in one
+  step. A list ended by another page machine asks nothing more, so the page's reload is asked
+  once; an ask made of a list drawn before the last page came reads nothing. A notice that comes while a list that does not reach the newest
   goes on is kept, and read once a page reaches the newest.
 - **When a page comes above**, the row at the top of the view stays where it was: the list
   scrolls to it by index. **The view is never moved while the reader moves it**, whatever

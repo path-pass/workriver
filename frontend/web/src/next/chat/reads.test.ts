@@ -41,6 +41,12 @@ function service() {
       else w.resolve(p)
       await new Promise(r => setTimeout(r, 0))
     },
+    /** Settles the `k`th request waiting without letting the reader go on (two answers that settle together). */
+    settle(p: ChatPage | Error, k = 0) {
+      const w = waiting.splice(k, 1)[0]!
+      if (p instanceof Error) w.reject(p)
+      else w.resolve(p)
+    },
     get waiting() {
       return waiting.length
     },
@@ -123,6 +129,54 @@ describe("a read's answer (page.md 21.2 rule 4)", () => {
     await t.answer(refused('chat.other_page_machine'))
     expect(d.reloads()).toBe(0)
     expect(d.seen).toEqual([])
+  })
+})
+
+describe("a list's generation owns everything the list holds", () => {
+  it('a page and a failure that settle together: the failure ends the list, the page is not used', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['c'], { older: 'o1', upto: 'u1' }))
+    const up = c.r.older('c')
+    void c.r.read(ALWAYS)
+    // The older page and the catch-up's failure settle in the same turn.
+    s.settle(page(['b']), 0)
+    s.settle(refused('http.500'), 0)
+    await expect(up).resolves.toBeUndefined()
+    expect(c.last().error).toBeInstanceOf(Refused)
+  })
+
+  it('a new list starts with nothing on its way: an old list’s page up does not hold up the new one’s', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['c'], { older: 'o1', upto: 'u1' }))
+    void c.r.older('c')
+    void c.r.read(ALWAYS)
+    // The catch-up's position is refused: the list is read from the newest again.
+    await s.answer(refused('position.invalid'), 1)
+    await s.answer(page(['z'], { older: 'o9', upto: 'u9' }), 1)
+    // The old page up has not come back; the new list's top asks for its own.
+    void c.r.older('z')
+    expect(s.asked[s.asked.length - 1]).toEqual({ before: 'o9' })
+    // The old one comes back: it clears nothing of the new list's, whose page up is still on its way.
+    await s.answer(page(['b']), 0)
+    void c.r.older('z')
+    expect(s.asked.filter(w => w.before === 'o9')).toHaveLength(1)
+  })
+
+  it('a list ended by another page machine asks nothing more: the reload is asked once', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    void c.r.read(ALWAYS)
+    await s.answer(refused('chat.other_page_machine'))
+    // The page has not gone yet; a notice comes.
+    void c.r.read(ALWAYS)
+    expect(s.waiting).toBe(0)
+    expect(c.reloads()).toBe(1)
   })
 })
 
