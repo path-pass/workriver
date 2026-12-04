@@ -1598,3 +1598,99 @@ fn an_answer_is_taken_only_if_its_read_ended_within_the_allowance() {
     .stalled(Duration::from_millis(185));
     assert_eq!(quick.now_by(Some(Instant::now() + Duration::from_millis(400))), Ok(daemon_id()), "a read that ended in time");
 }
+
+// --- The ancestry walk reads every account's rows -------------------------------------
+
+/// The listing holds every account's rows for the walk to the daemon (6.0, A2), and nothing
+/// else of another account's process is read: a candidate whose chain passes another
+/// account's process (`login`, `sshd`, `sudo`) has a known answer, outside the daemon or under
+/// it; a process of another account is never a candidate, never asked for its environment,
+/// never held, never signalled.
+#[test]
+fn another_accounts_parent_in_the_chain_gives_a_known_answer() {
+    let t = world();
+    // Outside the daemon: under a login of another account, itself under init (not listed).
+    t.foreign(900, 1, 1);
+    t.add(901, 900, 901, HARNESS, 91, None);
+    t.add(902, 900, 902, 902, 92, Some(&[(MARKER, M)]));
+    // Under it: the daemon ran `sudo`, which runs a process of this account.
+    t.foreign(910, DAEMON, 6);
+    t.add(911, 910, 911, HARNESS, 93, None);
+    t.add(912, 910, 912, 912, 94, Some(&[(MARKER, M)]));
+    // Another account's process in the held session: never a candidate.
+    t.foreign(920, 1, 7);
+    t.edit(920, |p| p.row.session = HARNESS);
+    // The harness ran `sudo`, which runs a process of this account in a session of its own:
+    // the parent chain follows it through the row of `sudo` (6.1 step 3).
+    t.foreign(930, HARNESS, 25);
+    t.add(931, 930, 931, 931, 96, None);
+    let mut set = Set::read(&t, look()).unwrap();
+    t.add(903, 900, 903, 903, 95, Some(&[(MARKER, M)]));
+    for sig in [libc::SIGTERM, libc::SIGKILL] {
+        set.rescan(&t);
+        set.signal(&t, sig);
+    }
+    let o = set.outcome(&t);
+    for pid in [901, 902, 903, 931] {
+        assert_eq!(t.sends_to(pid), [libc::SIGTERM], "{pid} stands outside the daemon: {o:?}");
+    }
+    let ties = |pid| set.entries().iter().find(|e| e.id().pid == pid).unwrap().ties().to_vec();
+    assert_eq!(ties(931), [super::set::Tie::Parent]);
+    assert!(!t.trace().contains(&"env 931".to_owned()), "a process the tree ties is never asked");
+    for pid in [911, 912, 920, 900, 910, 930] {
+        assert!(t.sends_to(pid).is_empty(), "{pid}: {:?}", t.sends());
+        assert!(![&o.ended, &o.alive, &o.unverifiable].iter().any(|l| pids(l).contains(&pid)), "{pid} is in the outcome: {o:?}");
+    }
+    for pid in [900, 910, 920, 930] {
+        let read: Vec<_> = t.trace().into_iter().filter(|c| c == &format!("env {pid}") || c == &format!("hold {pid}")).collect();
+        assert!(read.is_empty(), "{pid}, another account's: {read:?}");
+    }
+    assert!(o.incomplete.is_empty(), "{o:?}");
+}
+
+/// Where the system shows no row of another account (a sandbox that refuses the whole table,
+/// `hidepid`), the answer stays unknown: listed `unverifiable` with why, sent nothing.
+#[test]
+fn hidden_rows_of_another_account_leave_the_answer_unknown() {
+    let t = world();
+    t.foreign(900, 1, 1);
+    t.add(901, 900, 901, HARNESS, 91, None);
+    t.add(902, 900, 902, 902, 92, Some(&[(MARKER, M)]));
+    t.hide_foreign();
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    let o = set.outcome(&t);
+    for pid in [901, 902] {
+        assert!(t.sends_to(pid).is_empty(), "{pid}: {:?}", t.sends());
+        let p = o.unverifiable.iter().find(|p| p.pid == pid).unwrap_or_else(|| panic!("{pid} is not listed unverifiable: {o:?}"));
+        assert!(p.why.as_deref().is_some_and(|w| w.contains("900")), "{pid}: {:?}", p.why);
+    }
+}
+
+/// On this system, the walk from this test process reaches pid 1 through the listing, whatever
+/// accounts its ancestors run as: a daemon named as pid 1 is above it (known: under), and one
+/// that is no process of the chain is not (known: outside).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_walk_from_this_process_reaches_pid_1() {
+    let rows = System.list(None).unwrap();
+    let by_pid: std::collections::HashMap<u32, Row> = rows.iter().map(|r| (r.pid, r.clone())).collect();
+    let boot = System.boot().unwrap();
+    let me = by_pid.get(&std::process::id()).expect("this process is listed").clone();
+    let mut chain = vec![me.pid];
+    let mut x = me.clone();
+    while x.pid != 1 {
+        let parent = by_pid.get(&x.parent).unwrap_or_else(|| panic!("{} is not in the listing (the chain: {chain:?})", x.parent));
+        assert!(parent.start <= x.start, "{} started after its child {}", parent.pid, x.pid);
+        x = parent.clone();
+        chain.push(x.pid);
+    }
+    assert!(by_pid[&1].start > 0, "pid 1 has its start");
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(!by_pid[&1].mine, "pid 1 is another account's");
+    }
+    let init = Identity { pid: 1, start: by_pid[&1].start, boot: boot.clone() };
+    assert_eq!(super::set::under_daemon(&by_pid, &me, &init, &boot, &[]), Ok(true), "the chain {chain:?}");
+    let nobody = Identity { pid: u32::MAX - 1, start: 1, boot: boot.clone() };
+    assert_eq!(super::set::under_daemon(&by_pid, &me, &nobody, &boot, &[]), Ok(false), "the chain {chain:?}");
+}

@@ -28,6 +28,9 @@ struct Inner {
     procs: BTreeMap<u32, Proc>,
     boot: Result<String, String>,
     unlisted: bool,
+    /// The listing shows no row of another account (a sandbox that refuses the system's whole
+    /// table, Linux's `hidepid`).
+    foreign_hidden: bool,
     no_descriptor: bool,
     refused: HashSet<u32>,
     /// Pids whose row cannot be read (an error, not "no such process").
@@ -68,7 +71,7 @@ pub struct Scripted {
 
 impl Scripted {
     pub fn new(boot: &str) -> Scripted {
-        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new(), slow: std::time::Duration::ZERO, times: Vec::new() };
+        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, foreign_hidden: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new(), slow: std::time::Duration::ZERO, times: Vec::new() };
         Scripted { inner: Arc::new(Mutex::new(inner)) }
     }
 
@@ -81,6 +84,18 @@ impl Scripted {
         let env = env.map(|e| e.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
         let row = Row { pid, start, parent, group, session, exited: false, mine: true };
         self.with(|i| i.procs.insert(pid, Proc { row, env, files: Vec::new(), dies_at: Some(libc::SIGTERM) }));
+    }
+
+    /// A process of another account, as the system shows it to this one: its pid, parent and
+    /// start; nothing else of it is answered (no environment, no hold).
+    pub fn foreign(&self, pid: u32, parent: u32, start: u64) {
+        let row = Row { pid, start, parent, group: 0, session: 0, exited: false, mine: false };
+        self.with(|i| i.procs.insert(pid, Proc { row, env: None, files: Vec::new(), dies_at: None }));
+    }
+
+    /// The listing shows no row of another account from now on.
+    pub fn hide_foreign(&self) {
+        self.with(|i| i.foreign_hidden = true);
     }
 
     /// Changes one process.
@@ -184,7 +199,7 @@ impl Table for Scripted {
         self.with(|i| {
             let r = if by.is_some_and(|b| std::time::Instant::now() >= b) {
                 Err(io::Error::other(super::table::LATE))
-            } else if i.unlisted { Err(io::Error::other("the table cannot be listed")) } else { Ok(i.procs.values().filter(|p| p.row.mine).map(|p| p.row.clone()).collect()) };
+            } else if i.unlisted { Err(io::Error::other("the table cannot be listed")) } else { Ok(i.procs.values().filter(|p| p.row.mine || !i.foreign_hidden).map(|p| p.row.clone()).collect()) };
             mark(i, "list".into());
             r
         })

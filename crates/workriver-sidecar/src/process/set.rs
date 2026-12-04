@@ -339,13 +339,15 @@ fn admits(look: &Look, env: &Env) -> (Vec<Tie>, String) {
 /// `by_pid` (6.0, A2): its parent chain, row by row, reaches the daemon **by its identity**,
 /// whatever its pid (pid 1 included), before it reaches the launch's own sidecar or the held
 /// leader while it is held (`stops`), or the root (pid 0; or pid 1 when it is not in the
-/// listing and the daemon is not pid 1). **Unknown is never "outside"**: a parent that is not
-/// in the listing, one whose row started after its child's (the chain changed between two
+/// listing and the daemon is not pid 1). The listing holds every account's rows the system
+/// shows ([`Table::list`]), so a chain through `login`, `sshd` or `sudo` is read to its end.
+/// **Unknown is never "outside"**: a parent that is not in the listing (the system shows no
+/// row of it), one whose row started after its child's (the chain changed between two
 /// reads of the listing), or a chain that does not end, is why it is not known. Nothing is
 /// read: at most as many steps as the listing has rows, each a lookup in it. A process enters
 /// no subtree after its start (an orphan goes to an ancestor), so what the listing shows of an
 /// identity stands.
-fn under_daemon(by_pid: &HashMap<u32, Row>, r: &Row, d: &Identity, boot: &str, stops: &[u32]) -> Result<bool, String> {
+pub(super) fn under_daemon(by_pid: &HashMap<u32, Row>, r: &Row, d: &Identity, boot: &str, stops: &[u32]) -> Result<bool, String> {
     if d.boot != boot {
         // An identity under another boot names nothing.
         return Ok(false);
@@ -915,7 +917,9 @@ impl Listing {
 #[allow(clippy::too_many_arguments)]
 fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn Table, l: &mut Listing, live: Option<&Live>, r: &Row, notes: &mut Vec<String>) -> Option<Entry> {
     let leader_row = live.is_some_and(|lv| lv.pid() == r.pid);
-    if r.pid == look.me || (r.exited && !leader_row) {
+    // Another account's row is in the listing for the walk to the daemon alone: never a
+    // candidate, and nothing else of it is read (A2).
+    if !r.mine || r.pid == look.me || (r.exited && !leader_row) {
         return None;
     }
     // The daemon and what stands under it: in no set and in no list, whatever ties it.

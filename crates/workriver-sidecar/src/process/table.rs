@@ -138,8 +138,12 @@ pub trait Table: Send + Sync {
     /// This run of the machine's name (A3): Linux `/proc/sys/kernel/random/boot_id`, macOS
     /// `kern.bootsessionuuid`. Never the boot time.
     fn boot(&self) -> io::Result<String>;
-    /// Every process of this account; an error once `by` has passed, before the next row is
-    /// read.
+    /// Every process of this account, and of every other account the system shows (6.0, A2):
+    /// the rows a parent chain is walked by. Of another account's process the row says its
+    /// pid, parent and start alone (`mine` false), and nothing else of it is ever read; it is
+    /// never a candidate. A row of another account the system does not show is left out (a
+    /// hole in the chain: unknown). An error once `by` has passed, before the next row of this
+    /// account is read.
     fn list(&self, by: Option<std::time::Instant>) -> io::Result<Vec<Row>>;
     /// One process, read again; none when no process has that pid.
     fn row(&self, pid: u32) -> io::Result<Option<Row>>;
@@ -268,8 +272,37 @@ impl Table for Until {
     }
 }
 
-/// Every process of this account, each row read before `by` has passed.
+/// Every process of this account, each row read before `by` has passed, and the parent links
+/// of every other account's process the system shows ([`Table::list`]).
+#[cfg(target_os = "macos")]
 fn list(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
+    let all = match records() {
+        Ok(all) => all,
+        // The system shows no other account's rows here (a sandbox): this account's alone,
+        // and a chain that passes another account's process stays unknown.
+        Err(_) => return own(by),
+    };
+    let mut rows = Vec::new();
+    for k in &all {
+        let pid = k.kp_proc.p_pid.max(0) as u32;
+        if k.kp_eproc.e_ucred.cr_uid == me() {
+            past(by)?;
+            // This account's: read as a row is, its session between two reads of its record.
+            if let Some(r) = row(pid, by)?.filter(|r| r.mine) {
+                rows.push(r);
+            }
+        } else {
+            let start = (k.kp_proc.p_un.tv_sec.max(0) as u64) * 1_000_000 + k.kp_proc.p_un.tv_usec.max(0) as u64;
+            let exited = k.kp_proc.p_stat as u32 == libc::SZOMB;
+            rows.push(Row { pid, start, parent: k.kp_eproc.e_ppid.max(0) as u32, group: 0, session: 0, exited, mine: false });
+        }
+    }
+    Ok(rows)
+}
+
+/// Every process of this account alone, each row read before `by` has passed.
+#[cfg(target_os = "macos")]
+fn own(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
     let mut rows = Vec::new();
     for pid in pids()? {
         past(by)?;
@@ -278,6 +311,75 @@ fn list(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
         }
     }
     Ok(rows)
+}
+
+/// The record of every process the system shows (macOS: one `KERN_PROC_ALL` read, which an
+/// account may make of other accounts' processes; a sandbox may refuse it).
+#[cfg(target_os = "macos")]
+fn records() -> io::Result<Vec<libproc::kinfo::KinfoProc>> {
+    let mut mib: [libc::c_int; 4] = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL, 0];
+    let one = std::mem::size_of::<libproc::kinfo::KinfoProc>();
+    // The table may grow between the size asked and the read: asked again a few times.
+    for _ in 0..8 {
+        let mut size = 0;
+        // SAFETY: a null buffer asks only for the size.
+        if unsafe { libc::sysctl(mib.as_mut_ptr(), 4, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let room = size / one + 64;
+        // SAFETY: a plain C struct that sysctl fills; zeroed is a valid value of it.
+        let mut all: Vec<libproc::kinfo::KinfoProc> = (0..room).map(|_| unsafe { std::mem::zeroed() }).collect();
+        let mut size = room * one;
+        // SAFETY: the buffer and its size are this vector's own.
+        if unsafe { libc::sysctl(mib.as_mut_ptr(), 4, all.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() == Some(libc::ENOMEM) {
+                continue;
+            }
+            return Err(e);
+        }
+        all.truncate(size / one);
+        return Ok(all);
+    }
+    Err(io::Error::other("the process table kept growing while it was read"))
+}
+
+/// Every process of this account, each row read before `by` has passed, and the parent links
+/// of every other account's process the system shows ([`Table::list`]): one whose row cannot
+/// be read is left out (`hidepid`), never a failure of the whole.
+#[cfg(target_os = "linux")]
+fn list(by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
+    let mut rows = Vec::new();
+    for pid in pids()? {
+        past(by)?;
+        match row(pid, by) {
+            Ok(Some(r)) if r.mine => rows.push(r),
+            // Another account's: its pid, parent and start, nothing else of it.
+            Ok(Some(r)) => rows.push(Row { group: 0, session: 0, ..r }),
+            Ok(None) => {}
+            Err(e) => match owner(pid) {
+                Ok(Some(o)) if o != me() => {}
+                _ => return Err(e),
+            },
+        }
+    }
+    Ok(rows)
+}
+
+/// The account `/proc/<pid>` belongs to; none when there is no such process.
+#[cfg(target_os = "linux")]
+fn owner(pid: u32) -> io::Result<Option<u32>> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(format!("/proc/{pid}")) {
+        Ok(m) => Ok(Some(m.uid())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn list(_: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
+    Err(io::Error::other("no process table on this system"))
 }
 
 /// The variables `names` of `pid` from one read of its environment (6.0, A4; R2): their
@@ -446,10 +548,6 @@ fn pids() -> io::Result<Vec<u32>> {
     Ok(out)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn pids() -> io::Result<Vec<u32>> {
-    Err(io::Error::other("no process table on this system"))
-}
 
 /// The record of `pid` (macOS): its start, parent, group, account and state; none for no
 /// such process.
@@ -499,13 +597,8 @@ fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
 
 #[cfg(target_os = "linux")]
 fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
-    use std::os::unix::fs::MetadataExt;
     let dir = format!("/proc/{pid}");
-    let owner = match std::fs::metadata(&dir) {
-        Ok(m) => m.uid(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
+    let Some(owner) = owner(pid)? else { return Ok(None) };
     past(by)?;
     // Bytes, not text: the name is whatever bytes the process gave itself.
     let bytes = match std::fs::read(format!("{dir}/stat")) {
