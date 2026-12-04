@@ -1766,7 +1766,10 @@ R22).
   that cannot be read fails the handshake (a broken store is not "no page machine").
 - **A notice carries no content** (P6): per owner, what kind of record changed and where
   (below). One pending notice per subscriber: while the page is slow, notices join (kinds
-  by "or", places by union, to "everywhere" past the bound); nothing queues.
+  by "or", places by union, to "everywhere" past the bound); nothing queues. **On the
+  wire [two-way]** (A7): `{"kinds": [...], "places": "everywhere" | [{"project",
+  "intent"?, "conversation"?, "agent"?}, ...]}`, each an id; a conversation is a thread, by
+  its root message.
 - **An agent's output head** comes on the same stream, for one agent: the page says which
   by `POST /api/changes/output` with the stream's name and the agent (or none),
   authorized as R13 for that agent, and refused for a stream that is not this session's.
