@@ -134,14 +134,8 @@ pub fn squashed(at: &Runner, repo: &Path, base: &str, branch: &str, fork: &str) 
 /// A commit's patch id (`git patch-id --stable`): the same for the same change after a
 /// rebase, when its hash is another. Empty for a commit that changes nothing.
 pub fn patch_id(at: &Runner, repo: &Path, hash: &str) -> Result<String> {
-    // Two gits and a pipe: through a shell, here as over ssh; the place and the hash are its
-    // arguments, never part of its text.
-    let script = format!("{BOUND}; $G show --format= --end-of-options \"$1\" -- | git patch-id --stable");
-    let out = at.command(&["sh", "-c", &script, "sh", &repo.to_string_lossy(), hash]).output()?;
-    if !out.status.success() {
-        return Err(Error::Git(format!("git patch-id of {hash} in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim())));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or_default().to_string())
+    let out = patched(at, repo, "show --format=", &[hash])?;
+    Ok(String::from_utf8_lossy(&out).split_whitespace().next().unwrap_or_default().to_string())
 }
 
 /// Patch ids of many commits at once (`git patch-id --stable` on their patches), by hash;
@@ -150,13 +144,25 @@ pub fn patch_ids(at: &Runner, repo: &Path, hashes: &[String]) -> Result<HashMap<
     if hashes.is_empty() {
         return Ok(HashMap::new());
     }
-    let script = format!("{BOUND}; $G log --no-walk=unsorted -p --no-color --format='commit %H' --end-of-options \"$@\" -- | git patch-id --stable");
+    let hashes: Vec<&str> = hashes.iter().map(String::as_str).collect();
+    let out = patched(at, repo, "log --no-walk=unsorted -p --no-color --format='commit %H'", &hashes)?;
+    Ok(String::from_utf8_lossy(&out).lines().filter_map(|l| l.split_once(' ')).map(|(p, h)| (h.to_string(), p.to_string())).collect())
+}
+
+/// What `git patch-id --stable` makes of the patches `shows` (a git command's fixed words)
+/// gives for `hashes`: two gits and a pipe, through a shell, here as over ssh, both bound to
+/// the place ([`BOUND`]); the place and the hashes are the shell's arguments, never its text.
+/// **A failed read is never an answer**: the pipe ends well only when both gits did (the
+/// first one's status is carried out of the pipe by hand, as POSIX sh has no `pipefail`), so a
+/// refused place or a commit that cannot be read fails, never an empty id.
+fn patched(at: &Runner, repo: &Path, shows: &str, hashes: &[&str]) -> Result<Vec<u8>> {
+    let script = format!("{BOUND}; exec 3>&1; s=$( {{ {{ $G {shows} --end-of-options \"$@\" --; echo $? >&4; }} | $G patch-id --stable >&3; }} 4>&1 ) || exit; [ \"$s\" = 0 ]");
     let repo_s = repo.to_string_lossy();
-    let words: Vec<&str> = ["sh", "-c", &script, "sh", &repo_s].into_iter().chain(hashes.iter().map(String::as_str)).collect();
+    let words: Vec<&str> = ["sh", "-c", &script, "sh", &repo_s].into_iter().chain(hashes.iter().copied()).collect();
     CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let out = at.command(&words).output()?;
     if !out.status.success() {
         return Err(Error::Git(format!("git patch-id in {}: {}", repo.display(), String::from_utf8_lossy(&out.stderr).trim())));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_once(' ')).map(|(p, h)| (h.to_string(), p.to_string())).collect())
+    Ok(out.stdout)
 }

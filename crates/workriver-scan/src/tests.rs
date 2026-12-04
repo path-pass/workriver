@@ -1109,9 +1109,13 @@ fn nothing_is_read_above_the_place() {
     assert!(resolve(&at, &inner, "feat/x").is_err());
     assert!(!has_rev(&at, &inner, "feat/x"));
     assert!(tree(&at, &inner).is_err());
-    // A pipe into `git patch-id` ends well whatever the first git did: nothing comes of it.
-    assert!(patch_ids(&at, &inner, std::slice::from_ref(&hash)).map_or(true, |ids| ids.is_empty()));
-    assert!(patch_id(&at, &inner, &hash).map_or(true, |id| id.is_empty()));
+    // A failed read is never an answer: the patch-id pipeline fails with either of its gits.
+    assert!(patch_ids(&at, &inner, std::slice::from_ref(&hash)).is_err());
+    assert!(patch_id(&at, &inner, &hash).is_err());
+    let gone = "0123456789012345678901234567890123456789".to_string();
+    assert!(patch_ids(&at, &outer, &[hash.clone(), gone.clone()]).is_err(), "a commit that cannot be read");
+    assert!(patch_id(&at, &outer, &gone).is_err(), "a commit that cannot be read");
+    assert_eq!(patch_ids(&at, &outer, std::slice::from_ref(&hash)).unwrap().len(), 1, "a commit that can");
     assert_eq!(std::fs::canonicalize(toplevel(&at, &inner).unwrap()).unwrap(), std::fs::canonicalize(&outer).unwrap());
 }
 
@@ -1236,7 +1240,8 @@ fn a_place_is_read_as_itself_whatever_its_path() {
         assert!(resolve(&at, &inner, "main").is_err(), "{at:?}");
         assert!(resolve(&at, &empty, "main").is_err(), "{at:?}");
         assert!(tree(&at, &inner).is_err(), "{at:?}");
-        assert!(patch_ids(&at, &inner, std::slice::from_ref(&head)).map_or(true, |ids| ids.is_empty()), "{at:?}");
+        assert!(patch_ids(&at, &inner, std::slice::from_ref(&head)).is_err(), "{at:?}");
+        assert!(patch_id(&at, &inner, &head).is_err(), "{at:?}");
         assert_eq!(resolve(&at, &tmp.path().join("linked:tree"), "w").unwrap(), head);
         assert_eq!(resolve(&at, &bare, "main").unwrap(), head);
         assert_eq!(std::fs::canonicalize(toplevel(&at, &inner).unwrap()).unwrap(), std::fs::canonicalize(&outer).unwrap());

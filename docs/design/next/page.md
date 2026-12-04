@@ -2099,7 +2099,7 @@ then U placed after it, then silence: the next forward read gives M); `each_new_
 3 item 5).
 
 **A5a** — `a_lines_diff_is_base_to_head_in_its_repository`; `one_commits_diff`;
-`a_line_with_no_repository_has_no_diff`; `a_manager_is_refused_code`. "Base" is the line's base or its upstream, whichever the branch forked from: `a_stale_local_base_is_measured_from_its_upstream`.
+`a_line_with_no_repository_has_no_diff`; `a_manager_is_refused_code`. "Base" is the line's base or its upstream, whichever the branch forked from: `a_stale_local_base_is_measured_from_its_upstream`. A stated limit: the repository at a place is whatever the place's own `.git` names, as git reads it (a linked work tree's and a submodule's metadata are outside the place by design); changing what it names takes write access to the place, which can already put anything into the line's branch, so no reader R17 admits gains a read by it.
 
 **A2** — README 9.1 items 21 to 27, the cells that one machine has
 ([inputs.md](inputs.md) 4.1, 4.2, 4.5 to 4.9, 4.12, 4.13), each through the routes:
