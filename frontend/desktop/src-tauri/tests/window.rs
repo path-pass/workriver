@@ -106,6 +106,14 @@ fn stand_in_page(c: &mut Client) {
     c.eval("page", "(() => { const t = localStorage.getItem('workriver.session'); fetch('/api/projects', { headers: t ? { authorization: 'Bearer ' + t } : {} }).then(r => { if (r.status === 401) { localStorage.removeItem('workriver.session'); location.assign('/sign-in') } }); return 1 })()");
 }
 
+/// The page's own way to the sign-in path: its session dropped first, as the page drops it
+/// (a refused token, a sign-out). The page never goes there holding a session; one that does
+/// counts itself signed in and puts its address back to `/` at once, and the client's sign-in
+/// to `/#code=…` is then a change of the fragment alone, which loads nothing.
+fn to_sign_in(c: &mut Client) {
+    c.eval("page", "localStorage.removeItem('workriver.session'), location.assign('/sign-in'), 1");
+}
+
 /// Nothing of the kind comes within `d`.
 fn none_within(c: &mut Client, d: Duration, pred: impl Fn(&Value) -> bool) {
     if let Some(v) = c.try_wait(pred, d) {
@@ -310,7 +318,7 @@ fn without_webkits_facts_the_page_loads_and_causes_nothing() {
     let mut c = w.client(&[("WR_TEST_WRAPPERS", "off")]);
     page(&mut c);
     assert_eq!(session(&mut c), 200);
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| v["page_loaded"] == "/sign-in", LONG);
     link(&mut c, "https://example.org/x", "");
     c.send(json!({"click": "page", "at": [200, 200]}));
@@ -554,10 +562,10 @@ fn a_refusing_daemon_does_not_make_the_client_loop() {
     let mut user = w.serve(0);
     let mut c = w.client(&[]);
     page(&mut c);
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| v["sign_in_path"] == true, LONG);
     page(&mut c);
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| why(v, "sign_in_loop"), LONG);
     none_within(&mut c, Duration::from_secs(3), |v| v.get("shown").is_some());
     let pages = c.seen.iter().filter(|v| shown(v, "page")).count();
@@ -650,7 +658,7 @@ fn only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in() 
     }
     none_within(&mut c, Duration::from_secs(2), |v| v.get("sign_in_path").is_some() || v.get("shown").is_some());
     // The positive control: the top document's own navigation to exactly the path.
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| v["sign_in_path"] == true, LONG);
     page(&mut c);
     assert_eq!(session(&mut c), 200);
@@ -676,7 +684,7 @@ fn closing_the_page_ends_what_it_was_waiting_for() {
     let _ = user.wait();
     c.eval("page", "location.assign('/a'), 1");
     std::thread::sleep(Duration::from_secs(3));
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| why(v, "not_running"), LONG);
     none_within(&mut c, NAVIGATION_WITHIN_AND_SOME, |v| v.get("shown").is_some() || v.get("navigation_failed").is_some() || v.get("sign_in_path").is_some());
     assert!(processes_of(&w.data).is_empty(), "the client started nothing");
@@ -708,7 +716,7 @@ fn a_burst_of_navigations_makes_no_threads() {
     let seen = c.seen.iter().filter(|v| v["navigation"].as_str().is_some_and(|u| u.contains("/?n="))).count();
     assert!(seen >= 5, "{seen} of the burst's navigations reached the client");
     assert!(until(LONG, || c.eval("page", "document.readyState") == "complete"), "the burst's last page loaded");
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| v["sign_in_path"] == true, LONG);
     page(&mut c);
     assert!(c.quit().success());
