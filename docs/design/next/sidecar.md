@@ -1700,11 +1700,29 @@ seems to need a rule of its own shows that one of these is read wrongly.
      before its tables are written (`env_start`, `env_end` 0) and while they are (the two
      equal for a moment, then apart: measured), and by an ending process once its memory
      goes. It is an empty environment ("cannot be read", A4) only when the `stat` shows the
-     two fields set and equal, the same start, not ending, **and a second look 10 ms later
-     shows the same** (an exec's variables were there 10 ms later every time, in 1300
-     rounds). Anything that can be an exec or an end is "not now": read again while the
-     row is listed with the same start and the close's time remains, a failed read if it
-     stays, "gone" when the row goes. "Gone": `ENOENT` or `ESRCH` with its row gone too.
+     two fields set and equal, the same start, not ending. Anything else that can be an
+     exec or an end is "not now": read again while the row is listed with the same start
+     and the close's time remains, a failed read if it stays, "gone" when the row goes.
+     "Gone": `ENOENT` or `ESRCH` with its row gone too. **A stated limit, with its exact
+     bound** (not a defect; told to the user, who may change it): the kernel sets
+     `env_end = env_start` and then copies the strings, so "empty, the two equal" is
+     briefly true of every exec and no field tells it apart; only time does, and no time is
+     guaranteed. What it can cost is a process **inside the closing agent's own tree or held
+     session**, caught in the kernel's copy of its new environment at two reads in a row,
+     whose new image carries another start's marker (a nested workriver's harness at the
+     instant it is started): it would get the close's signal. It is made as small as it can
+     be without a new mechanism: no fixed pause is a proof (none is taken), and the second
+     look is the close's own later reads: "empty" must hold at the scan **and** at each
+     send's own read (the reads before TERM and before KILL, about 2 s apart), which the one
+     send already makes. Measured, for scale only: in 1000 execs into an image with
+     variables, sampled without pause, 47 reads saw the two fields equal and the file empty;
+     each had its variables at a read 10 ms later.
+   - **Linux, a zombie leader**: a process's first thread that has exited while another of
+     its threads runs shows `Z` (and `PF_EXITING`) in `/proc/<pid>/stat` (measured: state
+     `Z`, two threads in `/proc/<pid>/status`). It has ended only when its leader is `X`, or
+     `Z` with no other thread (`Threads: 1`); a leader that is `Z` with other threads is a
+     live process (listed, never "ended"), whose environment is "not now" (it shows no
+     memory) and so, unless the time allows it to be read, `unverifiable`.
    - **macOS**: **no error is a refusal.** The system withholds an environment
      (`sysctl_procargsx`'s `omit_env_vars`: a restricted process, the system's own binaries
      among them, read by another process without the entitlement, with SIP on) by
@@ -1715,6 +1733,44 @@ seems to need a rule of its own shows that one of these is read wrongly.
      read". The record is read in one call into a buffer larger than the system's bound
      (`kern.argmax`), so that one cut short (the system then gives the end of the region
      and loses its start) is known; a record short of its frame is a failed read.
+     **Where the arguments begin**: an empty first argument is a NUL just like the
+     padding after the path. The padding is the system's alignment of the path to the
+     process's pointer size, an implementation fact of the system, not a documented
+     guarantee: XNU `exec_extract_strings`
+     ([kern_exec.c](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/kern/kern_exec.c#L6052-L6065),
+     with `ip_strspace` set to `NCARGS + PAGE_SIZE` at
+     [L576](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/kern/kern_exec.c#L576)):
+
+     ```c
+     int new_ptr_size = (imgp->ip_flags & IMGPF_IS_64BIT_ADDR) ? 8 : 4;
+     ...
+     /*
+      * Adjust space reserved for the path name by however much padding it
+      * needs. Doing this here since we didn't know if this would be a 32-
+      * or 64-bit process back in exec_save_path.
+      */
+     while (imgp->ip_strspace % new_ptr_size != 0) {
+         *imgp->ip_strendp++ = '\0';
+         imgp->ip_strspace--;
+         /* imgp->ip_argspace--; not counted towards exec args total */
+     }
+     ```
+
+     Measured on macOS 26.7.3: the path, its NUL and the NULs after it came to a multiple
+     of 8 every time: `/bin/sleep` (10 bytes) 5 NULs after its own, `/bin/bash` (`/bin/sh`'s
+     image, 9 bytes) 6; and a program of ours (a 64-bit process) at paths of 59 to 66 bytes,
+     every length modulo 8, each started with `argv[0]` `"name"` and with it empty: with a
+     name, exactly the alignment's NULs (4, 3, 2, 1, 0, 7, 6, 5; none at all at 63 bytes,
+     where the empty `argv[0]` then follows the path's own NUL directly); with it empty,
+     exactly one more. So the pointer size is read from the process's
+     own record (`P_LP64`), and the record's one reading is the one whose padding is that
+     alignment: the NULs beyond it are empty leading arguments. **A record that fits no
+     alignment** (fewer NULs after the path than it asks) is ambiguous, and an ambiguity is
+     resolved toward not sending: each count of leading empty arguments its NULs may hold
+     (at most `argc`) is a reading; another start's marker under **any** reading is
+     evidence against; a marker of this set ties only when it is under **every** reading
+     (one under some reading only is shown `unverifiable`, never signalled); and it is
+     "cannot be read" only when every reading is cut or empty.
      `EINVAL` is given for another account's process, a zombie, a process not there, and
      one whose task, map or stack is not available (in an exec or an exit, measured); `EIO`
      while an exec replaces its memory (measured): both are "not now", read again while the
@@ -1913,10 +1969,17 @@ TERM gives no event, so this one deadline stays.
    the earlier end does not have it again. **KILL is due a look (50 ms) before the
    deadline**, so that what it ended is seen gone by then; a look that comes late gives
    what is overdue and the end finishes at the deadline. **The deadline bounds the reads
-   too**: it is asked before the processes are listed, before each process's reads, at
-   each step of a walk and its tries, and before every send. A scan past it reads nothing
-   more and lets the leader's lock go; what it reaches unchecked is `unverifiable`, and the
-   outcome says the time ran out and how many listed processes were not looked at. **Whether an end is over is decided on what is read after a moment's
+   too**: it is asked before every read and after every pause: before the processes are
+   listed and between their rows, before each process's reads, before each read of a walk
+   (its rows and its environments, the parent chain's links) and after each of its tries'
+   pauses and the environment's, before every send and again before its last read and its
+   signal, and before each read of the end's last looks (whether everything is gone, and
+   the outcome). A scan past it reads nothing more and lets the leader's lock go; what it
+   reaches unchecked is `unverifiable`, and the outcome says the time ran out and how many
+   listed processes were not looked at. What the end already knows stays (a process seen
+   gone, a held child reaped); what is still open at the deadline is not read again and is
+   `unverifiable` ("the close's time ran out before it was seen ended"). The end finishes on
+   the time read after a look's work, never the time the look began at. **Whether an end is over is decided on what is read after a moment's
    signals**, never before them: a process a moment's new scan found and that lived
    through its signal keeps the end open.
 6. **What is signalled at each of the two moments, marker readable or not** (the user's
@@ -1988,8 +2051,8 @@ computer never take each other's processes.
 
 | System | Environment | Start time |
 |---|---|---|
-| macOS | `sysctl` `KERN_PROCARGS2`, parsed past the arguments, whole or not at all (A4). **A record cut right after its arguments, or one with no variable, is "cannot be read", not "no marker"** (the system withholds its own binaries' environment: N0, `/bin/sleep`, `/bin/sh`; measured on macOS 26 to be exactly that cut) | `proc_pidinfo` |
-| Linux | `/proc/<pid>/environ`, between two reads of `/proc/<pid>/stat` (A4). **A refusal of a process that is not ending is "cannot be read"** (the kernel refuses the read of a process that is not dumpable, the same account's included; it refuses an ending one's and a zombie's the same way, which are "not now"), and so is an empty file whose `stat` shows the environment set and of no length, twice, 10 ms apart | `/proc/<pid>/stat`: a time since the boot, which is why an identity that is written down carries the boot (2.4) |
+| macOS | `sysctl` `KERN_PROCARGS2`, parsed past the arguments (where they begin by the path's alignment to the process's pointer size), whole or not at all (A4). **A record cut right after its arguments, or one with no variable, is "cannot be read", not "no marker"** (the system withholds its own binaries' environment: N0, `/bin/sleep`, `/bin/sh`; measured on macOS 26 to be exactly that cut) | `proc_pidinfo` |
+| Linux | `/proc/<pid>/environ`, between two reads of `/proc/<pid>/stat` (A4). **A refusal of a process that is not ending is "cannot be read"** (the kernel refuses the read of a process that is not dumpable, the same account's included; it refuses an ending one's and a zombie's the same way, which are "not now"), and so is an empty file whose `stat` shows the environment set and of no length (A4's stated limit: an exec shows that too for a moment, and the close reads it again at each send) | `/proc/<pid>/stat`: a time since the boot, which is why an identity that is written down carries the boot (2.4) |
 
 A start time is kept and compared whole, in the unit of 4.3, never rounded to a second:
 two processes that started within one second are two.

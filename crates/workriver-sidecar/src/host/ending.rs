@@ -160,7 +160,7 @@ pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::S
             set.signal(table, sig);
         }
         let gone = set.gone(table);
-        if end.finish(now, gone, true).is_some() {
+        if end.finish(Instant::now().max(now), gone, true).is_some() {
             return (set.outcome(table), exit);
         }
         now = wait(end.next_due().saturating_duration_since(now).min(TICK));

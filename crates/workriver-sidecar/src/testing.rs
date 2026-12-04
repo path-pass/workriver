@@ -790,8 +790,20 @@ pub mod program {
         let mut lines = Vec::new();
         let mut tools = Vec::new();
         fifo(&stop);
+        // The ledger, `<FAKE_SPAWNED>.ledger`: a line `k shape` written whole before shape `k` is
+        // started, made `k shape pid start` once it is; so every start is in it before it is
+        // made, and a test's guard reads exactly the manifests it names.
+        let ledger = format!("{spawned}.ledger");
+        let mut started: Vec<String> = Vec::new();
+        let publish = |rows: &[String]| {
+            let tmp = format!("{ledger}.tmp");
+            std::fs::write(&tmp, rows.join("\n")).unwrap();
+            std::fs::rename(&tmp, &ledger).unwrap();
+        };
         for (k, shape) in shapes.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate() {
             let out = format!("{spawned}.{k}");
+            started.push(format!("{k} {shape}"));
+            publish(&started);
             let mut c = Command::new(&me);
             c.arg("--shape").arg(shape).arg(&stop).arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             match shape {
@@ -810,15 +822,26 @@ pub mod program {
                 _ => {}
             }
             let mut child = c.spawn().unwrap();
+            // Its start, read while it is held unreaped.
+            let at = crate::process::start(child.id()).map_or_else(|| "?".to_string(), |s| s.to_string());
+            *started.last_mut().expect("pushed just now") = format!("{k} {shape} {} {at}", child.id());
+            publish(&started);
             let until = Instant::now() + Duration::from_secs(10);
-            while !Path::new(&out).exists() && Instant::now() < until {
+            while !settled(&out) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(5));
             }
             if matches!(shape, "far" | "second" | "both:agent" | "both:tag") {
                 // The middle process: it exits once its child is made, which then has parent 1.
                 let _ = child.wait();
             }
-            for l in std::fs::read_to_string(&out).unwrap_or_default().lines() {
+            // A manifest missing, unreadable or empty names no identity: a line that fails the
+            // test, never one left out.
+            let text = match std::fs::read_to_string(&out) {
+                Ok(t) if !t.trim().is_empty() => t,
+                Ok(_) => format!("{shape}-empty ? ?"),
+                Err(e) => format!("{shape}-unread({}) ? ?", e.kind()),
+            };
+            for l in text.lines() {
                 let mut w = l.split_whitespace();
                 let (Some(role), Some(pid), Some(start)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next().and_then(|s| s.parse::<u64>().ok())) else { continue };
                 if role.ends_with('!') {
@@ -841,6 +864,11 @@ pub mod program {
         std::fs::write(&tmp, lines.join("\n")).unwrap();
         std::fs::rename(&tmp, &spawned).unwrap();
         tools
+    }
+
+    /// Whether a shape's manifest is written and names no start still being made.
+    fn settled(path: &str) -> bool {
+        std::fs::read_to_string(path).is_ok_and(|t| !t.contains("-starting "))
     }
 
     /// Another start's markers beside this process's own (`WORKRIVER_AGENT`): another agent of
@@ -882,13 +910,29 @@ pub mod program {
             std::fs::write(&tmp, text.join("\n")).unwrap();
             std::fs::rename(&tmp, &out).unwrap();
         };
+        // Before each process this one makes, its manifest names what it made so far and the
+        // one being made, which names no identity: a shape that fails between the two leaves a
+        // manifest that fails the test, never one without that start.
+        let so_far: std::cell::RefCell<Vec<(String, u32)>> = Default::default();
+        let pending = |role: &str| {
+            if out == "-" {
+                return;
+            }
+            let mut text: Vec<String> = so_far.borrow().iter().map(|(r, p)| format!("{r} {p} {}", start_of(*p).map_or_else(|| "?".to_string(), |s| s.to_string()))).collect();
+            text.push(format!("{role}-starting ? ?"));
+            let tmp = format!("{out}.tmp");
+            std::fs::write(&tmp, text.join("\n")).unwrap();
+            std::fs::rename(&tmp, &out).unwrap();
+        };
         // A process under this one that only waits, the environment changed by `env`.
         let under = |role: &str, env: &dyn Fn(&mut Command)| {
             let mut c = Command::new(&me);
             c.arg("--shape").arg(role).arg(&stop).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             env(&mut c);
+            pending(role);
             let pid = c.spawn().unwrap().id();
             made.borrow_mut().insert(pid, crate::process::start(pid));
+            so_far.borrow_mut().push((format!("{role}-made"), pid));
             pid
         };
         let pid = std::process::id();
@@ -940,11 +984,12 @@ pub mod program {
                     _ => "far",
                 };
                 let sub = format!("{out}.{next}");
+                pending(next);
                 let mut c = Command::new(&me);
                 c.arg("--shape").arg(next).arg(&stop).arg(&sub).env(MARKER, &tag).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
                 let mut child = c.spawn().unwrap();
                 let until = Instant::now() + Duration::from_secs(10);
-                while !Path::new(&sub).exists() && Instant::now() < until {
+                while !settled(&sub) && Instant::now() < until {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 if next == "far" {
@@ -1017,6 +1062,7 @@ pub mod program {
                     // SAFETY: a group of its own, in the session it is in.
                     unsafe { libc::setpgid(0, 0) };
                 }
+                pending("hidden");
                 let p = hidden_under(&stop);
                 made.borrow_mut().insert(p, crate::process::start(p));
                 let (a, b) = (format!("{name}!"), format!("{name}-under!"));

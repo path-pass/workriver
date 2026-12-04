@@ -36,6 +36,8 @@ struct Inner {
     /// How many more reads of each one's environment the system cannot show (macOS's
     /// `EINVAL` for a listed process, an exec or an exit).
     unavailable_envs: HashMap<u32, usize>,
+    /// Processes whose environment one read gives under several readings (macOS's record).
+    readings: HashMap<u32, Vec<HashMap<String, String>>>,
     sends: Vec<(u32, libc::c_int)>,
     /// Called with the target after its hold is taken and before it is read again.
     after_hold: Option<Hook>,
@@ -44,11 +46,16 @@ struct Inner {
     trace: Vec<String>,
     /// Changes made to the table right after a named call returned its answer, once.
     at: Vec<(String, Hook)>,
+    /// How long each call takes, and when each in the trace ended.
+    slow: std::time::Duration,
+    times: Vec<std::time::Instant>,
 }
 
 /// Puts a call into the trace, after its answer was taken, and makes the changes named for it
 /// (the first waiting for that call, which is then spent).
 fn mark(i: &mut Inner, what: String) {
+    std::thread::sleep(i.slow);
+    i.times.push(std::time::Instant::now());
     if let Some(n) = i.at.iter().position(|(k, _)| *k == what) {
         let (_, mut h) = i.at.remove(n);
         h(&mut i.procs, 0);
@@ -64,7 +71,7 @@ pub struct Scripted {
 
 impl Scripted {
     pub fn new(boot: &str) -> Scripted {
-        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), unavailable_envs: HashMap::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new() };
+        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), unavailable_envs: HashMap::new(), readings: HashMap::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new(), slow: std::time::Duration::ZERO, times: Vec::new() };
         Scripted { inner: Arc::new(Mutex::new(inner)) }
     }
 
@@ -113,6 +120,13 @@ impl Scripted {
 
     /// The next `reads` reads of `pid`'s environment are "could not be shown now"
     /// ([`Env::Unavailable`]); `usize::MAX`, every one.
+    /// The environment of `pid` read under each of `readings` at once, as a record that does
+    /// not say where its arguments end gives it ([`Env::Readings`]).
+    pub fn readings(&self, pid: u32, readings: &[&[(&str, &str)]]) {
+        let r = readings.iter().map(|vars| vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()).collect();
+        self.with(|i| i.readings.insert(pid, r));
+    }
+
     pub fn unavailable_env(&self, pid: u32, reads: usize) {
         self.with(|i| i.unavailable_envs.insert(pid, reads));
     }
@@ -153,6 +167,16 @@ impl Scripted {
     }
 
     /// Changes the table right after the next call `call` (as the trace names it) returned.
+    /// Each call takes `d` from now on.
+    pub fn slow(&self, d: std::time::Duration) {
+        self.with(|i| i.slow = d);
+    }
+
+    /// The calls that ended after `t`.
+    pub fn calls_after(&self, t: std::time::Instant) -> Vec<String> {
+        self.with(|i| i.trace.iter().zip(&i.times).filter(|(_, at)| **at > t).map(|(w, _)| w.clone()).collect())
+    }
+
     pub fn at(&self, call: &str, hook: Hook) {
         self.with(|i| i.at.push((call.to_string(), hook)));
     }
@@ -172,9 +196,11 @@ impl Table for Scripted {
         })
     }
 
-    fn list(&self) -> io::Result<Vec<Row>> {
+    fn list(&self, by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
         self.with(|i| {
-            let r = if i.unlisted { Err(io::Error::other("the table cannot be listed")) } else { Ok(i.procs.values().filter(|p| p.row.mine).map(|p| p.row.clone()).collect()) };
+            let r = if by.is_some_and(|b| std::time::Instant::now() >= b) {
+                Err(io::Error::other(super::table::LATE))
+            } else if i.unlisted { Err(io::Error::other("the table cannot be listed")) } else { Ok(i.procs.values().filter(|p| p.row.mine).map(|p| p.row.clone()).collect()) };
             mark(i, "list".into());
             r
         })
@@ -199,6 +225,11 @@ impl Table for Scripted {
                 }
                 None => Env::Gone,
                 Some(p) if p.row.exited => Env::Gone,
+                Some(_) if i.readings.contains_key(&pid) => {
+                    let mut r: Vec<Vec<Option<String>>> = i.readings[&pid].iter().map(|e| names.iter().map(|n| e.get(*n).cloned()).collect()).collect();
+                    r.dedup();
+                    if r.len() == 1 { Env::Values(r.remove(0)) } else { Env::Readings(r) }
+                }
                 Some(p) => match &p.env {
                     None => Env::Unreadable,
                     Some(e) if e.is_empty() => Env::Unreadable,

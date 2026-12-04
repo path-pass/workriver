@@ -922,15 +922,21 @@ impl Ws {
 
     /// Whether the daemon's end of the connection shows within `within` to a peer that uses it
     /// as a sidecar does: a ping now and then (a closed connection may show nothing to a peer
-    /// that only waits to read, measured on macOS's loopback for more than 20 s).
+    /// that only waits to read, measured on macOS's loopback for more than 20 s). Only the
+    /// peer's close, or a send the transport refuses, shows it: a send still waiting when the
+    /// one bound runs out shows nothing, and the wait fails.
     fn closed_when_used(&mut self, within: Duration) -> bool {
         use futures_util::SinkExt as _;
         let end = Instant::now() + within;
         while Instant::now() < end {
             let s = &mut self.s;
-            let pinged = self.rt.block_on(async { tokio::time::timeout(BOUND, s.send(tokio_tungstenite::tungstenite::Message::Ping(Vec::new().into()))).await.is_ok_and(|r| r.is_ok()) });
-            if !pinged {
-                return true;
+            let left = end.saturating_duration_since(Instant::now());
+            match self.rt.block_on(async { tokio::time::timeout(left, s.send(tokio_tungstenite::tungstenite::Message::Ping(Vec::new().into()))).await }) {
+                // The transport refused the ping: the connection is closed.
+                Ok(Err(_)) => return true,
+                Ok(Ok(())) => {}
+                // Still waiting when the bound ran out: no close was seen.
+                Err(_) => return false,
             }
             if let Next::Closed = self.next(Duration::from_millis(200).min(end.saturating_duration_since(Instant::now()))) {
                 return true;

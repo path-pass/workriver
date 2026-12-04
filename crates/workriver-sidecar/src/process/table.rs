@@ -62,6 +62,10 @@ pub enum Var {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Env {
     Values(Vec<Option<String>>),
+    /// The values under each reading of one read that admits more than one, which differ
+    /// (macOS: a record that does not say where its arguments end, [`procargs`]). **A value
+    /// is a tie only under every reading, and evidence against under any** ([`Env::seen`]).
+    Readings(Vec<Vec<Option<String>>>),
     Unreadable,
     Gone,
     Failed(String),
@@ -72,10 +76,37 @@ pub enum Env {
 }
 
 impl Env {
+    /// Every value the `i`-th name has under any reading: what may be evidence against.
+    pub fn seen(&self, i: usize) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let all: Vec<&Vec<Option<String>>> = match self {
+            Env::Values(v) => vec![v],
+            Env::Readings(r) => r.iter().collect(),
+            _ => Vec::new(),
+        };
+        for v in all {
+            if let Some(Some(x)) = v.get(i)
+                && !out.contains(x)
+            {
+                out.push(x.clone());
+            }
+        }
+        out
+    }
+
     /// The answer for the `i`-th name asked.
     pub fn var(&self, i: usize) -> Var {
         match self {
             Env::Values(v) => v.get(i).cloned().flatten().map_or(Var::Absent, Var::Value),
+            // The same under every reading, or no answer.
+            Env::Readings(r) => {
+                let first = r.first().and_then(|v| v.get(i)).cloned().flatten();
+                if r.iter().all(|v| v.get(i).cloned().flatten() == first) {
+                    first.map_or(Var::Absent, Var::Value)
+                } else {
+                    Var::Failed("its arguments' record admits readings that differ on it".into())
+                }
+            }
             Env::Unreadable => Var::Unreadable,
             Env::Gone => Var::Gone,
             Env::Failed(e) | Env::Unavailable(e) => Var::Failed(e.clone()),
@@ -140,8 +171,9 @@ pub trait Table: Send + Sync {
     /// This run of the machine's name (A3): Linux `/proc/sys/kernel/random/boot_id`, macOS
     /// `kern.bootsessionuuid`. Never the boot time.
     fn boot(&self) -> io::Result<String>;
-    /// Every process of this account.
-    fn list(&self) -> io::Result<Vec<Row>>;
+    /// Every process of this account; an error once `by` has passed, before the next row is
+    /// read.
+    fn list(&self, by: Option<std::time::Instant>) -> io::Result<Vec<Row>>;
     /// One process, read again; none when no process has that pid.
     fn row(&self, pid: u32) -> io::Result<Option<Row>>;
     /// The variables `names` of one process, from one read of its environment.
@@ -160,6 +192,9 @@ pub trait Table: Send + Sync {
     /// One signal to a child this process holds unreaped: its pid names nothing else.
     fn signal_child(&self, pid: u32, sig: libc::c_int) -> io::Result<bool>;
 }
+
+/// Said of what the close's time ran out on, before it was read or checked.
+pub(crate) const LATE: &str = "the close's time ran out before it was checked";
 
 /// The machine's own table.
 #[derive(Clone, Copy, Debug, Default)]
@@ -185,9 +220,12 @@ impl Table for System {
         boot()
     }
 
-    fn list(&self) -> io::Result<Vec<Row>> {
+    fn list(&self, by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
         let mut rows = Vec::new();
         for pid in pids()? {
+            if by.is_some_and(|b| std::time::Instant::now() >= b) {
+                return Err(io::Error::other(LATE));
+            }
             if let Some(r) = self.row(pid)?.filter(|r| r.mine) {
                 rows.push(r);
             }
@@ -201,13 +239,17 @@ impl Table for System {
 
     fn env(&self, pid: u32, names: &[&str]) -> Env {
         let wants: Vec<String> = names.iter().map(|n| format!("{n}=")).collect();
-        let mut values = vec![None; names.len()];
-        let read = environment(pid, &mut |v| {
+        // The values under each reading of the one read.
+        let mut readings: Vec<Vec<Option<String>>> = Vec::new();
+        let read = environment(pid, &mut |k, v| {
+            while readings.len() <= k {
+                readings.push(vec![None; names.len()]);
+            }
             for (i, w) in wants.iter().enumerate() {
-                if values[i].is_none()
+                if readings[k][i].is_none()
                     && let Some(rest) = v.strip_prefix(w.as_bytes())
                 {
-                    values[i] = Some(String::from_utf8_lossy(rest).into_owned());
+                    readings[k][i] = Some(String::from_utf8_lossy(rest).into_owned());
                 }
             }
         });
@@ -219,7 +261,11 @@ impl Table for System {
             Err(e) => Err(e),
         };
         match read {
-            Ok(()) => Env::Values(values),
+            Ok(n) => {
+                readings.resize(n.max(1), vec![None; names.len()]);
+                readings.dedup();
+                if readings.len() == 1 { Env::Values(readings.remove(0)) } else { Env::Readings(readings) }
+            }
             Err(Refusal::Refused) => match there() {
                 Ok(true) => Env::Unreadable,
                 Ok(false) => Env::Gone,
@@ -404,7 +450,32 @@ fn row(pid: u32) -> io::Result<Option<Row>> {
         Err(e) => return Err(e),
     };
     let s = stat(&bytes).ok_or_else(|| io::Error::other(format!("/proc/{pid}/stat makes no sense")))?;
-    Ok(Some(Row { pid, start: s.ticks * 1_000_000 / procfs::ticks_per_second(), parent: s.parent, group: s.group, session: s.session, exited: s.exited, mine: owner == me() }))
+    // A zombie leader is the process's end only when no other thread of it runs: a leader
+    // that exited while another thread runs shows `Z` too (measured), and the process lives.
+    let threads = if s.exited {
+        match std::fs::read(format!("{dir}/status")) {
+            Ok(b) => Some(threads(&b).ok_or_else(|| io::Error::other(format!("/proc/{pid}/status names no count of threads")))?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    } else {
+        None
+    };
+    Ok(Some(Row { pid, start: s.ticks * 1_000_000 / procfs::ticks_per_second(), parent: s.parent, group: s.group, session: s.session, exited: exited(&s, threads), mine: owner == me() }))
+}
+
+/// Whether a Linux process has ended, by its leader's `stat` and, for a leader that is a
+/// zombie, the count of its threads (`/proc/<pid>/status`): `X`; or `Z` with no other thread.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn exited(s: &Stat, threads: Option<u64>) -> bool {
+    s.exited && threads.is_none_or(|n| n <= 1)
+}
+
+/// The `Threads:` count of a Linux `/proc/<pid>/status`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn threads(status: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(status).ok()?;
+    text.lines().find_map(|l| l.strip_prefix("Threads:")).and_then(|n| n.trim().parse().ok())
 }
 
 /// The fields of a Linux `/proc/<pid>/stat` that a row takes.
@@ -458,10 +529,12 @@ const PF_KTHREAD: u64 = 0x0020_0000;
 /// account's) and for one with no memory (ending, a zombie, a kernel thread); `PF_EXITING`
 /// is set before its memory goes and stays. **An empty read is an empty environment only if
 /// its `stat` shows the environment's strings set and of no length** (`env_start ==
-/// env_end != 0`), and only if a second look shows the same ([`EnvironLook::Empty`]): an exec gives
-/// an empty read before its tables are written (the fields 0), and for a moment while they
-/// are (the fields equal, then apart); an ending process gives one once its memory goes.
-/// Anything that can be one of these is "not now", never an answer.
+/// env_end != 0`): an exec gives an empty read before its tables are written (the fields 0),
+/// and for a moment while they are (the fields equal, then apart); an ending process gives
+/// one once its memory goes. Anything that can be one of these is "not now", never an
+/// answer. **That moment of an exec cannot be told from an empty environment by anything
+/// it shows** (A4's stated limit): no pause proves it; the close reads it again at each
+/// send, and only what is empty at each of its reads stays so.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn environ_look(read: &io::Result<Vec<u8>>, before: Option<&Stat>, after: Option<&Stat>) -> EnvironLook {
     let ending = |s: &Stat| s.exited || s.ending;
@@ -488,23 +561,12 @@ pub(crate) fn environ_look(read: &io::Result<Vec<u8>>, before: Option<&Stat>, af
     }
 }
 
-/// What a second look at an environment that read empty says (Linux): empty again, of the
-/// same process, is an empty environment (a refusal, A4); anything else is "not now".
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn second_look(first: Option<&Stat>, again: &EnvironLook, then: Option<&Stat>) -> Refusal {
-    match (again, first, then) {
-        (EnvironLook::Empty, Some(f), Some(t)) if f.ticks == t.ticks => Refusal::Refused,
-        (EnvironLook::Values, ..) => Refusal::Unavailable("it read empty, then not: it changed between".into()),
-        (other, ..) => Refusal::Unavailable(format!("it read empty, then: {other:?}")),
-    }
-}
-
 /// What [`environ_look`] tells.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) enum EnvironLook {
     Values,
-    /// Empty, as an empty environment shows: to be looked at once more.
+    /// Empty, as an empty environment shows (and an exec for a moment, A4's limit).
     Empty,
     Refused,
     NotNow(String),
@@ -561,49 +623,84 @@ pub fn refusal(errno: Option<i32>, text: String) -> Refusal {
 }
 
 /// The variables of a macOS `KERN_PROCARGS2` record of `got` bytes, read into a buffer of
-/// `room` bytes, or why there are none. The record: `argc` (four bytes), the executable's
+/// `room` bytes, of a process whose pointers are `pointer` bytes, under each reading the
+/// record admits, or why there are none. The record: `argc` (four bytes), the executable's
 /// path ended by a NUL and padded with NULs, `argc` arguments each ended by a NUL, then, for
 /// a process whose environment is shown, the environment's variables and the rest of the
 /// strings the system puts there. **The system withholds an environment by cutting the
 /// record right after the last argument** (`sysctl_procargsx`, `omit_env_vars`: a restricted
 /// process, such as the system's own binaries, read by another), and that shape is the only
 /// refusal; a whole record with no variable is an empty environment, the same answer (A4).
-/// Anything short of the whole frame is a failed read: a record that filled its buffer
-/// (the system then gives the end of the region and loses its start), a negative `argc`, a
-/// path or an argument without its NUL.
+///
+/// **An empty argument right after the path is a NUL like the padding's**, so the record
+/// alone does not say where the arguments begin. The padding is the system's alignment of
+/// the path to the process's pointer size (`exec_extract_strings`, and measured: sidecar.md
+/// 6.0, A4): the one reading whose padding is that is the record's. A record that fits no
+/// such reading (fewer NULs than the alignment asks) is read every way it admits: each count
+/// of leading empty arguments the NULs after the path may hold, at most `argc`. Every
+/// reading is returned, each its variables (none for one cut or empty); only when every
+/// reading is cut or empty is it a refusal.
+///
+/// Anything short of the whole frame is a failed read: a record that filled its buffer (the
+/// system then gives the end of the region and loses its start), a negative `argc`, a path
+/// without its NUL, or arguments that no reading can end.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn procargs(bytes: &[u8], room: usize) -> Result<Vec<&[u8]>, Refusal> {
+pub(crate) fn procargs(bytes: &[u8], room: usize, pointer: usize) -> Result<Vec<Vec<&[u8]>>, Refusal> {
     let bad = |why: &str| Refusal::Failed(format!("its arguments' record of {} bytes is not whole: {why}", bytes.len()));
     if bytes.len() >= room {
         return Err(bad("it filled its buffer and may have been cut"));
     }
-    let (argc, mut rest) = bytes.split_first_chunk::<4>().ok_or_else(|| bad("no count of arguments"))?;
+    let (argc, rest) = bytes.split_first_chunk::<4>().ok_or_else(|| bad("no count of arguments"))?;
     let argc = usize::try_from(i32::from_ne_bytes(*argc)).map_err(|_| bad("a negative count of arguments"))?;
-    // The path, its NUL and the NULs that pad it, as the system counts them.
-    let end = rest.iter().position(|b| *b == 0).ok_or_else(|| bad("the executable's path has no end"))?;
-    rest = &rest[end..];
-    let pad = rest.iter().position(|b| *b != 0).unwrap_or(rest.len());
-    rest = &rest[pad..];
-    for k in 0..argc {
-        let end = rest.iter().position(|b| *b == 0).ok_or_else(|| bad(&format!("argument {} of {argc} has no end", k + 1)))?;
-        rest = &rest[end + 1..];
+    let path = rest.iter().position(|b| *b == 0).ok_or_else(|| bad("the executable's path has no end"))?;
+    let after = &rest[path + 1..];
+    // The NULs after the path's own: its padding, then any empty leading arguments.
+    let nuls = after.iter().position(|b| *b != 0).unwrap_or(after.len());
+    let aligned = (pointer.max(1) - (path + 1) % pointer.max(1)) % pointer.max(1);
+    let pads: Vec<usize> = if aligned <= nuls { vec![aligned] } else { (nuls - nuls.min(argc)..=nuls).collect() };
+    let mut readings: Vec<Vec<&[u8]>> = Vec::new();
+    let mut shown = false;
+    let mut why = None;
+    for pad in pads {
+        // The arguments from the end of this padding, each ended by its NUL.
+        let mut r = &after[pad..];
+        let mut whole = true;
+        for k in 0..argc {
+            match r.iter().position(|b| *b == 0) {
+                Some(end) => r = &r[end + 1..],
+                None => {
+                    why.get_or_insert(format!("argument {} of {argc} has no end", k + 1));
+                    whole = false;
+                    break;
+                }
+            }
+        }
+        if !whole {
+            continue;
+        }
+        // Cut right after the arguments: withheld; else its variables, none for an empty
+        // environment.
+        let vars: Vec<&[u8]> = r.split(|&b| b == 0).take_while(|s| !s.is_empty()).collect();
+        shown |= !vars.is_empty();
+        if !readings.contains(&vars) {
+            readings.push(vars);
+        }
     }
-    // Cut right after the arguments: withheld.
-    if rest.is_empty() {
+    if readings.is_empty() {
+        return Err(bad(why.as_deref().unwrap_or("no reading of its arguments")));
+    }
+    // Every reading cut or empty: withheld, or empty, which is the same (A4).
+    if !shown {
         return Err(Refusal::Refused);
     }
-    let vars: Vec<&[u8]> = rest.split(|&b| b == 0).take_while(|s| !s.is_empty()).collect();
-    // A whole record with no variable: an empty environment, which is the same (A4).
-    if vars.is_empty() {
-        return Err(Refusal::Refused);
-    }
-    Ok(vars)
+    Ok(readings)
 }
 
-/// Each variable of `pid`'s environment, as `NAME=value` bytes, given to `each`, from one
-/// read; or why there are none ([`refusal`], [`procargs`]).
+/// Each variable of `pid`'s environment, as `NAME=value` bytes, given to `each` with the
+/// reading it is of, from one read; how many readings; or why there are none ([`refusal`],
+/// [`procargs`]).
 #[cfg(target_os = "macos")]
-fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
+fn environment(pid: u32, each: &mut dyn FnMut(usize, &[u8])) -> Result<usize, Refusal> {
     let failed = || {
         let e = io::Error::last_os_error();
         refusal(e.raw_os_error(), e.to_string())
@@ -626,6 +723,13 @@ fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
         })
         .clone()
         .map_err(Refusal::Failed)?;
+    // The process's pointer size, which its record's padding is aligned to: its own record
+    // says whether it is a 64-bit process.
+    let pointer = match pointer(pid) {
+        Ok(Some(p)) => p,
+        Ok(None) => return Err(Refusal::NotThere(format!("no process {pid}"))),
+        Err(e) => return Err(refusal(e.raw_os_error(), e.to_string())),
+    };
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
     let mut bytes = vec![0u8; room];
     let mut len = room;
@@ -634,39 +738,54 @@ fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
         return Err(failed());
     }
     bytes.truncate(len);
-    procargs(&bytes, room)?.into_iter().for_each(|s| each(s));
-    Ok(())
+    let readings = procargs(&bytes, room, pointer)?;
+    for (k, vars) in readings.iter().enumerate() {
+        vars.iter().for_each(|s| each(k, s));
+    }
+    Ok(readings.len())
 }
 
-/// The time between the two looks at an environment that read empty (Linux): an exec's
-/// tables are written within it (measured: always, in 1300 rounds).
-#[cfg(target_os = "linux")]
-const SECOND_LOOK: std::time::Duration = std::time::Duration::from_millis(10);
+/// `P_LP64` of `<sys/proc.h>`: a process of 64-bit pointers.
+#[cfg(target_os = "macos")]
+const P_LP64: i32 = 0x0000_0004;
+
+/// The size of `pid`'s pointers (macOS), by its record's `P_LP64`; none for no such process.
+#[cfg(target_os = "macos")]
+fn pointer(pid: u32) -> io::Result<Option<usize>> {
+    let mut mib: [libc::c_int; 4] = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid as libc::c_int];
+    // SAFETY: a plain C struct that sysctl fills; zeroed is a valid value of it.
+    let mut info: libproc::kinfo::KinfoProc = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of::<libproc::kinfo::KinfoProc>();
+    // SAFETY: the buffer and its size are this struct's own.
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 4, std::ptr::addr_of_mut!(info).cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if size == 0 || info.kp_proc.p_pid as u32 != pid {
+        return Ok(None);
+    }
+    Ok(Some(if info.kp_proc.p_flag & P_LP64 != 0 { 8 } else { 4 }))
+}
 
 #[cfg(target_os = "linux")]
-fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
+fn environment(pid: u32, each: &mut dyn FnMut(usize, &[u8])) -> Result<usize, Refusal> {
     let stat = || -> Option<Stat> { std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| stat(&b)) };
     let once = || {
         let before = stat();
         let read = std::fs::read(format!("/proc/{pid}/environ"));
         let after = stat();
         let look = environ_look(&read, before.as_ref(), after.as_ref());
-        (read, look, after)
+        (read, look)
     };
-    let (read, look, after) = once();
+    let (read, look) = once();
     match look {
         EnvironLook::Values => {
             let bytes = read.expect("values are of a read that worked");
-            bytes.split(|&b| b == 0).filter(|s| !s.is_empty()).for_each(|s| each(s));
-            Ok(())
+            bytes.split(|&b| b == 0).filter(|s| !s.is_empty()).for_each(|s| each(0, s));
+            Ok(1)
         }
-        // An empty environment, if a second look shows it again, of the same process.
-        EnvironLook::Empty => {
-            std::thread::sleep(SECOND_LOOK);
-            let (_, again, then) = once();
-            Err(second_look(after.as_ref(), &again, then.as_ref()))
-        }
-        EnvironLook::Refused => Err(Refusal::Refused),
+        // An empty environment, as this read shows it: the close reads it again at each
+        // send (A4's stated limit).
+        EnvironLook::Empty | EnvironLook::Refused => Err(Refusal::Refused),
         EnvironLook::NotNow(why) => Err(Refusal::Unavailable(why)),
         EnvironLook::NotThere(why) => Err(Refusal::NotThere(why)),
         EnvironLook::Failed(why) => Err(Refusal::Failed(why)),
@@ -674,7 +793,7 @@ fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn environment(_: u32, _: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
+fn environment(_: u32, _: &mut dyn FnMut(usize, &[u8])) -> Result<usize, Refusal> {
     Err(Refusal::Failed("no process environment on this system".into()))
 }
 

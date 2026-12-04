@@ -1051,15 +1051,40 @@ impl Drop for Shapes {
             let _ = f.write_all(&[b'\n'; 64]);
         }
         // What the shapes wrote they started, though the script's list was never read: with
-        // the start recorded then, never one read from the number now.
-        // A file that cannot be read, a line without sense or without a start: a process the
-        // test cannot identify, which fails it; never left out.
+        // the start recorded then, never one read from the number now. Exactly the manifests
+        // the script's ledger names (written before each start, so no ledger: nothing was
+        // started); each start in it, and each manifest it names, read: one missing,
+        // unreadable or empty, a line without sense or without a start, is a process the test
+        // cannot identify, which fails it; never left out.
         let mut procs = self.procs.clone();
-        for k in 0.. {
+        let ledger = format!("{}.ledger", self.list.display());
+        let entries = match std::fs::read_to_string(&ledger) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                unknown(format!("{ledger} cannot be read: {e}"));
+                String::new()
+            }
+        };
+        for entry in entries.lines() {
+            let w: Vec<&str> = entry.split_whitespace().collect();
+            let Some(k) = w.first().and_then(|k| k.parse::<usize>().ok()) else {
+                unknown(format!("a line of {ledger} names no shape: {entry:?}"));
+                continue;
+            };
+            match (w.get(2).and_then(|p| p.parse::<u32>().ok()), w.get(3).and_then(|s| s.parse::<u64>().ok())) {
+                (Some(pid), Some(start)) => {
+                    procs.entry(format!("shape#{k}")).or_insert((pid, start));
+                }
+                _ => unknown(format!("shape {k} was being started and was not recorded: {entry:?}")),
+            }
             let path = format!("{}.{k}", self.list.display());
             let text = match std::fs::read_to_string(&path) {
-                Ok(t) => t,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Ok(t) if !t.trim().is_empty() => t,
+                Ok(_) => {
+                    unknown(format!("{path} is empty"));
+                    continue;
+                }
                 Err(e) => {
                     unknown(format!("{path} cannot be read: {e}"));
                     continue;
@@ -1099,13 +1124,39 @@ fn a_guard_never_ends_a_process_it_only_remembers() {
     for (k, line) in [format!("own! {}", decoy.id()), format!("command! {} ?", decoy.id())].iter().enumerate() {
         std::fs::write(format!("{}.{k}", list.display()), line).unwrap();
     }
+    // The ledger names both shapes, their own starts not recorded either.
+    std::fs::write(format!("{}.ledger", list.display()), "0 own\n1 command").unwrap();
     drop(Shapes { stop: PathBuf::from(format!("{}.stop", list.display())), list, procs: Default::default() });
     let alive = decoy.try_wait().unwrap().is_none();
     let _ = decoy.kill();
     let _ = decoy.wait();
     let left = left_made();
     assert!(alive, "the guard ended a process it only remembered by number");
-    assert_eq!(left.iter().filter(|w| w.contains("could not be identified")).count(), 2, "{left:?}");
+    assert_eq!(left.iter().filter(|w| w.contains("could not be identified")).count(), 4, "{left:?}");
+}
+
+/// The guard reads exactly the manifests the ledger names: one that is missing, one that is
+/// empty, and a ledger line of a start not recorded each fail the check after it, whatever
+/// comes after a gap; and a ledger that cannot be read is said once, never a loop.
+fn a_guard_accounts_for_every_manifest_its_ledger_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let list = tmp.path().join("spawned");
+    std::fs::write(format!("{}.ledger", list.display()), "0 own\n1 quiet\n2 other").unwrap();
+    // 0 missing, 1 empty, 2 there (naming nothing that runs).
+    std::fs::write(format!("{}.1", list.display()), "").unwrap();
+    std::fs::write(format!("{}.2", list.display()), "other 999999 1").unwrap();
+    drop(Shapes { stop: PathBuf::from(format!("{}.stop", list.display())), list: list.clone(), procs: Default::default() });
+    let left = left_made();
+    for what in ["spawned.0 cannot be read", "spawned.1 is empty", "shape 0 was being started", "shape 2 was being started"] {
+        assert!(left.iter().any(|w| w.contains(what)), "{what}: {left:?}");
+    }
+    // A ledger that is a directory: said once.
+    let bad = tmp.path().join("bad");
+    std::fs::create_dir_all(format!("{}.ledger", bad.display())).unwrap();
+    drop(Shapes { stop: PathBuf::from(format!("{}.stop", bad.display())), list: bad, procs: Default::default() });
+    let left = left_made();
+    assert_eq!(left.iter().filter(|w| w.contains("bad.ledger cannot be read")).count(), 1, "{left:?}");
+    assert_eq!(left.len(), 1, "{left:?}");
 }
 
 /// A shape whose process cannot watch the stop file by itself (macOS: `/bin/sh` on the FIFO)
@@ -1496,7 +1547,7 @@ fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
 /// cannot be read is said, never taken as none.
 fn children() -> Result<Vec<u32>, String> {
     let me = std::process::id();
-    let rows = System.list().map_err(|e| format!("the process table cannot be read: {e}"))?;
+    let rows = System.list(None).map_err(|e| format!("the process table cannot be read: {e}"))?;
     Ok(rows.into_iter().filter(|r| r.parent == me && !r.exited).map(|r| r.pid).collect())
 }
 
@@ -1531,6 +1582,7 @@ fn main() {
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
         ("a_guard_never_ends_a_process_it_only_remembers", a_guard_never_ends_a_process_it_only_remembers),
+        ("a_guard_accounts_for_every_manifest_its_ledger_names", a_guard_accounts_for_every_manifest_its_ledger_names),
         ("a_shape_started_after_its_stop_still_ends", a_shape_started_after_its_stop_still_ends),
         ("a_start_that_fails_ends_the_harness_group", a_start_that_fails_ends_the_harness_group),
         ("a_dead_sidecars_guard_ends_its_reparented_harness", a_dead_sidecars_guard_ends_its_reparented_harness),

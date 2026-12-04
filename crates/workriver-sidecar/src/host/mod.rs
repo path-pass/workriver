@@ -516,7 +516,6 @@ impl Host {
         let Some(e) = self.ending.as_mut() else { return };
         let by = e.deadline();
         let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, None, tied::Moment::Close { leader_lives: false }, None, by)));
-        let left = e.deadline().saturating_duration_since(now.into_std());
         for sig in e.moment(now.into_std()) {
             set.rescan(&System);
             set.signal(&System, sig);
@@ -524,8 +523,10 @@ impl Host {
         // Decided on what is read after this look's signals. With no harness there is
         // no output to wait for.
         let gone = set.gone(&System);
-        if let Some(f) = e.finish(now.into_std(), gone, self.stdout_closed || self.harness.is_none()) {
+        // Finished on the time after this look's work, never the time it began at.
+        if let Some(f) = e.finish(std::time::Instant::now(), gone, self.stdout_closed || self.harness.is_none()) {
             let group = set.outcome(&System);
+            let left = e.deadline().saturating_duration_since(std::time::Instant::now());
             if f.leader.is_some()
                 && let Some(h) = self.harness.take()
             {

@@ -140,8 +140,7 @@ impl Look {
     }
 }
 
-/// Said of what the close's time ran out on.
-const LATE: &str = "the close's time ran out before it was checked";
+use super::table::LATE;
 
 /// Where an entry stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,7 +263,8 @@ fn names(look: &Look) -> Vec<&str> {
 /// ([`Live`]): the walk stops below it then, and never below a number it no longer holds.
 fn walk(table: &dyn Table, look: &Look, leader: Option<&Live>, daemon: Option<&Identity>, boot: &str, id: &Identity, start: bool) -> Walk {
     let names = names(look);
-    let read = |pid: u32| table.row(pid);
+    // Each read asks the close's deadline first: past it, nothing more is read.
+    let read = |pid: u32| if look.late() { Err(std::io::Error::other(LATE)) } else { table.row(pid) };
     let mut row = match read(id.pid) {
         Ok(Some(r)) if !r.exited => r,
         Ok(_) => return Walk::Gone,
@@ -290,9 +290,8 @@ fn walk(table: &dyn Table, look: &Look, leader: Option<&Live>, daemon: Option<&I
         if daemon.is_some_and(|d| d.pid == p && d.start == row.start && d.boot == boot) {
             return Walk::Against(format!("{what} is the daemon"));
         }
-        if let Var::Value(v) = env.var(0)
-            && !look.markers.contains(&v)
-        {
+        // Another start's marker under any reading the read admits (A4).
+        if env.seen(0).iter().any(|v| !look.markers.contains(v)) {
             return Walk::Against(format!("{what} shows another start's marker"));
         }
         let q = row.parent;
@@ -343,6 +342,9 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(10);
 /// close's deadline and [`TRIES`]; still so, a failed read (A4), never a refusal. Gone from
 /// the table, or another start under its pid: gone.
 fn env_settled(table: &dyn Table, look: &Look, pid: u32, start: Option<u64>, names: &[&str]) -> Env {
+    if look.late() {
+        return Env::Failed(LATE.into());
+    }
     let mut env = table.env(pid, names);
     for _ in 1..TRIES {
         if !matches!(env, Env::Unavailable(_)) {
@@ -357,6 +359,9 @@ fn env_settled(table: &dyn Table, look: &Look, pid: u32, start: Option<u64>, nam
             Err(e) => return Env::Failed(format!("its environment could not be shown, and its row cannot be read again: {e}")),
         }
         std::thread::sleep(SETTLE);
+        if look.late() {
+            return Env::Failed(LATE.into());
+        }
         env = table.env(pid, names);
     }
     match env {
@@ -492,15 +497,24 @@ pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, e: &Entry, sig: l
             if !live.as_ref().is_some_and(Live::running) {
                 return Sent::Ended;
             }
+            if look.late() {
+                return Sent::Unverifiable(LATE.into());
+            }
             table.signal_child(id.pid, sig)
         }
         (None, Some(hold)) => {
+            if look.late() {
+                return Sent::Unverifiable(LATE.into());
+            }
             match table.row(id.pid) {
                 Ok(Some(r)) if !r.exited && r.start == id.start && r.mine => {}
                 Ok(Some(r)) if !r.exited && r.start != id.start => return Sent::Unverifiable("its pid names another process now".into()),
                 Ok(Some(r)) if !r.exited => return Sent::Unverifiable("it is not this account's".into()),
                 Ok(_) => return Sent::Ended,
                 Err(e) => return Sent::Unverifiable(format!("it cannot be read again: {e}")),
+            }
+            if look.late() {
+                return Sent::Unverifiable(LATE.into());
             }
             table.signal(&hold, sig)
         }
@@ -522,6 +536,13 @@ fn released(child: &ChildHold) -> Sent {
         _ => Sent::Ended,
     }
 }
+
+/// Said of a process that shows a marker of this set under some reading of its environment
+/// and not under every one.
+const DOUBT: &str = "its environment's record admits readings that differ on its marker: not taken, never signalled";
+
+/// Said of what was still open when the close's time ran out, not read again.
+const LATE_END: &str = "the close's time ran out before it was seen ended";
 
 /// Said of a held child whose wait failed.
 const LOST: &str = "its exit could not be observed: a wait for it failed";
@@ -546,7 +567,10 @@ impl Set {
             return Err(format!("{LATE}: the processes were not listed"));
         }
         let boot = table.boot().map_err(|e| format!("the boot cannot be read: {e}"))?;
-        let rows = table.list().map_err(|e| format!("the processes cannot be listed: {e}"))?;
+        if look.late() {
+            return Err(format!("{LATE}: the processes were not listed"));
+        }
+        let rows = table.list(look.by).map_err(|e| format!("the processes cannot be listed: {e}"))?;
         let by_pid: HashMap<u32, Row> = rows.iter().map(|r| (r.pid, r.clone())).collect();
         let mut set = Set { look, boot, entries: Vec::new(), incomplete: Vec::new() };
         let daemon = set.look.daemon.now();
@@ -597,7 +621,7 @@ impl Set {
                     ties.push(Tie::Held);
                 } else {
                     if h.tree {
-                        match under(&by_pid, table, &mut edges, r.pid, l, h.start) {
+                        match under(&by_pid, table, &mut edges, r.pid, l, h.start, set.look.by) {
                             Ok(true) => ties.push(Tie::Parent),
                             Ok(false) => {}
                             Err(why) => unknown = Some(why),
@@ -620,12 +644,14 @@ impl Set {
             // not be read is no answer: the outcome says so.
             let mut seen = Vec::new();
             let mut listed = String::new();
+            let mut untied = Env::Unreadable;
             if ties.is_empty() && !lost_member && set.look.by_marker {
                 let env = env_settled(table, &set.look, r.pid, Some(r.start), &names);
                 if let Env::Failed(e) = &env {
                     set.note(format!("process {} could not be looked at for a marker: {e}", r.pid));
                 }
                 listed = set.mark(&mut seen, &env);
+                untied = env;
             }
             let id = Identity { pid: r.pid, start: r.start, boot: set.boot.clone() };
             if ties.is_empty() && !lost_member && seen.is_empty() {
@@ -633,6 +659,8 @@ impl Set {
                 // there: shown, never signalled.
                 if let Some(why) = unknown {
                     set.entries.push(Entry::unverifiable(id, Vec::new(), listed, format!("whether it is under the harness could not be read: {why}")));
+                } else if let Some(shown) = set.doubt(&untied) {
+                    set.entries.push(Entry::unverifiable(id, Vec::new(), shown, DOUBT.into()));
                 }
                 continue;
             }
@@ -728,6 +756,19 @@ impl Set {
         listed
     }
 
+    /// What a read whose readings differ shows of this set's markers under some reading and
+    /// not under every one (A4: a tie only under every reading): how it is listed, or none.
+    fn doubt(&self, env: &Env) -> Option<String> {
+        if !matches!(env, Env::Readings(_)) || !self.look.by_marker {
+            return None;
+        }
+        if let Some(v) = env.seen(0).into_iter().find(|v| self.look.markers.contains(v)) {
+            return Some(format!("{MARKER}={v}"));
+        }
+        let (name, value) = self.look.second.as_ref()?;
+        env.seen(1).contains(value).then(|| format!("{name}={value}"))
+    }
+
     /// When nothing could be read: the held child alone, and why (6.0, A4).
     pub fn held_only(look: Look, why: String) -> Set {
         let entries = look.held.iter().map(|h| Set::leader(h, String::new())).collect();
@@ -744,7 +785,7 @@ impl Set {
             self.note(format!("{LATE}: a later moment's processes were not listed"));
             return;
         }
-        let rows = match table.list() {
+        let rows = match table.list(self.look.by) {
             Ok(r) => r,
             Err(e) => {
                 self.note(format!("the processes could not be listed at a later moment: {e}"));
@@ -784,6 +825,12 @@ impl Set {
             }
             let seen = self.mark(&mut ties, &env);
             if seen.is_empty() {
+                if existing.is_none()
+                    && let Some(shown) = self.doubt(&env)
+                {
+                    let id = Identity { pid: r.pid, start: r.start, boot: self.boot.clone() };
+                    self.entries.push(Entry::unverifiable(id, Vec::new(), shown, DOUBT.into()));
+                }
                 continue;
             }
             let id = Identity { pid: r.pid, start: r.start, boot: self.boot.clone() };
@@ -920,6 +967,12 @@ impl Set {
                 }
                 _ => {}
             }
+            // Past the close's deadline nothing more is read: what is still open is shown
+            // unverifiable, with why.
+            if self.look.late() {
+                e.state = State::Unverifiable(LATE_END.into());
+                continue;
+            }
             match table.row(e.id.pid) {
                 Ok(Some(r)) if !r.exited && (r.start == e.id.start || released.is_some()) => all = false,
                 Ok(_) => e.state = State::Ended,
@@ -939,6 +992,7 @@ impl Set {
                 State::Open => match self.by_hold(e) {
                     Some(ChildState::Reaped) => out.ended.push(e.process(None)),
                     Some(ChildState::Lost) => out.unverifiable.push(e.process(Some(LOST.into()))),
+                    _ if self.look.late() => out.unverifiable.push(e.process(Some(LATE_END.into()))),
                     by => match table.row(e.id.pid) {
                         Ok(Some(r)) if !r.exited && (r.start == e.id.start || by.is_some()) => out.alive.push(e.process(None)),
                         Ok(_) => out.ended.push(e.process(None)),
@@ -1003,8 +1057,9 @@ impl Set {
 /// again, then the child read again with the same start and still that parent. `edges`
 /// keeps what each child's link gave. A read that failed, or a chain longer than the walk's
 /// bound, is no answer: why.
-fn under(by_pid: &HashMap<u32, Row>, table: &dyn Table, edges: &mut HashMap<u32, Result<bool, String>>, pid: u32, top: &Live, top_start: Option<u64>) -> Result<bool, String> {
+fn under(by_pid: &HashMap<u32, Row>, table: &dyn Table, edges: &mut HashMap<u32, Result<bool, String>>, pid: u32, top: &Live, top_start: Option<u64>, by: Option<Instant>) -> Result<bool, String> {
     let Some(mut x) = by_pid.get(&pid) else { return Ok(false) };
+    let late = || by.is_some_and(|b| Instant::now() >= b);
     for _ in 0..STEPS {
         let y = x.parent;
         if y <= 1 {
@@ -1018,10 +1073,16 @@ fn under(by_pid: &HashMap<u32, Row>, table: &dyn Table, edges: &mut HashMap<u32,
         let edge = edges
             .entry(x.pid)
             .or_insert_with(|| {
+                if late() {
+                    return Err(LATE.into());
+                }
                 match table.row(y) {
                     Ok(Some(r)) if !r.exited && (!known || r.start == want) => {}
                     Ok(_) => return Ok(false),
                     Err(e) => return Err(format!("an ancestor cannot be read: {e}")),
+                }
+                if late() {
+                    return Err(LATE.into());
                 }
                 match table.row(child.pid) {
                     Ok(Some(r)) => Ok(!r.exited && r.start == child.start && r.parent == y),

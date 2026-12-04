@@ -7,6 +7,7 @@
 //! this process's child (`far`), by a stop file it watches: no test signals a pid it only
 //! remembers.
 
+use crate::launch::MARKER;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -75,6 +76,52 @@ fn role_undumpable() {
     wait_for_stop();
 }
 
+/// A process whose leader (its first thread) has exited while another of its threads runs:
+/// forked from this role, so that its leader is the thread that forked; the other thread
+/// ends the whole process once the stop file exists. Writes the process's pid to the out file.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "a role of the process tests"]
+fn role_leader_gone() {
+    extern "C" fn run(stop: *mut libc::c_void) -> *mut libc::c_void {
+        // SAFETY: a NUL-ended path this process owns; each call touches nothing else.
+        unsafe {
+            for _ in 0..1500 {
+                if libc::access(stop.cast(), libc::F_OK) == 0 {
+                    break;
+                }
+                libc::usleep(20_000);
+            }
+            libc::_exit(0)
+        }
+    }
+    let out = std::env::var(ROLE_OUT).unwrap();
+    let stop = std::ffi::CString::new(std::env::var(ROLE_STOP).unwrap()).unwrap();
+    // SAFETY: after the fork the child makes one thread and ends its own (the leader) by the
+    // thread's own exit; the parent writes a file and reaps it.
+    unsafe {
+        let child = libc::fork();
+        if child == 0 {
+            let mut t: libc::pthread_t = std::mem::zeroed();
+            if libc::pthread_create(&mut t, std::ptr::null(), run, stop.as_ptr() as *mut libc::c_void) != 0 {
+                libc::_exit(3);
+            }
+            libc::syscall(libc::SYS_exit, 0);
+        }
+        std::fs::write(&out, child.to_string()).unwrap();
+        libc::waitpid(child, std::ptr::null_mut(), 0);
+    }
+}
+
+/// A role that waits until its input ends.
+#[test]
+#[ignore = "a role of the process tests"]
+fn role_stdin() {
+    use std::io::Read;
+    let mut all = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut all);
+}
+
 /// A process that lets the system reap its children (SIGCHLD ignored, and `SA_NOCLDWAIT`),
 /// as a sidecar may be started: [`super::keep_children`] gives the action back, so a child
 /// it makes stays waitable until it is reaped. Exits 0 when it does, 1 when not.
@@ -96,7 +143,7 @@ fn role_reaping() {
     std::process::exit(if held { 0 } else { 1 });
 }
 
-/// A child, killed and reaped when dropped./// A child, killed and reaped when dropped.
+/// A child, killed and reaped when dropped.
 struct Kid(Child);
 
 impl Drop for Kid {
@@ -137,7 +184,7 @@ fn the_row_of_a_child_after_setsid_and_after_two_forks() {
     let r = until("the child's row", || System.row(child.0.id()).unwrap());
     assert_eq!((r.parent, r.group, r.session, r.exited, r.mine), (mine.pid, mine.group, mine.session, false, true), "{r:?}");
     assert_eq!(Some(r.start), super::start(child.0.id()), "the start in the unit the merged code writes");
-    assert!(System.list().unwrap().iter().any(|x| x == &r), "the list has it as the row does");
+    assert!(System.list(None).unwrap().iter().any(|x| x == &r), "the list has it as the row does");
 
     let led = Kid(role("role_setsid").env(ROLE_STOP, &stop).spawn().unwrap());
     let r = until("the session's leader", || System.row(led.0.id()).unwrap().filter(|r| r.session == led.0.id()));
@@ -477,7 +524,7 @@ fn a_recorded_session_is_taken_only_with_its_leader() {
 fn the_real_table_reads_this_process() {
     let r = me();
     assert!(r.mine && !r.exited && r.start > 0);
-    assert!(System.list().unwrap().iter().any(|x| x.pid == r.pid));
+    assert!(System.list(None).unwrap().iter().any(|x| x.pid == r.pid));
     let _: &dyn Table = &System;
 }
 
@@ -958,36 +1005,116 @@ fn an_environment_not_shown_now_is_read_again_and_never_a_refusal() {
 
 /// The macOS record of `KERN_PROCARGS2`: only a whole record cut right after its arguments
 /// (the system's withheld environment) or with no variable is a refusal; values from a whole
-/// record; anything short of the whole frame a failed read.
+/// record; anything short of the whole frame a failed read. The path is padded to the
+/// process's pointer size, and only a record that fits no such padding is read every way.
 #[test]
 fn only_a_whole_record_shows_a_withheld_environment() {
     use super::table::{Refusal, procargs};
-    fn record(argc: i32, body: &[u8]) -> Vec<u8> {
+    /// A record as the system makes it: the path, its NUL, the NULs that pad it to
+    /// `pointer`, the arguments each with its NUL, then `rest`.
+    fn record(pointer: usize, path: &str, args: &[&str], rest: &[u8]) -> Vec<u8> {
+        let mut b = (args.len() as i32).to_ne_bytes().to_vec();
+        b.extend_from_slice(path.as_bytes());
+        b.push(0);
+        while (b.len() - 4) % pointer != 0 {
+            b.push(0);
+        }
+        for a in args {
+            b.extend_from_slice(a.as_bytes());
+            b.push(0);
+        }
+        b.extend_from_slice(rest);
+        b
+    }
+    fn raw(argc: i32, body: &[u8]) -> Vec<u8> {
         let mut b = argc.to_ne_bytes().to_vec();
         b.extend_from_slice(body);
         b
     }
     let room = 1 << 20;
-    // Measured on macOS 26: /bin/sleep 30 read by another process of its account.
-    let withheld = record(2, b"/bin/sleep\0\0\0/bin/sleep\030\0");
-    assert_eq!(procargs(&withheld, room), Err(Refusal::Refused));
-    let shown = record(2, b"./x\0\0x\0a\0HOME=/h\0WORKRIVER_AGENT=m\0\0\0ptr_munge=\0");
-    assert_eq!(procargs(&shown, room), Ok(vec![&b"HOME=/h"[..], &b"WORKRIVER_AGENT=m"[..]]));
+    let env = b"HOME=/h\0WORKRIVER_AGENT=m\0\0\0ptr_munge=\0";
+    let vars = vec![vec![&b"HOME=/h"[..], &b"WORKRIVER_AGENT=m"[..]]];
+    // Measured on macOS 26: /bin/sleep 30 read by another process of its account (five NULs
+    // pad its path).
+    let withheld = raw(2, b"/bin/sleep\0\0\0\0\0\0/bin/sleep\x0030\0");
+    assert_eq!(withheld, record(8, "/bin/sleep", &["/bin/sleep", "30"], b""));
+    assert_eq!(procargs(&withheld, room, 8), Err(Refusal::Refused));
     // A whole record of an empty environment (env -i): the rest of the strings, no variable.
-    let empty = record(1, b"./x\0\0x\0\0\0ptr_munge=\0");
-    assert_eq!(procargs(&empty, room), Err(Refusal::Refused));
+    assert_eq!(procargs(&record(8, "./x", &["x"], b"\0\0ptr_munge=\0"), room, 8), Err(Refusal::Refused));
+    // Every length of path, so every count of padding (none at all included), each with its
+    // first argument empty and not: one reading, the variables all there.
+    for len in 1..=16 {
+        let path = format!("/{}", "p".repeat(len - 1));
+        for pointer in [8, 4] {
+            for args in [&["", "x"][..], &["x", "y"], &[""], &["", ""]] {
+                let r = record(pointer, &path, args, env);
+                assert_eq!(procargs(&r, room, pointer), Ok(vars.clone()), "{path} {pointer} {args:?}");
+                let cut = record(pointer, &path, args, b"");
+                assert_eq!(procargs(&cut, room, pointer), Err(Refusal::Refused), "{path} {pointer} {args:?} cut");
+            }
+        }
+    }
+    // A record that fits no padding (fewer NULs than the alignment asks): every count of
+    // leading empty arguments the NULs may hold is a reading. Here one reading takes the
+    // marker for an argument, the other shows it.
+    let unaligned = raw(2, b"/bin/sleep\0\0x\0WORKRIVER_AGENT=m\0\0\0ptr_munge=\0");
+    let readings = procargs(&unaligned, room, 8).unwrap();
+    assert_eq!(readings.len(), 2, "{readings:?}");
+    assert!(readings.contains(&vec![&b"WORKRIVER_AGENT=m"[..]]) && readings.contains(&Vec::new()), "{readings:?}");
+    // ...and one whose every reading is cut is withheld.
+    assert_eq!(procargs(&raw(2, b"/bin/sleep\0\x0030\0"), room, 8), Err(Refusal::Refused));
     for (what, bytes) in [
-        ("a count and nothing more", record(3, b"")),
+        ("a count and nothing more", raw(3, b"")),
         ("no count", vec![1, 0]),
-        ("a path without its end", record(1, b"/bin/sl")),
-        ("an argument without its end", record(2, b"/bin/sleep\0\0/bin/sleep\03")),
-        ("fewer arguments than counted", record(3, b"/bin/sleep\0/bin/sleep\030\0")),
-        ("a negative count", record(-1, b"/bin/sleep\0")),
+        ("a path without its end", raw(1, b"/bin/sl")),
+        ("an argument without its end", raw(2, b"/bin/sleep\0\0\0\0\0\0/bin/sleep\x003")),
+        ("fewer arguments than counted", raw(3, b"/bin/sleep\0\0\0\0\0\0/bin/sleep\x0030\0")),
+        ("a negative count", raw(-1, b"/bin/sleep\0")),
     ] {
-        assert!(matches!(procargs(&bytes, room), Err(Refusal::Failed(_))), "{what}: {:?}", procargs(&bytes, room));
+        assert!(matches!(procargs(&bytes, room, 8), Err(Refusal::Failed(_))), "{what}: {:?}", procargs(&bytes, room, 8));
     }
     // A record that filled its buffer may have lost its start.
-    assert!(matches!(procargs(&shown, shown.len()), Err(Refusal::Failed(_))));
+    let shown = record(8, "./x", &["x"], env);
+    assert!(matches!(procargs(&shown, shown.len(), 8), Err(Refusal::Failed(_))));
+}
+
+/// One read whose readings differ: a value is a tie only under every reading, and evidence
+/// against under any; a process a marker of ours takes under some reading only is shown,
+/// never signalled; one under the harness that shows another start's marker under any
+/// reading is in no set.
+#[test]
+fn a_record_read_two_ways_ties_only_what_both_show() {
+    use super::table::Env;
+    let two = Env::Readings(vec![vec![Some("a1/1/abc".into())], vec![None]]);
+    assert!(matches!(two.var(0), Var::Failed(_)), "{:?}", two.var(0));
+    assert_eq!(two.seen(0), vec!["a1/1/abc".to_string()]);
+    let same = Env::Readings(vec![vec![Some("x".into()), None], vec![Some("x".into()), Some("y".into())]]);
+    assert_eq!(same.var(0), Var::Value("x".into()));
+    let (t, look) = (world(), look());
+    // Ours under one reading, nothing under the other; no structural tie.
+    t.add(400, 1, 400, 400, 40, None);
+    t.readings(400, &[&[(MARKER, M)], &[]]);
+    // Under the harness, in its session: another start's marker under one reading.
+    t.add(401, HARNESS, HARNESS, HARNESS, 41, None);
+    t.readings(401, &[&[(MARKER, M)], &[(MARKER, "a8/1/abc")]]);
+    let mut set = Set::read(&t, look).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    let o = set.outcome(&t);
+    assert!(t.sends_to(400).is_empty() && t.sends_to(401).is_empty(), "{:?}", t.sends());
+    assert!(o.unverifiable.iter().any(|p| p.pid == 400 && p.marker == format!("{MARKER}={M}")), "{o:?}");
+    assert!(!pids(&o.ended).contains(&401) && !pids(&o.alive).contains(&401) && !pids(&o.unverifiable).contains(&401), "{o:?}");
+}
+
+/// A process started with an empty first argument and one variable (macOS: the record's
+/// empty argument right after the path's padding) shows that variable, read as it is.
+#[test]
+fn an_empty_first_argument_hides_no_variable() {
+    use std::os::unix::process::CommandExt;
+    let mut c = role("role_stdin");
+    c.arg0("").env_clear().env(MARKER, "a8/1/abc").stdin(Stdio::piped());
+    let k = Kid(c.spawn().unwrap());
+    let seen = until("its environment", || Some(System.var(k.0.id(), MARKER)).filter(|v| !matches!(v, Var::Failed(_) | Var::Unreadable)));
+    assert_eq!(seen, Var::Value("a8/1/abc".into()));
 }
 
 /// A held leader whose wait failed after it was taken, and that its own marker took too, is
@@ -1040,8 +1167,8 @@ fn a_placeholder_reopened_by_a_join_is_never_ended_unsignalled() {
 /// Linux's `/proc/<pid>/environ`, by the shapes measured on Linux 7.0 (each with the `stat`
 /// read before and after it): only a refusal of a process that is not ending is a refusal;
 /// only an empty read whose `stat` shows the environment set and of no length is an empty
-/// environment (to be looked at once more); whatever an exec or an ending process can give
-/// is "not now".
+/// environment (an exec shows that too for a moment: A4's stated limit); whatever else an
+/// exec or an ending process can give is "not now".
 #[test]
 fn linux_environ_is_an_answer_only_in_its_shape() {
     use super::table::{EnvironLook, Stat, environ_look};
@@ -1078,15 +1205,6 @@ fn linux_environ_is_an_answer_only_in_its_shape() {
     assert!(matches!(environ_look(&err(libc::ENOENT), None, None), EnvironLook::NotThere(_)));
     assert!(matches!(environ_look(&err(libc::ESRCH), None, None), EnvironLook::NotThere(_)));
     assert!(matches!(environ_look(&err(libc::EIO), Some(&set), Some(&set)), EnvironLook::Failed(_)));
-
-    // The second look at an empty read: empty again, the same process, is an empty
-    // environment; an exec gives its variables 10 ms later (measured: every time).
-    use super::table::{Refusal, second_look};
-    assert_eq!(second_look(Some(&set), &EnvironLook::Empty, Some(&set)), Refusal::Refused);
-    assert!(matches!(second_look(Some(&set), &EnvironLook::Values, Some(&set)), Refusal::Unavailable(_)));
-    assert!(matches!(second_look(Some(&set), &EnvironLook::Empty, Some(&other)), Refusal::Unavailable(_)));
-    assert!(matches!(second_look(Some(&set), &EnvironLook::NotNow("ending".into()), Some(&ending)), Refusal::Unavailable(_)));
-    assert!(matches!(second_look(Some(&set), &EnvironLook::Empty, None), Refusal::Unavailable(_)));
 }
 
 /// A zombie of our own (exited, not reaped) gives no answer of its environment but "gone"
@@ -1099,4 +1217,175 @@ fn a_zombies_environment_is_gone() {
     until("the zombie", || System.row(pid).unwrap().is_some_and(|r| r.exited).then_some(()));
     assert_eq!(System.var(pid, "WORKRIVER_AGENT"), Var::Gone);
     z.wait().unwrap();
+}
+
+/// Linux: a process whose leader has exited (a zombie) while another of its threads runs has
+/// not exited: it is listed, and not as ended; once its last thread ends, it has.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_leader_gone_while_a_thread_runs_is_no_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (stop, out) = (dir.path().join("stop"), dir.path().join("out"));
+    let _k = Kid(role("role_leader_gone").env(ROLE_STOP, &stop).env(ROLE_OUT, &out).spawn().unwrap());
+    let pid: u32 = until("the process", || std::fs::read_to_string(&out).ok().and_then(|t| t.parse().ok()));
+    // What the case is: its leader a zombie, two threads counted.
+    until("its leader's exit", || std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| super::table::stat(&b)).filter(|s| s.exited).map(|_| ()));
+    let status = std::fs::read(format!("/proc/{pid}/status")).unwrap();
+    assert_eq!(super::table::threads(&status), Some(2), "{}", String::from_utf8_lossy(&status));
+    let r = System.row(pid).unwrap().expect("it is there");
+    assert!(!r.exited, "a leader gone while a thread runs taken for the process's end: {r:?}");
+    assert!(System.list(None).unwrap().iter().any(|x| x.pid == pid && !x.exited), "listed as it is");
+    std::fs::write(&stop, "").unwrap();
+    until("its end", || System.row(pid).unwrap().is_none_or(|r| r.exited).then_some(()));
+}
+
+/// The count of threads, and a zombie leader as the process's end only with no other thread.
+#[test]
+fn a_zombie_leader_ends_the_process_only_alone() {
+    use super::table::{Stat, exited, threads};
+    assert_eq!(threads(b"Name:\tx\nState:\tZ (zombie)\nThreads:\t2\n"), Some(2));
+    assert_eq!(threads(b"Name:\tx\n"), None);
+    let z = Stat { ticks: 1, parent: 1, group: 1, session: 1, exited: true, ending: true, kernel: false, env: (0, 0) };
+    assert!(exited(&z, Some(1)));
+    assert!(!exited(&z, Some(2)));
+    assert!(!exited(&Stat { exited: false, ..z.clone() }, None));
+}
+
+/// The close's one deadline bounds every read: whatever moment it passes at, no call of the
+/// table begins after it: not the listing, a walk's reads or the environment's after their
+/// pauses, the parent chain's links, a send's last read or its signal, a later moment's
+/// scan, nor the end's last looks.
+#[test]
+fn no_read_begins_after_the_close_deadline() {
+    let slow = Duration::from_millis(3);
+    for d in (0..120).step_by(3) {
+        let t = world();
+        // Under the harness, three deep, each in a session of its own: the parent chain.
+        t.add(210, HARNESS, 210, 210, 30, Some(&[(MARKER, M)]));
+        t.add(211, 210, 211, 211, 31, Some(&[(MARKER, M)]));
+        t.add(212, 211, 212, 212, 32, Some(&[(MARKER, M)]));
+        // Tied by nothing but their marker.
+        for p in 220..230 {
+            t.add(p, 1, p, p, 40, Some(&[(MARKER, M)]));
+        }
+        // In the harness's session, its environment never shown.
+        t.add(230, HARNESS, HARNESS, HARNESS, 50, Some(&[(MARKER, M)]));
+        t.unavailable_env(230, usize::MAX);
+        t.slow(slow);
+        let mut look = look();
+        let by = Instant::now() + Duration::from_millis(d);
+        look.by = Some(by);
+        if let Ok(mut set) = Set::read(&t, look) {
+            set.signal(&t, libc::SIGTERM);
+            set.rescan(&t);
+            set.signal(&t, libc::SIGKILL);
+            let _ = set.gone(&t);
+            let _ = set.outcome(&t);
+        }
+        // A call that began after the deadline ended more than its own time after it.
+        let late = t.calls_after(by + slow + Duration::from_millis(2));
+        assert!(late.is_empty(), "deadline at {d} ms: {late:?}");
+    }
+    // The system's own listing stops between rows.
+    assert!(System.list(Some(Instant::now())).is_err());
+}
+
+/// Past the deadline the end's last looks read nothing: what is still open is shown
+/// unverifiable, with why; what was already known stays.
+#[test]
+fn the_last_looks_past_the_deadline_read_nothing() {
+    let t = Scripted::new(BOOT);
+    t.add(DAEMON, 1, DAEMON, DAEMON, 5, None);
+    let mut look = look();
+    look.held = None;
+    look.within = vec![ME];
+    for pid in 200..208 {
+        t.add(pid, 1, pid, pid, 1, Some(&[(MARKER, M)]));
+    }
+    let by = Instant::now() + Duration::from_millis(100);
+    look.by = Some(by);
+    let mut set = Set::read(&t, look).unwrap();
+    assert_eq!(set.entries().len(), 8);
+    // One is seen gone before the deadline.
+    t.edit(200, |p| p.row.exited = true);
+    assert!(!set.gone(&t));
+    std::thread::sleep(by.saturating_duration_since(Instant::now()));
+    let n = t.trace().len();
+    assert!(set.gone(&t), "nothing more to wait for");
+    let o = set.outcome(&t);
+    assert!(t.trace()[n..].iter().all(|c| !c.starts_with("row ")), "{:?}", &t.trace()[n..]);
+    assert_eq!(pids(&o.ended), vec![200], "{o:?}");
+    assert_eq!(o.unverifiable.len(), 7, "{o:?}");
+    assert!(o.unverifiable.iter().all(|p| p.why.as_deref().is_some_and(|w| w.contains("time ran out"))), "{o:?}");
+    assert!(t.sends().is_empty());
+}
+
+/// The outcome alone, past the deadline, reads nothing either.
+#[test]
+fn the_outcome_past_the_deadline_reads_nothing() {
+    let t = Scripted::new(BOOT);
+    t.add(DAEMON, 1, DAEMON, DAEMON, 5, None);
+    let mut look = look();
+    look.held = None;
+    for pid in 200..204 {
+        t.add(pid, 1, pid, pid, 1, Some(&[(MARKER, M)]));
+    }
+    let by = Instant::now() + Duration::from_millis(50);
+    look.by = Some(by);
+    let set = Set::read(&t, look).unwrap();
+    std::thread::sleep(by.saturating_duration_since(Instant::now()));
+    let n = t.trace().len();
+    let o = set.outcome(&t);
+    assert_eq!(&t.trace()[n..], &[] as &[String]);
+    assert_eq!(o.unverifiable.len(), 4, "{o:?}");
+}
+
+/// The deadline passing in a send's walk, before its last read: neither that read nor the
+/// signal is made.
+#[test]
+fn a_send_whose_walk_ends_late_sends_nothing() {
+    let t = world();
+    t.add(300, 1, 300, 300, 40, Some(&[(MARKER, M)]));
+    let mut look = look();
+    look.held = None;
+    let by = Instant::now() + Duration::from_millis(300);
+    look.by = Some(by);
+    // The scan reads its row twice, the send's walk twice: the deadline passes at the walk's
+    // last read.
+    for k in 0..4 {
+        t.at("row 300", Box::new(move |_, _| {
+            if k == 3 {
+                std::thread::sleep((by + Duration::from_millis(5)).saturating_duration_since(Instant::now()));
+            }
+        }));
+    }
+    let mut set = Set::read(&t, look).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(300).is_empty(), "{:?}", t.sends());
+    let late = t.calls_after(by);
+    assert!(!late.iter().any(|c| c.ends_with(" 300")), "{late:?}");
+}
+
+/// The deadline passing in the pause between two reads of an environment not shown now: it
+/// is not read again.
+#[test]
+fn an_environment_is_not_read_again_after_its_pause_ran_late() {
+    let t = world();
+    t.add(230, HARNESS, HARNESS, HARNESS, 50, Some(&[(MARKER, M)]));
+    t.unavailable_env(230, usize::MAX);
+    let mut look = look();
+    let by = Instant::now() + Duration::from_millis(300);
+    look.by = Some(by);
+    // Its row is read by the parent chain, by the walk, then between the environment's two
+    // reads: that read returns just before the deadline, and the pause after it crosses it.
+    for k in 0..3 {
+        t.at("row 230", Box::new(move |_, _| {
+            if k == 2 {
+                std::thread::sleep(by.saturating_duration_since(Instant::now() + Duration::from_millis(2)));
+            }
+        }));
+    }
+    let _ = Set::read(&t, look);
+    let late = t.calls_after(by);
+    assert!(!late.iter().any(|c| c == "env 230"), "{late:?}");
 }
