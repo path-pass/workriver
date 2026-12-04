@@ -60,12 +60,66 @@ pub enum TailFrom<'a> {
     Rest { created_at: &'a str, id: &'a MessageId },
 }
 
+/// Where a message came to this copy: its place in the order of arrival here (SQLite: the
+/// local rowid of `message`), and the message, which names it (page.md 21.2 rule 4: a position
+/// names its row, and one whose row is gone is refused).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    pub at: i64,
+    pub id: MessageId,
+}
+
+/// How a message a reader may have passed came to this copy (chat.md 4): with no place, and
+/// none yet; or after its place (its body behind its order row).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Came {
+    Unplaced,
+    BehindItsPlace,
+}
+
+/// A message's place in the unplaced tail's order: those without an `ord` first, by time and
+/// id; then those with one, by `ord`, time and id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TailKey {
+    Rest { created_at: String, id: MessageId },
+    Ord { ord: Ord, created_at: String, id: MessageId },
+}
+
+impl TailKey {
+    /// The key of a message in the tail.
+    pub fn of(m: &Message) -> TailKey {
+        match m.ord {
+            Some(ord) => TailKey::Ord { ord, created_at: m.created_at.clone(), id: m.id.clone() },
+            None => TailKey::Rest { created_at: m.created_at.clone(), id: m.id.clone() },
+        }
+    }
+
+    /// Whether `self` comes after `o` in the tail's order.
+    pub fn after(&self, o: &TailKey) -> bool {
+        match (self, o) {
+            (TailKey::Ord { .. }, TailKey::Rest { .. }) => true,
+            (TailKey::Rest { .. }, TailKey::Ord { .. }) => false,
+            (TailKey::Rest { created_at: a, id: x }, TailKey::Rest { created_at: b, id: y }) => (a, x.as_str()) > (b, y.as_str()),
+            (TailKey::Ord { ord: p, created_at: a, id: x }, TailKey::Ord { ord: q, created_at: b, id: y }) => (p, a, x.as_str()) > (q, b, y.as_str()),
+        }
+    }
+}
+
 /// A place that has placed messages for the user, and the side whose order holds them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionPlace {
     pub channel: ChannelKey,
     pub root: Option<MessageId>,
     pub orderer: Side,
+}
+
+/// Where the search for the next place with messages for the user starts: at the first,
+/// at the first of a project, or after a place.
+#[derive(Clone, Copy, Debug)]
+pub enum MentionFrom<'a> {
+    Start,
+    Project(&'a ProjectId),
+    After(&'a MentionPlace),
 }
 
 /// What changed in chat's records, and where (code.md 4.5, "Notices that say where"); it may
@@ -131,15 +185,51 @@ pub trait Port: Backend {
     #[allow(clippy::too_many_arguments)]
     fn placed(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, upto: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
+    /// Up to `n` placed messages of a place after `after`, oldest first, as [`Port::placed`]
+    /// reads them the other way.
+    #[allow(clippy::too_many_arguments)]
+    fn placed_after(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+
+    /// Up to `n` messages of a place that are not placed, after `from` (none: from the first)
+    /// in the tail's order, oldest first.
+    #[allow(clippy::too_many_arguments)]
+    fn tail_after(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, from: Option<&TailKey>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+
+    /// Up to `n` messages of a place that came to this copy after `after` (0: from the first)
+    /// and that a reader can have passed, in the order they came, each with its arrival and how
+    /// it came: with no place and none yet, or after its place. Not a message that came already
+    /// placed: it is placed past every reader's position (chat.md 4). A seek and `n` rows.
+    fn arrivals(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, after: i64, n: u32) -> Result<Vec<(Arrival, Came)>, Fault>;
+
+    /// The content epoch of this view (data.md 5.4): a position read in another holds nothing.
+    fn epoch(&self, own: Own, view: &Self::View<'_>) -> Result<i64, Fault>;
+
+    /// The message of a place that came to this copy last; none when the place has none.
+    fn last_arrival(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>) -> Result<Option<Arrival>, Fault>;
+
+    /// Where the message came to this copy; none when it is not here.
+    fn arrival_of(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<i64>, Fault>;
+
+    /// For each root of the channel among `roots`, how many replies of its thread `orderer`
+    /// placed whose message is here; roots with none are left out. One read for the batch.
+    fn replies(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, roots: &[MessageId], orderer: &Side) -> Result<Vec<(MessageId, u32)>, Fault>;
+
+    /// Up to `n` messages for the user in a place, after the user's read position there and
+    /// after `after`, by `pos`, each with its `pos`; a row whose message is not here is left
+    /// out.
+    fn unread_rows(&self, own: Own, view: &Self::View<'_>, place: &MentionPlace, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+
+    /// Whether the user's message `id` is at `pos` in the place, for the user, and here.
+    fn unread_at(&self, own: Own, view: &Self::View<'_>, place: &MentionPlace, pos: Pos, id: &MessageId) -> Result<bool, Fault>;
+
     /// The highest `pos` `orderer` has given in the channel, or 0.
     fn top(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side) -> Result<Pos, Fault>;
 
-    /// Up to `n` messages of a place that another stream wrote and `orderer` had not placed
-    /// at or below `boundary`, newest first in the order it places them, from `from`. A
-    /// message placed since (above `boundary`) is still read here, with its `pos`, so a reader
-    /// paging back from before that placement neither misses nor repeats it.
+    /// Up to `n` messages of a place that are not placed, newest first in the order they will
+    /// be placed in, from `from`. One placed since a reading began is not here: it is placed
+    /// past that reading's `top`, and read forward at its place (chat.md 4).
     #[allow(clippy::too_many_arguments)]
-    fn tail(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, boundary: Pos, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+    fn tail(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
     /// Up to `limit` messages that name `side` (their `recipient_side`) and have an agent or a
     /// role as recipient, of `source`, after `from`, in the order they came to this side: those
@@ -168,9 +258,9 @@ pub trait Port: Backend {
     /// Moves the user's read position of a place up to `upto`; it never moves back.
     fn put_read(&self, own: Own, unit: &mut Self::Unit<'_>, channel: &ChannelKey, root: Option<&MessageId>, upto: Pos) -> Result<(), Fault>;
 
-    /// The next place after `after` (none: the first) that has a placed message for the user,
-    /// with the side that placed it.
-    fn mention_place_after(&self, own: Own, view: &Self::View<'_>, after: Option<&MentionPlace>) -> Result<Option<MentionPlace>, Fault>;
+    /// The next place from `from` that has a placed message for the user, with the side that
+    /// placed it, in the mention index's order.
+    fn mention_place_after(&self, own: Own, view: &Self::View<'_>, from: MentionFrom<'_>) -> Result<Option<MentionPlace>, Fault>;
 
     /// How many messages for the user in the place lie after the user's read position there.
     /// It visits those only.

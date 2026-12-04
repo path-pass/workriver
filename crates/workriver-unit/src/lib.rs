@@ -32,12 +32,17 @@ pub fn new_id() -> String {
 /// generator has started it, [`new_id`] makes its ids from the time set and the seed, and
 /// [`seeded::now`] answers that time, so that one seed gives the same records. Process-wide;
 /// nothing of the product turns it on.
+///
+/// **A stream per kind.** The kinds a generator wrote first share the run's own stream (the
+/// seed itself); a kind added later runs inside [`seeded::kind`], on a stream of its own,
+/// derived from the seed and the kind's name, with its own count of ids and its own time. So
+/// adding a kind moves no id and no time of another kind.
 #[cfg(feature = "seeded")]
 pub mod seeded {
     use std::sync::{Mutex, PoisonError};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    struct Source {
+    struct Stream {
         seed: u64,
         at: SystemTime,
         /// The millisecond of the last id and how many ids it has had: ids sort in the order
@@ -45,6 +50,27 @@ pub mod seeded {
         ms: u64,
         n: u16,
         made: u64,
+    }
+
+    impl Stream {
+        fn new(seed: u64, at: SystemTime) -> Stream {
+            Stream { seed, at, ms: 0, n: 0, made: 0 }
+        }
+    }
+
+    struct Source {
+        seed: u64,
+        /// Where every stream's time begins: the time `start` set.
+        begin: SystemTime,
+        /// The run's own stream, then the kinds' streams by name; the one in use.
+        streams: Vec<(Option<&'static str>, Stream)>,
+        current: usize,
+    }
+
+    impl Source {
+        fn stream(&mut self) -> &mut Stream {
+            &mut self.streams[self.current].1
+        }
     }
 
     static SOURCE: Mutex<Option<Source>> = Mutex::new(None);
@@ -55,14 +81,14 @@ pub mod seeded {
 
     /// From here on ids and the time come from `seed`, the time being `at` until set again.
     pub fn start(seed: u64, at: SystemTime) {
-        with(|s| *s = Some(Source { seed, at, ms: 0, n: 0, made: 0 }));
+        with(|s| *s = Some(Source { seed, begin: at, streams: vec![(None, Stream::new(seed, at))], current: 0 }));
     }
 
-    /// The time is `at` from here on.
+    /// The time is `at` from here on, on the stream in use.
     pub fn set(at: SystemTime) {
         with(|s| {
             if let Some(s) = s {
-                s.at = at;
+                s.stream().at = at;
             }
         });
     }
@@ -72,9 +98,49 @@ pub mod seeded {
         with(|s| *s = None);
     }
 
-    /// The time set, while started.
+    /// The time set on the stream in use, while started.
     pub fn now() -> Option<SystemTime> {
-        with(|s| s.as_ref().map(|s| s.at))
+        with(|s| s.as_mut().map(|s| s.stream().at))
+    }
+
+    /// The seed of kind `name` of a run seeded with `seed`: the seed of its ids, and what a
+    /// generator seeds the kind's content with.
+    pub fn of(seed: u64, name: &str) -> u64 {
+        // FNV-1a, a hash that stays the same across builds and versions.
+        let h = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        mix(seed ^ mix(h))
+    }
+
+    /// Runs `f` on kind `name`'s stream: its ids from [`of`] the seed and the name, counted
+    /// apart; its time its own, beginning where the run began and moved by [`set`] inside
+    /// `f`, and kept for the kind's next turn. The stream used before is back after it.
+    pub fn kind<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+        struct Back(Option<usize>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                if let Some(b) = self.0 {
+                    with(|s| {
+                        if let Some(s) = s {
+                            s.current = b;
+                        }
+                    });
+                }
+            }
+        }
+        let _back = Back(with(|s| {
+            let s = s.as_mut()?;
+            let before = s.current;
+            s.current = match s.streams.iter().position(|(n, _)| *n == Some(name)) {
+                Some(i) => i,
+                None => {
+                    let stream = Stream::new(of(s.seed, name), s.begin);
+                    s.streams.push((Some(name), stream));
+                    s.streams.len() - 1
+                }
+            };
+            Some(before)
+        }));
+        f()
     }
 
     /// SplitMix64: the ids' random part, from the seed and the count of ids made.
@@ -87,7 +153,7 @@ pub mod seeded {
 
     pub(crate) fn id() -> Option<uuid::Uuid> {
         with(|s| {
-            let s = s.as_mut()?;
+            let s = s.as_mut()?.stream();
             let at = s.at.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_millis() as u64;
             if at > s.ms {
                 (s.ms, s.n) = (at, 0);
@@ -348,6 +414,47 @@ mod seeded_tests {
         assert!(a.windows(2).all(|w| w[0] < w[1]), "ids sort in the order made");
         assert!(a.iter().all(|i| MessageId::parse(i).is_ok() && &i[14..15] == "7"));
         assert!(new_id() != a[0]);
+    }
+
+    /// Ids and times of a run: three of the run's stream, and two of kind `k` between them
+    /// when `with_kind`.
+    fn kinds_run(seed: u64, with_kind: bool) -> (Vec<String>, Vec<String>) {
+        let at = UNIX_EPOCH + Duration::from_secs(1_767_225_600);
+        seeded::start(seed, at);
+        let mut first = vec![new_id()];
+        let mut kinds = Vec::new();
+        if with_kind {
+            seeded::kind("k", || {
+                seeded::set(at + Duration::from_secs(3600));
+                kinds.push(new_id());
+            });
+        }
+        seeded::set(at + Duration::from_secs(60));
+        assert_eq!(seeded::now(), Some(at + Duration::from_secs(60)));
+        first.push(new_id());
+        if with_kind {
+            seeded::kind("k", || {
+                // The kind's time is where it left it.
+                assert_eq!(seeded::now(), Some(at + Duration::from_secs(3600)));
+                kinds.push(new_id());
+            });
+        }
+        first.push(new_id());
+        seeded::stop();
+        (first, kinds)
+    }
+
+    #[test]
+    fn a_kind_moves_no_id_or_time_of_the_run() {
+        let _one = SOURCE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (without, _) = kinds_run(17, false);
+        let (with, kinds) = kinds_run(17, true);
+        assert_eq!(without, with);
+        assert_eq!(kinds.len(), 2);
+        assert!(kinds.iter().all(|k| !with.contains(k)) && kinds[0] != kinds[1]);
+        assert_eq!(kinds_run(17, true).1, kinds, "the same seed, the same ids of a kind");
+        assert_ne!(kinds_run(18, true).1, kinds);
+        assert_ne!(seeded::of(17, "k"), seeded::of(17, "l"));
     }
 }
 

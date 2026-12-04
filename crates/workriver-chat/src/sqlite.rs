@@ -18,8 +18,8 @@ use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params
 use workriver_store::{Changed, Part, Places, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, Side, Within};
 
-use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source, Turn};
-use crate::store::{ChannelKey, ChatChanged, Cut, MentionPlace, NewMessage, Own, Port, TailFrom, WithOrders};
+use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source, TailKey, Turn};
+use crate::store::{Arrival, Came, ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port, TailFrom, WithOrders};
 
 const MESSAGE: Table = Table {
     name: "message",
@@ -50,13 +50,133 @@ const READ: Table = Table {
 
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
 /// ([`workriver_store::Schema::with_part`]): its synced tables at each version with the step
-/// that makes them (version 1 creates every table and index). It has no derived table.
+/// that makes them (version 1 creates every table and index), its derived tables (the record
+/// of what came here unplaced or behind its place, and of the placed messages that are here,
+/// [`noting`]) with what every open makes of them, and the step the store runs in every unit
+/// that changes synced rows ([`noting`]).
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![MESSAGE, ORDER, READ], step: create }], derived: &[] }
+    Part {
+        versions: vec![Version { tables: vec![MESSAGE, ORDER, READ], step: create }],
+        derived: &["chat_unplaced", "chat_late", "chat_placed", "chat_noted"],
+        at_open: Some(local),
+        derive: Some(noting),
+    }
 }
 
 /// Creates chat's tables and indexes (the step of schema version 1).
 fn create(c: &Connection) -> rusqlite::Result<()> {
+    synced(c)?;
+    local(c)
+}
+
+/// The derived tables and their indexes, made, checked and dropped together: one of them
+/// missing (a store made before them, or one that lost part of its record) means all are made
+/// again, empty, and the store's derive step ([`noting`]) builds the record from every message
+/// in the same open (data.md 5.5: version 1 is changed in place until the first release, and
+/// a store made earlier is brought up to it, not refused).
+const DERIVED: [&str; 9] = ["chat_unplaced", "chat_unplaced_place", "chat_unplaced_arrival", "chat_late", "chat_late_arrival", "chat_placed", "chat_placed_mention", "chat_noted", "chat_noted_pk"];
+
+/// At every open (and in the step of version 1): the arrival indexes on `message`, and the
+/// derived tables, whole or made again together.
+///
+/// - `message_arrival` and `message_arrival_project`: a place's messages in the order they came
+///   to this copy (an index ends with the rowid), for the newest arrival of a place (chat.md 4).
+/// - `chat_unplaced` (derived): every message here with no order row, with its place, its key
+///   in the tail's order and its arrival (the rowid of `message`): the tail is read on
+///   `chat_unplaced_place`, what came unplaced after an arrival on `chat_unplaced_arrival`.
+/// - `chat_late` (derived): every message whose body came after its order row (in a later
+///   unit), with its place and arrival: what a reader passed before its body came, on
+///   `chat_late_arrival`.
+/// - `chat_placed` (derived): every order row whose message is here, keyed by its place, its
+///   `orderer` (the order row's `owner`; a derived table has no `owner` column, which names a
+///   synced row's stream) and its `pos` (no rowid: the key is the table), so that a page of placed messages
+///   seeks what it can show and passes over no order row whose body has not come
+///   ([`placed_sql`]); the user's on `chat_placed_mention` ([`unread_rows_sql`]).
+/// - `chat_noted` (derived): how far chat looked, the rowid of `message` and of `chat_order`.
+fn local(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(
+        "CREATE INDEX IF NOT EXISTS message_arrival ON message(intent_id, thread_root);
+         CREATE INDEX IF NOT EXISTS message_arrival_project ON message(project_id, thread_root) WHERE intent_id IS NULL;",
+    )?;
+    let list = DERIVED.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", ");
+    let here: i64 = c.query_row(&format!("SELECT count(*) FROM main.sqlite_master WHERE name IN ({list})"), [], |r| r.get(0))?;
+    if here == DERIVED.len() as i64 {
+        return Ok(());
+    }
+    c.execute_batch(
+        "DROP TABLE IF EXISTS chat_unplaced; DROP TABLE IF EXISTS chat_late; DROP TABLE IF EXISTS chat_placed; DROP TABLE IF EXISTS chat_noted;
+         CREATE TABLE chat_unplaced(
+             message_id TEXT NOT NULL PRIMARY KEY, project_id TEXT NOT NULL, intent_id TEXT NOT NULL,
+             thread_root TEXT NOT NULL, ord INTEGER, created_at TEXT NOT NULL, arrival INTEGER NOT NULL);
+         CREATE INDEX chat_unplaced_place ON chat_unplaced(project_id, intent_id, thread_root, ord, created_at, message_id);
+         CREATE INDEX chat_unplaced_arrival ON chat_unplaced(project_id, intent_id, thread_root, arrival, message_id);
+         CREATE TABLE chat_late(
+             message_id TEXT NOT NULL PRIMARY KEY, project_id TEXT NOT NULL, intent_id TEXT NOT NULL,
+             thread_root TEXT NOT NULL, arrival INTEGER NOT NULL);
+         CREATE INDEX chat_late_arrival ON chat_late(project_id, intent_id, thread_root, arrival, message_id);
+         CREATE TABLE chat_placed(
+             project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL, orderer TEXT NOT NULL,
+             pos INTEGER NOT NULL, message_id TEXT NOT NULL, at_human INTEGER NOT NULL,
+             PRIMARY KEY (project_id, intent_id, thread_root, orderer, pos)) WITHOUT ROWID;
+         CREATE INDEX chat_placed_mention ON chat_placed(project_id, intent_id, thread_root, orderer, pos, message_id) WHERE at_human = 1;
+         CREATE TABLE chat_noted(source TEXT NOT NULL, mark INTEGER NOT NULL);
+         CREATE UNIQUE INDEX chat_noted_pk ON chat_noted(source);",
+    )
+}
+
+/// Brings the record up to what came here since `chat_noted`: a message that came with no
+/// order row joins `chat_unplaced`; one whose order row came in an earlier unit joins
+/// `chat_late` (its body came after its place); one whose order row came leaves
+/// `chat_unplaced`; an order row joins `chat_placed` when the second of it and its message
+/// comes (a message that came brings its order rows that are here, an order row that came
+/// brings itself when its message is here); the marks move to the newest rowid of each table.
+/// It visits only what came since, so the store runs it in every unit that changes synced rows ([`part`]): the record
+/// is whole in every committed state, and after a whole content (which empties it, marks
+/// included) it is built from every message in the same unit. An order row is written only by
+/// the channel's ordering side (chat.md 3.1), and that side never changes (an intent delegated
+/// to the wrong machine is superseded by another, data.md 6.1), so a message with one is
+/// placed.
+fn noting(c: &Connection) -> rusqlite::Result<()> {
+    for sql in [NOTE_MESSAGES, NOTE_LATE, NOTE_ORDERS, NOTE_PLACED_BODIES, NOTE_PLACED_ORDERS, NOTE_MARKS] {
+        c.prepare_cached(sql)?.execute([])?;
+    }
+    Ok(())
+}
+
+/// The messages that came since the mark with no order row join the record, with their arrival.
+const NOTE_MESSAGES: &str = "INSERT OR IGNORE INTO chat_unplaced(message_id, project_id, intent_id, thread_root, ord, created_at, arrival)
+     SELECT m.id, m.project_id, coalesce(m.intent_id, ''), coalesce(m.thread_root, ''), m.ord, m.created_at, m.rowid FROM message m
+      WHERE m.rowid > coalesce((SELECT mark FROM chat_noted WHERE source = 'message'), 0)
+        AND NOT EXISTS (SELECT 1 FROM chat_order o WHERE o.message_id = m.id)";
+/// The messages that came since the mark to an order row that came before it (at or below the
+/// order mark): bodies behind their place.
+const NOTE_LATE: &str = "INSERT OR IGNORE INTO chat_late(message_id, project_id, intent_id, thread_root, arrival)
+     SELECT m.id, m.project_id, coalesce(m.intent_id, ''), coalesce(m.thread_root, ''), m.rowid FROM message m
+      WHERE m.rowid > coalesce((SELECT mark FROM chat_noted WHERE source = 'message'), 0)
+        AND EXISTS (SELECT 1 FROM chat_order o WHERE o.message_id = m.id
+                     AND o.rowid <= coalesce((SELECT mark FROM chat_noted WHERE source = 'order'), 0))";
+/// The messages whose order row came since the mark leave the record of the unplaced.
+const NOTE_ORDERS: &str = "DELETE FROM chat_unplaced WHERE message_id IN
+       (SELECT o.message_id FROM chat_order o WHERE o.rowid > coalesce((SELECT mark FROM chat_noted WHERE source = 'order'), 0))";
+/// The order rows of the messages that came since the mark join the record of the placed that
+/// are here: each message's rows found by its key.
+const NOTE_PLACED_BODIES: &str = "INSERT OR IGNORE INTO chat_placed(project_id, intent_id, thread_root, orderer, pos, message_id, at_human)
+     SELECT o.project_id, o.intent_id, o.thread_root, o.owner, o.pos, o.message_id, o.at_human
+       FROM message m JOIN chat_order o ON o.message_id = m.id
+      WHERE m.rowid > coalesce((SELECT mark FROM chat_noted WHERE source = 'message'), 0)";
+/// The order rows that came since the mark and whose message is here join the record of the
+/// placed that are here.
+const NOTE_PLACED_ORDERS: &str = "INSERT OR IGNORE INTO chat_placed(project_id, intent_id, thread_root, orderer, pos, message_id, at_human)
+     SELECT o.project_id, o.intent_id, o.thread_root, o.owner, o.pos, o.message_id, o.at_human FROM chat_order o
+      WHERE o.rowid > coalesce((SELECT mark FROM chat_noted WHERE source = 'order'), 0)
+        AND EXISTS (SELECT 1 FROM message m WHERE m.id = o.message_id)";
+/// The marks move to the newest rowid of each table; a mark that did not move is not written.
+const NOTE_MARKS: &str = "INSERT INTO chat_noted(source, mark)
+     VALUES ('message', (SELECT coalesce(max(rowid), 0) FROM message)), ('order', (SELECT coalesce(max(rowid), 0) FROM chat_order))
+     ON CONFLICT(source) DO UPDATE SET mark = excluded.mark WHERE mark <> excluded.mark";
+
+/// Chat's synced tables and their indexes.
+fn synced(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE message(
              id TEXT NOT NULL PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -76,9 +196,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              pos INTEGER NOT NULL, at_human INTEGER NOT NULL,
              PRIMARY KEY (message_id, owner));
-         CREATE INDEX chat_order_place ON chat_order(project_id, intent_id, thread_root, pos);
          CREATE INDEX chat_order_last ON chat_order(project_id, intent_id, owner, pos);
-         CREATE INDEX chat_order_mention ON chat_order(project_id, intent_id, thread_root, owner, pos) WHERE at_human = 1;
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -251,6 +369,7 @@ fn complete(raw: Raw) -> Result<Message, Fault> {
         resend_of: raw.resend_of.as_deref().map(|r| id(MessageId::parse, r)).transpose()?,
         created_at: raw.created_at,
         pos: raw.pos,
+        replies: None,
     })
 }
 
@@ -484,7 +603,100 @@ impl Port for Sqlite {
         if let Some(r) = root {
             args.push(text(r.as_str()));
         }
-        messages(view.conn(), &placed_sql(root.is_some()), &args)
+        messages(view.conn(), &placed_sql(root.is_some(), false), &args)
+    }
+
+    fn placed_after(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
+        let [prefix, whole] = cut_args(cut);
+        let mut args = vec![prefix, whole, text(channel.project.as_str()), text(intent_text(channel)), text(&owner(orderer)), int(after), int(n as i64)];
+        if let Some(r) = root {
+            args.push(text(r.as_str()));
+        }
+        messages(view.conn(), &placed_sql(root.is_some(), true), &args)
+    }
+
+    fn tail_after(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, from: Option<&TailKey>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
+        let [prefix, whole] = cut_args(cut);
+        let base = vec![prefix, whole, text(channel.project.as_str()), text(intent_text(channel)), opt(root.map(|r| r.as_str())), int(n as i64)];
+        let mut got = Vec::new();
+        let rest = match from {
+            None => Some((Phase::RestFirst, Vec::new())),
+            Some(TailKey::Rest { created_at, id }) => Some((Phase::RestAfterUp, vec![text(created_at), text(id.as_str())])),
+            Some(TailKey::Ord { .. }) => None,
+        };
+        if let Some((phase, cursor)) = rest {
+            got = messages(view.conn(), &tail_sql(phase), &[base.clone(), cursor].concat())?;
+        }
+        if got.len() < n as usize {
+            let mut args = base;
+            args[5] = int((n as usize - got.len()) as i64);
+            let (phase, cursor) = match from {
+                Some(TailKey::Ord { ord, created_at, id }) => (Phase::OrdAfterUp, vec![int(*ord), text(created_at), text(id.as_str())]),
+                _ => (Phase::OrdFirst, Vec::new()),
+            };
+            got.extend(messages(view.conn(), &tail_sql(phase), &[args, cursor].concat())?);
+        }
+        Ok(got)
+    }
+
+    fn arrivals(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, after: i64, n: u32) -> Result<Vec<(Arrival, Came)>, Fault> {
+        let args = params![channel.project.as_str(), intent_text(channel), root.map(|r| r.as_str()), after, n];
+        let mut st = view.conn().prepare_cached(ARRIVALS).map_err(fault)?;
+        let rows = st.query_map(args, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?))).map_err(fault)?.collect::<rusqlite::Result<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(|(at, m, late)| Ok((Arrival { at, id: id(MessageId::parse, &m)? }, if late { Came::BehindItsPlace } else { Came::Unplaced }))).collect()
+    }
+
+    fn epoch(&self, _: Own, view: &View<'_>) -> Result<i64, Fault> {
+        view.content_epoch()
+    }
+
+    fn last_arrival(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>) -> Result<Option<Arrival>, Fault> {
+        let args = [text(channel.project.as_str()), text(intent_text(channel)), opt(root.map(|r| r.as_str()))];
+        let found: Option<(i64, String)> =
+            view.conn().prepare_cached(&last_arrival_sql(channel)).and_then(|mut st| st.query_row(params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?))).optional()).map_err(fault)?;
+        found.map(|(at, m)| Ok(Arrival { at, id: id(MessageId::parse, &m)? })).transpose()
+    }
+
+    fn arrival_of(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<i64>, Fault> {
+        view.conn().prepare_cached("SELECT rowid FROM message WHERE id = ?1").and_then(|mut st| st.query_row([id.as_str()], |r| r.get(0)).optional()).map_err(fault)
+    }
+
+    fn replies(&self, _: Own, view: &View<'_>, channel: &ChannelKey, roots: &[MessageId], orderer: &Side) -> Result<Vec<(MessageId, u32)>, Fault> {
+        let mut st = view.conn().prepare_cached(REPLIES).map_err(fault)?;
+        let rows = st
+            .query_map(params![channel.project.as_str(), intent_text(channel), id_list(roots), owner(orderer)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))
+            .map_err(fault)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(fault)?;
+        rows.into_iter().map(|(root, n)| Ok((id(MessageId::parse, &root)?, n))).collect()
+    }
+
+    fn unread_rows(&self, _: Own, view: &View<'_>, place: &MentionPlace, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
+        let [prefix, whole] = cut_args(cut);
+        let args = [
+            prefix,
+            whole,
+            text(place.channel.project.as_str()),
+            text(intent_text(&place.channel)),
+            text(place.root.as_ref().map_or("", |r| r.as_str())),
+            text(&owner(&place.orderer)),
+            int(after),
+            text(hub()),
+            int(n as i64),
+        ];
+        messages(view.conn(), &unread_rows_sql(), &args)
+    }
+
+    fn unread_at(&self, _: Own, view: &View<'_>, place: &MentionPlace, pos: Pos, id: &MessageId) -> Result<bool, Fault> {
+        view.conn()
+            .prepare_cached(UNREAD_AT)
+            .and_then(|mut st| {
+                st.query_row(
+                    params![id.as_str(), owner(&place.orderer), place.channel.project.as_str(), intent_text(&place.channel), place.root.as_ref().map_or("", |r| r.as_str()), pos],
+                    |r| r.get(0),
+                )
+            })
+            .map_err(fault)
     }
 
     fn top(&self, _: Own, view: &View<'_>, channel: &ChannelKey, orderer: &Side) -> Result<Pos, Fault> {
@@ -494,9 +706,9 @@ impl Port for Sqlite {
             .map_err(fault)
     }
 
-    fn tail(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, boundary: Pos, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
+    fn tail(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: Option<&MessageId>, from: &TailFrom<'_>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
         let [prefix, whole] = cut_args(cut);
-        let base = vec![prefix, whole, text(channel.project.as_str()), text(intent_text(channel)), text(&owner(orderer)), opt(root.map(|r| r.as_str())), int(n as i64), int(boundary)];
+        let base = vec![prefix, whole, text(channel.project.as_str()), text(intent_text(channel)), opt(root.map(|r| r.as_str())), int(n as i64)];
         let mut got = Vec::new();
         let ord_phase = match from {
             TailFrom::Newest => Some((Phase::OrdNewest, Vec::new())),
@@ -504,16 +716,16 @@ impl Port for Sqlite {
             TailFrom::Rest { .. } => None,
         };
         if let Some((phase, cursor)) = ord_phase {
-            got = messages(view.conn(), &tail_sql(channel, phase), &[base.clone(), cursor].concat())?;
+            got = messages(view.conn(), &tail_sql(phase), &[base.clone(), cursor].concat())?;
         }
         if got.len() < n as usize {
             let mut args = base;
-            args[6] = int((n as usize - got.len()) as i64);
+            args[5] = int((n as usize - got.len()) as i64);
             let (phase, cursor) = match from {
                 TailFrom::Rest { created_at, id } => (Phase::RestAfter, vec![text(created_at), text(id.as_str())]),
                 _ => (Phase::RestNewest, Vec::new()),
             };
-            got.extend(messages(view.conn(), &tail_sql(channel, phase), &[args, cursor].concat())?);
+            got.extend(messages(view.conn(), &tail_sql(phase), &[args, cursor].concat())?);
         }
         Ok(got)
     }
@@ -578,10 +790,13 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn mention_place_after(&self, _: Own, view: &View<'_>, after: Option<&MentionPlace>) -> Result<Option<MentionPlace>, Fault> {
-        let after: [String; 4] = match after {
-            Some(p) => [p.channel.project.to_string(), intent_text(&p.channel).to_string(), p.root.as_ref().map_or(String::new(), |r| r.to_string()), owner(&p.orderer)],
-            None => Default::default(),
+    fn mention_place_after(&self, _: Own, view: &View<'_>, from: MentionFrom<'_>) -> Result<Option<MentionPlace>, Fault> {
+        // Strictly after this key; no owner is empty, so a project with empty rest starts at
+        // its first place.
+        let after: [String; 4] = match from {
+            MentionFrom::After(p) => [p.channel.project.to_string(), intent_text(&p.channel).to_string(), p.root.as_ref().map_or(String::new(), |r| r.to_string()), owner(&p.orderer)],
+            MentionFrom::Project(p) => [p.to_string(), String::new(), String::new(), String::new()],
+            MentionFrom::Start => Default::default(),
         };
         let found: Option<(String, String, String, String)> = view
             .conn()
@@ -638,30 +853,99 @@ fn arrived_sql(channel: &ChannelKey) -> String {
     )
 }
 
-/// A page of placed messages at or below `?6` on the place index (perf.md 3 item 1), newest
-/// first: the main line, or a thread (`?8` its root, when it is a main-line message, and its replies).
-/// Without statistics the planner may take another index of `chat_order`, so it is named.
-fn placed_sql(thread: bool) -> String {
+/// A page of placed messages of `?5`'s order at or below `?6` (perf.md 3 item 1), newest
+/// first: the main line, or a thread (`?8` its root, when it is a main-line message, and its
+/// replies). With `forward`, after `?6` instead, oldest first. The page seeks what it can show:
+/// the record of the placed that are here (`chat_placed`, by place, owner and `pos`), so an
+/// order row whose message has not come is not a row it passes, and a page costs a seek and
+/// its rows however many such rows lie in its way. A thread's replies are taken in `pos`
+/// order from the record and limited before they meet the root, so a page costs the page,
+/// not the thread's rest.
+fn placed_sql(thread: bool, forward: bool) -> String {
+    let (bound, order) = if forward { ("> ?6", "ASC") } else { ("<= ?6", "DESC") };
     if thread {
         format!(
-            "SELECT {}
-               FROM (SELECT ?8 AS id WHERE EXISTS (SELECT 1 FROM message r WHERE r.id = ?8 AND r.thread_root IS NULL) UNION ALL
-                     SELECT x.message_id FROM chat_order x INDEXED BY chat_order_place
-                      WHERE x.project_id = ?3 AND x.intent_id = ?4 AND x.thread_root = ?8 AND x.owner = ?5 AND x.pos <= ?6) t
-              CROSS JOIN chat_order o ON o.message_id = t.id AND o.owner = ?5
-               JOIN message m ON m.id = o.message_id
-              WHERE o.pos <= ?6 AND o.project_id = ?3 AND o.intent_id = ?4
-              ORDER BY o.pos DESC LIMIT ?7",
+            "SELECT * FROM (SELECT {} FROM chat_placed x CROSS JOIN message m ON m.id = x.message_id
+                              WHERE x.project_id = ?3 AND x.intent_id = ?4 AND x.thread_root = ?8 AND x.orderer = ?5 AND x.pos {bound}
+                              ORDER BY x.pos {order} LIMIT ?7)
+             UNION ALL
+             SELECT {} FROM chat_order o JOIN message m ON m.id = o.message_id
+              WHERE o.message_id = ?8 AND o.owner = ?5 AND o.pos {bound} AND o.project_id = ?3 AND o.intent_id = ?4
+                AND o.thread_root = '' AND m.thread_root IS NULL
+             ORDER BY 19 {order} LIMIT ?7",
+            columns("x.pos"),
             columns("o.pos")
         )
     } else {
         format!(
-            "SELECT {} FROM chat_order o INDEXED BY chat_order_place JOIN message m ON m.id = o.message_id
-              WHERE o.project_id = ?3 AND o.intent_id = ?4 AND o.thread_root = '' AND o.owner = ?5 AND o.pos <= ?6
-              ORDER BY o.pos DESC LIMIT ?7",
+            "SELECT {} FROM chat_placed o CROSS JOIN message m ON m.id = o.message_id
+              WHERE o.project_id = ?3 AND o.intent_id = ?4 AND o.thread_root = '' AND o.orderer = ?5 AND o.pos {bound}
+              ORDER BY o.pos {order} LIMIT ?7",
             columns("o.pos")
         )
     }
+}
+
+/// The messages of a place (`?6` a thread's root, or none for the main line) as `m`, in the
+/// order they came here, on the channel's arrival index.
+fn of_arrival(c: &ChannelKey) -> &'static str {
+    match c.intent {
+        Some(_) => "message m INDEXED BY message_arrival",
+        None => "message m INDEXED BY message_arrival_project",
+    }
+}
+
+/// Up to `?5` arrivals of a place (`?1`, `?2`; `?3` a thread's root or none) after rowid `?4`,
+/// in the order they came, of the two kinds a reader can have passed: a message that came with
+/// no place and has none yet (`chat_unplaced`), and a body that came after its place
+/// (`chat_late`, marked 1). Each is a seek on its record's arrival index limited to `?5`, and a
+/// thread's root (a main-line message) by its id; nothing else of the place is visited.
+const ARRIVALS: &str = "SELECT a, id, late FROM (
+      SELECT * FROM (SELECT u.arrival AS a, u.message_id AS id, 0 AS late FROM chat_unplaced u INDEXED BY chat_unplaced_arrival
+                      WHERE u.project_id = ?1 AND u.intent_id = ?2 AND u.thread_root = coalesce(?3, '') AND u.arrival > ?4
+                      ORDER BY u.arrival LIMIT ?5)
+      UNION ALL SELECT u.arrival, u.message_id, 0 FROM chat_unplaced u WHERE u.message_id = ?3 AND u.thread_root = '' AND u.arrival > ?4
+      UNION ALL
+      SELECT * FROM (SELECT l.arrival, l.message_id, 1 FROM chat_late l INDEXED BY chat_late_arrival
+                      WHERE l.project_id = ?1 AND l.intent_id = ?2 AND l.thread_root = coalesce(?3, '') AND l.arrival > ?4
+                      ORDER BY l.arrival LIMIT ?5)
+      UNION ALL SELECT l.arrival, l.message_id, 1 FROM chat_late l WHERE l.message_id = ?3 AND l.thread_root = '' AND l.arrival > ?4)
+    ORDER BY a LIMIT ?5";
+
+/// The message of a place (`?1`, `?2`; `?3` a thread's root or none) that came here last, with
+/// its rowid: one seek on the arrival index, and for a thread its root by id.
+fn last_arrival_sql(channel: &ChannelKey) -> String {
+    let w = channel_where(channel).replace("?4", "?2").replace("?3", "?1");
+    format!(
+        "SELECT r, id FROM (
+             SELECT * FROM (SELECT m.rowid AS r, m.id AS id FROM {} WHERE {w} AND m.thread_root IS ?3 ORDER BY m.rowid DESC LIMIT 1)
+             UNION ALL
+             SELECT m.rowid, m.id FROM message m WHERE m.id = ?3 AND m.thread_root IS NULL)
+         ORDER BY r DESC LIMIT 1",
+        of_arrival(channel)
+    )
+}
+
+/// The placed replies of each root among `?3` in a channel, by the side `?4`, on the record of
+/// the placed that are here (one seek per root, its rows only): an order row whose message is
+/// not here is not counted.
+const REPLIES: &str = "SELECT x.thread_root, count(*) FROM chat_placed x
+      WHERE x.project_id = ?1 AND x.intent_id = ?2 AND x.thread_root IN (SELECT value FROM json_each(?3)) AND x.orderer = ?4
+      GROUP BY x.thread_root";
+
+/// The user's messages of a place (`?3` to `?6`) after their read position there (read by
+/// `?8`, the hub) and after `?7`, by `pos`, on the record of the placed that are here (its
+/// mention index): the larger of the two bounds the search, and an order row whose message has
+/// not come is not a row it passes.
+fn unread_rows_sql() -> String {
+    format!(
+        "SELECT {} FROM chat_placed o INDEXED BY chat_placed_mention CROSS JOIN message m ON m.id = o.message_id
+          WHERE o.at_human = 1 AND o.project_id = ?3 AND o.intent_id = ?4 AND o.thread_root = ?5 AND o.orderer = ?6
+            AND o.pos > max(?7, coalesce((SELECT r.upto FROM chat_read r
+                                           WHERE r.project_id = ?3 AND r.intent_id = ?4 AND r.thread_root = ?5 AND r.owner = ?8), 0))
+          ORDER BY o.pos LIMIT ?9",
+        columns("o.pos")
+    )
 }
 
 /// Which part of the tail a query reads: the messages with an `ord` or those without, from
@@ -672,55 +956,76 @@ enum Phase {
     OrdAfter,
     RestNewest,
     RestAfter,
+    /// Forward, oldest first: from the first, or after a cursor.
+    RestFirst,
+    RestAfterUp,
+    OrdFirst,
+    OrdAfterUp,
 }
 
-/// The tail of a place, newest first: messages another stream wrote that `?5` had not placed
-/// at or below `?8` (their `pos` if placed since). `?6` is the thread's root, or none for the
-/// main line. After a cursor (`?9`, `?10`, `?11` = ord, time, id; or `?9`, `?10` = time, id)
-/// the whole cursor bounds the index search, so a deep cursor seeks to its place instead of
-/// reading the newer tail again, also within one millisecond.
-fn tail_sql(channel: &ChannelKey, phase: Phase) -> String {
+/// The unplaced tail of a place (`?3`, `?4`; `?5` a thread's root, or none for the main line),
+/// at most `?6`, newest first, or oldest first in the forward phases. After a cursor (`?7`,
+/// `?8`, `?9` = ord, time, id; or `?7`, `?8` = time, id) the whole cursor bounds the index
+/// search.
+///
+/// Read from the record of what is not placed (`chat_unplaced`, whole in every committed
+/// state), on `chat_unplaced_place` in the tail's order past the cursor and limited there, and
+/// a thread's root by its id: a seek and the page, never the place's history (perf.md 3 item
+/// 1). The tail of every reading is what is not placed now: a message placed since a reading
+/// began is placed past that reading's `top`, so its forward position gives it at its place.
+fn tail_sql(phase: Phase) -> String {
     let (part, order) = match phase {
-        Phase::OrdNewest => ("m.ord IS NOT NULL", "m.ord DESC, m.created_at DESC, m.id DESC"),
-        Phase::OrdAfter => ("m.ord IS NOT NULL AND (m.ord, m.created_at, m.id) < (?9, ?10, ?11)", "m.ord DESC, m.created_at DESC, m.id DESC"),
-        Phase::RestNewest => ("m.ord IS NULL", "m.created_at DESC, m.id DESC"),
-        Phase::RestAfter => ("m.ord IS NULL AND (m.created_at, m.id) < (?9, ?10)", "m.created_at DESC, m.id DESC"),
+        Phase::OrdNewest => ("u.ord IS NOT NULL", "ord DESC, created_at DESC, id DESC"),
+        Phase::OrdAfter => ("u.ord IS NOT NULL AND (u.ord, u.created_at, u.message_id) < (?7, ?8, ?9)", "ord DESC, created_at DESC, id DESC"),
+        Phase::RestNewest => ("u.ord IS NULL", "created_at DESC, id DESC"),
+        Phase::RestAfter => ("u.ord IS NULL AND (u.created_at, u.message_id) < (?7, ?8)", "created_at DESC, id DESC"),
+        Phase::RestFirst => ("u.ord IS NULL", "created_at, id"),
+        Phase::RestAfterUp => ("u.ord IS NULL AND (u.created_at, u.message_id) > (?7, ?8)", "created_at, id"),
+        Phase::OrdFirst => ("u.ord IS NOT NULL", "ord, created_at, id"),
+        Phase::OrdAfterUp => ("u.ord IS NOT NULL AND (u.ord, u.created_at, u.message_id) > (?7, ?8, ?9)", "ord, created_at, id"),
     };
+    let on_record = order.replace("ord", "u.ord").replace("created_at", "u.created_at").replace("id", "u.message_id");
+    let on_message = order.replace("ord", "m.ord").replace("created_at", "m.created_at").replace("id", "m.id");
     format!(
-        "SELECT {} FROM {}
-          WHERE {} AND m.owner <> ?5 AND {part}
-            AND (CASE WHEN ?6 IS NULL THEN m.thread_root IS NULL
-                      ELSE m.thread_root = ?6 OR (m.id = ?6 AND m.thread_root IS NULL) END)
-            AND NOT EXISTS (SELECT 1 FROM chat_order o WHERE o.message_id = m.id AND o.owner = ?5 AND o.pos <= ?8)
-          ORDER BY {order} LIMIT ?7",
-        columns("(SELECT o.pos FROM chat_order o WHERE o.message_id = m.id AND o.owner = ?5)"),
-        of_channel(channel),
-        channel_where(channel)
+        "WITH c(id) AS (
+             SELECT * FROM (SELECT u.message_id FROM chat_unplaced u INDEXED BY chat_unplaced_place
+                             WHERE u.project_id = ?3 AND u.intent_id = ?4 AND u.thread_root = coalesce(?5, '') AND {part}
+                             ORDER BY {on_record} LIMIT ?6)
+             UNION ALL SELECT u.message_id FROM chat_unplaced u WHERE u.message_id = ?5 AND u.thread_root = '' AND {part})
+         SELECT {} FROM c CROSS JOIN message m ON m.id = c.id
+          ORDER BY {on_message} LIMIT ?6",
+        columns("NULL"),
     )
 }
 
-/// The channels where the recipient `w` has messages written in a machine stream, one index
-/// seek each however long its history there: within `w`'s project if it has one, and only
-/// `w`'s intent if it has one.
+/// The next place after `?1` to `?4` (project, intent, thread root, owner) that has a placed
+/// message for the user that is here, on the mention index of the record of the placed: one
+/// seek for each level of the key, however long the history of a place.
 const MENTION_PLACE_AFTER: &str = "SELECT p, i, r, o FROM (
-      SELECT * FROM (SELECT project_id p, intent_id i, thread_root r, owner o FROM chat_order INDEXED BY chat_order_mention
-                      WHERE at_human = 1 AND project_id = ?1 AND intent_id = ?2 AND thread_root = ?3 AND owner > ?4 ORDER BY owner LIMIT 1)
+      SELECT * FROM (SELECT project_id p, intent_id i, thread_root r, orderer o FROM chat_placed INDEXED BY chat_placed_mention
+                      WHERE at_human = 1 AND project_id = ?1 AND intent_id = ?2 AND thread_root = ?3 AND orderer > ?4 ORDER BY orderer LIMIT 1)
       UNION ALL
-      SELECT * FROM (SELECT project_id, intent_id, thread_root, owner FROM chat_order INDEXED BY chat_order_mention
-                      WHERE at_human = 1 AND project_id = ?1 AND intent_id = ?2 AND thread_root > ?3 ORDER BY thread_root, owner LIMIT 1)
+      SELECT * FROM (SELECT project_id, intent_id, thread_root, orderer FROM chat_placed INDEXED BY chat_placed_mention
+                      WHERE at_human = 1 AND project_id = ?1 AND intent_id = ?2 AND thread_root > ?3 ORDER BY thread_root, orderer LIMIT 1)
       UNION ALL
-      SELECT * FROM (SELECT project_id, intent_id, thread_root, owner FROM chat_order INDEXED BY chat_order_mention
-                      WHERE at_human = 1 AND project_id = ?1 AND intent_id > ?2 ORDER BY intent_id, thread_root, owner LIMIT 1)
+      SELECT * FROM (SELECT project_id, intent_id, thread_root, orderer FROM chat_placed INDEXED BY chat_placed_mention
+                      WHERE at_human = 1 AND project_id = ?1 AND intent_id > ?2 ORDER BY intent_id, thread_root, orderer LIMIT 1)
       UNION ALL
-      SELECT * FROM (SELECT project_id, intent_id, thread_root, owner FROM chat_order INDEXED BY chat_order_mention
-                      WHERE at_human = 1 AND project_id > ?1 ORDER BY project_id, intent_id, thread_root, owner LIMIT 1))
+      SELECT * FROM (SELECT project_id, intent_id, thread_root, orderer FROM chat_placed INDEXED BY chat_placed_mention
+                      WHERE at_human = 1 AND project_id > ?1 ORDER BY project_id, intent_id, thread_root, orderer LIMIT 1))
     ORDER BY p, i, r, o LIMIT 1";
 
-/// The user's unread messages of one place: the read position is the lower bound of the
-/// index search, so only the rows after it are visited, each joined to its message by key
-/// (an order row whose message is not here is not counted).
-const UNREAD_IN: &str = "SELECT count(*) FROM chat_order o INDEXED BY chat_order_mention JOIN message m ON m.id = o.message_id
-      WHERE o.at_human = 1 AND o.project_id = ?1 AND o.intent_id = ?2 AND o.thread_root = ?3 AND o.owner = ?4
+/// Whether the user's message `?1` is at `?6` in the place (`?3` to `?5`) by `?2`, and here: by
+/// the order row's key and the message's.
+const UNREAD_AT: &str = "SELECT EXISTS (SELECT 1 FROM chat_order o JOIN message m ON m.id = o.message_id
+                                 WHERE o.message_id = ?1 AND o.owner = ?2 AND o.project_id = ?3 AND o.intent_id = ?4
+                                   AND o.thread_root = ?5 AND o.pos = ?6 AND o.at_human = 1)";
+
+/// The user's unread messages of one place, on the mention index of the record of the placed
+/// that are here: the read position is the lower bound of the search, so only the rows after it
+/// are visited (an order row whose message is not here is not in the record, so not counted).
+const UNREAD_IN: &str = "SELECT count(*) FROM chat_placed o INDEXED BY chat_placed_mention
+      WHERE o.at_human = 1 AND o.project_id = ?1 AND o.intent_id = ?2 AND o.thread_root = ?3 AND o.orderer = ?4
         AND o.pos > coalesce((SELECT r.upto FROM chat_read r
                                WHERE r.project_id = ?1 AND r.intent_id = ?2 AND r.thread_root = ?3 AND r.owner = ?5), 0)";
 
@@ -830,6 +1135,7 @@ mod tests {
         for n in [60, 60_000] {
             let c = db();
             channel(&c, n, true);
+            noted(&c);
             c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'hub', 'then', 'now', ?3)", params![P, I, n]).unwrap();
             let args = [text(P), text(I), text(""), text(X), text("hub")];
             let count: u32 = c.query_row(UNREAD_IN, params_from_iter(args.clone()), |r| r.get(0)).unwrap();
@@ -842,7 +1148,7 @@ mod tests {
             assert!(seen[1][q] - seen[0][q] < 20, "steps at 60 and 60,000 mentions (count, first place, next place): {seen:?}");
         }
         let p = plan(&db(), UNREAD_IN);
-        assert!(p.contains("chat_order_mention (project_id=? AND intent_id=? AND thread_root=? AND owner=? AND pos>?)"), "{p}");
+        assert!(p.contains("SEARCH o USING COVERING INDEX chat_placed_mention (project_id=? AND intent_id=? AND thread_root=? AND orderer=? AND pos>?)"), "{p}");
     }
 
     #[test]
@@ -860,6 +1166,11 @@ mod tests {
         assert!(seen[1] - seen[0] < 10, "steps from a mark with 60 and 60,000 before it: {seen:?}");
     }
 
+    /// A noted backlog: the record of what is not placed holds every message of it.
+    fn noted(c: &Connection) {
+        noting(c).unwrap();
+    }
+
     #[test]
     fn a_tail_page_and_a_placing_unit_of_a_long_backlog_read_their_own_rows() {
         let key = ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) };
@@ -867,36 +1178,342 @@ mod tests {
         for n in [600, 60_000] {
             let c = db();
             channel(&c, n, false);
+            noted(&c);
             let [prefix, whole] = cut_args(WHOLE);
-            let base = vec![prefix, whole, text(P), text(I), text(X), Value::Null, int(51), int(0)];
-            newest.push(steps(&c, &tail_sql(&key, Phase::OrdNewest), &base));
+            let base = vec![prefix, whole, text(P), text(I), Value::Null, int(51)];
+            newest.push(steps(&c, &tail_sql(Phase::OrdNewest), &base));
             // 51 before the 55th: near the oldest end of the tail, every message in one
             // millisecond (the hardest place for a cursor).
             let id55 = text("0193a000-0000-7000-8000-000000000037");
             let at = text("2026-12-01T00:00:00.000Z");
-            deep.push(steps(&c, &tail_sql(&key, Phase::OrdAfter), &[base.clone(), vec![int(55), at.clone(), id55.clone()]].concat()));
+            deep.push(steps(&c, &tail_sql(Phase::OrdAfter), &[base.clone(), vec![int(55), at.clone(), id55.clone()]].concat()));
             arrived.push(steps(&c, &arrived_sql(&key), &[Value::Null, Value::Null, text(P), text(I), text(X), int(500)]));
+            // The same backlog with no `ord`, from another machine's stream.
             c.execute("UPDATE message SET ord = NULL, owner = ?1", ["0193a000-0000-7000-8000-0000000000cc"]).unwrap();
-            deep_rest.push(steps(&c, &tail_sql(&key, Phase::RestAfter), &[base, vec![at, id55]].concat()));
-            for sql in [tail_sql(&key, Phase::OrdNewest), tail_sql(&key, Phase::OrdAfter), tail_sql(&key, Phase::RestAfter), arrived_sql(&key)] {
-                assert!(!plan(&c, &sql).contains("TEMP B-TREE"), "{}", plan(&c, &sql));
+            c.execute("UPDATE chat_unplaced SET ord = NULL", []).unwrap();
+            deep_rest.push(steps(&c, &tail_sql(Phase::RestAfter), &[base, vec![at, id55]].concat()));
+            for sql in [tail_sql(Phase::OrdNewest), tail_sql(Phase::OrdAfter), tail_sql(Phase::RestAfter)] {
+                let p = plan(&c, &sql);
+                assert!(p.contains("SEARCH u USING COVERING INDEX chat_unplaced_place") && !p.contains("SCAN u") && !p.contains("SCAN m"), "{p}");
             }
+            assert!(!plan(&c, &arrived_sql(&key)).contains("TEMP B-TREE"), "{}", plan(&c, &arrived_sql(&key)));
         }
         for (what, seen) in [("newest", &newest), ("deep, with ord", &deep), ("deep, without ord", &deep_rest), ("placing 500", &arrived)] {
             assert!(seen[1] - seen[0] < 100, "steps for {what} in a backlog of 600 and of 60,000: {seen:?}");
         }
     }
 
+    /// perf.md 3 item 1: an empty tail costs the same in a long channel as in a short one, read
+    /// back from the newest and forward from its start, with an `ord` and without; and so do
+    /// the arrivals after the newest (an idle catching up) and the newest arrival itself.
+    /// Every message is the team's, placed as it was written: nothing anywhere has an `ord`.
+    #[test]
+    fn an_empty_tail_and_an_idle_catching_up_cost_the_same_however_long_the_channel() {
+        let key = ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) };
+        let mut seen = Vec::new();
+        for n in [600, 60_000] {
+            let c = db();
+            channel(&c, n, true);
+            noted(&c);
+            let [prefix, whole] = cut_args(WHOLE);
+            let tail = |phase| steps(&c, &tail_sql(phase), &[prefix.clone(), whole.clone(), text(P), text(I), Value::Null, int(51)]);
+            let row = [
+                tail(Phase::RestNewest),
+                tail(Phase::OrdNewest),
+                tail(Phase::RestFirst),
+                tail(Phase::OrdFirst),
+                steps(&c, ARRIVALS, &[text(P), text(I), Value::Null, int(n), int(51)]),
+                steps(&c, &last_arrival_sql(&key), &[text(P), text(I), Value::Null]),
+            ];
+            seen.push(row);
+        }
+        for q in 0..6 {
+            assert!(seen[1][q] - seen[0][q] < 20, "steps at 600 and 60,000 (tail newest without and with ord, forward without and with, arrivals after the newest, the newest arrival): {seen:?}");
+        }
+        let c = db();
+        let p = plan(&c, ARRIVALS);
+        assert!(p.contains("SEARCH u USING COVERING INDEX chat_unplaced_arrival (project_id=? AND intent_id=? AND thread_root=? AND arrival>?)"), "{p}");
+        assert!(p.contains("SEARCH l USING COVERING INDEX chat_late_arrival (project_id=? AND intent_id=? AND thread_root=? AND arrival>?)"), "{p}");
+        assert!(!p.contains("SCAN u") && !p.contains("SCAN l") && !p.contains("SCAN m"), "{p}");
+        let p = plan(&c, &last_arrival_sql(&key));
+        assert!(p.contains("SEARCH m USING INDEX message_arrival (intent_id=? AND thread_root=?)") && !p.contains("SCAN m"), "{p}");
+    }
+
+    /// The review's four worst cases (chat.md 4: no read of a page visits a place's history),
+    /// each a seek and the page, at 600 and 60,000 placed messages with no `ord`:
+    /// 1. the newest empty tail right after a whole content (it empties the record, and its
+    ///    own unit derives it anew: nothing is left for a read to catch up);
+    /// 2. a page back from a tail cursor whose reading began when only 1 was placed: the tail
+    ///    (what is not placed now) and the placed at or below 1;
+    /// 3. the arrivals after rowid 1 when every later message came already placed above it:
+    ///    none of them is a message a reader can have passed, so none is visited;
+    /// 4. the arrivals at the end, with nothing new.
+    ///
+    /// And bodies behind their place: 60,000 of them after the reader's arrival cost a page,
+    /// as the arrivals are looked at no further than the page.
+    #[test]
+    fn the_four_worst_reads_cost_a_page_however_long_the_channel() {
+        let mut seen = Vec::new();
+        for n in [600, 60_000] {
+            let c = db();
+            channel(&c, n, true);
+            noted(&c);
+            // A whole content: the record emptied and derived anew in its unit.
+            c.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_noted;").unwrap();
+            noted(&c);
+            let [prefix, whole] = cut_args(WHOLE);
+            let tail = |phase, cursor: Vec<Value>| steps(&c, &tail_sql(phase), &[vec![prefix.clone(), whole.clone(), text(P), text(I), Value::Null, int(2)], cursor].concat());
+            let newest = tail(Phase::RestNewest, vec![]) + tail(Phase::OrdNewest, vec![]);
+            let at = text("2026-12-01T00:00:00.000Z");
+            let old_top = tail(Phase::RestAfter, vec![at, text("0193a000-0000-7000-8000-000000000002")])
+                + steps(&c, &placed_sql(false, false), &[prefix.clone(), whole.clone(), text(P), text(I), text(X), int(1), int(2)]);
+            let behind_none = steps(&c, ARRIVALS, &[text(P), text(I), Value::Null, int(1), int(2)]);
+            let idle = steps(&c, ARRIVALS, &[text(P), text(I), Value::Null, int(n), int(2)]);
+            // Every body came after its place.
+            c.execute("INSERT INTO chat_late SELECT id, project_id, coalesce(intent_id, ''), coalesce(thread_root, ''), rowid FROM message", []).unwrap();
+            let late: Vec<i64> = c.prepare(ARRIVALS).unwrap().query_map(params![P, I, Value::Null, 1, 2], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+            assert_eq!(late, [2, 3], "the arrivals looked at are the page's");
+            let behind_all = steps(&c, ARRIVALS, &[text(P), text(I), Value::Null, int(1), int(2)]);
+            seen.push([newest, old_top, behind_none, idle, behind_all]);
+        }
+        for q in 0..5 {
+            assert!(seen[1][q] - seen[0][q] < 20, "steps at 600 and 60,000 (newest tail after a whole content, back from a tail of an old top, arrivals after 1 all placed, idle arrivals, arrivals after 1 all behind their place): {seen:?}");
+        }
+    }
+
+    /// The review's two schedules: the ordering machine's stream came whole before the other
+    /// stream's bodies, so the place has `n` order rows and one body here, at `pos` 1. The
+    /// newest page and the page forward from `pos` 0 seek what is visible (placed, and its
+    /// body here), not the order rows past it: each costs the same at 600 and at 60,000. Both
+    /// ways the record can come to hold the one row: noted at once (a whole content derives
+    /// it), and the orders noted first with the body coming in a later unit.
+    #[test]
+    fn a_placed_page_seeks_the_visible_rows_when_the_bodies_are_behind_their_orders() {
+        let mut seen = Vec::new();
+        for n in [600, 60_000] {
+            let mut row = Vec::new();
+            for later in [false, true] {
+                let c = db();
+                channel(&c, n, true);
+                c.execute("CREATE TEMP TABLE first AS SELECT * FROM message WHERE rowid = 1", []).unwrap();
+                c.execute("DELETE FROM message WHERE rowid > ?1", [if later { 0 } else { 1 }]).unwrap();
+                noted(&c);
+                if later {
+                    c.execute("INSERT INTO message SELECT * FROM temp.first", []).unwrap();
+                    noted(&c);
+                }
+                let [prefix, whole] = cut_args(WHOLE);
+                let page = |forward: bool, bound: i64| {
+                    let args = [prefix.clone(), whole.clone(), text(P), text(I), text(X), int(bound), int(2)];
+                    let got: Vec<i64> = c.prepare(&placed_sql(false, forward)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(18)).unwrap().map(Result::unwrap).collect();
+                    assert_eq!(got, [1], "the one visible row");
+                    steps(&c, &placed_sql(false, forward), &args)
+                };
+                row.push(page(false, n));
+                row.push(page(true, 0));
+            }
+            seen.push(row);
+        }
+        eprintln!("steps at 600 and 60,000 (newest and forward, noted at once; newest and forward, body later): {seen:?}");
+        for q in 0..4 {
+            assert!(seen[1][q] - seen[0][q] < 20, "steps at 600 and 60,000 (newest and forward, noted at once; newest and forward, body later): {seen:?}");
+        }
+    }
+
+    /// Noting costs what came since its mark, not the history: five messages that came after
+    /// 600 noted and after 60,000 noted cost the same to note, so do their five order rows that
+    /// came after them (each joins the record of the placed that are here), and noting again
+    /// with nothing new costs the same.
+    #[test]
+    fn noting_looks_past_its_marks_only() {
+        let mut seen = Vec::new();
+        for n in [600, 60_000] {
+            let c = db();
+            channel(&c, n, true);
+            noted(&c);
+            c.execute(
+                "WITH RECURSIVE s(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM s WHERE k < 5)
+                 INSERT INTO message(id, owner, created_at, project_id, intent_id, author, kind, text, ord)
+                 SELECT printf('0193a000-0000-7000-9000-%012x', k), 'hub', '2026-12-02T00:00:00.000Z', ?1, ?2, 'human', 'text', 'late', k FROM s",
+                params![P, I],
+            )
+            .unwrap();
+            let all = [NOTE_MESSAGES, NOTE_LATE, NOTE_ORDERS, NOTE_PLACED_BODIES, NOTE_PLACED_ORDERS, NOTE_MARKS];
+            let five: i32 = all.iter().map(|sql| steps(&c, sql, &[])).sum();
+            let unplaced: i64 = c.query_row("SELECT count(*) FROM chat_unplaced", [], |r| r.get(0)).unwrap();
+            assert_eq!(unplaced, 5);
+            let placed = |c: &Connection| c.query_row("SELECT count(*) FROM chat_placed", [], |r| r.get::<_, i64>(0)).unwrap();
+            assert_eq!(placed(&c), n);
+            c.execute(
+                "INSERT INTO chat_order SELECT id, ?1, created_at, project_id, intent_id, '', ?2 + ord, 0 FROM message WHERE text = 'late'",
+                params![X, n],
+            )
+            .unwrap();
+            let orders: i32 = all.iter().map(|sql| steps(&c, sql, &[])).sum();
+            assert_eq!(placed(&c), n + 5);
+            let again: i32 = all.iter().map(|sql| steps(&c, sql, &[])).sum();
+            seen.push([five, orders, again]);
+        }
+        for q in 0..3 {
+            assert!(seen[1][q] - seen[0][q] < 40, "steps at 600 and 60,000 (noting five, their five orders, noting nothing): {seen:?}");
+        }
+    }
+
+    /// A page of placed messages seeks the record of the placed that are here, by place, owner
+    /// and `pos`.
     #[test]
     fn a_page_is_read_on_the_place_index() {
         let c = db();
-        let p = plan(&c, &placed_sql(false));
-        assert!(p.contains("SEARCH o USING INDEX chat_order_place (project_id=? AND intent_id=? AND thread_root=? AND pos<?)"), "{p}");
+        let p = plan(&c, &placed_sql(false, false));
+        assert!(p.contains("SEARCH o USING PRIMARY KEY (project_id=? AND intent_id=? AND thread_root=? AND orderer=? AND pos<?)"), "{p}");
         assert!(!p.contains("TEMP B-TREE") && !p.contains("SCAN"), "{p}");
-        let p = plan(&c, &placed_sql(true));
-        assert!(p.contains("SEARCH x USING INDEX chat_order_place (project_id=? AND intent_id=? AND thread_root=? AND pos<?)"), "{p}");
+        let p = plan(&c, &placed_sql(true, false));
+        assert!(p.contains("SEARCH x USING PRIMARY KEY (project_id=? AND intent_id=? AND thread_root=? AND orderer=? AND pos<?)"), "{p}");
         assert!(p.contains("SEARCH o USING INDEX sqlite_autoindex_chat_order_1 (message_id=? AND owner=?)"), "{p}");
         assert!(!p.contains("SCAN o") && !p.contains("SCAN x") && !p.contains("SCAN m"), "{p}");
+    }
+
+    #[test]
+    fn a_forward_page_is_read_on_the_place_index() {
+        let c = db();
+        let p = plan(&c, &placed_sql(false, true));
+        assert!(p.contains("SEARCH o USING PRIMARY KEY (project_id=? AND intent_id=? AND thread_root=? AND orderer=? AND pos>?)"), "{p}");
+        assert!(!p.contains("TEMP B-TREE") && !p.contains("SCAN"), "{p}");
+        let p = plan(&c, &placed_sql(true, true));
+        assert!(p.contains("SEARCH x USING PRIMARY KEY (project_id=? AND intent_id=? AND thread_root=? AND orderer=? AND pos>?)"), "{p}");
+        assert!(!p.contains("SCAN o") && !p.contains("SCAN x") && !p.contains("SCAN m"), "{p}");
+    }
+
+    /// A thread's page forward takes its replies from the place index in `pos` order and
+    /// limits them before it meets the root (the only sort is of the page): the first two
+    /// replies of a thread of 600 and of 60,000 cost the same.
+    #[test]
+    fn a_thread_page_is_limited_on_the_index_before_any_sort() {
+        let mut seen = Vec::new();
+        let root = "0193a000-0000-7000-8000-000000000001";
+        for n in [600, 60_000] {
+            let c = db();
+            channel(&c, n, true);
+            c.execute("UPDATE message SET thread_root = ?1 WHERE id <> ?1", [root]).unwrap();
+            c.execute("UPDATE chat_order SET thread_root = ?1 WHERE message_id <> ?1", [root]).unwrap();
+            noted(&c);
+            let [prefix, whole] = cut_args(WHOLE);
+            let args = [prefix, whole, text(P), text(I), text(X), int(1), int(2), text(root)];
+            let got: Vec<i64> = c.prepare(&placed_sql(true, true)).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(18)).unwrap().map(Result::unwrap).collect();
+            assert_eq!(got, [2, 3]);
+            let [prefix, whole] = cut_args(WHOLE);
+            let back = [prefix, whole, text(P), text(I), text(X), int(n), int(2), text(root)];
+            seen.push([steps(&c, &placed_sql(true, true), &args), steps(&c, &placed_sql(true, false), &back)]);
+        }
+        for q in 0..2 {
+            assert!(seen[1][q] - seen[0][q] < 20, "steps for two replies forward and back in threads of 600 and 60,000: {seen:?}");
+        }
+    }
+
+    /// The tail forward reads its record past the cursor: from an `ord` near the end, it
+    /// costs the same in a long backlog as in a short one.
+    #[test]
+    fn the_tail_forward_seeks_on_the_record_of_what_is_not_placed() {
+        let mut seen = Vec::new();
+        for n in [600, 60_000] {
+            let c = db();
+            channel(&c, n, false);
+            noted(&c);
+            for phase in [Phase::RestFirst, Phase::RestAfterUp, Phase::OrdFirst, Phase::OrdAfterUp] {
+                let p = plan(&c, &tail_sql(phase));
+                assert!(p.contains("SEARCH u USING COVERING INDEX chat_unplaced_place") && !p.contains("SCAN u") && !p.contains("SCAN m"), "{p}");
+            }
+            let [prefix, whole] = cut_args(WHOLE);
+            let at = text("2026-12-01T00:00:00.000Z");
+            let base = vec![prefix, whole, text(P), text(I), Value::Null, int(51)];
+            let near_end = vec![int(n - 10), at, text(&format!("0193a000-0000-7000-8000-{:012x}", n - 10))];
+            seen.push(steps(&c, &tail_sql(Phase::OrdAfterUp), &[base, near_end].concat()));
+        }
+        assert!(seen[1] - seen[0] < 100, "steps (tail after an ord) at 600 and 60,000: {seen:?}");
+    }
+
+    /// An unread position's row is checked by its key.
+    #[test]
+    fn an_unread_position_is_checked_by_its_key() {
+        let p = plan(&db(), UNREAD_AT);
+        assert!(p.contains("SEARCH o USING INDEX sqlite_autoindex_chat_order_1 (message_id=? AND owner=?)") && !p.contains("SCAN o") && !p.contains("SCAN m"), "{p}");
+    }
+
+    /// The unread rows of a place start at the larger of the read position and the cursor:
+    /// a place read to its end costs the same at 60 and 60,000 mentions.
+    #[test]
+    fn unread_rows_seek_past_the_read_position_on_the_mention_index() {
+        let p = plan(&db(), &unread_rows_sql());
+        assert!(p.contains("SEARCH o USING COVERING INDEX chat_placed_mention (project_id=? AND intent_id=? AND thread_root=? AND orderer=? AND pos>?)"), "{p}");
+        assert!(!p.contains("TEMP B-TREE"), "{p}");
+        let mut seen = Vec::new();
+        for n in [60, 60_000] {
+            let c = db();
+            channel(&c, n, true);
+            noted(&c);
+            c.execute("INSERT INTO chat_read VALUES (?1, ?2, '', 'hub', 'then', 'now', ?3)", params![P, I, n - 5]).unwrap();
+            let [prefix, whole] = cut_args(WHOLE);
+            let args = [prefix, whole, text(P), text(I), text(""), text(X), int(0), text("hub"), int(50)];
+            let rows: Vec<i64> = c.prepare(&unread_rows_sql()).unwrap().query_map(params_from_iter(args.clone()), |r| r.get(18)).unwrap().map(Result::unwrap).collect();
+            assert_eq!(rows, ((n - 4)..=n).collect::<Vec<_>>());
+            seen.push(steps(&c, &unread_rows_sql(), &args));
+        }
+        assert!(seen[1] - seen[0] < 20, "steps at 60 and 60,000 mentions: {seen:?}");
+    }
+
+    /// A root's count reads its own thread's rows on the place index, one seek per root: a
+    /// root with no replies costs the same however long the channel.
+    #[test]
+    fn reply_counts_seek_each_root_on_the_place_index() {
+        let p = plan(&db(), REPLIES);
+        assert!(p.contains("SEARCH x USING PRIMARY KEY (project_id=? AND intent_id=? AND thread_root=? AND orderer=?)") && !p.contains("SCAN x"), "{p}");
+        let mut seen = Vec::new();
+        for n in [60, 60_000] {
+            let c = db();
+            channel(&c, n, true);
+            noted(&c);
+            let roots: Vec<MessageId> = (1..=50).map(|k| MessageId::parse(&format!("0193a000-0000-7000-8000-{k:012x}")).unwrap()).collect();
+            seen.push(steps(&c, REPLIES, &[text(P), text(I), text(&id_list(&roots)), text(X)]));
+        }
+        assert!(seen[1] - seen[0] < 20, "steps for 50 roots at 60 and 60,000 messages: {seen:?}");
+    }
+
+    /// The query plans of the reads on a seeded store, for a measurement's report (perf.md 3
+    /// item 5): `A3A_DB=<data>/workriver.sqlite cargo test -p workriver-chat --lib --
+    /// --ignored --nocapture plans_on_a_seeded_store`.
+    #[test]
+    #[ignore = "reads the store A3A_DB names"]
+    fn plans_on_a_seeded_store() {
+        let c = Connection::open_with_flags(std::env::var("A3A_DB").unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let intent = ChannelKey { project: ProjectId::parse(P).unwrap(), intent: Some(IntentId::parse(I).unwrap()) };
+        let queries = [
+            ("read back: placed, main line", placed_sql(false, false)),
+            ("read back: placed, thread", placed_sql(true, false)),
+            ("read back: tail with an ord, newest", tail_sql(Phase::OrdNewest)),
+            ("read back: tail without an ord, newest", tail_sql(Phase::RestNewest)),
+            ("read back: tail without an ord, after a cursor", tail_sql(Phase::RestAfter)),
+            ("read_after: placed, main line", placed_sql(false, true)),
+            ("read_after: placed, thread", placed_sql(true, true)),
+            ("read_after: tail without an ord, from its first", tail_sql(Phase::RestFirst)),
+            ("read_after: tail without an ord, after a cursor", tail_sql(Phase::RestAfterUp)),
+            ("read_after: tail with an ord, from its first", tail_sql(Phase::OrdFirst)),
+            ("read_after: tail with an ord, after a cursor", tail_sql(Phase::OrdAfterUp)),
+            ("read_after: what came after the arrival read that a reader can have passed", ARRIVALS.to_string()),
+            ("the newest arrival of a place", last_arrival_sql(&intent)),
+            ("noting: messages that came", NOTE_MESSAGES.to_string()),
+            ("noting: bodies that came after their place", NOTE_LATE.to_string()),
+            ("noting: order rows that came", NOTE_ORDERS.to_string()),
+            ("noting: the order rows of the messages that came", NOTE_PLACED_BODIES.to_string()),
+            ("noting: order rows that came to a message here", NOTE_PLACED_ORDERS.to_string()),
+            ("unread_messages: the position's row", UNREAD_AT.to_string()),
+            ("read_around: the message and its order rows", messages_in_sql()),
+            ("replies of a page's roots", REPLIES.to_string()),
+            ("unread_messages: the next place", MENTION_PLACE_AFTER.to_string()),
+            ("unread_messages: a place's rows", unread_rows_sql()),
+        ];
+        for (what, sql) in queries {
+            println!("-- {what}\n{}\n", plan(&c, &sql));
+        }
     }
 
     #[test]

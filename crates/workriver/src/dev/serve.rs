@@ -56,17 +56,20 @@ pub unsafe fn the_users_marker_consumed() -> anyhow::Result<()> {
 /// A daemon of the development build, started.
 pub struct Served {
     pub node: Node,
+    /// The directory marked held for `status` while this start runs.
+    _held: super::Held,
 }
 
 /// The daemon put together on `data`, not started: [`start`] is this and its start. A seeded
-/// directory that is not where it was made is refused first.
-pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
+/// directory that is not where it was made is refused first. The directory stays marked held
+/// (for `status`) while the second value lives.
+pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
     // The directory, made private if it is not there, and its machine, under its lock.
     let data = &std::path::absolute(data).with_context(|| format!("{} cannot be made absolute", data.display()))?;
     super::where_seeded(data)?;
     // Its machine, named under its lock, which is let go just before `node` takes it: a
     // start that loses changes nothing in the directory.
-    let super::Claim { me, tag, .. } = super::claim(data)?;
+    let super::Claim { me, tag, held, .. } = super::claim(data)?;
     super::user::earlier_start_forgotten(data)?;
     let exe = std::env::current_exe().context("this executable cannot be named")?;
     let remembered: Remembered = Arc::default();
@@ -107,7 +110,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     for p in projects {
         super::places(data, &p.id)?;
     }
-    Ok(opened)
+    Ok((opened, held))
 }
 
 /// [`open`], then started: the consumer's thread and the listener; then its address written,
@@ -116,9 +119,10 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
 /// of this start beside it: 16 random bytes, public, which prove nothing and tell one start
 /// from another on the same port (client.md 3: the sign-in path's limit is per start).
 pub fn start(data: &Path, port: u16) -> anyhow::Result<Served> {
-    let node = open(data, port)?.start()?;
+    let (opened, held) = open(data, port)?;
+    let node = opened.start()?;
     let mut tag = [0u8; 16];
     crate::ids::random(&mut tag);
     super::user::write_serving(&std::path::absolute(data)?, node.addr().port(), &crate::ids::hex(&tag))?;
-    Ok(Served { node })
+    Ok(Served { node, _held: held })
 }

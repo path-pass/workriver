@@ -10,7 +10,7 @@ use workriver_unit::{Fault, FaultKind, Place};
 
 use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
-use crate::projects::Model;
+use crate::projects::{Model, Size};
 
 const INTENT: Table = Table {
     name: "intent",
@@ -36,6 +36,7 @@ const INTENT: Table = Table {
         "close_note",
         "human_try",
         "ranked_no",
+        "size",
     ],
     key: &["id"],
     streams: Streams::Project,
@@ -129,7 +130,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             project_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL,
             rank INTEGER NOT NULL, machine_id TEXT, brief TEXT, lead_harness TEXT, lead_model TEXT,
             supersedes TEXT, split_from TEXT, start_try INTEGER NOT NULL, start_by TEXT, close_note TEXT,
-            human_try INTEGER NOT NULL, ranked_no INTEGER NOT NULL);
+            human_try INTEGER NOT NULL, ranked_no INTEGER NOT NULL, size TEXT);
          CREATE INDEX intent_project ON intent(project_id, no);
          CREATE INDEX intent_rank ON intent(project_id, rank, no, id);
          CREATE INDEX intent_ranked ON intent(ranked_no);
@@ -252,7 +253,7 @@ fn first<R, T>(view: &View<'_>, sql: &str, args: impl workriver_store::rusqlite:
 
 // --- intent ---
 
-const INTENT_COLUMNS: &str = "id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no";
+const INTENT_COLUMNS: &str = "id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no, size";
 
 struct IntentRow {
     id: String,
@@ -273,6 +274,7 @@ struct IntentRow {
     close_note: Option<String>,
     human_try: i64,
     ranked: i64,
+    size: Option<String>,
 }
 
 fn intent_row(r: &Row<'_>) -> SqlResult<IntentRow> {
@@ -295,6 +297,7 @@ fn intent_row(r: &Row<'_>) -> SqlResult<IntentRow> {
         close_note: r.get(15)?,
         human_try: r.get(16)?,
         ranked: r.get(17)?,
+        size: r.get(18)?,
     })
 }
 
@@ -313,6 +316,7 @@ fn intent(r: IntentRow) -> Result<Intent, Fault> {
         goal: r.goal,
         state: from_text(T, "a state", INTENT_STATES, &r.state)?,
         rank: r.rank,
+        size: r.size.map(|x| Size::parse(&x).ok_or_else(|| broken(T, "a size"))).transpose()?,
         machine: r.machine.map(|m| machine(T, &m)).transpose()?,
         brief: r.brief,
         lead: Model { harness: r.lead_harness.ok_or_else(|| broken(T, "no teamlead's harness"))?, model: r.lead_model },
@@ -530,7 +534,7 @@ const LOW: (i64, &str) = (i64::MIN, "");
 
 /// A page of a project's intents ranked by the reading's epoch, by rank, then number, then
 /// id, after a place.
-const INTENTS_PAGE: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no
+const INTENTS_PAGE: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no, size
      FROM intent WHERE project_id = ?1 AND (rank, no, id) > (?2, ?3, ?4) AND ranked_no <= ?5
        AND (?7 OR NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id))
        AND (?8 = 0 OR (?8 = 1) = (state IN ('draft', 'delegated')))
@@ -586,8 +590,8 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO intent(id, owner, created_at, updated_at, project_id, no, title, goal, state, rank, machine_id, brief,
-                                        lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no)
-                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"
+                                        lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no, size)
+                     VALUES (?1, ?2, {NOW}, {NOW}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"
                 ),
                 params![
                     i.id.as_str(),
@@ -608,7 +612,8 @@ impl Port for Sqlite {
                     start_by(&i.start_by),
                     i.close_note,
                     i.human_try,
-                    i.ranked
+                    i.ranked,
+                    i.size.map(Size::letter)
                 ],
             )
             .map_err(fault)?;
@@ -622,7 +627,7 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE intent SET updated_at = {NOW}, title = ?2, goal = ?3, state = ?4, rank = ?5, machine_id = ?6, brief = ?7,
                             lead_harness = ?8, lead_model = ?9, supersedes = ?10, split_from = ?11, start_try = ?12, start_by = ?13,
-                            close_note = ?14, human_try = ?15, ranked_no = ?16
+                            close_note = ?14, human_try = ?15, ranked_no = ?16, size = ?17
                      WHERE id = ?1"
                 ),
                 params![
@@ -641,7 +646,8 @@ impl Port for Sqlite {
                     start_by(&i.start_by),
                     i.close_note,
                     i.human_try,
-                    i.ranked
+                    i.ranked,
+                    i.size.map(Size::letter)
                 ],
             )
             .map_err(fault)?;

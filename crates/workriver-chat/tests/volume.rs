@@ -11,7 +11,9 @@ use workriver_store::rusqlite::params;
 
 const N: i64 = 60_000;
 
-/// X's copy of P holds `N` inputs to the worker in the intent channel, `ord` 1 to `N`.
+/// X's copy of P holds `N` inputs to the worker in the intent channel, `ord` 1 to `N`, and X
+/// starts with them: chat has looked at what came (its record of what is not placed), as
+/// the reaction does after an arrival.
 fn backlog() -> Node {
     let x = node(X);
     x.raw()
@@ -23,7 +25,7 @@ fn backlog() -> Node {
             params![N, PROJECT, INTENT, WORKER, X],
         )
         .unwrap();
-    x
+    x.reopen()
 }
 
 #[test]

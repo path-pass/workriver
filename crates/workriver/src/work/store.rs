@@ -12,7 +12,7 @@ use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, Mach
 /// The witness of a call from inside `work`.
 #[derive(Clone, Copy)]
 pub struct Own(pub(in crate::work) ());
-use crate::projects::Model;
+use crate::projects::{Model, Size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntentState {
@@ -59,6 +59,8 @@ pub struct Intent {
     pub state: IntentState,
     /// Its order within the project.
     pub rank: i64,
+    /// `S`, `M` or `L`: its to-do's, or set on it (decision 130); shown, read by no rule.
+    pub size: Option<Size>,
     /// The machine it is delegated to; not changed after.
     pub machine: Option<MachineId>,
     /// The delegation note.

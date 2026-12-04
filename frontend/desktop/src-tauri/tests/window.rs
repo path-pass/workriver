@@ -106,6 +106,14 @@ fn stand_in_page(c: &mut Client) {
     c.eval("page", "(() => { const t = localStorage.getItem('workriver.session'); fetch('/api/projects', { headers: t ? { authorization: 'Bearer ' + t } : {} }).then(r => { if (r.status === 401) { localStorage.removeItem('workriver.session'); location.assign('/sign-in') } }); return 1 })()");
 }
 
+/// The page's own way to the sign-in path: its session dropped first, as the page drops it
+/// (a refused token, a sign-out). The page never goes there holding a session; one that does
+/// counts itself signed in and puts its address back to `/` at once, and the client's sign-in
+/// to `/#code=…` is then a change of the fragment alone, which loads nothing.
+fn to_sign_in(c: &mut Client) {
+    c.eval("page", "localStorage.removeItem('workriver.session'), location.assign('/sign-in'), 1");
+}
+
 /// Nothing of the kind comes within `d`.
 fn none_within(c: &mut Client, d: Duration, pred: impl Fn(&Value) -> bool) {
     if let Some(v) = c.try_wait(pred, d) {
@@ -220,6 +228,29 @@ fn a_client_started_with_no_marker_opens_the_page_as_the_user() {
     let _ = user.wait();
 }
 
+/// Client.md 2: the page view has Screen Time off. With it on, WebKit asks the system's
+/// extension service for its Screen Time controller, synchronously on the main thread, when
+/// the daemon's page appears; once the system stops launching that extension (seen on this
+/// machine: every launch of it waited forever), the call can wait behind it for good, and the
+/// window stops answering: no script's answer, no event, no repaint.
+#[test]
+fn the_page_view_has_no_screen_time_controller() {
+    let _one = one_at_a_time();
+    let w = World::new();
+    let mut user = w.serve(0);
+    let mut c = w.client(&[]);
+    page(&mut c);
+    assert_eq!(session(&mut c), 200, "the window is signed in as the user");
+    for view in ["page", "terminal"] {
+        c.send(json!({"screen_time": view}));
+        let v = c.wait(|v| v["screen_time"] == view, Duration::from_secs(10));
+        assert_eq!(v["installed"], false, "{view}: {v}");
+    }
+    assert!(c.quit().success());
+    let _ = user.kill();
+    let _ = user.wait();
+}
+
 /// Rule 2: started from an agent's shell (its token in the client's environment), the client
 /// runs nothing as the user and its `service` view says so.
 #[test]
@@ -287,7 +318,7 @@ fn without_webkits_facts_the_page_loads_and_causes_nothing() {
     let mut c = w.client(&[("WR_TEST_WRAPPERS", "off")]);
     page(&mut c);
     assert_eq!(session(&mut c), 200);
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| v["page_loaded"] == "/sign-in", LONG);
     link(&mut c, "https://example.org/x", "");
     c.send(json!({"click": "page", "at": [200, 200]}));
@@ -449,22 +480,24 @@ fn the_daemons_page_reaches_no_command() {
     let from = c.seen.len();
     let tried = c.eval(
         "page",
-        "(() => { window.__wr_g = {}; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) return 'no bridge'; const calls = [['service_state', { again: true }, undefined], ['service_start', {}, undefined], ['plugin:app|version', {}, undefined], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '0' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '1' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, undefined]]; calls.forEach(([cmd, args, opts], n) => { try { i.invoke(cmd, args, opts).then(v => window.__wr_g[n] = 'ok ' + JSON.stringify(v), e => window.__wr_g[n] = 'refused ' + String(e)) } catch (e) { window.__wr_g[n] = 'threw ' + String(e) } }); return calls.length })()",
+        "(() => { window.__wr_g = {}; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) return 'no bridge'; const calls = [['service_state', { again: true }, undefined], ['service_start', {}, undefined], ['plugin:app|version', {}, undefined], ['pty_open', { cols: 80, rows: 24 }, undefined], ['pty_read', { id: 1 }, undefined], ['pty_write', { id: 1, data: [104] }, undefined], ['pty_resize', { id: 1, cols: 80, rows: 24 }, undefined], ['pty_close', { id: 1 }, undefined], ['pane_set', { pane: 'max' }, undefined], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '0' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '1' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, undefined]]; calls.forEach(([cmd, args, opts], n) => { try { i.invoke(cmd, args, opts).then(v => window.__wr_g[n] = 'ok ' + JSON.stringify(v), e => window.__wr_g[n] = 'refused ' + String(e)) } catch (e) { window.__wr_g[n] = 'threw ' + String(e) } }); return calls.length })()",
     );
-    assert_eq!(tried, 6, "the page made each call");
+    assert_eq!(tried, 12, "the page made each call");
     let mut results = Value::Null;
     assert!(until(Duration::from_secs(10), || {
         results = c.eval("page", "window.__wr_g");
-        results.as_object().is_some_and(|o| o.len() == 6)
+        results.as_object().is_some_and(|o| o.len() == 12)
     }), "each call ended: {results}");
     eprintln!("the page's calls: {results}");
     let r = |n: usize| results[n.to_string()].as_str().unwrap_or_default().to_string();
-    for n in 0..3 {
+    // The client's eight commands (the service's two, the pty's five, the pane's one) and a
+    // plugin's: each refused by name before any handler.
+    for n in 0..9 {
         assert!(r(n).starts_with("refused ") && r(n).contains("not allowed"), "call {n}: {}", r(n));
     }
-    assert_eq!(r(3), "refused data not found");
-    assert_eq!(r(4), "refused data not found");
-    assert_eq!(r(5), "refused missing channel id header");
+    assert_eq!(r(9), "refused data not found");
+    assert_eq!(r(10), "refused data not found");
+    assert_eq!(r(11), "refused missing channel id header");
     // Over the whole time, from before the first call: no handler of the client's was entered,
     // to accept or to refuse.
     std::thread::sleep(Duration::from_secs(1));
@@ -529,10 +562,10 @@ fn a_refusing_daemon_does_not_make_the_client_loop() {
     let mut user = w.serve(0);
     let mut c = w.client(&[]);
     page(&mut c);
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| v["sign_in_path"] == true, LONG);
     page(&mut c);
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| why(v, "sign_in_loop"), LONG);
     none_within(&mut c, Duration::from_secs(3), |v| v.get("shown").is_some());
     let pages = c.seen.iter().filter(|v| shown(v, "page")).count();
@@ -586,9 +619,12 @@ fn only_a_users_click_on_a_link_of_the_top_document_opens_the_browser() {
 }
 
 /// The sign-in path's contract (P2-3): only the top document's own navigation to exactly the
-/// sign-in path signs the window in again. A frame going there causes nothing; neither does the
-/// path with a query or a fragment, or an address changed by script; a frame's navigation sets
-/// no deadline (it would never be seen to finish).
+/// sign-in path signs the window in again. A frame cannot go there itself: the daemon's content
+/// policy (`frame-src 'none'`) stops its load before the client is asked, and nothing follows. A
+/// navigation of the top document that a frame started (a link in it with `target=_top`, clicked
+/// by the user) reaches the client, which sees that the frame started it and causes nothing.
+/// Neither does the path with a query or a fragment, or an address changed by script; a
+/// navigation the client does not count sets no deadline (it would never be seen to finish).
 #[test]
 fn only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in() {
     let _one = one_at_a_time();
@@ -596,18 +632,41 @@ fn only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in() 
     let mut user = w.serve(0);
     let mut c = w.client(&[]);
     page(&mut c);
+    let quiet = |v: &Value| v.get("sign_in_path").is_some() || v.get("navigation_failed").is_some() || v.get("shown").is_some();
+    // An address changed by script: no navigation at all.
+    c.eval("page", "history.pushState(null, '', '/sign-in'), 1");
+    c.eval("page", "history.pushState(null, '', '/'), 1");
+    // A frame's own load of the path: stopped by the daemon's policy, before the client.
     frame(&mut c, "<p>a frame</p>");
     late(&mut c, "document.getElementById('fr').contentWindow.location.assign('/sign-in')");
-    c.wait(|v| v["frame_navigation"].as_str().is_some_and(|u| u.ends_with("/sign-in")), Duration::from_secs(10));
-    c.eval("page", "history.pushState(null, '', '/sign-in'), 1");
-    // Longer than a navigation is given: the frame's set no deadline.
-    none_within(&mut c, NAVIGATION_WITHIN_AND_SOME, |v| v.get("sign_in_path").is_some() || v.get("navigation_failed").is_some() || v.get("shown").is_some());
-    for near in ["/sign-in?x=1", "/sign-in#x"] {
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(c.eval("page", "document.getElementById('fr').contentWindow.location.href"), "about:blank", "the frame did not load it");
+    assert!(c.seen.iter().all(|v| !v["navigation"].as_str().is_some_and(|u| u.ends_with("/sign-in"))), "the client was not asked");
+    // The top document sent to the path by a frame: the client is asked, sees the frame, and
+    // only lets it load.
+    frame(&mut c, "<a href=\\'/sign-in\\' target=\\'_top\\'>x</a>");
+    assert_eq!(c.eval("page", "document.getElementById('fr').contentDocument.querySelectorAll('a').length"), 1, "the frame holds the link");
+    c.send(json!({"click": "page", "at": [200, 200]}));
+    let seen = c.wait(|v| v["frame_navigation"].as_str().is_some_and(|u| u.ends_with("/sign-in")), Duration::from_secs(10));
+    assert!(seen["facts"].as_str().is_some_and(|f| f.contains("from_top: Some(false)")), "the frame started it: {seen}");
+    c.wait(|v| v["page_loaded"] == "/sign-in", LONG);
+    // Longer than a navigation is given: none of these set a deadline, and none signed in.
+    none_within(&mut c, NAVIGATION_WITHIN_AND_SOME, quiet);
+    // Each near match: its own navigation seen and loaded, and over every event from its start
+    // through a quiet time (those consumed on the way to its load included), no sign-in.
+    let port = c.seen.iter().rev().find_map(|v| shown(v, "page").then(|| v["port"].as_u64()).flatten()).unwrap();
+    for (near, told) in [("/sign-in?x=1", "/sign-in?x=1"), ("/sign-in#x", "/sign-in")] {
+        let from = c.seen.len();
         c.eval("page", &format!("location.assign('{near}'), 1"));
-        c.wait(|v| v.get("page_loaded").is_some(), LONG);
+        let told = format!("http://127.0.0.1:{port}{told}");
+        c.wait(|v| v["navigation"] == told.as_str(), LONG);
+        c.wait(|v| v["page_loaded"] == "/sign-in", LONG);
+        let _ = c.try_wait(|_| false, Duration::from_secs(2));
+        let after = &c.seen[from..];
+        assert!(!after.iter().any(quiet), "{near}: {after:?}");
     }
-    none_within(&mut c, Duration::from_secs(2), |v| v.get("sign_in_path").is_some() || v.get("shown").is_some());
-    c.eval("page", "location.assign('/sign-in'), 1");
+    // The positive control: the top document's own navigation to exactly the path.
+    to_sign_in(&mut c);
     c.wait(|v| v["sign_in_path"] == true, LONG);
     page(&mut c);
     assert_eq!(session(&mut c), 200);
@@ -617,6 +676,115 @@ fn only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in() 
 }
 
 const NAVIGATION_WITHIN_AND_SOME: Duration = Duration::from_secs(12);
+
+/// A daemon's stand-in on a port of the system's (the client loads it as the daemon's page):
+/// `/` takes a code from its fragment (as it loads, and when the fragment alone changes) and
+/// posts it to `/exchange/<code>`; `/sign-in` answers after `slow`. Answers the port and the
+/// paths it was asked for, in order.
+fn stand_in_daemon(slow: Duration) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let a = std::sync::Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            let Ok(mut conn) = conn else { return };
+            let a = std::sync::Arc::clone(&a);
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let mut r = BufReader::new(conn.try_clone().unwrap());
+                if r.read_line(&mut line).is_err() {
+                    return;
+                }
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).map_or(true, |n| n == 0) || h == "\r\n" {
+                        break;
+                    }
+                }
+                let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                a.lock().unwrap().push(path.clone());
+                // One page, as the daemon's is: it takes a code on load and on a change of the
+                // fragment; signed in (`signed`), the sign-in page goes back to the root at once
+                // by its address alone, as the daemon's page does with a session.
+                let take = "function take() { const m = location.hash.match(/^#code=([0-9a-f]{64})$/); if (!m) return; history.replaceState(null, '', '/'); fetch('/exchange/' + m[1]) } addEventListener('hashchange', take)";
+                let body = if path == "/sign-in" {
+                    std::thread::sleep(slow);
+                    format!("<!doctype html><title>sign in</title><p>run workriver open</p><script>{take}; if (sessionStorage.getItem('signed')) history.replaceState(null, '', '/')</script>")
+                } else if path == "/" {
+                    format!("<!doctype html><title>root</title><p>root</p><script>{take}; take()</script>")
+                } else {
+                    String::new()
+                };
+                let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    (port, asked)
+}
+
+/// The sign-in path's contract (C2's second review, P2-3): the client signs the window in once
+/// the sign-in page is the view's document (committed), never at the navigation's decision while
+/// the document before it is still shown. A logged-out root whose sign-in page answers slowly
+/// (3 s): the code comes by a load of its own, which finishes, and nothing fails; without the
+/// wait, the code would reach the root as a change of its fragment alone, which the root
+/// exchanges while the client waits for a load that never comes. And a sign-in page that has
+/// gone back to the root by its address alone (signed in) gets its code as a change of the
+/// fragment: the client sets no deadline for it, the page exchanges it, and nothing fails.
+#[test]
+fn a_slow_sign_in_page_is_signed_in_once_it_is_the_document() {
+    let _one = one_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    fake_core(&bin);
+    let (port, asked) = stand_in_daemon(Duration::from_secs(3));
+    let (first, second) = ("a".repeat(64), "b".repeat(64));
+    std::fs::write(bin.join("status.json"), format!(r#"{{"serving":true,"address":"http://127.0.0.1:{port}/","instance":"t"}}"#)).unwrap();
+    std::fs::write(bin.join("open.txt"), format!("http://127.0.0.1:{port}/#code={first}\n")).unwrap();
+    let shell = login_shell(dir.path(), &[&bin]);
+    let (s, d) = (shell.display().to_string(), dir.path().join("data").display().to_string());
+    let mut c = Client::start(dir.path(), &[("SHELL", s.as_str()), ("WORKRIVER_NEXT_DATA", d.as_str())]);
+    c.wait(|v| shown(v, "page"), LONG);
+    c.wait(|v| v["page_loaded"] == "/", LONG);
+    assert!(until(Duration::from_secs(10), || asked.lock().unwrap().contains(&format!("/exchange/{first}"))));
+    // The root, logged out, goes to the sign-in path; the next sign-in gives another code.
+    std::fs::write(bin.join("open.txt"), format!("http://127.0.0.1:{port}/#code={second}\n")).unwrap();
+    let from = c.seen.len();
+    late(&mut c, "location.assign('/sign-in')");
+    c.wait(|v| v["sign_in_path"] == true, LONG);
+    c.wait(|v| shown(v, "page"), LONG);
+    c.wait(|v| v["page_loaded"] == "/", LONG);
+    let _ = c.try_wait(|_| false, NAVIGATION_WITHIN_AND_SOME);
+    let after = &c.seen[from..];
+    let at = |pred: &dyn Fn(&Value) -> bool| after.iter().position(pred);
+    assert!(after.iter().all(|v| v.get("navigation_failed").is_none() && !why(v, "sign_in_loop")), "{after:?}");
+    let committed = at(&|v| v["sign_in_committed"] == true).expect("the sign-in page committed");
+    let signed = at(&|v| shown(v, "page")).expect("signed in");
+    assert!(committed < signed, "signed in only once the sign-in page was the document: {after:?}");
+    let got = asked.lock().unwrap().clone();
+    assert_eq!(got.iter().filter(|p| **p == format!("/exchange/{second}")).count(), 1, "{got:?}");
+    assert!(got.iter().position(|p| p == "/sign-in") < got.iter().position(|p| *p == format!("/exchange/{second}")), "{got:?}");
+    // Signed in, the sign-in page is back at the root before the code comes (the core's open
+    // waits a second): the code is a change of the fragment alone. (Another start of the
+    // daemon: a second sign-in to one start within 30 s is a loop.)
+    let third = "c".repeat(64);
+    std::fs::write(bin.join("status.json"), format!(r#"{{"serving":true,"address":"http://127.0.0.1:{port}/","instance":"t2"}}"#)).unwrap();
+    std::fs::write(bin.join("open.txt"), format!("http://127.0.0.1:{port}/#code={third}\n")).unwrap();
+    std::fs::write(bin.join("delay-open"), "1").unwrap();
+    let from = c.seen.len();
+    c.eval("page", "sessionStorage.setItem('signed', '1'), 1");
+    late(&mut c, "location.assign('/sign-in')");
+    c.wait(|v| v["sign_in_committed"] == true, LONG);
+    c.wait(|v| v["same_document"] == true, LONG);
+    let _ = c.try_wait(|_| false, NAVIGATION_WITHIN_AND_SOME);
+    let after = &c.seen[from..];
+    assert!(after.iter().all(|v| v.get("navigation_failed").is_none() && !why(v, "sign_in_loop")), "{after:?}");
+    let got = asked.lock().unwrap().clone();
+    assert_eq!(got.iter().filter(|p| **p == format!("/exchange/{third}")).count(), 1, "{got:?}");
+    assert!(c.quit().success());
+}
 
 /// Closing the page ends what it was waiting for (P2-8): with the daemon stopped, a navigation
 /// that fails is under way when the page goes to the sign-in path; the sign-in finds no daemon
@@ -633,7 +801,7 @@ fn closing_the_page_ends_what_it_was_waiting_for() {
     let _ = user.wait();
     c.eval("page", "location.assign('/a'), 1");
     std::thread::sleep(Duration::from_secs(3));
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| why(v, "not_running"), LONG);
     none_within(&mut c, NAVIGATION_WITHIN_AND_SOME, |v| v.get("shown").is_some() || v.get("navigation_failed").is_some() || v.get("sign_in_path").is_some());
     assert!(processes_of(&w.data).is_empty(), "the client started nothing");
@@ -665,7 +833,7 @@ fn a_burst_of_navigations_makes_no_threads() {
     let seen = c.seen.iter().filter(|v| v["navigation"].as_str().is_some_and(|u| u.contains("/?n="))).count();
     assert!(seen >= 5, "{seen} of the burst's navigations reached the client");
     assert!(until(LONG, || c.eval("page", "document.readyState") == "complete"), "the burst's last page loaded");
-    c.eval("page", "location.assign('/sign-in'), 1");
+    to_sign_in(&mut c);
     c.wait(|v| v["sign_in_path"] == true, LONG);
     page(&mut c);
     assert!(c.quit().success());

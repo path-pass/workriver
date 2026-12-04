@@ -11,7 +11,7 @@ use workriver_unit::Side;
 use super::{Finding, Posts, WorkStore, team_of};
 use crate::access::chat::{self, Place, PlaceFacts, Poster, Recipient};
 use crate::access::{AgentRef, Error};
-use crate::ids::{IntentId, LineId, MessageId, TaskId, TeamId};
+use crate::ids::{IntentId, LineId, MessageId, TaskId, TeamId, TodoId};
 use crate::inputs::Counter;
 use crate::projects::ProjectsStore;
 
@@ -84,5 +84,9 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
             None => "The intent is abandoned.".to_string(),
         };
         self.post(unit, by, Post { place: channel, to: Some(Recipient::Teamlead), agent: None, text: &text, kind: "intent", id: intent.to_string() })
+    }
+
+    fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, Post { place: channel, to: None, agent: None, text, kind: "todo", id: todo.to_string() })
     }
 }

@@ -11,9 +11,21 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-/// The client's executable of this build.
+/// The client's executable the window tests run: `WR_DESKTOP_EXE` when it names one, the
+/// packaged application's (`<the .app>/Contents/MacOS/workriver-desktop`, built with the test
+/// build's feature, as C2's acceptance asks: page.md 21.7); else this build's own, for a run
+/// during work. Each test says which on its standard error.
 pub fn exe() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_workriver-desktop"))
+    let p = match std::env::var_os("WR_DESKTOP_EXE") {
+        Some(p) => {
+            let p = PathBuf::from(p);
+            assert!(p.is_file(), "WR_DESKTOP_EXE names no file: {}", p.display());
+            p
+        }
+        None => PathBuf::from(env!("CARGO_BIN_EXE_workriver-desktop")),
+    };
+    eprintln!("the client run: {}", p.display());
+    p
 }
 
 /// One window tests at a time: a second client would be a second start of the first.
@@ -258,4 +270,83 @@ pub fn until(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
 /// `{"eval"…}` is answered with JSON; a string of it.
 pub fn text(v: &Value) -> String {
     v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())
+}
+
+/// The arguments process `pid` (of this account) runs with, `argv[0]` first, as the kernel
+/// keeps them (`KERN_PROCARGS2`; macOS gives no other process's environment there). `None` when
+/// the kernel does not say.
+pub fn arguments(pid: u32) -> Option<Vec<String>> {
+    const CTL_KERN: i32 = 1;
+    const KERN_PROCARGS2: i32 = 49;
+    let mut mib = [CTL_KERN, KERN_PROCARGS2, pid as i32];
+    let mut buf = vec![0u8; 1 << 20];
+    let mut len = buf.len();
+    // SAFETY: a read of the kernel's record into a buffer of `len` bytes.
+    let r = unsafe { sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    if r != 0 || len < 4 {
+        return None;
+    }
+    let argc = i32::from_ne_bytes(buf[..4].try_into().ok()?) as usize;
+    // The executable's path, then its padding, then the arguments.
+    let rest = &buf[4..len];
+    let exe_end = rest.iter().position(|b| *b == 0)?;
+    Some(rest[exe_end..].split(|b| *b == 0).skip_while(|s| s.is_empty()).take(argc).map(|s| String::from_utf8_lossy(s).into_owned()).collect())
+}
+
+/// The arguments of process `pid` once it runs a program whose `argv[0]` starts with `prefix`
+/// (a spawn can answer before its child's exec: the pty library's child closes the descriptor
+/// that would tell).
+pub fn exec_of(pid: u32, prefix: &str) -> Vec<String> {
+    let mut got = None;
+    let ran = until(Duration::from_secs(10), || {
+        got = arguments(pid);
+        got.as_ref().is_some_and(|a| a.first().is_some_and(|a0| a0.starts_with(prefix)))
+    });
+    assert!(ran, "{pid} ran no program of {prefix:?}: {got:?}");
+    got.unwrap()
+}
+
+/// A zsh startup file for `ZDOTDIR` that writes the environment the shell was given to
+/// `given-env` in its home: `.zshenv` is the first file of the user's that zsh reads (this Mac
+/// has no `/etc/zshenv`), before any profile could change it.
+pub const DUMP_ZSHENV: &str = "env > \"$HOME/given-env\"\n";
+
+/// What [`DUMP_ZSHENV`] wrote in `home`, the variables zsh sets itself at its start set aside
+/// (zsh's manual: `PWD`, `OLDPWD`, `SHLVL`, `LOGNAME` when not given, and `_` of `env` itself).
+pub fn given_env(home: &Path, given_logname: bool) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(home.join("given-env")).unwrap();
+    let mut v: Vec<(String, String)> = text
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| !["PWD", "OLDPWD", "SHLVL", "_"].contains(k) && (given_logname || *k != "LOGNAME"))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    v.sort();
+    v
+}
+
+unsafe extern "C" {
+    fn sysctl(name: *mut i32, namelen: u32, oldp: *mut std::ffi::c_void, oldlenp: *mut usize, newp: *mut std::ffi::c_void, newlen: usize) -> i32;
+}
+
+/// The account's login shell, from the system's user database.
+pub fn account_shell() -> String {
+    unsafe extern "C" {
+        fn getuid() -> u32;
+        fn getpwuid(uid: u32) -> *const Passwd;
+    }
+    #[repr(C)]
+    struct Passwd {
+        name: *const std::ffi::c_char,
+        passwd: *const std::ffi::c_char,
+        uid: u32,
+        gid: u32,
+        change: i64,
+        class: *const std::ffi::c_char,
+        gecos: *const std::ffi::c_char,
+        dir: *const std::ffi::c_char,
+        shell: *const std::ffi::c_char,
+    }
+    // SAFETY: the user database's entry of this account, read at once.
+    unsafe { std::ffi::CStr::from_ptr((*getpwuid(getuid())).shell).to_string_lossy().into_owned() }
 }

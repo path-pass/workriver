@@ -49,7 +49,23 @@ const SEEDED: &str = "seeded";
 pub struct Claim {
     pub me: MachineId,
     pub tag: String,
+    pub held: Held,
     _lock: File,
+}
+
+/// The data directory marked held, for as long as this lives: an exclusive lock on the
+/// directory itself, which `status` probes with a shared one ([`user::daemon`]). `status`
+/// never touches the lock a start claims (`claim`, `node`'s), so it never makes a start fail.
+pub struct Held {
+    _dir: File,
+}
+
+/// Marks `data` held. Taken only by the holder of its lock, so nothing else holds it but a
+/// `status` for a moment: waited for.
+fn held(data: &Path) -> anyhow::Result<Held> {
+    let dir = File::open(data).with_context(|| format!("{} cannot be opened", data.display()))?;
+    dir.lock().with_context(|| format!("{} cannot be marked held", data.display()))?;
+    Ok(Held { _dir: dir })
 }
 
 impl Claim {
@@ -76,6 +92,7 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
     // Taken as `node` takes it, by the same function: a lock that is no regular file is
     // refused before anything of the directory is written.
     let lock = node::take_lock(data)?;
+    let held = held(data)?;
     let me = match machine_of(data)? {
         Some(me) => me,
         None => {
@@ -85,7 +102,7 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
         }
     };
     let tag = sidecars::tag(data).map_err(|e| anyhow::anyhow!("the data directory's tag: {e}"))?;
-    Ok(Claim { me, tag, _lock: lock })
+    Ok(Claim { me, tag, held, _lock: lock })
 }
 
 /// Refuses a seeded data directory that is not where it was made: its records name places

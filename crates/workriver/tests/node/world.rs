@@ -15,7 +15,7 @@ pub fn model(harness: &str, model: Option<&str>) -> Model {
 }
 
 pub fn new_intent(title: &str) -> NewIntent {
-    NewIntent { title: title.into(), goal: format!("the goal of {title}"), lead: None }
+    NewIntent { title: title.into(), goal: format!("the goal of {title}"), lead: None, size: None }
 }
 
 pub fn new_task(kind: Kind, title: &str) -> NewTask {

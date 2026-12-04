@@ -1,6 +1,6 @@
 // The page's frame (page.md 3, 4, 13).
 import { signIn } from './daemon'
-import { enter, expect, pick, test } from './fixtures'
+import { enter, expect, pick, row, test } from './fixtures'
 
 test('back_to_level_one_keeps_the_middle', async ({ page, d }) => {
   await enter(page, d, 'harbor')
@@ -56,4 +56,19 @@ test('go to finds an intent by name', async ({ page, d }) => {
   await expect(page.getByRole('option')).toHaveText(['i13Speed up the cache'])
   await page.keyboard.press('Enter')
   await expect(page.locator('[data-level="two"] .picked')).toContainText('Speed up the cache')
+})
+
+test('size_is_carried_and_shown', async ({ page, d }) => {
+  // Each intent row draws the size its read carries after the title, and nothing for none
+  // (page.md 4, decision 130).
+  await enter(page, d, 'harbor')
+  const projects = await d.api.get<{ items: { id: string; title: string }[] }>('/api/projects')
+  const harbor = projects.items.find(p => p.title === 'harbor')!
+  const side = await d.api.get<{ items: { no: number; size: 'S' | 'M' | 'L' | null }[] }>(`/api/projects/${harbor.id}/sidebar?limit=200`)
+  expect(side.items.some(i => i.size !== null) && side.items.some(i => i.size === null)).toBe(true)
+  for (const i of side.items) {
+    const mark = row(page, `i${i.no}`).locator('[data-size]')
+    if (i.size === null) await expect(mark).toHaveCount(0)
+    else await expect(mark).toHaveText(i.size)
+  }
 })

@@ -21,10 +21,10 @@ use sha2::Sha256;
 
 use super::answer::Refusal;
 use crate::agents::{Agent, By};
-use crate::ids::{self, EvidenceId, FindingId, IntentId, MergeRequestId, NoteId, ProjectId, TaskId};
+use crate::ids::{self, EvidenceId, FindingId, IntentId, MergeRequestId, NoteId, ProjectId, TaskId, TodoId};
 use crate::merges::{MergeResult, MergeView, Outcome, ProjectAt, RequestState, Shows, Showing, Way};
 use crate::agents::Harness;
-use crate::projects::{Model, ProjectView, Repository, Source};
+use crate::projects::{AddedBy, ArchivedAt, Model, ProjectView, Repository, Size, Source, Todo, TodoAt, TodoState};
 use crate::views::{AgentParts, MachineParts, MessageParts};
 use crate::work::{Evidence, Finding, FindingAt, Intent, IntentAt, Line, Note, Page, TaskDetail, Team};
 
@@ -193,6 +193,44 @@ pub fn note_at_of(text: &str, task: &TaskId) -> Result<NoteId, Refusal> {
     key_id(&id_, NoteId::parse)
 }
 
+/// A position in a project's open to-dos: rank, id and the reading's epoch.
+pub fn todo_at(project: &ProjectId, a: &TodoAt) -> String {
+    position("todos", project.as_str(), json!([a.rank, a.id.as_str(), a.epoch]))
+}
+
+pub fn todo_at_of(text: &str, project: &ProjectId) -> Result<TodoAt, Refusal> {
+    let [rank, id_, epoch] = parts(text, "todos", project.as_str())?;
+    Ok(TodoAt { rank: int(&rank)?, id: key_id(&id_, TodoId::parse)?, epoch: int(&epoch)? })
+}
+
+/// A position in a project's archived to-dos: when the last was written, and its id.
+pub fn archived_at(project: &ProjectId, a: &ArchivedAt) -> String {
+    position("archived_todos", project.as_str(), json!([a.at, a.id.as_str()]))
+}
+
+pub fn archived_at_of(given: &str, project: &ProjectId) -> Result<ArchivedAt, Refusal> {
+    let [at, id_] = parts(given, "archived_todos", project.as_str())?;
+    Ok(ArchivedAt { at: text(&at)?.to_string(), id: key_id(&id_, TodoId::parse)? })
+}
+
+/// A to-do as R21 returns it: who added it (the user, or an agent: the manager), when it was
+/// made and last written (an archived one's `updated_at` is when it was archived).
+pub fn todo(t: &Todo) -> Value {
+    let added_by = match &t.added_by {
+        AddedBy::Human => json!({"kind": "user"}),
+        AddedBy::Agent(id) => json!({"kind": "agent", "agent": id.as_str()}),
+    };
+    let state = match t.state {
+        TodoState::Open => "open",
+        TodoState::Started => "started",
+        TodoState::Archived => "archived",
+    };
+    json!({
+        "id": t.id.as_str(), "project": t.project.as_str(), "title": t.title, "text": t.text, "size": t.size.map(Size::letter),
+        "rank": t.rank, "added_by": added_by, "state": state, "intent": opt(&t.intent), "created_at": t.created_at, "updated_at": t.updated_at,
+    })
+}
+
 fn model(m: &Model) -> Value {
     json!({"harness": m.harness, "model": m.model})
 }
@@ -237,7 +275,7 @@ pub fn machine(m: &MachineParts) -> Value {
 pub fn intent(i: &Intent) -> Value {
     json!({
         "id": i.id.as_str(), "project": i.project.as_str(), "no": i.no, "title": i.title, "goal": i.goal,
-        "state": word(&i.state), "rank": i.rank, "machine": opt(&i.machine), "brief": i.brief, "lead": model(&i.lead),
+        "state": word(&i.state), "rank": i.rank, "size": i.size.map(Size::letter), "machine": opt(&i.machine), "brief": i.brief, "lead": model(&i.lead),
         "supersedes": opt(&i.supersedes), "split_from": opt(&i.split_from), "close_note": i.close_note,
     })
 }
@@ -372,12 +410,16 @@ pub fn agent_parts(a: &AgentParts) -> Value {
 }
 
 /// A message as `chat`, `messages/{id}` and `messages?ids=` answer it (rule 1): what it holds
-/// (R14), and for a card of a task, the task by its own row (R7) under `record.task`, present
+/// (R14), and for a card of a task, the task by its own row (R7) under `record.task`; for a
+/// card of a started to-do, the to-do by its own row (R21) under `record.todo`; each present
 /// only when that row allows the caller.
 pub fn message(m: &MessageParts) -> Value {
     let mut out = super::chat::message(&m.message);
     if let Some(t) = &m.task {
         out["record"]["task"] = task(t);
+    }
+    if let Some(t) = &m.todo {
+        out["record"]["todo"] = todo(t);
     }
     out
 }

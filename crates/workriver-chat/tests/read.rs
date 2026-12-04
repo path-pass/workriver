@@ -213,6 +213,9 @@ fn the_users_page_hears_of_changes_and_a_paused_one_holds_one_notice() {
 }
 
 
+/// Messages placed between two page reads back are shown once: placed past the reading's
+/// `top`, they have left its tail (the tail is what is not placed now), and the reading's
+/// forward position gives them at their places.
 #[test]
 fn a_message_placed_between_two_page_reads_is_not_shown_twice() {
     let n = node(X);
@@ -225,9 +228,13 @@ fn a_message_placed_between_two_page_reads_is_not_shown_twice() {
     assert_eq!(n.order_arrived(&on(X), 4), 4);
     n.post(&on(X), &lead(), intent_main(), "newer, by the team", Routing::default(), AuthorTurn(None)).unwrap();
     let second = n.read(|v| n.chat.read(v, &user(), intent_main(), first.older.clone(), 2, hub())).unwrap();
-    assert_eq!(texts(&second), ["msg 1", "msg 2"]);
+    assert_eq!(texts(&second), Vec::<String>::new(), "placed since: not in the reading's tail, nor below its top");
     assert_eq!(second.older, None);
-    // Placed only in part: the rest of the tail, then the placed history, once each.
+    let ahead = n.read(|v| n.chat.read_after(v, &user(), intent_main(), first.upto.clone(), 10, hub())).unwrap();
+    assert_eq!(texts(&ahead), ["msg 1", "msg 2", "msg 3", "msg 4", "newer, by the team"], "forward, each at its place");
+    assert!(ahead.messages[..4].iter().all(|m| m.pos.is_some()));
+    // Placed only in part: the rest of the tail, then the placed history back; what was placed
+    // since, forward; once each.
     let n = node(X);
     n.post(&on(X), &lead(), intent_main(), "old", Routing::default(), AuthorTurn(None)).unwrap();
     for i in 1..=4 {
@@ -243,7 +250,10 @@ fn a_message_placed_between_two_page_reads_is_not_shown_twice() {
         seen.splice(0..0, texts(&p));
         before = p.older;
     }
-    assert_eq!(seen, ["old", "msg 1", "msg 2", "msg 3", "msg 4"]);
+    assert_eq!(seen, ["old", "msg 3", "msg 4"]);
+    let ahead = n.read(|v| n.chat.read_after(v, &user(), intent_main(), first.upto.clone(), 10, hub())).unwrap();
+    assert_eq!(texts(&ahead), ["msg 1", "msg 2"]);
+    assert!(ahead.newer.is_none());
 }
 
 
