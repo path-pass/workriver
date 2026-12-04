@@ -4,14 +4,14 @@
 //! local table `route` (data.md 6.3).
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, StatementStatus, params};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Places, Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Approvals, How, Hub, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Route, Source, Todo, TodoState};
 use crate::ids::{HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
-const HUB: Table = Table { name: "hub", columns: &["id", "owner", "created_at", "n", "machine_id", "how"], key: &["id"], streams: Streams::Project };
-const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"], streams: Streams::Project };
+const HUB: Table = Table { name: "hub", columns: &["id", "owner", "created_at", "n", "machine_id", "how"], key: &["id"], streams: Streams::Project, places: Places::Anywhere };
+const MACHINE: Table = Table { name: "machine", columns: &["id", "owner", "created_at", "updated_at", "name", "state"], key: &["id"], streams: Streams::Project, places: Places::Anywhere };
 const PROJECT: Table = Table {
     name: "project",
     columns: &[
@@ -30,24 +30,28 @@ const PROJECT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Project,
+    places: Places::Anywhere,
 };
 const PROJECT_MACHINE: Table = Table {
     name: "project_machine",
     columns: &["project_id", "machine_id", "owner", "created_at", "updated_at", "approvals"],
     key: &["project_id", "machine_id", "owner"],
     streams: Streams::Project,
+    places: Places::Anywhere,
 };
 const REPOSITORY: Table = Table {
     name: "repository",
     columns: &["id", "owner", "created_at", "updated_at", "project_id", "name", "source_kind", "source", "source_machine", "state"],
     key: &["id"],
     streams: Streams::Project,
+    places: Places::Anywhere,
 };
 const TODO: Table = Table {
     name: "todo",
     columns: &["id", "owner", "created_at", "updated_at", "project_id", "no", "intent_id", "text", "state"],
     key: &["id"],
     streams: Streams::Project,
+    places: Places::Anywhere,
 };
 
 /// The synced tables `projects` registers at schema version 1.
@@ -529,6 +533,8 @@ impl ProjectsStore for Sqlite {
 
     fn watch(&self, f: Box<dyn Fn(ProjectsChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
+            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
+            let tables = &tables[..];
             if let Some(notice) = notice(tables) {
                 f(notice);
             }

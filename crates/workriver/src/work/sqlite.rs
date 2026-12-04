@@ -5,7 +5,7 @@
 //! is not in N1.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Places, Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
@@ -39,18 +39,21 @@ const INTENT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Project,
+    places: Places::Anywhere,
 };
 const TEAM: Table = Table {
     name: "team",
     columns: &["id", "owner", "created_at", "updated_at", "intent_id", "state", "lead_agent_id", "tried", "fail_reason", "handoff_message_id"],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Anywhere,
 };
 const LINE: Table = Table {
     name: "line",
     columns: &["id", "owner", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id"],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Anywhere,
 };
 const TASK: Table = Table {
     name: "task",
@@ -81,16 +84,18 @@ const TASK: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Anywhere,
 };
-const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"], streams: Streams::Machine };
-const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"], streams: Streams::Machine };
+const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "owner", "created_at"], key: &["task_id", "after_id", "owner"], streams: Streams::Machine, places: Places::Anywhere };
+const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "owner", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"], streams: Streams::Machine, places: Places::Anywhere };
 const FINDING: Table = Table {
     name: "finding",
     columns: &["id", "owner", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Anywhere,
 };
-const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"], streams: Streams::Machine };
+const NOTE: Table = Table { name: "note", columns: &["id", "owner", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"], streams: Streams::Machine, places: Places::Anywhere };
 
 /// The synced tables `work` registers at schema version 1.
 pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
@@ -1018,6 +1023,8 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(WorkChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
+            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
+            let tables = &tables[..];
             if let Some(notice) = notice(tables) {
                 f(notice);
             }

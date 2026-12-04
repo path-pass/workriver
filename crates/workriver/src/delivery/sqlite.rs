@@ -13,7 +13,7 @@
 
 use workriver_chat::{Recipient, Reply, Source};
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
-use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
+use workriver_store::{Part, Places, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, MachineId, Side};
 
 use super::store::{Delivery, DeliveryChanged, Obj, Origin, Own, Port};
@@ -28,11 +28,12 @@ const DELIVERY: Table = Table {
     ],
     key: &["thing_id", "owner"],
     streams: Streams::Either,
+    places: Places::Anywhere,
 };
 
-const ATTEMPT: Table = Table { name: "delivery_attempt", columns: &["thing_id", "owner", "created_at", "agent_id", "generation"], key: &["thing_id", "owner", "agent_id", "generation"], streams: Streams::Either };
+const ATTEMPT: Table = Table { name: "delivery_attempt", columns: &["thing_id", "owner", "created_at", "agent_id", "generation"], key: &["thing_id", "owner", "agent_id", "generation"], streams: Streams::Either, places: Places::Anywhere };
 
-const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either };
+const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "next"], key: &["name", "owner"], streams: Streams::Either, places: Places::Anywhere };
 
 /// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
 /// step that makes them, and its derived table.
@@ -558,6 +559,8 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
+            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
+            let tables = &tables[..];
             if tables.iter().any(|t| t.eq_ignore_ascii_case("delivery")) {
                 f(DeliveryChanged { deliveries: true });
             }

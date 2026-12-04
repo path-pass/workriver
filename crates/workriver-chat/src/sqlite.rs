@@ -15,7 +15,7 @@
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use workriver_store::{Part, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
+use workriver_store::{Part, Places, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
 use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source, Turn};
@@ -29,6 +29,7 @@ const MESSAGE: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Either,
+    places: Places::Anywhere,
 };
 
 const ORDER: Table = Table {
@@ -36,6 +37,7 @@ const ORDER: Table = Table {
     columns: &["message_id", "owner", "created_at", "project_id", "intent_id", "thread_root", "pos", "at_human"],
     key: &["message_id", "owner"],
     streams: Streams::Either,
+    places: Places::Anywhere,
 };
 
 const READ: Table = Table {
@@ -43,6 +45,7 @@ const READ: Table = Table {
     columns: &["project_id", "intent_id", "thread_root", "owner", "created_at", "updated_at", "upto"],
     key: &["project_id", "intent_id", "thread_root", "owner"],
     streams: Streams::Project,
+    places: Places::Anywhere,
 };
 
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
@@ -610,6 +613,8 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
+            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
+            let tables = &tables[..];
             let changed = changed(tables);
             if changed.any() {
                 f(changed);

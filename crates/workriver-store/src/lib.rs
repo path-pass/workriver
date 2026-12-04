@@ -20,8 +20,9 @@
 //! write's, a reader's or an apply's transaction); it maps a side to a stream and an
 //! [`Error`] to a port's `Fault`. The owners' adapters implement their ports for it; `sync`
 //! reaches the stream API through it, so every commit, a local write's or an apply's, reaches
-//! its [`Sqlite::on_commit`] hook with the tables it changed. Nothing above the adapters sees
-//! a [`Commit`].
+//! its [`Sqlite::on_commit`] hook with the tables it changed and where their changed rows are
+//! (the columns each table registers as its rows' place, [`Places`]). Nothing above the
+//! adapters sees a [`Commit`].
 //!
 //! The adapters use SQLite through [`rusqlite`], re-exported here, so that all use the same
 //! one.
@@ -31,6 +32,7 @@ mod check;
 mod error;
 mod guard;
 mod local;
+mod places;
 mod read;
 mod registry;
 mod shape;
@@ -45,6 +47,7 @@ pub use rusqlite;
 pub use apply::Applied;
 pub use error::{ChangeFault, ConflictKind, EnvelopeFault, Error, Result, SchemaFault, fault};
 pub use local::{Commit, Mark, Packet, Progress};
+pub use places::{Changed, Lookup, MOST_ROWS, Places, Rows};
 pub use read::ReadHandle;
 pub use registry::{Part, Schema, Step, Streams, Table, Version};
 pub use sqlite::{Sqlite, Unit, View};

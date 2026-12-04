@@ -5,7 +5,7 @@
 use std::time::SystemTime;
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Places, Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Side};
 
 use super::store::{Agent, AgentAt, AgentState, AgentsChanged, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
@@ -21,6 +21,7 @@ const AGENT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Anywhere,
 };
 const MACHINE_HARNESS: Table = Table {
     name: "machine_harness",
@@ -30,8 +31,9 @@ const MACHINE_HARNESS: Table = Table {
     ],
     key: &["machine_id", "harness", "owner"],
     streams: Streams::Machine,
+    places: Places::Anywhere,
 };
-const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "owner", "created_at"], key: &["subject_id", "kind", "stage", "idle_since", "owner"], streams: Streams::Machine };
+const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "owner", "created_at"], key: &["subject_id", "kind", "stage", "idle_since", "owner"], streams: Streams::Machine, places: Places::Anywhere };
 
 /// The synced tables `agents` registers at schema version 1.
 pub const V1: &[Table] = &[AGENT, MACHINE_HARNESS, REMINDER];
@@ -590,6 +592,8 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
+            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
+            let tables = &tables[..];
             if let Some(notice) = notice(tables) {
                 f(notice);
             }

@@ -4,7 +4,7 @@
 //! result's machine is the row's `owner`; a result is keyed by its request and `owner`.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
+use workriver_store::{Places, Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, Outcome, Own, Port, RequestState, Way};
@@ -15,18 +15,21 @@ const MERGE_REQUEST: Table = Table {
     columns: &["id", "owner", "created_at", "updated_at", "line_id", "intent_id", "repository_id", "branch", "head_sha", "state"],
     key: &["id"],
     streams: Streams::Machine,
+    places: Places::Anywhere,
 };
 const MERGE: Table = Table {
     name: "merge",
     columns: &["id", "owner", "created_at", "updated_at", "request_id", "request_sha", "state", "note", "queue_no", "project_id"],
     key: &["id"],
     streams: Streams::Project,
+    places: Places::Anywhere,
 };
 const MERGE_RESULT: Table = Table {
     name: "merge_result",
     columns: &["request_id", "owner", "created_at", "repository_id", "request_sha", "outcome", "merged_sha", "how", "note", "with_turn"],
     key: &["request_id", "owner"],
     streams: Streams::Machine,
+    places: Places::Anywhere,
 };
 
 /// The synced tables `merges` registers at schema version 1.
@@ -362,6 +365,8 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(MergesChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
+            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
+            let tables = &tables[..];
             if let Some(notice) = notice(tables) {
                 f(notice);
             }

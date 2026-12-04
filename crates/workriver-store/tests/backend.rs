@@ -14,7 +14,7 @@ use port::notes::{self, NotesStore, note};
 use port::tally::{self, TallyStore};
 use tempfile::TempDir;
 use workriver_store::rusqlite::{self, Connection, Row};
-use workriver_store::{Error, Replace, Schema, Sqlite, Version, fault};
+use workriver_store::{Changed, Error, Replace, Schema, Sqlite, Version, fault};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 /// A machine's backend over its own data directory.
@@ -41,8 +41,8 @@ fn mine(id: &str) -> Side {
 fn listen(b: &Sqlite) -> Arc<Mutex<Vec<Vec<String>>>> {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&calls);
-    b.on_commit(move |tables: &[&str]| {
-        let mut t: Vec<String> = tables.iter().map(|s| s.to_string()).collect();
+    b.on_commit(move |tables: &[Changed<'_>]| {
+        let mut t: Vec<String> = tables.iter().map(|c| c.table.to_string()).collect();
         t.sort();
         seen.lock().unwrap().push(t);
     });
@@ -154,7 +154,7 @@ fn a_notice_reaches_on_commit_after_the_commit_and_not_after_a_rollback() {
     let committed = Arc::new(Mutex::new(Vec::new()));
     {
         let (seen, a2) = (Arc::clone(&committed), Arc::downgrade(&a));
-        a.b.on_commit(move |_: &[&str]| {
+        a.b.on_commit(move |_: &[Changed<'_>]| {
             // What the notice is about can already be read from outside the unit.
             let a = a2.upgrade().unwrap();
             seen.lock().unwrap().push(notes::read(&a.b, "n1").unwrap());
@@ -219,7 +219,7 @@ fn the_hook_runs_outside_the_lock() {
     let (tx, rx) = mpsc::channel();
     let first = AtomicBool::new(true);
     let weak = Arc::downgrade(&a);
-    a.b.on_commit(move |_: &[&str]| {
+    a.b.on_commit(move |_: &[Changed<'_>]| {
         if !first.swap(false, Ordering::Relaxed) {
             return;
         }

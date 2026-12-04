@@ -46,7 +46,7 @@ to 3.4). Where the text could be read more than one way, this is how the code re
 
 10. **What a commit reports.** `write`, `apply` and `apply_whole` return a `Commit`: the
     stream, its new mark, the tables changed (not the keys: a whole content may hold every
-    row of a stream). Sending notices is the business of the one holder of the `Store`:
+    row of a stream), and where each table's changed rows are (item 17). Sending notices is the business of the one holder of the `Store`:
     `Sqlite`, which hands the changed tables to its `on_commit` listeners. If a listener
     panics, the panic hook receives the original panic and the dispatcher reports the
     failed listener on stderr. It continues with the remaining listeners and returns the
@@ -111,6 +111,25 @@ to 3.4). Where the text could be read more than one way, this is how the code re
     continues that stream's history (a copy of another history comes whole). A schema step
     that rewrites a table a derived table was computed from must empty that derived table
     in the same step (the store does not know which it reads).
+
+17. **Where the changed rows are** (code.md 4.5, "Notices that say where"; N4's A7). A
+    table registers its rows' place columns with its shape (`Table::places`): none
+    (`Places::Anywhere`), columns (`Places::Columns`), or columns completed by its owner's
+    lookup (`Places::Lookup`). The check, which walks every change once, gathers their
+    values: an insert's new ones, an update's old and new; a column an update leaves out did
+    not change, and its value is read with the owner in the one read by key the check already
+    makes (before an apply changes the row, after a local write did: the same value either
+    way). A delete's old values would be gathered too, but the check refuses a delete. Each
+    distinct list once; past `MOST_ROWS` (32, the notice's bound) the table is
+    "anywhere" and nothing more is gathered of it. A value neither text nor `NULL` makes it
+    "anywhere". The lookups run after the change and before the commit, in the same
+    transaction (for an apply: after the changeset is applied, so a row and the row it names
+    may come in one packet), so a write and the apply of its packet report the same places
+    when the receiver holds the rows the lookup reads. A lookup that finds nothing, or fails,
+    makes its table "anywhere": a notice says more, and neither the write nor the apply is
+    refused for it. A whole content reports every table it touched "anywhere"; the hook
+    reports a local table "anywhere". The commit holds them beside its tables
+    (`Commit::rows`, `Commit::changed`); a listener receives `Changed { table, rows }`.
 
 ## Two choices kept
 
