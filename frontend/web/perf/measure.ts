@@ -1,0 +1,89 @@
+// What the measurements share: the daemon, the statistics of perf.md 5, the report.
+import { execFileSync, spawn } from 'node:child_process'
+import { appendFileSync, mkdirSync, openSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { BINARY, daemon, freePort, type Daemon } from '../e2e/daemon'
+
+export const OUT = resolve(import.meta.dirname, '../../../.local/perf')
+
+/** The daemon to measure: PERF_DATA served as it is, or a copy of `small`. */
+export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string }> {
+  const data = process.env.PERF_DATA
+  if (!data) {
+    const d = await daemon('small')
+    return { d, stop: d.stop, data: 'small (seed 1)' }
+  }
+  const binary = process.env.PERF_BINARY ?? BINARY
+  const home = join(resolve(data, '..'), 'home')
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, WORKRIVER_USER: '1' }
+  delete env.WORKRIVER_TOKEN
+  const port = await freePort()
+  const origin = `http://127.0.0.1:${port}`
+  mkdirSync(OUT, { recursive: true })
+  const log = openSync(join(OUT, 'serve.log'), 'a')
+  const child = spawn(binary, ['serve', '--data', data, '--port', String(port)], { env, stdio: ['ignore', log, log] })
+  const end = Date.now() + 120_000
+  for (;;) {
+    if ((await fetch(`${origin}/api/session`).then(r => r.status, () => 0)) === 401) break
+    if (Date.now() > end) throw new Error('the daemon did not serve')
+    await new Promise(r => setTimeout(r, 200))
+  }
+  const code = () => execFileSync(binary, ['open', '--data', data, '--print'], { env, encoding: 'utf8' }).trim()
+  let token: string | null = null
+  const auth = async () => {
+    if (token) return token
+    const c = /#code=([0-9a-f]{64})$/.exec(code())![1]
+    const r = await fetch(`${origin}/api/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: c }) })
+    token = ((await r.json()) as { token: string }).token
+    return token
+  }
+  const api: Daemon['api'] = {
+    get: async path => (await fetch(`${origin}${path}`, { headers: { authorization: `Bearer ${await auth()}` } })).json(),
+    post: async (path, body) => {
+      const r = await fetch(`${origin}${path}`, { method: 'POST', headers: { authorization: `Bearer ${await auth()}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+      return { status: r.status, body: await r.json() }
+    },
+  }
+  return {
+    d: { origin, code, api },
+    data,
+    stop: () =>
+      new Promise<void>(ok => {
+        child.once('exit', () => ok())
+        child.kill('SIGTERM')
+      }),
+  }
+}
+
+/** p50 and p95 (the 48th of 50) of samples, in ms. */
+export function stats(xs: number[]) {
+  const s = [...xs].sort((a, b) => a - b)
+  const at = (q: number) => s[Math.min(s.length - 1, Math.ceil(q * s.length) - 1)]!
+  return { n: s.length, p50: Math.round(at(0.5) * 10) / 10, p95: Math.round(at(0.95) * 10) / 10, max: Math.round(s[s.length - 1]! * 10) / 10 }
+}
+
+/** One line of the report (JSON lines), with the browser and the data it ran on. */
+export function report(entry: Record<string, unknown>) {
+  mkdirSync(OUT, { recursive: true })
+  appendFileSync(join(OUT, 'report.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`)
+  console.log(JSON.stringify(entry))
+}
+
+/** perf.md 5: 3 warm-ups not counted, then 50 samples. */
+export async function samples(n: number, one: (k: number) => Promise<number>): Promise<number[]> {
+  const out: number[] = []
+  for (let k = 0; k < 3 + n; k++) {
+    const v = await one(k)
+    if (k >= 3) out.push(v)
+  }
+  return out
+}
+
+/** Waits until the page has made no request for 3 s (the daemon's start settles). */
+export async function settledPage(page: import('@playwright/test').Page) {
+  let last = Date.now()
+  const on = () => (last = Date.now())
+  page.on('request', on)
+  while (Date.now() - last < 3000) await new Promise(r => setTimeout(r, 250))
+  page.off('request', on)
+}
