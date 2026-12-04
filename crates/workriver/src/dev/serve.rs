@@ -31,6 +31,28 @@ fn here(me: &crate::ids::MachineId, remembered: &Remembered, service_runs: bool)
     Here { me: me.clone(), service_runs, remembered: Box::new(move |_| Ok(r.lock().unwrap_or_else(PoisonError::into_inner).clone())) }
 }
 
+/// What `serve` does first, as a process, before it starts a thread or another process (rule
+/// 2 point 3; client.md 3): the environment checked to be the user's ([`super::user::here`]),
+/// then the marker, and every other `WORKRIVER_*` it was started with, removed from its own
+/// environment. The marker is consumed by the one process it was given to: nothing `serve`
+/// starts (the login shell it reads PATH from, a sidecar, the harness a sidecar starts, and
+/// whatever they start) inherits it, and each is given only its own `WORKRIVER_*` (a sidecar
+/// its two tokens and the agent's marker; a harness its token, the marker, `WORKRIVER_HOME`
+/// and `WORKRIVER_PORT`).
+///
+/// # Safety
+///
+/// No other thread of this process may run: it changes the environment.
+pub unsafe fn the_users_marker_consumed() -> anyhow::Result<()> {
+    super::user::here()?;
+    let ours: Vec<std::ffi::OsString> = std::env::vars_os().map(|(k, _)| k).filter(|k| k.as_encoded_bytes().starts_with(b"WORKRIVER_")).collect();
+    for k in ours {
+        // SAFETY: the caller's: one thread.
+        unsafe { std::env::remove_var(k) };
+    }
+    Ok(())
+}
+
 /// A daemon of the development build, started.
 pub struct Served {
     pub node: Node,
@@ -45,6 +67,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     // Its machine, named under its lock, which is let go just before `node` takes it: a
     // start that loses changes nothing in the directory.
     let me = super::claim(data)?.me;
+    super::user::earlier_start_forgotten(data)?;
     let exe = std::env::current_exe().context("this executable cannot be named")?;
     let remembered: Remembered = Arc::default();
     let mut stand: Option<&'static Stand> = None;
@@ -87,11 +110,15 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     Ok(opened)
 }
 
-/// [`open`], then started: the consumer's thread and the listener; then its address written
-/// for `open` and `status` (rule 2: the token file was written before it listened).
+/// [`open`], then started: the consumer's thread and the listener; then its address written,
+/// whole and at once, for `open` and `status` (rule 2: the token file was written before it
+/// listened; client.md 3: until then `status` says it is starting), with a tag
+/// of this start beside it: 16 random bytes, public, which prove nothing and tell one start
+/// from another on the same port (client.md 3: the sign-in path's limit is per start).
 pub fn start(data: &Path, port: u16) -> anyhow::Result<Served> {
     let node = open(data, port)?.start()?;
-    let file = super::user::serving_file(&std::path::absolute(data)?);
-    std::fs::write(&file, node.addr().port().to_string()).with_context(|| format!("{} cannot be written", file.display()))?;
+    let mut tag = [0u8; 16];
+    crate::ids::random(&mut tag);
+    super::user::write_serving(&std::path::absolute(data)?, node.addr().port(), &crate::ids::hex(&tag))?;
     Ok(Served { node })
 }

@@ -1603,6 +1603,12 @@ which this spells out and does not change).
    environment and `WORKRIVER_TOKEN` is not, and sends it as its bearer. With
    `WORKRIVER_TOKEN` set it is that agent and nothing of the user's is tried (with both
    set, the refusal says the shell is an agent's). There is no fallback either way.
+   **The marker is consumed by the one process it was given to**: `serve`, once it checked
+   it, removes it and every other `WORKRIVER_*` it was started with from its own
+   environment before it starts a thread or a process, so nothing it starts (the login
+   shell it reads PATH from, a sidecar, a harness, or anything those start) inherits it;
+   each child is given only its own (a sidecar its two tokens and the agent's marker, a
+   harness its token, the agent's marker, `WORKRIVER_HOME` and `WORKRIVER_PORT`).
    **`workriver serve` is the one act that has no token to show**, the first time: no
    daemon runs and no file is there. It proves the user by what guards the file itself,
    in this order: its environment (the marker, and no agent's token: else refused before
@@ -1663,7 +1669,12 @@ which this spells out and does not change).
    service). What follows:
    - **A reload, a new tab and a restart of the browser keep the session**: the storage
      is the origin's. A token the daemon no longer knows gets "not authenticated", the
-     page drops it and shows the sign-in page with the command to run.
+     page drops it and **navigates its top document to `/sign-in`** (a real navigation,
+     not a change of its address by script; exactly that path, with no query and no
+     fragment, and by the top document itself: a frame's navigation causes nothing), which shows the sign-in page with the
+     command to run. That navigation is the one thing the page can cause in the desktop
+     client, which then signs the window in again by itself ([client.md](client.md) 3,
+     the sign-in path); it carries nothing, and the page knows nothing of the client.
    - **Nothing that needs the session is fetched by the browser on its own**: an
      attachment's bytes and an image are fetched with the header and shown from a blob;
      no address ever carries a credential.
@@ -1958,7 +1969,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | # | Builds | Written from · merges after | Size |
 |---|---|---|---|
 | **P0** The layout's number (a measurement; its script is kept under `perf/`) | `@antv/layout`'s dagre on a fixed graph of the large intent's shape (1,500 nodes, 120 lines, edges across lines; the graph's seed and digest kept, and checked against `year`'s once A0 makes it), in a Web Worker, 50 runs, in Chromium and in WebKit, each reported. If p95 is over 1.5 s: the same with dagre's cheaper rankers, then `@dagrejs/dagre`, then elkjs `layered` (EPL-2.0, about 1.5 MB), and the first that holds item 16's blocking tier with the least added size is P3's. **It is the worker's time alone**: item 16 is P3's, from the data to the picture | Now · nothing | S |
-| **P1** The shell and the left column | Its first commit (above). `src/next/app/` (the three columns, their widths and folds, the addresses of 3.3, the narrow layouts, the keys of section 13, ⌘K), `api/` (the calls, the stream's client by rule 4 with one read in flight per view, the load log re-pointed), `projects/` (level one and two, the footer, settings, every action of W1 to W17 on its row), section 11's frames; `presentation.md` (21.2 item 4). **The numbers are drawn when the answer has them** (rule 1's shape: A3b adds them), and their test is P6's | A1 · A1, A7 | L (about 4,500) |
+| **P1** The shell and the left column | Its first commit (above). `src/next/app/` (the three columns, their widths and folds, the addresses of 3.3, the narrow layouts, the keys of section 13, ⌘K), `api/` (the calls, the stream's client by rule 4 with one read in flight per view, the load log re-pointed), `projects/` (level one and two, the footer, settings, every action of W1 to W17 on its row), section 11's frames, and the sign-in page at `/sign-in` that a refused session navigates to (21.2 rule 2, point 4; client.md 3); `presentation.md` (21.2 item 4). **The numbers are drawn when the answer has them** (rule 1's shape: A3b adds them), and their test is P6's | A1 · A1, A7 | L (about 4,500) |
 | **P2a** The long channel | The list alone over `GET /api/chat` on `year`'s 60,000-message channel: open, page up, jump to a message, catch up forward by rule 4. Measured before anything is drawn on it; the spike met item 3's blocking tier at 297 ms and missed its aim, so the list's mount and its bottom alignment are instrumented first | A1 · P1, A3a | M (about 1,500) |
 | **P3** The flow | The goal and note, the line key, the DAG by P0's library in a worker with its placeholder, nodes; a pick sets the address of 3.3 (what the right column then shows is P2b's). A state's change redraws its node and lays nothing out again; a new task or dependency lays out in the worker while the old picture stays | P0 · P1, A7, A8 (a scripted agent changes a task for real) | M to L (about 3,000) |
 | **P2b** The conversation | A message with its state line and its place in the line, threads in place of the channel, a task's thread head, the input box (the recipient's chip, names typed, drafts, files), take back, the unplaced tail, what counts as read, the chips and the hover hint of 3.4, a bare URL, "copy" on every code block (decision 150), the flow's counts | P2a · P2a, **P3** (a picked node's thread, and items 2, 5 and 13, need the flow), A2, A3b, A5b | L (about 3,500) |
@@ -2199,11 +2210,25 @@ with and without a page, recorded, with no threshold (decision 151).
 `open_and_serve_get_the_marker_and_status_does_not`; `an_address_that_is_not_the_daemons_loopback_is_not_loaded`.
 The start: `not_running_shows_the_start_and_starts`; `a_serve_that_lost_to_another_ends_in_the_winners_page`;
 `a_start_that_never_serves_ends_at_its_deadline_and_says_so`; `a_refused_serve_shows_the_commands_words`;
-`a_daemon_the_user_stopped_is_not_started_again_by_itself`; `no_core_on_the_path_says_how_to_install`.
-The window: `quitting_and_a_killed_client_both_leave_the_daemon_and_its_agents` (seen by
-a process that is not the client); `a_second_start_raises_the_window_and_its_arguments_do_nothing`;
-`a_link_to_another_origin_opens_in_the_browser_and_only_http`. Client.md 4's check 1, as
-C2's are made. Measured in the window, by the report's method: memory after load and
+`a_daemon_the_user_stopped_is_not_started_again_by_itself`; `no_core_on_the_path_says_how_to_install`;
+`a_serve_that_lost_waits_for_the_winner_to_say_where_it_serves`; `a_slow_command_ends_at_the_acts_one_deadline`;
+`only_the_exact_sign_in_address_is_loaded`; `a_daemon_on_port_80_is_read`;
+`a_login_shell_that_fails_finds_nothing_elsewhere`; `a_core_another_account_could_replace_is_not_run`;
+`check_again_finds_a_core_installed_since`.
+The window: `quitting_the_client_that_started_the_daemon_leaves_it_and_its_agents` and
+`killing_the_client_that_started_the_daemon_leaves_it_and_its_agents` (seen by a process
+that is not the client); `a_second_start_raises_the_window_and_its_arguments_do_nothing`;
+`a_link_to_another_origin_opens_in_the_browser_and_only_http`;
+`only_a_users_click_on_a_link_of_the_top_document_opens_the_browser`. Client.md 4's check 1, as
+C2's are made: `the_daemons_page_reaches_no_command`. The sign-in path (client.md 3), with
+a stand-in for the page's part, which P1 builds:
+`a_daemon_restarted_under_an_open_page_signs_in_again_without_a_reload`;
+`a_page_on_another_origin_going_to_the_sign_in_path_causes_nothing`;
+`a_refusing_daemon_does_not_make_the_client_loop`;
+`the_limit_of_one_sign_in_is_per_start_of_the_daemon`;
+`only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in`;
+`closing_the_page_ends_what_it_was_waiting_for`; `a_burst_of_navigations_makes_no_threads`. Decision 146's first check:
+`the_pane_is_a_second_view_of_the_window`. Measured in the window, by the report's method: memory after load and
 idle, and idle CPU (decision 148).
 
 **C2** — client.md section 4's checks, each as it says there: **on the packaged
@@ -2315,7 +2340,9 @@ what is not built yet is a guess, and the list is taken again before each slice.
 9. `workriver status` and `workriver open` are not rows of the inventory: like signing
    in, they touch no domain object (permissions.md rule 10). `status` says only what the
    sign-in page shows to anyone on this machine before a session (section 11): running
-   or not, the port, the version, whether it serves the page, the page machine's name.
+   or not, or starting (a start holds the data directory and does not serve yet: it names
+   no port and no tag, never an earlier start's), the port, the version, whether it serves
+   the page, the page machine's name.
    `open` is the user's by rule 2. `workriver serve` is L2.
 10. **That a message is handed and unconfirmed is a fact and is always shown**, from the
     first second, on the message ("in progress · N") and on the agent's line ("held at

@@ -81,7 +81,8 @@ frontend/web/       the web UI; everything a user sees is built here
                     workspace/, planning/, work/, attention/, agents/, conversations/,
                     code/, attachments/, commands/, machines/, session/; shared: content/,
                     ui/ (ui/primitives/: shadcn), lib/, config/, i18n/; mock/ (sample data)
-frontend/desktop/   desktop shell around the web build (not created yet)
+frontend/desktop/   the desktop client (Tauri 2, docs/design/next/client.md): a window that
+                    loads the page from the daemon; its own Cargo workspace (src-tauri/)
 frontend/ios/       iOS shell around the web build (not created yet)
 crates/             Rust workspace, four crates:
   workriver-core/   records/ (Body, Event, State), planning/, work/, conversations/,

@@ -82,7 +82,9 @@ fn main() {
     }
     let code = match Cli::parse().cmd {
         Cmd::Host { dir } => dev::host(&dir),
-        Cmd::Serve { data, port } => match dev::user::here().and_then(|()| dev::serve::start(&data, port)) {
+        // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
+        // removed before anything is started (rule 2 point 3).
+        Cmd::Serve { data, port } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port)) {
             Ok(mut served) => {
                 println!("serving {} on {}", data.display(), served.node.addr());
                 match served.node.run() {

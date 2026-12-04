@@ -231,6 +231,69 @@ fn serve_holds_the_data_directory_and_a_second_serve_is_refused() {
     Serve::start(&data).unwrap().end();
 }
 
+/// `status` names the start that serves (client.md 3): two starts on one directory and one port
+/// have two tags, each the one `status` gives while it serves.
+#[test]
+fn status_tells_one_start_from_the_next() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    let port = free_port();
+    let tag = || -> String {
+        let out = Command::new(EXE).args(["status", "--data"]).arg(&data).output().unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["instance"].as_str().unwrap().to_string()
+    };
+    let first = Serve::on(&data, port, &[]).unwrap();
+    let a = tag();
+    first.end();
+    let second = Serve::on(&data, port, &[]).unwrap();
+    let b = tag();
+    second.end();
+    assert!(a.len() == 32 && b.len() == 32 && a != b, "{a} {b}");
+}
+
+/// A start's record is invalid until that start writes it (client.md 3): while a second start
+/// on the same directory and port holds the lock and does not serve yet (here, held in the
+/// login shell it reads PATH from), `status` says it is starting and names no port and no tag,
+/// never the first start's; once it serves, its own tag.
+#[test]
+fn status_names_no_earlier_start_while_the_next_one_starts() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    let port = free_port();
+    let status = || -> serde_json::Value {
+        let out = Command::new(EXE).args(["status", "--data"]).arg(&data).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let first = Serve::on(&data, port, &[]).unwrap();
+    let a = status()["instance"].as_str().unwrap().to_string();
+    first.end();
+    // A login shell that says it was entered, then waits for the test.
+    let (entered, go) = (tmp.path().join("entered"), tmp.path().join("go"));
+    let shell = tmp.path().join("login-sh");
+    std::fs::write(&shell, "#!/bin/sh\ntouch \"$ENTERED\"\nwhile [ ! -f \"$GO\" ]; do /bin/sleep 0.05; done\nexec /bin/sh -c \"$3\"\n").unwrap();
+    std::fs::set_permissions(&shell, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let env = [("SHELL", shell.to_str().unwrap().to_string()), ("ENTERED", entered.to_str().unwrap().to_string()), ("GO", go.to_str().unwrap().to_string())];
+    let second = {
+        let (data, env) = (data.clone(), env.clone());
+        std::thread::spawn(move || Serve::on(&data, port, &env.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>()))
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while !entered.exists() {
+        assert!(std::time::Instant::now() < until, "the second start never read its login shell");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let early = status();
+    std::fs::write(&go, "").unwrap();
+    let second = second.join().unwrap().unwrap();
+    let late = status();
+    second.end();
+    assert_eq!((early["serving"].clone(), early["starting"].clone(), early["address"].clone(), early["instance"].clone()), (serde_json::json!(false), serde_json::json!(true), serde_json::Value::Null, serde_json::Value::Null), "{early}");
+    let b = late["instance"].as_str().unwrap();
+    assert!(late["serving"] == serde_json::json!(true) && late["starting"] == serde_json::json!(false) && b != a, "{late}");
+}
+
 #[test]
 fn a_new_directory_takes_the_page_machines_role() {
     let tmp = TempDir::new().unwrap();
@@ -905,6 +968,60 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         assert_eq!(left(&data).len(), 9, "{:?}", left(&data));
         serve.end();
     }
+}
+
+/// The user's marker is consumed by the one process it was given to (page.md 21.2 rule 2
+/// point 3): `serve` on a seeded demo, started with the marker and a stray `WORKRIVER_*`,
+/// removes both from its own environment before it starts anything. Each process tells its
+/// own environment's names (none is read from another process): the login shell `serve`
+/// reads PATH from (a child of the daemon, so the daemon's environment as it starts
+/// children) holds no `WORKRIVER_*`; a sidecar exactly its two tokens and the agent's marker;
+/// a harness exactly its token, the marker, `WORKRIVER_HOME` and `WORKRIVER_PORT`.
+#[test]
+fn the_users_marker_reaches_no_process_serve_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let names = tmp.path().join("names");
+    std::fs::create_dir(&names).unwrap();
+    // A login shell that tells its environment's names, then does what it was asked.
+    let shell = tmp.path().join("login-shell");
+    std::fs::write(&shell, "#!/bin/sh\nenv | sed 's/=.*//' > \"$FAKE_ENV_NAMES/login-$$.part\" && mv \"$FAKE_ENV_NAMES/login-$$.part\" \"$FAKE_ENV_NAMES/login-$$\"\nshift 2\nexec /bin/sh -c \"$1\"\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let port = free_port();
+    let mut cmd = Command::new(EXE);
+    cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env("WORKRIVER_STRAY", "1").env_remove("WORKRIVER_TOKEN");
+    cmd.env(workriver::dev::ENV_NAMES, &names).env("SHELL", &shell);
+    let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+    // Each role's files, once the four agents the demo starts again have a sidecar and a
+    // harness each.
+    let told = |role: &str| -> Vec<Vec<String>> {
+        let mut v = Vec::new();
+        for e in std::fs::read_dir(&names).unwrap() {
+            let n = e.unwrap().file_name().to_string_lossy().into_owned();
+            if n.starts_with(&format!("{role}-")) && !n.ends_with(".part") {
+                let text = std::fs::read_to_string(names.join(&n)).unwrap();
+                v.push(text.lines().filter(|l| l.starts_with("WORKRIVER_")).map(str::to_owned).collect::<std::collections::BTreeSet<_>>().into_iter().collect());
+            }
+        }
+        v
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while told("login").is_empty() || told("host").len() < 4 || told("harness").len() < 4 {
+        assert!(Instant::now() < deadline, "login {:?} host {:?} harness {:?}\n{}", told("login"), told("host"), told("harness"), serve.log());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for l in told("login") {
+        assert!(l.is_empty(), "the login shell was given {l:?}");
+    }
+    for h in told("host") {
+        assert_eq!(h, ["WORKRIVER_AGENT", "WORKRIVER_AGENT_TOKEN", "WORKRIVER_SIDECAR_TOKEN"], "a sidecar");
+    }
+    for h in told("harness") {
+        assert_eq!(h, ["WORKRIVER_AGENT", "WORKRIVER_HOME", "WORKRIVER_PORT", "WORKRIVER_TOKEN"], "a harness");
+    }
+    serve.end();
 }
 
 /// A seeded fact is written once and everything that shows it agrees: an agent's row and its

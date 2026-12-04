@@ -172,6 +172,7 @@ pub fn host(dir: &Path) -> i32 {
         eprintln!("{} is not an instance directory", dir.display());
         return 2;
     };
+    tell_names("host");
     let end = end_file(&data);
     // SAFETY: no other thread runs in this process yet.
     unsafe { std::env::set_var("FAKE_END", &end) };
@@ -188,5 +189,22 @@ pub fn host(dir: &Path) -> i32 {
 
 /// The role `--fake-harness`: the fake harness's program.
 pub fn fake_harness() -> i32 {
+    tell_names("harness");
     workriver_sidecar::testing::program::fake_harness()
+}
+
+/// The variable naming the directory [`tell_names`] writes to (tests only).
+pub const ENV_NAMES: &str = "FAKE_ENV_NAMES";
+
+/// When [`ENV_NAMES`] names a directory: the names of this process's own environment, never a
+/// value, written whole to `<dir>/<role>-<pid>`. How a test sees what a sidecar and a harness
+/// were given, from the process itself and not by reading another.
+fn tell_names(role: &str) {
+    let Some(dir) = std::env::var_os(ENV_NAMES) else { return };
+    let names: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+    let file = Path::new(&dir).join(format!("{role}-{}", std::process::id()));
+    let part = file.with_extension("part");
+    if std::fs::write(&part, names.join("\n")).is_ok() {
+        let _ = std::fs::rename(&part, &file);
+    }
 }
