@@ -6,7 +6,7 @@ import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
 import type { Address, Right as RightChoice } from './address'
-import { FailedRead, isNotHere, Later } from './frames'
+import { FailedRead, isNotHere, Later, Placeholder } from './frames'
 import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
@@ -55,9 +55,9 @@ export function Right({ address, conversation }: { address: Address; conversatio
 
 /**
  * The title line and the channel's list. An intent's channel is usable once it is delegated
- * (chat.md 1): the list is read when the intent read says it has a machine; a draft says it
- * has none yet, and its list comes when the intent's notice says it was delegated. A
- * project's channel is read at once.
+ * (chat.md 1): the list is read when the intent read says it has a machine, with the list's
+ * placeholder until that read answers; a draft says it has none yet, and its list comes when
+ * the intent's notice says it was delegated. A project's channel is read at once.
  */
 function Picked({ conversation, message }: { conversation: Conversation; message?: string }) {
   const { t } = useAppText()
@@ -104,6 +104,9 @@ function Picked({ conversation, message }: { conversation: Conversation; message
       {/* A jump (the address names a message) opens the list anew, around it. */}
       {channel ? (
         <Channel key={message ?? ''} of={conversation} at={message} />
+      ) : d === undefined && live.error === undefined ? (
+        // The list's placeholder (page.md 11) while the intent's read waits.
+        <Placeholder />
       ) : (
         d?.kind === 'intent' &&
         !notHere && (

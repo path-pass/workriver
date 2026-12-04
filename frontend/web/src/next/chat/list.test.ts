@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatPage, Message } from '../api/types'
-import { after, before, start } from './list'
+import { after, before, forward, start } from './list'
 
 /** A message `id`, placed at `pos` or not placed (null). */
 function m(id: string, pos: number | null): Message {
@@ -56,6 +56,15 @@ describe('the list of a conversation', () => {
     expect(k).toMatchObject({ upto: 'u3', end: true })
     // Once it reached the newest it stays there: a catching up that stopped between pages goes on.
     expect(after(k, page([m('e', 5)], { newer: 'n5', upto: 'n5' })).end).toBe(true)
+  })
+
+  it('the next forward read goes from the position the page gave for it: newer while more remains, else its upto', () => {
+    const h = start(page([m('a', 1)], { newer: 'n1', upto: 'u1' }))
+    expect(forward(h)).toBe('n1')
+    const g = after(h, page([m('b', 2)], { upto: 'u2' }))
+    expect(forward(g)).toBe('u2')
+    // An older page changes neither.
+    expect(forward(before(h, page([m('z', 0)])))).toBe('n1')
   })
 
   it('a placed message goes before the unplaced tail', () => {

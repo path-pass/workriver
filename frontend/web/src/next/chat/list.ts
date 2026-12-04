@@ -13,8 +13,10 @@ export interface Held {
   items: Message[]
   /** Where the next older page starts; none when nothing older remains. */
   older?: string
-  /** Where the list was read up to forward: going on and catching up read after it. */
+  /** Where the list was read up to forward: catching up reads after it once nothing remains. */
   upto: string
+  /** Where the next forward page starts while more remains (the last forward page's `newer`). */
+  newer?: string
   /**
    * Whether the list has reached the newest (a page said no `newer`): from then on the reader
    * catches it up, even when a catching up stopped between two pages; until then (after a
@@ -27,7 +29,12 @@ export interface Held {
 
 /** A list made of one page: back from the newest, or around a message. */
 export function start(p: ChatPage): Held {
-  return { items: order([], p.messages), older: p.older, upto: p.upto, end: p.newer === undefined, first: FIRST }
+  return { items: order([], p.messages), older: p.older, upto: p.upto, newer: p.newer, end: p.newer === undefined, first: FIRST }
+}
+
+/** Where the next forward read starts: the position the service gave for going on (`newer`) while more remains, else `upto`. */
+export function forward(h: Held): string {
+  return h.newer ?? h.upto
 }
 
 /** An older page, read back from `h.older`, above the list. */
@@ -37,7 +44,7 @@ export function before(h: Held, p: ChatPage): Held {
 
 /** A forward page, read on from `h.upto`, below the list. */
 export function after(h: Held, p: ChatPage): Held {
-  return { ...put(h, order(h.items, p.messages)), upto: p.upto, end: h.end || p.newer === undefined }
+  return { ...put(h, order(h.items, p.messages)), upto: p.upto, newer: p.newer, end: h.end || p.newer === undefined }
 }
 
 /** The list with `items`, its first index moved so that the row that was first keeps its index. */

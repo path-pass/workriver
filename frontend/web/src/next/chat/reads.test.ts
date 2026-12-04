@@ -56,6 +56,76 @@ function reads(s: ReturnType<typeof service>, at?: string) {
 }
 const ids = (h?: Held) => h?.items.map(x => x.id)
 
+describe("a read's answer (page.md 21.2 rule 4)", () => {
+  it('catching up goes on from the position each page gave for it (newer), not from its upto', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    void c.r.read(ALWAYS)
+    await s.answer(page(['b'], { newer: 'n2', upto: 'x2' }))
+    await s.answer(page(['c'], { upto: 'u3' }))
+    expect(s.asked.slice(1)).toEqual([{ after: 'u1' }, { after: 'n2' }])
+  })
+
+  it('going on from a list that does not reach the newest reads from its newer', async () => {
+    const s = service()
+    const c = reads(s, 'x')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { newer: 'n1', upto: 'x1' }))
+    void c.r.onward('x')
+    expect(s.asked[1]).toEqual({ after: 'n1' })
+  })
+
+  it('a notice heard while the list goes on is read once a page reaches the newest', async () => {
+    const s = service()
+    const c = reads(s, 'x')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { newer: 'n1', upto: 'n1' }))
+    void c.r.onward('x')
+    // A notice while that page is on its way: nothing to read yet, but it is not forgotten.
+    await c.r.read(ALWAYS)
+    expect(s.asked).toHaveLength(2)
+    await s.answer(page(['y'], { upto: 'u2' }))
+    expect(s.asked[2]).toEqual({ after: 'u2' })
+  })
+
+  it('a failure for a list no longer shown changes nothing', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['c'], { older: 'o1', upto: 'u1' }))
+    void c.r.older('c')
+    void c.r.read(ALWAYS)
+    await s.answer(refused('position.invalid'), 1)
+    await s.answer(page(['z'], { upto: 'u9' }), 1)
+    // The older page of the list read before fails last.
+    await s.answer(refused('http.500'))
+    expect(ids(c.last().held)).toEqual(['z'])
+    expect(c.last().error).toBeUndefined()
+  })
+
+  it('another page machine reloads once, and only for the list still shown', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['c'], { older: 'o1', upto: 'u1' }))
+    void c.r.older('c')
+    void c.r.read(ALWAYS)
+    await s.answer(refused('chat.other_page_machine'))
+    await s.answer(refused('chat.other_page_machine'))
+    expect(c.reloads()).toBe(1)
+    // A list closed (the view went to another channel) asks for nothing.
+    const t = service()
+    const d = reads(t)
+    void d.r.read(ALWAYS)
+    d.r.close()
+    await t.answer(refused('chat.other_page_machine'))
+    expect(d.reloads()).toBe(0)
+    expect(d.seen).toEqual([])
+  })
+})
+
 describe("a conversation's reads (page.md 21.2 rule 4)", () => {
   it('opens back from the newest', async () => {
     const s = service()

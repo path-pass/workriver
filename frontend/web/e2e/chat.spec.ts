@@ -146,3 +146,66 @@ test('a_draft_has_no_conversation_until_it_is_delegated', async ({ page, d }) =>
   await expect(list(page)).toBeVisible()
   expect(reads.filter(u => u.includes(delegated.id)).length).toBeGreaterThan(0)
 })
+
+test('a_reader_moving_the_list_is_not_pulled_back_when_a_page_comes_above', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-count', '50')
+  await settled(page)
+  // The older page takes a while, so that it comes while the reader moves the view.
+  await page.route('**/api/chat?*before=*', async r => {
+    await new Promise(ok => setTimeout(ok, 400))
+    await r.continue()
+  })
+  // The reader drags the view by its scrollbar: the scroll moves, no input event comes. Up
+  // from near the top (which asks for the older page), 24 px a frame for a second, on into
+  // the page that came meanwhile, then still. The row at the top of the view when the reader
+  // stops stays there: the list does not put the view back where it was when the page came.
+  const r = await list(page)
+    .locator('[data-virtuoso-scroller]')
+    .evaluate(async s => {
+      const list = s.closest<HTMLElement>('[data-conversation-list]')!
+      const held = Number(list.dataset.count)
+      const frame = () => new Promise(ok => requestAnimationFrame(ok))
+      const top = () => {
+        const box = s.getBoundingClientRect().top
+        const row = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(x => x.getBoundingClientRect().bottom > box)!
+        return { id: row.dataset.message!, at: row.getBoundingClientRect().top - box }
+      }
+      s.scrollTop = 600
+      await frame()
+      for (let f = 0; f < 60; f++) {
+        s.scrollTop -= 24
+        await frame()
+      }
+      const stopped = top()
+      await new Promise(ok => setTimeout(ok, 1500))
+      const row = s.querySelector<HTMLElement>(`[data-message="${stopped.id}"]`)
+      const rests = row ? row.getBoundingClientRect().top - s.getBoundingClientRect().top : Infinity
+      return { added: Number(list.dataset.count) - held, moved: Math.abs(rests - stopped.at) }
+    })
+  expect(r.added, 'the older page came while the view moved').toBe(50)
+  expect(r.moved).toBeLessThanOrEqual(5)
+})
+
+test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }) => {
+  // page.md 11: a list being read shows its placeholder, also while the intent's own read waits.
+  const harbor = await project(d, 'harbor')
+  const delegated = harbor.intents.find(i => i.machine !== null)!
+  await signedIn(page, d)
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  await page.route(`**/api/intents/${delegated.id}`, async r => {
+    await held
+    await r.continue()
+  })
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${delegated.id}`)
+  const right = page.locator('[data-conversation-title] ~ [data-placeholder]')
+  await expect(right).toBeVisible()
+  release()
+  await expect(list(page)).toBeVisible()
+  await expect(right).toHaveCount(0)
+})

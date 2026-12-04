@@ -21,13 +21,11 @@ import { perfMark } from '../app/perf'
 import { PICKED } from '../app/roles'
 import type { Held } from './list'
 import { Reads } from './reads'
+import { scrolling, type Scrolling } from './scrolling'
 import { useChatText } from './text'
 
 /** How near either end of the list a drawn row reads the next page that way. */
 const NEAR = 10
-
-/** How recent the user's last move of the list is for it to count as moving it still. */
-const MOVING_MS = 150
 
 /** The place whose channel is shown: a project's, or an intent's. */
 export interface ChannelOf {
@@ -53,6 +51,7 @@ export function Channel({ of, at }: { of: ChannelOf; at?: string }) {
     reader.current = hub.open({ kinds: ['chat'], place: of.intent ? { project: of.project, intent: of.intent } : { project: of.project }, read: life => r.read(life) })
     return () => {
       live = false
+      r.close()
       hub.closeView(reader.current!)
       reader.current = null
     }
@@ -72,9 +71,9 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
   const marked = useRef({ mount: false, bottom: false, at: false, top: held.first, older: false })
   const scroller = useRef<HTMLElement | null>(null)
   const virtuoso = useRef<VirtuosoHandle>(null)
-  // When the user last moved the list by wheel, touch or key.
-  const moving = useRef(-Infinity)
-  const moved = () => void (moving.current = performance.now())
+  // Who moves the view: the list or the reader (scrolling.ts).
+  const watch = useRef<Scrolling | null>(null)
+  useEffect(() => () => watch.current?.stop(), [])
   // The row at the top of the view when rows came above, and where it was.
   const anchor = useRef<{ id: string; top: number } | null>(null)
   // An older page came above (the first index went down): its mark is the next drawing's, and
@@ -115,20 +114,26 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
       perfMark('chat:older')
       // The row that was at the top of the view goes back there, by the list's own scroll to an
       // index: it measures the rows that came above and scrolls again until they stop changing.
-      // Not while the user moves the list: then the list's own correction holds it (it works
-      // only while one scrolls up; a list put at its top, by a drag or a jump, is scrolled down
-      // by the list itself, by the page it put above), and a scroll to the row would pull back.
+      // Never while the reader moves the view (scrolling.ts): then the list's own correction
+      // holds it (it works only while one scrolls up; a list put at its top, by a drag or a
+      // jump, is scrolled down by the list itself, by the page it put above).
       const a = anchor.current
       const index = a ? held.items.findIndex(x => x.id === a.id) : -1
-      if (a && index >= 0 && performance.now() - moving.current > MOVING_MS) virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -a.top })
+      if (a && index >= 0) watch.current?.restore(() => virtuoso.current?.scrollToIndex({ index, align: 'start', offset: -a.top }))
     }
   }
   return (
-    <div className="min-h-0 flex-1" data-conversation-list="" data-count={held.items.length} data-first={held.items[0]!.id} data-last={held.items[held.items.length - 1]!.id} data-end={held.end ? '' : undefined} role="log" aria-label={t('list')} onWheel={moved} onTouchMove={moved} onKeyDown={moved}>
+    <div className="min-h-0 flex-1" data-conversation-list="" data-count={held.items.length} data-first={held.items[0]!.id} data-last={held.items[held.items.length - 1]!.id} data-end={held.end ? '' : undefined} role="log" aria-label={t('list')}>
       <Virtuoso
         ref={virtuoso}
         style={{ height: '100%' }}
-        scrollerRef={e => void (scroller.current = e instanceof HTMLElement ? e : null)}
+        scrollerRef={e => {
+          const el = e instanceof HTMLElement ? e : null
+          if (el === scroller.current) return
+          watch.current?.stop()
+          scroller.current = el
+          watch.current = el && scrolling(el)
+        }}
         data={held.items}
         firstItemIndex={held.first}
         initialTopMostItemIndex={jumped >= 0 ? { index: jumped, align: 'center' } : { index: held.items.length - 1, align: 'end' }}

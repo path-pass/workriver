@@ -824,13 +824,25 @@ conversation stays the one that was open.
 - **Messages** are windowed (`react-virtuoso` 4.18.24) and read in pages of 50 (perf.md
   3.1). Scrolling up reads the page before. A jump (from "needs you", an address) needs a
   read anchored at a message (section 14.1). A page is read when the list draws a row near
-  that end (not by the list's `startReached`, which waits 200 ms), and an ask made of a
-  list drawn before the last page came reads nothing. When a page comes above, the row at
-  the top of the view stays where it was: the list scrolls to it by index unless the user is
-  moving it (the list's own correction holds it then, and only then).
+  that end (not by the list's `startReached`, which waits 200 ms). A forward read starts at
+  the position the service gave for going on (`newer` while more remains, else `upto`),
+  never at another field taken to be equal. **A read's answer is for the list shown when it
+  was asked**: once that list is gone (read anew, ended by a failure, closed with its view)
+  the answer changes nothing, a failure as much as a page; so another page machine reloads
+  the page once, from the list still shown, and an ask made of a list drawn before the last
+  page came reads nothing. A notice that comes while a list that does not reach the newest
+  goes on is kept, and read once a page reaches the newest.
+- **When a page comes above**, the row at the top of the view stays where it was: the list
+  scrolls to it by index. **The view is never moved while the reader moves it**, whatever
+  moves it: the list moves the view only by its scroller's `scrollTo` and `scrollBy`, so a
+  scroll that ends anywhere else is the reader's (a wheel, a touch, keys, the scrollbar
+  dragged, momentum). While the reader moves, the scroll to the row is not made, and once
+  the reader moves after it, its later tries are dropped (the list's own correction, which
+  works only while one scrolls up, holds the view then).
 - **A draft has no conversation yet**: an intent's channel is usable once it is delegated
   (chat.md section 1). The page reads an intent's list once the intent read says it has a
-  machine; a draft's conversation says it starts once delegated, and reads nothing.
+  machine, with the list's placeholder (section 11) until that read answers; a draft's
+  conversation says it starts once delegated, and reads nothing.
 - **A message**: the author's mark and name (an agent: name and role; the user: "you"; the
   system: no mark, a quieter line), its time, its recipient as a chip ("→ teamlead", "→
   you"), its text as Markdown with its references drawn as chips (a task: `i14#5` and its
