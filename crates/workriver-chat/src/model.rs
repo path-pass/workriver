@@ -6,6 +6,8 @@ use std::fmt;
 pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId, Read};
 use workriver_unit::{Backend, Fault, Side};
 
+pub(crate) use crate::store::TailKey;
+
 /// A position in a channel's publication order (chat.md 3.1); counts from 1 within a
 /// channel, its threads included.
 pub type Pos = i64;
@@ -254,40 +256,65 @@ pub struct Message {
     pub created_at: String,
     /// Its place in the channel's order; none while it is unplaced.
     pub pos: Option<Pos>,
+    /// For a root in a page: how many replies its thread has that the channel's ordering side
+    /// placed (chat.md 4). None for a reply, and outside a page (`full`, `beginnings`).
+    pub replies: Option<u32>,
 }
 
-/// Where the next older page starts; opaque, from the page before.
+/// Where a reading goes on from, back (`older`) or forward (`newer`, `upto`); opaque, from a
+/// page before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor(pub(crate) Mark);
+
+/// Text as cursors write it: hex of its bytes. None for text that is not.
+fn unhex(text: &str) -> Option<String> {
+    if !text.len().is_multiple_of(2) || text.len() > 1024 || !text.is_ascii() {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();
+    String::from_utf8(bytes?).ok()
+}
+
+fn hex(plain: &str) -> String {
+    plain.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+fn at_least(s: &str, low: i64) -> Option<i64> {
+    s.parse::<i64>().ok().filter(|n| *n >= low)
+}
 
 impl Cursor {
     /// The cursor as text, for a reader that hands it back as it is (an API's position): what
     /// it holds, in hex. [`Cursor::from_text`] reads it back.
     pub fn to_text(&self) -> String {
-        let plain = match &self.0 {
+        let tail = |t: &Option<TailKey>| match t {
+            Some(TailKey::Ord { ord, created_at, id }) => format!("o|{ord}|{id}|{created_at}"),
+            Some(TailKey::Rest { created_at, id }) => format!("r|{id}|{created_at}"),
+            None => "-".to_string(),
+        };
+        hex(&match &self.0 {
             Mark::TailOrd { ord, created_at, id, top } => format!("o|{ord}|{top}|{id}|{created_at}"),
             Mark::TailRest { created_at, id, top } => format!("r|{top}|{id}|{created_at}"),
             Mark::Placed(pos) => format!("p|{pos}"),
-        };
-        plain.bytes().map(|b| format!("{b:02x}")).collect()
+            Mark::After { pos, tail: t } => format!("a|{pos}|{}", tail(t)),
+        })
     }
 
     /// A cursor [`Cursor::to_text`] wrote; none for any other text, and for one whose numbers
     /// are out of what a reading makes (a placed message's `pos` is 1 or more, a reading's
-    /// `top` and an `ord` 0 or more): checked here, before any read of the store.
+    /// `top`, a forward cursor's `pos` and an `ord` 0 or more): checked here, before any read
+    /// of the store.
     pub fn from_text(text: &str) -> Option<Cursor> {
-        if !text.len().is_multiple_of(2) || text.len() > 1024 || !text.is_ascii() {
-            return None;
-        }
-        let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();
-        let plain = String::from_utf8(bytes?).ok()?;
-        let parts: Vec<&str> = plain.splitn(5, '|').collect();
+        let plain = unhex(text)?;
+        let parts: Vec<&str> = plain.splitn(6, '|').collect();
         let id = |s: &str| MessageId::parse(s).ok();
-        let at_least = |s: &str, low: i64| s.parse::<i64>().ok().filter(|n| *n >= low);
         let mark = match parts.as_slice() {
             ["o", ord, top, m, created_at] => Mark::TailOrd { ord: at_least(ord, 0)?, created_at: created_at.to_string(), id: id(m)?, top: at_least(top, 0)? },
             ["r", top, m, created_at] => Mark::TailRest { created_at: created_at.to_string(), id: id(m)?, top: at_least(top, 0)? },
             ["p", pos] => Mark::Placed(at_least(pos, 1)?),
+            ["a", pos, "-"] => Mark::After { pos: at_least(pos, 0)?, tail: None },
+            ["a", pos, "o", ord, m, created_at] => Mark::After { pos: at_least(pos, 0)?, tail: Some(TailKey::Ord { ord: at_least(ord, 0)?, created_at: created_at.to_string(), id: id(m)? }) },
+            ["a", pos, "r", m, created_at] => Mark::After { pos: at_least(pos, 0)?, tail: Some(TailKey::Rest { created_at: created_at.to_string(), id: id(m)? }) },
             _ => return None,
         };
         Some(Cursor(mark))
@@ -299,11 +326,16 @@ impl Cursor {
 /// the tail keeps `top`, the highest `pos` placed when the reading began: what is placed
 /// later stays in the tail of that reading, and the placed messages after it start below
 /// `top`, so nothing is shown twice or missed.
+///
+/// Reading forward (`After`) holds the two positions, one for each part of the order: the
+/// `pos` reached among the placed and the place reached in the tail (none: nothing of it
+/// yet). Going on reads the placed past the first and then the tail past the second.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
     TailOrd { ord: Ord, created_at: String, id: MessageId, top: Pos },
     TailRest { created_at: String, id: MessageId, top: Pos },
     Placed(Pos),
+    After { pos: Pos, tail: Option<TailKey> },
 }
 
 /// One page of a place, oldest first. An unplaced message has no `pos`.
@@ -312,7 +344,67 @@ pub struct Page {
     pub messages: Vec<Message>,
     /// Where the older page starts; none when nothing older remains.
     pub older: Option<Cursor>,
+    /// Where the newer page starts; none when the page reaches the newest (the end).
+    pub newer: Option<Cursor>,
+    /// Where the page was read up to, forward: catching up goes on from it (page.md 21.2
+    /// rule 4). The same as `newer` when that is there.
+    pub upto: Cursor,
     /// The page machine this page was read under; a mark-read sends it back.
+    pub hub: Hub,
+}
+
+/// Where the user's unread messages are asked for (chat.md 4, `unread_messages`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Within {
+    /// One place: a channel's main line or a thread.
+    Place(Place),
+    /// One project: its channel and its intents' channels, with their threads.
+    Project(ProjectId),
+    All,
+}
+
+/// Where a page of unread rows goes on from: the place and `pos` of the last row given;
+/// opaque.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadAt {
+    pub(crate) project: ProjectId,
+    pub(crate) intent: Option<IntentId>,
+    pub(crate) root: Option<MessageId>,
+    pub(crate) orderer: Side,
+    pub(crate) pos: Pos,
+}
+
+impl UnreadAt {
+    /// As text, for a reader that hands it back as it is; [`UnreadAt::from_text`] reads it.
+    pub fn to_text(&self) -> String {
+        let side = match &self.orderer {
+            Side::Project => "hub".to_string(),
+            Side::Machine(m) => m.to_string(),
+        };
+        let opt = |o: Option<&str>| o.unwrap_or("").to_string();
+        hex(&format!("{}|{}|{}|{side}|{}", self.project, opt(self.intent.as_ref().map(|i| i.as_str())), opt(self.root.as_ref().map(|r| r.as_str())), self.pos))
+    }
+
+    /// One [`UnreadAt::to_text`] wrote; none for any other text.
+    pub fn from_text(text: &str) -> Option<UnreadAt> {
+        let plain = unhex(text)?;
+        let [project, intent, root, side, pos] = plain.split('|').collect::<Vec<_>>().try_into().ok()?;
+        Some(UnreadAt {
+            project: ProjectId::parse(project).ok()?,
+            intent: if intent.is_empty() { None } else { Some(IntentId::parse(intent).ok()?) },
+            root: if root.is_empty() { None } else { Some(MessageId::parse(root).ok()?) },
+            orderer: if side == "hub" { Side::Project } else { Side::Machine(MachineId::parse(side).ok()?) },
+            pos: at_least(pos, 1)?,
+        })
+    }
+}
+
+/// One page of the user's unread messages, in the mention index's order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreads {
+    pub messages: Vec<Message>,
+    /// Where the next page starts; none at the end.
+    pub next: Option<UnreadAt>,
     pub hub: Hub,
 }
 
@@ -393,6 +485,9 @@ pub enum Refusal {
     NotResendable(&'static str),
     /// More ids than one read takes.
     TooMany,
+    /// A cursor of the other way: `read` goes back from an `older`, `read_after` forward from
+    /// a `newer` or an `upto`.
+    WrongWay,
 }
 
 impl fmt::Display for Refusal {
@@ -410,6 +505,7 @@ impl fmt::Display for Refusal {
             Refusal::OtherPageMachine => f.write_str("read under another page machine: reload"),
             Refusal::NotVoidable => f.write_str("not an input of the user that can still be voided"),
             Refusal::TooMany => f.write_str("more ids than one read takes"),
+            Refusal::WrongWay => f.write_str("a cursor of the other way"),
         }
     }
 }

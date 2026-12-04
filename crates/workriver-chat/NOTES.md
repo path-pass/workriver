@@ -59,6 +59,31 @@ a channel, and answers `delivery`'s questions about a message (`addressed`, `for
 10. Without statistics SQLite picks other indexes, so the queries name theirs
     (`INDEXED BY`); unit tests assert the plans and the VM steps.
 
+## The reads around a message, forward and of the unread rows (page.md 21.2 item 1)
+
+11. **A forward cursor** (`newer`, `upto`, page.md 21.2 rule 4) is `After { pos, tail }`:
+    the placed read up to `pos`, the tail up to `tail` (none: none of it yet). Going on
+    reads the placed past `pos` and then what is not placed now past `tail`. A page that
+    reaches the end moves `tail` to the channel's newest message with an `ord` when that is
+    further, so that catching up does not walk the tail's history again (the cost below).
+    `read` refuses a forward cursor and `read_after` a backward one (`Refusal::WrongWay`,
+    `position.invalid` on the wire).
+12. **Around a message**: `(limit - 1) / 2` older than it when there are, it, the rest
+    newer; a short side gives its room to the other.
+13. **Indexes**: `placed_after` on `chat_order_place` (`pos` past the cursor); the tail
+    forward on the channel's message index; the newest `ord` one seek on it; the unread rows
+    on `chat_order_mention` from the larger of the read position and the cursor; the reply
+    counts one seek of `chat_order_place` per root (`thread_root IN` a JSON list). The unit
+    tests assert the plans and the VM steps at a small and a 60,000-message channel.
+14. **A cost the tail's reads have, of the channel's length.** The unplaced tail is "not
+    placed by the orderer", an anti-join no index answers: from the newest (`read`) or from
+    its start (`read_after` with no tail position yet), its query visits each message of the
+    group it reads (with an `ord`, then without) until it finds an unplaced one, so with an
+    empty tail it visits the channel's whole group. Measured on `year/10`'s longest channel
+    (7,096 messages, 604 with an `ord`): 0.5 ms and 1.5 ms, linear in the channel. The
+    forward reads pay it at most once per catching up. Not changed here: it would take an
+    index of the unplaced (a derived table, code.md checklist row 2).
+
 ## Open
 
 - **The two resend questions** are built as reading (a) of each, in the one function

@@ -969,3 +969,113 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed' AND t.ended_at IS NULL"), 0);
     assert!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed'") > 0);
 }
+
+/// A3a's measurement (page.md 21.3, 21.7): chat's reads on the longest channel of a seeded
+/// directory, each the median of 7 runs in one process: the first page, a page around a
+/// message in the middle, catching up 1,000 newer by `read_after`, a page with the longest
+/// thread's root (its reply count), and the user's unread rows. `A3A_SEEDED` names a seeded
+/// directory to read (it gets the user's standing token); without it `year/10` is seeded
+/// into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
+/// workriver --test dev -- --ignored --nocapture chats_reads_on_the_longest_channel`.
+#[test]
+#[ignore = "a measurement: run in a release build (see the comment)"]
+fn chats_reads_on_the_longest_channel() {
+    use workriver_chat::{Within, Scope};
+    let tmp = TempDir::new().unwrap();
+    let data = match std::env::var_os("A3A_SEEDED") {
+        Some(d) => PathBuf::from(d),
+        None => {
+            let d = tmp.path().join("year-10");
+            seed(&d, "year/10", 1);
+            d
+        }
+    };
+    let c = peek(&data);
+    let longest: String = one(&c, "SELECT intent_id FROM chat_order WHERE intent_id <> '' AND thread_root = '' GROUP BY intent_id ORDER BY COUNT(*) DESC LIMIT 1");
+    let messages: i64 = c.query_row("SELECT count(*) FROM message WHERE intent_id = ?1", [&longest], |r| r.get(0)).unwrap();
+    let main: i64 = c.query_row("SELECT count(*) FROM chat_order WHERE intent_id = ?1 AND thread_root = ''", [&longest], |r| r.get(0)).unwrap();
+    let (thread_root, replies): (String, i64) = c.query_row("SELECT thread_root, count(*) FROM chat_order WHERE thread_root <> '' GROUP BY thread_root ORDER BY 2 DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    let thread_intent: String = c.query_row("SELECT intent_id FROM message WHERE id = ?1", [&thread_root], |r| r.get(0)).unwrap();
+    drop(c);
+    let (me, b) = open(&data);
+    let facts = TestFacts::default();
+    let user = user(&b, &me, &facts);
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let scope: Scope = b.read(|v| Ok::<_, workriver_unit::Fault>(access::chat::scope(&*b, v, &user.principal(v).unwrap()).unwrap())).unwrap();
+    let hub = scope.hub.clone();
+    let place = Place { channel: Channel::Intent(IntentId::parse(&longest).unwrap()), root: None };
+    let median = |f: &dyn Fn() -> usize| -> (Duration, usize) {
+        let mut runs: Vec<(Duration, usize)> = (0..7)
+            .map(|_| {
+                let t = Instant::now();
+                let n = f();
+                (t.elapsed(), n)
+            })
+            .collect();
+        runs.sort();
+        runs[3]
+    };
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    eprintln!("longest channel: {messages} messages, {main} on its main line; longest thread: {replies} replies");
+    let first = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("first page (read from the newest, 50): {:?} for {} messages", first.0, first.1);
+    let middle: workriver_chat::MessageId = b
+        .read(|v| {
+            let mut p = chat.read(v, &scope, place.clone(), None, 200, hub.clone())?;
+            for _ in 0..(main / 2 / 200) {
+                p = chat.read(v, &scope, place.clone(), p.older.clone(), 200, hub.clone())?;
+            }
+            Ok::<_, workriver_chat::Error>(p.messages[0].id.clone())
+        })
+        .unwrap();
+    let around = median(&|| read(&|v| Ok(chat.read_around(v, &scope, place.clone(), middle.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("around a message in the middle (50): {:?} for {} messages", around.0, around.1);
+    // 1,000 back from the newest, then forward to the end, 50 a page.
+    let from = b
+        .read(|v| {
+            let mut p = chat.read(v, &scope, place.clone(), None, 200, hub.clone())?;
+            for _ in 0..4 {
+                p = chat.read(v, &scope, place.clone(), p.older.clone(), 200, hub.clone())?;
+            }
+            Ok::<_, workriver_chat::Error>(chat.read_around(v, &scope, place.clone(), p.messages[0].id.clone(), 1, hub.clone())?.upto)
+        })
+        .unwrap();
+    let pages = std::cell::Cell::new(0);
+    let slowest = std::cell::Cell::new(Duration::ZERO);
+    let catch = median(&|| {
+        let mut seen = 0;
+        let mut at = from.clone();
+        let mut n = 0;
+        loop {
+            let t = Instant::now();
+            let p = b.read(|v| chat.read_after(v, &scope, place.clone(), at.clone(), 50, hub.clone())).unwrap();
+            slowest.set(slowest.get().max(t.elapsed()));
+            seen += p.messages.len();
+            n += 1;
+            match p.newer {
+                Some(c) => at = c,
+                None => break,
+            }
+        }
+        pages.set(n);
+        seen
+    });
+    eprintln!("catching up {} newer: {:?} in {} pages of 50 ({:?} a page, the slowest {:?})", catch.1, catch.0, pages.get(), catch.0 / pages.get(), slowest.get());
+    let upto = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1, hub.clone())?.upto)).unwrap();
+    let at_end = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), upto.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("catching up with nothing new (after the first page's upto): {:?}", at_end.0);
+    let root = workriver_chat::MessageId::parse(&thread_root).unwrap();
+    let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
+    let with_root = median(&|| {
+        read(&|v| {
+            let p = chat.read_around(v, &scope, thread_place.clone(), root.clone(), 50, hub.clone())?;
+            Ok(p.messages.iter().filter_map(|m| m.replies).max().unwrap_or(0) as usize)
+        })
+    });
+    eprintln!("a page around the longest thread's root (50 roots, their counts): {:?}, the largest count {}", with_root.0, with_root.1);
+    for (what, within) in [("all", Within::All), ("the longest channel", Within::Place(place.clone()))] {
+        let rows = median(&|| read(&|v| Ok(chat.unread_messages(v, &scope, within.clone(), None, 50, hub.clone())?.messages.len())));
+        eprintln!("unread rows, first page of 50, {what}: {:?} for {} rows", rows.0, rows.1);
+    }
+}

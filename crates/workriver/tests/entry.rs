@@ -627,6 +627,8 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", "/api/chat/read".into()),
         ("GET", format!("/api/messages?ids={i}&hub=1:{m}")),
         ("GET", format!("/api/messages/{i}?hub=1:{m}")),
+        ("GET", format!("/api/chat?place=intent:{i}&around={i}&hub=1:{m}")),
+        ("GET", format!("/api/unread?hub=1:{m}")),
         ("GET", "/api/changes".into()),
     ]
 }
@@ -1197,6 +1199,7 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
 #[test]
 fn each_read_route_answers_its_rows_principals() {
     let (fx, s, user) = served();
+    let h = hub(&s, &user);
     let (p, i, t) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.implement.as_str());
     let other = fx.other.intent.as_str();
     // (path, user, manager, worker of the first intent, blind reviewer)
@@ -1215,6 +1218,10 @@ fn each_read_route_answers_its_rows_principals() {
         (format!("/api/agents?project={p}&intent={i}&state=live"), [200, 200, 200, 403]),
         (format!("/api/agents/{}", fx.w.manager.id.as_str()), [200, 200, 403, 403]),
         ("/api/session".into(), [200, 403, 403, 403]),
+        // R15: the user's alone; R14 for a page around a message of the intent's channel.
+        (format!("/api/unread?hub={h}"), [200, 403, 403, 403]),
+        (format!("/api/unread?place=intent:{i}&hub={h}"), [200, 403, 403, 403]),
+        (format!("/api/chat?place=intent:{i}&around={}&hub={h}", card_of(&fx, &fx.implement)), [200, 200, 200, 403]),
     ];
     let blind = ok(get(s.port, &format!("/api/intents/{i}/tasks"), &fx.blind));
     assert_eq!(ids(blind["items"].as_array().unwrap()), vec![fx.blind_task.as_str().to_string()], "R8: its one task");
@@ -1876,4 +1883,160 @@ fn a_head_that_does_not_come_is_not_waited_for() {
     let mut raw = Vec::new();
     let _ = c.read_to_end(&mut raw);
     assert!(started.elapsed() < Duration::from_secs(25), "the connection was held {:?}", started.elapsed());
+}
+
+
+// --- A3a: chat's reads ---
+
+/// The first team's teamlead writes `n` messages to the user in its intent's channel, before
+/// the records are copied.
+fn to_the_user(n: usize) -> Fx {
+    Fx::with(move |w, team, _| {
+        let side = workriver_unit::Side::Machine(w.n.me.clone());
+        w.n.b
+            .write(&side, |u| -> Result<(), workriver::access::Error> {
+                let v = <workriver_store::Sqlite as Backend>::view(u);
+                let scope = workriver::access::chat::scope(w.n.b, v, &team.tl.principal(v)?)?;
+                let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+                for k in 1..=n {
+                    let routing = workriver_chat::Routing { recipient: Some(workriver_chat::Recipient::Human), side: None, ord: None };
+                    w.n.chat.post(u, &scope, place.clone(), &format!("for the user {k}"), routing, workriver_chat::AuthorTurn(None), None)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    })
+}
+
+fn texts(items: &[Value]) -> Vec<String> {
+    items.iter().map(|m| m["text"].as_str().unwrap().to_string()).collect()
+}
+
+/// A page around a message, forward to the end and catching up from `upto`, through the
+/// entry: each position of its own list and conversation, a root with its reply count.
+#[test]
+fn a_conversation_is_read_around_and_forward_through_the_entry() {
+    let (fx, s, user) = serve_fx(to_the_user(5));
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    let h = hub(&s, &user);
+    let base = format!("/api/chat?place=intent:{i}&hub={h}");
+    let newest = ok(get(s.port, &format!("{base}&limit=200"), &user));
+    let all = newest["messages"].as_array().unwrap().clone();
+    assert!(newest.get("newer").is_none(), "from the newest: the end");
+    assert!(all.iter().all(|m| m["replies"].is_u64()), "every message of a main line is a root with its count: {all:?}");
+    let third = all.iter().find(|m| m["text"] == json!("for the user 3")).unwrap()["id"].as_str().unwrap().to_string();
+    let around = ok(get(s.port, &format!("{base}&around={third}&limit=3"), &user));
+    assert_eq!(texts(around["messages"].as_array().unwrap()), ["for the user 2", "for the user 3", "for the user 4"]);
+    // Forward from it, page after page, until an answer has no `newer`.
+    let mut seen = texts(around["messages"].as_array().unwrap());
+    let mut from = around["newer"].as_str().unwrap().to_string();
+    loop {
+        let page = ok(get(s.port, &format!("{base}&after={from}&limit=1"), &user));
+        seen.extend(texts(page["messages"].as_array().unwrap()));
+        match page.get("newer") {
+            Some(n) => from = n.as_str().unwrap().to_string(),
+            None => {
+                from = page["upto"].as_str().unwrap().to_string();
+                break;
+            }
+        }
+    }
+    // What the page from the newest held from there on, in its order (the daemon may have
+    // written more since, after it).
+    let from_second: Vec<String> = texts(&all).into_iter().skip_while(|t| t != "for the user 2").collect();
+    assert_eq!(seen[..from_second.len()], from_second[..], "{seen:?}");
+    // Caught up: nothing past `upto`, and it says so.
+    let caught = ok(get(s.port, &format!("{base}&after={from}"), &user));
+    assert!(caught["messages"].as_array().unwrap().is_empty() && caught.get("newer").is_none(), "{caught}");
+    let upto = newest["upto"].as_str().unwrap();
+    assert!(ok(get(s.port, &format!("{base}&after={upto}"), &user))["messages"].as_array().unwrap().is_empty());
+    // A position read the other way, of another conversation, or two ways at once: refused.
+    let older = ok(get(s.port, &format!("{base}&limit=1"), &user))["older"].as_str().unwrap().to_string();
+    for (path, code) in [
+        (format!("{base}&after={older}"), "position.invalid"),
+        (format!("{base}&before={upto}"), "position.invalid"),
+        (format!("/api/chat?place=project:{p}&hub={h}&after={upto}"), "position.invalid"),
+        (format!("{base}&around={third}&before={older}"), "http.two_ways"),
+        (format!("{base}&root={}&around={third}", card_of(&fx, &fx.gate)), "chat.no_such_message"),
+        (format!("{base}&around=not-an-id"), "http.bad_id"),
+    ] {
+        let a = get(s.port, &path, &user);
+        assert_eq!(a.code(), code, "{path}: {}", a.body);
+    }
+    // A worker of another intent may not read the place: R14.
+    let a = get(s.port, &format!("{base}&around={third}"), &fx.other_worker);
+    assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{}", a.body);
+}
+
+/// The user's unread messages, as rows, through the entry: by conversation then `pos`, the
+/// same however they are paged; for the user alone.
+#[test]
+fn the_unread_rows_are_read_through_the_entry() {
+    let (fx, s, user) = serve_fx(to_the_user(5));
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    let h = hub(&s, &user);
+    let whole = walk(&s, &format!("/api/unread?hub={h}"), &user, 200);
+    let ours: Vec<String> = texts(&whole).into_iter().filter(|t| t.starts_with("for the user")).collect();
+    assert_eq!(ours, (1..=5).map(|k| format!("for the user {k}")).collect::<Vec<_>>());
+    assert_eq!(walk(&s, &format!("/api/unread?hub={h}"), &user, 1), whole, "pages of one");
+    assert_eq!(texts(&walk(&s, &format!("/api/unread?place=intent:{i}&hub={h}"), &user, 2)), ours);
+    assert_eq!(walk(&s, &format!("/api/unread?project={p}&hub={h}"), &user, 2), whole);
+    // A position of another scope or list: refused.
+    let next = ok(get(s.port, &format!("/api/unread?hub={h}&limit=1"), &user))["next"].as_str().expect("more than one row").to_string();
+    for path in [format!("/api/unread?project={p}&hub={h}&after={next}"), format!("/api/unread?place=intent:{i}&hub={h}&after={next}"), format!("/api/chat?place=intent:{i}&hub={h}&after={next}")] {
+        assert_eq!(get(s.port, &path, &user).code(), "position.invalid", "{path}");
+    }
+    // Read to its end, the place has none.
+    let top = ok(get(s.port, &format!("/api/chat?place=intent:{i}&hub={h}"), &user))["messages"].as_array().unwrap().iter().filter_map(|m| m["pos"].as_i64()).max().unwrap();
+    ok(post(s.port, "/api/chat/read", &user, &json!({"place": format!("intent:{i}"), "upto": top, "hub": h})));
+    assert!(walk(&s, &format!("/api/unread?place=intent:{i}&hub={h}"), &user, 2).is_empty());
+    // An agent is refused: R15.
+    for token in [&fx.manager, &fx.worker] {
+        let a = get(s.port, &format!("/api/unread?hub={h}"), token);
+        assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R15")), "{}", a.body);
+    }
+    // Under another page machine, or two scopes at once: refused.
+    let other = format!("9:{}", h.split(':').nth(1).unwrap());
+    assert_eq!(get(s.port, &format!("/api/unread?hub={other}"), &user).code(), "chat.other_page_machine");
+    assert_eq!(get(s.port, &format!("/api/unread?place=intent:{i}&project={p}&hub={h}"), &user).code(), "http.two_scopes");
+}
+
+/// Rule 1 for A3a's pages: around a card and forward from it, the same object read as the
+/// user, a worker of the intent, a worker of another intent and a blind reviewer; each
+/// message's parts as `messages/{id}` gives them to that caller. The unread rows are the
+/// user's alone, each the message as the user reads it.
+#[test]
+fn a3a_pages_are_read_part_by_part_by_each_principal() {
+    let (fx, s, user) = serve_fx(to_the_user(3));
+    let i = fx.team.intent.as_str();
+    let h = hub(&s, &user);
+    let card = card_of(&fx, &fx.implement);
+    let around = format!("/api/chat?place=intent:{i}&around={card}&hub={h}&limit=5");
+    let one = |token: &str, id: &str| ok(get(s.port, &format!("/api/messages/{id}?hub={h}"), token))["message"].clone();
+    for token in [&user, &fx.worker] {
+        let page = ok(get(s.port, &around, token));
+        let messages = page["messages"].as_array().unwrap();
+        assert!(messages.iter().any(|m| m["id"] == json!(card) && m["record"]["task"]["id"] == json!(fx.implement.as_str())), "{page}");
+        let after = ok(get(s.port, &format!("/api/chat?place=intent:{i}&hub={h}&after={}", page["newer"].as_str().unwrap()), token));
+        for m in messages.iter().chain(after["messages"].as_array().unwrap()) {
+            let mut alone = one(token, m["id"].as_str().unwrap());
+            // `replies` is a page's, never one message's (chat.md 4).
+            alone["replies"] = m["replies"].clone();
+            assert_eq!(m, &alone, "a message of a page is the message read alone");
+        }
+    }
+    assert_eq!(ok(get(s.port, &around, &user))["messages"], ok(get(s.port, &around, &fx.worker))["messages"], "the same parts for the user and the intent's worker");
+    for token in [&fx.other_worker, &fx.blind] {
+        let a = get(s.port, &around, token);
+        assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{}", a.body);
+    }
+    let rows = ok(get(s.port, &format!("/api/unread?place=intent:{i}&hub={h}"), &user));
+    for m in rows["items"].as_array().unwrap() {
+        let mut alone = one(&user, m["id"].as_str().unwrap());
+        alone["replies"] = m["replies"].clone();
+        assert_eq!(m, &alone);
+    }
+    for token in [&fx.worker, &fx.other_worker, &fx.blind] {
+        assert_eq!(get(s.port, &format!("/api/unread?place=intent:{i}&hub={h}"), token).status, 403);
+    }
 }
