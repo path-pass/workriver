@@ -62,14 +62,24 @@ export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'a
   }
 }
 
-/** p50 and p95 (the 48th of 50) of samples, in ms. */
-export function stats(xs: number[]) {
+/** The sample at quantile `q` (p95: the 48th of 50), as measured. */
+function quantile(xs: number[], q: number) {
   const s = [...xs].sort((a, b) => a - b)
-  const at = (q: number) => s[Math.min(s.length - 1, Math.ceil(q * s.length) - 1)]!
-  return { n: s.length, p50: Math.round(at(0.5) * 10) / 10, p95: Math.round(at(0.95) * 10) / 10, max: Math.round(s[s.length - 1]! * 10) / 10 }
+  return s[Math.min(s.length - 1, Math.ceil(q * s.length) - 1)]!
 }
 
-/** Which tier a p95 met (perf.md 2): the aim, only the blocking one, or none. */
+/** The p95 of samples as measured: a tier is judged on this, never on the rounded report. */
+export function p95(xs: number[]) {
+  return quantile(xs, 0.95)
+}
+
+/** p50 and p95 (the 48th of 50) of samples, in ms, rounded for the report. */
+export function stats(xs: number[]) {
+  const r = (x: number) => Math.round(x * 10) / 10
+  return { n: xs.length, p50: r(quantile(xs, 0.5)), p95: r(p95(xs)), max: r(Math.max(...xs)) }
+}
+
+/** Which tier a p95 as measured met (perf.md 2): the aim, only the blocking one, or none. */
 export function met(p95: number, tiers: { aim: number; blocking: number }): 'aim' | 'blocking' | 'missed' {
   return p95 <= tiers.aim ? 'aim' : p95 <= tiers.blocking ? 'blocking' : 'missed'
 }

@@ -5,8 +5,8 @@
 // - Item 3, a click on the intent's row → its channel usable: the list's mount (its first
 //   messages drawn, `chat:mount`) and its bottom alignment (`chat:bottom`) reported apart, with
 //   the request's own time; the end asserted on the DOM: the newest message drawn at the bottom.
-// - Item 11, paging up 50: the list scrolled to its top → the older page in the list and the
-//   anchor at its place, both; the anchor (the message that was first, at the top of the view)
+// - Item 11, paging up 50: the list scrolled to its top → the older page drawn by the virtual
+//   list (not only the list's counts) and the anchor at its place, both; the anchor (the message that was first, at the top of the view)
 //   is watched on every frame of the wait and ten frames after.
 // - Item 12, 10 s of scrolling up the channel from its newest, older pages coming in on the
 //   way: every frame interval, the first included, and every 1 s window starting at a frame;
@@ -15,7 +15,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { idleShare, met, report, samples, settledPage, stats, target } from './measure'
+import { idleShare, met, p95, report, samples, settledPage, stats, target } from './measure'
 
 interface Long {
   project: string
@@ -172,10 +172,10 @@ test('item 3: open the long channel (a click on its intent → usable), mount an
     click_to_bottom_mark_ms: stats(s.map(x => x.bottom)),
     click_to_aligned_ms: stats(s.map(x => x.aligned)),
     tiers_ms: ITEM_3,
-    met: met(stats(s.map(x => x.aligned)).p95, ITEM_3),
+    met: met(p95(s.map(x => x.aligned)), ITEM_3),
   })
   // The blocking tier fails the script; the aim is reported.
-  expect(stats(s.map(x => x.aligned)).p95).toBeLessThanOrEqual(ITEM_3.blocking)
+  expect(p95(s.map(x => x.aligned))).toBeLessThanOrEqual(ITEM_3.blocking)
 })
 
 test('item 11: paging up 50 (the top reached → the older page drawn, the anchor holding)', async ({ page, browserName }) => {
@@ -195,12 +195,24 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
         const a = s.querySelector<HTMLElement>(`[data-message="${first}"]`)
         return a ? Math.abs(a.getBoundingClientRect().top - s.getBoundingClientRect().top) : Infinity
       }
+      // The older page drawn by the virtual list: the anchor's row, as the virtual list renders
+      // it, stands after the page's rows (its `data-index`, its place in the data the virtual
+      // list drew, is 0 until then), or a row of the page is drawn above it. The counts the list
+      // states are not enough: React sets them before the virtual list draws. The list draws no
+      // rows beyond the view, so with the anchor at the top, the page's rows are placed above
+      // the view rather than drawn.
+      const olderDrawn = () => {
+        const a = s.querySelector<HTMLElement>(`[data-message="${first}"]`)
+        const row = a?.closest<HTMLElement>('[data-index]')
+        const rows = [...s.querySelectorAll<HTMLElement>('[data-message]')]
+        return Number(row?.dataset.index) > 0 || rows.findIndex(x => x.dataset.message === first) > 0
+      }
       const frame = () => new Promise<number>(ok => requestAnimationFrame(ok))
       const t0 = performance.now()
       s.scrollTop = 0
       // Every frame from the trigger: how far the anchor is from its place. The end: the first
-      // frame at which the older page is in the list (its first message is another, before)
-      // and the anchor is at its place; then ten frames more, the anchor still watched.
+      // frame at which rows of the older page are drawn above the anchor and the anchor is at its
+      // place; then ten frames more, the anchor still watched.
       let worst = 0
       let drawn = NaN
       for (let after = -1; after < 10; ) {
@@ -208,7 +220,7 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
         const at = where()
         worst = Math.max(worst, at)
         if (after >= 0) after++
-        else if (list.dataset.first !== first && Number(list.dataset.count) > held && at <= 1) {
+        else if (olderDrawn() && at <= 1) {
           drawn = now - t0
           after = 0
         }
@@ -224,17 +236,17 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
   })
   const ms = stats(xs)
   report({
-    item: '11 paging up 50 (trigger → the older page in the list and the anchor at its place)',
+    item: '11 paging up 50 (trigger → the older page drawn by the virtual list and the anchor at its place)',
     browser: browserName,
     data: t.data,
     ms,
     anchor_off_any_frame_px: stats(off.slice(3)),
     tiers_ms: ITEM_11,
-    met: met(ms.p95, ITEM_11),
+    met: met(p95(xs), ITEM_11),
   })
   // The anchor holds on every frame of every sample; the blocking tier fails the script.
   expect(Math.max(...off.slice(3))).toBeLessThanOrEqual(1)
-  expect(ms.p95).toBeLessThanOrEqual(ITEM_11.blocking)
+  expect(p95(xs)).toBeLessThanOrEqual(ITEM_11.blocking)
 })
 
 /**
