@@ -10,6 +10,7 @@ use rusqlite::Connection;
 use rusqlite::hooks::Action;
 use rusqlite::session::ChangesetItem;
 use rusqlite::types::{Value, ValueRef};
+use workriver_unit::{Place, Where};
 
 use crate::check::present;
 use crate::error::Result;
@@ -70,6 +71,21 @@ pub enum Rows {
 }
 
 impl Rows {
+    /// The places these rows are in, `place` making one of each list of values: everywhere
+    /// when they are "anywhere", or when `place` makes none of a list (a notice says more,
+    /// never fewer).
+    pub fn places(&self, place: impl Fn(&[Option<String>]) -> Option<Place>) -> Where {
+        let Rows::At(set) = self else { return Where::Everywhere };
+        let mut w = Where::default();
+        for values in set {
+            match place(values) {
+                Some(p) => w.add(p),
+                None => return Where::Everywhere,
+            }
+        }
+        w
+    }
+
     pub(crate) fn none() -> Rows {
         Rows::At(BTreeSet::new())
     }

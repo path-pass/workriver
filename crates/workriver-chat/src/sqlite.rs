@@ -15,8 +15,8 @@
 
 use workriver_store::rusqlite::types::Value;
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_iter};
-use workriver_store::{Part, Places, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
-use workriver_unit::{Fault, FaultKind, Side};
+use workriver_store::{Changed, Part, Places, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
+use workriver_unit::{Fault, FaultKind, Side, Within};
 
 use crate::model::{Addressed, AgentId, Author, Channel, IntentId, Kind, MachineId, Message, MessageId, Ord, Place, Pos, ProjectId, Recipient, RecordRef, Seen, Source, Turn};
 use crate::store::{ChannelKey, ChatChanged, Cut, MentionPlace, NewMessage, Own, Port, TailFrom, WithOrders};
@@ -29,7 +29,7 @@ const MESSAGE: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Either,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id", "intent_id", "thread_root"]),
 };
 
 const ORDER: Table = Table {
@@ -37,7 +37,7 @@ const ORDER: Table = Table {
     columns: &["message_id", "owner", "created_at", "project_id", "intent_id", "thread_root", "pos", "at_human"],
     key: &["message_id", "owner"],
     streams: Streams::Either,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id", "intent_id", "thread_root"]),
 };
 
 const READ: Table = Table {
@@ -45,7 +45,7 @@ const READ: Table = Table {
     columns: &["project_id", "intent_id", "thread_root", "owner", "created_at", "updated_at", "upto"],
     key: &["project_id", "intent_id", "thread_root", "owner"],
     streams: Streams::Project,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id", "intent_id", "thread_root"]),
 };
 
 /// Chat's whole share of the store's schema, in one value so that none of it can be left out
@@ -613,8 +613,6 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
-            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
-            let tables = &tables[..];
             let changed = changed(tables);
             if changed.any() {
                 f(changed);
@@ -727,9 +725,35 @@ const UNREAD_IN: &str = "SELECT count(*) FROM chat_order o INDEXED BY chat_order
                                WHERE r.project_id = ?1 AND r.intent_id = ?2 AND r.thread_root = ?3 AND r.owner = ?5), 0)";
 
 /// Chat's notice for the tables a commit changed.
-fn changed(tables: &[&str]) -> ChatChanged {
-    let has = |t: &str| tables.iter().any(|x| x.eq_ignore_ascii_case(t));
-    ChatChanged { messages: has("message") || has("chat_order"), read_positions: has("chat_read") }
+/// The one mapping from changed tables, and where their rows are, to chat's notice: a
+/// message, its place in the order and a read position are in their channel's project and
+/// intent (none for the project's channel), and in their thread when they are in one.
+fn changed(tables: &[Changed<'_>]) -> ChatChanged {
+    let mut n = ChatChanged::default();
+    for t in tables {
+        match t.table.to_ascii_lowercase().as_str() {
+            "message" | "chat_order" => n.messages = true,
+            "chat_read" => n.read_positions = true,
+            _ => continue,
+        }
+        n.places.join(t.rows.places(conversation));
+    }
+    n
+}
+
+/// The place of a row of chat's: `(project_id, intent_id, thread_root)`, where the order and
+/// the read positions write an empty text for none.
+fn conversation(v: &[Option<String>]) -> Option<workriver_unit::Place> {
+    let some = |i: usize| v[i].as_deref().filter(|s| !s.is_empty());
+    let intent = match some(1) {
+        Some(i) => Some(IntentId::parse(i).ok()?),
+        None => None,
+    };
+    let place = workriver_unit::Place::intent(ProjectId::parse(some(0)?).ok()?, intent);
+    Some(match some(2) {
+        Some(root) => place.with(Within::Conversation(MessageId::parse(root).ok()?)),
+        None => place,
+    })
 }
 
 #[cfg(test)]
@@ -877,8 +901,23 @@ mod tests {
 
     #[test]
     fn the_notice_names_what_changed() {
-        assert_eq!(changed(&["chat_order"]), ChatChanged { messages: true, ..Default::default() });
-        assert_eq!(changed(&["chat_read", "task"]), ChatChanged { read_positions: true, ..Default::default() });
-        assert_eq!(changed(&["task"]), ChatChanged::default());
+        let anywhere = workriver_store::Rows::Anywhere;
+        let on = |names: &[&'static str]| names.iter().map(|table| Changed { table, rows: &anywhere }).collect::<Vec<_>>();
+        let everywhere = workriver_unit::Where::Everywhere;
+        assert_eq!(changed(&on(&["chat_order"])), ChatChanged { messages: true, places: everywhere.clone(), ..Default::default() });
+        assert_eq!(changed(&on(&["chat_read", "task"])), ChatChanged { read_positions: true, places: everywhere, ..Default::default() });
+        assert_eq!(changed(&on(&["task"])), ChatChanged::default());
+    }
+
+    #[test]
+    fn a_row_with_no_intent_or_thread_is_in_its_channel() {
+        let (p, i, r) = ("0193a000-0000-7000-8000-000000000001", "0193a000-0000-7000-8000-000000000002", "0193a000-0000-7000-8000-000000000003");
+        let s = |x: &str| Some(x.to_string());
+        let project = workriver_unit::Place::project(ProjectId::parse(p).unwrap());
+        let intent = workriver_unit::Place::intent(ProjectId::parse(p).unwrap(), Some(IntentId::parse(i).unwrap()));
+        assert_eq!(conversation(&[s(p), None, None]), Some(project.clone()));
+        assert_eq!(conversation(&[s(p), s(""), s("")]), Some(project));
+        assert_eq!(conversation(&[s(p), s(i), s(r)]), Some(intent.with(Within::Conversation(MessageId::parse(r).unwrap()))));
+        assert_eq!(conversation(&[s(p), s("not an id"), None]), None, "a value that names no place: everywhere");
     }
 }

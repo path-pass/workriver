@@ -7,7 +7,7 @@
 
 use std::time::SystemTime;
 
-use workriver_unit::{Backend, Fault, Side};
+use workriver_unit::{Backend, Fault, Side, Where};
 
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
@@ -160,12 +160,14 @@ pub struct Reminder {
     pub machine: MachineId,
 }
 
-/// What changed of `agents`' records. A notice may say more than changed, never less.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What changed of `agents`' records, and where (code.md 4.5, "Notices that say where"). A
+/// notice may say more than changed, never less.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentsChanged {
     pub agents: bool,
     pub harnesses: bool,
     pub reminders: bool,
+    pub places: Where,
 }
 
 /// `agents`' port: its reads and writes, in its own terms. Only `agents` names it.

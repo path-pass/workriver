@@ -204,7 +204,10 @@ fn the_users_page_hears_of_changes_and_a_paused_one_holds_one_notice() {
     }
     n.write(&Side::Project, |u| n.chat.mark_read(u, &user(), intent_main(), 1, hub())).unwrap();
     let pending = std::iter::from_fn(|| s.try_next()).collect::<Vec<_>>();
-    assert_eq!(pending, vec![ChatChanged { messages: true, read_positions: true }]);
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(pending[0].messages && pending[0].read_positions);
+    // 1,200 messages and a read position, all in one channel: one place, joined.
+    assert!(matches!(&pending[0].places, workriver_unit::Where::At(p) if p.len() == 1), "{pending:?}");
     drop(s);
     say(&n, intent_main(), "after the page left");
 }

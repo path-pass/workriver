@@ -5,8 +5,8 @@
 use std::time::SystemTime;
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, params_from_iter, types::Value};
-use workriver_store::{Places, Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind, Side};
+use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind, Place, Side, Within};
 
 use super::store::{Agent, AgentAt, AgentState, AgentsChanged, By, Harness, Own, Port, Position, Quota, Reminder, Stuck};
 use crate::access::Role;
@@ -21,7 +21,7 @@ const AGENT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Machine,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id", "intent_id", "id"]),
 };
 const MACHINE_HARNESS: Table = Table {
     name: "machine_harness",
@@ -592,8 +592,6 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(AgentsChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
-            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
-            let tables = &tables[..];
             if let Some(notice) = notice(tables) {
                 f(notice);
             }
@@ -601,18 +599,29 @@ impl Port for Sqlite {
     }
 }
 
-/// The one mapping from changed tables to `agents`' notice.
-fn notice(tables: &[&str]) -> Option<AgentsChanged> {
+/// The one mapping from changed tables, and where their rows are, to `agents`' notice.
+fn notice(tables: &[Changed<'_>]) -> Option<AgentsChanged> {
     let mut n = AgentsChanged::default();
+    let mut any = false;
     for t in tables {
-        match t.to_ascii_lowercase().as_str() {
+        match t.table.to_ascii_lowercase().as_str() {
             "agent" => n.agents = true,
             "machine_harness" => n.harnesses = true,
             "reminder" => n.reminders = true,
-            _ => {}
+            _ => continue,
         }
+        any = true;
+        // An agent is in its project and its intent (none for a manager), as itself. A harness
+        // of a machine and a reminder say everywhere.
+        n.places.join(t.rows.places(|v| {
+            let intent = match &v[1] {
+                Some(i) => Some(IntentId::parse(i).ok()?),
+                None => None,
+            };
+            Some(Place::intent(ProjectId::parse(v[0].as_deref()?).ok()?, intent).with(Within::Agent(AgentId::parse(v[2].as_deref()?).ok()?)))
+        }));
     }
-    (n != AgentsChanged::default()).then_some(n)
+    any.then_some(n)
 }
 
 #[cfg(test)]

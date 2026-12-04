@@ -3,7 +3,7 @@
 //! that writes them is opened for the project's side. A route is local: this machine's
 //! side.
 
-use workriver_unit::{Backend, Fault};
+use workriver_unit::{Backend, Fault, Where};
 
 use crate::ids::{HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
@@ -123,8 +123,9 @@ pub struct Route {
     pub ssh: String,
 }
 
-/// What changed of `projects`' records. A notice may say more than changed, never less.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What changed of `projects`' records, and where (code.md 4.5, "Notices that say where"). A
+/// notice may say more than changed, never less.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectsChanged {
     /// Projects, and their per-machine settings.
     pub projects: bool,
@@ -134,6 +135,7 @@ pub struct ProjectsChanged {
     /// Who the page machine is.
     pub hub: bool,
     pub routes: bool,
+    pub places: Where,
 }
 
 pub trait ProjectsStore: Backend {

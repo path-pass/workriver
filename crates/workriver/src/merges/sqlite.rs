@@ -4,8 +4,8 @@
 //! result's machine is the row's `owner`; a result is keyed by its request and `owner`.
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use workriver_store::{Places, Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind};
+use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind, Place};
 
 use super::store::{Merge, MergeRequest, MergeResult, MergeState, MergesChanged, Outcome, Own, Port, RequestState, Way};
 use crate::ids::{IntentId, LineId, MachineId, MergeId, MergeRequestId, ProjectId, RepositoryId};
@@ -22,7 +22,7 @@ const MERGE: Table = Table {
     columns: &["id", "owner", "created_at", "updated_at", "request_id", "request_sha", "state", "note", "queue_no", "project_id"],
     key: &["id"],
     streams: Streams::Project,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id"]),
 };
 const MERGE_RESULT: Table = Table {
     name: "merge_result",
@@ -365,8 +365,6 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(MergesChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
-            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
-            let tables = &tables[..];
             if let Some(notice) = notice(tables) {
                 f(notice);
             }
@@ -374,18 +372,23 @@ impl Port for Sqlite {
     }
 }
 
-/// The one mapping from changed tables to `merges`' notice.
-fn notice(tables: &[&str]) -> Option<MergesChanged> {
+/// The one mapping from changed tables, and where their rows are, to `merges`' notice.
+fn notice(tables: &[Changed<'_>]) -> Option<MergesChanged> {
     let mut n = MergesChanged::default();
+    let mut any = false;
     for t in tables {
-        match t.to_ascii_lowercase().as_str() {
+        match t.table.to_ascii_lowercase().as_str() {
             "merge_request" => n.requests = true,
             "merge" => n.merges = true,
             "merge_result" => n.results = true,
-            _ => {}
+            _ => continue,
         }
+        any = true;
+        // A merge (the queue's) is in its project. A request and a result name an intent whose
+        // project only `work` holds, so they say everywhere (code.md 4.5: the fallback).
+        n.places.join(t.rows.places(|v| Some(Place::project(ProjectId::parse(v[0].as_deref()?).ok()?))));
     }
-    (n != MergesChanged::default()).then_some(n)
+    any.then_some(n)
 }
 
 #[cfg(test)]

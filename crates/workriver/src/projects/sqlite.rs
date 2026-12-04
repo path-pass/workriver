@@ -4,8 +4,8 @@
 //! local table `route` (data.md 6.3).
 
 use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, StatementStatus, params};
-use workriver_store::{Places, Sqlite, Streams, Table, Unit, View, fault};
-use workriver_unit::{Fault, FaultKind};
+use workriver_store::{Changed, Places, Sqlite, Streams, Table, Unit, View, fault};
+use workriver_unit::{Fault, FaultKind, Place};
 
 use super::store::{Approvals, How, Hub, Machine, MachineState, Model, Project, ProjectState, ProjectsChanged, ProjectsStore, Repository, RepositoryState, Route, Source, Todo, TodoState};
 use crate::ids::{HubId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
@@ -30,28 +30,28 @@ const PROJECT: Table = Table {
     ],
     key: &["id"],
     streams: Streams::Project,
-    places: Places::Anywhere,
+    places: Places::Columns(&["id"]),
 };
 const PROJECT_MACHINE: Table = Table {
     name: "project_machine",
     columns: &["project_id", "machine_id", "owner", "created_at", "updated_at", "approvals"],
     key: &["project_id", "machine_id", "owner"],
     streams: Streams::Project,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id"]),
 };
 const REPOSITORY: Table = Table {
     name: "repository",
     columns: &["id", "owner", "created_at", "updated_at", "project_id", "name", "source_kind", "source", "source_machine", "state"],
     key: &["id"],
     streams: Streams::Project,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id"]),
 };
 const TODO: Table = Table {
     name: "todo",
     columns: &["id", "owner", "created_at", "updated_at", "project_id", "no", "intent_id", "text", "state"],
     key: &["id"],
     streams: Streams::Project,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id"]),
 };
 
 /// The synced tables `projects` registers at schema version 1.
@@ -533,8 +533,6 @@ impl ProjectsStore for Sqlite {
 
     fn watch(&self, f: Box<dyn Fn(ProjectsChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
-            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
-            let tables = &tables[..];
             if let Some(notice) = notice(tables) {
                 f(notice);
             }
@@ -542,21 +540,26 @@ impl ProjectsStore for Sqlite {
     }
 }
 
-/// The one mapping from changed tables to `projects`' notice.
-fn notice(tables: &[&str]) -> Option<ProjectsChanged> {
+/// The one mapping from changed tables, and where their rows are, to `projects`' notice.
+fn notice(tables: &[Changed<'_>]) -> Option<ProjectsChanged> {
     let mut n = ProjectsChanged::default();
+    let mut any = false;
     for t in tables {
-        match t.to_ascii_lowercase().as_str() {
+        match t.table.to_ascii_lowercase().as_str() {
             "project" | "project_machine" => n.projects = true,
             "repository" => n.repositories = true,
             "machine" => n.machines = true,
             "todo" => n.todos = true,
             "hub" => n.hub = true,
             "route" => n.routes = true,
-            _ => {}
+            _ => continue,
         }
+        any = true;
+        // A project, its settings, its repositories and its to-dos are in the project. The page
+        // machine, a machine and a route (a local table) say everywhere.
+        n.places.join(t.rows.places(|v| Some(Place::project(ProjectId::parse(v[0].as_deref()?).ok()?))));
     }
-    (n != ProjectsChanged::default()).then_some(n)
+    any.then_some(n)
 }
 
 #[cfg(test)]

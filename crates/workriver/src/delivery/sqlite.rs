@@ -14,7 +14,7 @@
 use workriver_chat::{Recipient, Reply, Source};
 use workriver_store::rusqlite::{self, Connection, OptionalExtension, Row, params};
 use workriver_store::{Part, Places, Sqlite, Stream, Streams, Table, Unit, Version, View, fault};
-use workriver_unit::{Fault, FaultKind, MachineId, Side};
+use workriver_unit::{Fault, FaultKind, MachineId, Place, Side, Where};
 
 use super::store::{Delivery, DeliveryChanged, Obj, Origin, Own, Port};
 use super::table::{Kind, Reason, Sender, State};
@@ -28,7 +28,7 @@ const DELIVERY: Table = Table {
     ],
     key: &["thing_id", "owner"],
     streams: Streams::Either,
-    places: Places::Anywhere,
+    places: Places::Columns(&["project_id", "intent_id"]),
 };
 
 const ATTEMPT: Table = Table { name: "delivery_attempt", columns: &["thing_id", "owner", "created_at", "agent_id", "generation"], key: &["thing_id", "owner", "agent_id", "generation"], streams: Streams::Either, places: Places::Anywhere };
@@ -559,10 +559,22 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn(DeliveryChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
-            let tables: Vec<&str> = tables.iter().map(|c| c.table).collect();
-            let tables = &tables[..];
-            if tables.iter().any(|t| t.eq_ignore_ascii_case("delivery")) {
-                f(DeliveryChanged { deliveries: true });
+            // A delivery is in its project and its intent (none for one in the project's
+            // channel); its attempts and the counters are no part of the notice.
+            let mut places = Where::default();
+            let mut any = false;
+            for t in tables.iter().filter(|t| t.table.eq_ignore_ascii_case("delivery")) {
+                any = true;
+                places.join(t.rows.places(|v| {
+                    let intent = match &v[1] {
+                        Some(i) => Some(IntentId::parse(i).ok()?),
+                        None => None,
+                    };
+                    Some(Place::intent(ProjectId::parse(v[0].as_deref()?).ok()?, intent))
+                }));
+            }
+            if any {
+                f(DeliveryChanged { deliveries: true, places });
             }
         });
     }

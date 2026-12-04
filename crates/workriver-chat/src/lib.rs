@@ -130,7 +130,10 @@ impl<B: ChatStore> Chat<B> {
                 heard.lock().unwrap_or_else(PoisonError::into_inner).retain(|w| match w.upgrade() {
                     Some(slot) => {
                         let mut pending = slot.pending.lock().unwrap_or_else(PoisonError::into_inner);
-                        *pending = Some(pending.map_or(c, |p| p.with(c)));
+                        *pending = Some(match pending.take() {
+                            Some(p) => p.with(c.clone()),
+                            None => c.clone(),
+                        });
                         slot.ready.notify_all();
                         true
                     }
