@@ -34,13 +34,22 @@ use common::*;
 use serde_json::{Value, json};
 use workriver_sidecar::core::{Effect, Input, Timer};
 use workriver_sidecar::file::{Item, Page, Read as Query, Reader, Row, Step, Tx};
-use workriver_sidecar::host::ending::{self, Act, CLOSE_ALL, CLOSE_TERM, Ending, TICK};
+use workriver_sidecar::host::ending::{CLOSE_ALL, CLOSE_TERM, Ending, TICK};
+use workriver_sidecar::host::tied::{self, Moment};
+use workriver_sidecar::process::Identity;
+use workriver_sidecar::process::scripted::Scripted;
+use workriver_sidecar::process::ChildHold;
+use workriver_sidecar::process::set::{Daemon, Set};
 use workriver_sidecar::host::input::Pipe;
 use workriver_sidecar::protocol::{CloseOutcome, Done, FromDaemon, How, Request, ToDaemon, What};
 use workriver_sidecar::testing::fake::Fake;
 
 const LEADER: u32 = 100;
 const MEMBER: u32 = 101;
+/// The sidecar and the daemon, as the scripted table shows them.
+const SIDECAR: u32 = 50;
+const DAEMON: u32 = 40;
+const MARK: &str = "a1/1/000000000000";
 
 fn os_pipe() -> (File, File) {
     let mut fds = [0; 2];
@@ -104,15 +113,19 @@ struct Harness {
     member: bool,
     ignores_term: bool,
     exits_on_eof: bool,
-    /// Listing its group fails: never (0), every second look (1), always (2).
+    /// Listing the table fails: never (0), every second look (1), always (2).
     lookup_fails: u8,
     stdout_closed: bool,
     chatty: bool,
 }
 
-/// The end of the harness's group under way, as the loop runs it.
+/// The end of the harness's processes under way, as the loop runs it.
 struct End {
     e: Ending,
+    /// What it ends, as the loop's reads took it (6.0, rule A).
+    set: Set,
+    /// What each process was sent, over every look.
+    sent: HashMap<u32, Vec<libc::c_int>>,
     started: Instant,
     /// Looks at the group so far, and those at or after the deadline.
     looks: u32,
@@ -157,6 +170,8 @@ struct History {
     budget: Option<Instant>,
     exit_at: Option<Instant>,
     started_harness: bool,
+    /// The leader was reaped: the loop holds no harness any more.
+    reaped: bool,
     // The daemon.
     connected: bool,
     events_sent: bool,
@@ -272,6 +287,7 @@ impl History {
             budget: None,
             exit_at: None,
             started_harness: false,
+            reaped: false,
             connected: false,
             events_sent: false,
             after: None,
@@ -444,7 +460,7 @@ impl History {
                 self.h.rd = Some(rd);
                 self.h.leader = true;
                 self.h.up = true;
-                self.input(Input::Spawned { pid: LEADER, start: Some(1), pgid: LEADER, sid: LEADER });
+                self.input(Input::Spawned { pid: LEADER, start: Some(1), pgid: LEADER, sid: LEADER, boot: Some("b".into()) });
                 self.line(json!({"t": "up", "session": "s", "model": "m", "version": "v"}));
             }
             Effect::Commit(tx) => {
@@ -485,8 +501,14 @@ impl History {
                 if self.fence.is_none() {
                     self.fence_now();
                 }
-                if self.ending.is_none() {
-                    self.begin_end(Ending::new(self.now, CLOSE_TERM));
+                // As the loop does: the snapshot before anything else, with the ties certain
+                // now; a close while the end of 2.8 runs adds to its set.
+                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.e.leader_gone());
+                let held = self.started_harness && !self.reaped;
+                let snap = self.snapshot(Moment::Close { leader_lives });
+                match &mut self.ending {
+                    Some(end) => end.set.join(snap),
+                    None => self.begin_end(if held { Ending::new(self.now, CLOSE_TERM) } else { Ending::without_leader(self.now) }, snap),
                 }
             }
             _ => {}
@@ -498,9 +520,48 @@ impl History {
         self.budget.get_or_insert(self.now + CLOSE_ALL);
     }
 
-    fn begin_end(&mut self, e: Ending) {
+    fn begin_end(&mut self, e: Ending, set: Set) {
         self.budget.get_or_insert(self.now + CLOSE_ALL);
-        self.ending = Some(End { e, started: self.now, looks: 0, past: 0, term: false, kill: false });
+        self.ending = Some(End { e, set, sent: HashMap::new(), started: self.now, looks: 0, past: 0, term: false, kill: false });
+    }
+
+    /// The table as it is now: the sidecar, the daemon, the leader while it is not reaped
+    /// (exited and held once it ends), the member while it runs. A look counts here: listing
+    /// fails as the history says.
+    fn table(&mut self) -> Scripted {
+        self.looks += 1;
+        self.last_look_failed = match self.h.lookup_fails {
+            0 => false,
+            1 => self.looks.is_multiple_of(2),
+            _ => true,
+        };
+        let t = Scripted::new("b");
+        t.unlist(self.last_look_failed);
+        let marked: &[(&str, &str)] = &[("WORKRIVER_AGENT", MARK)];
+        t.add(DAEMON, 1, DAEMON, DAEMON, 1, Some(&[("HOME", "/h")]));
+        t.add(SIDECAR, DAEMON, SIDECAR, SIDECAR, 1, Some(marked));
+        let dies_at = if self.h.ignores_term { libc::SIGKILL } else { libc::SIGTERM };
+        if self.started_harness && !self.reaped {
+            t.add(LEADER, SIDECAR, LEADER, LEADER, 1, Some(marked));
+            let exited = !self.h.leader;
+            t.edit(LEADER, |p| {
+                p.row.exited = exited;
+                p.dies_at = Some(dies_at);
+            });
+        }
+        if self.h.member {
+            t.add(MEMBER, if self.h.leader { LEADER } else { 1 }, LEADER, LEADER, 2, Some(marked));
+            t.edit(MEMBER, |p| p.dies_at = Some(dies_at));
+        }
+        t
+    }
+
+    /// One read of the table, with the ties `moment` asks, as the loop takes it.
+    fn snapshot(&mut self, moment: Moment) -> Set {
+        let t = self.table();
+        let leader = (self.started_harness && !self.reaped).then(|| (ChildHold::new(LEADER), Some(1)));
+        let look = tied::look_for(SIDECAR, Daemon::fixed(Ok(Identity { pid: DAEMON, start: 1, boot: "b".into() })), MARK, leader, moment, None);
+        Set::read(&t, look.clone()).unwrap_or_else(|why| Set::held_only(look, why))
     }
 
     /// When the loop next wakes for itself: the core's timers and the end of the group.
@@ -540,64 +601,55 @@ impl History {
         }
     }
 
-    fn members(&mut self) -> std::io::Result<Vec<u32>> {
-        self.looks += 1;
-        self.last_look_failed = match self.h.lookup_fails {
-            0 => false,
-            1 => self.looks.is_multiple_of(2),
-            _ => true,
-        };
-        if self.last_look_failed {
-            return Err(std::io::Error::other("cannot list"));
-        }
-        let mut m = Vec::new();
-        if self.h.leader {
-            m.push(LEADER);
-        }
-        if self.h.member {
-            m.push(MEMBER);
-        }
-        Ok(m)
-    }
-
-    fn running(&self) -> bool {
-        self.h.leader || self.h.member
-    }
-
+    /// One look at the end, as the loop takes it: the set read for what is gone, the
+    /// machine's acts done on the set, one process a signal; what the signals ended is the
+    /// harness's processes ended.
     fn tick_group(&mut self) {
-        let members = self.members();
         let Some(mut end) = self.ending.take() else { return };
+        let t = self.table();
         end.looks += 1;
         let deadline = end.started + CLOSE_ALL;
         if self.now >= deadline {
             end.past += 1;
         }
         let left = end.e.deadline().saturating_duration_since(self.now);
-        let acts = end.e.tick(self.now, LEADER, members, self.h.stdout_closed);
-        let mut finished = None;
-        for a in acts {
-            match a {
-                Act::Signal(sig) => {
-                    if sig == libc::SIGKILL {
-                        end.kill = true;
-                    } else {
-                        end.term = true;
-                    }
-                    if sig == libc::SIGKILL || !self.h.ignores_term {
-                        self.h.member = false;
-                        if self.h.leader {
-                            self.h.leader = false;
-                            self.h.stdout_closed = true;
-                            end.e.leader_exited("ended by a signal".into());
-                        }
-                    }
-                }
-                Act::Finish(f) => finished = Some(f),
+        let held = self.started_harness && !self.reaped;
+        for sig in end.e.moment(self.now) {
+            if sig == libc::SIGKILL {
+                end.kill = true;
+            } else {
+                end.term = true;
             }
+            end.set.rescan(&t);
+            end.set.signal(&t, sig);
         }
-        // The forced end is forced: past its deadline, what still runs has been sent KILL.
-        if self.now >= deadline && self.running() && !end.kill {
-            self.violate("kill", &format!("a look {:?} after the end began left its group running and never sent KILL", self.now.duration_since(end.started)));
+        // Decided on what is read after the signals.
+        let gone = end.set.gone(&t);
+        let finished = end.e.finish(self.now, gone, self.h.stdout_closed || !held);
+        for (pid, sig) in t.sends() {
+            end.sent.entry(pid).or_default().push(sig);
+        }
+        // What the signals ended.
+        if self.h.member && !t.alive(MEMBER) {
+            self.h.member = false;
+        }
+        if self.h.leader && !t.alive(LEADER) {
+            self.h.leader = false;
+            self.h.stdout_closed = true;
+            end.e.leader_exited("ended by a signal".into());
+        }
+        let killed = |pid: u32| end.sent.get(&pid).is_some_and(|s| s.contains(&libc::SIGKILL));
+        let in_set = |pid: u32| end.set.entries().iter().any(|e| e.id().pid == pid);
+        // The forced end is forced: past its deadline, what still runs of the set has been
+        // sent KILL.
+        for pid in [LEADER, MEMBER] {
+            let runs = if pid == LEADER { self.h.leader } else { self.h.member };
+            if self.now >= deadline && runs && in_set(pid) && !killed(pid) && finished.is_none() {
+                // KILL is given at this look or the next; past that it is a failure.
+                if end.past >= 2 {
+                    self.violate("kill", &format!("a look {:?} after the end began left {pid} running and never sent it KILL", self.now.duration_since(end.started)));
+                }
+            }
         }
         let Some(f) = finished else {
             // It ends by its deadline: the second look at or after it at the latest (the first
@@ -608,34 +660,41 @@ impl History {
             self.ending = Some(end);
             return;
         };
-        if self.running() && !end.kill {
-            self.violate("kill", "the end finished with its group running and never sent KILL");
+        for pid in [LEADER, MEMBER] {
+            let runs = if pid == LEADER { self.h.leader } else { self.h.member };
+            if runs && in_set(pid) && !killed(pid) {
+                self.violate("kill", &format!("the end finished with {pid} of its set running and never sent it KILL"));
+            }
         }
-        // What the loop reports, by its own conversion: what still runs is never left out.
-        let group = ending::outcome(&f, LEADER, Some(1), "", &|_| Some(1));
+        // What the loop reports, from the set: what still runs is never left out, or what
+        // could not be read is said.
+        let t = self.table();
+        let group = end.set.outcome(&t);
         let has = |l: &[workriver_sidecar::protocol::Process], pid| l.iter().any(|p| p.pid == pid);
-        if self.h.member && !has(&group.alive, MEMBER) && !has(&group.unverifiable, MEMBER) {
-            self.violate("group", "the end reported its group without a member of it that still ran");
+        if self.h.member && !has(&group.alive, MEMBER) && !has(&group.unverifiable, MEMBER) && group.incomplete.is_empty() {
+            self.violate("group", "the end reported its processes without one that still ran, and nothing it could not read");
         }
         if self.h.leader && !has(&group.alive, LEADER) {
             self.violate("group", "the end reported its leader gone while it still ran");
         }
         let clean = group.alive.is_empty() && group.unverifiable.is_empty();
+        let incomplete = !group.incomplete.is_empty();
         let head = Reader::open(&self.r.path).map(|r| r.head().unwrap()).unwrap_or(0);
         if f.leader.is_some() {
             // The loop lets go of a harness whose leader it reaped: its input with it.
+            self.reaped = true;
             if let Some(p) = &mut self.pipe {
                 p.end();
                 self.pipe_closed = true;
             }
         }
-        self.input(Input::Ended { reason: f.leader, group, unlisted: f.unlisted, left });
-        // A group that could not be listed at the end is never recorded as a clean end with
-        // nothing to say so.
-        if clean && self.last_look_failed {
+        self.input(Input::Ended { reason: f.leader, group, unlisted: incomplete, left });
+        // What could not be read at the end is never recorded as a clean end with nothing
+        // to say so.
+        if clean && incomplete {
             let said = all_rows(&self.r).iter().any(|r| r.seq > head && r.kind == "notice" && r.body["show"] == true);
             if !said {
-                self.violate("group", "the group could not be listed at its end, and the record shows a clean end with nothing to say so");
+                self.violate("group", "what the end needed could not all be read, and the record shows a clean end with nothing to say so");
             }
         }
     }
@@ -647,8 +706,10 @@ impl History {
         }
         self.h.leader = false;
         self.h.stdout_closed = true;
+        // Its group's members, taken while it is held: no marker sweep (2.8).
         if self.ending.is_none() {
-            self.begin_end(Ending::new(self.now, Duration::ZERO));
+            let set = self.snapshot(Moment::Died);
+            self.begin_end(Ending::new(self.now, Duration::ZERO), set);
         }
         if let Some(end) = &mut self.ending {
             end.e.leader_exited("exited with status 1".into());

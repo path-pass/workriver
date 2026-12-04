@@ -66,7 +66,9 @@ pub enum Input {
     Stderr(String),
     /// The harness was started: what `harness.json` records of it.
     /// `start`: none when it could not be read.
-    Spawned { pid: u32, start: Option<u64>, pgid: u32, sid: u32 },
+    /// `boot`: the system's name for this run, as the host read it; none when it could not
+    /// be (the `launch` row then has none, 4.3).
+    Spawned { pid: u32, start: Option<u64>, pgid: u32, sid: u32, boot: Option<String> },
     /// The harness could not be started; `group`: what its failed start ended of its group,
     /// and what it left, when it was already running (2.8).
     SpawnFailed { reason: String, group: CloseOutcome },
@@ -77,8 +79,9 @@ pub enum Input {
     /// releases only its own frames, never ones handed after it.
     Drained { taken: u64 },
     /// The harness's processes are gone, or what is left of them at the forced end: its
-    /// leader exited (and was reaped) and its group was signalled (2.8, 6.1). `unlisted`: the
-    /// group could not be listed when the end finished. `left`: what is left of the forced
+    /// leader exited (and was reaped) and what was tied to it was signalled, one process a
+    /// signal (2.8, 6.1). `unlisted`: what the end needed could not all be read (the
+    /// outcome's `incomplete` names it). `left`: what is left of the forced
     /// end's time, which is all an exit may still wait (2.8 step 4).
     Ended { reason: Option<String>, group: CloseOutcome, unlisted: bool, left: Duration },
     Timer(Timer),
@@ -125,8 +128,9 @@ pub enum Effect {
     /// anything of a close is committed**, the close's own row included, so no write can be
     /// completing while the file already says the close was read.
     Fence,
-    /// Close the harness's input and end its group (6.1 step 4), the fence first if it was not
-    /// performed yet; [`Input::Ended`] follows.
+    /// The end of the harness's processes (6.1): the snapshot, the harness's input closed (the
+    /// fence first if it was not performed yet), its two moments; [`Input::Ended`] follows,
+    /// whatever became of the harness, one never started included.
     EndHarness,
     Reconnect(Retry),
     Exit(i32),
@@ -259,7 +263,11 @@ pub struct Core {
     open: BTreeMap<u64, Open>,
 
     harness: Harness,
-    spawned: Option<(u32, Option<u64>, u32, u32)>,
+    spawned: Option<(u32, Option<u64>, u32, u32, Option<String>)>,
+    /// The session this generation's `launch` row recorded, read back when the file was
+    /// opened: what a close looks for by the second marker after the harness was reaped and
+    /// the sidecar started again. None for a generation that never launched.
+    recorded_session: Option<String>,
     session: Option<String>,
     model: Option<String>,
     version: Option<String>,
@@ -285,8 +293,6 @@ pub struct Core {
     budget: Option<Duration>,
     /// The fence was performed.
     fenced: bool,
-    /// An `owed` is being read: a close in it is completed after the rest of its set.
-    in_owed: bool,
     /// The `closed` row, once written.
     closed_row: Option<(u64, CloseOutcome)>,
     exited: bool,
@@ -326,6 +332,7 @@ impl Core {
             harness: Harness::NotStarted,
             spawned: None,
             session: None,
+            recorded_session: None,
             model: None,
             version: None,
             stop_reason: None,
@@ -342,7 +349,6 @@ impl Core {
             exit_pending: None,
             budget: None,
             fenced: false,
-            in_owed: false,
             closed_row: None,
             exited: false,
         };
@@ -351,11 +357,23 @@ impl Core {
         }
         for r in loaded.rows.iter().filter(|r| r.generation == generation) {
             core.turn = core.turn.max(r.turn);
+            if r.kind == "launch"
+                && core.recorded_session.is_none()
+            {
+                core.recorded_session = r.body.get("session").and_then(serde_json::Value::as_str).map(str::to_owned);
+            }
             if let Some(n) = notice_of(r) {
                 core.notices.push((r.seq, n));
             }
         }
         core
+    }
+
+    /// The second marker of the session the harness said it is up on (6.2): what the end of
+    /// its processes looks for beside the marker (6.1 step 3); after a start again, the one
+    /// this generation's `launch` row recorded. None when it never was up.
+    pub fn second_marker(&self) -> Option<(String, String)> {
+        self.session.as_deref().or(self.recorded_session.as_deref()).and_then(|s| self.adapter.second_marker(s))
     }
 
     /// Handles one input at time `at` (RFC 3339) and returns what follows, in order.
@@ -384,8 +402,8 @@ impl Core {
                 self.raw = None;
             }
             Input::Stderr(text) => self.batch("notice", json!({"text": text, "level": "stderr"})),
-            Input::Spawned { pid, start, pgid, sid } => {
-                self.spawned = Some((pid, start, pgid, sid));
+            Input::Spawned { pid, start, pgid, sid, boot } => {
+                self.spawned = Some((pid, start, pgid, sid, boot));
                 if self.harness == Harness::Starting {
                     let mut out = Out::default();
                     self.adapter.begin(&mut out);
@@ -412,7 +430,7 @@ impl Core {
                 if unlisted {
                     // The outcome's lists cannot say it: what the group held at the end is not
                     // known, and the user is told so beside the outcome.
-                    self.row("notice", json!({"text": "the harness's process group could not be listed when its end finished: whether anything of it is still running is not known", "level": "warning", "show": true}));
+                    self.row("notice", json!({"text": format!("what the end of the harness's processes needed could not all be read ({}): whether anything of it is still running is not known", group.incomplete.join("; ")), "level": "warning", "show": true}));
                 }
                 let reason = self.stop_reason.clone().or(reason);
                 self.gone(reason, group);
@@ -753,16 +771,14 @@ impl Core {
         // What was handed to this generation and has not ended, once per binding, in the
         // keeper's order (B6; the sidecar does not order): one it has a row for is never acted
         // on again; one it has none for is an `ask` that was lost, and is acted on as one. It
-        // withdraws nothing (sidecar.md 15.3). A close's completion waits for the rest of the
-        // set, so that each gets its outcome before `closed` (6.1 step 2).
-        self.in_owed = true;
+        // withdraws nothing (sidecar.md 15.3). A close's completion comes with its `Ended`,
+        // an input after this one, so each of the set gets its outcome before `closed` (6.1
+        // step 2).
         for r in requests {
             if let Some(r) = self.admit(r) {
                 self.handle(r);
             }
         }
-        self.in_owed = false;
-        self.close_on_nothing();
         if !self.got_owed {
             self.got_owed = true;
             // It starts no harness before it has read its first `owed` (2.3).
@@ -1105,25 +1121,13 @@ impl Core {
             self.commit();
         }
         self.settle_all(Doubt::Gone);
-        match self.harness {
-            Harness::NotStarted | Harness::Gone => self.close_on_nothing(),
-            Harness::Starting | Harness::Up => {
-                self.harness = Harness::Ending;
-                self.effects.push(Effect::EndHarness);
-            }
-            Harness::Ending => {}
+        // One path for every close, whatever became of the harness (6.1): never started,
+        // running, exited and held, or reaped (2.8). What the end finds differs, not the path;
+        // its `Ended` comes as an input of its own, after the rest of an `owed` it was in.
+        if self.harness != Harness::Ending {
+            self.harness = Harness::Ending;
+            self.effects.push(Effect::EndHarness);
         }
-    }
-
-    /// With no harness to end, a close is carried out on nothing: steps 1, 2 and 7 (6.1).
-    /// While an `owed` is read, after the rest of its set.
-    fn close_on_nothing(&mut self) {
-        // Once: a close read after `stopped`, while the exit waits for the connection, is still
-        // carried out on nothing and gets its outcome.
-        if self.in_owed || self.closing.is_none() || !matches!(self.harness, Harness::NotStarted | Harness::Gone) || self.closed_row.is_some() || self.exited {
-            return;
-        }
-        self.closed(CloseOutcome::default());
     }
 
     fn closed(&mut self, outcome: CloseOutcome) {

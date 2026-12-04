@@ -193,4 +193,10 @@ pub trait Adapter {
         Vec::new()
     }
     fn limits(&self) -> Limits;
+    /// The second marker of `session` (decision 96; 6.2): the variable this harness gives
+    /// every process of that session, and its value; none by default.
+    fn second_marker(&self, session: &str) -> Option<(String, String)> {
+        let _ = session;
+        None
+    }
 }

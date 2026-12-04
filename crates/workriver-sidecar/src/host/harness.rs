@@ -3,7 +3,7 @@
 //! errors line by line and wait for its exit without reaping it; the loop gets each as one
 //! input.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -11,7 +11,6 @@ use std::process::{Child, Stdio};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::Ev;
-use super::ending::{self, CLOSE_ALL, Finished, TICK};
 use super::input::Pipe;
 use crate::adapter::Command;
 use crate::protocol::CloseOutcome;
@@ -24,8 +23,12 @@ pub const LINE: usize = 64 * 1024 * 1024;
 pub struct Harness {
     pub child: Child,
     pub pid: u32,
+    /// Whether its pid is still its own; every reap and every signal to it take its lock.
+    pub hold: process::ChildHold,
     /// Its start time; none when it could not be read (an identity not known, never 0).
     pub start: Option<u64>,
+    /// The boot it was started under; none when it could not be read (2.4).
+    pub boot: Option<String>,
     input: Pipe,
 }
 
@@ -44,6 +47,26 @@ impl Harness {
     /// The fence (6.1 step 1): nothing more is written to the harness; its input stays open.
     pub fn fence(&mut self) {
         self.input.close();
+    }
+
+    /// Reaps the harness, under the lock every signal to it takes, **only once its exit was
+    /// seen**: its pid is nobody's after that, and nothing is sent to it. One whose wait
+    /// failed (lost) is not known to have exited: it is waited for by a thread of its own,
+    /// never on the caller's, and nothing is sent to it meanwhile.
+    pub fn reap(mut self) {
+        let mut g = self.hold.lock();
+        match *g {
+            process::ChildState::Exited => {
+                let _ = self.child.wait();
+                *g = process::ChildState::Reaped;
+            }
+            process::ChildState::Reaped => {}
+            process::ChildState::Running | process::ChildState::Lost => {
+                *g = process::ChildState::Lost;
+                drop(g);
+                wait_apart(self.child);
+            }
+        }
     }
 
     /// Closes the harness's input (6.1 step 4), the fence first.
@@ -104,22 +127,25 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
     let mut child = cmd.spawn().map_err(|e| (format!("cannot start {}: {e}", command.program.display()), CloseOutcome::default()))?;
     let pid = child.id();
     let start = process::start(pid);
-    match ready(&mut child, dir, launch, start, ev, fail) {
-        Ok(input) => Ok(Harness { child, pid, start, input }),
-        // Until everything the harness needs exists, a failure ends it here, as an end does
-        // (2.8), and the start failed: a harness whose pipes nobody reads, or whose exit
-        // nobody waits for, is never left behind, nor anything of its group.
-        Err(reason) => Err((reason, end_group(&mut child, start, &launch.marker))),
+    let boot = process::boot().ok();
+    let hold = process::ChildHold::new(pid);
+    match ready(&mut child, dir, launch, start, boot.clone(), ev, fail, hold.clone()) {
+        Ok(input) => Ok(Harness { child, pid, hold, start, boot, input }),
+        // Until everything the harness needs exists, a failure ends it here, and the start
+        // failed: a harness whose pipes nobody reads, or whose exit nobody waits for, is
+        // never left behind, nor anything its launch ties (6.1 step 3), each process by a
+        // signal of its own (A5).
+        Err(reason) => Err((reason, end_failed(child, hold, start, launch))),
     }
 }
 
 /// What a running harness needs before it counts as started: `harness.json` naming it, its
 /// input, and the threads that read its output and errors and wait for its exit.
-fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Pipe, String> {
+fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boot: Option<String>, ev: UnboundedSender<Ev>, fail: Option<&str>, hold: process::ChildHold) -> Result<Pipe, String> {
     let pid = child.id();
-    // A start that could not be read is left out: the daemon reads such a record as an
-    // identity it cannot check, never as a process that is gone (2.6).
-    save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start, pgid: Some(pid), sid: Some(pid) }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
+    // A start or a boot that could not be read is left out: the daemon reads such a record as
+    // an identity it cannot check, never as a process that is gone (2.6).
+    save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start, pgid: Some(pid), sid: Some(pid), boot }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
     let stdin = child.stdin.take().expect("piped");
@@ -160,45 +186,81 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, ev:
     helper(
         "exit",
         Box::new(move || {
-            let status = process::wait_held(pid).unwrap_or_else(|e| format!("its exit cannot be read: {e}"));
+            // Held and reaped stay two facts: a wait that may reap takes the lock every
+            // signal to the child takes, and says so under it; a wait that failed is no
+            // evidence that it is still held, and nothing is sent to it after that either.
+            let status = match process::wait_exit(pid, || hold.lock()) {
+                Ok(process::Waited::Held(s)) => {
+                    let mut g = hold.lock();
+                    if *g == process::ChildState::Running {
+                        *g = process::ChildState::Exited;
+                    }
+                    s
+                }
+                Ok(process::Waited::Reaped(s, mut g)) => {
+                    *g = process::ChildState::Reaped;
+                    s
+                }
+                Err(e) => {
+                    // No exit was seen: lost, never reaped and never ended (A4).
+                    *hold.lock() = process::ChildState::Lost;
+                    format!("its exit cannot be read: {e}")
+                }
+            };
             let _ = ev.send(Ev::LeaderExited(status));
         }),
     )?;
     Ok(input)
 }
 
-/// Ends the group of a harness whose start failed, while its leader is held unreaped (no
-/// group is signalled after its leader is reaped, 2.8): what the group holds is listed, it is
-/// sent KILL (nothing of it was ever up), it is looked at until it is empty or the forced
-/// end's time is up, and then the leader is reaped. The outcome is what an end reports, by
-/// the same conversion: what was seen and is gone, what is still there, a group that could
-/// not be listed.
-fn end_group(child: &mut Child, start: Option<u64>, marker: &str) -> CloseOutcome {
+/// Ends what a harness whose start failed left, as every end is (2.4; 6.1): the
+/// snapshot of what is tied to it while its leader is held, then TERM and KILL by the ending
+/// machine's moments, one process a signal, each moment's rescan with it, until it is gone or
+/// the forced end's time is up (never longer). The leader is reaped only once its exit
+/// is seen; one still there at the deadline is reported `alive` and reaped by a thread of its
+/// own when it exits, nothing more sent to it. The outcome is the set's.
+fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, launch: &Launch) -> CloseOutcome {
     let pid = child.id();
-    let others = |m: io::Result<Vec<u32>>| m.ok().map(|m| m.into_iter().filter(|x| *x != pid).collect::<Vec<_>>());
-    let mut last = others(process::members(pid));
-    let mut seen = last.clone().unwrap_or_default();
-    let _ = process::signal_group(pid, libc::SIGKILL);
-    let until = std::time::Instant::now() + CLOSE_ALL;
-    loop {
-        last = others(process::members(pid));
-        for m in last.iter().flatten() {
-            if !seen.contains(m) {
-                seen.push(*m);
-            }
+    // The forced end's clock runs from before the snapshot: the snapshot counts.
+    let began = std::time::Instant::now();
+    let by = began + super::ending::CLOSE_ALL;
+    let mut set = super::tied::snapshot(super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, None, by));
+    let exited = || {
+        let how = process::exited(pid).ok().flatten()?;
+        let mut g = hold.lock();
+        if *g == process::ChildState::Running {
+            *g = process::ChildState::Exited;
         }
-        if last.as_ref().is_some_and(Vec::is_empty) || std::time::Instant::now() >= until {
-            break;
-        }
-        std::thread::sleep(TICK);
-    }
-    let leader = match child.wait() {
-        Ok(s) => format!("{s}"),
-        Err(e) => format!("its exit cannot be read: {e}"),
+        Some(how)
     };
-    let (ended, alive) = seen.into_iter().partition(|m| last.as_ref().is_some_and(|l| !l.contains(m)));
-    let f = Finished { leader: Some(leader), ended, alive, unlisted: last.is_none() };
-    ending::outcome(&f, pid, start, marker, &process::start)
+    let wait = |d| {
+        std::thread::sleep(d);
+        std::time::Instant::now()
+    };
+    let (out, exit) = super::ending::drive(&process::Until(by), &mut set, began, exited, wait);
+    if exit.is_some() {
+        let mut g = hold.lock();
+        let _ = child.wait();
+        *g = process::ChildState::Reaped;
+    } else {
+        // Still there: nothing more is sent to it, and its wait is its own thread's.
+        *hold.lock() = process::ChildState::Lost;
+        wait_apart(child);
+    }
+    out
+}
+
+/// Waits for `child` on a thread of its own: its exit was not seen, so a wait may block.
+/// Where no thread can be made, the wait is not done and the child is left to the system
+/// when this process ends (said on the error stream).
+fn wait_apart(mut child: Child) {
+    let pid = child.id();
+    let made = std::thread::Builder::new().name("reap".into()).spawn(move || {
+        let _ = child.wait();
+    });
+    if let Err(e) = made {
+        eprintln!("the harness {pid} is not waited for: no thread for its wait: {e}");
+    }
 }
 
 /// Each line of `r`, without its newline. A line longer than [`LINE`] is cut there (4.1):

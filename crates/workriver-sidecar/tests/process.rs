@@ -74,8 +74,17 @@ impl Instance {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let me = std::env::current_exe().unwrap();
-        let l = launch(generation, &me, daemon, tmp.path());
+        let mut l = launch(generation, &me, daemon, tmp.path());
+        // A tag of this instance's own: what a close finds by its marker is this test's alone,
+        // whatever else runs on the machine.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos() as u64;
+        l.marker = format!("{AGENT}/{generation}/{:012x}", ((std::process::id() as u64) << 30 | nanos) & 0xffff_ffff_ffff);
         std::fs::write(dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+        // This test's process is the daemon: named in the data directory's lock (2.1), as a
+        // daemon names itself, so that what a close looks for can drop it (6.0, A2).
+        let path = tmp.path().join("lock");
+        let lock = workriver_sidecar::host::lock::open_file(&path).unwrap();
+        workriver_sidecar::host::lock::Holder::me(None).unwrap().write(&lock, &path).unwrap();
         Instance { _tmp: tmp, dir }
     }
 
@@ -107,6 +116,7 @@ impl Instance {
             .env(AGENT_TOKEN, "agent-token")
             .env("FAKE_LOG", self.dir.join("harness.log"))
             .env("FAKE_GATE", self.file())
+            .env("FAKE_STOP", self.dir.join("stop"))
             .env_remove(workriver_sidecar::host::FAIL)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -151,18 +161,18 @@ impl Instance {
 
 /// A process a test started, ended and reaped when it is dropped, whether the test passed or
 /// failed: a sidecar whose test failed would otherwise go on without a daemon (2.5: it
-/// reconnects without limit) and keep its harness. For a sidecar (`dir`), the harness that
-/// `harness.json` names is ended first, its group with it, only if it was seen a child of this
-/// very sidecar while that lived (checked when the test signals it, waits for it, or drops
-/// it) and is still that process (pid and start time): another sidecar of the same directory
-/// (the lock's owner, when this one was refused) keeps its own, and this one's harness is
-/// ended even when it outlived its sidecar. Then the sidecar. Each is waited for, within a
-/// bound.
+/// reconnects without limit) and keep its harness. **What the test holds it ends by its
+/// handle (the sidecar); what it cannot hold it ends through that process's own stop
+/// channel, never by a number**: the fake harness, and the member of its group, watch the
+/// file `stop` of the instance directory. Their identities are recorded as their creator
+/// read them while it held them (the harness: as `harness.json` names it while it is this
+/// sidecar's child; the member: as the harness wrote it), and each is checked gone after
+/// the test.
 struct Started {
     child: Child,
     dir: Option<PathBuf>,
     /// Its harness (pid and start time), once verified as this sidecar's own child while the
-    /// sidecar lived: it is ended by this even after the sidecar is gone and it was reparented.
+    /// sidecar lived.
     harness: Option<(u32, u64)>,
 }
 
@@ -175,14 +185,30 @@ impl Started {
         Started { child, dir: Some(dir.to_path_buf()), harness: None }
     }
 
-    /// Takes the harness `harness.json` names as this sidecar's, if it is now its child.
+    /// A sidecar started where another holds the lock, to be refused it: it makes no harness,
+    /// and the directory's `harness.json` and stop channel are the owner's, so its guard takes
+    /// nothing of the directory and ends its own child alone.
+    fn refused(mut self) -> Started {
+        self.dir = None;
+        self
+    }
+
+    /// Takes the harness as `harness.json` names it, the record of the sidecar that made it,
+    /// written while it held it: checked gone after the test, never signalled. No file: no
+    /// harness was made yet. A file that cannot be read or makes no sense: a process the
+    /// test cannot identify, which fails it.
     fn own(&mut self) {
-        let named = self.dir.as_ref().and_then(|d| std::fs::read(d.join("harness.json")).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| {
-            let (pid, start) = (u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?);
-            (workriver_sidecar::process::start(pid) == Some(start) && parent(pid) == Some(self.child.id())).then_some((pid, start))
-        });
-        if named.is_some() {
-            self.harness = named;
+        let Some(dir) = &self.dir else { return };
+        let path = dir.join("harness.json");
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => return unknown(format!("{} cannot be read: {e}", path.display())),
+        };
+        let named = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| Some((u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?)));
+        match named {
+            Some(h) => self.harness = Some(h),
+            None => unknown(format!("{} names no process: {}", path.display(), String::from_utf8_lossy(&bytes))),
         }
     }
 }
@@ -203,23 +229,72 @@ impl std::ops::DerefMut for Started {
 impl Drop for Started {
     fn drop(&mut self) {
         self.own();
-        // Still that process (its start time), whoever its parent is now.
-        let harness = self.harness.filter(|(pid, start)| workriver_sidecar::testing::signal_group_checked(*pid, *start, libc::SIGKILL)).map(|(pid, _)| pid);
+        let mut theirs = Vec::new();
+        if let Some(dir) = &self.dir {
+            // The stop channel of the harness and of the member of its group.
+            let _ = std::fs::write(dir.join("stop"), "");
+            theirs.extend(self.harness);
+            // The member of its group, as the harness wrote it while it held it: none written,
+            // none made; one that cannot be read, or without its start, cannot be identified.
+            let path = dir.join("member");
+            match std::fs::read_to_string(&path) {
+                Ok(t) => {
+                    let mut w = t.split_whitespace();
+                    match (w.next().and_then(|p| p.parse().ok()), w.next().and_then(|s| s.parse().ok())) {
+                        (Some(pid), Some(start)) => theirs.push((pid, start)),
+                        _ => unknown(format!("{} names no identity: {t:?}", path.display())),
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => unknown(format!("{} cannot be read: {e}", path.display())),
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        if let Some(pid) = harness {
+        for (pid, start) in theirs {
+            made(pid, start);
             let until = Instant::now() + WAIT;
-            while alive(pid) && Instant::now() < until {
+            while System.row(pid).ok().flatten().is_some_and(|r| r.start == start && !r.exited) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
     }
 }
 
-/// The parent of process `pid`, as `ps` reads it.
-fn parent(pid: u32) -> Option<u32> {
-    let out = Command::new("ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+/// Every process a fixture of the running test recorded (pid and start), as it was recorded:
+/// after the test, each must be gone, whether it is still this process's child or not.
+static MADE: std::sync::Mutex<Vec<(u32, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// What a fixture made and could not identify (its start not read, its record not read or
+/// without sense): each fails the test, since it cannot be checked gone.
+static UNKNOWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn unknown(why: String) {
+    UNKNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(why);
+}
+
+fn made(pid: u32, start: u64) {
+    let mut m = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !m.contains(&(pid, start)) {
+        m.push((pid, start));
+    }
+}
+
+/// What the fixtures recorded that is still there, as the same process, or that could not be
+/// checked (a read that failed is never "gone"): each with why; forgotten after.
+fn left_made() -> Vec<String> {
+    let mut m = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let left = m
+        .iter()
+        .filter_map(|(pid, start)| match System.row(*pid) {
+            Ok(Some(r)) if r.start == *start && !r.exited => Some(format!("{pid} (start {start}) is still there")),
+            Ok(_) => None,
+            Err(e) => Some(format!("{pid} (start {start}) could not be checked: {e}")),
+        })
+        .collect::<Vec<_>>();
+    m.clear();
+    let mut u = UNKNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    left.into_iter().chain(u.drain(..).map(|w| format!("a process that could not be identified: {w}"))).collect()
 }
 
 fn exits(child: &mut Started, within: Duration) -> Option<ExitStatus> {
@@ -281,10 +356,10 @@ fn kill(child: &mut Started, sig: i32) {
     }
 }
 
-/// Kills the process named by pid and start time only while it is that process, through the
-/// one start-time-checked helper (its window accepted there). Whether it was.
-fn kill_named(pid: u32, start: u64) -> bool {
-    workriver_sidecar::testing::signal_checked(pid, start, libc::SIGKILL)
+/// Whether the process recorded as `pid` and `start` is still there; one that cannot be
+/// read fails the test.
+fn still(pid: u32, start: u64) -> bool {
+    System.row(pid).unwrap_or_else(|e| panic!("{pid} cannot be checked: {e}")).is_some_and(|r| r.start == start && !r.exited)
 }
 
 // ---- the tests --------------------------------------------------------------------------
@@ -466,41 +541,90 @@ fn a_refused_token_with_no_harness_exits() {
     assert!(!i.dir.join("harness.json").exists());
 }
 
-fn the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar() {
-    let hold = |dir: &Path| {
-        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("lock")).unwrap();
+/// The lock, once (2.3; 6.0, B1): a sidecar born holding it (the descriptor handed over, as
+/// the daemon does) names itself in the lock's file and keeps it alone once its giver's copy
+/// is closed; one handed a descriptor of another file, or started by hand on a lock another
+/// holds, exits with 75 at once, having done nothing. A second sidecar of a running one is
+/// refused the same way.
+fn a_sidecar_takes_its_lock_once_and_only_its_own() {
+    use workriver_sidecar::host::lock::{Holder, try_once};
+    let hold = |path: &Path| {
+        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).unwrap();
         // SAFETY: `f` owns the descriptor.
         assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
         f
     };
-    // A holder that lets go within the retry: the sidecar takes the lock and goes on.
+    // Handed over: the child inherits this one descriptor, cleared to stay open at its exec.
+    let handed = |i: &Instance, f: &std::fs::File| {
+        let fd = f.as_raw_fd();
+        let mut c = i.spawn_cmd(TOKEN, None);
+        c.arg("--lock-fd").arg(fd.to_string());
+        // SAFETY: fcntl between fork and exec, no allocation.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut c, move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Started::sidecar(c.spawn().unwrap(), &i.dir)
+    };
     {
         let mut d = Daemon::start(TOKEN);
         let i = Instance::new(1, &d.url);
-        let f = hold(&i.dir);
-        let mut child = i.spawn(None);
-        // The sidecar's first try found the lock held: it says so before it tries again.
-        let until = Instant::now() + WAIT;
-        while !std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap_or_default().contains("the instance lock is held") {
-            assert!(Instant::now() < until, "the sidecar never tried the lock");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "connected before it held the lock");
+        let f = hold(&i.dir.join("lock"));
+        let mut child = handed(&i, &f);
         drop(f);
         bind(&mut d, vec![]);
         up(&mut d);
+        let named = Holder::read(&i.dir.join("lock")).expect("the sidecar named itself in the lock's file");
+        assert_eq!((named.pid, named.generation), (child.id(), Some(1)));
+        assert_eq!(Some(named.start), workriver_sidecar::process::start(child.id()));
+        assert!(matches!(try_once(&i.dir), Err(workriver_sidecar::host::lock::Refused::Held)), "the giver's copy closed, the sidecar holds it");
         kill(&mut child, libc::SIGTERM);
         assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+        assert!(try_once(&i.dir).is_ok(), "free after its holder's exit");
     }
-    // A holder that stays: the sidecar exits with 75 after about 2 s, having done nothing.
+    {
+        // Who holds it cannot be written (a descriptor of the lock opened for reading only):
+        // whole or not at all, it exits with 78 before it connects or starts anything.
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        drop(hold(&i.dir.join("lock")));
+        let f = std::fs::File::open(i.dir.join("lock")).unwrap();
+        // SAFETY: `f` owns the descriptor.
+        assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        let mut child = handed(&i, &f);
+        drop(f);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LAUNCH));
+        assert!(std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap().contains("cannot be written"));
+        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none(), "no connection");
+        assert!(!i.dir.join("harness.json").exists() && !i.dir.join("harness.log").exists(), "no harness started");
+        assert!(try_once(&i.dir).is_ok(), "the lock free afterwards");
+    }
     {
         let mut d = Daemon::start(TOKEN);
         let i = Instance::new(1, &d.url);
-        let _f = hold(&i.dir);
+        // The lock's file is there; the descriptor handed over is another's.
+        std::fs::write(i.dir.join("lock"), "").unwrap();
+        let other = hold(&i.dir.join("other"));
+        let started = Instant::now();
+        let mut child = handed(&i, &other);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED), "a descriptor of another file");
+        assert!(started.elapsed() < Duration::from_millis(1500), "nothing tried twice");
+        assert!(std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap().contains("is not"));
+        assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none());
+        assert!(!i.file().exists());
+    }
+    {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let _f = hold(&i.dir.join("lock"));
         let started = Instant::now();
         let mut child = i.spawn(None);
-        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED));
-        assert!(started.elapsed() >= Duration::from_millis(1900));
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED), "started by hand on a lock another holds");
+        assert!(started.elapsed() < Duration::from_millis(1500), "nothing tried twice");
         assert!(d.wait(Duration::ZERO, |g| matches!(g, Got::Connected(_))).is_none());
         assert!(!i.file().exists());
     }
@@ -511,13 +635,24 @@ fn the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar() {
         let mut first = i.spawn(None);
         bind(&mut d, vec![]);
         up(&mut d);
-        let harness = i.harness_pid().expect("the owner's harness");
-        let mut second = i.spawn(None);
+        let (harness, start) = i.harness().expect("the owner's harness");
+        // The owner's files, as they are before the second starts: what it was given, what it
+        // made, who holds the lock; and no stop asked of its harness.
+        let files = |i: &Instance| ["launch.json", "harness.json", "lock"].map(|f| std::fs::read(i.dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}")));
+        let before = files(&i);
+        assert!(!i.dir.join("stop").exists());
+        let mut second = i.spawn(None).refused();
         assert_eq!(exits(&mut second, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED));
         assert_eq!(d.connections(), 1);
-        // The refused one is let go while the owner runs: the owner's harness is not its.
+        assert!(files(&i) == before, "the refused sidecar changed the owner's launch.json, harness.json or lock");
+        assert!(!i.dir.join("stop").exists(), "the refused sidecar asked the owner's harness to stop");
+        // The refused one is let go while the owner runs: the owner's harness is not its. Alive
+        // by its identity and not exited (a harness that exited and is not reaped yet is no
+        // live one).
         drop(second);
-        assert!(alive(harness), "the refused sidecar's guard ended the owner's harness");
+        let runs = System.row(harness).ok().flatten().is_some_and(|r| r.start == start && !r.exited);
+        assert!(runs, "the refused sidecar's guard ended the owner's harness");
+        assert!(files(&i) == before && !i.dir.join("stop").exists(), "the refused sidecar's guard changed the owner's files");
         kill(&mut first, libc::SIGTERM);
         assert_eq!(exits(&mut first, WAIT).and_then(|s| s.code()), Some(0));
     }
@@ -670,8 +805,36 @@ fn a_harness_that_closes_its_input_is_ended() {
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
 }
 
-/// A command's process in its `tool` row (4.3, decision 97): the adapter gives `pid`; the
-/// loop reads its start and its session when it writes the row; no frame says it.
+/// A sidecar started with SIGCHLD ignored (inherited across its exec, as a parent's may
+/// leave it) keeps its harness waitable all the same: it sets the action back before it
+/// starts anything, so the harness's exit is seen held, never lost to the system's own reap.
+fn a_sidecar_started_with_sigchld_ignored_holds_its_harness() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut c = i.spawn_cmd(TOKEN, None);
+    // SAFETY: sets the child's action for SIGCHLD between fork and exec.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut c, || {
+            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    child.own();
+    // The harness ends by itself, through its own stop channel.
+    std::fs::write(i.dir.join("stop"), "").unwrap();
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })) {
+        Some(ToDaemon::Stopped { reason: Some(r), .. }) => assert!(r.contains("exited with status 0"), "{r}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// T8. A command's process in its `tool` row (4.3, decision 97): the adapter gives `pid`;
+/// the loop reads its start, its session and the session's leader when it writes the row,
+/// only for a process under the harness by the parent walk; no frame says it. A live process
+/// of the test's own, and one already gone: `pid` alone.
 fn a_tool_row_holds_its_process_as_the_loop_read_it() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
@@ -680,18 +843,23 @@ fn a_tool_row_holds_its_process_as_the_loop_read_it() {
     up(&mut d);
     d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "tool") });
     d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
-    let harness = i.harness_pid().unwrap();
     kill(&mut child, libc::SIGTERM);
     exits(&mut child, WAIT).unwrap();
     let rows = i.rows();
     let tool = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == "c1").expect("a tool row");
-    // A process already gone: its pid alone.
-    let gone = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == "c2").expect("the gone one's row");
-    assert!(gone.body["pid"].is_u64() && gone.body.get("start").is_none() && gone.body.get("sid").is_none(), "{}", gone.body);
-    assert_eq!(tool.body["pid"].as_u64(), Some(u64::from(harness)));
-    let start = workriver_sidecar::launch::HarnessFile::read(&i.dir).unwrap().start.unwrap();
-    assert_eq!(tool.body["start"].as_u64(), Some(start), "the same reading as harness.json's");
-    assert_eq!(tool.body["sid"].as_u64(), Some(u64::from(harness)), "the harness leads its session");
+    let pid = tool.body["pid"].as_u64().unwrap();
+    let start = tool.body["start"].as_u64().expect("its start, read while it was under the harness");
+    assert_eq!(tool.body["sid"].as_u64(), Some(pid), "it leads its session: {}", tool.body);
+    assert_eq!(tool.body["leader"].as_u64(), Some(start), "the leader is itself: {}", tool.body);
+    let launch = rows.iter().find(|r| r.kind == "launch").unwrap();
+    assert_eq!(launch.body["boot"].as_str(), Some(workriver_sidecar::process::boot().unwrap().as_str()), "the launch row carries its boot");
+    // A process already gone, and a live one not under the harness: their pid alone.
+    for item in ["c2", "c3"] {
+        let r = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == item).expect("its row");
+        assert!(r.body["pid"].is_u64() && ["start", "sid", "leader"].iter().all(|k| r.body.get(k).is_none()), "{item}: {}", r.body);
+    }
+    let c3 = rows.iter().find(|r| r.kind == "tool" && r.body["item"] == "c3").unwrap();
+    assert_eq!(c3.body["pid"].as_u64(), Some(u64::from(std::process::id())), "the test's own process");
     assert!(!d.frames().iter().any(|f| f.encode().contains("\"sid\"")));
 }
 
@@ -800,18 +968,17 @@ fn a_start_that_fails_ends_the_harness_group() {
         let mut named = named.split_whitespace().map(|n| n.parse::<u64>().unwrap());
         let (member, start) = (named.next().unwrap() as u32, named.next().unwrap());
         let until = Instant::now() + WAIT;
-        while workriver_sidecar::process::start(member) == Some(start) && Instant::now() < until {
+        while still(member, start) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let left = kill_named(member, start);
-        assert!(!left, "{point}: the member {member} of the harness's group outlived the failed start");
+        assert!(!still(member, start), "{point}: the member {member} of the harness's group outlived the failed start");
         let stopped = i.rows().into_iter().find(|r| r.kind == "stopped").unwrap();
         assert!(stopped.body["group"]["ended"].as_array().unwrap().iter().any(|p| p["pid"] == member), "{point}: {}", stopped.body);
     }
 }
 
 /// A sidecar that died before its guard is dropped: its harness, reparented once the sidecar
-/// is gone, is still its own and is ended with it.
+/// is gone, is still its own and is ended with it, through the harness's own stop channel.
 fn a_dead_sidecars_guard_ends_its_reparented_harness() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
@@ -826,8 +993,7 @@ fn a_dead_sidecars_guard_ends_its_reparented_harness() {
     child.wait().unwrap();
     assert!(workriver_sidecar::process::start(harness) == Some(start), "the harness went with its sidecar: nothing to test");
     drop(child);
-    let left = kill_named(harness, start);
-    assert!(!left, "the guard left its dead sidecar's harness {harness} running");
+    assert!(!still(harness, start), "the guard left its dead sidecar's harness {harness} running");
 }
 
 /// A test that fails ends nothing by itself: what it started (the sidecar, and through it the
@@ -849,10 +1015,558 @@ fn a_failing_test_leaves_no_process_behind() {
     assert!(harness != 0 && !alive(harness), "the harness {harness} outlived its test");
 }
 
-/// The children of this process still there (`pgrep -P`).
-fn children() -> Vec<u32> {
-    let out = Command::new("pgrep").arg("-P").arg(std::process::id().to_string()).output().map(|o| o.stdout).unwrap_or_default();
-    String::from_utf8_lossy(&out).split_whitespace().filter_map(|p| p.parse().ok()).collect()
+// ---- 14.1.2: what a close ends --------------------------------------------------------
+
+use workriver_sidecar::launch::MARKER;
+use workriver_sidecar::process::{System, Table, Var};
+use workriver_sidecar::protocol::{CloseOutcome, Process};
+
+/// The processes the fake harness's script `spawn` started, by role, as it wrote them: ended
+/// when this is dropped through their own stop channels, never by a number: the stop file,
+/// and the FIFO beside it for those that cannot watch the file (`/bin/sh` on macOS); each
+/// waited for, within a bound of its own. Made before the script runs, so that a test that
+/// fails before the script's list is read still ends what each shape wrote it started (its
+/// own file, each line with the start its creator read while it held the process); and
+/// each recorded for the check after the test.
+struct Shapes {
+    stop: PathBuf,
+    /// The script's list (`spawned`): the shapes' own files are `spawned.<k>`.
+    list: PathBuf,
+    procs: std::collections::BTreeMap<String, (u32, u64)>,
+}
+
+impl Shapes {
+    fn of(&self, role: &str) -> (u32, u64) {
+        *self.procs.get(role).unwrap_or_else(|| panic!("no {role} among {:?}", self.procs))
+    }
+
+    fn pid(&self, role: &str) -> u32 {
+        self.of(role).0
+    }
+
+    /// Whether `role`'s process is alive as the one that was started.
+    fn alive(&self, role: &str) -> bool {
+        let (pid, start) = self.of(role);
+        System.row(pid).ok().flatten().is_some_and(|r| r.start == start && !r.exited)
+    }
+
+    fn row(&self, role: &str) -> workriver_sidecar::process::Row {
+        System.row(self.pid(role)).unwrap().unwrap_or_else(|| panic!("{role} is gone"))
+    }
+
+    fn var(&self, role: &str, name: &str) -> Var {
+        System.var(self.pid(role), name)
+    }
+}
+
+impl Drop for Shapes {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.stop, "");
+        // The FIFO's line to each that waits on it: written without waiting for a reader (none
+        // is there when none waits).
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(format!("{}.fifo", self.stop.display())) {
+            let _ = f.write_all(&[b'\n'; 64]);
+        }
+        // What the shapes wrote they started, though the script's list was never read: with
+        // the start recorded then, never one read from the number now. Exactly the manifests
+        // the script's ledger names (written before each start, so no ledger: nothing was
+        // started); each start in it, and each manifest it names, read: one missing,
+        // unreadable or empty, a line without sense or without a start, is a process the test
+        // cannot identify, which fails it; never left out.
+        let mut procs = self.procs.clone();
+        let ledger = format!("{}.ledger", self.list.display());
+        let entries = match std::fs::read_to_string(&ledger) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                unknown(format!("{ledger} cannot be read: {e}"));
+                String::new()
+            }
+        };
+        for entry in entries.lines() {
+            let w: Vec<&str> = entry.split_whitespace().collect();
+            let Some(k) = w.first().and_then(|k| k.parse::<usize>().ok()) else {
+                unknown(format!("a line of {ledger} names no shape: {entry:?}"));
+                continue;
+            };
+            match (w.get(2).and_then(|p| p.parse::<u32>().ok()), w.get(3).and_then(|s| s.parse::<u64>().ok())) {
+                (Some(pid), Some(start)) => {
+                    procs.entry(format!("shape#{k}")).or_insert((pid, start));
+                }
+                _ => unknown(format!("shape {k} was being started and was not recorded: {entry:?}")),
+            }
+            let path = format!("{}.{k}", self.list.display());
+            let text = match std::fs::read_to_string(&path) {
+                Ok(t) if !t.trim().is_empty() => t,
+                Ok(_) => {
+                    unknown(format!("{path} is empty"));
+                    continue;
+                }
+                Err(e) => {
+                    unknown(format!("{path} cannot be read: {e}"));
+                    continue;
+                }
+            };
+            for l in text.lines() {
+                let mut w = l.split_whitespace();
+                let (Some(role), Some(pid), Some(start)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next().and_then(|s| s.parse::<u64>().ok())) else {
+                    unknown(format!("a line of {path} names no identity: {l:?}"));
+                    continue;
+                };
+                let role = role.trim_end_matches('!').to_string();
+                if !procs.values().any(|(p, s)| *p == pid && *s == start) {
+                    procs.insert(format!("{role}#{k}"), (pid, start));
+                }
+            }
+        }
+        for (pid, start) in procs.values() {
+            made(*pid, *start);
+            let until = Instant::now() + WAIT;
+            while System.row(*pid).ok().flatten().is_some_and(|r| r.start == *start && !r.exited) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// The guard never ends a process it only remembers by number: a shape's file that names a
+/// pid with no start recorded by its creator (here the number of a process this test holds,
+/// unrelated to any shape) is not taken, whatever process has that number now, and the
+/// guard signals nothing at all; and such a line is a process the test cannot identify,
+/// which fails the check after it.
+fn a_guard_never_ends_a_process_it_only_remembers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut decoy = Command::new(std::env::current_exe().unwrap()).arg("--shape").arg("wait").arg(tmp.path().join("decoy.stop")).arg("-").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let list = tmp.path().join("spawned");
+    for (k, line) in [format!("own! {}", decoy.id()), format!("command! {} ?", decoy.id())].iter().enumerate() {
+        std::fs::write(format!("{}.{k}", list.display()), line).unwrap();
+    }
+    // The ledger names both shapes, their own starts not recorded either.
+    std::fs::write(format!("{}.ledger", list.display()), "0 own\n1 command").unwrap();
+    drop(Shapes { stop: PathBuf::from(format!("{}.stop", list.display())), list, procs: Default::default() });
+    let alive = decoy.try_wait().unwrap().is_none();
+    let _ = decoy.kill();
+    let _ = decoy.wait();
+    let left = left_made();
+    assert!(alive, "the guard ended a process it only remembered by number");
+    assert_eq!(left.iter().filter(|w| w.contains("could not be identified")).count(), 4, "{left:?}");
+}
+
+/// The guard reads exactly the manifests the ledger names: one that is missing, one that is
+/// empty, and a ledger line of a start not recorded each fail the check after it, whatever
+/// comes after a gap; and a ledger that cannot be read is said once, never a loop.
+fn a_guard_accounts_for_every_manifest_its_ledger_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let list = tmp.path().join("spawned");
+    std::fs::write(format!("{}.ledger", list.display()), "0 own\n1 quiet\n2 other").unwrap();
+    // 0 missing, 1 empty, 2 there (naming nothing that runs).
+    std::fs::write(format!("{}.1", list.display()), "").unwrap();
+    std::fs::write(format!("{}.2", list.display()), "other 999999 1").unwrap();
+    drop(Shapes { stop: PathBuf::from(format!("{}.stop", list.display())), list: list.clone(), procs: Default::default() });
+    let left = left_made();
+    for what in ["spawned.0 cannot be read", "spawned.1 is empty", "shape 0 was being started", "shape 2 was being started"] {
+        assert!(left.iter().any(|w| w.contains(what)), "{what}: {left:?}");
+    }
+    // A ledger that is a directory: said once.
+    let bad = tmp.path().join("bad");
+    std::fs::create_dir_all(format!("{}.ledger", bad.display())).unwrap();
+    drop(Shapes { stop: PathBuf::from(format!("{}.stop", bad.display())), list: bad, procs: Default::default() });
+    let left = left_made();
+    assert_eq!(left.iter().filter(|w| w.contains("bad.ledger cannot be read")).count(), 1, "{left:?}");
+    assert_eq!(left.len(), 1, "{left:?}");
+}
+
+/// A shape whose process cannot watch the stop file by itself (macOS: `/bin/sh` on the FIFO)
+/// and that starts after its guard has written the stop file and the FIFO's line (no reader
+/// was there then) still ends, by the stop file, within seconds; and the one under it too.
+fn a_shape_started_after_its_stop_still_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let list = tmp.path().join("spawned");
+    let out = PathBuf::from(format!("{}.0", list.display()));
+    let stop = PathBuf::from(format!("{}.stop", list.display()));
+    // The FIFO as a sidecar's fixture makes it, then the guard's teardown before any reader:
+    // the stop file, and a line nobody reads.
+    let fifo = std::ffi::CString::new(format!("{}.fifo", stop.display())).unwrap();
+    // SAFETY: a path that is a valid C string.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "{}", std::io::Error::last_os_error());
+    drop(Shapes { stop: stop.clone(), list: list.clone(), procs: Default::default() });
+    let mut own = Command::new(std::env::current_exe().unwrap()).arg("--shape").arg("own").arg(&stop).arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    let mut ended = None;
+    while Instant::now() < until && ended.is_none() {
+        ended = own.try_wait().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if ended.is_none() {
+        let _ = own.kill();
+        let _ = own.wait();
+    }
+    // What it made, by the starts it wrote: gone within the same bound.
+    let text = std::fs::read_to_string(&out).unwrap();
+    let mut below = Vec::new();
+    for l in text.lines() {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        let (pid, start) = (w[1].parse::<u32>().unwrap(), w[2].parse::<u64>().unwrap());
+        made(pid, start);
+        below.push((pid, start));
+    }
+    let until = Instant::now() + Duration::from_secs(3);
+    while below.iter().any(|(p, s)| still(*p, *s)) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(ended.is_some(), "the shape started after its stop waited on");
+    assert!(!below.iter().any(|(p, s)| still(*p, *s)), "what it made started after its stop waited on: {below:?}");
+}
+
+/// A sidecar bound to `d` whose harness is up and ran the script `spawn` with `shapes`, the
+/// sidecar's command changed by `more` first.
+fn spawned(d: &mut Daemon, i: &Instance, shapes: &[&str], more: impl FnOnce(&mut Command)) -> (Started, Shapes) {
+    let list = i.dir.join("shapes");
+    std::fs::write(&list, shapes.join("\n")).unwrap();
+    let out = i.dir.join("spawned");
+    let mut c = i.spawn_cmd(TOKEN, None);
+    c.env("FAKE_SPAWN", &list).env("FAKE_SPAWNED", &out);
+    more(&mut c);
+    let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
+    let shapes = Shapes { stop: PathBuf::from(format!("{}.stop", out.display())), list: out.clone(), procs: Default::default() };
+    bind(d, vec![]);
+    up(d);
+    child.own();
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "spawn") });
+    assert_eq!(outcome(d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    let until = Instant::now() + WAIT;
+    while !out.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut shapes = shapes;
+    for l in std::fs::read_to_string(&out).expect("the shapes started").lines() {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        shapes.procs.insert(w[1].to_string(), (w[2].parse().unwrap(), w[3].parse().unwrap()));
+    }
+    (child, shapes)
+}
+
+/// The harness's pid, group and session, read now.
+fn harness_row(i: &Instance) -> workriver_sidecar::process::Row {
+    System.row(i.harness_pid().unwrap()).unwrap().unwrap()
+}
+
+fn marker_of(i: &Instance) -> String {
+    let l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    l["marker"].as_str().unwrap().to_string()
+}
+
+/// A close of generation 1, and the outcome its `closed` carries.
+fn close_now(d: &mut Daemon) -> CloseOutcome {
+    d.send(&FromDaemon::Ask { request: close(1) });
+    closed(d)
+}
+
+fn closed(d: &mut Daemon) -> CloseOutcome {
+    match d.frame(Duration::from_secs(15), |f| matches!(f, ToDaemon::Closed { .. })) {
+        Some(ToDaemon::Closed { outcome, .. }) => outcome,
+        other => panic!("no closed: {other:?}"),
+    }
+}
+
+fn listed(o: &CloseOutcome, pid: u32) -> bool {
+    [&o.ended, &o.alive, &o.unverifiable].iter().any(|l| l.iter().any(|p: &Process| p.pid == pid))
+}
+
+fn ended_as(o: &CloseOutcome, pid: u32) -> Option<String> {
+    o.ended.iter().find(|p| p.pid == pid).map(|p| p.marker.clone())
+}
+
+/// The fake harness asked to resume a session reports that session (14.1.2, commit 5), not
+/// one made from its pid.
+fn a_resumed_session_is_reported_as_the_one_asked() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    l["resume"] = json!("s-resumed");
+    std::fs::write(i.dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+    let mut child = i.spawn(None);
+    bind(&mut d, vec![]);
+    match d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })) {
+        Some(ToDaemon::State { session, .. }) => assert_eq!(session.as_deref(), Some("s-resumed")),
+        other => panic!("{other:?}"),
+    }
+    d.send(&FromDaemon::Ask { request: close(1) });
+    closed(&mut d);
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T1: `own` (a child that leads a session of its own, its environment unreadable) and the
+/// process under it are tied by the tree alone, and ended by the close.
+fn t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let (mut child, s) = spawned(&mut d, &i, &["own"], |_| {});
+    let h = harness_row(&i);
+    // Before the close: neither has a marker read, nor the harness's session.
+    for role in ["own", "own-under"] {
+        assert_eq!(s.var(role, MARKER), Var::Unreadable, "{role}");
+        assert_ne!(s.row(role).session, h.session, "{role}");
+    }
+    assert_eq!(s.row("own").parent, h.pid);
+    assert_eq!(s.row("own-under").parent, s.pid("own"));
+    let o = close_now(&mut d);
+    for role in ["own", "own-under"] {
+        assert_eq!(ended_as(&o, s.pid(role)).as_deref(), Some(""), "{role}: {o:?}");
+        assert!(!s.alive(role), "{role} outlived the close");
+    }
+    assert!(o.incomplete.is_empty(), "{o:?}");
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T2: `other` (in the harness's group, another start's marker), the unmarked process under it
+/// and `child` are the agent's by the tree, whatever `other`'s marker says (decision 154): all
+/// three are ended by the close.
+fn t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let (mut child, s) = spawned(&mut d, &i, &["other", "child"], |_| {});
+    let h = harness_row(&i);
+    let ours = marker_of(&i);
+    assert_eq!((s.row("other").group, s.row("other").parent), (h.group, h.pid));
+    assert!(matches!(s.var("other", MARKER), Var::Value(v) if v != ours && v.split('/').take(2).eq(ours.split('/').take(2))));
+    assert_eq!(s.var("other-under", MARKER), Var::Absent);
+    assert_eq!(s.var("other-under", "FAKE_UNRELATED"), Var::Value("1".into()));
+    assert_eq!(s.row("other-under").parent, s.pid("other"));
+    assert_eq!((s.row("child").group, s.row("child").session), (h.group, h.session));
+    assert_eq!(s.var("child", MARKER), Var::Value(ours.clone()));
+    let o = close_now(&mut d);
+    for role in ["child", "other", "other-under"] {
+        assert!(ended_as(&o, s.pid(role)).is_some(), "{role}: {o:?}");
+        assert!(!s.alive(role), "{role} outlived the close");
+    }
+    assert!(o.incomplete.is_empty(), "{o:?}");
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T3: `second` (no marker, the second marker) is ended and listed by it; neither `both` (the
+/// second marker beside another start's marker) is signalled or listed.
+fn t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let (mut child, s) = spawned(&mut d, &i, &["second", "both:agent", "both:tag"], |_| {});
+    let h = harness_row(&i);
+    let session = format!("s{}", h.pid);
+    let ours = marker_of(&i);
+    for role in ["second", "both:agent", "both:tag"] {
+        let r = s.row(role);
+        assert_eq!(r.parent, 1, "{role}");
+        assert_ne!(r.session, h.session, "{role}");
+        assert_eq!(s.var(role, "FAKE_SESSION"), Var::Value(session.clone()), "{role}");
+    }
+    assert_eq!(s.var("second", MARKER), Var::Absent);
+    for role in ["both:agent", "both:tag"] {
+        assert!(matches!(s.var(role, MARKER), Var::Value(v) if v != ours), "{role}");
+    }
+    let o = close_now(&mut d);
+    assert_eq!(ended_as(&o, s.pid("second")), Some(format!("FAKE_SESSION={session}")), "{o:?}");
+    assert!(!s.alive("second"));
+    for role in ["both:agent", "both:tag"] {
+        assert!(s.alive(role), "{role} was ended");
+        assert!(!listed(&o, s.pid(role)), "{role} is listed: {o:?}");
+    }
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T4: the harness ends by itself and is reaped (2.8: its group only); a close given in a new
+/// sidecar's first `owed` then ends `session` and `far` by their markers alone, and leaves
+/// `quiet` (no marker, in the harness's former session) alive and in no list.
+fn t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let end = i.dir.join("end-harness");
+    let (mut child, s) = spawned(&mut d, &i, &["session", "far", "quiet", "second"], |c| {
+        c.env("FAKE_END", &end);
+    });
+    let h = harness_row(&i);
+    let ours = marker_of(&i);
+    for role in ["session", "far"] {
+        assert_eq!(s.var(role, MARKER), Var::Value(ours.clone()), "{role}");
+        assert_ne!(s.row(role).session, h.session, "{role}");
+    }
+    assert_eq!(s.row("far").parent, 1);
+    assert_eq!(s.row("quiet").session, h.session);
+    assert_ne!(s.row("quiet").group, h.group);
+    assert_eq!(s.var("quiet", MARKER), Var::Unreadable);
+    std::fs::write(&end, "").unwrap();
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })).expect("stopped");
+    assert!(i.rows().iter().any(|r| r.kind == "stopped"));
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+    // 2.8 ended its group alone: the four live.
+    for role in ["session", "far", "quiet", "second"] {
+        assert!(s.alive(role), "{role} was ended with the harness's group");
+    }
+    // A new endpoint, the close in its first `owed`, before `events`.
+    let mut d2 = Daemon::start(TOKEN);
+    let mut l: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    l["daemon"] = json!(d2.url);
+    std::fs::write(i.dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+    let mut again = i.spawn(None);
+    hello(&mut d2);
+    d2.send(&FromDaemon::Owed { requests: vec![close(1)] });
+    d2.send(&FromDaemon::Events { after: 0 });
+    let o = closed(&mut d2);
+    // The second marker of the session the `launch` row recorded, though the sidecar was
+    // started again after the harness was reaped.
+    assert_eq!(ended_as(&o, s.pid("second")), Some(format!("FAKE_SESSION=s{}", h.pid)), "{o:?}");
+    assert!(!s.alive("second"), "second outlived the close");
+    for role in ["session", "far"] {
+        assert_eq!(ended_as(&o, s.pid(role)), Some(format!("{MARKER}={ours}")), "{role}: {o:?}");
+        assert!(!s.alive(role), "{role} outlived the close");
+    }
+    assert!(s.alive("quiet"), "quiet was ended");
+    assert!(!listed(&o, s.pid("quiet")), "{o:?}");
+    assert_eq!(exits(&mut again, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T5, the control of T4 (14.1.1's E5 again): no harness was started; the same close path gives
+/// an empty outcome.
+fn t5_a_close_with_no_harness_ever_gives_an_empty_outcome() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    hello(&mut d);
+    d.send(&FromDaemon::Owed { requests: vec![close(1)] });
+    d.send(&FromDaemon::Events { after: 0 });
+    let o = closed(&mut d);
+    assert_eq!(o, CloseOutcome::default());
+    assert!(!i.dir.join("harness.json").exists());
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T6: a close while the leader has exited and is held (a member of its group that ignores TERM
+/// keeps 2.8's end open): `quiet` is ended by the session alone; a process whose parent is the
+/// dead leader's former child, unmarked and in a session of its own, is not signalled. The
+/// second claim cannot fail here on either system: when the leader exits its former child is
+/// given another parent, so a tree asked by mistake would not reach `parent-under` either. It
+/// is held by `an_exited_leader_ties_by_its_session_not_its_tree` (tests/host.rs), on a
+/// scripted table with a control.
+fn t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent() {
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let end = i.dir.join("end-harness");
+    let (mut child, s) = spawned(&mut d, &i, &["stubborn", "quiet", "parent"], |c| {
+        c.env("FAKE_END", &end);
+    });
+    let h = harness_row(&i);
+    assert_eq!(s.row("stubborn").group, h.group);
+    assert_eq!(s.row("quiet").session, h.session);
+    assert_eq!(s.var("quiet", MARKER), Var::Unreadable);
+    assert_eq!(s.row("parent").parent, h.pid);
+    assert_eq!(s.row("parent-under").parent, s.pid("parent"));
+    assert_eq!(s.var("parent-under", MARKER), Var::Absent);
+    assert_ne!(s.row("parent-under").session, h.session);
+    std::fs::write(&end, "").unwrap();
+    // The leader exited and is held: a zombie of the sidecar's while `stubborn` lives.
+    let until = Instant::now() + WAIT;
+    while !System.row(h.pid).ok().flatten().is_some_and(|r| r.exited) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(System.row(h.pid).unwrap().is_some_and(|r| r.exited), "the leader is not held exited");
+    assert!(s.alive("stubborn"));
+    let o = close_now(&mut d);
+    assert_eq!(ended_as(&o, s.pid("quiet")).as_deref(), Some(""), "{o:?}");
+    assert!(!s.alive("quiet"));
+    assert!(s.alive("parent-under"), "the parent tied it");
+    assert!(!listed(&o, s.pid("parent-under")), "{o:?}");
+    assert!(!s.alive("stubborn"));
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// T9: this directory's daemon under the harness (`daemon`, named in the data directory's
+/// `lock`) and the process under it live and are in no list; the rest is ended. With the
+/// `lock` unreadable, or cut short, only the harness is signalled and the others are
+/// `unverifiable`, the outcome `incomplete`. A daemon of another directory under the harness
+/// is the agent's (decision 154): it, its sidecar, its harness and what that started are
+/// ended by the close.
+///
+/// **What stands in for the other directory's daemon**: not the daemon. A process of
+/// this test binary (`foreign`) that does what a daemon does to be one, as far as a close
+/// sees: it removes `WORKRIVER_AGENT` from its environment, takes its own `<out>.data/lock`
+/// and names itself in it with the one holder write; under it `fsidecar`, `fharness` and a
+/// `child` of that, each carrying the other directory's tag in the marker. So this holds the
+/// rule a close applies (the tree takes them, whatever marker they show), not the real
+/// daemon's wiring of a nested launch.
+fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
+    for lock in ["named", "unreadable", "cut short"] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let (mut child, s) = spawned(&mut d, &i, &["daemon", "child"], |_| {});
+        let h = harness_row(&i);
+        let session = format!("s{}", h.pid);
+        assert_eq!((s.row("daemon").parent, s.row("daemon").session), (h.pid, h.session));
+        assert_eq!(s.var("daemon", MARKER), Var::Absent);
+        assert_eq!(s.var("daemon", "FAKE_SESSION"), Var::Value(session));
+        assert_eq!(s.row("daemon-under").parent, s.pid("daemon"));
+        let path = i._tmp.path().join("lock");
+        let (pid, start) = s.of("daemon");
+        let named = workriver_sidecar::host::lock::Holder { pid, start, boot: workriver_sidecar::process::boot().unwrap(), generation: None };
+        let bytes = serde_json::to_vec(&named).unwrap();
+        match lock {
+            "named" => std::fs::write(&path, &bytes).unwrap(),
+            "unreadable" => {
+                std::fs::write(&path, &bytes).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+                assert!(std::fs::read(&path).is_err(), "the lock can be read: this run cannot test the refusal");
+            }
+            _ => std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap(),
+        }
+        let o = close_now(&mut d);
+        let harness = h.pid;
+        if lock == "named" {
+            assert!(ended_as(&o, harness).is_some() && ended_as(&o, s.pid("child")).is_some(), "{lock}: {o:?}");
+            for role in ["daemon", "daemon-under"] {
+                assert!(s.alive(role), "{lock}: {role} was ended");
+                assert!(!listed(&o, s.pid(role)), "{lock}: {role} is listed: {o:?}");
+            }
+            assert!(o.incomplete.is_empty(), "{lock}: {o:?}");
+        } else {
+            assert!(ended_as(&o, harness).is_some(), "{lock}: {o:?}");
+            for role in ["daemon", "daemon-under", "child"] {
+                assert!(o.unverifiable.iter().any(|p| p.pid == s.pid(role)), "{lock}: {role} is not unverifiable: {o:?}");
+                assert!(s.alive(role), "{lock}: {role} was signalled");
+            }
+            assert!(!o.incomplete.is_empty(), "{lock}: {o:?}");
+        }
+        assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    // A daemon of another directory, which names itself in its own `lock` and runs an agent
+    // of its own tag with a `child`.
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let (mut child, s) = spawned(&mut d, &i, &["foreign"], |_| {});
+    let ours = marker_of(&i);
+    let h = harness_row(&i);
+    assert_eq!(s.row("foreign").parent, h.pid);
+    assert_eq!(s.row("fsidecar").parent, s.pid("foreign"));
+    assert_eq!(s.row("fharness").parent, s.pid("fsidecar"));
+    assert_eq!(s.row("foreign-child").parent, s.pid("fharness"));
+    for role in ["fsidecar", "fharness", "foreign-child"] {
+        assert!(matches!(s.var(role, MARKER), Var::Value(v) if v != ours), "{role}");
+    }
+    let o = close_now(&mut d);
+    for role in ["foreign", "fsidecar", "fharness", "foreign-child"] {
+        assert!(ended_as(&o, s.pid(role)).is_some(), "{role}: {o:?}");
+        assert!(!s.alive(role), "{role} outlived the close");
+    }
+    assert!(o.incomplete.is_empty(), "{o:?}");
+    assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
+}
+
+/// The children of this process still there, as the process table gives them; a table that
+/// cannot be read is said, never taken as none.
+fn children() -> Result<Vec<u32>, String> {
+    let me = std::process::id();
+    let rows = System.list(None).map_err(|e| format!("the process table cannot be read: {e}"))?;
+    Ok(rows.into_iter().filter(|r| r.parent == me && !r.exited).map(|r| r.pid).collect())
 }
 
 // ---- the runner -------------------------------------------------------------------------
@@ -861,7 +1575,8 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--fake-harness") => std::process::exit(workriver_sidecar::testing::program::fake_harness()),
-        Some("--host") => std::process::exit(workriver_sidecar::testing::program::host(Path::new(&args[2]))),
+        Some("--shape") => std::process::exit(workriver_sidecar::testing::program::shape(&args[2..])),
+        Some("--host") => std::process::exit(workriver_sidecar::testing::program::host(Path::new(&args[2]), workriver_sidecar::testing::program::lock_fd(&args))),
         Some("--writer") => std::process::exit(writer(Path::new(&args[2]), Path::new(&args[3]))),
         _ => {}
     }
@@ -873,21 +1588,33 @@ fn main() {
         ("the_fixture_frames_drive_a_real_sidecar", the_fixture_frames_drive_a_real_sidecar),
         ("each_then_is_carried_out", each_then_is_carried_out),
         ("a_refused_token_with_no_harness_exits", a_refused_token_with_no_harness_exits),
-        ("the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar", the_lock_is_taken_on_a_retry_and_refused_to_a_second_sidecar),
+        ("a_sidecar_takes_its_lock_once_and_only_its_own", a_sidecar_takes_its_lock_once_and_only_its_own),
         ("a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one", a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one),
         ("the_file_is_read_after_its_writer_is_killed_mid_write", the_file_is_read_after_its_writer_is_killed_mid_write),
         ("nothing_reaches_the_harness_after_its_close_was_read", nothing_reaches_the_harness_after_its_close_was_read),
         ("a_close_ends_by_its_deadline_whatever_the_harness_does", a_close_ends_by_its_deadline_whatever_the_harness_does),
         ("a_harness_that_closes_its_input_is_ended", a_harness_that_closes_its_input_is_ended),
+        ("a_sidecar_started_with_sigchld_ignored_holds_its_harness", a_sidecar_started_with_sigchld_ignored_holds_its_harness),
         ("a_tool_row_holds_its_process_as_the_loop_read_it", a_tool_row_holds_its_process_as_the_loop_read_it),
         ("a_refusal_it_cannot_read_whole_closes_the_real_sidecar", a_refusal_it_cannot_read_whole_closes_the_real_sidecar),
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
+        ("a_guard_never_ends_a_process_it_only_remembers", a_guard_never_ends_a_process_it_only_remembers),
+        ("a_guard_accounts_for_every_manifest_its_ledger_names", a_guard_accounts_for_every_manifest_its_ledger_names),
+        ("a_shape_started_after_its_stop_still_ends", a_shape_started_after_its_stop_still_ends),
         ("a_start_that_fails_ends_the_harness_group", a_start_that_fails_ends_the_harness_group),
         ("a_dead_sidecars_guard_ends_its_reparented_harness", a_dead_sidecars_guard_ends_its_reparented_harness),
         ("a_shutdown_ends_by_one_deadline_whatever_holds_it", a_shutdown_ends_by_one_deadline_whatever_holds_it),
         ("a_second_sidecar_of_a_closed_generation_starts_nothing", a_second_sidecar_of_a_closed_generation_starts_nothing),
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
+        ("a_resumed_session_is_reported_as_the_one_asked", a_resumed_session_is_reported_as_the_one_asked),
+        ("t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree", t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree),
+        ("t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent", t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent),
+        ("t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start", t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start),
+        ("t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone", t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone),
+        ("t5_a_close_with_no_harness_ever_gives_an_empty_outcome", t5_a_close_with_no_harness_ever_gives_an_empty_outcome),
+        ("t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent", t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent),
+        ("t9_the_daemon_is_never_taken_and_another_directorys_is", t9_the_daemon_is_never_taken_and_another_directorys_is),
     ];
     // libtest's own flags are accepted and ignored; any other argument filters by name.
     let filters: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();
@@ -902,8 +1629,9 @@ fn main() {
         let mut ok = std::panic::catch_unwind(test).is_ok();
         // Every test ends and reaps what it started, whether it passed or failed.
         let left = children();
-        if !left.is_empty() {
-            println!("{name} left processes: {left:?}");
+        let made = left_made();
+        if left.as_ref().map_or(true, |l| !l.is_empty()) || !made.is_empty() {
+            println!("{name} left processes, or could not check: children {left:?}, recorded {made:?}");
             ok = false;
         }
         println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, started.elapsed().as_secs_f32());

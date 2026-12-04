@@ -1,11 +1,12 @@
 //! `node` (code.md 4.3): assembly only, no decision and no recovery logic. In this order
 //! (sidecar.md 14.1.1): `<data>/lock` (2.1: a second daemon on that directory says so and
-//! stops); the store; this start's instance secret; what its caller does before the port is
-//! listened on ([`Settings::before_listening`]: page.md 21.2 rule 2's check and the user's
-//! token file); the listener, bound once (port 0 too: nothing listens before the credential
-//! exists, and a daemon that cannot have its port starts nothing that could act); the queue's
-//! handle; the runtime, made by its caller's function from that handle and the port bound
-//! (`node` has no default runtime); the store's change notice into the handle; the
+//! stops), and the daemon's identity written into it (2.1, 6.0 A2); the store; this start's
+//! instance secret; what its caller does before the port is listened on
+//! ([`Settings::before_listening`]: page.md 21.2 rule 2's check and the user's token file);
+//! the listener, bound once (port 0 too: nothing listens before the credential exists, and a
+//! daemon that cannot have its port starts nothing that could act); the queue's handle; the
+//! runtime, made by its caller's function from that handle and the port bound (`node` has no
+//! default runtime); the store's change notice into the handle; the
 //! consumer's thread; then `http` serves (frames that come before the consumer takes them
 //! wait in the queue). A stop closes the listener and joins the thread; no child is
 //! signalled. What `agents` needs of modules not built yet (`inputs`,
@@ -16,9 +17,8 @@
 //! subcommand of the one binary, `workriver host --dir <dir>`, which calls
 //! `workriver_sidecar::host::run` with the adapters' table (sidecar.md 14.1.1).
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -171,6 +171,20 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `<data>/lock` opened and taken with one try (2.1): **the one way a data directory is
+/// taken**, by the daemon and by whatever takes it before the daemon starts (the development
+/// build's `claim`). Opened as every lock's file is (`host::lock::open_file`: never through a
+/// link, never with a wait, a regular file, nothing made where a link points); another holder
+/// is "another daemon runs".
+pub fn take_lock(data: &Path) -> anyhow::Result<File> {
+    let lock = workriver_sidecar::host::lock::open_file(&data.join("lock")).context("the data directory's lock cannot be opened")?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => Err(anyhow!("another daemon runs on {} (or a seed writes it)", data.display())),
+        Err(std::fs::TryLockError::Error(e)) => Err(anyhow::Error::new(e).context("the data directory's lock cannot be taken")),
+    }
+}
+
 fn leak<T>(t: T) -> &'static T {
     // The assembly lives as long as the process that runs it (one per process in the product).
     Box::leak(Box::new(t))
@@ -189,10 +203,14 @@ impl Node {
         // The directory keeps others out of everything in it, whatever each file's own mode:
         // no process-wide mask is set, which the harness would inherit in the user's project.
         private_data(&s.data)?;
-        let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(s.data.join("lock")).context("the data directory's lock cannot be opened")?;
-        if let Err(e) = lock.try_lock() {
-            return Err(anyhow!("another daemon runs on {} ({e})", s.data.display()));
-        }
+        // Never through a link: the file locked is the one the daemon names itself in.
+        let lock_path = s.data.join("lock");
+        let lock = take_lock(&s.data)?;
+        // The daemon is a named identity (2.1; 6.0, A2): whatever builds a set of processes to
+        // end reads it here and drops it. Before the listener and anything that could act.
+        workriver_sidecar::host::lock::Holder::me(None)
+            .and_then(|h| h.write(&lock, &lock_path))
+            .context("the daemon's identity cannot be written into its lock")?;
         let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &s.me, &schema).context("the store cannot be opened")?);
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         let instance = Instance::new();

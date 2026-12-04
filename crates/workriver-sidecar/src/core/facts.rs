@@ -112,9 +112,14 @@ impl Core {
             return self.log("the harness said it is up twice".into());
         }
         self.harness = Harness::Up;
-        let (pid, start, pgid, sid) = self.spawned.unwrap_or_default();
+        let (pid, start, pgid, sid, boot) = self.spawned.clone().unwrap_or_default();
         let resumed = self.launch.resume.as_deref() == Some(session.as_str());
-        self.row("launch", json!({"harness": self.launch.harness, "version": version, "model": model, "session": session, "resumed": resumed, "pid": pid, "start": start, "pgid": pgid, "sid": sid}));
+        let mut body = json!({"harness": self.launch.harness, "version": version, "model": model, "session": session, "resumed": resumed, "pid": pid, "start": start, "pgid": pgid, "sid": sid});
+        // Absent when it could not be read: then nothing this generation recorded ties anything.
+        if let Some(boot) = boot {
+            body["boot"] = json!(boot);
+        }
+        self.row("launch", body);
         self.session = Some(session.clone());
         self.model = model.clone();
         self.version = version.clone();

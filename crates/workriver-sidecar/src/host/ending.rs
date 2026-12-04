@@ -1,21 +1,20 @@
-//! Ending the harness's group (sidecar.md 2.8, 6.1 step 4): TERM at the leader's exit or a
-//! moment after the input was closed, KILL a moment after that, all within the forced end.
-//! A machine of its own, with the time and the process table given to it, so a test can run
-//! it on a clock of its own; the loop performs what it returns.
+//! The two moments of an end (sidecar.md 2.8, 6.1 steps 5 and 7): TERM at the leader's exit
+//! or a moment after the input was closed, KILL a moment after that, all within the forced
+//! end. A machine of its own, given the time and whether what it ends is gone, so a test can
+//! run it on a clock of its own; the loop performs what it returns, **on the set of
+//! processes `tied.rs` took, one process a signal: no group is a target** (6.0, A5).
 //!
 //! **Its deadlines are absolute** ([`Ending::next_due`]): they are set when the end begins
 //! and when it signals, and do not move however much the harness writes meanwhile. The end
-//! begins when the close was taken, not when its group is first looked at, so the commits
-//! before it count. **A look that comes late does what is overdue**: TERM and then KILL are
-//! given at the first look at or after their time, KILL no later than the deadline itself,
-//! and a KILL given at a look past the deadline gets one look more before the end finishes.
-//! A group that cannot be listed is not taken for an empty one: the end goes on to its
-//! deadline and then says so ([`Finished::unlisted`]).
+//! begins when the close was taken, not when it is first looked at, so the commits before it
+//! count. **The forced end's deadline is the sidecar's one deadline and never moves**: a close
+//! that joins an end gives what it added moments of its own, inside what is left of it, and
+//! the end finishes at the deadline whatever is still there. **A look that comes late does
+//! what is overdue**: TERM and then KILL are given at the first look at or after their time,
+//! KILL due a look before the deadline at the latest. With no leader to wait for (none was
+//! started, or it was reaped before the close) TERM is due at once.
 
-use std::io;
 use std::time::{Duration, Instant};
-
-use crate::protocol::{CloseOutcome, Process};
 
 /// A close's forced end (6.1, decision 87): 5 s in all...
 pub const CLOSE_ALL: Duration = Duration::from_secs(5);
@@ -23,57 +22,60 @@ pub const CLOSE_ALL: Duration = Duration::from_secs(5);
 pub const CLOSE_TERM: Duration = Duration::from_secs(1);
 /// ...KILL 2 s after that.
 pub const CLOSE_KILL: Duration = Duration::from_secs(2);
-/// How often the group is looked at while it is ended.
+/// How often what is ended is looked at.
 pub const TICK: Duration = Duration::from_millis(50);
 
-/// What the loop does for the machine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Act {
-    /// Signal the harness's group.
-    Signal(libc::c_int),
-    /// The end: reap the leader if it exited, and report.
-    Finish(Finished),
-}
-
-/// How the group was left.
+/// How the end was left; what it ended is the set's to say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Finished {
     /// The leader's exit, if it exited: then it is to be reaped.
     pub leader: Option<String>,
-    /// Members seen and gone.
-    pub ended: Vec<u32>,
-    /// Members still there.
-    pub alive: Vec<u32>,
-    /// The group could not be listed when it was last looked at: what is in `alive` was
-    /// seen before and is not known to be gone.
-    pub unlisted: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct Ending {
     since: Instant,
+    /// The forced end's deadline: set when the end begins, never later.
+    limit: Instant,
     term_at: Instant,
     kill_at: Option<Instant>,
     termed: bool,
     killed: bool,
+    /// Whether there is a leader to wait for.
+    held: bool,
     leader: Option<String>,
-    seen: Vec<u32>,
-    /// The next look at the group.
+    /// The next look.
     next_look: Instant,
-    /// The last listing; none when it failed.
-    last: Option<Vec<u32>>,
 }
 
 impl Ending {
     /// An end begun at `since` (when the close was taken, or the leader's exit seen); TERM is
     /// due `term_after` later at the latest.
     pub fn new(since: Instant, term_after: Duration) -> Ending {
-        Ending { since, term_at: since + term_after, kill_at: None, termed: false, killed: false, leader: None, seen: Vec::new(), next_look: since, last: Some(Vec::new()) }
+        Ending { since, limit: since + CLOSE_ALL, term_at: since + term_after, kill_at: None, termed: false, killed: false, held: true, leader: None, next_look: since }
     }
 
-    /// The forced end's deadline: [`CLOSE_ALL`] after the end began.
+    /// The same end, finished by `by` at the latest (the sidecar's own deadline, when it is
+    /// earlier than the end's).
+    pub fn within(mut self, by: Instant) -> Ending {
+        self.limit = self.limit.min(by);
+        self
+    }
+
+    /// An end with no leader to wait for: none was started, or it was reaped (2.8) before.
+    pub fn without_leader(since: Instant) -> Ending {
+        Ending { held: false, ..Ending::new(since, Duration::ZERO) }
+    }
+
+    /// Whether the leader has exited (or there is none).
+    pub fn leader_gone(&self) -> bool {
+        !self.held || self.leader.is_some()
+    }
+
+    /// The forced end's deadline: [`CLOSE_ALL`] after the end began, or the sidecar's own if
+    /// earlier; a close that joins it does not move it.
     pub fn deadline(&self) -> Instant {
-        self.since + CLOSE_ALL
+        self.limit
     }
 
     /// The leader exited (held unreaped), with how. It is looked at again at once.
@@ -82,10 +84,20 @@ impl Ending {
         self.next_look = self.since.min(self.next_look);
     }
 
-    /// When the loop must call [`Ending::tick`] next, at the latest: an absolute time, the
+    /// A close taken at `since` joins this end (6.1: a close while the end of 2.8 runs adds
+    /// to its set). What it added gets moments of its own, from then: TERM when the leader is
+    /// gone or [`CLOSE_TERM`] after the close, KILL [`CLOSE_KILL`] after that, **all within
+    /// this end's deadline, which the join does not move**. The set gives each moment's
+    /// signal to a process once, so what had it already does not have it again.
+    pub fn join(&mut self, since: Instant) {
+        let since = since.max(self.since);
+        *self = Ending { held: self.held, leader: self.leader.take(), limit: self.limit, ..Ending::new(since, CLOSE_TERM) };
+    }
+
+    /// When the loop must call [`Ending::moment`] next, at the latest: an absolute time, the
     /// same however often it is asked.
     pub fn next_due(&self) -> Instant {
-        let mut due = self.next_look.min(self.since + CLOSE_ALL);
+        let mut due = self.next_look.min(self.limit);
         if !self.termed {
             due = due.min(self.term_at);
         }
@@ -95,66 +107,62 @@ impl Ending {
         due
     }
 
-    /// One look at the group (`leader`'s), with its members as the system lists them now.
-    pub fn tick(&mut self, now: Instant, leader: u32, members: io::Result<Vec<u32>>, stdout_closed: bool) -> Vec<Act> {
-        let mut acts = Vec::new();
+    /// One look: the signals due at it, in order. The loop gives each (the set scanned again
+    /// and signalled), and then asks [`Ending::finish`] with what it reads after them.
+    pub fn moment(&mut self, now: Instant) -> Vec<libc::c_int> {
+        let mut sigs = Vec::new();
         let deadline = self.deadline();
         self.next_look = now + TICK;
-        if !self.termed && (self.leader.is_some() || now >= self.term_at || now >= deadline) {
+        if !self.termed && (self.leader_gone() || now >= self.term_at || now >= deadline.checked_sub(TICK).unwrap_or(deadline)) {
             self.termed = true;
-            self.kill_at = Some((now + CLOSE_KILL).min(deadline));
-            acts.push(Act::Signal(libc::SIGTERM));
+            // A look before the deadline, so that what it ends is seen gone by then.
+            self.kill_at = Some((now + CLOSE_KILL).min(deadline.checked_sub(TICK).unwrap_or(deadline)));
+            sigs.push(libc::SIGTERM);
         }
-        let mut killed_now = false;
         if self.termed && !self.killed && self.kill_at.is_some_and(|k| now >= k) {
             self.killed = true;
-            killed_now = true;
-            acts.push(Act::Signal(libc::SIGKILL));
+            sigs.push(libc::SIGKILL);
         }
-        // A listing that fails is not an empty group: the last one stands, marked unknown.
-        self.last = members.ok().map(|m| m.into_iter().filter(|m| !(*m == leader && self.leader.is_some())).collect());
-        if let Some(members) = &self.last {
-            for m in members {
-                if !self.seen.contains(m) {
-                    self.seen.push(*m);
-                }
-            }
+        sigs
+    }
+
+    /// Whether the end finishes at this look, `gone` read **after** its signals: when
+    /// the leader and everything the set holds are gone and the output is closed; or at the
+    /// deadline, whatever is still there (it is listed `alive`).
+    pub fn finish(&mut self, now: Instant, gone: bool, stdout_closed: bool) -> Option<Finished> {
+        let done = self.leader_gone() && gone && stdout_closed;
+        if !done && now < self.limit {
+            return None;
         }
-        let done = self.leader.is_some() && self.last.as_ref().is_some_and(Vec::is_empty) && stdout_closed;
-        // Past the deadline the end finishes; a KILL given at this very look first gets the
-        // next one, so that what it ended is seen gone.
-        if !done && (now < deadline || killed_now) {
-            return acts;
-        }
-        let mut f = Finished { leader: self.leader.clone(), unlisted: self.last.is_none(), ..Finished::default() };
-        for m in self.seen.iter().filter(|m| **m != leader) {
-            match &self.last {
-                Some(members) if !members.contains(m) => f.ended.push(*m),
-                _ => f.alive.push(*m),
-            }
-        }
-        acts.push(Act::Finish(f));
-        acts
+        Some(Finished { leader: self.leader.clone() })
     }
 }
 
-/// What a finished end reports (6.1 step 7): the group's members, and the leader (`leader`,
-/// started at `leader_start`), in the outcome's three lists. `start_of` reads a member's start
-/// now. The loop and the tests use this one conversion.
-pub fn outcome(f: &Finished, leader: u32, leader_start: Option<u64>, marker: &str, start_of: &dyn Fn(u32) -> Option<u64>) -> CloseOutcome {
-    let proc_of = |pid: u32, start: Option<u64>| Process { pid, start: start.map(|s| s.to_string()).unwrap_or_default(), marker: marker.to_owned() };
-    // A group that could not be listed at the end: what was seen and not known gone cannot
-    // be told, so it is unverifiable, never "ended".
-    let (alive, unverifiable) = if f.unlisted { (Vec::new(), f.alive.clone()) } else { (f.alive.clone(), Vec::new()) };
-    let mut group = CloseOutcome {
-        alive: alive.iter().map(|m| proc_of(*m, start_of(*m))).collect(),
-        ended: f.ended.iter().map(|m| proc_of(*m, None)).collect(),
-        unverifiable: unverifiable.iter().map(|m| proc_of(*m, start_of(*m))).collect(),
-    };
-    if f.leader.is_some() {
-        group.ended.insert(0, proc_of(leader, leader_start));
-    } else {
-        group.alive.insert(0, proc_of(leader, leader_start));
+/// An end driven to its finish on one thread (a start that failed, 2.4): its
+/// moments given to `set` on `table`, each with its rescan; `exited` asked at each look
+/// whether the leader has exited (and how); `wait` sleeps up to the given time and gives the
+/// time after it. It returns by the deadline, whatever the processes do: the outcome, and the
+/// leader's exit if it was seen (only then is it to be reaped).
+/// `began` is when the end began, before its snapshot was taken: the snapshot counts.
+pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::Set, began: Instant, mut exited: impl FnMut() -> Option<String>, mut wait: impl FnMut(Duration) -> Instant) -> (crate::protocol::CloseOutcome, Option<String>) {
+    let mut end = Ending::new(began, Duration::ZERO);
+    let mut exit = None;
+    let mut now = began;
+    loop {
+        if exit.is_none()
+            && let Some(how) = exited()
+        {
+            end.leader_exited(how.clone());
+            exit = Some(how);
+        }
+        for sig in end.moment(now) {
+            set.rescan(table);
+            set.signal(table, sig);
+        }
+        let gone = set.gone(table);
+        if end.finish(Instant::now().max(now), gone, true).is_some() {
+            return (set.outcome(table), exit);
+        }
+        now = wait(end.next_due().saturating_duration_since(now).min(TICK));
     }
-    group
 }

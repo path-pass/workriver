@@ -12,6 +12,7 @@ pub mod ending;
 mod harness;
 pub mod input;
 pub mod lock;
+pub mod tied;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use crate::adapter::Adapter;
 use crate::core::{Core, Effect, Input, Retry, Timer};
 use crate::file::{Step, Tx, Writer};
 use crate::launch::{AGENT_TOKEN, Launch, SIDECAR_TOKEN};
-use crate::protocol::{CloseOutcome, Decoded, FromDaemon};
+use crate::protocol::{Decoded, FromDaemon};
 
 /// Exit status: the instance lock was not taken (2.3).
 pub const EXIT_LOCKED: i32 = 75;
@@ -64,7 +65,7 @@ pub const RECONNECT_FIRST: Duration = Duration::from_millis(250);
 pub const RECONNECT_MOST: Duration = Duration::from_secs(5);
 pub const RECONNECT_SLOW: Duration = Duration::from_secs(60);
 pub use ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM};
-use ending::{Act, Ending};
+use ending::Ending;
 
 /// What the threads and tasks hand to the loop.
 pub(crate) enum Ev {
@@ -89,14 +90,26 @@ pub(crate) enum Ws {
 /// Makes the adapter of a launch's harness.
 pub type Make<'a> = &'a dyn Fn(&Launch) -> Result<Box<dyn Adapter>, String>;
 
-/// Runs the sidecar of the instance directory `dir` and returns its exit status.
-pub fn run(dir: &Path, make: Make) -> i32 {
+/// Runs the sidecar of the instance directory `dir` and returns its exit status. `lock_fd`:
+/// the descriptor of the instance lock it was born holding (`--lock-fd`, 2.2); none when it
+/// was started by hand, and then it opens the lock itself.
+pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
     let log = |s: &str| eprintln!("sidecar {}: {s}", dir.display());
-    // The lock before anything else (2.3).
-    let lock = match lock::take(dir, || log("the instance lock is held: trying again")) {
+    // Its children kept waitable until it reaps them, before it starts anything (A3): a
+    // harness the system reaped by itself could have its number taken before a signal.
+    if let Err(e) = crate::process::keep_children() {
+        log(&format!("{e}: nothing is started"));
+        return EXIT_LAUNCH;
+    }
+    // The lock before anything else, once (2.3).
+    let lock = match lock_fd.map_or_else(|| lock::try_once(dir), |fd| lock::adopt(dir, fd)) {
         Ok(l) => l,
         Err(lock::Refused::Held) => {
             log("the instance lock is held by another process");
+            return EXIT_LOCKED;
+        }
+        Err(lock::Refused::NotTheLock(e)) => {
+            log(&e);
             return EXIT_LOCKED;
         }
         Err(lock::Refused::Directory(e)) => {
@@ -111,6 +124,12 @@ pub fn run(dir: &Path, make: Make) -> i32 {
             return EXIT_LAUNCH;
         }
     };
+    // Who holds the lock, written into its file (2.3, item 2): the one record by which
+    // anything else may call a process the sidecar of this agent (6.0, A1).
+    if let Err(e) = lock::Holder::me(Some(launch.generation)).and_then(|h| h.write(lock.file(), &dir.join("lock"))) {
+        log(&format!("who holds the lock cannot be written into it: {e}"));
+        return EXIT_LAUNCH;
+    }
     let sidecar_token = std::env::var(SIDECAR_TOKEN).unwrap_or_default();
     let agent_token = std::env::var(AGENT_TOKEN).unwrap_or_default();
     // SAFETY: no other thread runs yet; nothing reads the environment concurrently.
@@ -170,6 +189,7 @@ pub fn run(dir: &Path, make: Make) -> i32 {
         harness: None,
         stdout_closed: false,
         ending: None,
+        set: None,
         inputs: VecDeque::new(),
         began: std::time::Instant::now(),
         shutdown_by: None,
@@ -202,6 +222,8 @@ struct Host {
     /// The harness's output reached its end: its last lines are read.
     stdout_closed: bool,
     ending: Option<Ending>,
+    /// What the end under way signals (6.1 step 3; 2.8): one process a signal.
+    set: Option<crate::process::set::Set>,
     inputs: VecDeque<Input>,
     /// When the input being handled was taken: a close's forced end counts from it, so the
     /// commits before the end are within it (6.1).
@@ -278,11 +300,20 @@ impl Host {
             Ev::Stderr(s) => self.inputs.push_back(Input::Stderr(s)),
             Ev::StdoutClosed => self.stdout_closed = true,
             Ev::LeaderExited(status) => {
-                // The harness died (2.8) or a close's end reached it: its group is
-                // signalled while the leader is held unreaped.
-                self.shutdown_by.get_or_insert(Instant::now() + CLOSE_ALL);
-                let e = self.ending.get_or_insert_with(|| Ending::new(std::time::Instant::now(), Duration::ZERO));
-                e.leader_exited(status);
+                // The harness died (2.8) or a close's end reached it. With no end under way it
+                // died by itself: the members of its group, taken now while the leader is held
+                // unreaped, are ended, each by a signal of its own.
+                let now = std::time::Instant::now();
+                let by = self.shutdown_by.get_or_insert(Instant::from_std(now + CLOSE_ALL)).into_std();
+                if self.ending.is_none() {
+                    let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
+                    let daemon = tied::reader(None, &self.launch, by);
+                    self.set = Some(tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Died, None, by)));
+                    self.ending = Some(Ending::new(now, Duration::ZERO).within(by));
+                }
+                if let Some(e) = &mut self.ending {
+                    e.leader_exited(status);
+                }
             }
             Ev::InputFailed(e) => {
                 self.log(&e);
@@ -371,7 +402,7 @@ impl Host {
     fn perform(&mut self, e: Effect) {
         match e {
             Effect::Commit(mut tx) => {
-                processes_of_tools(&mut tx);
+                processes_of_tools(&mut tx, self.harness.as_ref().map(|h| h.pid));
                 let step = self.step_of(&tx);
                 if let Some(s) = step {
                     self.point(&format!("before:{s}"));
@@ -424,9 +455,9 @@ impl Host {
             }
             Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.agent_token, self.tx.clone(), self.fail.as_deref()) {
                 Ok(h) => {
-                    let (pid, start) = (h.pid, h.start);
+                    let (pid, start, boot) = (h.pid, h.start, h.boot.clone());
                     self.harness = Some(h);
-                    self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid });
+                    self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid, boot });
                 }
                 Err((reason, group)) => self.inputs.push_back(Input::SpawnFailed { reason, group }),
             },
@@ -439,12 +470,30 @@ impl Host {
                 }
             }
             Effect::EndHarness => {
-                self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
+                // The sidecar's one deadline: the snapshot, the end and its exit all within it.
+                let by = self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL).into_std();
+                // The snapshot first, before the harness's input is closed, with the ties that
+                // are certain now (6.1 step 3): the tree only while the leader lives, its
+                // session while it is held; once it is reaped, or none was started, the two
+                // markers alone. A close while the end of 2.8 runs adds to that end's set.
+                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.leader_gone());
+                let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
+                // One read of the daemon's identity per end: a close that joins the end under way
+                // reads by that end's reader (6.0, A2).
+                let daemon = tied::reader(self.set.as_ref(), &self.launch, by);
+                let snap = tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, self.core.second_marker(), by));
+                match &mut self.set {
+                    Some(set) => set.join(snap),
+                    None => self.set = Some(snap),
+                }
                 if let Some(h) = &mut self.harness {
                     h.close_input();
                 }
-                if self.ending.is_none() {
-                    self.ending = Some(Ending::new(self.began, CLOSE_TERM));
+                match &mut self.ending {
+                    // What the close added gets moments of its own, from the close, within the
+                    // end's deadline, which the join does not move.
+                    Some(e) => e.join(self.began),
+                    None => self.ending = Some(if self.harness.is_some() { Ending::new(self.began, CLOSE_TERM) } else { Ending::without_leader(self.began) }.within(by)),
                 }
             }
             Effect::Reconnect(r) => {
@@ -463,34 +512,35 @@ impl Host {
         }
     }
 
-    /// The group of an ending harness: TERM, then KILL, then the leader reaped (2.8, 6.1).
+    /// The end under way: at each moment the set is scanned again for its markers and
+    /// signalled, one process a signal (TERM, then KILL); then the leader is reaped and the
+    /// outcome is the set's (2.8, 6.1 steps 5 to 7).
     fn tick_ending(&mut self, now: Instant) {
-        let Some(h) = &mut self.harness else {
-            // Nothing was started: nothing to end.
-            let left = self.ending.take().map(|e| e.deadline().saturating_duration_since(now.into_std())).unwrap_or(CLOSE_ALL);
-            self.inputs.push_back(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left });
-            return;
-        };
-        let pid = h.pid;
-        let e = self.ending.as_mut().expect("ending");
-        let left = e.deadline().saturating_duration_since(now.into_std());
-        let acts = e.tick(now.into_std(), pid, crate::process::members(pid), self.stdout_closed);
-        for act in acts {
-            match act {
-                Act::Signal(sig) => {
-                    let _ = crate::process::signal_group(pid, sig);
-                }
-                Act::Finish(f) => {
-                    let group = ending::outcome(&f, pid, h.start, &self.launch.marker, &crate::process::start);
-                    if f.leader.is_some() {
-                        let _ = h.child.wait();
-                        self.harness = None;
-                    }
-                    self.ending = None;
-                    self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted: f.unlisted, left });
-                    return;
-                }
+        let Some(e) = self.ending.as_mut() else { return };
+        let by = e.deadline();
+        // Every read of this end bounded by its one deadline (6.1 step 5).
+        let table = crate::process::Until(by);
+        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, None, by)));
+        for sig in e.moment(now.into_std()) {
+            set.rescan(&table);
+            set.signal(&table, sig);
+        }
+        // Decided on what is read after this look's signals. With no harness there is
+        // no output to wait for.
+        let gone = set.gone(&table);
+        // Finished on the time after this look's work, never the time it began at.
+        if let Some(f) = e.finish(std::time::Instant::now(), gone, self.stdout_closed || self.harness.is_none()) {
+            let group = set.outcome(&table);
+            let left = e.deadline().saturating_duration_since(std::time::Instant::now());
+            if f.leader.is_some()
+                && let Some(h) = self.harness.take()
+            {
+                h.reap();
             }
+            self.ending = None;
+            self.set = None;
+            let unlisted = !group.incomplete.is_empty();
+            self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left });
         }
     }
 
@@ -604,16 +654,139 @@ fn jitter(d: Duration) -> Duration {
     Duration::from_nanos(n % (d.as_nanos() as u64 / 4 + 1))
 }
 
-/// A command's process in a `tool` row (4.3, decision 97): the adapter gives `pid`; its start
-/// time and session are read here, when the row is written, from the system (the core reads
-/// none). Absent when the process is already gone or cannot be read.
-fn processes_of_tools(tx: &mut Tx) {
+/// A command's process in a `tool` row (4.3, decision 97): the adapter gives `pid`; its
+/// start time, its session and its session's leader's start are read here, when the row is
+/// written (the core reads none), **and only when that process is then under the harness by
+/// the parent walk** (the harness lives, so the walk is certain): a number reused between the
+/// frame and the read would otherwise put another process's session into the record. `leader`
+/// only when the leader could be read, followed by a second read of the session that gives
+/// the same. A row may have `pid` alone.
+fn processes_of_tools(tx: &mut Tx, harness: Option<u32>) {
+    use crate::process::{System, Table};
     for r in tx.rows.iter_mut().filter(|r| r.kind == "tool") {
         let Some(pid) = r.body.get("pid").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok()) else { continue };
-        let Some(start) = crate::process::start(pid) else { continue };
-        r.body["start"] = serde_json::json!(start);
-        if let Some(sid) = crate::process::session(pid) {
-            r.body["sid"] = serde_json::json!(sid);
+        let Some(harness) = harness else { continue };
+        let Some(row) = under(&System, pid, harness) else { continue };
+        r.body["start"] = serde_json::json!(row.start);
+        r.body["sid"] = serde_json::json!(row.session);
+        let leader = match System.row(row.session) {
+            Ok(Some(l)) if !l.exited => Some(l.start),
+            _ => None,
+        };
+        // The session read again: the same, so the leader read is that session's.
+        let again = matches!(System.row(pid), Ok(Some(x)) if x.start == row.start && x.session == row.session);
+        if let (Some(leader), true) = (leader, again) {
+            r.body["leader"] = serde_json::json!(leader);
         }
+    }
+}
+
+/// The row of `pid` when it stands under `harness` by the parent walk of 6.1 step 3: each
+/// link taken with its start and read again after its child, the same process still.
+pub(crate) fn under(table: &dyn crate::process::Table, pid: u32, harness: u32) -> Option<crate::process::Row> {
+    let first = table.row(pid).ok()??;
+    if first.exited || !first.mine || pid == harness {
+        return None;
+    }
+    let mut links = vec![first.clone()];
+    let mut parent = first.parent;
+    for _ in 0..64 {
+        if parent == harness {
+            // Every link read again after its child: the same process, so the child is its.
+            let same = links.iter().all(|l| matches!(table.row(l.pid), Ok(Some(r)) if r.start == l.start && !r.exited && r.parent == l.parent));
+            return same.then_some(first);
+        }
+        if parent <= 1 {
+            return None;
+        }
+        let r = table.row(parent).ok()??;
+        parent = r.parent;
+        links.push(r);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::process::Identity;
+
+    /// A host of the instance directory `dir` as `run` makes it, with the fake adapter and no
+    /// harness, connection or loop: its events and effects are called by the test.
+    fn host(dir: &Path) -> Host {
+        let launch: Launch = serde_json::from_value(serde_json::json!({
+            "protocol": 1, "agent": "a1", "generation": 1, "role": "worker", "name": "a", "harness": "fake",
+            "harness_path": "unused", "dir": dir, "approvals": "", "daemon": "ws://127.0.0.1:9/api/sidecar",
+            "home": dir, "port": 9, "path": "", "marker": "a1/1/host-test"
+        }))
+        .unwrap();
+        let (writer, loaded) = Writer::open(&dir.join("output.sqlite"), launch.generation).unwrap();
+        let core = Core::new(launch.clone(), Box::new(crate::testing::fake::Fake::default()), loaded);
+        let (tx, rx) = unbounded_channel();
+        Host {
+            dir: dir.to_path_buf(),
+            launch,
+            core,
+            writer,
+            sidecar_token: String::new(),
+            agent_token: String::new(),
+            fail: None,
+            target: None,
+            tx,
+            rx,
+            conn: 0,
+            ws: None,
+            retry: RECONNECT_FIRST,
+            reconnect_at: None,
+            timers: Vec::new(),
+            harness: None,
+            stdout_closed: false,
+            ending: None,
+            set: None,
+            inputs: VecDeque::new(),
+            began: std::time::Instant::now(),
+            shutdown_by: None,
+            exit: None,
+        }
+    }
+
+    /// One read of the daemon's identity per end (6.0, A2), through the host itself: the
+    /// harness's own death starts the end of 2.8, whose read of `<data>/lock` hangs past its
+    /// share; a close then joins that end, and starts no second read of the file while the
+    /// first hangs; once it has ended, the next read is a fresh one.
+    #[test]
+    fn a_close_joining_the_hosts_end_starts_no_second_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let (calls, finished, release) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (c, f, g) = (calls.clone(), finished.clone(), release.clone());
+        let named = Identity { pid: 1_000_000, start: 1, boot: "b".into() };
+        let answer = named.clone();
+        tied::tests::read_file_by(&dir.join("lock"), Arc::new(move || {
+            if c.fetch_add(1, Ordering::SeqCst) == 0 {
+                while !g.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            f.fetch_add(1, Ordering::SeqCst);
+            Ok(answer.clone())
+        }));
+        let mut h = host(&dir);
+        h.event(Ev::LeaderExited("exit status: 0".into()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the end's scan reads the daemon once");
+        h.began = std::time::Instant::now();
+        h.perform(Effect::EndHarness);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the joining close started a second read while the first hung");
+        release.store(true, Ordering::SeqCst);
+        let stop = std::time::Instant::now() + Duration::from_secs(2);
+        while finished.load(Ordering::SeqCst) < 1 && std::time::Instant::now() < stop {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let by = std::time::Instant::now() + Duration::from_secs(2);
+        assert_eq!(h.set.as_ref().unwrap().daemon().now_by(Some(by)), Ok(named), "a fresh read once the first has ended");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }

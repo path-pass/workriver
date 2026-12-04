@@ -2,10 +2,11 @@
 //! 2.2): never through a link and never with a wait; `launch.json` and `sidecar.log`.
 
 use std::ffi::CString;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::path::PathBuf;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 
 use workriver_sidecar::launch as wl;
 use workriver_sidecar::protocol::PROTOCOL;
@@ -14,6 +15,56 @@ use super::Sidecars;
 use crate::access::Role;
 use crate::agents::runtime::Launch;
 use crate::projects::Approvals;
+
+/// The file in a data directory that keeps its tag (6.2).
+const TAG: &str = "tag";
+
+/// The data directory `data`'s tag for the marker (sidecar.md 6.2): 12 hexadecimal digits,
+/// random, made once by whoever holds `<data>/lock` and kept in `<data>/tag`. Never a constant
+/// and never of anything two directories can share (two seeds of one seed name one machine),
+/// so two data directories never take each other's processes by their marker. Read; or, when
+/// the directory has none, made and written whole (a file of its own beside it, renamed over
+/// the name). Its caller holds the directory's lock.
+pub fn tag(data: &Path) -> Result<String, String> {
+    if let Some(t) = read_tag(data)? {
+        return Ok(t);
+    }
+    let mut b = [0u8; 6];
+    crate::ids::random(&mut b);
+    let t = crate::ids::hex(&b);
+    let (tmp, path) = (data.join(format!("{TAG}.new")), data.join(TAG));
+    let written = match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+    .and_then(|()| OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&tmp))
+    .and_then(|mut f| f.write_all(t.as_bytes()).and_then(|()| f.sync_all()))
+    .and_then(|()| std::fs::rename(&tmp, &path));
+    written.map_err(|e| format!("{} cannot be written: {e}", path.display()))?;
+    Ok(t)
+}
+
+/// The tag `data` keeps (6.2), read without its lock; none when it keeps none. One that is
+/// not a regular file or not 12 hexadecimal digits is an error, never a tag.
+pub fn read_tag(data: &Path) -> Result<Option<String>, String> {
+    use std::io::Read as _;
+    let path = data.join(TAG);
+    let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{} cannot be opened: {e}", path.display())),
+    };
+    if !file.metadata().map_err(|e| format!("{} cannot be read: {e}", path.display()))?.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    let mut text = String::new();
+    file.take(64).read_to_string(&mut text).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    let t = text.trim();
+    if t.len() != 12 || !t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(format!("{} holds no tag", path.display()));
+    }
+    Ok(Some(t.to_string()))
+}
 
 /// `sidecar.log` is moved aside when it is over this (2.2).
 const LOG_MOST: u64 = 10 * 1024 * 1024;

@@ -1,5 +1,7 @@
 //! Processes as the system describes them: carried from the hosted runtime's close
-//! (sidecar.md 13: the `WNOWAIT` hold, the group's members, the signals).
+//! (sidecar.md 13: the `WNOWAIT` hold), and rule A of sidecar.md 6.0, under which no group
+//! is ever signalled: the table ([`table`]), the set and its one send ([`set`]), and, under
+//! `testing`, a table a test scripts ([`scripted`]).
 //!
 //! **A process's start** ([`start`]) is what `harness.json`'s `start` and a `tool` row's
 //! `start` hold **[one-way]**: an integer in the system's own measure, microseconds since
@@ -8,6 +10,126 @@
 //! it so, never otherwise (2.6, D3).
 
 use std::io;
+
+pub mod set;
+pub mod table;
+#[cfg(any(test, feature = "testing"))]
+pub mod scripted;
+#[cfg(test)]
+mod tests;
+
+pub use table::{Env, FileId, Holds, Identity, Row, System, Table, Until, Var, boot};
+
+/// A child this process holds, and whether it still holds it (6.0, A1 "we made it"; A3):
+/// running, exited and held unreaped (its pid names nothing else), reaped (its pid is
+/// nobody's), or lost (a wait for it failed). **Every reap and every signal to the child take
+/// its one lock**, so a signal is never sent to a pid that a wait reaped meanwhile. Clones
+/// share it. **Its pid is a fact only while it is held** ([`ChildHold::live`]): what the
+/// pid ties (its group, its session, the parent chain under it, where a chain stops short of
+/// the daemon) is read only under a [`Live`].
+#[derive(Clone, Debug)]
+pub struct ChildHold {
+    pid: u32,
+    state: std::sync::Arc<std::sync::Mutex<ChildState>>,
+}
+
+/// Where a held child stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildState {
+    Running,
+    /// It exited and is held unreaped.
+    Exited,
+    /// It was reaped: never signalled, and its pid ties nothing.
+    Reaped,
+    /// A wait for it failed (A4: a failed read is never an answer): nothing says it exited,
+    /// and nothing says its pid is still its own. Never signalled, its pid ties nothing, and
+    /// its end is not known: it is `unverifiable`, never `ended`.
+    Lost,
+}
+
+/// The held child's pid while it is a fact: its lock taken, and the child running or
+/// exited and unreaped. No reap happens while a `Live` is had, so the pid, and its group's
+/// and session's numbers, are the child's for as long as it is had. Only [`ChildHold::live`]
+/// makes one.
+pub struct Live<'a> {
+    pid: u32,
+    state: std::sync::MutexGuard<'a, ChildState>,
+}
+
+impl Live<'_> {
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Whether it still runs (it has not exited).
+    pub fn running(&self) -> bool {
+        *self.state == ChildState::Running
+    }
+}
+
+impl ChildHold {
+    /// A child just started, running.
+    pub fn new(pid: u32) -> ChildHold {
+        ChildHold { pid, state: std::sync::Arc::new(std::sync::Mutex::new(ChildState::Running)) }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// The lock every reap and every signal to the child takes.
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, ChildState> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Where it stands now.
+    pub fn state(&self) -> ChildState {
+        *self.lock()
+    }
+
+    /// Whether its pid is still its own: running, or exited and held.
+    pub fn held(&self) -> bool {
+        matches!(self.state(), ChildState::Running | ChildState::Exited)
+    }
+
+    /// Its pid as a fact, under its lock, while it is held; none once it is reaped or lost.
+    pub fn live(&self) -> Option<Live<'_>> {
+        let state = self.lock();
+        matches!(*state, ChildState::Running | ChildState::Exited).then_some(Live { pid: self.pid, state })
+    }
+}
+
+/// Makes this process keep its children waitable until it reaps them (6.0, A3: a held
+/// child's pid is its own only while it is unreaped, and a child the system reaps by itself
+/// may have its number taken before a signal): SIGCHLD ignored is set back to its default,
+/// `SA_NOCLDWAIT` is cleared, and the action is read again. Why not, when it cannot be read,
+/// set, or does not hold after: then nothing may be started.
+pub fn keep_children() -> Result<(), String> {
+    let read = || {
+        // SAFETY: reads this process's action for SIGCHLD into a zeroed struct.
+        let mut a: libc::sigaction = unsafe { std::mem::zeroed() };
+        if unsafe { libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut a) } != 0 {
+            return Err(format!("the action for SIGCHLD cannot be read: {}", io::Error::last_os_error()));
+        }
+        Ok(a)
+    };
+    let reaps = |a: &libc::sigaction| a.sa_sigaction == libc::SIG_IGN || a.sa_flags & libc::SA_NOCLDWAIT != 0;
+    let mut a = read()?;
+    if reaps(&a) {
+        if a.sa_sigaction == libc::SIG_IGN {
+            a.sa_sigaction = libc::SIG_DFL;
+        }
+        a.sa_flags &= !libc::SA_NOCLDWAIT;
+        // SAFETY: sets this process's action for SIGCHLD from a struct read just before.
+        if unsafe { libc::sigaction(libc::SIGCHLD, &a, std::ptr::null_mut()) } != 0 {
+            return Err(format!("the action for SIGCHLD cannot be set: {}", io::Error::last_os_error()));
+        }
+    }
+    if reaps(&read()?) {
+        return Err("this process still lets the system reap its children (SIGCHLD ignored or SA_NOCLDWAIT)".into());
+    }
+    Ok(())
+}
 
 /// When process `pid` of this account started, in the system's own measure (microseconds
 /// on macOS, from boot on Linux); none if it is not this account's or not there.
@@ -187,54 +309,72 @@ pub fn session(pid: u32) -> Option<u32> {
     u32::try_from(sid).ok().filter(|s| *s > 0)
 }
 
-/// The members of process group `group`.
-#[cfg(target_os = "macos")]
-pub fn members(group: u32) -> io::Result<Vec<u32>> {
-    use libproc::processes::{ProcFilter, pids_by_type};
-    pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group })
+/// How the wait for a held child ended.
+#[derive(Debug)]
+pub enum Waited<G> {
+    /// It exited and is still held, unreaped (`WNOWAIT`): its pid names nothing else.
+    Held(String),
+    /// The wait that took a stop's report reaped it after all, under the caller's hold `G`.
+    Reaped(String, G),
 }
 
-#[cfg(target_os = "linux")]
-pub fn members(group: u32) -> io::Result<Vec<u32>> {
-    use procfs::process::all_processes;
-    let processes = all_processes().map_err(io::Error::other)?;
-    Ok(processes
-        .filter_map(Result::ok)
-        .filter_map(|process| {
-            let stat = process.stat().ok()?;
-            (stat.pgrp == group as i32).then_some(stat.pid as u32)
-        })
-        .collect())
+/// Whether `pid`, a child of this process, has exited, without waiting and without reaping
+/// it (`WNOWAIT`): how, if it has. A stop or a continue is no exit.
+pub fn exited(pid: u32) -> io::Result<Option<String>> {
+    loop {
+        // SAFETY: waitid writes a siginfo_t to an initialized, valid pointer.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG) } == -1 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(e);
+        }
+        // SAFETY: si_pid and si_status are valid for a child's report; zero: nothing to report.
+        let (code, status) = (info.si_code, unsafe { info.si_status() });
+        if unsafe { info.si_pid() } == 0 || matches!(code, libc::CLD_STOPPED | libc::CLD_CONTINUED | libc::CLD_TRAPPED) {
+            return Ok(None);
+        }
+        return Ok(Some(ended(code, status)));
+    }
+}
+
+/// How a child ended, from what `waitid` reported.
+fn ended(code: libc::c_int, status: libc::c_int) -> String {
+    if code == libc::CLD_EXITED { format!("exited with status {status}") } else { format!("ended by signal {status}") }
 }
 
 /// Waits until `pid`, a child of this process, exits, and leaves it unreaped (`WNOWAIT`):
-/// while it is held, its group's id cannot be taken by another. Returns how it ended.
-pub fn wait_held(pid: u32) -> io::Result<String> {
+/// while it is held its pid, and its group's and session's numbers, cannot be another's.
+///
+/// macOS reports a stop or a continue to a wait that asked for exits only: a stopped child
+/// has not exited. That report is taken by a wait that asks for no exit, under `hold` (the
+/// caller's lock, the one its signals to the child take), since that wait may reap a child
+/// that exited meanwhile: then [`Waited::Reaped`] gives the hold back, still taken.
+pub fn wait_exit<G>(pid: u32, mut hold: impl FnMut() -> G) -> io::Result<Waited<G>> {
     loop {
         // SAFETY: waitid writes a siginfo_t to an initialized, valid pointer.
-        let info = unsafe {
-            let mut info: libc::siginfo_t = std::mem::zeroed();
-            if libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) == -1 {
-                let e = io::Error::last_os_error();
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(e);
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == -1 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
             }
-            info
-        };
-        // SAFETY: si_status and si_code are valid for a WEXITED result.
-        let (code, status) = unsafe { (info.si_code, info.si_status()) };
-        return Ok(if code == libc::CLD_EXITED { format!("exited with status {status}") } else { format!("ended by signal {status}") });
+            return Err(e);
+        }
+        // SAFETY: si_status is valid for a child's report.
+        let (code, status) = (info.si_code, unsafe { info.si_status() });
+        if !matches!(code, libc::CLD_STOPPED | libc::CLD_CONTINUED | libc::CLD_TRAPPED) {
+            return Ok(Waited::Held(ended(code, status)));
+        }
+        let guard = hold();
+        let mut taken: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: as above; it asks for no exit and does not block.
+        unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut taken, libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG) };
+        if matches!(taken.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
+            // SAFETY: `taken` was filled by `waitid` for a child's exit.
+            return Ok(Waited::Reaped(ended(taken.si_code, unsafe { taken.si_status() }), guard));
+        }
     }
-}
-
-/// Signals process group `group`. The caller still holds the group's leader unreaped.
-pub fn signal_group(group: u32, sig: libc::c_int) -> io::Result<()> {
-    // SAFETY: a negative pid addresses only the group with that id.
-    if unsafe { libc::kill(-(group as libc::pid_t), sig) } == 0 {
-        return Ok(());
-    }
-    let e = io::Error::last_os_error();
-    if e.raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(e) }
 }
