@@ -69,6 +69,11 @@ export function stats(xs: number[]) {
   return { n: s.length, p50: Math.round(at(0.5) * 10) / 10, p95: Math.round(at(0.95) * 10) / 10, max: Math.round(s[s.length - 1]! * 10) / 10 }
 }
 
+/** Which tier a p95 met (perf.md 2): the aim, only the blocking one, or none. */
+export function met(p95: number, tiers: { aim: number; blocking: number }): 'aim' | 'blocking' | 'missed' {
+  return p95 <= tiers.aim ? 'aim' : p95 <= tiers.blocking ? 'blocking' : 'missed'
+}
+
 /** One line of the report (JSON lines), with the browser and the data it ran on. */
 export function report(entry: Record<string, unknown>) {
   mkdirSync(OUT, { recursive: true })

@@ -5,13 +5,17 @@
 // - Item 3, a click on the intent's row → its channel usable: the list's mount (its first
 //   messages drawn, `chat:mount`) and its bottom alignment (`chat:bottom`) reported apart, with
 //   the request's own time; the end asserted on the DOM: the newest message drawn at the bottom.
-// - Item 11, paging up 50: the list scrolled to its top → the older page drawn above
-//   (`chat:older`), the anchor holding: the message that was first stays at the top of the view.
-// - Item 12, 10 s of scrolling up the channel from its newest, older pages coming in on the way.
+// - Item 11, paging up 50: the list scrolled to its top → the older page in the list and the
+//   anchor at its place, both; the anchor (the message that was first, at the top of the view)
+//   is watched on every frame of the wait and ten frames after.
+// - Item 12, 10 s of scrolling up the channel from its newest, older pages coming in on the
+//   way: every frame interval, the first included, and every 1 s window starting at a frame;
+//   3 warm-ups and 50 samples.
+// A missed blocking tier fails the script; the aim is reported.
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { idleShare, report, samples, settledPage, stats, target } from './measure'
+import { idleShare, met, report, samples, settledPage, stats, target } from './measure'
 
 interface Long {
   project: string
@@ -67,6 +71,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => t.stop())
 
 const scroller = '[data-conversation-list] [data-virtuoso-scroller]'
+
+/** The tiers (perf.md 2), in ms at p95. */
+const ITEM_3 = { aim: 200, blocking: 500 }
+const ITEM_11 = { aim: 300, blocking: 1000 }
 
 /** The page signed in, at the long intent's project with `perf=1`. */
 async function open(page: Page) {
@@ -163,99 +171,136 @@ test('item 3: open the long channel (a click on its intent → usable), mount an
     click_to_mount_ms: stats(s.map(x => x.mount)),
     click_to_bottom_mark_ms: stats(s.map(x => x.bottom)),
     click_to_aligned_ms: stats(s.map(x => x.aligned)),
-    tiers_ms: { aim: 200, blocking: 500 },
+    tiers_ms: ITEM_3,
+    met: met(stats(s.map(x => x.aligned)).p95, ITEM_3),
   })
+  // The blocking tier fails the script; the aim is reported.
+  expect(stats(s.map(x => x.aligned)).p95).toBeLessThanOrEqual(ITEM_3.blocking)
 })
 
 test('item 11: paging up 50 (the top reached → the older page drawn, the anchor holding)', async ({ page, browserName }) => {
   await open(page)
   await channel(page)
-  const moved: number[] = []
-  const rests: number[] = []
+  const off: number[] = []
   // 50 samples and 3 warm-ups, as many as the channel has pages above its first (all on `year`).
   const n = Math.min(50, Math.floor(long.messages / 50) - 4)
   const xs = await samples(n, async () => {
     const r = await page.evaluate(async sel => {
       const s = document.querySelector<HTMLElement>(sel)!
       const list = s.closest<HTMLElement>('[data-conversation-list]')!
-      const held = Number(list.dataset.count)
-      performance.clearMarks('chat:older')
-      // The anchor: the list's first message, which the top shows once scrolled there; with the
-      // older page above it, it stays at the top of the view.
-      const id = list.dataset.first!
+      const [held, first] = [Number(list.dataset.count), list.dataset.first!]
+      // The anchor: the list's first message, which the top shows once scrolled there; with
+      // the older page above it, it stays at the top of the view.
+      const where = () => {
+        const a = s.querySelector<HTMLElement>(`[data-message="${first}"]`)
+        return a ? Math.abs(a.getBoundingClientRect().top - s.getBoundingClientRect().top) : Infinity
+      }
+      const frame = () => new Promise<number>(ok => requestAnimationFrame(ok))
       const t0 = performance.now()
       s.scrollTop = 0
-      const deadline = t0 + 10_000
-      await new Promise<void>((ok, fail) => {
-        const check = () =>
-          performance.getEntriesByName('chat:older').length && Number(list.dataset.count) > held
-            ? ok()
-            : performance.now() > deadline
-              ? fail(new Error('no older page drawn within 10 s'))
-              : requestAnimationFrame(check)
-        check()
-      })
-      const drawn = performance.getEntriesByName('chat:older')[0]!.startTime - t0
-      // Where the anchor is, frame by frame, for ten frames: its largest move and where it ends
-      // (gone from the drawn rows is a move past the view: the view's height).
-      const offsets: number[] = []
-      for (let f = 0; f < 10; f++) {
-        await new Promise(ok => requestAnimationFrame(ok))
-        const a = s.querySelector<HTMLElement>(`[data-message="${id}"]`)
-        offsets.push(a ? Math.abs(a.getBoundingClientRect().top - s.getBoundingClientRect().top) : s.clientHeight)
+      // Every frame from the trigger: how far the anchor is from its place. The end: the first
+      // frame at which the older page is in the list (its first message is another, before)
+      // and the anchor is at its place; then ten frames more, the anchor still watched.
+      let worst = 0
+      let drawn = NaN
+      for (let after = -1; after < 10; ) {
+        const now = await frame()
+        const at = where()
+        worst = Math.max(worst, at)
+        if (after >= 0) after++
+        else if (list.dataset.first !== first && Number(list.dataset.count) > held && at <= 1) {
+          drawn = now - t0
+          after = 0
+        }
+        if (now - t0 > 10_000) throw new Error('no older page drawn with the anchor at its place within 10 s')
       }
-      return { drawn, added: Number(list.dataset.count) - held, moved: Math.max(...offsets), rests: offsets[offsets.length - 1]! }
+      return { drawn, added: Number(list.dataset.count) - held, worst }
     }, scroller)
     expect(r.added).toBe(50)
-    // The anchor holds: once the page is drawn and measured, the first message is where it was.
-    expect(r.rests).toBeLessThanOrEqual(1)
-    moved.push(r.moved)
-    rests.push(r.rests)
-    // The page settles (Virtuoso measures what came) before the next.
+    off.push(r.worst)
+    // The page settles (the list measures what came) before the next.
     await page.waitForTimeout(300)
     return r.drawn
   })
+  const ms = stats(xs)
   report({
-    item: '11 paging up 50 (top reached → the older page drawn)',
+    item: '11 paging up 50 (trigger → the older page in the list and the anchor at its place)',
     browser: browserName,
     data: t.data,
-    ms: stats(xs),
-    anchor_largest_move_px: stats(moved.slice(3)),
-    anchor_at_rest_px: stats(rests.slice(3)),
-    tiers_ms: { aim: 300, blocking: 1000 },
+    ms,
+    anchor_off_any_frame_px: stats(off.slice(3)),
+    tiers_ms: ITEM_11,
+    met: met(ms.p95, ITEM_11),
   })
+  // The anchor holds on every frame of every sample; the blocking tier fails the script.
+  expect(Math.max(...off.slice(3))).toBeLessThanOrEqual(1)
+  expect(ms.p95).toBeLessThanOrEqual(ITEM_11.blocking)
 })
 
-test('item 12 on the long channel: 10 s of scrolling up from its newest', async ({ page, browserName }) => {
-  await open(page)
-  await channel(page)
-  const r = await page.evaluate(async sel => {
+/**
+ * One 10 s scroll up the channel from its newest, 24 px a frame: every frame interval, the
+ * first included, and the frames of every 1 s window, one starting at each frame (perf.md 2,
+ * item 12: "over any 1 s window").
+ */
+function scroll(page: Page) {
+  return page.evaluate(async sel => {
     const s = document.querySelector<HTMLElement>(sel)!
     const list = s.closest<HTMLElement>('[data-conversation-list]')!
     const held = Number(list.dataset.count)
-    const frames: number[] = []
-    let last = performance.now()
-    const end = last + 10_000
+    const ends: number[] = []
+    const t0 = performance.now()
     await new Promise<void>(ok => {
       const step = (now: number) => {
-        frames.push(now - last)
-        last = now
+        ends.push(now - t0)
         s.scrollTop -= 24
-        if (now < end) requestAnimationFrame(step)
+        if (now - t0 < 10_000) requestAnimationFrame(step)
         else ok()
       }
       requestAnimationFrame(step)
     })
-    let worst = Infinity
-    let at = 0
-    const ends: number[] = []
-    for (const f of frames) ends.push((at += f))
-    for (let w = 0; w + 1000 <= at; w += 100) worst = Math.min(worst, ends.filter(x => x > w && x <= w + 1000).length)
-    const rest = frames.slice(1)
-    return { frames: frames.length, max: Math.round(Math.max(...rest) * 10) / 10, over17: rest.filter(f => f > 17.5).length, over25: rest.filter(f => f > 25).length, over100: rest.filter(f => f > 100).length, worstFps: worst, pagesRead: (Number(list.dataset.count) - held) / 50 }
+    const frames = ends.map((e, k) => e - (k === 0 ? 0 : ends[k - 1]!))
+    // Every window [start, start + 1 s] within the run, starting at the trigger and at each frame.
+    let fewest = Infinity
+    for (const start of [0, ...ends]) {
+      if (start + 1000 > ends[ends.length - 1]!) break
+      fewest = Math.min(fewest, ends.filter(x => x > start && x <= start + 1000).length)
+    }
+    return { frames: frames.length, longest: Math.max(...frames), over17: frames.filter(f => f > 17.5).length, over25: frames.filter(f => f > 25).length, fewest, pages: (Number(list.dataset.count) - held) / 50 }
   }, scroller)
-  report({ item: '12 on the long channel (10 s of scrolling up)', browser: browserName, data: t.data, ...r, tiers: { aim: 'no dropped frame', blocking: 'never under 30 fps over 1 s; no frame over 100 ms' } })
-  expect(r.pagesRead).toBeGreaterThan(0)
+}
+
+test('item 12 on the long channel: 10 s of scrolling up from its newest', async ({ page, browserName }) => {
+  // 3 warm-ups and 50 samples (perf.md 5), each from the channel opened anew at its newest.
+  test.setTimeout(30 * 60_000)
+  await open(page)
+  const runs: Awaited<ReturnType<typeof scroll>>[] = []
+  await samples(50, async k => {
+    await channel(page)
+    const r = await scroll(page)
+    if (k >= 3) runs.push(r)
+    expect(r.pages).toBeGreaterThan(0)
+    // Away, so that the next opens anew.
+    await page.goto(`${new URL(page.url()).origin}/p/${long.project}?perf=1`)
+    return r.longest
+  })
+  const fewest = Math.min(...runs.map(r => r.fewest))
+  const longest = Math.max(...runs.map(r => r.longest))
+  report({
+    item: '12 on the long channel (10 s of scrolling up)',
+    browser: browserName,
+    data: t.data,
+    samples: runs.length,
+    longest_frame_ms: stats(runs.map(r => r.longest)),
+    fewest_frames_in_1s: stats(runs.map(r => r.fewest)),
+    frames_over_17_5ms: stats(runs.map(r => r.over17)),
+    frames_over_25ms: stats(runs.map(r => r.over25)),
+    worst: { fewest_frames_in_1s: fewest, longest_frame_ms: Math.round(longest * 10) / 10 },
+    tiers: { aim: 'no dropped frame', blocking: 'never under 30 fps over any 1 s window; no frame over 100 ms' },
+    met: fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
+  })
+  // The blocking tier, over every window of every sample, fails the script.
+  expect(fewest).toBeGreaterThanOrEqual(30)
+  expect(longest).toBeLessThanOrEqual(100)
 })
 
 test('idle CPU on the long channel (decision 148, WebKit)', async ({ page, browserName }) => {
