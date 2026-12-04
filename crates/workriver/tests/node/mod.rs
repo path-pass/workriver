@@ -25,6 +25,7 @@ pub mod world;
 pub mod deliver;
 pub mod daemon;
 pub mod doc;
+pub mod procs;
 
 pub use workriver::dev::stand::Stand;
 

@@ -93,9 +93,10 @@ impl Drop for Serve {
         let _ = self.child.wait();
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let left = left(&self.data);
+            // What a stopped daemon must not leave: its sidecars and harnesses still running.
+            let left = node::procs::left(&self.data);
             let open = TcpListener::bind(("127.0.0.1", self.port)).is_err();
-            if left.is_empty() && !open {
+            if left.as_ref().is_ok_and(Vec::is_empty) && !open {
                 break;
             }
             if Instant::now() >= deadline {
@@ -106,14 +107,6 @@ impl Drop for Serve {
         }
         let _ = std::fs::remove_file(&end);
     }
-}
-
-/// The processes that name `data`: what a stopped daemon must not leave.
-fn left(data: &Path) -> Vec<String> {
-    let out = Command::new("ps").args(["-E", "-axww", "-o", "pid=,command="]).output().unwrap();
-    let me = std::process::id().to_string();
-    let needle = data.display().to_string();
-    String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.contains(&needle) && !l.contains(" ps ") && l.split_whitespace().next() != Some(me.as_str())).map(str::to_string).collect()
 }
 
 /// `workriver-next <args>` with `env` and none of this process's markers: its exit, stdout
@@ -285,8 +278,9 @@ struct Fx {
     worker_id: AgentId,
     /// A team that finished (W17 can be done), its teamlead closed.
     finished: Team,
-    /// A second project whose manager is closed (W6 can start it again).
+    /// A second project whose manager the user closed (W6 can start it again).
     ended_project: ProjectId,
+    ended_manager: AgentId,
     /// The manager, the teamlead, the worker, the blind reviewer and the other intent's
     /// worker, for [`served`].
     agents: Vec<AgentId>,
@@ -328,7 +322,9 @@ impl Fx {
         w.n.set_life(&finished.lead.id, "closed", false, None);
         let ended_project = projects::add_project(w.n.b, &w.here, &w.user, &NewProject { title: "ended".into(), manager: model("claude", None), lead: model("codex", None), approvals: Approvals::Ask }).unwrap();
         let ended_manager = w.n.put_agent(Role::Manager, &ended_project, None, &w.n.me, &model("claude", None));
-        w.n.set_life(&ended_manager.id, "closed", false, None);
+        // Closed by the user at the project's try (0): X12 starts it no more until W6 raises
+        // the try. A close of workriver's would be started again at the daemon's start.
+        w.n.set_life(&ended_manager.id, "closed", true, Some(0));
         w.n.raw().execute("UPDATE agent SET close_outcome = ?1 WHERE id = ?2", workriver_store::rusqlite::params![CLOSE_OUTCOME, worker_row.id.as_str()]).unwrap();
         let worker = (worker_row, worker_caller);
         extra(&w, &team, &worker);
@@ -348,7 +344,7 @@ impl Fx {
         from.execute("VACUUM INTO ?1", [data.join("workriver.sqlite").to_str().unwrap()]).unwrap();
         std::fs::write(data.join("machine"), w.n.me.as_str()).unwrap();
         let worker_id = worker_row.id.clone();
-        Fx { _dir: dir, w, data, team, other, line, implement, blind_task, requests: vec![a, q], agents, manager, worker, worker_caller, blind, blind_caller, teamlead, gate, other_worker, worker_id, finished, ended_project }
+        Fx { _dir: dir, w, data, team, other, line, implement, blind_task, requests: vec![a, q], agents, manager, worker, worker_caller, blind, blind_caller, teamlead, gate, other_worker, worker_id, finished, ended_project, ended_manager: ended_manager.id }
     }
 }
 
@@ -1110,8 +1106,8 @@ fn each_write_of_w1_to_w17_answers_the_row_written() {
     let newer = i["intent"]["id"].as_str().unwrap().to_string();
     let i = ok(post(s.port, &format!("/api/intents/{newer}/abandon"), mc, &json!({"note": "no"})));
     assert_eq!((i["intent"]["state"].clone(), i["intent"]["close_note"].clone()), (json!("abandoned"), json!("no")));
-    // W13: the team's teamlead stopped at the daemon's start; started again, the intent and
-    // its try. W17 is refused while the team works, and done on the finished team.
+    // W13: the team's teamlead, started again by the intent's try. W17 is refused while the
+    // team works, and done on the finished team.
     let a = ok(post(s.port, &format!("/api/intents/{}/start-again", fx.team.intent.as_str()), mc, &json!({})));
     assert_eq!((a["intent"]["id"].clone(), a["start_try"].is_i64()), (json!(fx.team.intent.as_str()), true));
     let a = post(s.port, &format!("/api/intents/{}/done", fx.team.intent.as_str()), mc, &json!({}));
@@ -1128,10 +1124,20 @@ fn each_write_of_w1_to_w17_answers_the_row_written() {
         break ok(a);
     };
     assert_eq!((done["intent"]["id"].clone(), done["intent"]["state"].clone(), done["intent"]["close_note"].clone()), (json!(fin), json!("done"), json!("shipped")));
-    // W6: the ended project's manager is closed: started again, with its try.
+    // W6: the ended project's manager is closed by the user and stayed closed through the
+    // daemon's start (its own precondition, whatever runs on this machine); started again,
+    // with its try, and the daemon claims its next generation.
     let ended = fx.ended_project.as_str();
+    let manager_of_ended = |user: &str| ok(get(s.port, &format!("/api/agents/{}", fx.ended_manager.as_str()), user))["agent"].clone();
+    let m = manager_of_ended(&user);
+    assert_eq!((m["generation"].clone(), m["state"].clone()), (json!(1), json!("closed")), "the user's close of the manager stands: {m}");
     let a = ok(post(s.port, &format!("/api/projects/{ended}/start-again"), &user, &json!({})));
     assert_eq!((a["project"]["id"].clone(), a["start_try"].as_i64()), (json!(ended), Some(1)));
+    let until = Instant::now() + Duration::from_secs(20);
+    while manager_of_ended(&user)["generation"] != json!(2) {
+        assert!(Instant::now() < until, "the manager was not started again: {}", manager_of_ended(&user));
+        std::thread::sleep(Duration::from_millis(100));
+    }
     // W5 last: an archived project.
     let archived = ok(post(s.port, &format!("/api/projects/{p2}/archive"), &user, &json!({})));
     assert_eq!(archived["project"]["state"], json!("archived"));
