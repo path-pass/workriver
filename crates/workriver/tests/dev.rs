@@ -294,6 +294,44 @@ fn status_names_no_earlier_start_while_the_next_one_starts() {
     assert!(late["serving"] == serde_json::json!(true) && late["starting"] == serde_json::json!(false) && b != a, "{late}");
 }
 
+/// `status` never makes a start fail (client.md 3: the client asks for it while it starts the
+/// daemon): with two threads asking what a directory says of its daemon as fast as they can,
+/// before each start's claim and all through it, every start on a fresh directory serves; and
+/// while it serves, `status` says so.
+#[test]
+fn status_in_a_tight_loop_never_makes_a_start_fail() {
+    let tmp = TempDir::new().unwrap();
+    for n in 0..24 {
+        let base = tmp.path().join(n.to_string());
+        std::fs::create_dir(&base).unwrap();
+        let data = private(&base);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let askers: Vec<_> = (0..2)
+            .map(|_| {
+                let (data, stop) = (data.clone(), Arc::clone(&stop));
+                std::thread::spawn(move || {
+                    let mut asked = 0u64;
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        // The directory may not be there yet, or be being made.
+                        let _ = workriver::dev::user::daemon(&data);
+                        asked += 1;
+                    }
+                    asked
+                })
+            })
+            .collect();
+        // Asked before the start's claim as well as during it.
+        std::thread::sleep(Duration::from_millis(20));
+        let served = Serve::start(&data);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let asked: u64 = askers.into_iter().map(|a| a.join().unwrap()).sum();
+        let served = served.unwrap_or_else(|e| panic!("start {n} failed while status was asked {asked} times: {e}"));
+        assert!(matches!(workriver::dev::user::daemon(&data).unwrap(), workriver::dev::user::Daemon::Serving { port, .. } if port == served.port));
+        served.end();
+        assert_eq!(workriver::dev::user::daemon(&data).unwrap(), workriver::dev::user::Daemon::None);
+    }
+}
+
 #[test]
 fn a_new_directory_takes_the_page_machines_role() {
     let tmp = TempDir::new().unwrap();

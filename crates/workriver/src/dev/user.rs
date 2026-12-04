@@ -169,18 +169,18 @@ pub enum Daemon {
     Serving { port: u16, tag: Option<String> },
 }
 
-/// What `data` says of its daemon: its lock held, and the address file its start wrote. Who
-/// listens there is not known by this: [`open`] has the listener prove it.
+/// What `data` says of its daemon: the directory marked held (`super::Held`, probed with a
+/// shared lock on the directory itself: never the lock a start claims), and the address file
+/// its start wrote. Who listens there is not known by this: [`open`] has the listener prove it.
 pub fn daemon(data: &Path) -> anyhow::Result<Daemon> {
-    let lock = data.join("lock");
-    let held = match std::fs::File::open(&lock) {
+    let held = match std::fs::File::open(data) {
         Ok(f) => match f.try_lock_shared() {
             Ok(()) => false,
             Err(std::fs::TryLockError::WouldBlock) => true,
-            Err(std::fs::TryLockError::Error(e)) => return Err(e).with_context(|| format!("{} cannot be read", lock.display())),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e).with_context(|| format!("{} cannot be read", data.display())),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => return Err(e).with_context(|| format!("{} cannot be read", lock.display())),
+        Err(e) => return Err(e).with_context(|| format!("{} cannot be read", data.display())),
     };
     if !held {
         return Ok(Daemon::None);
