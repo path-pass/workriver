@@ -375,7 +375,7 @@ impl T {
                             *self.writes.borrow_mut().entry(action).or_default() += 1;
                         }
                         Effect::StartHarness(_) => {
-                            car.r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+                            car.r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
                             car.r.harness(json!({"t": "up", "session": format!("s{}", car.g), "model": "m", "version": "v"}));
                         }
                         Effect::EndHarness if self.auto_end.get() => {

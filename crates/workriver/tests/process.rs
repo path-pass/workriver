@@ -59,7 +59,10 @@ fn main() {
             program::fake_harness()
         }
         Some("--host") => host(&args[2..]),
+        Some("--shape") => program::shape(&args[2..]),
         Some("--daemon") => daemon(&args[2..]),
+        Some("--named") => named(&args[2..]),
+        Some("--linger") => linger(Path::new(&args[2])),
         Some("--auto-reap") => auto_reap(&args[2..]),
         Some("--alone") => alone(),
         _ => cases(&args[1..]),
@@ -119,7 +122,7 @@ fn host(args: &[String]) -> i32 {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    program::host(&dir)
+    program::host(&dir, program::lock_fd(args))
 }
 
 /// The runtime in a process that reaps its children by itself (`SA_NOCLDWAIT`): its spawn
@@ -189,6 +192,21 @@ fn daemon(args: &[String]) -> i32 {
                 std::fs::write(&hold, "").unwrap();
                 let x = c.start_x_held();
                 vec![x.as_str().to_owned()]
+            } else if flag("--gated") {
+                // N1: the worker's spawn held after its `launch.json` (until `<data>.go1`), its
+                // child after its fork (until `<data>.go2`), its sidecar before its loop (the
+                // hold file).
+                std::fs::write(&hold, "").unwrap();
+                let (written, go1) = (data.with_extension("written"), data.with_extension("go1"));
+                let at_written: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                    std::fs::write(&written, "").unwrap();
+                    let until = Instant::now() + Duration::from_secs(60);
+                    while !go1.exists() && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                });
+                c.rt.gate(sidecars::Gates { written: Some(at_written), forked: Some((data.with_extension("forked"), data.with_extension("go2"))) });
+                vec![c.start_x_unwaited().as_str().to_owned()]
             } else {
                 c.start_x();
                 let x = c.x();
@@ -423,13 +441,19 @@ impl Case {
     /// The lead starts its worker `x` while sidecars are held (a hold file exists): it stays
     /// `starting`, its sidecar started and waiting before it takes its lock.
     fn start_x_held(&mut self) -> AgentId {
+        let x = self.start_x_unwaited();
+        self.until("its sidecar is started and holds", || sidecar_of(&self.dir(&x)).is_some());
+        x
+    }
+
+    /// The lead starts its worker `x`; nothing is waited for.
+    fn start_x_unwaited(&mut self) -> AgentId {
         let work = self.data.join("work");
         std::fs::create_dir_all(&work).unwrap();
         let new = NewWorker { name: "x".into(), harness: "codex".into(), model: None, dir: Some(work.display().to_string()) };
         let x = self.parts().agents.start_worker(&self.tl(), &self.names.intent, &new).unwrap();
         self.names.x = Some(x.clone());
         self.names.write(&self.data);
-        self.until("its sidecar is started and holds", || sidecar_of(&self.dir(&x)).is_some());
         x
     }
 
@@ -895,6 +919,31 @@ impl Ws {
                 Next::Text(_) => {}
             }
         }
+    }
+
+    /// Whether the daemon's end of the connection shows within `within` to a peer that uses it
+    /// as a sidecar does: a ping now and then (a closed connection may show nothing to a peer
+    /// that only waits to read, measured on macOS's loopback for more than 20 s). Only the
+    /// peer's close, or a send the transport refuses, shows it: a send still waiting when the
+    /// one bound runs out shows nothing, and the wait fails.
+    fn closed_when_used(&mut self, within: Duration) -> bool {
+        use futures_util::SinkExt as _;
+        let end = Instant::now() + within;
+        while Instant::now() < end {
+            let s = &mut self.s;
+            let left = end.saturating_duration_since(Instant::now());
+            match self.rt.block_on(async { tokio::time::timeout(left, s.send(tokio_tungstenite::tungstenite::Message::Ping(Vec::new().into()))).await }) {
+                // The transport refused the ping: the connection is closed.
+                Ok(Err(_)) => return true,
+                Ok(Ok(())) => {}
+                // Still waiting when the bound ran out: no close was seen.
+                Err(_) => return false,
+            }
+            if let Next::Closed = self.next(Duration::from_millis(200).min(end.saturating_duration_since(Instant::now()))) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The first text within `within` that contains `what`.
@@ -1921,6 +1970,208 @@ fn private_data() {
     assert!(!other.data.join("lock").exists() && !other.data.join("workriver.sqlite").exists(), "nothing opened in it");
 }
 
+/// W8's daemon: started by the user with an agent's marker in its environment, it does what
+/// the development daemon's entry does first (the one place every `WORKRIVER_*` is removed),
+/// opens `node` on `<data>` (which writes its identity into `<data>/lock`), reads the login
+/// shell's PATH (`$SHELL`, the case's probe), and waits for `<data>.stop`.
+fn named(args: &[String]) -> i32 {
+    let data = PathBuf::from(&args[0]);
+    // SAFETY: the first thing this process does; no other thread runs.
+    if let Err(e) = unsafe { workriver::dev::serve::the_users_marker_consumed() } {
+        eprintln!("{e:#}");
+        return 3;
+    }
+    let _up = match open(&data, 0, &Opts::default()) {
+        Ok(up) => up,
+        Err(e) => {
+            eprintln!("{e:#}");
+            return 3;
+        }
+    };
+    let path = daemon_node::login_path();
+    std::fs::write(data.with_extension("path"), path).unwrap();
+    let stop = data.with_extension("stop");
+    let until = Instant::now() + Duration::from_secs(30);
+    while !stop.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    0
+}
+
+/// A process that only waits, until the file `stop` exists (at most 60 s).
+fn linger(stop: &Path) -> i32 {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !stop.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    0
+}
+
+/// Another child of this process, started from a thread of its own: held after its fork and
+/// before its exec (where it holds a copy of every descriptor this process had open at the
+/// fork) until `go` or `stop` exists, it says so by making `at`; then it is `--linger` until
+/// `stop`. Its handle comes on the channel once it has made its exec.
+fn other_child(at: &Path, go: &Path, stop: &Path) -> std::sync::mpsc::Receiver<Child> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
+    let (a, g, s) = (c(at), c(go), c(stop));
+    let stop = stop.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.arg("--linger").arg(&stop).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // SAFETY: system calls on names made before the fork; nothing is allocated.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut cmd, move || {
+                let f = libc::open(a.as_ptr(), libc::O_CREAT | libc::O_WRONLY | libc::O_CLOEXEC, 0o600 as libc::c_uint);
+                if f >= 0 {
+                    libc::close(f);
+                }
+                let pause = libc::timespec { tv_sec: 0, tv_nsec: 10_000_000 };
+                for _ in 0..6000 {
+                    if libc::access(g.as_ptr(), libc::F_OK) == 0 || libc::access(s.as_ptr(), libc::F_OK) == 0 {
+                        break;
+                    }
+                    libc::nanosleep(&pause, std::ptr::null_mut());
+                }
+                Ok(())
+            });
+        }
+        let _ = tx.send(cmd.spawn().unwrap());
+    });
+    rx
+}
+
+/// N1: born holding the lock (6.0, B1). (a) The worker's child held after its fork and
+/// before its exec, the daemon's process killed: a daemon is refused by the data directory's
+/// lock, which the child holds a copy of until its exec; the child released to its exec and
+/// held before the sidecar's first instruction, a daemon started: it sees the lock held,
+/// answers `NotKnown`, claims nothing and replaces no `launch.json`; released, the child
+/// binds as the one generation. (b) An independent attempt on the lock at each point where
+/// the gap was: after `launch.json`, after the fork, before the sidecar's first instruction:
+/// each refused. (c) Another child of the daemon held between its fork and its exec (made
+/// while the worker's spawn held the lock) while the sidecar is killed: the lock is held, by
+/// nothing identified; released, it is free. (d) That other child after its exec, living on:
+/// the lock is free as soon as the sidecar is gone.
+fn n1() {
+    use sidecars::Holding;
+    use workriver_sidecar::host::lock::{Refused, try_once};
+    let held = |d: &Path| matches!(try_once(d), Err(Refused::Held));
+    {
+        let owner = Owner::new();
+        let data = owner.data.clone();
+        let port = free_port();
+        let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--gated"]);
+        let x = AgentId::parse(&ready(&data)[0]).unwrap();
+        let xdir = data.join("agents").join(x.as_str());
+        until("the spawn after its launch.json", || data.with_extension("written").exists().then_some(()));
+        assert!(xdir.join("launch.json").exists());
+        assert!(held(&xdir), "(b) after launch.json");
+        std::fs::write(data.with_extension("go1"), "").unwrap();
+        until("the child after its fork", || data.with_extension("forked").exists().then_some(()));
+        assert!(held(&xdir), "(b) after the fork");
+        let launch = std::fs::read(xdir.join("launch.json")).unwrap();
+        d.kill();
+        // Before its exec the child holds a copy of every descriptor the daemon had, the data
+        // directory's lock among them (2.1): a daemon started now is refused.
+        match open(&data, port, &Opts::default()) {
+            Err(e) => assert!(format!("{e:#}").contains("another daemon runs"), "{e:#}"),
+            Ok(_) => panic!("(a) a daemon started while a child of the last one holds its lock"),
+        }
+        std::fs::write(data.with_extension("go2"), "").unwrap();
+        let sidecar = until("the sidecar before its loop", || sidecar_of(&xdir));
+        assert!(held(&xdir), "(b) before the sidecar's first instruction");
+        let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
+        c.until("(a) the new daemon looked", || c.spy.observed_of(&x, Observed::NotKnown) > 0);
+        assert!(matches!(sidecars::holding(&xdir), Holding::Nothing(_)), "(a) held, by nothing identified");
+        c.holds("(a) nothing claimed", || c.agent(&x).generation == 1 && c.spy.spawns_of(&x) == 0 && held(&xdir));
+        assert_eq!(std::fs::read(xdir.join("launch.json")).unwrap(), launch, "(a) no launch.json replaced");
+        std::fs::remove_file(data.with_extension("hold")).unwrap();
+        c.until("(a) the child binds as the one generation", || c.state(&x) == AgentState::Idle);
+        assert_eq!((c.agent(&x).generation, c.spy.spawns_of(&x)), (1, 0));
+        assert_eq!(sidecars::holding(&xdir), Holding::Sidecar(workriver_sidecar::process::Identity { pid: sidecar.0, start: sidecar.1, boot: workriver_sidecar::process::boot().unwrap() }));
+    }
+    for exec_first in [false, true] {
+        let what = if exec_first { "(d)" } else { "(c)" };
+        let mut c = Case::lead(Opts::default());
+        let (at, go, stop) = (c.data.with_extension("other-forked"), c.data.with_extension("other-go"), c.data.with_extension("other-stop"));
+        let other: Arc<Mutex<Option<std::sync::mpsc::Receiver<Child>>>> = Arc::default();
+        let made = {
+            let (at, go, stop, other) = (at.clone(), go.clone(), stop.clone(), Arc::clone(&other));
+            Arc::new(move || {
+                // While the worker's spawn holds its lock's descriptor.
+                *other.lock().unwrap() = Some(other_child(&at, &go, &stop));
+                until("the other child after its fork", || at.exists().then_some(()));
+            })
+        };
+        c.rt.gate(sidecars::Gates { written: Some(made), forked: None });
+        c.start_x();
+        c.rt.gate(sidecars::Gates::default());
+        let x = c.x();
+        let xdir = c.dir(&x);
+        let sidecar = sidecar_of(&xdir).unwrap();
+        let rx = other.lock().unwrap().take().unwrap();
+        let mut child = None;
+        if exec_first {
+            std::fs::write(&go, "").unwrap();
+            child = Some(rx.recv_timeout(BOUND).expect("the other child made its exec"));
+        }
+        crash(&xdir, 1);
+        until("the sidecar gone", || (!alive(sidecar.0, sidecar.1)).then_some(()));
+        if !exec_first {
+            c.holds("(c) the lock held by the other child before its exec", || held(&xdir) && c.state(&x) != AgentState::Stopped);
+            assert!(matches!(sidecars::holding(&xdir), Holding::Nothing(_)), "(c) held, by nothing identified");
+            std::fs::write(&go, "").unwrap();
+            child = Some(rx.recv_timeout(BOUND).expect("the other child made its exec"));
+        }
+        c.until(&format!("{what} the lock free"), || !held(&xdir));
+        c.until(&format!("{what} the worker known dead"), || c.state(&x) == AgentState::Stopped);
+        let mut child = child.unwrap();
+        assert!(matches!(child.try_wait(), Ok(None)), "{what} the other child lives on");
+        std::fs::write(&stop, "").unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+/// W8: the daemon started with the marker of an agent in its environment starts a process
+/// (through the PATH read's shell) that does not show it. Its own, read by the table, still
+/// shows what it was started with: the daemon is excluded by its identity in `<data>/lock`,
+/// never by an environment.
+fn daemon_hands_no_marker_on() {
+    use workriver_sidecar::process::{System, Table, Var};
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
+    let probe = dir.path().join("probe.sh");
+    let seen = dir.path().join("seen");
+    std::fs::write(&probe, "#!/bin/sh\nenv > \"$PROBE\"\nexec /bin/sh \"$@\"\n").unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .arg("--named")
+        .arg(&data)
+        .env("WORKRIVER_USER", "1")
+        .env_remove("WORKRIVER_TOKEN")
+        .env("WORKRIVER_AGENT", "a1/1/abc")
+        .env("SHELL", &probe)
+        .env("PROBE", &seen)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    until("the login shell's PATH read", || data.with_extension("path").exists().then_some(()));
+    let env = std::fs::read_to_string(&seen).unwrap();
+    assert!(env.lines().any(|l| l.starts_with("PROBE=")), "the probe saw its environment: {env}");
+    assert!(!env.lines().any(|l| l.starts_with("WORKRIVER_")), "a WORKRIVER_ variable was handed on: {env}");
+    assert_eq!(System.var(pid, "WORKRIVER_AGENT"), Var::Value("a1/1/abc".into()), "the daemon's own still shows it");
+    let named = workriver_sidecar::host::lock::Holder::read(&data.join("lock")).unwrap();
+    let row = System.row(pid).unwrap().unwrap();
+    assert_eq!((named.pid, named.start, named.boot.as_str(), named.generation), (pid, row.start, workriver_sidecar::process::boot().unwrap().as_str(), None));
+    std::fs::write(data.with_extension("stop"), "").unwrap();
+    let status = until("the daemon's end", || child.try_wait().unwrap());
+    assert_eq!(status.code(), Some(0));
+}
+
 /// X1: a process that reaps its children by itself cannot hold a child: its spawn refuses.
 fn auto_reaping() {
     let dir = tempfile::tempdir().unwrap();
@@ -1929,18 +2180,11 @@ fn auto_reaping() {
     assert_eq!(status.code(), Some(0), "the spawn was not refused");
 }
 
-/// Whether process `pid` holds a descriptor of the file at `path`.
+/// Whether process `pid` holds a descriptor of the file at `path`: the product's read
+/// (sidecar.md 14.1.2, commit 2), by the file's device and inode.
 fn holds_file(pid: u32, path: &Path) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().flatten().any(|e| std::fs::read_link(e.path()).is_ok_and(|l| l == path))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        // The processes the system says hold it open (`proc_listpidspath`): the library the
-        // sidecar's process table lists a group's members with.
-        libproc::processes::pids_by_path(path, false, false).unwrap().contains(&pid)
-    }
+    use workriver_sidecar::process::{FileId, Holds, System, Table};
+    System.holds(pid, FileId::at(path).unwrap()).unwrap() == Holds::Yes
 }
 
 /// X3: a sidecar and its harness inherit only their standard streams, not a descriptor the
@@ -2026,10 +2270,14 @@ fn ends_under_backpressure() {
     while c.rt.publish(conn, FromDaemon::More) {
         assert!(Instant::now() < end, "the buffer never filled");
     }
-    assert!(w.closed_within(BOUND), "the connection ends while its reader waits for room");
+    // The daemon's own end first, while the consumer is still held: the connection takes no
+    // more, and its end is in the queue, once.
     let queue = c.spy.queue.get().unwrap();
     until("its end in the queue", || (queue.ends_waiting(conn) > 0).then_some(()));
+    assert!(!c.rt.publish(conn, FromDaemon::More), "the connection is cut");
     c.holds("its end is in the queue once", || queue.ends_waiting(conn) == 1);
+    // Then the peer, which sees the end once it uses the connection, as a sidecar does.
+    assert!(w.closed_when_used(BOUND), "the connection ends while its reader waits for room");
     c.spy.go.store(true, Ordering::SeqCst);
     std::fs::remove_file(&hold).unwrap();
 }
@@ -2061,6 +2309,42 @@ fn taken_port() {
     };
     assert!(why.contains(&port.to_string()), "{why}");
     drop(taken);
+}
+
+/// A data directory whose lock is a link to another file. The daemon opens its lock
+/// without following a link, so it neither locks nor writes the file the link names: that
+/// file is as it was, and the daemon does not open.
+fn lock_link() {
+    use std::os::unix::fs::DirBuilderExt;
+    let owner = Owner::new();
+    std::fs::DirBuilder::new().mode(0o700).create(&owner.data).unwrap();
+    let elsewhere = owner.data.with_extension("elsewhere");
+    std::fs::write(&elsewhere, "not a lock").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, owner.data.join("lock")).unwrap();
+    let why = match open(&owner.data, free_port(), &Opts::default()) {
+        Ok(_) => "it opened".to_string(),
+        Err(e) => format!("{e:#}"),
+    };
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "not a lock", "{why}");
+    assert_ne!(why, "it opened");
+}
+
+/// A data directory whose lock is a second name of another file (a hard link, as a restore
+/// may leave): the daemon writes its identity into no file of two names, so the other
+/// name's contents stay whole, and the daemon does not open.
+fn lock_hardlink() {
+    use std::os::unix::fs::DirBuilderExt;
+    let owner = Owner::new();
+    std::fs::DirBuilder::new().mode(0o700).create(&owner.data).unwrap();
+    let other = owner.data.with_extension("other");
+    std::fs::write(&other, "someone's data").unwrap();
+    std::fs::hard_link(&other, owner.data.join("lock")).unwrap();
+    let why = match open(&owner.data, free_port(), &Opts::default()) {
+        Ok(_) => "it opened".to_string(),
+        Err(e) => format!("{e:#}"),
+    };
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "someone's data", "{why}");
+    assert_ne!(why, "it opened");
 }
 
 /// Y3: a connection whose frame's handling panics still ends: its line goes, its writer ends
@@ -2257,7 +2541,28 @@ fn alone() -> i32 {
 }
 
 /// The cases, by name.
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities)];
+/// T7 (sidecar.md 14.1.2; 2.5): TERM to the sidecar of a running agent, no close given. It
+/// is a close by hand: the harness, identified before, is gone, and the row is `closed` by
+/// workriver (no close of anyone's).
+fn t7() {
+    let c = Case::new();
+    let x = c.x();
+    let dir = c.dir(&x);
+    c.until("its harness is recorded", || harness_of(&dir).is_some());
+    let (hp, hs) = harness_of(&dir).unwrap();
+    let (sp, ss) = sidecar_of(&dir).unwrap();
+    assert!(alive(hp, hs) && alive(sp, ss));
+    assert!(workriver_sidecar::testing::signal_checked(sp, ss, libc::SIGTERM), "the sidecar went before the signal");
+    c.until("the row is closed", || c.state(&x) == AgentState::Closed);
+    c.until("its harness is gone", || !alive(hp, hs));
+    c.until("its sidecar is gone", || !alive(sp, ss));
+    let r = c.agent(&x);
+    assert_eq!(r.closed_generation, Some(r.generation), "{r:?}");
+    let outcome: serde_json::Value = serde_json::from_str(r.close_outcome.as_deref().unwrap()).unwrap();
+    assert!(outcome["ended"].as_array().unwrap().iter().any(|p| p["pid"] == hp), "{outcome}");
+}
+
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

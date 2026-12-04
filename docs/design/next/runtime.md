@@ -216,14 +216,17 @@ Measured:
     it). What is still there after that and is tied
     to the agent **by the process tree read while the harness lived, or by its session**,
     is ended with the rest, each after its pid and start time are checked again, marker
-    readable or not.
+    readable or not: its environment is not read at all, and a workriver the agent started
+    under itself is ended with it (decision 154). Only this data directory's daemon and
+    what stands under it are left, by the daemon's identity.
   - **At a crash** the tree is gone. Only a marker ties a process then, and one whose
     marker cannot be read is not signalled.
   "Unverifiable" is what could not be checked again before a signal, and is not signalled.
 - **A second marker where the harness gives one** (the user's decision 96): a variable of
-  the harness's own that names the session (Codex: `CODEX_THREAD_ID`). A process counts
-  as the agent's when it carries workriver's marker for this start or that variable
-  equal to `agent.session` with no readable marker of ours for another start. An extra clue only, with its limits in
+  the harness's own that names the session (Codex: `CODEX_THREAD_ID`). A process that
+  nothing structural ties counts as the agent's when a complete read of its environment
+  shows workriver's marker for this start, or that variable equal to `agent.session` and
+  no other value of our marker. An extra clue only, with its limits in
   [sidecar.md](sidecar.md) section 6.2.
 - **At a crash, also the session of each command process the dead generation recorded**
   (the user's decision 97): the output keeps a command's process id, start time and
@@ -718,11 +721,11 @@ spans two units of work with a wait between them.
 
    **The consumer's memory** is its own and no record (12.7): per agent, its binding (the
    connection, the generation, the binding's file and what it carries) and the frames held
-   for it; the child it holds for the row's generation or a spawn under way; a launch
+   for it; the child it holds for the row's generation; a launch
    failure not yet written (a child's exit, item 5). The connections' map. The generations
    it found `starting` when it began (it observes those before any spawn, 12.2) and the
-   agents whose row it could not read then. The action ids of the marker sweeps it started
-   (so the pass starts each once; what is owed is the rows'). The report it is applying (a
+   agents whose row it could not read then. (It keeps no set of the sweeps it asked for: one execution per action id is the
+   runtime's, sidecar.md 6.0.) The report it is applying (a
    panic counts it, sidecar.md 3.5). The walk under way: where each of its reads on each side
    stands (arrival's fair progress among them), and whether a change came meanwhile. A
    `starting` generation it meets later was claimed during its life. It spawns only if
@@ -856,8 +859,10 @@ The runtime answers, for an agent and a generation:
 | A close that waits or was handed | In `owed`; the sidecar closes at once | **The daemon carries it out**, in two steps: a waiting close is committed `handed` first (row 18: the daemon's own hand, so the page says "in progress"); then it starts the sweep of the generation's marker under the close's action id (below) and writes `effect` on `Swept` (row 18a) | Stays as it is. Nothing is ended on a guess |
 | Recovery (X10), `agent resume` (T17), a start again (X1, X12) | — | They act on a row `stopped`, or on a close accounted for; only `dead`, or the close's own outcome, writes those | Nothing: a `lost` agent is not recovered, resumed or started again |
 
-When the consumer starts that sweep it keeps "sweep under way" for the generation and
-action id. Passes leave the close as it is and start no second sweep. The consumer goes on
+The consumer asks for that sweep whenever the rows say it is owed and keeps no memory of
+it: **the runtime runs one execution per action id** and answers a second request with
+the one that runs or with the recorded outcome (sidecar.md 6.0, rule B). Passes leave the
+close as it is. The consumer goes on
 with the queue. On `Swept` it reads the agent's row again in the writing unit. Only if
 that generation's close is still not accounted for does it write `closed` with the
 reported outcome, and `effect` on every close delivery of that generation.

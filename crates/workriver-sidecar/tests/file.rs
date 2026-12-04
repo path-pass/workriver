@@ -547,3 +547,75 @@ fn a_file_keeps_its_identity_and_a_file_made_again_in_its_place_has_another() {
     assert_ne!(again, first);
     assert_eq!(again.len(), 32);
 }
+
+/// P3. A `launch` row and `tool` rows as the writer writes them, read by the sweep's reader:
+/// the boot as the core wrote it; a start time in the merged code's unit, read back equal to
+/// the table's reading of a live process (Linux: microseconds made with the system's tick
+/// rate); rows written before this slice (no `boot`, no `leader`) tie nothing.
+#[test]
+fn the_launch_and_tool_rows_are_read_as_written() {
+    use workriver_sidecar::process::{System, Table};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let mut r = Rig::on(&path, 1);
+        r.up();
+    }
+    let me = std::process::id();
+    let live = System.row(me).unwrap().unwrap();
+    assert_eq!(Some(live.start), workriver_sidecar::process::start(me), "the table and the merged code's reading agree");
+    let (mut w, loaded) = Writer::open(&path, 2).unwrap();
+    let mut seq = loaded.head;
+    let mut next = |kind: &str, body: serde_json::Value| {
+        seq += 1;
+        Row { seq, generation: 2, turn: 0, kind: kind.into(), at: "t".into(), body, raw: None }
+    };
+    let rows = vec![
+        // As a sidecar before this slice wrote them: no boot, no leader.
+        next("launch", json!({"harness": "fake", "session": "s2", "resumed": false, "pid": 9, "start": 1, "pgid": 9, "sid": 9})),
+        next("tool", json!({"item": "c0", "tool": "command", "phase": "started", "title": "old", "pid": me, "start": live.start, "sid": live.session})),
+        next("tool", json!({"item": "c1", "tool": "command", "phase": "started", "title": "now", "pid": me, "start": live.start, "sid": live.session, "leader": 77})),
+        next("tool", json!({"item": "c1", "tool": "command", "phase": "completed", "title": "now", "pid": me, "start": live.start, "sid": live.session, "leader": 77})),
+        next("tool", json!({"item": "c2", "tool": "command", "phase": "started", "title": "pid alone", "pid": 12})),
+    ];
+    w.commit(&Tx { rows, actions: vec![] }).unwrap();
+    drop(w);
+    let reader = Reader::open(&path).unwrap();
+    let one = reader.launched(1).unwrap().expect("generation 1's launch row");
+    assert_eq!((one.harness.as_str(), one.boot.as_deref()), ("fake", Some("b")), "the boot as the core wrote it");
+    let two = reader.launched(2).unwrap().unwrap();
+    assert_eq!(two.boot, None, "a row written before the boot was recorded");
+    let commands = reader.commands(2).unwrap();
+    assert!(commands.incomplete.is_empty(), "{commands:?}");
+    let ran = commands.ran;
+    assert_eq!(ran.len(), 1, "a row with all four, once; the old one and the pid alone tie nothing: {ran:?}");
+    assert_eq!((ran[0].pid, ran[0].start, ran[0].sid, ran[0].leader), (me, live.start, live.session, 77));
+    assert_eq!(ran[0].start, System.row(me).unwrap().unwrap().start, "the same number for the live process");
+    assert!(reader.launched(3).unwrap().is_none() && reader.commands(3).unwrap() == Default::default());
+}
+
+/// A tool row that cannot be read, or one with a number that is not one, is named as
+/// what could not be looked for; an older row without the numbers is not.
+#[test]
+fn a_damaged_tool_row_is_incomplete_never_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let mut r = Rig::on(&path, 1);
+        r.up();
+    }
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let insert = |body: &str| {
+        let seq: i64 = c.query_row("SELECT MAX(seq) + 1 FROM event", [], |r| r.get(0)).unwrap();
+        c.execute("INSERT INTO event (seq, generation, turn, kind, at, body) VALUES (?1, 1, 0, 'tool', 't', ?2)", rusqlite::params![seq, body]).unwrap();
+        seq
+    };
+    let cut = insert("{\"pid\": 4");
+    let wrong = insert("{\"pid\": \"x\", \"start\": 1, \"sid\": 2, \"leader\": 3}");
+    insert("{\"item\": \"c0\", \"pid\": 4}");
+    drop(c);
+    let got = Reader::open(&path).unwrap().commands(1).unwrap();
+    assert!(got.ran.is_empty());
+    assert_eq!(got.incomplete.len(), 2, "{got:?}");
+    assert!(got.incomplete[0].contains(&cut.to_string()) && got.incomplete[1].contains(&wrong.to_string()), "{got:?}");
+}

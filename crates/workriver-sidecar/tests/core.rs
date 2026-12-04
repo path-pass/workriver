@@ -68,7 +68,7 @@ fn a_take_follows_each_change_of_the_situation() {
     };
     let mut r = Rig::new(1);
     // Not connected: none.
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     assert!(takes(&r).is_empty());
     // Bound: after `owed` and `events`, one; nothing before `events`.
     r.step(Input::Connected);
@@ -78,7 +78,7 @@ fn a_take_follows_each_change_of_the_situation() {
     assert_eq!(takes(&r), vec![(false, None, vec![])]);
     // The harness comes up.
     r.clear();
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "up", "session": "s1"}));
     assert_eq!(takes(&r), vec![(true, None, vec![])]);
     // `more`: one, though nothing changed.
@@ -234,6 +234,11 @@ fn a_close_in_the_first_owed_starts_no_harness() {
     assert!(matches!(&r.sent[..], [ToDaemon::Hello(h)] if h.state.is_none() && h.session.is_none()));
     r.owed(vec![close(1), prompt("prompt:m1/human", 1, "quick")]);
     assert!(!r.effects.iter().any(|e| matches!(e, Effect::StartHarness(_))));
+    // No harness, and still one path: what this start's markers find is ended (6.1), and
+    // `closed` waits for that end.
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness)));
+    assert!(!rows_of(&r, false).iter().any(|x| x.kind == "closed"));
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
     // `closed` is written; the exit waits for `events`, so that it is also reported.
     assert_eq!(r.exited, None);
     r.frame(FromDaemon::Events { after: 0 });
@@ -254,7 +259,7 @@ fn the_harness_starts_only_after_the_first_owed() {
     // A prompt given before the harness is up is not written, and not held (decision 116).
     r.ask(prompt("prompt:m1/human", 1, "quick"));
     assert_eq!(r.outcomes("prompt:m1/human"), vec![How::NotWritten(Unwritten::HarnessGone)]);
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
     assert_eq!(r.prompt_writes("prompt:m1/human"), 0);
     r.ask(prompt("prompt:m2/human", 1, "quick"));
@@ -462,6 +467,7 @@ fn a_new_generation_sends_no_row_of_an_earlier_one() {
         let mut r = Rig::on(&path, 2);
         r.step(Input::Connected);
         r.owed(vec![close(2)]);
+        r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
         r.frame(FromDaemon::Events { after: 0 });
         assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::Closed { .. })));
     }
@@ -473,7 +479,7 @@ fn a_new_generation_sends_no_row_of_an_earlier_one() {
     r.owed(vec![]);
     // The daemon's position for a new generation is 0 whatever the file holds.
     r.frame(FromDaemon::Events { after: 0 });
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "up", "session": "s1"}));
     assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Closed { .. } | ToDaemon::Stopped { .. })), "{:?}", r.sent);
     assert!(r.sent.iter().filter_map(ToDaemon::seq).all(|s| s > head));
@@ -701,7 +707,7 @@ fn a_harness_that_fails_before_up_is_ended_and_stopped() {
     r.step(Input::Connected);
     r.owed(vec![]);
     r.frame(FromDaemon::Events { after: 0 });
-    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "fail", "reason": "no thread"}));
     assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness)));
     r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
@@ -1213,6 +1219,8 @@ fn a_request_read_while_the_exit_waits_for_the_connection_gets_its_outcome() {
     assert_eq!(r.exited, None);
     r.ask(prompt("prompt:m1/human", 1, "late"));
     r.ask(close(1));
+    // The harness is reaped: the close's end looks for its markers only, and ends.
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::from_secs(4) });
     let rd = Reader::open(&r.path).unwrap();
     assert_eq!(rd.evidence(1, "prompt:m1/human"), Evidence::NoMark(Some(Unwritten::HarnessGone)));
     assert!(matches!(rd.evidence(1, "close:c1"), Evidence::Closed(_)), "{:?}", rd.evidence(1, "close:c1"));
@@ -1440,3 +1448,18 @@ fn a_connection_that_has_not_read_its_owed_acts_on_no_request() {
     assert!(!r.written.is_empty());
 }
 
+
+/// A sidecar started again on its generation's file after the
+/// harness was reaped still closes by the second marker of the session its `launch` row
+/// recorded; a generation that never launched has none.
+#[test]
+fn a_core_opened_again_keeps_the_recorded_session_for_its_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let mut rig = Rig::on(&path, 1);
+    rig.up();
+    let expected = rig.core.second_marker().expect("a session once it is up");
+    drop(rig);
+    assert_eq!(Rig::on(&path, 1).core.second_marker(), Some(expected));
+    assert_eq!(Rig::on(&path, 2).core.second_marker(), None, "a generation that never launched");
+}

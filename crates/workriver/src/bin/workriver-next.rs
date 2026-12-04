@@ -59,9 +59,14 @@ enum Cmd {
         #[arg(long)]
         data: PathBuf,
     },
-    /// A sidecar with the fake adapter (started by the daemon).
+    /// A sidecar with the fake adapter (started by the daemon), born holding its instance lock
+    /// (`--lock-fd`, sidecar.md 2.2).
     #[command(hide = true)]
-    Host { dir: PathBuf },
+    Host {
+        #[arg(long = "lock-fd")]
+        lock_fd: Option<i32>,
+        dir: PathBuf,
+    },
 }
 
 /// The log, as `RUST_LOG` asks, never with an HTTP client's own lines: what a client logs of a
@@ -81,7 +86,7 @@ fn main() {
         std::process::exit(dev::fake_harness());
     }
     let code = match Cli::parse().cmd {
-        Cmd::Host { dir } => dev::host(&dir),
+        Cmd::Host { lock_fd, dir } => dev::host(&dir, lock_fd),
         // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
         // removed before anything is started (rule 2 point 3).
         Cmd::Serve { data, port } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port)) {

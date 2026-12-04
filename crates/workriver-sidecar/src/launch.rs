@@ -77,6 +77,10 @@ pub struct HarnessFile {
     pub pgid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sid: Option<u32>,
+    /// The system's name for this run of the machine (2.4; 6.0, A3), a text compared whole;
+    /// absent when it could not be read, and then the record is not whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot: Option<String>,
 }
 
 impl HarnessFile {
@@ -114,15 +118,15 @@ impl HarnessFile {
 
     /// The record of a harness about to be started: its generation alone, no identity (2.4).
     pub fn before_start(&self) -> bool {
-        self.pid.is_none() && self.start.is_none() && self.pgid.is_none() && self.sid.is_none()
+        self.pid.is_none() && self.start.is_none() && self.pgid.is_none() && self.sid.is_none() && self.boot.is_none()
     }
 
-    /// The process the record identifies, when it is whole: `pid`, `start`, `pgid` and `sid`
-    /// all there, and `start` not the 0 an older sidecar wrote for a start it could not read.
-    /// Anything less identifies nothing (2.6).
-    pub fn identity(&self) -> Option<(u32, u64)> {
-        match (self.pid, self.start, self.pgid, self.sid) {
-            (Some(pid), Some(start), Some(_), Some(_)) if start != 0 => Some((pid, start)),
+    /// The process the record identifies, when it is whole: `pid`, `start`, `pgid`, `sid`
+    /// and `boot` all there, and `start` not the 0 an older sidecar wrote for a start it could
+    /// not read. Anything less identifies nothing (2.6); it is compared only under its boot.
+    pub fn identity(&self) -> Option<crate::process::Identity> {
+        match (self.pid, self.start, self.pgid, self.sid, &self.boot) {
+            (Some(pid), Some(start), Some(_), Some(_), Some(boot)) if start != 0 => Some(crate::process::Identity { pid, start, boot: boot.clone() }),
             _ => None,
         }
     }
