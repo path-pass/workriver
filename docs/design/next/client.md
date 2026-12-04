@@ -302,7 +302,7 @@ uses no plugin):
 | Commands | Reached by | Never by |
 |---|---|---|
 | The service's two: ask `status`, run "start the service" | The bundled `service` document, in the view `service` | The daemon's page; the terminal view; any other document or view |
-| The pty's four: open, write, resize, close. **The pane's one**: collapsed, or open at a height (it moves the two views in the window and does nothing else: no program, no path, no address) | The bundled `terminal` document, in the view `terminal` | The daemon's page; the `service` view; any other document or view |
+| The pty's four: open, write, resize, close (`pty_open`, `pty_write`, `pty_resize`, `pty_close`). **The pane's one** (`pane_set`): collapsed, open (at a height, or at the height it was last open at), or maximized (it moves the two views in the window and does nothing else: no program, no path, no address) | The bundled `terminal` document, in the view `terminal` | The daemon's page; the `service` view; any other document or view |
 
 It holds as these checks, each a test of C2 on the packaged application (page.md 21.7):
 
@@ -325,29 +325,98 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
 3. **The bundled views go nowhere**: a navigation to any other address is refused; their
    content policy allows the application's own files only (no remote script, no frame,
    no connection to any network address, the daemon's included); none opens a window.
-4. **The pty's commands carry bytes and a size, never a program**: open (no argument: the
-   account's login shell, as a login shell, in the user's home), write, resize, close.
-   No command takes a program, an argument, an environment or a directory.
+4. **The pty's commands carry bytes and a size, never a program**: open (the calling
+   document's channel for the output and a size in cells, nothing else: the account's login
+   shell, as a login shell, in the user's home), write (bytes), resize (a size), close. No
+   command takes a program, an argument, an environment or a directory; a call that carries
+   one anyway is answered as if it did not. The shell is `$SHELL` of the client's environment
+   when it names a program it may run, else the account's entry in the system's user database,
+   started as a login shell (its name with a leading `-`), with the terminal as its
+   controlling one, in the home. **One shell at a time**, numbered: open ends the one before,
+   and write, resize and close name the number open answered, so a document reloaded (whose
+   load ends the shell before and collapses the pane) or anything else that did not open the
+   shell reaches it by no number.
 5. **Nothing of the pty crosses a socket**: no TCP, no WebSocket, no route of the daemon;
    the client listens on nothing. Its bytes go between the client's process and its own
    view, over Tauri's channel.
 6. **The shell's environment is the client's own with every `WORKRIVER_*` removed**, and
-   nothing added: no token, no `WORKRIVER_USER`, no marker, whatever the client was
-   started with and whatever it gives the core's commands (section 3). A `workriver`
-   command typed there is whoever the user makes it (runtime.md 4.1), as in any terminal.
+   nothing of workriver's added: no token, no `WORKRIVER_USER`, no marker, whatever the client
+   was started with and whatever it gives the core's commands (section 3). **What the client
+   sets, the whole list**: `TERM=xterm-256color` and `COLORTERM=truecolor`, always (a
+   terminal's type; without it the shell's line editor runs as on a dumb terminal), and
+   `LC_CTYPE=UTF-8` only when none of `LC_ALL`, `LC_CTYPE` and `LANG` is set (a client started
+   from the Dock has no locale, and the shell would show Chinese and Japanese as escapes; it
+   changes no language, as Terminal.app does). Anything else added fails check 6's test. One
+   thing the pty library does that the list does not name: when the client's own environment
+   has no `SHELL` (the Dock always gives one), it names the shell it runs there. A
+   `workriver` command typed there is whoever the user makes it (runtime.md 4.1), as in any
+   terminal.
 7. **What the terminal prints changes nothing outside the pane.** The clipboard is
    written by the user's own copy of a selection and read by the user's own paste, and by
    nothing a program prints (OSC 52: not handled; xterm.js's clipboard add-on is not
    loaded). A title a program sets is not shown. **Links are text in the first version**:
    no hyperlink sequence (OSC 8) and no detected address is made clickable, so nothing
-   printed opens anything. A bell makes no sound and no notification.
+   printed opens anything. A bell makes no sound and no notification. Item by item, as
+   built:
+
+   | What a program prints, or the user does | What happens |
+   |---|---|
+   | OSC 52 (set or ask the clipboard) | Off: the document registers a handler for it that takes it and does nothing; the clipboard add-on is not loaded |
+   | OSC 8 (a hyperlink) | Off: taken the same way, so its text is shown as text and is no link; should one ever reach xterm.js's links, their handler does nothing |
+   | An address in plain text | Text: the add-on that detects addresses is not loaded |
+   | OSC 0, 1, 2 (a title) | Off: taken the same way; the document's title and the window's stay the client's |
+   | CSI `t` (window operations and reports) | Off: xterm.js's `windowOptions` are left at their default, all off |
+   | A bell | Nothing: xterm.js makes no sound, and nothing listens to its bell |
+   | Copy | Only the user's: the system's Copy (⌘C, the menu's Edit ▸ Copy) makes WebKit's copy event, and xterm.js puts the selection on it. The document never writes the clipboard itself |
+   | Paste | Only the user's: the system's Paste (⌘V, Edit ▸ Paste) makes WebKit's paste event with the clipboard's text, which no script can make, and xterm.js sends the text as typed, **bracketed** (`ESC [200~` … `ESC [201~`) when the program asked for it (zsh does at its prompt). The document never reads the clipboard and never pastes by itself |
+   | A click on the terminal | Selects text, as in any terminal; no link, nothing opened |
+   | An input method's composition (Chinese, Japanese) | The committed text reaches the shell as typed (WebKit's composition, then xterm.js's input) |
+
+8. **The shell ends with the client and with the pane.** Quitting the client, closing its
+   window, or the client killed ends the shell and the job in its terminal's foreground: the
+   client hangs the terminal up (`SIGHUP` to the shell and to the foreground process group,
+   its end of the terminal closed), waits a bounded time (1.5 s) and kills what is left,
+   and the shell is reaped by a thread of the client's; killed, the client's end of the
+   terminal is closed by the system, which hangs it up all the same. The pane's close button
+   (×) does the same and collapses the pane; collapsing it (its button, the menu item, the
+   key) keeps the shell. **What survives is only what the user detached on purpose**: a
+   job `disown`ed, `nohup`, or in a session of its own, and what runs on the far side of an
+   `ssh`. A shell that ends by itself says so in the pane, and the next key opens a new one.
 
 **How these are tested**: macOS has no WebDriver for its web view, so the client's test
-build (a feature no release has) evaluates a script in a named view and writes the
-handlers' counts to a file the test reads; the handlers, the capabilities and the checks
-are the release's own, only the effect (a pty, a `serve`) is a counter. Each check has its
-allowed call, which arrives once, and its refused calls, which arrive never: without the
-first a test passes on a client that does nothing.
+build (a feature no release has) evaluates a script in a named view and tells the test,
+on its standard output, each handler entered (a call that arrived, or one its own check
+refused); the handlers, the capabilities and the checks are the release's own. The
+effect of `serve` is a counter; the pty's is real, a shell of the test's own (its home,
+`ZDOTDIR` and `HISTFILE` the test's, so no profile or history of the user's is read). Each
+check has its allowed call, which arrives once, and its refused calls, which arrive never:
+without the first a test passes on a client that does nothing. The tests are
+`frontend/desktop/src-tauri/tests/terminal.rs` (the window) and `tests/commands.rs` (the
+registered commands and the capabilities, from their files and from what Tauri's build made
+of them), with `the_daemons_page_reaches_no_command` in `tests/window.rs`. A click is AppKit's
+event sent to the client's window, a down and an up apart as a person's are. **What a test
+cannot do here, and a person checks**: the system's Copy and Paste keys through the menu with
+the real pasteboard (a test does not touch the user's pasteboard: its copy and paste events
+carry their own data, and the pasteboard's change count is read, never what it holds); an
+input method's own candidate window and the keys that drive it (the test gives the view the
+composition as AppKit does, `setMarkedText` then `insertText`, and checks the shell's bytes);
+a drag of the handle with the mouse
+(AppKit's drag events sent to a test's window, which is never the key one, are dropped by
+WebKit after the press, so the test drags with the document's own pointer events).
+
+**The pane** (section 2, decision 146): the `terminal` document holds the bar (the button
+that opens and collapses it, and, open, a button that maximizes it and back and one that
+closes it), and the handle on its top edge. Dragged, the height follows the mouse by the
+screen's coordinates (the view itself moves as it grows), asked once a frame, and the pane
+ends where the last move put it. The client clamps what is asked: an open pane is at least
+the bar and leaves the page's document at least 120 points **seen**; the view at the
+window's top has its document inset by what the title bar covers (32 points on macOS 26), so
+the page's frame keeps that much more. Maximized, the pane is the window below the title bar,
+and the page's frame only what the title bar covers. The height an open pane had is
+remembered while the client runs. The menu item (View ▸ "Show or Collapse the Terminal",
+Ctrl+`) opens it at that height or collapses it without the document, and tells the
+document what the pane now is. The pane first opens at 320 points; the shell starts the
+first time the pane opens, not before.
 
 What follows, and is not a rule of its own: the page cannot open the pane, type into it or
 read it. What an agent wants run reaches the user as a message, and the user copies it
@@ -357,7 +426,10 @@ read it. What an agent wants run reaches the user as a message, and the user cop
   and WebGL add-ons (MIT; the terminal view alone, 35 MiB idle and 0.01 % of a core idle
   in the prototype), `portable-pty` 0.9 (MIT). Turned down: ghostty-web (80 MiB and 16.5 %
   of a core idle), `tauri-plugin-pty` (its general `spawn` takes a program and an
-  environment from the view: against check 4).
+  environment from the view: against check 4). The three files of xterm.js are copied from
+  `node_modules` into `src/vendor/` (`pnpm run vendor`, which `tauri build` runs first; not
+  committed); the client's build refuses to start without them. They are served from the
+  application's own files, under the same content policy as the other bundled documents.
 - **Not promised**: a job the user detached from the shell, and what runs on the far side
   of an `ssh`, outlive the pane.
 

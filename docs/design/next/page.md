@@ -2248,7 +2248,10 @@ real frames in the packaged window, a height past the window clamped);
 under the marker and under an agent's token); `what_the_far_side_prints_changes_no_clipboard_opens_nothing_and_titles_nothing`
 (OSC 52, OSC 8, a title, from a script standing for an ssh's far side) beside
 `the_users_copy_and_paste_work`; `it_is_a_login_shell_with_a_terminal`; `resize_reaches_the_shell`;
-`the_shell_ends_with_the_client`; CJK input and paste, by hand.
+`the_shell_ends_with_the_client`; `an_input_methods_committed_text_reaches_the_shell` (the
+composition as AppKit gives it to the view); by hand: the input method's own candidate window,
+the system's Copy and Paste keys with the real pasteboard, and a drag of the handle with the
+mouse (client.md 4, "How these are tested").
 
 **C3** — on a clean account: the core alone runs the service and a browser opens the
 page; the client installs after it and opens the same page; each upgrades alone.
