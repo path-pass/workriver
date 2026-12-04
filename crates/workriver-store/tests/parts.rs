@@ -17,7 +17,7 @@ fn counter_part(c: &Connection) -> rusqlite::Result<()> {
 }
 
 fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], derived: &["seen"] }
+    Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], derived: &["seen"], at_open: None }
 }
 
 #[test]
@@ -57,11 +57,38 @@ fn a_later_version_keeps_a_part_s_last_tables_and_runs_only_its_own_step() {
 #[test]
 fn a_part_that_does_not_fit_is_refused_whole() {
     let base = || Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap();
-    let two = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }, Version { tables: vec![COUNTER], step: counter_part }], derived: &[] };
+    let two = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }, Version { tables: vec![COUNTER], step: counter_part }], derived: &[], at_open: None };
     assert!(matches!(base().with_part(two), Err(Error::Registry(_))), "more versions than the schema");
-    let none = Part { versions: Vec::new(), derived: &["seen"] };
+    let none = Part { versions: Vec::new(), derived: &["seen"], at_open: None };
     assert!(matches!(base().with_part(none), Err(Error::Registry(_))), "no version");
-    let twice = Part { versions: vec![Version { tables: vec![NOTE], step: note_only }], derived: &[] };
+    let twice = Part { versions: vec![Version { tables: vec![NOTE], step: note_only }], derived: &[], at_open: None };
     assert!(matches!(base().with_part(twice), Err(Error::Registry(_))), "a table registered twice");
     assert!(matches!(base().with_part(part()).unwrap().with_part(part()), Err(Error::Registry(_))), "a part added twice");
+}
+
+/// What a part makes at every open: a derived table it did not have before.
+fn make_seen(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS seen(x INTEGER); CREATE INDEX IF NOT EXISTS counter_n ON counter(next);")
+}
+
+#[test]
+fn a_store_made_before_a_part_s_derived_table_is_brought_up_to_it_at_open() {
+    let base = || Schema::new(vec![Version { tables: vec![NOTE], step: note_only }]).unwrap();
+    let before = Part { versions: vec![Version { tables: vec![COUNTER], step: |c| c.execute_batch(COUNTER_DDL) }], derived: &[], at_open: None };
+    let a = Machine::with(A, &base().with_part(before).unwrap());
+    a.sql(&P, "INSERT INTO counter VALUES ('c', 'hub', 1)").unwrap();
+    let Machine { dir, store } = a;
+    drop(store);
+    // Without its step the newer part is refused: its derived table is missing.
+    let refused = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], derived: &["seen"], at_open: None };
+    assert!(workriver_store::Store::open(&db(dir.path()), &mid(A), &base().with_part(refused).unwrap()).is_err());
+    // With it the same store opens at the same version, and what it made is there.
+    let made = Part { versions: vec![Version { tables: vec![COUNTER], step: counter_part }], derived: &["seen"], at_open: Some(make_seen) };
+    let store = workriver_store::Store::open(&db(dir.path()), &mid(A), &base().with_part(made).unwrap()).unwrap();
+    assert_eq!(store.schema_version(), 1);
+    let c = Connection::open(db(dir.path())).unwrap();
+    let objects: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE name IN ('seen', 'counter_n')", [], |r| r.get(0)).unwrap();
+    assert_eq!(objects, 2);
+    let counted: i64 = c.query_row("SELECT count(*) FROM counter", [], |r| r.get(0)).unwrap();
+    assert_eq!(counted, 1);
 }

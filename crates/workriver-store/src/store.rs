@@ -67,6 +67,7 @@ impl Store {
         for n in stored + 1..=schema.latest() {
             migrate(&conn, &guard, schema, n, &me)?;
         }
+        at_open(&conn, &guard, schema)?;
         check_derived(&conn, schema.derived())?;
         let tables: Arc<[Table]> = schema.version(schema.latest()).tables.clone().into();
         let read = ReadHandle { path: path.into(), tables: Arc::clone(&tables), version: schema.latest() };
@@ -129,6 +130,20 @@ fn migrate(conn: &Connection, guard: &Guard, schema: &Schema, n: i64, me: &Strea
     }
     local::delete_all_packets(conn)?;
     local::rebase(conn, me, n)?;
+    Ok(tx.commit()?)
+}
+
+/// The parts' steps of every open ([`crate::Part::at_open`]), in one local transaction that
+/// is not captured.
+fn at_open(conn: &Connection, guard: &Guard, schema: &Schema) -> Result<()> {
+    if schema.at_open().is_empty() {
+        return Ok(());
+    }
+    let tx = local::begin(conn)?;
+    guard.without_rollback(|| schema.at_open().iter().try_for_each(|step| step(conn)).map_err(Error::from))?;
+    if conn.is_autocommit() {
+        return Err(Error::TransactionLost);
+    }
     Ok(tx.commit()?)
 }
 

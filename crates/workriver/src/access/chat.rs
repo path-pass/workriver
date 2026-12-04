@@ -29,9 +29,9 @@ fn why(r: &Refusal) -> Why {
         Refusal::NotVoidable => "chat.not_voidable",
         Refusal::NotResendable(_) => "chat.not_resendable",
         Refusal::TooMany => "chat.too_many",
-        // A cursor read the other way is a position this read was not given (page.md 21.2
-        // rule 4): the same refusal.
-        Refusal::WrongWay => "position.invalid",
+        // A cursor read the other way is a position this read was not given, and one whose
+        // message is gone is one whose anchor is gone (page.md 21.2 rule 4): the same refusal.
+        Refusal::WrongWay | Refusal::Gone => "position.invalid",
     };
     Why::new(code, format!("chat: {r}"))
 }

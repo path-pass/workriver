@@ -60,6 +60,15 @@ pub enum TailFrom<'a> {
     Rest { created_at: &'a str, id: &'a MessageId },
 }
 
+/// Where a message came to this copy: its place in the order of arrival here (SQLite: the
+/// local rowid of `message`), and the message, which names it (page.md 21.2 rule 4: a position
+/// names its row, and one whose row is gone is refused).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    pub at: i64,
+    pub id: MessageId,
+}
+
 /// A message's place in the unplaced tail's order: those without an `ord` first, by time and
 /// id; then those with one, by `ord`, time and id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,9 +187,23 @@ pub trait Port: Backend {
     #[allow(clippy::too_many_arguments)]
     fn tail_after(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, from: Option<&TailKey>, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// The newest message of the channel with an `ord`, placed or not, by the tail's order;
-    /// none when it has none.
-    fn newest_ord(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey) -> Result<Option<TailKey>, Fault>;
+    /// Up to `n` messages of a place that came to this copy after `after` (0: from the
+    /// first), in the order they came, each with its arrival: those `orderer` has not placed
+    /// (another stream wrote them), and those it placed at or below `upto`; not those it placed
+    /// above `upto`.
+    #[allow(clippy::too_many_arguments)]
+    fn arrived_after(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, orderer: &Side, upto: Pos, after: i64, n: u32, cut: Cut) -> Result<Vec<(Message, i64)>, Fault>;
+
+    /// The message of a place that came to this copy last; none when the place has none.
+    fn last_arrival(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>) -> Result<Option<Arrival>, Fault>;
+
+    /// Where the message came to this copy; none when it is not here.
+    fn arrival_of(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<i64>, Fault>;
+
+    /// Brings the backend's record of what is not placed up to every message and order row
+    /// that came to this copy, in the caller's unit; what came since it last looked costs, not
+    /// the history. A read is right without it, and slower by what it has not looked at.
+    fn note(&self, own: Own, unit: &mut Self::Unit<'_>) -> Result<(), Fault>;
 
     /// For each root of the channel among `roots`, how many replies of its thread `orderer`
     /// placed whose message is here; roots with none are left out. One read for the batch.
@@ -190,6 +213,9 @@ pub trait Port: Backend {
     /// after `after`, by `pos`, each with its `pos`; a row whose message is not here is left
     /// out.
     fn unread_rows(&self, own: Own, view: &Self::View<'_>, place: &MentionPlace, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+
+    /// Whether the user's message `id` is at `pos` in the place, for the user, and here.
+    fn unread_at(&self, own: Own, view: &Self::View<'_>, place: &MentionPlace, pos: Pos, id: &MessageId) -> Result<bool, Fault>;
 
     /// The highest `pos` `orderer` has given in the channel, or 0.
     fn top(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, orderer: &Side) -> Result<Pos, Fault>;

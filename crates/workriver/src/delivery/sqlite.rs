@@ -42,7 +42,7 @@ const COUNTER: Table = Table { name: "counter", columns: &["name", "owner", "nex
 /// `delivery`'s whole share of the store's schema: its synced tables at version 1 with the
 /// step that makes them, and its derived table.
 pub fn part() -> Part {
-    Part { versions: vec![Version { tables: vec![DELIVERY, ATTEMPT, COUNTER], step: create }], derived: &["delivery_seen"] }
+    Part { versions: vec![Version { tables: vec![DELIVERY, ATTEMPT, COUNTER], step: create }], derived: &["delivery_seen"], at_open: None }
 }
 
 /// Creates the tables and indexes (the step of schema version 1).

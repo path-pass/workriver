@@ -2040,3 +2040,96 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
         assert_eq!(get(s.port, &format!("/api/unread?place=intent:{i}&hub={h}"), token).status, 403);
     }
 }
+
+/// Four callers through the entry: the user, the intent's worker and the blind reviewer read
+/// the reviewer's task card around it, and a message of another place or none is "no such
+/// message"; the other intent's worker is refused as for a message that is not there. A
+/// position is of its list, its place and its direction; the unread rows are the user's
+/// alone, each as the single read gives it; a page machine changed since is refused.
+#[test]
+fn four_callers_read_around_a_task_card_and_hold_positions_of_their_own_list() {
+    let (fx, s, user) = serve_fx(to_the_user(4));
+    let h = hub(&s, &user);
+    let i = fx.team.intent.as_str();
+    let own = card_of(&fx, &fx.blind_task);
+    let elsewhere = card_of(&fx, &fx.gate);
+    let missing = "0193a000-0000-7000-8000-00000000abcd";
+    let base = format!("/api/chat?place=intent:{i}&hub={h}");
+    let thread = format!("{base}&root={own}");
+    for (who, allowed) in [(&user, true), (&fx.worker, true), (&fx.other_worker, false), (&fx.blind, true)] {
+        let seen = get(s.port, &format!("{thread}&around={own}&limit=1"), who);
+        if allowed {
+            let body = ok(seen);
+            let row = &body["messages"][0];
+            assert_eq!(row["id"], own);
+            assert_eq!(row["record"]["task"]["id"], fx.blind_task.as_str());
+            for id in [&elsewhere, missing] {
+                let no = get(s.port, &format!("{thread}&around={id}"), who);
+                assert_eq!(no.code(), "chat.no_such_message");
+            }
+            let f = body["upto"].as_str().unwrap();
+            for bad in [format!("{base}&after={f}"), format!("{thread}&before={f}"), format!("/api/unread?hub={h}&after={f}")] {
+                let a = get(s.port, &bad, who);
+                assert_eq!((a.status, a.code()), (422, "position.invalid".into()));
+            }
+        } else {
+            let absent = get(s.port, &format!("{thread}&around={missing}"), who);
+            assert_eq!((seen.status, seen.code()), (absent.status, absent.code()));
+            assert_eq!(seen.status, 403);
+        }
+        let unread = get(s.port, &format!("/api/unread?place=intent:{i}&hub={h}&limit=1"), who);
+        if who == &user {
+            let b = ok(unread);
+            let row = &b["items"][0];
+            let single = ok(get(s.port, &format!("/api/messages/{}?hub={h}", row["id"].as_str().unwrap()), who));
+            for k in ["id", "record", "author", "recipient", "text"] {
+                assert_eq!(row[k], single["message"][k]);
+            }
+            let u = b["next"].as_str().unwrap();
+            assert_eq!(get(s.port, &format!("{base}&after={u}"), who).code(), "position.invalid");
+        } else {
+            assert_eq!((unread.status, unread.json()["refused"]["params"]["row"].clone()), (403, json!("R15")));
+        }
+    }
+    let n = ok(get(s.port, &format!("{base}&limit=1"), &user));
+    let older = n["older"].as_str().unwrap();
+    assert_eq!(get(s.port, &format!("{base}&after={older}"), &user).code(), "position.invalid");
+    let stale = format!("{}:{}", h.split(':').next().unwrap().parse::<i64>().unwrap()+1, h.split(':').nth(1).unwrap());
+    let changed = base.replace(&h, &stale);
+    assert_eq!(get(s.port, &format!("{changed}&before={older}"), &user).code(), "position.invalid");
+    assert_eq!(get(s.port, &changed, &user).code(), "chat.other_page_machine");
+}
+
+/// An unread position whose message is gone is the invalid-position refusal.
+#[test]
+fn an_unread_position_whose_message_is_gone_is_refused() {
+    let (fx, s, user) = serve_fx(to_the_user(4));
+    let h = hub(&s, &user);
+    let url = format!("/api/unread?place=intent:{}&hub={h}&limit=1", fx.team.intent.as_str());
+    let page = ok(get(s.port, &url, &user));
+    let resume = format!("{url}&after={}", page["next"].as_str().unwrap());
+    assert_eq!(get(s.port, &resume, &user).status, 200);
+    let id = page["items"][0]["id"].as_str().unwrap();
+    let conn = store(&fx);
+    assert_eq!(conn.execute("DELETE FROM message WHERE id=?1", [id]).unwrap(), 1);
+    let got = get(s.port, &resume, &user);
+    assert_eq!((got.status, got.json()["refused"]["code"].clone()), (422, json!("position.invalid")));
+}
+
+/// The page machine changes between two pages: the old one's request is refused as another
+/// page machine's, its position under the new one is invalid, and a fresh read goes on.
+#[test]
+fn a_page_machine_that_changed_between_pages_refuses_the_old_position() {
+    let (fx, s, user) = serve_fx(to_the_user(2));
+    let old = hub(&s, &user);
+    let url = |h:&str| format!("/api/chat?place=intent:{}&hub={h}&limit=1", fx.team.intent.as_str());
+    let page = ok(get(s.port, &url(&old), &user));
+    let at = page["upto"].as_str().unwrap();
+    let raw = store(&fx);
+    assert_eq!(raw.execute("UPDATE hub SET n=n+1 WHERE n=(SELECT MAX(n) FROM hub)", []).unwrap(), 1);
+    let new = hub(&s, &user);
+    assert_ne!(old, new);
+    assert_eq!(get(s.port, &format!("{}&after={at}", url(&old)), &user).code(), "chat.other_page_machine");
+    assert_eq!(get(s.port, &format!("{}&after={at}", url(&new)), &user).code(), "position.invalid");
+    assert_eq!(get(s.port, &url(&new), &user).status, 200);
+}

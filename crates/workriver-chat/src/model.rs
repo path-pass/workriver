@@ -6,7 +6,7 @@ use std::fmt;
 pub use workriver_unit::{AgentId, IntentId, MachineId, MessageId, ProjectId, Read};
 use workriver_unit::{Backend, Fault, Side};
 
-pub(crate) use crate::store::TailKey;
+pub(crate) use crate::store::{Arrival, TailKey};
 
 /// A position in a channel's publication order (chat.md 3.1); counts from 1 within a
 /// channel, its threads included.
@@ -292,29 +292,42 @@ impl Cursor {
             Some(TailKey::Rest { created_at, id }) => format!("r|{id}|{created_at}"),
             None => "-".to_string(),
         };
+        let seen = |s: &Option<Arrival>| match s {
+            Some(a) => format!("{}.{}", a.at, a.id),
+            None => "-".to_string(),
+        };
         hex(&match &self.0 {
             Mark::TailOrd { ord, created_at, id, top } => format!("o|{ord}|{top}|{id}|{created_at}"),
             Mark::TailRest { created_at, id, top } => format!("r|{top}|{id}|{created_at}"),
             Mark::Placed(pos) => format!("p|{pos}"),
-            Mark::After { pos, tail: t } => format!("a|{pos}|{}", tail(t)),
+            Mark::After { pos, tail: t, seen: s } => format!("a|{pos}|{}|{}", seen(s), tail(t)),
+            Mark::Arrived { pos, seen: s } => format!("n|{pos}|{}", seen(s)),
         })
     }
 
     /// A cursor [`Cursor::to_text`] wrote; none for any other text, and for one whose numbers
     /// are out of what a reading makes (a placed message's `pos` is 1 or more, a reading's
-    /// `top`, a forward cursor's `pos` and an `ord` 0 or more): checked here, before any read
-    /// of the store.
+    /// `top`, a forward cursor's `pos` and an `ord` 0 or more, an arrival 1 or more): checked
+    /// here, before any read of the store.
     pub fn from_text(text: &str) -> Option<Cursor> {
         let plain = unhex(text)?;
-        let parts: Vec<&str> = plain.splitn(6, '|').collect();
+        let parts: Vec<&str> = plain.split('|').collect();
         let id = |s: &str| MessageId::parse(s).ok();
+        let seen = |s: &str| -> Option<Option<Arrival>> {
+            if s == "-" {
+                return Some(None);
+            }
+            let (at, m) = s.split_once('.')?;
+            Some(Some(Arrival { at: at_least(at, 1)?, id: id(m)? }))
+        };
         let mark = match parts.as_slice() {
             ["o", ord, top, m, created_at] => Mark::TailOrd { ord: at_least(ord, 0)?, created_at: created_at.to_string(), id: id(m)?, top: at_least(top, 0)? },
             ["r", top, m, created_at] => Mark::TailRest { created_at: created_at.to_string(), id: id(m)?, top: at_least(top, 0)? },
             ["p", pos] => Mark::Placed(at_least(pos, 1)?),
-            ["a", pos, "-"] => Mark::After { pos: at_least(pos, 0)?, tail: None },
-            ["a", pos, "o", ord, m, created_at] => Mark::After { pos: at_least(pos, 0)?, tail: Some(TailKey::Ord { ord: at_least(ord, 0)?, created_at: created_at.to_string(), id: id(m)? }) },
-            ["a", pos, "r", m, created_at] => Mark::After { pos: at_least(pos, 0)?, tail: Some(TailKey::Rest { created_at: created_at.to_string(), id: id(m)? }) },
+            ["a", pos, s, "-"] => Mark::After { pos: at_least(pos, 0)?, tail: None, seen: seen(s)? },
+            ["a", pos, s, "o", ord, m, created_at] => Mark::After { pos: at_least(pos, 0)?, tail: Some(TailKey::Ord { ord: at_least(ord, 0)?, created_at: created_at.to_string(), id: id(m)? }), seen: seen(s)? },
+            ["a", pos, s, "r", m, created_at] => Mark::After { pos: at_least(pos, 0)?, tail: Some(TailKey::Rest { created_at: created_at.to_string(), id: id(m)? }), seen: seen(s)? },
+            ["n", pos, s] => Mark::Arrived { pos: at_least(pos, 0)?, seen: seen(s)? },
             _ => return None,
         };
         Some(Cursor(mark))
@@ -327,15 +340,24 @@ impl Cursor {
 /// later stays in the tail of that reading, and the placed messages after it start below
 /// `top`, so nothing is shown twice or missed.
 ///
-/// Reading forward (`After`) holds the two positions, one for each part of the order: the
-/// `pos` reached among the placed and the place reached in the tail (none: nothing of it
-/// yet). Going on reads the placed past the first and then the tail past the second.
+/// Reading forward has two cursors (chat.md 4):
+/// - `After`, through the order, from a page read back or around a message while more
+///   remains: the `pos` reached among the placed and the place reached in the tail (none:
+///   nothing of it yet); going on reads the placed past the first and then the tail past the
+///   second. `seen` is the newest arrival in the place when the reading forward began.
+/// - `Arrived`, at the end: every message of the place that came here up to `seen` was given
+///   (or lies older, behind the reader's `older`), and every placed message up to `pos`. Going
+///   on reads the placed past `pos`, then every message of the place that came after `seen`
+///   and is not placed past `pos`: unplaced, or placed where the reader had passed already (its
+///   body came after its place). So nothing that arrives is missed, whatever order its parts
+///   came in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
     TailOrd { ord: Ord, created_at: String, id: MessageId, top: Pos },
     TailRest { created_at: String, id: MessageId, top: Pos },
     Placed(Pos),
-    After { pos: Pos, tail: Option<TailKey> },
+    After { pos: Pos, tail: Option<TailKey>, seen: Option<Arrival> },
+    Arrived { pos: Pos, seen: Option<Arrival> },
 }
 
 /// One page of a place, oldest first. An unplaced message has no `pos`.
@@ -372,6 +394,8 @@ pub struct UnreadAt {
     pub(crate) root: Option<MessageId>,
     pub(crate) orderer: Side,
     pub(crate) pos: Pos,
+    /// The message at `pos`, which the position names: one whose message is gone is refused.
+    pub(crate) id: MessageId,
 }
 
 impl UnreadAt {
@@ -382,19 +406,20 @@ impl UnreadAt {
             Side::Machine(m) => m.to_string(),
         };
         let opt = |o: Option<&str>| o.unwrap_or("").to_string();
-        hex(&format!("{}|{}|{}|{side}|{}", self.project, opt(self.intent.as_ref().map(|i| i.as_str())), opt(self.root.as_ref().map(|r| r.as_str())), self.pos))
+        hex(&format!("{}|{}|{}|{side}|{}|{}", self.project, opt(self.intent.as_ref().map(|i| i.as_str())), opt(self.root.as_ref().map(|r| r.as_str())), self.pos, self.id))
     }
 
     /// One [`UnreadAt::to_text`] wrote; none for any other text.
     pub fn from_text(text: &str) -> Option<UnreadAt> {
         let plain = unhex(text)?;
-        let [project, intent, root, side, pos] = plain.split('|').collect::<Vec<_>>().try_into().ok()?;
+        let [project, intent, root, side, pos, id] = plain.split('|').collect::<Vec<_>>().try_into().ok()?;
         Some(UnreadAt {
             project: ProjectId::parse(project).ok()?,
             intent: if intent.is_empty() { None } else { Some(IntentId::parse(intent).ok()?) },
             root: if root.is_empty() { None } else { Some(MessageId::parse(root).ok()?) },
             orderer: if side == "hub" { Side::Project } else { Side::Machine(MachineId::parse(side).ok()?) },
             pos: at_least(pos, 1)?,
+            id: MessageId::parse(id).ok()?,
         })
     }
 }
@@ -488,6 +513,9 @@ pub enum Refusal {
     /// A cursor of the other way: `read` goes back from an `older`, `read_after` forward from
     /// a `newer` or an `upto`.
     WrongWay,
+    /// The message a position names is no longer where it named it (page.md 21.2 rule 4, "its
+    /// anchor is gone"): removed, as a whole content replaced by a sync can remove one.
+    Gone,
 }
 
 impl fmt::Display for Refusal {
@@ -506,6 +534,7 @@ impl fmt::Display for Refusal {
             Refusal::NotVoidable => f.write_str("not an input of the user that can still be voided"),
             Refusal::TooMany => f.write_str("more ids than one read takes"),
             Refusal::WrongWay => f.write_str("a cursor of the other way"),
+            Refusal::Gone => f.write_str("the message the position names is gone: read again from the start"),
         }
     }
 }

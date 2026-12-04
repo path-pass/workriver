@@ -387,19 +387,37 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   older page starts (none: nothing older); `newer`, where the next newer page starts, only
   when more remains (none: the page reaches the newest, the end); and **`upto`, always**,
   where it was read up to. Every one of them is read in the page's one view. **A forward
-  cursor (`newer`, `upto`) holds two positions, one for each part of the order**: the `pos`
-  reached among the placed messages, and the place reached in the unplaced tail (its order:
-  those without an `ord` first, by time and id, then by `ord`, time and id). Going on reads
-  the placed past the first **and** the tail past the second, the placed first: a message
-  placed since, ahead of one a reader saw unplaced, is read, and the one seen unplaced comes
-  again at its place (the reader knows it by its id). A page read back from the newest has
-  as `upto` the highest `pos` placed and the newest of the tail; read back from a cursor,
-  its newest message's place. Catching up is `read_after` from the `upto` held, then from
-  each answer's `newer` until an answer has none, holding the last answer's `upto`. A
-  forward page that reaches the end has as its tail position the newest message with an
-  `ord` the channel holds, placed or not, when that is further: what is not placed then
-  is in that page, and a later input takes a higher `ord`; a message of another machine's
-  stream that arrives later behind it is read once it is placed.
+  cursor (`newer`, `upto`) is of one of two kinds.**
+  - **Through the order**, from a page read back or around a message while newer ones
+    remain: the `pos` reached among the placed messages, the place reached in the unplaced
+    tail (its order: those without an `ord` first, by time and id, then by `ord`, time and
+    id), and the last arrival (below) when the reading began. Going on reads the placed
+    past the first **and** then the tail past the second. Reaching the end, it becomes the
+    second kind, with the arrival it holds.
+  - **At the end**, `upto` of a page read back from the newest and of every forward page
+    that reaches the end: the highest `pos` placed and the **last message that arrived
+    here** when it was given (the order of arrival on this machine; SQLite: the local
+    rowid of `message`, with the message's id). Going on reads first the messages of the
+    place that arrived after that one, in the order they arrived, that are not placed or
+    are placed at or below the `pos` (a body that came after its place); once those are
+    all given, the placed past the `pos`, and the arrival moves to the newest.
+
+  A forward page is shown in the place's order: the placed by `pos`, then the tail. So
+  catching up gives every message the reader has not been given, whatever order a
+  message's body and its place came in, and nothing twice but one thing: a message given
+  unplaced comes again at its place once placed (the reader knows it by its id, page.md
+  21.2 rule 4). An arrival whose message is not here (a whole content replaced its stream)
+  is refused (`Refusal::Gone`, `position.invalid` on the wire): the reader reads again
+  from the newest. Catching up is `read_after` from the `upto` held, then from each
+  answer's `newer` until an answer has none, holding the last answer's `upto`.
+- **No read of a page visits a place's history** (perf.md 3 item 1). The unplaced tail is
+  read from chat's local record of the messages not placed (`chat_unplaced`, data.md 6.3),
+  in the tail's order, past the cursor; the arrivals past a mark on the place's arrival
+  index; a thread's page forward or back on the place index, limited there before the
+  root joins it. The record is kept by chat in the unit that writes a message or places
+  one (it looks at what came since its mark), when an order backlog is read, and when the
+  store opens; a whole content empties it. A store made before it is brought up to it when
+  it opens.
 - **`read_around`**: the message is in its page, wherever it is: about half the page older
   than it, it, and the rest newer; fewer on one side, more on the other. Placed, the older
   part goes back from it by `pos`; in the unplaced tail, back through the tail in its order
@@ -421,8 +439,10 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   whose channel's intent is not here, is left out. The order is the mention index's own
   key: project, intent, thread root, ordering side, `pos`; so by conversation (a channel,
   then its threads), oldest first inside one, and no order across conversations by time.
-  `UnreadAt` is opaque: the place and `pos` of the last row given; `next` is there only
-  when more remains. Each row as a page gives it (a long text as its beginning). Limit
+  `UnreadAt` is opaque: the place, `pos` and message of the last row given; `next` is
+  there only when more remains. A position whose row is not here any more (its message
+  gone) is refused (`Refusal::Gone`, `position.invalid` on the wire); the read position
+  moved since is not that. Each row as a page gives it (a long text as its beginning). Limit
   clamped to 1..=200.
 - **A root carries `replies` in every page** (`read`, `read_around`, `read_after`,
   `unread_messages`): the count of its thread's replies the channel's ordering side has

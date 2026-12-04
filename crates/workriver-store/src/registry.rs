@@ -96,10 +96,17 @@ pub struct Version {
 
 /// One owner's share of the schema, handed over whole so that no piece of it can be left
 /// out ([`Schema::with_part`]): its versions from 1, each with the synced tables it has at that
-/// version and the step that converts them into it, and its derived tables.
+/// version and the step that converts them into it, its derived tables, and what it makes at
+/// every open.
 pub struct Part {
     pub versions: Vec<Version>,
     pub derived: &'static [&'static str],
+    /// Run at every open, after the migrations and before the derived tables are checked, in
+    /// one local transaction that is not captured: it makes what the part keeps locally (its
+    /// derived tables, an index) when it is missing, so a store made before them is brought
+    /// up to them and not refused, and it may bring its derived tables up to date. It must be
+    /// idempotent and must change no synced row. None: nothing.
+    pub at_open: Option<Step>,
 }
 
 /// Every schema version, from 1, in order, and the derived tables of the newest one.
@@ -108,6 +115,8 @@ pub struct Schema {
     /// The steps the parts add to each version, by index, run after the version's own.
     part_steps: Vec<Vec<Step>>,
     derived: Vec<&'static str>,
+    /// The parts' steps run at every open, in the order the parts were added.
+    at_open: Vec<Step>,
 }
 
 impl Schema {
@@ -124,7 +133,7 @@ impl Schema {
             }
         }
         let part_steps = versions.iter().map(|_| Vec::new()).collect();
-        Ok(Schema { versions, part_steps, derived: Vec::new() })
+        Ok(Schema { versions, part_steps, derived: Vec::new(), at_open: Vec::new() })
     }
 
     /// Adds an owner's whole share: its tables to each version (its version `i` to the
@@ -149,7 +158,13 @@ impl Schema {
                 self.versions[i].tables.push(*t);
             }
         }
+        self.at_open.extend(part.at_open);
         self.with_derived(part.derived)
+    }
+
+    /// The parts' steps run at every open ([`Part::at_open`]).
+    pub(crate) fn at_open(&self) -> &[Step] {
+        &self.at_open
     }
 
     /// The steps the parts added to version `n`, after its own.
