@@ -83,7 +83,7 @@ export function Columns({
               key={p}
               type="button"
               aria-current={folds.part === p ? 'page' : undefined}
-              className={cn('flex h-12 flex-1 items-center justify-center gap-1.5 text-xs', folds.part === p ? 'font-[650] text-ink' : 'text-ink-2')}
+              className={cn('flex h-12 flex-1 items-center justify-center gap-1.5 text-xs', folds.part === p ? 'font-[600] text-you-ink shadow-[inset_0_2px_0_var(--you)]' : 'text-ink-2')}
               onClick={() => setFolds({ ...folds, part: p })}
             >
               {t(`narrow.${p}`)}
