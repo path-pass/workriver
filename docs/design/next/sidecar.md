@@ -1690,9 +1690,21 @@ seems to need a rule of its own shows that one of these is read wrongly.
    gone. Only the first is a tie, and only the first is evidence against. **"Cannot be
    read" is only what the system positively shows to be its withholding, or an empty
    environment**, per system:
-   - **Linux**: `EACCES` or `EPERM` on the process's `environ` (the access check of its
-     open: a process that is not dumpable, or another account's); a file that is there and
-     empty. "Gone": `ENOENT` or `ESRCH` with its row gone too.
+   - **Linux**: **no errno and no empty read is an answer by itself**; each is judged with
+     the process's `stat` read before and after it (measured on Linux 7.0). `EACCES` or
+     `EPERM` on its `environ` (the file is the root's) is given both to a process that is not
+     dumpable, or another account's, and to one with no memory: ending (`PF_EXITING`, set
+     before its memory goes, and kept), a zombie, a kernel thread (`PF_KTHREAD`). It is
+     "cannot be read" only when the `stat` after it shows the same start, not ending, not a
+     zombie, not a kernel thread. An empty read is given by an empty environment, by an exec
+     before its tables are written (`env_start`, `env_end` 0) and while they are (the two
+     equal for a moment, then apart: measured), and by an ending process once its memory
+     goes. It is an empty environment ("cannot be read", A4) only when the `stat` shows the
+     two fields set and equal, the same start, not ending, **and a second look 10 ms later
+     shows the same** (an exec's variables were there 10 ms later every time, in 1300
+     rounds). Anything that can be an exec or an end is "not now": read again while the
+     row is listed with the same start and the close's time remains, a failed read if it
+     stays, "gone" when the row goes. "Gone": `ENOENT` or `ESRCH` with its row gone too.
    - **macOS**: **no error is a refusal.** The system withholds an environment
      (`sysctl_procargsx`'s `omit_env_vars`: a restricted process, the system's own binaries
      among them, read by another process without the entitlement, with SIP on) by
@@ -1977,7 +1989,7 @@ computer never take each other's processes.
 | System | Environment | Start time |
 |---|---|---|
 | macOS | `sysctl` `KERN_PROCARGS2`, parsed past the arguments, whole or not at all (A4). **A record cut right after its arguments, or one with no variable, is "cannot be read", not "no marker"** (the system withholds its own binaries' environment: N0, `/bin/sleep`, `/bin/sh`; measured on macOS 26 to be exactly that cut) | `proc_pidinfo` |
-| Linux | `/proc/<pid>/environ`. **A refusal is "cannot be read"** (the kernel refuses the read of a process that is not dumpable, the same account's included), and so is a file that is there and empty for a process that has a command line | `/proc/<pid>/stat`: a time since the boot, which is why an identity that is written down carries the boot (2.4) |
+| Linux | `/proc/<pid>/environ`, between two reads of `/proc/<pid>/stat` (A4). **A refusal of a process that is not ending is "cannot be read"** (the kernel refuses the read of a process that is not dumpable, the same account's included; it refuses an ending one's and a zombie's the same way, which are "not now"), and so is an empty file whose `stat` shows the environment set and of no length, twice, 10 ms apart | `/proc/<pid>/stat`: a time since the boot, which is why an identity that is written down carries the boot (2.4) |
 
 A start time is kept and compared whole, in the unit of 4.3, never rounded to a second:
 two processes that started within one second are two.

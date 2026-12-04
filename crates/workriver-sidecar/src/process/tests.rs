@@ -668,7 +668,7 @@ fn a_stat_line_is_read_whatever_the_name_holds() {
     line.extend_from_slice(&[0xff, 0xfe, b')', b')']);
     line.extend_from_slice(b" S 7 8 9 0 -1 4194560 0 0 0 0 1 2 0 0 20 0 1 0 12345 0 0");
     let s = super::table::stat(&line).expect("read");
-    assert_eq!(s, super::table::Stat { ticks: 12345, parent: 7, group: 8, session: 9, exited: false });
+    assert_eq!(s, super::table::Stat { ticks: 12345, parent: 7, group: 8, session: 9, exited: false, ending: false, kernel: false, env: (0, 0) });
     let zombie = b"5 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0";
     assert!(super::table::stat(zombie).unwrap().exited);
     assert_eq!(super::table::stat(b"5 (x) S 1 5"), None, "cut short");
@@ -794,8 +794,9 @@ fn only_the_systems_refusal_is_a_refusal() {
     let t = || "e".to_string();
     #[cfg(target_os = "linux")]
     {
-        assert_eq!(refusal(Some(libc::EACCES), t()), Refusal::Refused);
-        assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Refused);
+        // Not a refusal by itself: an ending process gives it too (environ_look decides).
+        assert_eq!(refusal(Some(libc::EACCES), t()), Refusal::Unavailable(t()));
+        assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Unavailable(t()));
         assert_eq!(refusal(Some(libc::ENOENT), t()), Refusal::NotThere(t()));
         assert_eq!(refusal(Some(libc::ESRCH), t()), Refusal::NotThere(t()));
         assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Failed(t()));
@@ -1034,4 +1035,68 @@ fn a_placeholder_reopened_by_a_join_is_never_ended_unsignalled() {
     assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "{o:?}");
     assert!(!pids(&o.ended).contains(&HARNESS), "{o:?}");
     assert!(pids(&o.alive).contains(&HARNESS), "{o:?}");
+}
+
+/// Linux's `/proc/<pid>/environ`, by the shapes measured on Linux 7.0 (each with the `stat`
+/// read before and after it): only a refusal of a process that is not ending is a refusal;
+/// only an empty read whose `stat` shows the environment set and of no length is an empty
+/// environment (to be looked at once more); whatever an exec or an ending process can give
+/// is "not now".
+#[test]
+fn linux_environ_is_an_answer_only_in_its_shape() {
+    use super::table::{EnvironLook, Stat, environ_look};
+    let live = |env: (u64, u64)| Stat { ticks: 50, parent: 1, group: 2, session: 3, exited: false, ending: false, kernel: false, env };
+    let empty: std::io::Result<Vec<u8>> = Ok(Vec::new());
+    let err = |e: i32| -> std::io::Result<Vec<u8>> { Err(std::io::Error::from_raw_os_error(e)) };
+    let set = live((1000, 1000));
+    let ending = Stat { ending: true, ..set.clone() };
+    let zombie = Stat { exited: true, ending: true, env: (0, 0), ..set.clone() };
+    let kernel = Stat { kernel: true, env: (0, 0), ..set.clone() };
+    let other = Stat { ticks: 51, ..set.clone() };
+    // (a) its variables.
+    assert_eq!(environ_look(&Ok(b"A=1\0".to_vec()), Some(&set), Some(&live((1000, 1004)))), EnvironLook::Values);
+    // (b) env -i: empty, the fields set and equal.
+    assert_eq!(environ_look(&empty, Some(&set), Some(&set)), EnvironLook::Empty);
+    // (d) an exec before its tables (fields 0), and an empty read seen with the new tables.
+    assert!(matches!(environ_look(&empty, Some(&set), Some(&live((0, 0)))), EnvironLook::NotNow(_)));
+    assert!(matches!(environ_look(&empty, Some(&set), Some(&live((1000, 1400)))), EnvironLook::NotNow(_)));
+    // (e) ending, a zombie; and a row that changed or went.
+    for after in [&ending, &zombie, &other] {
+        assert!(matches!(environ_look(&empty, Some(&set), Some(after)), EnvironLook::NotNow(_)), "{after:?}");
+    }
+    assert!(matches!(environ_look(&empty, Some(&set), None), EnvironLook::NotNow(_)));
+    // (c) not dumpable: refused, the process not ending.
+    for e in [libc::EACCES, libc::EPERM] {
+        assert_eq!(environ_look(&err(e), Some(&live((0, 0))), Some(&live((0, 0)))), EnvironLook::Refused);
+    }
+    // (e), (f): the same errno for an ending process, a zombie, a kernel thread, another row.
+    for after in [&ending, &zombie, &kernel, &other] {
+        assert!(matches!(environ_look(&err(libc::EACCES), Some(&set), Some(after)), EnvironLook::NotNow(_)), "{after:?}");
+    }
+    assert!(matches!(environ_look(&err(libc::EACCES), Some(&set), None), EnvironLook::NotNow(_)));
+    // Gone, and anything else.
+    assert!(matches!(environ_look(&err(libc::ENOENT), None, None), EnvironLook::NotThere(_)));
+    assert!(matches!(environ_look(&err(libc::ESRCH), None, None), EnvironLook::NotThere(_)));
+    assert!(matches!(environ_look(&err(libc::EIO), Some(&set), Some(&set)), EnvironLook::Failed(_)));
+
+    // The second look at an empty read: empty again, the same process, is an empty
+    // environment; an exec gives its variables 10 ms later (measured: every time).
+    use super::table::{Refusal, second_look};
+    assert_eq!(second_look(Some(&set), &EnvironLook::Empty, Some(&set)), Refusal::Refused);
+    assert!(matches!(second_look(Some(&set), &EnvironLook::Values, Some(&set)), Refusal::Unavailable(_)));
+    assert!(matches!(second_look(Some(&set), &EnvironLook::Empty, Some(&other)), Refusal::Unavailable(_)));
+    assert!(matches!(second_look(Some(&set), &EnvironLook::NotNow("ending".into()), Some(&ending)), Refusal::Unavailable(_)));
+    assert!(matches!(second_look(Some(&set), &EnvironLook::Empty, None), Refusal::Unavailable(_)));
+}
+
+/// A zombie of our own (exited, not reaped) gives no answer of its environment but "gone"
+/// (Linux: the kernel refuses its environ as it does a not dumpable one's).
+#[test]
+fn a_zombies_environment_is_gone() {
+    let mut z = role("role_wait").env("WORKRIVER_AGENT", "x").spawn().unwrap();
+    let pid = z.id();
+    z.kill().unwrap();
+    until("the zombie", || System.row(pid).unwrap().is_some_and(|r| r.exited).then_some(()));
+    assert_eq!(System.var(pid, "WORKRIVER_AGENT"), Var::Gone);
+    z.wait().unwrap();
 }

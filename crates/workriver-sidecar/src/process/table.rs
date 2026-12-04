@@ -408,7 +408,7 @@ fn row(pid: u32) -> io::Result<Option<Row>> {
 }
 
 /// The fields of a Linux `/proc/<pid>/stat` that a row takes.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct Stat {
     pub ticks: u64,
@@ -416,6 +416,12 @@ pub(crate) struct Stat {
     pub group: u32,
     pub session: u32,
     pub exited: bool,
+    /// `PF_EXITING` (it is ending: set before its memory is let go, and kept) or `PF_KTHREAD`.
+    pub ending: bool,
+    pub kernel: bool,
+    /// Where its environment's strings begin and end (`env_start`, `env_end`): 0 when the
+    /// reader may not see them, it has no memory, or an exec has not set them yet.
+    pub env: (u64, u64),
 }
 
 /// `pid (name) state ppid pgrp session ...`: the name may hold any bytes, brackets and spaces
@@ -428,7 +434,82 @@ pub(crate) fn stat(bytes: &[u8]) -> Option<Stat> {
     let f: Vec<&str> = rest.split_whitespace().collect();
     let num = |i: usize| f.get(i).and_then(|s| s.parse::<u64>().ok());
     let state = *f.first()?;
-    Some(Stat { ticks: num(19)?, parent: u32::try_from(num(1)?).ok()?, group: u32::try_from(num(2)?).ok()?, session: u32::try_from(num(3)?).ok()?, exited: state == "Z" || state == "X" })
+    let flags = num(6)?;
+    Some(Stat {
+        ticks: num(19)?,
+        parent: u32::try_from(num(1)?).ok()?,
+        group: u32::try_from(num(2)?).ok()?,
+        session: u32::try_from(num(3)?).ok()?,
+        exited: state == "Z" || state == "X",
+        ending: flags & PF_EXITING != 0,
+        kernel: flags & PF_KTHREAD != 0,
+        // Fields 50 and 51; a kernel that does not give them gives none.
+        env: (num(47).unwrap_or(0), num(48).unwrap_or(0)),
+    })
+}
+
+const PF_EXITING: u64 = 0x0000_0004;
+const PF_KTHREAD: u64 = 0x0020_0000;
+
+/// What one look at a Linux process's environment shows: `/proc/<pid>/environ` read between
+/// two reads of its `stat` (sidecar.md 6.0, A4, measured on Linux 7.0). Its variables are an
+/// answer. **`EACCES` or `EPERM` is a refusal only for a process that is not ending**: the
+/// file is the root's, and so refused, both for a process that is not dumpable (or another
+/// account's) and for one with no memory (ending, a zombie, a kernel thread); `PF_EXITING`
+/// is set before its memory goes and stays. **An empty read is an empty environment only if
+/// its `stat` shows the environment's strings set and of no length** (`env_start ==
+/// env_end != 0`), and only if a second look shows the same ([`EnvironLook::Empty`]): an exec gives
+/// an empty read before its tables are written (the fields 0), and for a moment while they
+/// are (the fields equal, then apart); an ending process gives one once its memory goes.
+/// Anything that can be one of these is "not now", never an answer.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn environ_look(read: &io::Result<Vec<u8>>, before: Option<&Stat>, after: Option<&Stat>) -> EnvironLook {
+    let ending = |s: &Stat| s.exited || s.ending;
+    let same = matches!((before, after), (Some(b), Some(a)) if b.ticks == a.ticks);
+    match read {
+        Ok(bytes) if bytes.iter().any(|b| *b != 0) => EnvironLook::Values,
+        Ok(_) => match after {
+            None => EnvironLook::NotNow("it read empty and its row is gone".into()),
+            Some(a) if !same => EnvironLook::NotNow(format!("it read empty and its row changed (start {:?}, then {})", before.map(|b| b.ticks), a.ticks)),
+            Some(a) if ending(a) => EnvironLook::NotNow("it read empty while it is ending".into()),
+            Some(a) if a.env.0 != 0 && a.env.0 == a.env.1 => EnvironLook::Empty,
+            Some(_) => EnvironLook::NotNow("it read empty while its environment is being set up (an exec)".into()),
+        },
+        Err(e) => match e.raw_os_error() {
+            Some(libc::EACCES | libc::EPERM) => match after {
+                Some(a) if same && !ending(a) && !a.kernel => EnvironLook::Refused,
+                Some(a) if a.kernel => EnvironLook::NotNow(format!("{e}: it is a kernel thread")),
+                Some(_) => EnvironLook::NotNow(format!("{e}: it is ending")),
+                None => EnvironLook::NotNow(format!("{e}, and its row is gone")),
+            },
+            Some(libc::ENOENT | libc::ESRCH) => EnvironLook::NotThere(e.to_string()),
+            _ => EnvironLook::Failed(e.to_string()),
+        },
+    }
+}
+
+/// What a second look at an environment that read empty says (Linux): empty again, of the
+/// same process, is an empty environment (a refusal, A4); anything else is "not now".
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn second_look(first: Option<&Stat>, again: &EnvironLook, then: Option<&Stat>) -> Refusal {
+    match (again, first, then) {
+        (EnvironLook::Empty, Some(f), Some(t)) if f.ticks == t.ticks => Refusal::Refused,
+        (EnvironLook::Values, ..) => Refusal::Unavailable("it read empty, then not: it changed between".into()),
+        (other, ..) => Refusal::Unavailable(format!("it read empty, then: {other:?}")),
+    }
+}
+
+/// What [`environ_look`] tells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) enum EnvironLook {
+    Values,
+    /// Empty, as an empty environment shows: to be looked at once more.
+    Empty,
+    Refused,
+    NotNow(String),
+    NotThere(String),
+    Failed(String),
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -454,8 +535,9 @@ pub enum Refusal {
 /// that nothing but the deliberate refusal gives is a refusal**, only "no such process" may
 /// be a process gone, and every other error is a failed read.
 ///
-/// Linux: `/proc/<pid>/environ` of a process that is not dumpable, or another account's,
-/// fails with `EACCES` or `EPERM` (the ptrace access check of its open); a process gone
+/// Linux: an errno alone is no refusal either: `EACCES` or `EPERM` on `/proc/<pid>/environ` is
+/// given both to a process that is not dumpable and to one that is ending, so it is "not now"
+/// here, and a refusal only with what its `stat` shows ([`environ_look`]); a process gone
 /// gives `ENOENT` or `ESRCH`.
 ///
 /// macOS (`sysctl_procargsx`, and measured): **no errno is a refusal**. The withheld
@@ -465,7 +547,7 @@ pub enum Refusal {
 /// its memory is replaced by an exec. Both are "could not be shown now", never a refusal.
 pub fn refusal(errno: Option<i32>, text: String) -> Refusal {
     #[cfg(target_os = "linux")]
-    let (refused, missing, unavailable): (&[i32], &[i32], &[i32]) = (&[libc::EACCES, libc::EPERM], &[libc::ENOENT, libc::ESRCH], &[]);
+    let (refused, missing, unavailable): (&[i32], &[i32], &[i32]) = (&[], &[libc::ENOENT, libc::ESRCH], &[libc::EACCES, libc::EPERM]);
     #[cfg(target_os = "macos")]
     let (refused, missing, unavailable): (&[i32], &[i32], &[i32]) = (&[], &[libc::ESRCH], &[libc::EINVAL, libc::EIO]);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -556,15 +638,39 @@ fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The time between the two looks at an environment that read empty (Linux): an exec's
+/// tables are written within it (measured: always, in 1300 rounds).
+#[cfg(target_os = "linux")]
+const SECOND_LOOK: std::time::Duration = std::time::Duration::from_millis(10);
+
 #[cfg(target_os = "linux")]
 fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
-    let bytes = std::fs::read(format!("/proc/{pid}/environ")).map_err(|e| refusal(e.raw_os_error(), e.to_string()))?;
-    // A file that is there and empty is a refusal too (6.2), and so is an empty environment (A4).
-    if bytes.iter().all(|b| *b == 0) {
-        return Err(Refusal::Refused);
+    let stat = || -> Option<Stat> { std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| stat(&b)) };
+    let once = || {
+        let before = stat();
+        let read = std::fs::read(format!("/proc/{pid}/environ"));
+        let after = stat();
+        let look = environ_look(&read, before.as_ref(), after.as_ref());
+        (read, look, after)
+    };
+    let (read, look, after) = once();
+    match look {
+        EnvironLook::Values => {
+            let bytes = read.expect("values are of a read that worked");
+            bytes.split(|&b| b == 0).filter(|s| !s.is_empty()).for_each(|s| each(s));
+            Ok(())
+        }
+        // An empty environment, if a second look shows it again, of the same process.
+        EnvironLook::Empty => {
+            std::thread::sleep(SECOND_LOOK);
+            let (_, again, then) = once();
+            Err(second_look(after.as_ref(), &again, then.as_ref()))
+        }
+        EnvironLook::Refused => Err(Refusal::Refused),
+        EnvironLook::NotNow(why) => Err(Refusal::Unavailable(why)),
+        EnvironLook::NotThere(why) => Err(Refusal::NotThere(why)),
+        EnvironLook::Failed(why) => Err(Refusal::Failed(why)),
     }
-    bytes.split(|&b| b == 0).filter(|s| !s.is_empty()).for_each(|s| each(s));
-    Ok(())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
