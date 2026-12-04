@@ -3,38 +3,10 @@
 // process and its web content, network and GPU processes, found by their path), read twice
 // with `ps`, over the wall time between. Two controls beside it, in the same way: a blank page
 // (the floor of the method) and a page that runs an animation (that the method sees work).
-import { execFileSync } from 'node:child_process'
-import { expect, test, type Page } from '@playwright/test'
-import { report, settledPage, target } from './measure'
+import { expect, test } from '@playwright/test'
+import { idleShare, report, settledPage, target } from './measure'
 
 test.skip(({ browserName }) => browserName !== 'webkit', 'decision 148 is WebKit’s')
-
-const IDLE_MS = 120_000
-const WINDOW_MS = 10_000
-
-/** CPU seconds used so far by every WebKit process of Playwright's. */
-function webkitCpu(): number {
-  const out = execFileSync('ps', ['-Ao', 'time=,command='], { encoding: 'utf8' })
-  let sum = 0
-  for (const line of out.split('\n')) {
-    if (!/pw-browsers\/webkit/.test(line)) continue
-    const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s/.exec(line)
-    if (!m) continue
-    const [, days, hours, mins, secs] = m
-    sum += Number(days ?? 0) * 86400 + Number(hours ?? 0) * 3600 + Number(mins) * 60 + Number(secs)
-  }
-  return sum
-}
-
-async function idleShare(page: Page): Promise<{ share: number; cpu_s: number; wall_s: number }> {
-  await page.waitForTimeout(IDLE_MS - WINDOW_MS)
-  const c0 = webkitCpu()
-  const t0 = Date.now()
-  await page.waitForTimeout(WINDOW_MS)
-  const c1 = webkitCpu()
-  const wall = (Date.now() - t0) / 1000
-  return { share: Math.round(((c1 - c0) / wall) * 10000) / 100, cpu_s: Math.round((c1 - c0) * 1000) / 1000, wall_s: wall }
-}
 
 test('control: a blank page', async ({ page }) => {
   await page.goto('about:blank')

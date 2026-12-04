@@ -94,3 +94,32 @@ export async function settledPage(page: import('@playwright/test').Page) {
   while (Date.now() - last < 3000) await new Promise(r => setTimeout(r, 250))
   page.off('request', on)
 }
+
+// Decision 148 (idle.perf.ts says how): the CPU time of Playwright's WebKit processes.
+const IDLE_MS = 120_000
+const WINDOW_MS = 10_000
+
+/** CPU seconds used so far by every WebKit process of Playwright's. */
+export function webkitCpu(): number {
+  const out = execFileSync('ps', ['-Ao', 'time=,command='], { encoding: 'utf8' })
+  let sum = 0
+  for (const line of out.split('\n')) {
+    if (!/pw-browsers\/webkit/.test(line)) continue
+    const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s/.exec(line)
+    if (!m) continue
+    const [, days, hours, mins, secs] = m
+    sum += Number(days ?? 0) * 86400 + Number(hours ?? 0) * 3600 + Number(mins) * 60 + Number(secs)
+  }
+  return sum
+}
+
+/** Decision 148's measure: the page left as it is for 120 s, the WebKit processes' CPU over the last 10 s. */
+export async function idleShare(page: import('@playwright/test').Page): Promise<{ share: number; cpu_s: number; wall_s: number }> {
+  await page.waitForTimeout(IDLE_MS - WINDOW_MS)
+  const c0 = webkitCpu()
+  const t0 = Date.now()
+  await page.waitForTimeout(WINDOW_MS)
+  const c1 = webkitCpu()
+  const wall = (Date.now() - t0) / 1000
+  return { share: Math.round(((c1 - c0) / wall) * 10000) / 100, cpu_s: Math.round((c1 - c0) * 1000) / 1000, wall_s: wall }
+}
