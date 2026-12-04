@@ -42,6 +42,8 @@
 //! built yet through [`Others`]: whether project state is current (`sync`), whether an agent
 //! waits on the user, and what `inputs` holds of an answer and of a take-back.
 
+#[cfg(feature = "dev")]
+pub mod dev;
 pub mod runtime;
 pub mod sidecars;
 pub mod sqlite;
