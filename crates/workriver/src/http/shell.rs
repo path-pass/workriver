@@ -34,8 +34,9 @@ const NOT_BUILT: &str = "<!doctype html>\n<html>\n  <head>\n    <meta charset=\"
 /// address, and only that one; an ordinary anchor stays.
 pub const NOT_BUILT_SCRIPT: &str = "if (/^#code=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search)\n";
 
-/// The page's content policy: its own origin's scripts and connections only.
-pub const POLICY: &str = "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// The page's content policy: its own origin's scripts and connections only, no inline script,
+/// and no frame either way: it shows none and is shown in none.
+pub const POLICY: &str = "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
 
 pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().fallback(shell)

@@ -1,0 +1,118 @@
+// The records as the API answers them (crates/workriver/src/http/wire.rs). A response is a
+// base and named additions (page.md 21.2 rule 1): an addition the caller may not read, or
+// that no slice has built yet, is absent, so every addition here is optional.
+
+export interface Model {
+  harness: string
+  model: string | null
+}
+
+export interface Project {
+  id: string
+  title: string
+  state: 'open' | 'archived'
+  approvals: 'ask' | 'auto'
+  manager: Model
+  lead: Model
+}
+
+export type Source = { kind: 'remote'; url: string } | { kind: 'local'; path: string; machine: string }
+
+export interface Repository {
+  id: string
+  project: string
+  name: string
+  source: Source
+  state: 'active' | 'removed'
+}
+
+export interface Harness {
+  harness: string
+  installed: boolean
+  version: string | null
+  models: string[] | null
+}
+
+export interface Machine {
+  id: string
+  name: string
+  state: 'active' | 'removed'
+  harnesses: Harness[]
+}
+
+export type IntentState = 'draft' | 'delegated' | 'done' | 'abandoned'
+
+export interface Intent {
+  id: string
+  project: string
+  no: number
+  title: string
+  goal: string
+  state: IntentState
+  rank: number
+  machine: string | null
+  brief: string | null
+  lead: Model
+  supersedes: string | null
+  split_from: string | null
+  close_note: string | null
+}
+
+export type TeamState = 'starting' | 'working' | 'finished' | 'stopped' | 'failed'
+
+export interface Team {
+  id: string
+  intent: string
+  machine: string
+  state: TeamState
+  lead: string | null
+  tried: number
+  fail_reason: string | null
+  handoff: string | null
+}
+
+export interface Line {
+  id: string
+  intent: string
+  no: number
+  title: string
+  repository: string | null
+  branch: string | null
+  state: string
+}
+
+export type AgentState = 'starting' | 'idle' | 'working' | 'blocked' | 'waiting_quota' | 'lost' | 'stopped' | 'closed'
+export type Role = 'manager' | 'teamlead' | 'worker'
+
+export interface Agent {
+  id: string
+  machine: string
+  project: string
+  intent: string | null
+  role: Role
+  name: string
+  harness: string
+  model: string | null
+  generation: number
+  turn: number | null
+  state: AgentState
+  state_since_ms: number
+  quota_until: string | null
+  started_by: { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'workriver' }
+  start_error: string | null
+}
+
+/** `GET /api/intents/{id}`: the intent, and its team, lines and merge requests as additions. */
+export interface IntentParts {
+  intent: Intent
+  team?: Team | null
+  lines?: Line[]
+}
+
+/** `GET /api/session`. */
+export interface SessionInfo {
+  user: boolean
+  page_machine: { n: number; machine: string; name: string | null } | null
+  machine: { id: string; name: string | null }
+  version: string
+}

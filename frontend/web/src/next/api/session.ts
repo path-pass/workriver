@@ -3,9 +3,17 @@
 // shell takes it out of the address at once, posts it, and keeps the session's token the
 // answer's body carries in this origin's storage. Every request to /api sends it as
 // `Authorization: Bearer`; nothing is a cookie, and no address carries a credential.
+import { recall } from '@/lib/storage'
 
 /** Where the session's token is kept: this origin's own storage. */
 export const TOKEN_KEY = 'workriver.session'
+
+/**
+ * How long a code is good for, in seconds: the daemon's `CODE_LIFE`
+ * (crates/workriver/src/http/session.rs; session.test.ts holds the two together). The sign-in
+ * page says it from here.
+ */
+export const CODE_LIFE_S = 60
 
 /** Whether the fragment is a sign-in fragment (`#code=…`), with a code or not. */
 export function isSignIn(hash: string): boolean {
@@ -33,46 +41,103 @@ export interface Deps {
 }
 
 /**
- * The session's token: the one a code in the address is exchanged for (a sign-in fragment is
- * taken out of the address first, whatever the exchange answers; any other fragment, such as
- * a message's anchor, stays), else the one kept. None when there is neither, or the exchange
- * is refused: the page then shows its sign-in page.
+ * Takes a sign-in fragment out of the address, before anything else is done with it, and gives
+ * its code (none when it holds none). Any other fragment, such as a message's anchor, stays.
  */
-export async function startSession(d: Deps): Promise<string | null> {
-  const code = codeIn(d.location.hash)
-  if (isSignIn(d.location.hash)) d.replace(d.location.pathname + d.location.search)
-  if (code) {
-    const r = await d.fetch('/api/sign-in', {
+export function takeCode(d: Deps): string | null {
+  const hash = d.location.hash
+  if (!isSignIn(hash)) return null
+  d.replace(d.location.pathname + d.location.search)
+  return codeIn(hash)
+}
+
+/** What an exchange of a code came to. */
+export type Exchange = { token: string } | { refused: true } | { unreachable: true }
+
+/** Posts a code for a session; its token is kept in this origin's storage. */
+export async function exchange(d: Deps, code: string): Promise<Exchange> {
+  let r: Response
+  try {
+    r = await d.fetch('/api/sign-in', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code }),
       credentials: 'omit',
     })
-    if (r.ok) {
-      const { token } = (await r.json()) as { token: string }
-      d.storage.setItem(TOKEN_KEY, token)
-      return token
-    }
+  } catch {
+    return { unreachable: true }
   }
-  return d.storage.getItem(TOKEN_KEY)
+  if (!r.ok) return r.status >= 500 ? { unreachable: true } : { refused: true }
+  try {
+    const { token } = (await r.json()) as { token: string }
+    d.storage.setItem(TOKEN_KEY, token)
+    return { token }
+  } catch {
+    return { unreachable: true }
+  }
 }
 
-/** A request to the API with the session's header; a "not authenticated" answer drops it. */
-export async function api(d: Deps, path: string, init: RequestInit = {}): Promise<Response> {
-  const token = d.storage.getItem(TOKEN_KEY)
+/**
+ * How the page starts: with a session, with none (the sign-in page), or with an exchange that
+ * failed (the sign-in page, with the reason; a code that got no answer is held for a retry,
+ * never put back in the address).
+ */
+export type Start = { kind: 'session'; token: string } | { kind: 'none' } | { kind: 'failed'; why: 'refused' | 'unreachable'; code: string | null }
+
+/**
+ * The session's token: the one a code in the address is exchanged for (a sign-in fragment is
+ * taken out of the address first, whatever the exchange answers), else the one kept. The code
+ * is added to `posted`, the codes this document has posted.
+ */
+export async function startSession(d: Deps, posted?: Set<string>): Promise<Start> {
+  const code = takeCode(d)
+  if (code) {
+    posted?.add(code)
+    const x = await exchange(d, code)
+    if ('token' in x) return { kind: 'session', token: x.token }
+    if ('unreachable' in x) return { kind: 'failed', why: 'unreachable', code }
+    const kept = d.storage.getItem(TOKEN_KEY)
+    return kept ? { kind: 'session', token: kept } : { kind: 'failed', why: 'refused', code: null }
+  }
+  const kept = d.storage.getItem(TOKEN_KEY)
+  return kept ? { kind: 'session', token: kept } : { kind: 'none' }
+}
+
+/** A request to the API with the session's header, and the token it carried (null: none). */
+export async function api(d: Deps, path: string, init: RequestInit = {}): Promise<{ r: Response; sent: string | null }> {
+  const sent = d.storage.getItem(TOKEN_KEY)
   const headers = new Headers(init.headers)
-  if (token) headers.set('authorization', `Bearer ${token}`)
+  if (sent) headers.set('authorization', `Bearer ${sent}`)
   const r = await d.fetch(path, { ...init, headers, credentials: 'omit' })
-  if (r.status === 401) d.storage.removeItem(TOKEN_KEY)
-  return r
+  return { r, sent }
 }
 
-/** The browser's own dependencies. */
+/**
+ * "Not authenticated" for the token `sent`: the session is dropped only when it is still the
+ * one kept. A newer one (another tab signed in meanwhile) is left as it is. Whether it dropped.
+ */
+export function dropSession(d: Pick<Deps, 'storage'>, sent: string | null): boolean {
+  if (d.storage.getItem(TOKEN_KEY) !== sent) return false
+  d.storage.removeItem(TOKEN_KEY)
+  return true
+}
+
+/** The browser's own dependencies; storage that cannot be read reads as nothing kept. */
 export function browser(): Deps {
   return {
     location: window.location,
     replace: url => window.history.replaceState(null, '', url),
-    storage: window.localStorage,
+    storage: {
+      getItem: recall,
+      setItem: (k, v) => window.localStorage.setItem(k, v),
+      removeItem: k => {
+        try {
+          window.localStorage.removeItem(k)
+        } catch {
+          /* nothing kept to remove */
+        }
+      },
+    },
     fetch: (input, init) => window.fetch(input, init),
   }
 }

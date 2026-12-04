@@ -2,7 +2,6 @@
 // with its name (a file, a link elsewhere).
 import { Fragment, type ReactNode } from 'react'
 import { contentLang } from '@/i18n'
-import type { External } from '@/planning/types'
 import { Tip } from '@/ui/Tip'
 import { Icon } from '@/ui/Icon'
 
@@ -19,6 +18,13 @@ export const SLOT = slot(0)
 export function Slot({ text, children }: { text: string; children: ReactNode | ReactNode[] }) {
   const fill = Array.isArray(children) ? children : [children]
   return <>{text.split(/([\uE000-\uE0FF])/).map((part, k) => (k % 2 ? <Fragment key={k}>{fill[part.charCodeAt(0) - 0xe000]}</Fragment> : part))}</>
+}
+
+/** Where an item is tracked elsewhere (Jira, Linear, GitHub). Only shown, never synced yet. */
+export interface External {
+  system: string;
+  key: string;
+  url?: string | null;
 }
 
 /** Where an item is tracked elsewhere (jira:ABC-12), as a small chip; a link when there is one. */

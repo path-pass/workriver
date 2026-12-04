@@ -1027,8 +1027,12 @@ fn the_page_is_served_and_an_unknown_path_is_the_page() {
     let root = request(s.port, "GET", "/", &[], None);
     assert_eq!(root.status, 200);
     assert!(root.header("content-type").unwrap().starts_with("text/html"));
-    assert!(root.header("content-security-policy").unwrap().contains("script-src 'self'"));
-    for path in ["/projects/x/intents/y", "/a", "/next.html"] {
+    let policy = root.header("content-security-policy").unwrap();
+    for part in ["script-src 'self';", "connect-src 'self';", "frame-src 'none';", "frame-ancestors 'none'", "default-src 'self';"] {
+        assert!(policy.contains(part), "{part} in {policy}");
+    }
+    assert!(!policy.split(';').any(|d| d.trim().starts_with("script-src") && d.contains("unsafe")), "no inline script: {policy}");
+    for path in ["/projects/x/intents/y", "/a", "/next.html", "/sign-in"] {
         let a = request(s.port, "GET", path, &[], None);
         assert_eq!((a.status, a.body.as_str()), (200, root.body.as_str()), "{path}");
     }

@@ -1,0 +1,267 @@
+// The user's actions on the left column, one test per row of page.md 10 (W1 to W17 but W7,
+// which is the machines' view, P7). Each goes through the page to the service and checks
+// what the service recorded or refused, and what the page shows after.
+import { act, choose, enter, expect, pick, rewrite, row, test } from './fixtures'
+import { project, signIn } from './daemon'
+
+test('W1: add a project', async ({ page, d }) => {
+  await signIn(page, d)
+  await page.getByRole('button', { name: 'Add a project' }).first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Title').fill('tidewater')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(/\/p\/[^/]+$/)
+  await expect(page.locator('[data-level="two"] h2')).toHaveText('tidewater')
+  const ps = await d.api.get('/api/projects')
+  expect(ps.items.map((p: { title: string }) => p.title)).toContain('tidewater')
+})
+
+test('W2: edit a project', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const dialog = page.getByRole('dialog')
+  const general = dialog.getByRole('region', { name: 'General' })
+  await general.getByLabel('Title').fill('harbor two')
+  await general.getByRole('button', { name: 'Save' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-level="two"] h2')).toHaveText('harbor two')
+})
+
+test('W3: add, edit and remove a repository', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const repos = page.getByRole('region', { name: 'Repositories' })
+  await repos.getByRole('button', { name: 'Add', exact: true }).click()
+  const form = page.getByRole('dialog', { name: 'Add a repository' })
+  await form.getByLabel('Name').fill('docs')
+  await form.getByLabel('Address').fill('https://example.invalid/docs.git')
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  const docs = repos.locator('[data-repository="docs"]')
+  await expect(docs).toContainText('https://example.invalid/docs.git')
+  await docs.getByRole('button', { name: 'Edit' }).click()
+  const edit = page.getByRole('dialog', { name: 'Source of docs' })
+  await edit.getByLabel('Address').fill('https://example.invalid/docs-2.git')
+  await edit.getByRole('button', { name: 'Save' }).click()
+  await expect(docs).toContainText('docs-2.git')
+  await docs.getByRole('button', { name: 'Remove' }).click()
+  const ask = page.getByRole('dialog', { name: 'Remove docs?' })
+  await ask.getByRole('button', { name: 'Remove' }).click()
+  await expect(docs).toHaveCount(0)
+})
+
+test("W4: a project's approvals on one machine", async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const modes = page.getByRole('region', { name: 'Approvals on each machine' })
+  const desk = modes.locator('[data-machine-mode="desk"]')
+  await choose(desk, page, 'desk', 'Automatic')
+  await expect(desk).toContainText('now: Automatic')
+})
+
+test('W5: archive a project', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Archive' }).click()
+  await page.getByRole('dialog', { name: 'Archive harbor?' }).getByRole('button', { name: 'Archive' }).click()
+  await page.getByRole('button', { name: 'All projects' }).click()
+  await expect(page.locator('[data-level="one"] [data-project="lantern"]')).toBeVisible()
+  await expect(page.locator('[data-level="one"] [data-project="harbor"]')).toHaveCount(0)
+})
+
+test("W6: start the manager again; the service's refusal is shown in place", async ({ page, d }) => {
+  // The development daemon starts this machine's managers again itself, so none stays
+  // stopped: the page is told its manager stopped, and the service refuses the start.
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const a of body.items) if (a.role === 'manager') Object.assign(a, { state: 'stopped', start_error: 'made up' })
+    }),
+  )
+  // The daemon has brought the manager back (idle) before the page asks: the service refuses.
+  const harbor = await project(d, 'harbor')
+  await expect
+    .poll(async () => (await d.api.get(`/api/agents?project=${harbor.id}&state=live`)).items.find((a: { role: string }) => a.role === 'manager')?.state, { timeout: 20_000 })
+    .toBe('idle')
+  await enter(page, d, 'harbor')
+  const line = page.locator('[data-level="two"] [data-manager-line]')
+  await expect(line).toContainText('stopped: made up')
+  const answered = page.waitForResponse(r => r.request().method() === 'POST' && /\/api\/projects\/[^/]+\/start-again$/.test(r.url()))
+  await line.getByRole('button', { name: 'Start again' }).click()
+  expect((await answered).status()).toBe(422)
+  await expect(line.getByRole('alert')).toContainText('The manager is still running.')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('W8: a new intent', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'New intent' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Title').fill('Cache the index')
+  await dialog.getByLabel('Goal').fill('Reads of the index come from a cache.')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page).toHaveURL(/\/p\/[^/]+\/i\/[^/]+$/)
+  await expect(page.locator('[data-level="two"] .picked')).toContainText('Cache the index')
+  await expect(page.locator('[data-level="two"] .picked')).toContainText('Draft')
+})
+
+test('W9: edit an intent', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await pick(page, 'i13')
+  await act(page, 'i13', 'Edit…')
+  const dialog = page.getByRole('dialog', { name: 'Edit i13' })
+  await dialog.getByLabel('Title').fill('Speed up the cache, again')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(row(page, 'i13')).toContainText('Speed up the cache, again')
+})
+
+test("W10: a draft's teamlead", async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await pick(page, 'i12')
+  await act(page, 'i12', 'Teamlead’s harness and model…')
+  const dialog = page.getByRole('dialog', { name: 'Teamlead of i12' })
+  await dialog.getByLabel('Model').fill('made-up-other')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toBeHidden()
+  const harbor = await project(d, 'harbor')
+  const read = await d.api.get(`/api/intents/${harbor.intent(12).id}`)
+  expect(read.intent.lead.model).toBe('made-up-other')
+})
+
+test('W11: rank an intent by keys, in one write', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  const names = () => page.locator('[data-level="two"] [data-intent]').evaluateAll(rs => rs.map(r => r.getAttribute('data-intent')))
+  await expect.poll(names).toEqual(['i12', 'i13', 'i14', 'i15'])
+  await pick(page, 'i12')
+  const writes: string[] = []
+  page.on('request', r => r.method() === 'POST' && writes.push(r.url()))
+  await row(page, 'i12').locator('.row-main').press('Alt+ArrowDown')
+  await expect.poll(names).toEqual(['i13', 'i12', 'i14', 'i15'])
+  expect(writes.filter(u => u.endsWith('/rank'))).toHaveLength(1)
+})
+
+test('W12: delegate a draft to a machine', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await pick(page, 'i12')
+  // The state line offers it: a draft is waiting for it.
+  await row(page, 'i12').locator('[data-act="delegate"]').click()
+  const dialog = page.getByRole('dialog', { name: 'Delegate i12' })
+  await choose(dialog, page, 'Machine', 'desk')
+  await expect(dialog).toContainText('i12 starts on desk')
+  await dialog.getByRole('button', { name: 'Delegate' }).click()
+  await expect(row(page, 'i12')).toContainText('Delegated')
+  await expect(row(page, 'i12').locator('[data-machine]')).toHaveText('desk')
+})
+
+test.describe('with a team whose start failed', () => {
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: { edit: "update team set state='failed', fail_reason='made-up: the worktree could not be made' where intent_id=(select id from intent where no=14 and project_id=(select id from project where title='harbor'));" },
+    },
+  })
+  test("W13: start an intent's team again", async ({ page, d }) => {
+    await enter(page, d, 'harbor')
+    await pick(page, 'i14')
+    const own = row(page, 'i14').locator('[data-act="startAgain"]')
+    const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
+    await own.click()
+    expect((await answered).status()).toBe(200)
+    await expect(row(page, 'i14').getByRole('alert')).toHaveCount(0)
+  })
+})
+
+test('W14: abandon an intent', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await pick(page, 'i12')
+  await act(page, 'i12', 'Abandon…')
+  const dialog = page.getByRole('dialog', { name: 'Abandon i12?' })
+  await dialog.getByLabel('Note (optional)').fill('not needed')
+  await dialog.getByRole('button', { name: 'Abandon' }).click()
+  await expect(row(page, 'i12')).toHaveCount(0)
+  const harbor = await project(d, 'harbor')
+  expect(harbor.intents.map(i => i.no)).not.toContain(12)
+})
+
+test('W15: supersede an intent', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await pick(page, 'i13')
+  const before = new URL(page.url()).pathname.split('/').pop()!
+  await act(page, 'i13', 'Supersede…')
+  const dialog = page.getByRole('dialog', { name: 'Supersede i13' })
+  await dialog.getByLabel('Title').fill('Speed up the cache, done right')
+  await dialog.getByLabel('Goal').fill('The export, as the last attempt should have been.')
+  await dialog.getByRole('button', { name: 'Supersede' }).click()
+  // The new intent takes the place and the name of the one it supersedes; its address is new.
+  await expect(page.locator('[data-level="two"] .picked')).toContainText('Speed up the cache, done right')
+  expect(new URL(page.url()).pathname).not.toContain(before)
+  await expect(page.locator('[data-level="two"] [data-intent]').filter({ hasText: /Speed up the cache$/ })).toHaveCount(0)
+})
+
+test('W16: split an intent', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await pick(page, 'i13')
+  await act(page, 'i13', 'Split…')
+  const dialog = page.getByRole('dialog', { name: 'Split from i13' })
+  await dialog.getByLabel('Title').fill('Export the archive too')
+  await dialog.getByLabel('Goal').fill('The archive is exported as well.')
+  await dialog.getByRole('button', { name: 'Split' }).click()
+  await expect(page.locator('[data-level="two"] .picked')).toContainText('Export the archive too')
+  await expect(row(page, 'i13')).toBeVisible()
+})
+
+test("W17: mark an intent done; the service's refusal is shown in place", async ({ page, d }) => {
+  // No team of the seed finishes with its intent still delegated: the page is told this one
+  // finished, and the service refuses, as its records say otherwise.
+  await page.route('**/api/intents/*', r =>
+    r.request().method() !== 'GET'
+      ? r.continue()
+      : rewrite(r, body => {
+          if (body.intent?.no === 13 && body.team) body.team.state = 'finished'
+        }),
+  )
+  await enter(page, d, 'harbor')
+  await pick(page, 'i13')
+  await row(page, 'i13').locator('[data-act="done"]').click()
+  const dialog = page.getByRole('dialog', { name: 'Mark i13 done' })
+  await dialog.getByRole('button', { name: 'Mark done' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('The team has not finished.')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// W6 and W17 on their way through: a copy where harbor's manager really ended (closed, its
+// close delivered) and intent 1's team really finished, with unchanged answers both ways.
+test.describe('accepted', () => {
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `
+    update intent set state='delegated' where no=1 and project_id=(select id from project where title='harbor');
+    update agent set state='closed',closed_generation=generation,close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role='manager' and project_id=(select id from project where title='harbor');
+    update delivery set owner='hub', by='human',intent_id=null, agent_id=(select id from agent where role='manager' and project_id=delivery.project_id),closed_try=0 where rowid=(select rowid from delivery where kind='close' and project_id=(select id from project where title='harbor') limit 1);`,
+      },
+    },
+  })
+
+  test('W6: start the manager again; it comes back on its line', async ({ page, d }) => {
+    await enter(page, d, 'harbor')
+    const line = page.locator('[data-level="two"] [data-manager-line]')
+    const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
+    await line.getByRole('button', { name: 'Start again' }).click()
+    expect((await response).status()).toBe(200)
+    await expect(line).toContainText('idle', { ignoreCase: true })
+    await expect(line.getByRole('button', { name: 'Start again' })).toHaveCount(0)
+  })
+
+  test('W17: mark an intent done; it leaves the intents under way for the ended ones', async ({ page, d }) => {
+    await enter(page, d, 'harbor')
+    await pick(page, 'i1')
+    await row(page, 'i1').locator('[data-act=done]').click()
+    const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/done'))
+    await page.getByRole('dialog').getByRole('button', { name: 'Mark done' }).click()
+    expect((await response).status()).toBe(200)
+    await expect(row(page, 'i1')).toHaveCount(0)
+    await page.getByRole('button', { name: /ended/i }).click()
+    await expect(page.locator('[data-ended] [data-intent="i1"]')).toContainText('Done')
+  })
+})

@@ -1,5 +1,7 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { codeIn, startSession, TOKEN_KEY, type Deps } from './session'
+import { CODE_LIFE_S, codeIn, startSession, TOKEN_KEY, type Deps } from './session'
 
 const code = 'a'.repeat(64)
 
@@ -30,29 +32,43 @@ describe('the sign-in exchange', () => {
 
   it('takes the code out of the address, posts it in the body and keeps the token', async () => {
     const t = deps(`#code=${code}`, new Response(JSON.stringify({ token: 'T' }), { status: 200 }))
-    expect(await startSession(t.d)).toBe('T')
+    expect(await startSession(t.d)).toEqual({ kind: 'session', token: 'T' })
     expect(t.replaced).toEqual(['/projects?x=1'])
     expect(t.posted).toEqual([{ input: '/api/sign-in', body: JSON.stringify({ code }), credentials: 'omit' }])
     expect(t.store.get(TOKEN_KEY)).toBe('T')
   })
 
-  it('a refused code leaves no token and the address without it', async () => {
+  it('a refused code leaves no token and the address without it, and says it was refused', async () => {
     const t = deps(`#code=${code}`, new Response('{}', { status: 401 }))
-    expect(await startSession(t.d)).toBeNull()
+    expect(await startSession(t.d)).toEqual({ kind: 'failed', why: 'refused', code: null })
     expect(t.replaced).toEqual(['/projects?x=1'])
+  })
+
+  it('an exchange that gets no answer keeps the code for a retry, out of the address', async () => {
+    const t = deps(`#code=${code}`, null)
+    expect(await startSession(t.d)).toEqual({ kind: 'failed', why: 'unreachable', code })
+    expect(t.replaced).toEqual(['/projects?x=1'])
+    expect(t.store.has(TOKEN_KEY)).toBe(false)
+  })
+
+  it("says the code's real life: the daemon's, from one place", () => {
+    const rust = readFileSync('../../crates/workriver/src/http/session.rs', 'utf8')
+    const m = /pub const CODE_LIFE: Duration = Duration::from_secs\((\d+)\);/.exec(rust)
+    expect(m).not.toBeNull()
+    expect(CODE_LIFE_S).toBe(Number(m![1]))
   })
 
   it('keeps an ordinary anchor: only a sign-in fragment is taken out', async () => {
     const t = deps('#m-0193a000-0000-7000-8000-00000000000a', null)
     t.store.set(TOKEN_KEY, 'K')
-    expect(await startSession(t.d)).toBe('K')
+    expect(await startSession(t.d)).toEqual({ kind: 'session', token: 'K' })
     expect(t.replaced).toEqual([])
     expect(t.posted).toEqual([])
   })
 
   it('takes out a sign-in fragment that holds no code too', async () => {
     const t = deps('#code=not-one', null)
-    expect(await startSession(t.d)).toBeNull()
+    expect(await startSession(t.d)).toEqual({ kind: 'none' })
     expect(t.replaced).toEqual(['/projects?x=1'])
     expect(t.posted).toEqual([])
   })
@@ -60,7 +76,7 @@ describe('the sign-in exchange', () => {
   it('with no code, the kept token and no request', async () => {
     const t = deps('', null)
     t.store.set(TOKEN_KEY, 'K')
-    expect(await startSession(t.d)).toBe('K')
+    expect(await startSession(t.d)).toEqual({ kind: 'session', token: 'K' })
     expect(t.posted).toEqual([])
     expect(t.replaced).toEqual([])
   })
