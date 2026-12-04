@@ -88,6 +88,11 @@ impl Node {
     fn put_agent_for(&self, role: Role, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId, model: &Model, blind: Option<&TaskId>) -> AgentRef {
         let a = super::agent(role, project, intent, machine);
         if machine == &self.me {
+            // Its working directory, made here, so that a daemon that starts it again finds it
+            // on every system (a fixed path such as `/srv` is there on one system and not on
+            // another, and the start succeeds or fails by the machine).
+            let place = self.dir.path().join("place");
+            std::fs::create_dir_all(&place).unwrap();
             let row = Agent {
                 id: a.id.clone(),
                 machine: machine.clone(),
@@ -97,7 +102,7 @@ impl Node {
                 name: a.id.to_string(),
                 harness: model.harness.clone(),
                 model: model.model.clone(),
-                dir: "/srv".into(),
+                dir: place.display().to_string(),
                 runs_model: None,
                 runs_version: None,
                 session: None,

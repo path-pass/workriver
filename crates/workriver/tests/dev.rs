@@ -157,22 +157,15 @@ impl Drop for Serve {
     }
 }
 
-/// The processes whose arguments or environment name `data` (a sidecar names its instance
-/// directory, a harness its end file): what a stopped daemon must not leave. A listing that
-/// fails is a failure, never an empty list.
+/// The sidecars and harnesses of `data` still running ([`node::procs::left`]): what a stopped
+/// daemon must not leave. A directory that cannot be read is a failure, never an empty list.
 fn left(data: &Path) -> Vec<String> {
     listing(data).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// [`left`], or why the processes could not be listed.
+/// [`left`], or why it could not be read.
 fn listing(data: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new("ps").args(["-E", "-axww", "-o", "pid=,command="]).output().map_err(|e| format!("ps cannot run: {e}"))?;
-    if !out.status.success() || out.stdout.is_empty() {
-        return Err(format!("the processes cannot be listed: {} {}", out.status, String::from_utf8_lossy(&out.stderr)));
-    }
-    let me = std::process::id().to_string();
-    let needle = data.display().to_string();
-    Ok(String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.contains(&needle) && !l.contains(" ps ") && l.split_whitespace().next() != Some(me.as_str())).map(|l| l.chars().take(200).collect()).collect())
+    node::procs::left(data)
 }
 
 fn listens(port: u16) -> bool {
@@ -433,34 +426,63 @@ fn a_seeded_directory_moved_elsewhere_is_refused_with_one_line() {
 
 #[test]
 fn a_serve_that_never_says_it_serves_is_ended_by_its_guard() {
-    // A child that lives and says nothing; its environment names the directory, as a
-    // daemon's children's do. Once with the directory there, once before it is made.
+    // A child that lives and says nothing, and tells its pid; its start time is read while it
+    // surely runs (well before the deadline), so that its end is shown by pid and start time.
+    // Once with the directory there, once before it is made.
     for made in [true, false] {
         let tmp = TempDir::new().unwrap();
         let data = tmp.path().join("quiet");
         if made {
             std::fs::create_dir(&data).unwrap();
         }
-        let mut cmd = Command::new("/bin/sleep");
-        cmd.arg("30").env("QUIET_DATA", &data);
+        let told = tmp.path().join("pid");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg("echo $$ > \"$1.part\" && mv \"$1.part\" \"$1\" && exec /bin/sleep 30").arg("sh").arg(&told);
         let log = tmp.path().join("quiet.log");
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, 0, &log, Duration::from_millis(300)).map(|_| ())));
+        let watched = std::thread::spawn({
+            let told = told.clone();
+            move || -> Option<(u32, u64)> {
+                let until = Instant::now() + Duration::from_millis(1500);
+                while Instant::now() < until {
+                    if let Some(pid) = std::fs::read_to_string(&told).ok().and_then(|t| t.trim().parse().ok()) {
+                        return workriver_sidecar::process::start(pid).map(|start| (pid, start));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                None
+            }
+        });
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, 0, &log, Duration::from_secs(2)).map(|_| ())));
         assert!(r.is_err(), "the deadline is a failure");
+        let (pid, start) = watched.join().unwrap().expect("the child told its pid while it ran");
+        assert!(!node::procs::alive(pid, start), "made {made}: the guard left its child {pid} running");
         assert!(left(&data).is_empty(), "made {made}: {:?}", left(&data));
     }
 }
 
+/// The check sees what it is to see: an instance directory whose lock is held and whose
+/// harness record names a process that runs, as a running sidecar and harness leave it.
 #[test]
-fn the_process_list_sees_a_live_child() {
+fn the_check_sees_a_held_sidecar_and_a_live_harness() {
+    use std::os::unix::fs::DirBuilderExt;
     let tmp = TempDir::new().unwrap();
-    let named = tmp.path().join("child");
-    std::os::unix::fs::symlink("/bin/sleep", &named).unwrap();
-    let mut child = Command::new(&named).arg("15").spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    let seen = left(tmp.path());
+    let data = tmp.path().join("data");
+    let dir = data.join("agents").join("a1");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
+    assert!(left(&data).is_empty(), "{:?}", left(&data));
+    let mut child = Command::new("/bin/sleep").arg("15").spawn().unwrap();
+    let start = workriver_sidecar::process::start(child.id()).expect("a child that runs has a start");
+    let record = workriver_sidecar::launch::HarnessFile { generation: 1, pid: Some(child.id()), start: Some(start), pgid: None, sid: None };
+    std::fs::write(dir.join(workriver_sidecar::launch::HARNESS_FILE), serde_json::to_vec(&record).unwrap()).unwrap();
+    let held = workriver_sidecar::host::lock::try_once(&dir).unwrap();
+    let seen = left(&data);
+    drop(held);
+    let after_lock = left(&data);
     child.kill().unwrap();
     child.wait().unwrap();
-    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(after_lock.len(), 1, "{after_lock:?}");
+    assert!(left(&data).is_empty(), "{:?}", left(&data));
 }
 
 // ---- seed -------------------------------------------------------------------------------
@@ -482,7 +504,9 @@ enum Val {
 /// `machine-file`. The data directory's own path, which the records name (the agents' places
 /// are under it), is written `<data>`: two runs write two directories.
 fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
-    let at = data.display().to_string();
+    // As the records write it: one separator between parts, whatever the temporary
+    // directory's own spelling (`$TMPDIR` may end in one).
+    let at = data.components().collect::<PathBuf>().display().to_string();
     let dump = |c: &rusqlite::Connection, tables: &[String], prefix: &str, into: &mut BTreeMap<String, Vec<Vec<Val>>>| {
         for t in tables {
             let n = c.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{t}')"), [], |r| r.get::<_, i64>(0)).unwrap() as usize;
@@ -943,7 +967,7 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         let port = free_port();
         cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN");
         masked(&mut cmd, mask);
-        let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+        let mut serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
         // The states it comes to, once the agents started again have taken what waited for
         // them (a second of no change to any row).
         let want = after_serve_on_demo();
@@ -964,8 +988,9 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         assert!(rows == agent_rows(&data), "mask {mask:o}: an agent row changed\n{}", serve.log());
         let log = serve.log();
         assert!(!log.contains("WARN") && !log.contains("ERROR"), "mask {mask:o}:\n{log}");
-        // The daemon, and a sidecar and a harness for each of the four agents it started.
-        assert_eq!(left(&data).len(), 9, "{:?}", left(&data));
+        // The daemon runs, with a sidecar and a harness for each of the four agents it started.
+        assert!(matches!(serve.child.try_wait(), Ok(None)), "the daemon runs");
+        assert_eq!(left(&data).len(), 8, "{:?}", left(&data));
         serve.end();
     }
 }
