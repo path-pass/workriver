@@ -290,6 +290,7 @@ fn a_second_start_raises_the_window_and_its_arguments_do_nothing() {
         .args(["--data", "/", "http://evil.example/", "workriver://open"])
         .env_clear()
         .env("HOME", w.home())
+        .env("CFFIXED_USER_HOME", w.home())
         .env("SHELL", &w.shell)
         .env("WORKRIVER_NEXT_DATA", &w.data)
         .env("PATH", "/usr/bin:/bin")

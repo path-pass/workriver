@@ -42,6 +42,11 @@ pub const SIGN_IN: &str = "/sign-in";
 /// asks `status` (wry gives no failure of its own) [two-way].
 pub const NAVIGATION_WITHIN: Duration = Duration::from_secs(10);
 
+/// The test build keeps its views' storage in memory: the system's web view keeps a window's
+/// storage under the account's real Library whatever `HOME` says, and a test must leave
+/// nothing there. A release keeps it, so that a window's session outlives the client.
+const TEST_STORE: bool = cfg!(feature = "test-hooks");
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -132,7 +137,7 @@ fn to_browser(url: &Url) {
 /// window.
 fn bundled(label: &str, doc: &'static str) -> WebviewBuilder<tauri::Wry> {
     let path = doc.trim_start_matches("tauri://localhost/");
-    WebviewBuilder::new(label, WebviewUrl::App(path.into())).on_navigation(move |url| url.as_str() == doc).on_new_window(|_, _| NewWindowResponse::Deny)
+    WebviewBuilder::new(label, WebviewUrl::App(path.into())).incognito(TEST_STORE).on_navigation(move |url| url.as_str() == doc).on_new_window(|_, _| NewWindowResponse::Deny)
 }
 
 /// What a navigation of the page view may do: stay on the daemon's origin; a link elsewhere
@@ -228,6 +233,7 @@ fn put(app: &AppHandle, shown: Shown) -> tauri::Result<()> {
                 None => {
                     let (nav, load) = (app.clone(), app.clone());
                     let b = WebviewBuilder::new(PAGE, WebviewUrl::External(url))
+                        .incognito(TEST_STORE)
                         .on_navigation(move |u| page_navigation(&nav, u))
                         .on_new_window(|u, _| {
                             to_browser(&u);

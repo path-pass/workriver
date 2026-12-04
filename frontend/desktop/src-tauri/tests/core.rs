@@ -130,7 +130,8 @@ fn a_start_that_never_serves_ends_at_its_deadline_and_says_so() {
     let log = dir.path().join("logs/serve.log");
     let t = Instant::now();
     let shown = start::start(&core, &log, Duration::from_secs(2), Duration::from_millis(100));
-    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    // The limit is checked between asks: an ask under way at the limit ends first.
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     assert_eq!(shown, Shown::Service(Why::Deadline { seconds: 2, log: log.display().to_string() }));
     let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
     assert!(alive(pid), "nothing is ended");

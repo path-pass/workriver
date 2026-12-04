@@ -39,7 +39,9 @@ impl Client {
 
     pub fn start_with(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Client {
         let mut c = Command::new(exe());
-        c.env_clear().env("HOME", home).env("TMPDIR", std::env::temp_dir()).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").args(args);
+        // CFFIXED_USER_HOME: the system's web view keeps its caches under the home the system
+        // names, not `HOME`; this names the test's own.
+        c.env_clear().env("HOME", home).env("CFFIXED_USER_HOME", home).env("TMPDIR", std::env::temp_dir()).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").args(args);
         for (k, v) in env {
             c.env(k, v);
         }

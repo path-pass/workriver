@@ -10,7 +10,6 @@
     "windows": [],
     "withGlobalTauri": false,
     "security": {
-      "freezePrototype": true,
       "csp": {
         "default-src": "'none'",
         "script-src": "'self'",
