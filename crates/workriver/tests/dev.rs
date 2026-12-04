@@ -1111,3 +1111,278 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed' AND t.ended_at IS NULL"), 0);
     assert!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed'") > 0);
 }
+
+/// A3a's measurement (page.md 21.3, 21.7): chat's reads on the longest channel of a seeded
+/// directory, each the median of 7 runs in one process: the first page, a page around a
+/// message in the middle, catching up 1,000 newer by `read_after`, catching up with nothing
+/// new, the user's unread rows, and a page of long threads (page.md 21.2 item 1): the
+/// longest thread's root and twenty roots of 320 placed replies each, with their counts. The
+/// profile gives each long thread its own intent, so that page is made for the measurement,
+/// last, on the directory itself: the twenty roots and their replies are written into the
+/// longest thread's channel right after its root, and the page is read around that root.
+/// Then the review's two schedules (60,000 order rows whose bodies have not come) and the
+/// record derived anew, as a whole content derives it. `A3A_SEEDED` names a seeded directory to read and change so (it gets the
+/// user's standing token); without it `year/10` is seeded into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
+/// workriver --test dev -- --ignored --nocapture chats_reads_on_the_longest_channel`.
+#[test]
+#[ignore = "a measurement: run in a release build (see the comment)"]
+fn chats_reads_on_the_longest_channel() {
+    use workriver_chat::{Cursor, Scope, Within};
+    let tmp = TempDir::new().unwrap();
+    let data = match std::env::var_os("A3A_SEEDED") {
+        Some(d) => PathBuf::from(d),
+        None => {
+            let d = tmp.path().join("year-10");
+            seed(&d, "year/10", 1);
+            d
+        }
+    };
+    let c = peek(&data);
+    let longest: String = one(&c, "SELECT intent_id FROM chat_order WHERE intent_id <> '' AND thread_root = '' GROUP BY intent_id ORDER BY COUNT(*) DESC LIMIT 1");
+    let messages: i64 = c.query_row("SELECT count(*) FROM message WHERE intent_id = ?1", [&longest], |r| r.get(0)).unwrap();
+    let main: i64 = c.query_row("SELECT count(*) FROM chat_order WHERE intent_id = ?1 AND thread_root = ''", [&longest], |r| r.get(0)).unwrap();
+    let (thread_root, replies): (String, i64) = c.query_row("SELECT thread_root, count(*) FROM chat_order WHERE thread_root <> '' GROUP BY thread_root ORDER BY 2 DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    let thread_intent: String = c.query_row("SELECT intent_id FROM message WHERE id = ?1", [&thread_root], |r| r.get(0)).unwrap();
+    drop(c);
+    let (me, b) = open(&data);
+    let facts = TestFacts::default();
+    let user = user(&b, &me, &facts);
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let scope: Scope = b.read(|v| Ok::<_, workriver_unit::Fault>(access::chat::scope(&*b, v, &user.principal(v).unwrap()).unwrap())).unwrap();
+    let hub = scope.hub.clone();
+    let place = Place { channel: Channel::Intent(IntentId::parse(&longest).unwrap()), root: None };
+    let median = |f: &dyn Fn() -> usize| -> (Duration, usize) {
+        let mut runs: Vec<(Duration, usize)> = (0..7)
+            .map(|_| {
+                let t = Instant::now();
+                let n = f();
+                (t.elapsed(), n)
+            })
+            .collect();
+        runs.sort();
+        runs[3]
+    };
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    eprintln!("longest channel: {messages} messages, {main} on its main line; longest thread: {replies} replies");
+    let first = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("first page (read from the newest, 50): {:?} for {} messages", first.0, first.1);
+    let middle: workriver_chat::MessageId = b
+        .read(|v| {
+            let mut p = chat.read(v, &scope, place.clone(), None, 200, hub.clone())?;
+            for _ in 0..(main / 2 / 200) {
+                p = chat.read(v, &scope, place.clone(), p.older.clone(), 200, hub.clone())?;
+            }
+            Ok::<_, workriver_chat::Error>(p.messages[0].id.clone())
+        })
+        .unwrap();
+    let around = median(&|| read(&|v| Ok(chat.read_around(v, &scope, place.clone(), middle.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("around a message in the middle (50): {:?} for {} messages", around.0, around.1);
+    // 1,000 back from the newest, then forward to the end, 50 a page.
+    let from = b
+        .read(|v| {
+            let mut p = chat.read(v, &scope, place.clone(), None, 200, hub.clone())?;
+            for _ in 0..4 {
+                p = chat.read(v, &scope, place.clone(), p.older.clone(), 200, hub.clone())?;
+            }
+            Ok::<_, workriver_chat::Error>(chat.read_around(v, &scope, place.clone(), p.messages[0].id.clone(), 1, hub.clone())?.upto)
+        })
+        .unwrap();
+    let pages = std::cell::Cell::new(0);
+    let slowest = std::cell::Cell::new(Duration::ZERO);
+    let catch = median(&|| {
+        let mut seen = 0;
+        let mut at = from.clone();
+        let mut n = 0;
+        loop {
+            let t = Instant::now();
+            let p = b.read(|v| chat.read_after(v, &scope, place.clone(), at.clone(), 50, hub.clone())).unwrap();
+            slowest.set(slowest.get().max(t.elapsed()));
+            seen += p.messages.len();
+            n += 1;
+            match p.newer {
+                Some(c) => at = c,
+                None => break,
+            }
+        }
+        pages.set(n);
+        seen
+    });
+    eprintln!("catching up {} newer: {:?} in {} pages of 50 ({:?} a page, the slowest {:?})", catch.1, catch.0, pages.get(), catch.0 / pages.get(), slowest.get());
+    let upto = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1, hub.clone())?.upto)).unwrap();
+    let at_end = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), upto.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("catching up with nothing new (after the first page's upto): {:?}", at_end.0);
+    for (what, within) in [("all", Within::All), ("the longest channel", Within::Place(place.clone()))] {
+        let rows = median(&|| read(&|v| Ok(chat.unread_messages(v, &scope, within.clone(), None, 50, hub.clone())?.messages.len())));
+        eprintln!("unread rows, first page of 50, {what}: {:?} for {} rows", rows.0, rows.1);
+    }
+    // The longest thread: its newest page, then all of it forward from its root.
+    let root = workriver_chat::MessageId::parse(&thread_root).unwrap();
+    let thread = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: Some(root.clone()) };
+    let newest = median(&|| read(&|v| Ok(chat.read(v, &scope, thread.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("the longest thread, its newest page (50): {:?} for {} messages", newest.0, newest.1);
+    let whole = median(&|| {
+        read(&|v| {
+            let mut p = chat.read_around(v, &scope, thread.clone(), root.clone(), 50, hub.clone())?;
+            let mut seen = p.messages.len();
+            while let Some(at) = p.newer.clone() {
+                p = chat.read_after(v, &scope, thread.clone(), at, 50, hub.clone())?;
+                seen += p.messages.len();
+            }
+            Ok(seen)
+        })
+    });
+    eprintln!("the longest thread forward from its root, 50 a page: {:?} for {} messages", whole.0, whole.1);
+    // The review's worst cases (chat.md 4: each read a seek and the page), with positions
+    // written as the service writes them: a page back from a tail position of a reading that
+    // began when only 1 was placed, and a page forward from the channel's first arrival at
+    // `pos` 1, through the order and at the end (every later message came placed past it).
+    let hex = |plain: String| plain.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let epoch = b.read(|v| v.content_epoch()).unwrap();
+    let (first_at, first_id, newest_id, newest_at): (i64, String, String, String) = {
+        let c = peek(&data);
+        let (a, i): (i64, String) = c.query_row("SELECT rowid, id FROM message WHERE intent_id = ?1 AND thread_root IS NULL ORDER BY rowid LIMIT 1", [&longest], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (n, t): (String, String) = c.query_row("SELECT id, created_at FROM message WHERE intent_id = ?1 AND thread_root IS NULL ORDER BY rowid DESC LIMIT 1", [&longest], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        (a, i, n, t)
+    };
+    let old_top = Cursor::from_text(&hex(format!("{epoch}|r|1|{newest_id}|{newest_at}"))).unwrap();
+    let back_old = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), Some(old_top.clone()), 50, hub.clone())?.messages.len())));
+    eprintln!("worst case: a page back from a tail position whose reading began with 1 placed (50): {:?} for {} messages", back_old.0, back_old.1);
+    for (what, mark) in [("through the order", format!("a|1|{first_at}.{first_id}|-")), ("at the end", format!("n|1|{first_at}.{first_id}"))] {
+        let at = Cursor::from_text(&hex(format!("{epoch}|{mark}"))).unwrap();
+        let late = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), at.clone(), 50, hub.clone())?.messages.len())));
+        eprintln!("worst case: a page forward from the first arrival at pos 1, {what} (50): {:?} for {} messages", late.0, late.1);
+    }
+    // The page of long threads, on the store opened again after it is written (chat looks at
+    // what came when it opens, as it does in the unit that writes).
+    drop(chat);
+    drop(b);
+    long_threads_beside(&data, &thread_root, 20, 320);
+    let (_, b) = open(&data);
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
+    let page = median(&|| {
+        b.read(|v| {
+            let p = chat.read_around(v, &scope, thread_place.clone(), root.clone(), 50, hub.clone())?;
+            let counts: Vec<u32> = p.messages.iter().filter_map(|m| m.replies).filter(|&n| n > 0).collect();
+            assert_eq!(counts.iter().filter(|&&n| n == 320).count(), 20, "twenty of 320 on the page: {counts:?}");
+            assert!(counts.contains(&(replies as u32)), "the longest thread's root: {counts:?}");
+            Ok::<_, workriver_chat::Error>(counts.iter().sum::<u32>() as usize)
+        })
+        .unwrap()
+    });
+    eprintln!("a page around the longest thread's root, with twenty of 320 after it (50): {:?}, {} replies counted", page.0, page.1);
+    // The review's two schedules: the ordering machine's stream came whole before the other
+    // stream's bodies, so 60,000 order rows lie past the channel's top with no message here.
+    // The newest page goes back past them, and the page forward from the `upto` read before
+    // them goes on past them to the end: each seeks what it can show (chat.md 4).
+    let before = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1, hub.clone())?.upto)).unwrap();
+    drop(chat);
+    drop(b);
+    let t = Instant::now();
+    orders_without_bodies(&data, &longest, 60_000);
+    let (_, b) = open(&data);
+    eprintln!("60,000 order rows without their bodies written and noted at the open: {:?}", t.elapsed());
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    let newest = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("bodies behind 60,000 orders: the newest page (50): {:?} for {} messages", newest.0, newest.1);
+    let onward = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), before.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("bodies behind 60,000 orders: forward from the upto read before them (50): {:?} for {} messages", onward.0, onward.1);
+    // The worst case of a whole content: the record emptied and derived anew from every
+    // message, which a whole content's unit does (here: emptied, then the open's derive step),
+    // and the newest page right after it.
+    drop(chat);
+    drop(b);
+    {
+        let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+        w.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_placed; DELETE FROM chat_noted;").unwrap();
+    }
+    let t = Instant::now();
+    let (_, b) = open(&data);
+    eprintln!("worst case: the record derived anew from every message (an open after it was emptied): {:?}", t.elapsed());
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    let after = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("worst case: the newest page right after the record was derived anew (50): {:?} for {} messages", after.0, after.1);
+}
+
+/// Writes `roots` roots of `each` placed replies into the channel of the thread `root`, by
+/// the orderer that placed it, right after `root` on the main line: every row of the channel
+/// above `root` moves up by `roots`, so the order stays whole. The replies go after the
+/// channel's last row.
+fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
+    let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    // A directory measured before has them.
+    if w.query_row("SELECT EXISTS (SELECT 1 FROM message WHERE id LIKE '0193ffff-%')", [], |r| r.get(0)).unwrap() {
+        return;
+    }
+    w.execute_batch("BEGIN").unwrap();
+    let (at, top): (i64, i64) = w
+        .query_row(
+            "SELECT r.pos, (SELECT max(o.pos) FROM chat_order o WHERE o.project_id = r.project_id AND o.intent_id = r.intent_id AND o.owner = r.owner)
+               FROM chat_order r WHERE r.message_id = ?1 AND r.thread_root = ''",
+            [root],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    w.execute(
+        "UPDATE chat_order SET pos = pos + ?2
+          WHERE pos > ?3 AND (project_id, intent_id, owner) = (SELECT project_id, intent_id, owner FROM chat_order WHERE message_id = ?1 AND thread_root = '')",
+        rusqlite::params![root, roots, at],
+    )
+    .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?2)
+         INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text)
+         SELECT printf('0193ffff-0000-7000-8000-%012d', n), m.owner, m.created_at, m.project_id, m.intent_id, NULL, m.author, m.kind, 'a long thread'
+           FROM message m, k WHERE m.id = ?1",
+        rusqlite::params![root, roots],
+    )
+    .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?2), j(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM j WHERE n < ?3)
+         INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text)
+         SELECT printf('0193ffff-0000-7000-9000-%06x%06x', k.n, j.n), m.owner, m.created_at, m.project_id, m.intent_id,
+                printf('0193ffff-0000-7000-8000-%012d', k.n), m.author, m.kind, 'a reply'
+           FROM message m, k, j WHERE m.id = ?1",
+        rusqlite::params![root, roots, each],
+    )
+    .unwrap();
+    // The roots at `at` + 1 to `at` + `roots`; the replies after the channel's last row, in the
+    // order they were written.
+    w.execute(
+        "INSERT INTO chat_order(message_id, owner, created_at, project_id, intent_id, thread_root, pos, at_human)
+         SELECT m.id, r.owner, m.created_at, r.project_id, r.intent_id, coalesce(m.thread_root, ''),
+                CASE WHEN m.thread_root IS NULL THEN ?2 + CAST(substr(m.id, 25) AS INTEGER)
+                     ELSE ?3 + ?4 + row_number() OVER (PARTITION BY m.thread_root IS NULL ORDER BY m.rowid) END, 0
+           FROM message m, chat_order r WHERE r.message_id = ?1 AND r.thread_root = '' AND m.id LIKE '0193ffff-%'",
+        rusqlite::params![root, at, top, roots],
+    )
+    .unwrap();
+    // The rows above `root` moved in place, which no unit does (an order row is written once):
+    // chat's derived record is emptied, as a whole content empties it, and the next open
+    // derives it anew.
+    w.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_placed; DELETE FROM chat_noted; COMMIT").unwrap();
+}
+
+/// Writes `n` order rows of the longest channel's orderer past its highest `pos`, whose
+/// messages are not here: the ordering machine's stream came whole before the other stream's
+/// bodies (the review's two schedules). Answers the highest `pos` before them.
+fn orders_without_bodies(data: &Path, intent: &str, n: u32) -> i64 {
+    let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    let (top, owner, project): (i64, String, String) = w
+        .query_row("SELECT pos, owner, project_id FROM chat_order WHERE intent_id = ?1 ORDER BY pos DESC LIMIT 1", [intent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?5)
+         INSERT INTO chat_order(message_id, owner, created_at, project_id, intent_id, thread_root, pos, at_human)
+         SELECT printf('0193fffe-0000-7000-8000-%012d', n), ?2, '2026-12-31T00:00:00.000Z', ?3, ?1, '', ?4 + n, 0 FROM k",
+        rusqlite::params![intent, owner, project, top, n],
+    )
+    .unwrap();
+    top
+}

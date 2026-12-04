@@ -83,15 +83,18 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 
 ## 3. What this requires — FIXED NOW where it touches tables
 
-1. **Channels and threads are read in pages**, 50 at a time, by `pos`, on an index
-   `chat_order(project_id, intent_id, thread_root, pos)`. A read and a mark-read carry the
+1. **Channels and threads are read in pages**, 50 at a time, by `pos`, on the key
+   `(project_id, intent_id, thread_root, orderer, pos)` of the placed messages that are here
+   (chat's derived `chat_placed`, data.md 6.3): an order row whose message has not come is
+   not a row a page passes. A read and a mark-read carry the
    page machine number the page was loaded under; one with another number is refused. No call reads a whole channel.
 2. **Only what is visible is rendered**: message lists, the sidebar, task lists are windowed
    ([chat.md](chat.md) section 9).
 3. **"Needs you" and unread counts come from indexes, never from a scan.**
    - Unread is "messages whose recipient is the user, after the read position": the partial
-     index `chat_order(project_id, intent_id, pos) WHERE at_human = 1`, joined to the message
-     by its key (an order row whose message is not here is not counted).
+     index `chat_placed(project_id, intent_id, thread_root, orderer, pos, message_id) WHERE
+     at_human = 1` of the placed messages that are here (an order row whose message is not
+     here is not in it, so not counted).
    - A waiting gate: `task(intent_id) WHERE kind = 'gate' AND state = 'waiting'`.
    - A pending approval: `approval(agent_id) WHERE state = 'pending'`.
    - The sidebar reads intents under way only:

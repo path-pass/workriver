@@ -30,6 +30,23 @@ CREATE TABLE IF NOT EXISTS stream_progress(
 
 pub(crate) const MACHINE_KEY: &str = "machine_id";
 pub(crate) const VERSION_KEY: &str = "schema_version";
+/// The content epoch: how many whole contents this copy applied (data.md 5.4). A row's local
+/// rowid, and so the order rows came to this copy in, holds only within one epoch.
+pub(crate) const EPOCH_KEY: &str = "content_epoch";
+
+/// This copy's content epoch; 0 before its first whole-content apply.
+pub(crate) fn epoch(conn: &Connection) -> Result<i64> {
+    match meta(conn, EPOCH_KEY)? {
+        None => Ok(0),
+        Some(v) => v.parse::<i64>().ok().filter(|v| *v >= 0).ok_or(Error::BadMeta(EPOCH_KEY)),
+    }
+}
+
+/// The next content epoch, in the caller's transaction: only a whole-content apply calls it.
+pub(crate) fn advance_epoch(conn: &Connection) -> Result<()> {
+    let next = epoch(conn)?.checked_add(1).ok_or(Error::BadMeta(EPOCH_KEY))?;
+    set_meta(conn, EPOCH_KEY, &next.to_string())
+}
 
 /// A point in a stream: a packet's seq, id and time.
 #[derive(Clone, Debug, PartialEq, Eq)]
