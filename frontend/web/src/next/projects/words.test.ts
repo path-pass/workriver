@@ -7,7 +7,7 @@ const agent = (state: Agent['state'], more: Partial<Agent> = {}): Agent => ({
   state, state_since_ms: 1000, quota_until: null, started_by: { kind: 'user' }, start_error: null, ...more,
 })
 const intent = (state: Intent['state'], more: Partial<Intent> = {}): Intent => ({
-  id: 'i', project: 'p', no: 3, title: 't', goal: 'g', state, rank: 3, machine: null, brief: null, lead: { harness: 'codex', model: null },
+  id: 'i', project: 'p', no: 3, title: 't', goal: 'g', state, rank: 3, size: null, machine: null, brief: null, lead: { harness: 'codex', model: null },
   supersedes: null, split_from: null, close_note: null, ...more,
 })
 const team = (state: Team['state']): Team => ({ id: 't', intent: 'i', machine: 'm', state, lead: 'a', tried: 1, fail_reason: null, handoff: null })

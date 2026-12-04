@@ -42,6 +42,9 @@ export interface Machine {
 
 export type IntentState = 'draft' | 'delegated' | 'done' | 'abandoned'
 
+/** An intent's size (decision 130): shown, read by no rule. */
+export type Size = 'S' | 'M' | 'L'
+
 export interface Intent {
   id: string
   project: string
@@ -50,6 +53,7 @@ export interface Intent {
   goal: string
   state: IntentState
   rank: number
+  size: Size | null
   machine: string | null
   brief: string | null
   lead: Model

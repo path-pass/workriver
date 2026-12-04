@@ -1,5 +1,5 @@
-// An intent's row on level two (page.md 4): its name `i14` in mono, its title on one line, and
-// one quiet line: its state in words, and at that line's right end its machine, in its own
+// An intent's row on level two (page.md 4): its name `i14` in mono, its title on one line, its
+// size after the title when it has one, and one quiet line: its state in words, and at that line's right end its machine, in its own
 // place (a machine mark and its name in mono; "no machine yet" for a draft with none). The
 // picked row (the ink bar, the title in semibold) opens to two more lines: its teamlead (a
 // chip that opens the agents view) and its menu "⋯" of the actions its state allows; where
@@ -11,7 +11,7 @@ import { contentLang } from '@/i18n'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import type { Intent, Machine } from '../api/types'
+import type { Intent, Machine, Size } from '../api/types'
 import { useLive } from '../api/useLive'
 import { FailedRead, RefusalLine } from '../app/frames'
 import { NEED, PICKED, RAIL_ACT, RAIL_TONE } from '../app/roles'
@@ -87,7 +87,7 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
           <span className={cn('picked-title min-w-0 truncate text-sm', !picked && 'text-[color-mix(in_oklch,var(--rail-ink)_88%,var(--rail))]')} lang={contentLang(intent.title)}>
             {intent.title}
           </span>
-          {/* absent-part: the intent's size after its title (the sidebar and every intent read, R1 and R4; A6) */}
+          <SizeMark size={intent.size} />
           {/* absent-part: the intent's needs-you number (GET /api/projects/{id}/sidebar, R1; A3b) */}
           <NeedNumber />
         </span>
@@ -102,6 +102,19 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
       {note}
       {picked && <PickedLines intent={intent} machines={machines} />}
     </div>
+  )
+}
+
+/**
+ * An intent's size after its title (decision 130): quiet, 10 px mono in the column's second
+ * ink, no box and no colour, since no rule reads it; nothing when the intent has none.
+ */
+export function SizeMark({ size }: { size: Size | null }) {
+  if (size === null) return null
+  return (
+    <span className="flex-none font-mono text-[10px] text-rail-ink-2" data-size={size}>
+      {size}
+    </span>
   )
 }
 
