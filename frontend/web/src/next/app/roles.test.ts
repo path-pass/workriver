@@ -3,7 +3,7 @@
 // style sheet's import no text.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { NEED, PICKED, RAIL_ACT, RAIL_TONE, TONE } from './roles'
+import { CHOICE, NEED, PICKED, RAIL_ACT, RAIL_TONE, TONE } from './roles'
 
 const css = readFileSync('src/next/app/next.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
 
@@ -26,8 +26,11 @@ describe('colour roles (page.md 2; presentation.md)', () => {
     expect(rule('.picked::before')).toMatch(/background:\s*var\(--mark\)/)
     expect(rule('.picked::before')).toMatch(/width:\s*2px/)
     expect(rule('.picked .picked-title')).toMatch(/font-weight:\s*6[05]0/)
+    // A switch's picked choice is picked: the ink too (e2e/rules.spec.ts reads it rendered).
+    expect(CHOICE).toBe('picked-choice')
+    expect(rule('.picked-choice')).toMatch(/color:\s*var\(--mark\)/)
     // No picked or focus rule names violet.
-    for (const sel of [':root:root', ':root .rail', ':focus-visible', '.picked::before', '.picked .picked-title']) expect(rule(sel)).not.toMatch(/you/)
+    for (const sel of [':root:root', ':root .rail', ':focus-visible', '.picked::before', '.picked .picked-title', '.picked-choice']) expect(rule(sel)).not.toMatch(/you/)
     // What waits for you and the primary action are violet.
     expect(PICKED).toBe('picked')
     expect(NEED).toBe('need')

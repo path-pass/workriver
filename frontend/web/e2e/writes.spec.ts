@@ -227,3 +227,41 @@ test("W17: mark an intent done; the service's refusal is shown in place", async 
   await expect(dialog.getByRole('alert')).toContainText('The team has not finished.')
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
+
+// W6 and W17 on their way through: a copy where harbor's manager really ended (closed, its
+// close delivered) and intent 1's team really finished, with unchanged answers both ways.
+test.describe('accepted', () => {
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `
+    update intent set state='delegated' where no=1 and project_id=(select id from project where title='harbor');
+    update agent set state='closed',closed_generation=generation,close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role='manager' and project_id=(select id from project where title='harbor');
+    update delivery set owner='hub', by='human',intent_id=null, agent_id=(select id from agent where role='manager' and project_id=delivery.project_id),closed_try=0 where rowid=(select rowid from delivery where kind='close' and project_id=(select id from project where title='harbor') limit 1);`,
+      },
+    },
+  })
+
+  test('W6: start the manager again; it comes back on its line', async ({ page, d }) => {
+    await enter(page, d, 'harbor')
+    const line = page.locator('[data-level="two"] [data-manager-line]')
+    const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
+    await line.getByRole('button', { name: 'Start again' }).click()
+    expect((await response).status()).toBe(200)
+    await expect(line).toContainText('idle', { ignoreCase: true })
+    await expect(line.getByRole('button', { name: 'Start again' })).toHaveCount(0)
+  })
+
+  test('W17: mark an intent done; it leaves the intents under way for the ended ones', async ({ page, d }) => {
+    await enter(page, d, 'harbor')
+    await pick(page, 'i1')
+    await row(page, 'i1').locator('[data-act=done]').click()
+    const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/done'))
+    await page.getByRole('dialog').getByRole('button', { name: 'Mark done' }).click()
+    expect((await response).status()).toBe(200)
+    await expect(row(page, 'i1')).toHaveCount(0)
+    await page.getByRole('button', { name: /ended/i }).click()
+    await expect(page.locator('[data-ended] [data-intent="i1"]')).toContainText('Done')
+  })
+})

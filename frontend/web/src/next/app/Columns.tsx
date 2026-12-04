@@ -12,7 +12,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { PanelLeft } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useResize } from '@/lib/useResize'
-import { NEED } from './roles'
+import { CHOICE, NEED } from './roles'
 import { useAppText } from './text'
 
 export type Width = 'wide' | 'medium' | 'narrow'
@@ -83,7 +83,7 @@ export function Columns({
               key={p}
               type="button"
               aria-current={folds.part === p ? 'page' : undefined}
-              className={cn('flex h-12 flex-1 items-center justify-center gap-1.5 text-xs', folds.part === p ? 'font-[600] text-you-ink shadow-[inset_0_2px_0_var(--you)]' : 'text-ink-2')}
+              className={cn('flex h-12 flex-1 items-center justify-center gap-1.5 text-xs', folds.part === p ? cn(CHOICE, 'shadow-[inset_0_2px_0_var(--mark)]') : 'text-ink-2')}
               onClick={() => setFolds({ ...folds, part: p })}
             >
               {t(`narrow.${p}`)}

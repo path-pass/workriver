@@ -10,13 +10,14 @@ import { GoTo } from './GoTo'
 import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
 import { go, useAddress } from './route'
-import { recall, remember } from '@/lib/storage'
+import { remember } from '@/lib/storage'
+import { kept, record } from './kept'
 
 const FOLDS = 'workriver.next.folds'
 
+/** The folds this browser kept; a damaged or misshapen value is none: the defaults. */
 function readFolds(): Folds {
-  const kept = recall(FOLDS)
-  const f = kept ? (JSON.parse(kept) as Partial<Folds>) : {}
+  const f = kept(FOLDS, record) ?? {}
   // Narrow, the conversation is shown first (page.md 13).
   return { left: f.left === true, right: f.right === true, over: false, part: 'conversation' }
 }
@@ -28,6 +29,22 @@ function conversationOf(a: Address): Conversation | null {
   return null
 }
 
+/**
+ * The conversation the right column shows: the address's; on the machines (which name no
+ * project), the one it had, so picking "machines" leaves the right column as it was (page.md 3.1).
+ */
+function useConversation(a: Address): Conversation | null {
+  const [last, setLast] = useState<Conversation | null>(() => conversationOf(a))
+  const now = conversationOf(a)
+  const key = now ? `${now.project}/${now.intent ?? ''}` : null
+  useEffect(() => {
+    if (now) setLast(now)
+    else if (a.kind !== 'machines') setLast(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, a.kind])
+  return a.kind === 'machines' ? last : now
+}
+
 /** Whether a key press is in a field the user types in. */
 function typing(e: KeyboardEvent): boolean {
   const el = e.target as HTMLElement | null
@@ -37,6 +54,7 @@ function typing(e: KeyboardEvent): boolean {
 export function App() {
   const address = useAddress()
   const width = useWidth()
+  const conversation = useConversation(address)
   const [folds, setFoldsState] = useState<Folds>(readFolds)
   const setFolds = (f: Folds) => {
     setFoldsState(f)
@@ -73,7 +91,9 @@ export function App() {
       }
       if (mod && e.key.toLowerCase() === 'b') {
         e.preventDefault()
-        setFolds({ ...folds, left: !folds.left })
+        // Medium, the left column is a strip: the key opens it over the middle and folds it.
+        if (width === 'medium') setFolds({ ...folds, over: !folds.over })
+        else setFolds({ ...folds, left: !folds.left })
         return
       }
       if (mod && e.key === '\\') {
@@ -120,7 +140,7 @@ export function App() {
   return (
     <div className="next-page flex h-dvh flex-col bg-canvas text-ink">
       <ConnectionBar />
-      <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversationOf(address)} />} />
+      <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} />
       <GoTo open={goTo} onOpenChange={setGoTo} />
     </div>
   )

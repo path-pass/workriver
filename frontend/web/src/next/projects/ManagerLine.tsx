@@ -1,9 +1,9 @@
 // A manager's line where it is referred to (page.md 3.2, 4): the crown, its state in 5.3's
 // words, and "start again" (W6) where its state calls for it: the one action a reference may
 // carry. Its refusal shows in place.
-import { useState } from 'react'
 import { Crown } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import type { Agent } from '../api/types'
 import { RefusalLine } from '../app/frames'
@@ -20,8 +20,7 @@ export function shortTime(ms: number, lang: string, now = Date.now()): string {
 
 export function ManagerLine({ project, manager }: { project: string; manager: Agent | null | undefined }) {
   const { t, lang } = useProjectsText()
-  const [error, setError] = useState<unknown>(null)
-  const [busy, setBusy] = useState(false)
+  const w = useAct()
   if (manager === undefined) return null
   const said = agentLine(manager)
   const values = { ...said.values }
@@ -35,26 +34,18 @@ export function ManagerLine({ project, manager }: { project: string; manager: Ag
         {managerStartable(manager) && (
           <button
             type="button"
-            disabled={busy}
+            disabled={w.busy}
             className={cn('ml-auto flex-none text-[11px]', RAIL_ACT)}
-            onClick={async e => {
+            onClick={e => {
               e.stopPropagation()
-              setBusy(true)
-              setError(null)
-              try {
-                await calls.startManagerAgain(project)
-              } catch (err) {
-                setError(err)
-              } finally {
-                setBusy(false)
-              }
+              void w.run(() => calls.startManagerAgain(project))
             }}
           >
             {t('w6.submit')}
           </button>
         )}
       </div>
-      {error !== null && <RefusalLine error={error} dark />}
+      {w.error !== null && <RefusalLine error={w.error} dark />}
     </div>
   )
 }

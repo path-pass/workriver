@@ -36,6 +36,14 @@
   font-weight: 650;
 }
 
+/* A switch's picked choice (the middle's views, the right column's two, the narrow bar's
+   places): picked, so the ink mark, never violet; its line is drawn by each switch in
+   var(--mark). */
+.picked-choice {
+  color: var(--mark);
+  font-weight: 600;
+}
+
 /* The needs-you number: one meaning (how many things wait for the user here), one look: a
    solid violet pill, 18 px high, at least 18 px wide, 11 px semibold tabular figures. */
 .need {

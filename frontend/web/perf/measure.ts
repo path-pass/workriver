@@ -2,11 +2,11 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, openSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { BINARY, daemon, freePort, type Daemon } from '../e2e/daemon'
+import { BINARY, daemon, endChild, endHosts, freePort, type Daemon } from '../e2e/daemon'
 
 export const OUT = resolve(import.meta.dirname, '../../../.local/perf')
 
-/** The daemon to measure: PERF_DATA served as it is, or a copy of `small`. */
+/** The daemon to measure: PERF_DATA served as it is, or a copy of `small`; `stop` ends all it started. */
 export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string }> {
   const data = process.env.PERF_DATA
   if (!data) {
@@ -22,11 +22,22 @@ export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'a
   mkdirSync(OUT, { recursive: true })
   const log = openSync(join(OUT, 'serve.log'), 'a')
   const child = spawn(binary, ['serve', '--data', data, '--port', String(port)], { env, stdio: ['ignore', log, log] })
-  const end = Date.now() + 120_000
-  for (;;) {
-    if ((await fetch(`${origin}/api/session`).then(r => r.status, () => 0)) === 401) break
-    if (Date.now() > end) throw new Error('the daemon did not serve')
-    await new Promise(r => setTimeout(r, 200))
+  // The daemon and every host it started for the data's agents (they outlive it by design),
+  // each waited for: at the end, and when the start fails.
+  const stop = async () => {
+    await endChild(child)
+    await endHosts(data)
+  }
+  try {
+    const end = Date.now() + 120_000
+    for (;;) {
+      if ((await fetch(`${origin}/api/session`).then(r => r.status, () => 0)) === 401) break
+      if (child.exitCode !== null || Date.now() > end) throw new Error('the daemon did not serve')
+      await new Promise(r => setTimeout(r, 200))
+    }
+  } catch (e) {
+    await stop()
+    throw e
   }
   const code = () => execFileSync(binary, ['open', '--data', data, '--print'], { env, encoding: 'utf8' }).trim()
   let token: string | null = null
@@ -47,11 +58,7 @@ export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'a
   return {
     d: { origin, code, api },
     data,
-    stop: () =>
-      new Promise<void>(ok => {
-        child.once('exit', () => ok())
-        child.kill('SIGTERM')
-      }),
+    stop,
   }
 }
 

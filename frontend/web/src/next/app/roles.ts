@@ -4,6 +4,8 @@ import type { Tone } from '../projects/words'
 
 /** What is picked: the ink bar and a semibold title (`picked-title` on the title). */
 export const PICKED = 'picked'
+/** A switch's picked choice: ink text; the switch draws its line in `var(--mark)`. */
+export const CHOICE = 'picked-choice'
 /** The needs-you number. */
 export const NEED = 'need'
 

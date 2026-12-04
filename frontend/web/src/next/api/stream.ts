@@ -9,7 +9,7 @@
 // page that is connected and idle runs none.
 import { createParser } from 'eventsource-parser'
 import { parseNotice, type Notice } from './places'
-import { TOKEN_KEY } from './session'
+import { browser, TOKEN_KEY } from './session'
 
 /** The stream's first event: its name, and the page machine (none when there is none). */
 export interface First {
@@ -62,6 +62,12 @@ export function connect(d: StreamDeps, h: Handlers): () => void {
     try {
       const r = await d.fetch('/api/changes', { headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' }, credentials: 'omit', signal: abort.signal })
       if (r.status === 401) {
+        // Only the session it was sent with ends; a newer one kept meanwhile is connected now.
+        if (d.storage.getItem(TOKEN_KEY) !== token) {
+          tries = 0
+          void run()
+          return
+        }
         d.storage.removeItem(TOKEN_KEY)
         h.signedOut()
         return
@@ -108,7 +114,7 @@ export function connect(d: StreamDeps, h: Handlers): () => void {
 export function browserStream(): StreamDeps {
   return {
     fetch: (input, init) => window.fetch(input, init),
-    storage: window.localStorage,
+    storage: browser().storage,
     setTimeout: (f, ms) => window.setTimeout(f, ms),
     clearTimeout: t => window.clearTimeout(t as number),
   }

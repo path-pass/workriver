@@ -4,15 +4,16 @@
 // picked row (the ink bar, the title in semibold) opens to two more lines: its teamlead (a
 // chip that opens the agents view) and its menu "⋯" of the actions its state allows; where
 // the state itself calls for one, that action is also a button on the state line.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Ellipsis, Monitor } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
+import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import type { Intent, Machine } from '../api/types'
 import { useLive } from '../api/useLive'
-import { RefusalLine } from '../app/frames'
+import { FailedRead, RefusalLine } from '../app/frames'
 import { NEED, PICKED, RAIL_ACT, RAIL_TONE } from '../app/roles'
 import { go } from '../app/route'
 import { IntentAct } from './acts'
@@ -41,9 +42,11 @@ export interface RowProps {
   onDrop?: () => void
   /** W11 by keys: Alt+↑ / Alt+↓ on the picked row. */
   move?: (by: -1 | 1) => void
+  /** What its last move came to, when it was refused or could not be made: on the row. */
+  note?: ReactNode
 }
 
-export function IntentRow({ intent, machine, machines, picked, draggable = false, dragOver = false, onDragStart, onDragEnd, onDrop, move }: RowProps) {
+export function IntentRow({ intent, machine, machines, picked, draggable = false, dragOver = false, onDragStart, onDragEnd, onDrop, move, note }: RowProps) {
   const { t } = useProjectsText()
   const said = intentLine(intent)
   const name = `i${intent.no}`
@@ -96,6 +99,7 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
           </span>
         </span>
       </button>
+      {note}
       {picked && <PickedLines intent={intent} machines={machines} />}
     </div>
   )
@@ -108,27 +112,33 @@ function NeedNumber({ count }: { count?: number }) {
   return <span className={cn(NEED, 'ml-auto')}>{count > 99 ? '99+' : num(count)}</span>
 }
 
-/** What the picked row opens to: its teamlead, its state's own action, its menu. */
+/**
+ * What the picked row opens to: its teamlead, its state's own action, its menu. Its read
+ * failed: the frame with "try again", and no action that its state would decide. W13 from the
+ * state line and from the menu is one action, one at a time.
+ */
 function PickedLines({ intent, machines }: { intent: Intent; machines: Machine[] }) {
   const { t } = useProjectsText()
-  const live = useLive(`picked:${intent.id}`, ['work', 'agents'], { project: intent.project, intent: intent.id }, () => pickedIntent(intent.id))
+  const live = useLive(`picked:${intent.id}`, ['work', 'agents'], { project: intent.project, intent: intent.id }, life => pickedIntent(intent.id, life))
   const [act, setAct] = useState<Act | null>(null)
   const [menu, setMenu] = useState(false)
-  const [error, setError] = useState<unknown>(null)
+  const again = useAct()
+  if (live.error !== undefined && live.data === undefined) {
+    return (
+      <div className="px-2 pb-1.5">
+        <FailedRead error={live.error} retry={live.retry} dark />
+      </div>
+    )
+  }
   const team = live.data?.parts.team
   const lead = live.data?.lead ?? null
   const acts = live.data ? actsOf(intent, team, lead) : intent.state === 'draft' ? actsOf(intent, undefined, null) : []
   const own = live.data ? stateAct(intent, team, lead) : intent.state === 'draft' ? 'delegate' : null
-  const run = async (a: Act) => {
+  const run = (a: Act) => {
     setMenu(false)
     if (a !== 'startAgain') return setAct(a)
-    // W13 asks nothing: in place.
-    setError(null)
-    try {
-      await calls.startTeamAgain(intent.id)
-    } catch (e) {
-      setError(e)
-    }
+    // W13 asks nothing: in place, one at a time.
+    void again.run(() => calls.startTeamAgain(intent.id))
   }
   return (
     <div className="flex flex-col gap-1 px-2 pb-1.5">
@@ -144,7 +154,7 @@ function PickedLines({ intent, machines }: { intent: Intent; machines: Machine[]
           </button>
         )}
         {own && (
-          <button type="button" className={RAIL_ACT} data-act={own} onClick={() => void run(own)}>
+          <button type="button" className={RAIL_ACT} data-act={own} disabled={own === 'startAgain' && again.busy} onClick={() => run(own)}>
             {t(`acts.${own}`)}
           </button>
         )}
@@ -157,7 +167,7 @@ function PickedLines({ intent, machines }: { intent: Intent; machines: Machine[]
             </PopoverTrigger>
             <PopoverContent align="start" className="flex w-48 flex-col p-1">
               {acts.map(a => (
-                <button key={a} type="button" className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-sunken" onClick={() => void run(a)}>
+                <button key={a} type="button" disabled={a === 'startAgain' && again.busy} className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-sunken disabled:opacity-50" onClick={() => run(a)}>
                   {t(`acts.${a}`)}
                 </button>
               ))}
@@ -165,7 +175,7 @@ function PickedLines({ intent, machines }: { intent: Intent; machines: Machine[]
           </Popover>
         )}
       </div>
-      {error !== null && <RefusalLine error={error} dark />}
+      {again.error !== null && <RefusalLine error={again.error} dark />}
       {act && <IntentAct act={act} intent={intent} machines={machines} onClose={() => setAct(null)} />}
     </div>
   )

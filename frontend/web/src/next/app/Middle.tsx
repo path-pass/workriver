@@ -6,14 +6,17 @@ import { useState } from 'react'
 import { Monitor } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
-import { recall, remember } from '@/lib/storage'
+import { remember } from '@/lib/storage'
+import { keptText } from './kept'
 import { Button } from '@/ui/primitives/button'
 import { Steps } from '@/ui/Steps'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
 import { AddProject, IntentAct } from '../projects/acts'
+import { presentAttempt } from '../projects/sources'
 import type { Address, IntentView, ProjectView } from './address'
 import { FailedRead, isNotHere, Later, NotHere, Placeholder } from './frames'
+import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
 
@@ -21,7 +24,7 @@ const INTENT_VIEW = 'workriver.next.intent-view'
 
 /** The intent view last chosen in this browser. */
 export function intentView(a: Extract<Address, { kind: 'intent' }>): IntentView {
-  const kept = recall(INTENT_VIEW)
+  const kept = keptText(INTENT_VIEW)
   return a.view ?? (kept === 'code' || kept === 'agents' ? kept : 'flow')
 }
 
@@ -58,7 +61,7 @@ function TitleLine({ children, choices, picked, pick }: { children: React.ReactN
               type="button"
               role="tab"
               aria-selected={picked === c}
-              className={cn('rounded-[5px] px-2.5 py-1', picked === c ? 'bg-surface font-[600] text-you-ink shadow-[inset_0_-2px_0_var(--you)]' : 'text-ink-2 hover:text-ink')}
+              className={cn('rounded-[5px] px-2.5 py-1', picked === c ? cn(CHOICE, 'bg-surface shadow-[inset_0_-2px_0_var(--mark)]') : 'text-ink-2 hover:text-ink')}
               onClick={() => pick?.(c)}
             >
               {t(`views.${c}` as never)}
@@ -74,7 +77,6 @@ function TitleLine({ children, choices, picked, pick }: { children: React.ReactN
 function Home() {
   const { t } = useAppText()
   const live = useLive('home', ['projects'], 'everything', calls.projects)
-  const machines = useLive('machines', ['projects'], 'everything', calls.machines)
   const [adding, setAdding] = useState(false)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
@@ -87,7 +89,7 @@ function Home() {
         <Button onClick={() => setAdding(true)}>{t('first.add')}</Button>
       </div>
       <Steps steps={[{ text: t('first.command'), command: 'workriver project add "<title>"' }]} />
-      {adding && <AddProject open onOpenChange={o => !o && setAdding(false)} machines={machines.data?.items ?? []} />}
+      {adding && <AddProject open onOpenChange={o => !o && setAdding(false)} />}
     </div>
   )
 }
@@ -116,10 +118,10 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
 
 function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' }> }) {
   const { t } = useAppText()
-  const live = useLive(`intent:${address.intent}`, ['work', 'projects'], { project: address.project, intent: address.intent }, async () => {
+  const live = useLive(`intent:${address.intent}`, ['work', 'projects'], { project: address.project, intent: address.intent }, async life => {
     const [parts, m] = await Promise.all([calls.intent(address.intent), calls.machines()])
-    // An earlier attempt names its present one: the intent under way that supersedes it.
-    const present = parts.intent.state === 'abandoned' ? (await calls.sidebar(address.project)).find(i => i.supersedes === parts.intent.id) : undefined
+    // An earlier attempt names its present one: the end of the chain of attempts after it.
+    const present = parts.intent.state === 'abandoned' && parts.intent.project === address.project ? await presentAttempt(parts.intent, life) : undefined
     return { parts, machines: m.items, present }
   })
   const [delegating, setDelegating] = useState(false)

@@ -52,11 +52,11 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     hub.open({
       kinds: ['work'],
       place: { project: 'p' },
-      read: async () => {
+      read: async life => {
         shown = await toTheEnd(async after => {
           asked.push(after)
           return pages[asked.length - 1]!
-        })
+        }, life)
       },
     })
     await tick()
@@ -109,5 +109,63 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     hub.first({ stream: 's2', page_machine: { n: 2, machine: 'm' } })
     await tick()
     expect([reloads, reads]).toEqual([1, 2])
+  })
+
+  it('a_read_that_pages_starts_no_request_after_its_view_closed_or_the_tab_hid', async () => {
+    let hidden = false
+    const hub = new Hub({ hidden: () => hidden }, () => 0, () => {})
+    // Closed: page one's answer comes after the view closed; page two is never asked for.
+    let finish!: () => void
+    const asked: (string | undefined)[] = []
+    const r = hub.open({
+      kinds: ['work'],
+      place: 'everything',
+      read: async life => {
+        await toTheEnd(async after => {
+          asked.push(after)
+          if (!after) {
+            await new Promise<void>(ok => (finish = ok))
+            return { items: [1], next: 'second' }
+          }
+          return { items: [2] }
+        }, life)
+      },
+    })
+    expect(asked).toEqual([undefined])
+    hidden = true
+    hub.closeView(r)
+    finish()
+    await tick()
+    expect(asked).toEqual([undefined])
+
+    // Hidden: it stops, and shown again it reads from the start to the end.
+    hidden = false
+    const seen: (string | undefined)[] = []
+    let hold!: () => void
+    let shown: number[] = []
+    hub.open({
+      kinds: ['work'],
+      place: 'everything',
+      read: async life => {
+        shown = await toTheEnd(async after => {
+          seen.push(after)
+          if (!after && seen.length === 1) {
+            await new Promise<void>(ok => (hold = ok))
+            return { items: [1], next: 'second' }
+          }
+          return after ? { items: [2] } : { items: [1], next: 'second' }
+        }, life)
+      },
+    })
+    hidden = true
+    hold()
+    await tick()
+    expect(seen).toEqual([undefined])
+    expect(shown).toEqual([])
+    hidden = false
+    hub.shown()
+    await tick()
+    expect(seen).toEqual([undefined, undefined, 'second'])
+    expect(shown).toEqual([1, 2])
   })
 })

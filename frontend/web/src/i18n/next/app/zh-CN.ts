@@ -33,6 +33,15 @@ const zhCN: OneForm<typeof en> = {
   goTo: '前往',
   goToPlaceholder: '项目或 intent，按名称或标题',
   nothingFound: '没有这个名字。',
+  signIn: {
+    title: 'workriver',
+    lead: '这个页面替你做决定、以你的身份操作，所以只能用你自己终端里给出的链接打开。',
+    open: '在 workriver 所在的机器上，找一个不属于任何 agent 的终端运行：',
+    why: '这个链接只能用一次，{{seconds}} 秒内有效；之后这个浏览器会保持登录。agent 和其他机器不能以你的身份操作。',
+    unreachable: '登录时连不上 workriver：服务没有响应。',
+    refused: '这个链接已经用过，或者已超过 {{seconds}} 秒：再运行一次命令拿新的链接。',
+    retry: '重试',
+  },
   lost: '未连接：显示的内容可能已过时。正在重试…',
   lostSince: '自 {{time}} 起未连接：显示的内容可能已过时。正在重试…',
 }

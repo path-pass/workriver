@@ -2,6 +2,7 @@
 const en = {
   unreachable: 'the service does not answer',
   signedOut: 'the session ended; sign in again',
+  sessionMoved: 'this browser signed in again meanwhile; nothing was sent, try again',
   unknown: 'something went wrong',
   codes: {
     work_intent_not_draft: 'This intent is no longer a draft.',

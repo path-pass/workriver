@@ -13,8 +13,8 @@ its sections went.
 | Water (`--water`) | It has flowed: done | Done nodes, lines that have flowed, the start |
 | Amber (`--amber`) | Flowing now: someone is on it | Running nodes, the line into them, the ring around a writing agent's mark |
 | Orange (`--hold`) | Look at this: it cannot be confirmed, cannot complete or cannot be reached | A machine offline, wherever it is named; a delivery that cannot be confirmed |
-| Violet (`--you`) | What waits for you, and where you act | Gates waiting for the user, the count of findings waiting for a decision, the needs-you number, the primary button, a switch's picked choice, a link, the one action a state line offers |
-| The ink mark (`--ink`; on the dark left column `--rail-ink`) | What is picked, and focus | The bar of a picked row, a picked node's ring, the file picked in the tree, the focus ring |
+| Violet (`--you`) | What waits for you, and where you act | Gates waiting for the user, the count of findings waiting for a decision, the needs-you number, the primary button, a link, the one action a state line offers |
+| The ink mark (`--ink`; on the dark left column `--rail-ink`) | What is picked, and focus | The bar of a picked row, a picked node's ring, the file picked in the tree, a switch's picked choice (its text and its line), the focus ring |
 | Neutrals | Not started, or just ground | Everything else |
 
 One colour role is not a state: **lane colours** (`--lane-0` … `--lane-5`) only tell the

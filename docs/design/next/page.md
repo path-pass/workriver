@@ -164,7 +164,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 
 | Present | In N4 | Why |
 |---|---|---|
-| `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). **Two roles change meaning.** Orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed, cannot complete or cannot be reached" (a machine offline is orange everywhere, section 4). Violet (`--you`, "waiting for you, and what you picked") changes only in "picked": **violet marks where you act**: what waits for you, and the primary action (the primary button, a switch's picked choice, a link). What is picked (a row, a node's ring, a file, picked lines) and the focus ring take the ink mark (`--ink`; on the dark left column its own ink), section 4. `presentation.md` changes with N4 (section 19, item 13) | No terminal; colour means state, violet where you act (the user, 2026-12-03) |
+| `index.css` tokens, `theme.ts` (system, light, dark), the colour roles, type, space and shape of `presentation.md` | **Kept** (section 18). **Two roles change meaning.** Orange (`--hold`, "an agent waits in its terminal") becomes "look at this: it cannot be confirmed, cannot complete or cannot be reached" (a machine offline is orange everywhere, section 4). Violet (`--you`, "waiting for you, and what you picked") changes only in "picked": **violet marks where you act**: what waits for you, and the primary action (the primary button, a link). What is picked (a row, a node's ring, a file, picked lines, a switch's picked choice) and the focus ring take the ink mark (`--ink`; on the dark left column its own ink), section 4. `presentation.md` changes with N4 (section 19, item 13) | No terminal; colour means state, violet where you act (the user, 2026-12-03) |
 | `ui/primitives/` (shadcn on Radix), `ui/Icon`, `ui/Tip`, `ui/CopyButton`, `ui/DraftField` | **Kept** | Material |
 | `content/` (Markdown, Prose, Chips, the Mermaid diagram) | **Kept**; Mermaid loaded only when a message has a diagram. **A bare URL's end** (decision 136) is the earlier of the present CJK boundary rule and a library's answer, with no URL pattern of our own (21.4) | Messages are Markdown |
 | `attachments/` (Thumbs, Viewer) | **Kept**, reading through R16 | A file belongs to its message |
@@ -408,9 +408,8 @@ the intents are the list under it.
 two fills of the left column meant, then: «这两个颜色都不需要»; and 2026-12-03, to the
 manager's recommendation: «先按你推荐吧 反正ui好改»). A colour says a state: a state's dot, a
 machine offline (orange). **Violet marks where you act**: what waits for you (the needs-you
-number, "waits for you") and the primary action (the primary button, a switch's picked
-choice, its underline, a link). **What is picked and what has focus are drawn with the ink
-mark**, the text's own ink (`--ink`; on the dark left column, the column's ink), which
+number, "waits for you") and the primary action (the primary button, a link). **What is
+picked and what has focus are drawn with the ink mark**, the text's own ink (`--ink`; on the dark left column, the column's ink), which
 neither a state nor an action uses: a picked thing cannot be read as waiting for you, and a
 state's colour stays visible beside it. This is the one rule; every place below follows
 it, none is an exception:
@@ -424,8 +423,12 @@ it, none is an exception:
   the agents view (5.3).
 - **A picked node**: a 2 px ink ring on its border; the nodes of a line picked in the key:
   a 2 px ink frame 2 px outside the node, the rest dimmed (5.1).
-- **The focus ring** (13): ink. The primary button, a switch's picked choice and a link stay
-  violet: they are where the user acts, not what is picked.
+- **A switch's picked choice** (the middle's flow / code / agents and merges / to-dos /
+  manager, the right column's conversation / needs you, the narrow bar's places): its text
+  in ink and semibold, its line (an underline, the narrow bar's top line) in ink. It is what
+  is picked, not where the user acts (the manager's decision on the shell's review, 2026-12-04).
+- **The focus ring** (13): ink. The primary button and a link stay violet: they are where
+  the user acts, not what is picked.
 - A row takes a quiet fill only under the pointer (hover), never as a lasting mark.
 
 **The needs-you number: one meaning, one look.** The user, 2026-12-02: «现在的UI的数字有点迷惑
@@ -1405,7 +1408,7 @@ Not the user's to decide.
     to-dos and their count, data.md 6.1 names the index, and W18 has `todo restore`.
 13. **presentation.md changes with N4** (section 2): violet (`--you`) changes only in
     "picked": it marks where the user acts (what waits for you, the primary button, a
-    switch's picked choice, a link); the selection outline, the file selected in the tree
+    link); the selection outline, the file selected in the tree, a switch's picked choice
     and the focus ring take the ink mark; orange (`--hold`)
     means "look at this: it cannot be confirmed, cannot complete or cannot be reached". Its
     colour table is rewritten when N4's page is built, with this file's rules moved into

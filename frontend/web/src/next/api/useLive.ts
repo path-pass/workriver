@@ -1,9 +1,16 @@
 // A view's read, kept live by the hub (live.ts): read when the view opens, again when a notice
-// concerns it or the stream connects again, never two at once, never while hidden. What it
-// showed stays while it reads again; a failed read is its own state, never an empty answer.
+// concerns it or the stream connects again, never two at once, never while hidden.
+//
+// - **A view shows the answer to its latest read**, and nothing arrives after it closed: an
+//   answer for a key that is no longer the view's is dropped.
+// - What it showed stays while it reads again, and while the service cannot be reached (the
+//   connection's bar says why it is not new).
+// - **A read the service answered with a refusal (missing, not the reader's, a fault)
+//   replaces what was shown**: the view draws its frame (section 11), never stale content and
+//   its stale actions.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { SignedOut, Unreachable } from './client'
-import type { Connection, Hub, Reader } from './live'
+import { Stopped, type Connection, type Hub, type Life, type Reader } from './live'
 import type { Kind, ViewPlace } from './places'
 
 export const HubContext = createContext<Hub | null>(null)
@@ -33,7 +40,7 @@ export interface Live<T> {
  * The read `read` for the view named `key` (null: no view), of `kinds` at `place`. A new key is
  * a new view: what the old one showed is not shown for it.
  */
-export function useLive<T>(key: string | null, kinds: readonly Kind[], place: ViewPlace, read: () => Promise<T>): Live<T> {
+export function useLive<T>(key: string | null, kinds: readonly Kind[], place: ViewPlace, read: (life: Life) => Promise<T>): Live<T> {
   const hub = useHub()
   const [state, setState] = useState<{ key: string | null; data?: T; error?: unknown }>({ key: null })
   const reader = useRef<Reader | null>(null)
@@ -47,14 +54,16 @@ export function useLive<T>(key: string | null, kinds: readonly Kind[], place: Vi
     const r = hub.open({
       kinds: kindsKey.split(',') as Kind[],
       place: JSON.parse(placeKey) as ViewPlace,
-      read: async () => {
+      read: async life => {
         try {
-          const data = await latest.current()
+          const data = await latest.current(life)
           if (live) setState({ key, data })
         } catch (e) {
+          // Stopped: the view closed or hid; what it shows stays, and the hub owes it a read.
+          if (e instanceof Stopped) throw e
           if (!live || e instanceof SignedOut) return
-          // Offline, what was shown stays: the connection's bar says why it is not new.
-          setState(s => (s.key === key && s.data !== undefined && e instanceof Unreachable ? s : { key, data: s.key === key ? s.data : undefined, error: e }))
+          // Offline, what was shown stays; a refusal replaces it with its frame.
+          setState(s => (s.key === key && s.data !== undefined && e instanceof Unreachable ? s : { key, error: e }))
         }
       },
     })

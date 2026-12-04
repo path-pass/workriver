@@ -1,9 +1,12 @@
 // "Go to" (⌘K, page.md 3.4): the projects and the intents by name and title; one pick goes
-// there. It reads when it opens, and only then.
-import { useEffect, useState } from 'react'
+// there. Each opening is a view of its own (api/useLive): it reads when it opens and again on a
+// notice or a reconnection while it is open, and an answer of an earlier opening is never shown.
+import { useEffect, useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '@/ui/primitives/dialog'
 import * as calls from '../api/calls'
+import { going, type Life } from '../api/live'
 import type { Intent, Project } from '../api/types'
+import { useLive } from '../api/useLive'
 import { FailedRead } from './frames'
 import { go } from './route'
 import { useAppText } from './text'
@@ -15,9 +18,10 @@ interface Item {
   go: () => void
 }
 
-async function items(): Promise<Item[]> {
+async function items(life: Life): Promise<Item[]> {
   const projects: Project[] = await calls.projects()
-  const intents: Intent[][] = await Promise.all(projects.map(p => calls.sidebar(p.id)))
+  going(life)
+  const intents: Intent[][] = await Promise.all(projects.map(p => calls.sidebar(p.id, life)))
   // absent-part: tasks by name in go to, `i14#5` (GET /api/names, R4/R7; A3b)
   return [
     ...projects.map(p => ({ key: p.id, name: '', title: p.title, go: () => go({ kind: 'project', project: p.id }) })),
@@ -27,21 +31,21 @@ async function items(): Promise<Item[]> {
 
 export function GoTo({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useAppText()
-  const [all, setAll] = useState<Item[] | null>(null)
-  const [error, setError] = useState<unknown>(null)
   const [q, setQ] = useState('')
   const [at, setAt] = useState(0)
-  const load = () => {
-    setError(null)
-    items().then(setAll, setError)
-  }
+  // Each opening is a new view: a new key.
+  const opening = useRef(0)
+  const [key, setKey] = useState<string | null>(null)
   useEffect(() => {
-    if (!open) return
+    if (!open) return setKey(null)
+    opening.current += 1
+    setKey(`go-to:${opening.current}`)
     setQ('')
     setAt(0)
-    setAll(null)
-    load()
   }, [open])
+  const live = useLive(key, ['projects', 'work'], 'everything', items)
+  const all = live.data ?? null
+  const error = live.error ?? null
   const s = q.trim().toLowerCase()
   const shown = (all ?? []).filter(i => !s || i.name.toLowerCase().includes(s) || i.title.toLowerCase().includes(s)).slice(0, 50)
   const pick = (i: Item | undefined) => {
@@ -72,7 +76,7 @@ export function GoTo({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
           className="border-b border-line bg-transparent px-4 py-3 text-sm outline-none"
         />
         {error !== null ? (
-          <FailedRead error={error} retry={load} />
+          <FailedRead error={error} retry={live.retry} />
         ) : (
           <ul role="listbox" className="max-h-80 overflow-y-auto p-1">
             {shown.map((i, k) => (

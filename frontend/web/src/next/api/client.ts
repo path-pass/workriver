@@ -6,11 +6,13 @@
 //   when they have none.
 // - "Not authenticated" drops the token (session.ts) and **navigates the top document to
 //   `/sign-in`** of this origin: a real navigation, the one thing the page can cause in the
-//   desktop client (client.md 3, the sign-in path). It carries nothing.
+//   desktop client (client.md 3, the sign-in path). It carries nothing. **It acts only on the
+//   session the request was sent with**: when another sign-in kept a newer one meanwhile, that
+//   one stays, a read is asked again under it, and a write is not sent again (`SessionMoved`).
 // - No answer at all (the service down, the connection lost) is `Unreachable`.
 // - A write that committed answers the row as read now, or, when that read failed, what was
 //   written (`written`, `not_read`): never a failure after the commit.
-import { api, browser, type Deps as SessionDeps } from './session'
+import { api, browser, dropSession, type Deps as SessionDeps } from './session'
 
 /** The path a refused session goes to. */
 export const SIGN_IN = '/sign-in'
@@ -36,6 +38,9 @@ export class Unreachable extends Error {}
 /** The session was refused: the page is on its way to the sign-in page. */
 export class SignedOut extends Error {}
 
+/** A write sent with a session that another sign-in replaced meanwhile: not sent again. */
+export class SessionMoved extends Error {}
+
 /** What a write answers: the row read after the commit, or that it was written. */
 export type Receipt<T> = T | { written: Record<string, unknown>; not_read: { refused: Refusal } }
 
@@ -47,6 +52,8 @@ export interface Deps extends SessionDeps {
 export interface Client {
   get<T>(path: string): Promise<T>
   post<T>(path: string, body?: unknown): Promise<Receipt<T>>
+  /** Signs out: the session ends at the daemon, then in this origin's storage; then the sign-in path. */
+  signOut(): Promise<void>
 }
 
 function refusalOf(status: number, body: unknown): Refusal {
@@ -61,17 +68,23 @@ function refusalOf(status: number, body: unknown): Refusal {
 
 /** A client over `d`. */
 export function client(d: Deps): Client {
-  async function request<T>(path: string, init: RequestInit): Promise<T> {
-    let r: Response
+  async function request<T>(path: string, init: RequestInit, again = true): Promise<T> {
+    let answer: { r: Response; sent: string | null }
     try {
-      r = await api(d, path, init)
+      answer = await api(d, path, init)
     } catch {
       throw new Unreachable(path)
     }
+    const { r, sent } = answer
     if (r.status === 401) {
-      // session.ts has dropped the token.
-      d.navigate(SIGN_IN)
-      throw new SignedOut(path)
+      if (dropSession(d, sent)) {
+        d.navigate(SIGN_IN)
+        throw new SignedOut(path)
+      }
+      // Another sign-in kept a newer session while this was on its way: a read goes on under
+      // it, once; a write is never sent twice.
+      if (init.method === 'GET' && again) return request<T>(path, init, false)
+      throw new SessionMoved(path)
     }
     if (!r.ok) {
       const body = await r.json().catch(() => null)
@@ -87,6 +100,15 @@ export function client(d: Deps): Client {
     get: path => request(path, { method: 'GET' }),
     post: (path, body) =>
       request(path, body === undefined ? { method: 'POST' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    signOut: async () => {
+      // A session that already ended is signed out too: the 401 has gone to the sign-in path.
+      const { r, sent } = await api(d, '/api/sign-out', { method: 'POST' }).catch(() => {
+        throw new Unreachable('/api/sign-out')
+      })
+      if (!r.ok && r.status !== 401) throw new Refused(r.status, refusalOf(r.status, await r.json().catch(() => null)))
+      dropSession(d, sent)
+      d.navigate(SIGN_IN)
+    },
   }
 }
 

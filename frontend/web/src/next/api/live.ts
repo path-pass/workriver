@@ -13,11 +13,31 @@
 import { concerns, type Kind, type Notice, type ViewPlace } from './places'
 import type { First } from './stream'
 
+/**
+ * A read's lifetime: ended once its view closed or the tab is hidden. A read that makes more
+ * than one request (a list's pages, a lookup after a lookup) asks it before each one after the
+ * first (`going`), so nothing is asked for a view that is gone or not seen.
+ */
+export interface Life {
+  readonly ended: boolean
+}
+
+/** A read stopped because its view closed or the tab hid: it shows nothing, and owes a read. */
+export class Stopped extends Error {}
+
+/** Throws `Stopped` when `life` ended: called before each request after a read's first. */
+export function going(life: Life): void {
+  if (life.ended) throw new Stopped()
+}
+
+/** A life that never ends (a test's, or a read no view holds). */
+export const ALWAYS: Life = { ended: false }
+
 /** What a view reads, of which kinds, at which place. */
 export interface ViewSpec {
   kinds: readonly Kind[]
   place: ViewPlace
-  read(): Promise<void>
+  read(life: Life): Promise<void>
 }
 
 export interface Visibility {
@@ -30,11 +50,19 @@ export class Reader {
   private again = false
   private owed = false
   private closed = false
+  private readonly life: Life
 
   constructor(
     readonly spec: ViewSpec,
     private readonly vis: Visibility,
-  ) {}
+  ) {
+    const self = this
+    this.life = {
+      get ended() {
+        return self.closed || self.vis.hidden()
+      },
+    }
+  }
 
   /** Read now, or once more after the read in flight, or once shown. */
   poke(): void {
@@ -69,15 +97,19 @@ export class Reader {
   private async run() {
     this.inFlight = true
     try {
+      let stopped = false
       do {
         this.again = false
         try {
-          await this.spec.read()
-        } catch {
-          /* the view shows its own failure */
+          await this.spec.read(this.life)
+          stopped = false
+        } catch (e) {
+          // A read stopped by the tab hiding is owed: shown again, it reads from the start.
+          stopped = e instanceof Stopped
+          /* otherwise the view shows its own failure */
         }
       } while (this.again && !this.closed && !this.vis.hidden())
-      if (this.again && this.vis.hidden()) {
+      if (!this.closed && this.vis.hidden() && (this.again || stopped)) {
         this.again = false
         this.owed = true
       }

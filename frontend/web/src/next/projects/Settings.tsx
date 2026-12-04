@@ -1,11 +1,16 @@
-// Settings (page.md 4, the footer): theme, language, sound. Each applies at once and is kept
-// in this browser.
+// Settings (page.md 4, the footer): theme, language, sound, each applied at once and kept in
+// this browser; and sign out (page.md 21.2 rule 2: sign out before dropping a forward on a
+// computer others use): the session ends at the daemon, then here, then the sign-in page.
 import { useState } from 'react'
 import { LANGS, type Lang } from '@/i18n'
 import { soundWanted, wantSound } from '@/attention/sound'
 import { readTheme, setTheme, THEMES, type Theme } from '@/theme'
+import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { Switch } from '@/ui/primitives/switch'
+import { useAct } from '../api/act'
+import * as calls from '../api/calls'
+import { RefusalLine } from '../app/frames'
 import { Choice } from './forms'
 import { useProjectsText } from './text'
 
@@ -13,6 +18,7 @@ export function Settings({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const { t, lang, setLang } = useProjectsText()
   const [theme, pickTheme] = useState<Theme>(readTheme)
   const [sound, setSound] = useState(soundWanted)
+  const leaving = useAct()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('form.close')} className="max-w-sm">
@@ -40,6 +46,15 @@ export function Settings({ open, onOpenChange }: { open: boolean; onOpenChange: 
               }}
             />
           </label>
+          <section className="flex flex-col gap-2 border-t border-line pt-3" aria-label={t('prefs.session')}>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs text-ink-2">{t('prefs.signOutLead')}</p>
+              <Button size="sm" variant="outline" disabled={leaving.busy} onClick={() => void leaving.run(() => calls.signOut())}>
+                {t('prefs.signOut')}
+              </Button>
+            </div>
+            {leaving.error !== null && <RefusalLine error={leaving.error} />}
+          </section>
         </div>
       </DialogContent>
     </Dialog>

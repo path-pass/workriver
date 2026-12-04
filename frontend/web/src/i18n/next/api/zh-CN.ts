@@ -4,6 +4,7 @@ import type en from './en'
 const zhCN: OneForm<typeof en> = {
   unreachable: '服务没有响应',
   signedOut: '会话已结束，请重新登录',
+  sessionMoved: '这个浏览器刚刚重新登录了；这次什么也没发送，请再试一次',
   unknown: '出了点问题',
   codes: {
     work_intent_not_draft: '这个 intent 已经不是草稿。',

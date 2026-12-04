@@ -2,15 +2,29 @@
 // (built with `cargo build -p workriver --features dev --bin workriver-next`, after
 // `pnpm build`, since it serves the build it embeds), seeded into a new temporary directory,
 // with a temporary HOME, on a port the system gives. Never the user's own data or service.
+//
+// Every temporary directory is under one parent in the repository's target/ (TEMP, or
+// WORKRIVER_E2E_TMP). Whatever a daemon started (the daemon, its agents' hosts and their fake
+// harnesses) ends with `stop`, which waits for each to exit before its directory is removed,
+// and with a start that throws, before the throw.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 export const BINARY = process.env.WORKRIVER_NEXT ?? join(process.env.CARGO_TARGET_DIR ?? join(ROOT, 'target'), 'debug', 'workriver-next')
+/** The one parent of the tests' temporary directories. */
+export const TEMP = process.env.WORKRIVER_E2E_TMP ?? join(ROOT, 'target', 'e2e-tmp')
+
+/** A new temporary directory under TEMP, for this account alone. */
+function temporary(prefix: string): string {
+  mkdirSync(TEMP, { recursive: true })
+  const dir = mkdtempSync(join(TEMP, prefix))
+  chmodSync(dir, 0o700)
+  return dir
+}
 
 /** A port the system gives now. */
 export function freePort(): Promise<number> {
@@ -42,7 +56,7 @@ export interface Daemon {
 }
 
 /** The pids of the processes started for `data`'s agents (hosts), and theirs (harnesses). */
-function hostsOf(data: string, agent = ''): number[] {
+export function hostsOf(data: string, agent = ''): number[] {
   let out = ''
   try {
     out = execFileSync('pgrep', ['-f', `workriver-next host ${data}/agents/${agent}`], { encoding: 'utf8' })
@@ -68,6 +82,29 @@ function killAll(pids: number[]) {
       /* gone already */
     }
   }
+}
+
+/** Ends the hosts of `data`'s agents and their harnesses, and waits until none is left. */
+export async function endHosts(data: string, agent = '') {
+  const end = Date.now() + 10_000
+  for (let pids = hostsOf(data, agent); pids.length > 0; pids = hostsOf(data, agent)) {
+    if (Date.now() > end) throw new Error(`the hosts of ${data} did not end: ${pids.join(' ')}`)
+    killAll(pids)
+    await new Promise(r => setTimeout(r, 100))
+  }
+}
+
+/** Ends `child` (SIGTERM, then SIGKILL after 10 s) and waits for its exit. */
+export async function endChild(child: ChildProcess | null) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  await new Promise<void>(ok => {
+    const hard = setTimeout(() => child.kill('SIGKILL'), 10_000)
+    child.once('exit', () => {
+      clearTimeout(hard)
+      ok()
+    })
+    child.kill('SIGTERM')
+  })
 }
 
 function env(home: string): NodeJS.ProcessEnv {
@@ -106,8 +143,7 @@ function template(profile: Exclude<Profile, 'empty'>, seed: number): string {
   const key = `${profile}/${seed}`
   let dir = templates.get(key)
   if (!dir) {
-    dir = mkdtempSync(join(tmpdir(), 'workriver-e2e-template-'))
-    chmodSync(dir, 0o700)
+    dir = temporary('template-')
     mkdirSync(join(dir, 'home'), { mode: 0o700 })
     execFileSync(BINARY, ['seed', '--data', join(dir, 'data'), '--profile', profile, '--seed', String(seed)], { env: env(join(dir, 'home')), stdio: 'ignore' })
     templates.set(key, dir)
@@ -127,8 +163,7 @@ function copy(from: string, data: string) {
 /** Seeds `profile` (none for 'empty') into a new directory and serves it. */
 export async function daemon(profile: Profile = 'demo', o: Options = {}): Promise<Daemon> {
   const seed = o.seed ?? 1
-  const dir = mkdtempSync(join(tmpdir(), 'workriver-e2e-'))
-  chmodSync(dir, 0o700)
+  const dir = temporary('d-')
   const home = join(dir, 'home')
   const data = join(dir, 'data')
   mkdirSync(home, { mode: 0o700 })
@@ -147,16 +182,19 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
     const built = readdirSync(resolve(import.meta.dirname, '../dist/assets')).find(f => /^next-.*\.js$/.test(f))
     if (!built || !shell.includes(built)) throw new Error(`the daemon serves another build than dist/ (${built}): build it again after pnpm build`)
   }
-  const stop = async () => {
-    const c = child as ChildProcess | null
-    if (!c || c.exitCode !== null) return
-    await new Promise<void>(ok => {
-      c.once('exit', () => ok())
-      c.kill('SIGTERM')
-    })
+  // Everything this daemon started ends, each waited for, then its directory goes.
+  const end = async () => {
+    await endChild(child)
     child = null
+    await endHosts(data)
+    rmSync(dir, { recursive: true, force: true })
   }
-  await start()
+  try {
+    await start()
+  } catch (e) {
+    await end()
+    throw e
+  }
   const code = (forward?: number) =>
     execFileSync(BINARY, ['open', '--data', data, '--print', ...(forward ? ['--port', String(forward)] : [])], { env: env(home), encoding: 'utf8' }).trim()
   let token: string | null = null
@@ -189,12 +227,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
     origin,
     code,
     api,
-    stop: async () => {
-      await stop()
-      // The agents' hosts outlive the daemon by design: end them with their data.
-      killAll(hostsOf(data))
-      rmSync(dir, { recursive: true, force: true })
-    },
+    stop: end,
     kill: agent => killAll(hostsOf(data, agent)),
   }
 }

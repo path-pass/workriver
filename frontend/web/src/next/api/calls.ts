@@ -1,6 +1,7 @@
 // The calls of the page (page.md 14.1, 14.2; 21.2's A1 row), each one request (a list, to its
 // end: pages.ts). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
+import type { Life } from './live'
 import { toTheEnd, withQuery, type Page } from './pages'
 import type { Agent, Intent, IntentParts, Machine, Model, Project, Repository, SessionInfo, Source } from './types'
 
@@ -14,9 +15,9 @@ export const projects = () => http().get<{ items: Project[] }>('/api/projects').
 
 export const project = (id: string) => http().get<{ project: Project; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
 
-/** Level two's intents under way, in rank order, to the end. */
-export const sidebar = (project: string) =>
-  toTheEnd<Intent>(after => http().get<Page<Intent>>(withQuery(`/api/projects/${enc(project)}/sidebar`, { after })))
+/** Level two's intents under way, in rank order, to the end (while the view that reads lives). */
+export const sidebar = (project: string, life: Life) =>
+  toTheEnd<Intent>(after => http().get<Page<Intent>>(withQuery(`/api/projects/${enc(project)}/sidebar`, { after })), life)
 
 /** A project's ended intents, one page (50). */
 export const endedIntents = (project: string, after?: string) =>
@@ -24,9 +25,9 @@ export const endedIntents = (project: string, after?: string) =>
 
 export const intent = (id: string) => http().get<IntentParts>(`/api/intents/${enc(id)}`)
 
-/** A project's live agents (or an intent's), to the end. */
-export const liveAgents = (project: string, intent?: string) =>
-  toTheEnd<Agent>(after => http().get<Page<Agent>>(withQuery('/api/agents', { project, intent, state: 'live', after })))
+/** A project's live agents (or an intent's), to the end (while the view that reads lives). */
+export const liveAgents = (project: string, life: Life, intent?: string) =>
+  toTheEnd<Agent>(after => http().get<Page<Agent>>(withQuery('/api/agents', { project, intent, state: 'live', after })), life)
 
 export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
 
@@ -71,4 +72,5 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
 
-export const signOut = () => http().post<unknown>('/api/sign-out')
+/** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
+export const signOut = () => http().signOut()

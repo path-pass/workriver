@@ -1,37 +1,20 @@
 // A project's settings (page.md 4, level two's "⋯"; W2 to W5): its title, its manager's and
 // teamleads' default harness and model, ask or auto; its repositories (add, edit the source,
 // remove: asks once); its approval mode on each machine; archive (asks once). Each is its own
-// write, its refusal in place. Starting the manager again is not here: it is the manager's
-// line's.
+// write, one at a time, its refusal in place (api/act.ts). Starting the manager again is not
+// here: it is the manager's line's. The repositories are an addition of the project's read
+// (R2a): when the answer leaves them out, nothing of them is drawn (rule 1).
 import { useState } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
+import { useAct } from '../api/act'
 import * as calls from '../api/calls'
+import { notRead } from '../api/client'
 import type { Machine, Model, Project, Repository, Source } from '../api/types'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
 import { useProjectsText } from './text'
-
-/** A write's state in place: busy, and its refusal. */
-function useWrite() {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
-  const run = async (f: () => Promise<unknown>) => {
-    setBusy(true)
-    setError(null)
-    try {
-      await f()
-      return true
-    } catch (e) {
-      setError(e)
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-  return { busy, error, run }
-}
 
 export function ProjectSettings({ project, machines, open, onOpenChange }: { project: Project; machines: Machine[]; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useProjectsText()
@@ -61,7 +44,7 @@ function General({ project, machines }: { project: Project; machines: Machine[] 
   const [manager, setManager] = useState<Model>(project.manager)
   const [lead, setLead] = useState<Model>(project.lead)
   const [approvals, setApprovals] = useState(project.approvals)
-  const w = useWrite()
+  const w = useAct()
   const hs = harnessNames(machines)
   return (
     <section className="flex flex-col gap-3" aria-label={t('settings.general')}>
@@ -80,13 +63,22 @@ function General({ project, machines }: { project: Project; machines: Machine[] 
   )
 }
 
-/** W3: the project's repositories. */
+/** W3: the project's repositories, when the project's read carries them. */
 function Repositories({ project, machines }: { project: Project; machines: Machine[] }) {
+  const live = useLive(`repositories:${project.id}`, ['projects'], { project: project.id }, () => calls.project(project.id).then(r => ({ repositories: r.repositories })))
+  if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
+  if (live.data === undefined) return <Placeholder rows={2} />
+  // absent-part never made up: an answer without them (rule 1) draws no part at all.
+  if (live.data.repositories === undefined) return null
+  return <RepositoryList project={project} machines={machines} repositories={live.data.repositories} />
+}
+
+function RepositoryList({ project, machines, repositories }: { project: Project; machines: Machine[]; repositories: Repository[] }) {
   const { t } = useProjectsText()
-  const live = useLive(`repositories:${project.id}`, ['projects'], { project: project.id }, () => calls.project(project.id).then(r => r.repositories ?? []))
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<Repository | null>(null)
   const [removing, setRemoving] = useState<Repository | null>(null)
+  const active = repositories.filter(r => r.state === 'active')
   return (
     <section className="flex flex-col gap-2" aria-label={t('settings.repositories')}>
       <div className="flex items-center justify-between">
@@ -95,17 +87,11 @@ function Repositories({ project, machines }: { project: Project; machines: Machi
           {t('w3.add')}
         </Button>
       </div>
-      {live.error !== undefined && live.data === undefined ? (
-        <FailedRead error={live.error} retry={live.retry} />
-      ) : live.data === undefined ? (
-        <Placeholder rows={2} />
-      ) : live.data.filter(r => r.state === 'active').length === 0 ? (
+      {active.length === 0 ? (
         <p className="text-xs text-ink-2">{t('settings.noRepositories')}</p>
       ) : (
         <ul className="flex flex-col gap-1">
-          {live.data
-            .filter(r => r.state === 'active')
-            .map(r => (
+          {active.map(r => (
               <li key={r.id} className="flex items-center gap-2 rounded-sm border border-line px-2.5 py-1.5 text-sm" data-repository={r.name}>
                 <span className="font-[600]">{r.name}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-2">{sourceText(r.source, machines)}</span>
@@ -116,7 +102,7 @@ function Repositories({ project, machines }: { project: Project; machines: Machi
                   {t('w3.remove')}
                 </Button>
               </li>
-            ))}
+          ))}
         </ul>
       )}
       {adding && <RepositoryForm project={project} machines={machines} onClose={() => setAdding(false)} />}
@@ -189,26 +175,38 @@ function MachineModes({ project, machines }: { project: Project; machines: Machi
   )
 }
 
+/**
+ * One machine's mode. One change at a time (the select is disabled while one is on its way),
+ * and the select and "now: …" are both the answer the service gave; a refused change goes
+ * back to the last one it confirmed.
+ */
 function MachineMode({ project, machine }: { project: Project; machine: Machine }) {
   const { t } = useProjectsText()
-  const [mode, setMode] = useState<'project' | 'ask' | 'auto' | ''>('')
-  const [effective, setEffective] = useState<string | null>(null)
-  const w = useWrite()
+  type Mode = 'project' | 'ask' | 'auto'
+  const [confirmed, setConfirmed] = useState<{ mode: Mode; effective: string | null } | null>(null)
+  const [asked, setAsked] = useState<Mode | null>(null)
+  const w = useAct()
+  const choose = async (v: Mode) => {
+    if (w.busy) return
+    setAsked(v)
+    const r = await w.run(() => calls.setMachineApprovals(project.id, machine.id, v === 'project' ? null : v))
+    setAsked(null)
+    if (!r) return
+    const a = r.value
+    if (notRead(a)) setConfirmed({ mode: v, effective: null })
+    else setConfirmed({ mode: a.approvals === 'ask' || a.approvals === 'auto' ? a.approvals : 'project', effective: a.effective })
+  }
+  const effective = confirmed?.effective
   return (
     <div className="flex flex-col gap-1" data-machine-mode={machine.name}>
       <div className="flex items-end gap-2">
         <div className="min-w-0 flex-1">
           <Choice
             label={machine.name}
-            value={mode}
+            value={asked ?? confirmed?.mode ?? ''}
             placeholder={t('settings.modeUnread')}
-            onChange={v => {
-              setMode(v)
-              void w.run(async () => {
-                const r = await calls.setMachineApprovals(project.id, machine.id, v === 'project' ? null : v)
-                setEffective('effective' in r ? r.effective : null)
-              })
-            }}
+            disabled={w.busy}
+            onChange={v => void choose(v)}
             options={[
               { value: 'project', label: t('settings.modeProject') },
               { value: 'ask', label: t('form.ask') },

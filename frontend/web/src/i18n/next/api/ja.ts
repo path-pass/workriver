@@ -4,6 +4,7 @@ import type en from './en'
 const ja: OneForm<typeof en> = {
   unreachable: 'サービスが応答しません',
   signedOut: 'セッションが終了しました。もう一度サインインしてください',
+  sessionMoved: 'このブラウザはその間にサインインし直しました。何も送っていません。もう一度試してください',
   unknown: '問題が発生しました',
   codes: {
     work_intent_not_draft: 'この intent はもう下書きではありません。',

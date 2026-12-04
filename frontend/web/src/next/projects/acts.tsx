@@ -2,9 +2,11 @@
 // What the page shows after one is read again by the notice the write makes (live.ts); a
 // write that adds or makes a thing the user then looks at (a project, an intent, a superseding
 // or split intent) goes to it.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
+import { useLive } from '../api/useLive'
+import { FailedRead, Placeholder } from '../app/frames'
 import type { Intent, Machine, Model, Project } from '../api/types'
 import { go } from '../app/route'
 import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
@@ -17,14 +19,26 @@ function intentOf(r: Receipt<{ intent: Intent }>): string | null {
   return r.intent.id
 }
 
-/** W1: add a project (its title, its manager's and teamleads' harness and model, ask or auto). */
-export function AddProject({ open, onOpenChange, machines }: { open: boolean; onOpenChange: (o: boolean) => void; machines: Machine[] }) {
+/**
+ * W1: add a project (its title, its manager's and teamleads' harness and model, ask or auto).
+ * The harnesses are the machines' (R3), read here: until they are read, or when the read
+ * failed, the dialog says so in their place, never "no harness".
+ */
+export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useProjectsText()
-  const hs = harnessNames(machines)
+  const machines = useLive(open ? 'add-project:machines' : null, ['projects'], 'everything', calls.machines)
+  const hs = harnessNames(machines.data?.items ?? [])
   const [title, setTitle] = useState('')
-  const [manager, setManager] = useState<Model>({ harness: hs[0] ?? '', model: null })
-  const [lead, setLead] = useState<Model>({ harness: hs[0] ?? '', model: null })
+  const [manager, setManager] = useState<Model>({ harness: '', model: null })
+  const [lead, setLead] = useState<Model>({ harness: '', model: null })
   const [approvals, setApprovals] = useState<'ask' | 'auto'>('ask')
+  // The first harness found, once the machines are read.
+  const first = hs[0] ?? ''
+  useEffect(() => {
+    if (!first) return
+    setManager(m => (m.harness ? m : { ...m, harness: first }))
+    setLead(m => (m.harness ? m : { ...m, harness: first }))
+  }, [first])
   return (
     <ActDialog
       open={open}
@@ -39,8 +53,14 @@ export function AddProject({ open, onOpenChange, machines }: { open: boolean; on
       }}
     >
       <Field label={t('form.title')} value={title} onChange={setTitle} required />
-      <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={hs} />
-      <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+      {machines.data === undefined ? (
+        machines.error !== undefined ? <FailedRead error={machines.error} retry={machines.retry} /> : <Placeholder rows={2} />
+      ) : (
+        <>
+          <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={hs} />
+          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+        </>
+      )}
       <Choice label={t('form.approvals')} value={approvals} onChange={setApprovals} options={[{ value: 'ask', label: t('form.ask') }, { value: 'auto', label: t('form.auto') }]} />
     </ActDialog>
   )

@@ -31,6 +31,15 @@ const en = {
   goTo: 'Go to',
   goToPlaceholder: 'A project or an intent, by name or title',
   nothingFound: 'Nothing by that name.',
+  signIn: {
+    title: 'workriver',
+    lead: 'This page decides and acts as you, so it opens only with a link from your own terminal.',
+    open: 'In a terminal that is not an agent’s, on the machine workriver runs on:',
+    why: 'The link works once and for {{seconds}} seconds; after that this browser stays signed in. Agents and other machines cannot act as you.',
+    unreachable: 'Signing in could not reach workriver: the service did not answer.',
+    refused: 'This link was used already, or is older than {{seconds}} seconds: run the command for a new one.',
+    retry: 'Try again',
+  },
   lost: 'Not connected: what is shown may be old. Trying again…',
   lostSince: 'Not connected since {{time}}: what is shown may be old. Trying again…',
 }

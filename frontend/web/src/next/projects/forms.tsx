@@ -1,12 +1,14 @@
 // The forms of the user's actions on the left column (page.md 10, W1 to W17): each is one
 // dialog, one POST naming the exact target the user saw, and its refusal shown in place in
 // the service's words from the dictionaries (section 11). An action that "asks once" says its
-// one question in the dialog; the dialog is that question.
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+// one question in the dialog; the dialog is that question. It runs through the one runner
+// (api/act.ts): a second submit while one is on its way sends nothing.
+import { useId, type FormEvent, type ReactNode } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { Input } from '@/ui/primitives/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/primitives/select'
+import { useAct } from '../api/act'
 import type { Machine, Model } from '../api/types'
 import { RefusalLine } from '../app/frames'
 import { useProjectsText } from './text'
@@ -34,26 +36,17 @@ export function ActDialog({
   disabled?: boolean
 }) {
   const { t } = useProjectsText()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
+  const act = useAct()
   const send = async (e: FormEvent) => {
     e.preventDefault()
-    setBusy(true)
-    setError(null)
-    try {
-      await onSubmit()
-      onOpenChange(false)
-    } catch (err) {
-      setError(err)
-    } finally {
-      setBusy(false)
-    }
+    if (disabled) return
+    if (await act.run(onSubmit)) onOpenChange(false)
   }
   return (
     <Dialog
       open={open}
       onOpenChange={o => {
-        if (!o) setError(null)
+        if (!o) act.clear()
         onOpenChange(o)
       }}
     >
@@ -64,12 +57,12 @@ export function ActDialog({
             {ask && <DialogDescription>{ask}</DialogDescription>}
           </DialogHeader>
           {children}
-          {error !== null && <RefusalLine error={error} />}
+          {act.error !== null && <RefusalLine error={act.error} />}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               {t('form.cancel')}
             </Button>
-            <Button type="submit" variant={danger ? 'destructive' : 'default'} disabled={busy || disabled}>
+            <Button type="submit" variant={danger ? 'destructive' : 'default'} disabled={act.busy || disabled}>
               {submit}
             </Button>
           </DialogFooter>
@@ -105,14 +98,28 @@ export function Field({ label, value, onChange, lines = 1, required = false, pla
 }
 
 /** A labelled choice among values. */
-export function Choice<V extends string>({ label, value, onChange, options, placeholder }: { label: string; value: V | ''; onChange: (v: V) => void; options: { value: V; label: string }[]; placeholder?: string }) {
+export function Choice<V extends string>({
+  label,
+  value,
+  onChange,
+  options,
+  placeholder,
+  disabled = false,
+}: {
+  label: string
+  value: V | ''
+  onChange: (v: V) => void
+  options: { value: V; label: string }[]
+  placeholder?: string
+  disabled?: boolean
+}) {
   const id = useId()
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-xs text-ink-2">
         {label}
       </label>
-      <Select value={value || undefined} onValueChange={v => onChange(v as V)}>
+      <Select value={value || undefined} onValueChange={v => onChange(v as V)} disabled={disabled}>
         <SelectTrigger id={id} className="w-full">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>

@@ -1,16 +1,19 @@
 // The left column (page.md 4): one level at a time. Level one, the projects; level two, one
 // project as the column's head and its intents under it. The brand and "go to" over both; the
 // footer under both. It is the one place the projects and the intents are listed.
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis, PanelLeftClose, Plus, Search, Waves } from 'lucide-react'
 import { Virtuoso } from 'react-virtuoso'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
+import { useAct } from '../api/act'
 import * as calls from '../api/calls'
+import { going, Stopped } from '../api/live'
+import type { Page } from '../api/pages'
 import type { Intent, Machine } from '../api/types'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
-import { FailedRead, Placeholder } from '../app/frames'
+import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { NEED, PICKED } from '../app/roles'
 import { perfMark } from '../app/perf'
 import { go } from '../app/route'
@@ -22,7 +25,7 @@ import { ProjectSettings } from './ProjectSettings'
 import { Settings } from './Settings'
 import { projectLevel, projectRows, type ProjectLevel } from './sources'
 import { useProjectsText } from './text'
-import { rankBetween } from './words'
+import { rankFor } from './words'
 
 export interface ColumnProps {
   /** The project whose level two is shown; null: level one. */
@@ -96,7 +99,6 @@ function FilterField({ q, setQ, label }: { q: string; setQ: (s: string) => void;
 function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
   const { t, num } = useProjectsText()
   const live = useLive('level-one', ['projects', 'agents'], 'everything', projectRows)
-  const machines = useLive('machines', ['projects'], 'everything', calls.machines)
   const [adding, setAdding] = useState(false)
   const f = useFilter()
   const rows = live.data?.rows.filter(r => f.match('', r.project.title))
@@ -153,7 +155,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
         )}
         {live.data?.archived !== undefined && live.data.archived > 0 && <p className="mx-4 my-1 text-xs text-rail-ink-2">{t('archived', { count: live.data.archived })}</p>}
       </div>
-      {adding && <AddProject open onOpenChange={o => !o && setAdding(false)} machines={machines.data?.items ?? []} />}
+      {adding && <AddProject open onOpenChange={o => !o && setAdding(false)} />}
     </div>
   )
 }
@@ -161,7 +163,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
 /** Level two: one project as the column's head, its intents under way under it. */
 function LevelTwo({ project, address, back }: { project: string; address: Address; back: () => void }) {
   const { t, num } = useProjectsText()
-  const live = useLive(`level-two:${project}`, ['projects', 'work', 'agents'], { project }, () => projectLevel(project))
+  const live = useLive(`level-two:${project}`, ['projects', 'work', 'agents'], { project }, life => projectLevel(project, life))
   const [menu, setMenu] = useState(false)
   const [adding, setAdding] = useState(false)
   const pickedProject = address.kind === 'project' && address.project === project
@@ -228,17 +230,29 @@ function Intents({ level, picked, add }: { level: ProjectLevel; picked: string |
   const f = useFilter()
   const [dragging, setDragging] = useState<string | null>(null)
   const [ended, setEnded] = useState(false)
+  // W11: one move at a time for the list; its refusal, or a place no rank can give, on the moved row.
+  const ranking = useAct()
+  const [moved, setMoved] = useState<{ id: string; tied?: { above: string; below: string } } | null>(null)
   const shown = level.intents.filter(i => f.match(`i${i.no}`, i.title))
   const machine = (id: string | null): Machine | undefined => level.machines.find(m => m.id === id)
   /** W11: the intent moved to just before `before` (or to the end). */
   const moveTo = (id: string, before: string | null) => {
     const list = level.intents
     const x = list.find(i => i.id === id)
-    if (!x || before === id) return
+    if (!x || before === id || ranking.busy) return
     const rest = list.filter(i => i.id !== id)
     const at = before === null ? rest.length : rest.findIndex(i => i.id === before)
     if (at < 0) return
-    void calls.rankIntent(id, rankBetween(x, rest[at - 1], rest[at])).catch(() => {})
+    const above = rest[at - 1]
+    const below = rest[at]
+    const rank = rankFor(x, above, below)
+    ranking.clear()
+    if (rank === null) {
+      setMoved({ id, tied: { above: `i${above!.no}`, below: `i${below!.no}` } })
+      return
+    }
+    setMoved({ id })
+    void ranking.run(() => calls.rankIntent(id, rank))
   }
   const move = (i: Intent, by: -1 | 1) => {
     const list = level.intents
@@ -247,6 +261,17 @@ function Intents({ level, picked, add }: { level: ProjectLevel; picked: string |
     if (to < 0 || to >= list.length) return
     moveTo(i.id, by < 0 ? list[to]!.id : (list[to + 1]?.id ?? null))
   }
+  const note = (i: Intent) =>
+    moved?.id !== i.id ? null : moved.tied ? (
+      <p role="alert" className="px-2 pb-1.5 text-xs text-rail-ink">
+        {t('rankTied', { name: `i${i.no}`, ...moved.tied })}
+      </p>
+    ) : ranking.error !== null ? (
+      <div className="px-2 pb-1.5">
+        <RefusalLine error={ranking.error} dark />
+      </div>
+    ) : null
+  const fold = <EndedFold context={{ level, picked, ended, setEnded }} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="mx-2 mb-1 flex flex-none items-center justify-between px-2 text-[11px] tracking-[.04em] text-rail-ink-2">
@@ -258,7 +283,11 @@ function Intents({ level, picked, add }: { level: ProjectLevel; picked: string |
       {level.intents.length > 8 && <FilterField q={f.q} setQ={f.setQ} label={t('filter')} />}
       <div className="min-h-0 flex-1" data-intents="">
         {level.intents.length === 0 ? (
-          <p className="px-4 py-2 text-xs text-rail-ink-2">{t('noIntents')}</p>
+          // Nothing under way: the ended ones are still reached here.
+          <>
+            <p className="px-4 py-2 text-xs text-rail-ink-2">{t('noIntents')}</p>
+            {fold}
+          </>
         ) : (
           <Virtuoso
             style={{ height: '100%' }}
@@ -279,6 +308,7 @@ function Intents({ level, picked, add }: { level: ProjectLevel; picked: string |
                   setDragging(null)
                 }}
                 move={by => move(i, by)}
+                note={note(i)}
               />
             )}
             context={{ level, picked, ended, setEnded }}
@@ -311,25 +341,63 @@ function EndedFold({ context: c }: { context?: FoldContext }) {
   )
 }
 
-/** The ended intents (done, abandoned), read in pages when unfolded. */
+/**
+ * The ended intents (done, abandoned), read in pages when unfolded. The pages shown are one
+ * view (rule 4): "more" asks for one page more, one request at a time; a notice reads every
+ * page shown again, from the first, so no row is shown twice or stale; a refused page shows
+ * in place with "try again".
+ */
 function Ended({ project, machines, picked }: { project: string; machines: Machine[]; picked: string | null }) {
   const { t } = useProjectsText()
-  const [pages, setPages] = useState<{ items: Intent[]; next?: string }[]>([])
-  const first = useLive(`ended:${project}`, ['work'], { project }, () => calls.endedIntents(project))
-  const all = [...(first.data?.items ?? []), ...pages.flatMap(p => p.items)]
-  const next = pages.length ? pages[pages.length - 1]!.next : first.data?.next
-  if (first.error !== undefined && first.data === undefined) return <FailedRead error={first.error} retry={first.retry} dark />
-  if (first.data === undefined) return <Placeholder rows={2} dark />
+  // How many pages the reader shows; "more" asks for one more than it has.
+  const want = useRef(1)
+  const live = useLive(`ended:${project}`, ['work'], { project }, async life => {
+    const pages: Page<Intent>[] = []
+    let after: string | undefined
+    try {
+      for (let k = 0; k < want.current; k++) {
+        if (k > 0) going(life)
+        const p = await calls.endedIntents(project, after)
+        pages.push(p)
+        if (!p.next) break
+        after = p.next
+      }
+    } catch (e) {
+      // A later page refused: the pages before it are shown, and the refusal in place of "more".
+      if (pages.length === 0 || e instanceof Stopped) throw e
+      return { pages, refused: e }
+    }
+    return { pages, refused: null as unknown }
+  })
+  const [, asked] = useState(0)
+  if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} dark />
+  if (live.data === undefined) return <Placeholder rows={2} dark />
+  const { pages, refused } = live.data
+  const seen = new Set<string>()
+  const all = pages.flatMap(p => p.items).filter(i => !seen.has(i.id) && seen.add(i.id))
+  const next = pages[pages.length - 1]?.next
+  // One page more is on its way until the answer has it (or ended, or was refused).
+  const asking = want.current > pages.length && !!next && refused === null
+  const more = () => {
+    if (asking) return
+    want.current = pages.length + 1
+    asked(n => n + 1)
+    live.retry()
+  }
   return (
     <div data-ended="">
       {all.length === 0 && <p className="px-4 py-1 text-xs text-rail-ink-2">{t('noEnded')}</p>}
       {all.map(i => (
         <IntentRow key={i.id} intent={i} machine={machines.find(m => m.id === i.machine)} machines={machines} picked={i.id === picked} />
       ))}
-      {next && (
-        <button type="button" className="mx-4 my-1 text-xs text-rail-ink-2 hover:text-rail-ink" onClick={() => void calls.endedIntents(project, next).then(p => setPages(ps => [...ps, p]))}>
-          {t('more')}
-        </button>
+      {refused !== null ? (
+        <FailedRead error={refused} retry={live.retry} dark />
+      ) : (
+        next && (
+          <button type="button" disabled={asking} className="mx-4 my-1 text-xs text-rail-ink-2 hover:text-rail-ink disabled:opacity-60" onClick={more}>
+            {t('more')}
+          </button>
+        )
       )}
     </div>
   )
