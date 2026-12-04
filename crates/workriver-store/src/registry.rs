@@ -102,8 +102,8 @@ pub struct Part {
     pub versions: Vec<Version>,
     pub derived: &'static [&'static str],
     /// Run at every open, after the migrations and before the derived tables are checked, in
-    /// one local transaction that is not captured (and inside the last migration's, before
-    /// its check, when the open migrates): it makes what the part keeps locally (its derived
+    /// one local transaction that is not captured (when the open migrates, the last
+    /// migration's, before its commit): it makes what the part keeps locally (its derived
     /// tables, an index) when it is missing, so a store made before them is brought up to
     /// them and not refused. It must be idempotent and must change no synced row. None:
     /// nothing.
@@ -111,7 +111,7 @@ pub struct Part {
     /// Brings the part's derived tables up to the synced rows. The store runs it inside every
     /// unit that changes synced rows, after the change: a local write that captured one, an
     /// increment, a whole content (after the derived tables are emptied, so it derives them
-    /// anew); and at every open, after `at_open`. So a derived table is whole in every
+    /// anew); and at every open, after `at_open` in the same transaction. So a derived table is whole in every
     /// committed state and no read catches it up. It must change no synced row, and it should
     /// cost what the unit changed, not the history (a mark of how far it looked). None:
     /// nothing.

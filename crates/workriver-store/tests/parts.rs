@@ -194,3 +194,39 @@ fn a_migration_runs_the_open_steps_before_it_checks_the_derived_tables() {
     let store = workriver_store::Store::open(&db(dir.path()), &mid(A), &two).unwrap();
     assert_eq!(store.schema_version(), 2);
 }
+
+/// A migration and the derive that follows it are one transaction: when the derive fails, the
+/// open is refused with its reason and the store is exactly as it was before the open (its
+/// version, its rows, its packets, no derived table), and it opens again at the old version.
+#[test]
+fn a_failing_derive_after_a_migration_leaves_the_store_at_its_old_version() {
+    let v1 = || Version { tables: vec![NOTE], step: note_only };
+    let m = Machine::with(A, &Schema::new(vec![v1()]).unwrap());
+    m.note(&P, "before", "original").unwrap();
+    let Machine { dir, store } = m;
+    drop(store);
+    let path = db(dir.path());
+    let state = || {
+        let c = Connection::open(&path).unwrap();
+        c.query_row(
+            "SELECT (SELECT value FROM meta WHERE key = 'schema_version'), (SELECT text FROM note), (SELECT count(*) FROM packet),
+                    (SELECT count(*) FROM sqlite_master WHERE name = 'copied')",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)),
+        )
+        .unwrap()
+    };
+    let before = state();
+    assert_eq!((before.0.as_str(), before.2, before.3), ("1", 1, 0));
+    let part = Part {
+        versions: vec![Version { tables: vec![], step: |_| Ok(()) }],
+        derived: &["copied"],
+        at_open: Some(|c| c.execute_batch("CREATE TABLE IF NOT EXISTS copied(id TEXT)")),
+        derive: Some(|c| c.execute_batch("INSERT INTO copied SELECT id FROM note; INSERT INTO unavailable VALUES (0)")),
+    };
+    let two = || Schema::new(vec![v1(), Version { tables: vec![NOTE], step: |c| c.execute_batch("UPDATE note SET text = upper(text)") }]).unwrap();
+    let refused = workriver_store::Store::open(&path, &mid(A), &two().with_part(part).unwrap()).err().expect("the open is refused");
+    assert!(format!("{refused}").contains("unavailable"), "with its reason: {refused}");
+    assert_eq!(state(), before);
+    assert_eq!(workriver_store::Store::open(&path, &mid(A), &Schema::new(vec![v1()]).unwrap()).unwrap().schema_version(), 1);
+}

@@ -454,19 +454,32 @@ impl<B: ChatStore> Chat<B> {
         Ok(self.may_read(read, scope, &m)?.map(|may| may.then_some(m.place)))
     }
 
-    /// The checks every read of a place makes: the page machine the page was loaded under,
-    /// the place within the scope's reach, and a thread's root.
-    fn open(&self, read: &B::View<'_>, scope: &Scope, place: &Place, hub: &Hub) -> Result<Info> {
+    /// The checks every read of a place makes, in this order: the page machine the page was
+    /// loaded under; the place within the scope's reach; the position given, if any
+    /// ([`Chat::current`]); a thread's root. A position read in another content is the
+    /// invalid-position refusal before anything else of it is looked at, even when that content
+    /// took the thread's root with it (page.md 21.2 rule 4). Answers the view's content epoch.
+    fn open(&self, read: &B::View<'_>, scope: &Scope, place: &Place, hub: &Hub, at: Option<&Cursor>) -> Result<(Info, i64)> {
         if *hub != scope.hub {
             return refuse(Refusal::OtherPageMachine);
         }
         let info = self.reach(read, &scope.read, place)?;
+        let epoch = match at {
+            Some(at) => self.current(read, at)?,
+            None => self.b.epoch(OWN, read)?,
+        };
         self.check_root(read, &info, place)?;
-        Ok(info)
+        Ok((info, epoch))
     }
 
-    /// Up to `want` messages of a place back from `from` (none: the newest), newest first:
-    /// the unplaced tail as it was when the reading began, then the placed messages below it.
+    /// Up to `want` messages of a place back from `from` (none: the newest), newest first.
+    /// Going back gives the tail as it is now (the live tail; chat.md 4 and page.md 21.2 rule 4
+    /// say it in the same words). A backward reading gives what is not placed now, then what is
+    /// placed at or below `top`, the highest `pos` when the reading began. A message placed
+    /// since the reading began is placed past `top`, so going back does not give it; going on
+    /// from the `upto` held gives it, at its place. So going back alone can pass over a message
+    /// that was there when the reading began, and going back together with going on from that
+    /// `upto` passes over nothing.
     fn back(&self, read: &B::View<'_>, info: &Info, root: Option<&MessageId>, from: Option<&Mark>, want: u32) -> Result<Run> {
         let (from, top) = match from {
             None => (Some(TailFrom::Newest), self.b.top(OWN, read, &info.key, &info.orderer)?),
@@ -600,15 +613,11 @@ impl<B: ChatStore> Chat<B> {
     /// long text comes with its beginning only. `before` is an `older` a page gave; a forward
     /// cursor is refused.
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>, limit: u32, hub: Hub) -> Result<Page> {
-        let info = self.open(read, scope, &place, &hub)?;
+        let (info, epoch) = self.open(read, scope, &place, &hub, before.as_ref())?;
         let limit = limit.clamp(1, MOST_PER_PAGE);
         if let Some(Cursor(Mark::After { .. } | Mark::Arrived { .. }, _)) = &before {
             return refuse(Refusal::WrongWay);
         }
-        let epoch = match &before {
-            Some(c) => self.current(read, c)?,
-            None => self.b.epoch(OWN, read)?,
-        };
         let run = self.back(read, &info, place.root.as_ref(), before.as_ref().map(|c| &c.0), limit + 1)?;
         let more = run.got.len() > limit as usize;
         let n = run.got.len().min(limit as usize);
@@ -642,7 +651,7 @@ impl<B: ChatStore> Chat<B> {
     /// older than it, it, and the rest newer; fewer on one side, more on the other. A message
     /// the scope may not read, of another place, or not here, is no such message.
     pub fn read_around(&self, read: &B::View<'_>, scope: &Scope, place: Place, at: MessageId, limit: u32, hub: Hub) -> Result<Page> {
-        let info = self.open(read, scope, &place, &hub)?;
+        let (info, epoch) = self.open(read, scope, &place, &hub, None)?;
         let limit = limit.clamp(1, MOST_PER_PAGE);
         let root = place.root.as_ref();
         let Some((mut m, orders)) = self.b.messages_in(OWN, read, std::slice::from_ref(&at), CUT)?.pop() else { return refuse(Refusal::NoSuchMessage) };
@@ -665,7 +674,6 @@ impl<B: ChatStore> Chat<B> {
             }
         };
         let seen = self.b.last_arrival(OWN, read, &info.key, root)?;
-        let epoch = self.b.epoch(OWN, read)?;
         let older = self.back(read, &info, root, Some(&from), limit)?;
         let (newer, placed) = self.forward(read, &info, root, pos, tail.as_ref(), limit)?;
         let room = limit as usize - 1;
@@ -691,7 +699,7 @@ impl<B: ChatStore> Chat<B> {
     /// not placed past that `pos`. A backward cursor is refused, and one whose message is
     /// gone.
     pub fn read_after(&self, read: &B::View<'_>, scope: &Scope, place: Place, after: Cursor, limit: u32, hub: Hub) -> Result<Page> {
-        let info = self.open(read, scope, &place, &hub)?;
+        let (info, epoch) = self.open(read, scope, &place, &hub, Some(&after))?;
         let limit = limit.clamp(1, MOST_PER_PAGE);
         let root = place.root.as_ref();
         let (pos, tail, seen) = match &after.0 {
@@ -699,7 +707,6 @@ impl<B: ChatStore> Chat<B> {
             Mark::Arrived { pos, seen } => (*pos, TailAt::End, seen.clone()),
             _ => return refuse(Refusal::WrongWay),
         };
-        let epoch = self.current(read, &after)?;
         let (got, more, upto) = self.onward(read, &info, root, pos, tail, seen, limit)?;
         let upto = Cursor(upto, epoch);
         // Where its first message stands, back: reading from it may find nothing older.

@@ -199,3 +199,24 @@ fn midwalk_cursor_checks_its_seen_before_serving_a_page(){
     match &answer { Ok(p)=>eprintln!("accepted through-order cursor after loss of anchor; got {:?}",p.messages.iter().map(|m|&m.text).collect::<Vec<_>>()),Err(e)=>eprintln!("{e:?}") };
     assert!(matches!(answer,Err(Error::Refused(Refusal::Gone))));
 }
+
+/// A whole content that removes a thread's root: a position read before it is the
+/// invalid-position refusal (the content epoch is checked before the root is looked up), never
+/// "the root is elsewhere"; a fresh read of the thread then says the root is gone.
+#[test]
+fn a_whole_content_that_removes_a_threads_root_ends_its_positions_as_invalid() {
+    let (x,g,empty)=(node(X),node(G),node(X));
+    let xs=Stream::machine(&mid(X));
+    let root=post(&x,"root");
+    let thread=in_thread(&root);
+    for _ in 0..2 {x.post(&on(X),&worker(),thread.clone(),"reply",Routing::default(),AuthorTurn(None)).unwrap();}
+    x.carry(&g,&xs);
+    let page=g.read(|v|g.chat.read(v,&user(),thread.clone(),None,1,hub())).unwrap();
+    let near=g.read(|v|g.chat.read_around(v,&user(),thread.clone(),root.clone(),1,hub())).unwrap();
+    g.b.apply_whole(&empty.b.read_handle().build_whole(&xs).unwrap(),Replace::Regardless).unwrap();
+    let older=refused(g.read(|v|g.chat.read(v,&user(),thread.clone(),page.older.clone(),1,hub())));
+    let newer=refused(g.read(|v|g.chat.read_after(v,&user(),thread.clone(),near.newer.clone().unwrap(),1,hub())));
+    let upto=refused(g.read(|v|g.chat.read_after(v,&user(),thread.clone(),page.upto.clone(),1,hub())));
+    assert_eq!([older,newer,upto],[Refusal::Gone,Refusal::Gone,Refusal::Gone]);
+    assert_eq!(refused(g.read(|v|g.chat.read(v,&user(),thread.clone(),None,1,hub()))),Refusal::RootElsewhere);
+}

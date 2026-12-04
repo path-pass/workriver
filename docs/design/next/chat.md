@@ -213,8 +213,10 @@ is unclaimed, waiting or not arrived** (the user's decision 111). There is no Re
 optional ones stored as empty text when absent). `upto` (a `pos`).
 
 - "Unread" means messages whose recipient is the user and that lie after `upto`: rows of
-  `chat_order` with `at_human = 1` and `pos > upto`, joined to their message, counted on the
-  partial index `chat_order(project_id, intent_id, pos) WHERE at_human = 1`.
+  `chat_order` with `at_human = 1` and `pos > upto` whose message is here, counted on the
+  partial index of chat's record of the placed messages that are here
+  (`chat_placed(project_id, intent_id, thread_root, orderer, pos, message_id) WHERE at_human =
+  1`, data.md 6.3).
 - **A read or a mark-read from the page carries the page machine it was loaded under:
   number and machine, with the channel and the root.** One that carries another page
   machine is refused, and the page reloads. A number alone is not enough: two machines can
@@ -383,15 +385,16 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   to 1..=200). `Cursor` is opaque and comes from the `Page` before: reading back from the
   newest goes through the unplaced tail first, newest first, then the placed messages by
   `pos`. A page says which of its messages are unplaced, and whether older ones remain.
-  **A reading's tail is what is not placed now**; its placed part is what is placed at or
-  below `top`, the highest `pos` when the reading began. A message placed since the
-  reading began is placed past `top` (a side places past its highest `pos`): it has left
-  the reading's tail and is not below `top`, so going back does not give it, and the
-  reading's forward position (`upto`) gives it at its place. A reader that only goes back
-  misses it until it reads forward or from the newest again. (The other way, a tail as it
-  was when the reading began, needs a state per reading or a read that grows with what was
-  placed since; the review of this slice found the latter, 2.76 million VM steps for one
-  page at 60,000 messages. This is a decision the manager may reverse.)
+  **Going back gives the tail as it is now** (the live tail; page.md 21.2 rule 4 says it in
+  the same words). A backward reading gives what is not placed now, then what is placed at
+  or below `top`, the highest `pos` when the reading began. A message placed since the
+  reading began is placed past `top`, so going back does not give it; going on from the
+  `upto` held gives it, at its place. So going back alone can pass over a message that was
+  there when the reading began, and going back together with going on from that `upto`
+  passes over nothing. (The other way, a tail as it was when the reading began, needs a
+  state per reading or a read that grows with what was placed since; the review of this
+  slice found the latter, 2.76 million VM steps for one page at 60,000 messages. This is a
+  decision the manager may reverse.)
 - **A page says where it stands both ways** (page.md 21.2 rule 4): `older`, where the next
   older page starts (none: nothing older); `newer`, where the next newer page starts, only
   when more remains (none: the page reaches the newest, the end); and **`upto`, always**,
@@ -422,14 +425,20 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   whole content applied here advances in its own unit and nothing else does. A position of
   another epoch is refused (`Refusal::Gone`, `position.invalid` on the wire): the reader
   reads again from the newest. So is a forward position whose `seen` is no longer the
-  message it names. One function checks both, for every read that takes a position.
+  message it names. One function checks both, for every read that takes a position, and
+  **before anything else of the position**: before the thread's root is looked up, so a
+  position read before a whole content that took the root with it is `position.invalid`,
+  never "the root is elsewhere" (a fresh read of the thread is).
 - **No read of a page visits a place's history** (perf.md 3 item 1): each is a seek and at
   most the page's rows. The unplaced tail is read from chat's record of the messages not
   placed (`chat_unplaced`, data.md 6.3), in the tail's order, past the cursor; the arrivals
   past `seen` from the same record and from the record of bodies that came after their
   place (`chat_late`), each on its arrival index, at most `limit` + 1 of them; the newest
-  arrival on the place's arrival index; a thread's page forward or back on the place index,
-  limited there before the root joins it. The record is whole after every unit that changes
+  arrival on the place's arrival index; the placed, forward or back, a thread's replies
+  among them (limited before the root joins them), from the record of the placed messages
+  that are here (`chat_placed`, by place, ordering side and `pos`), so an order row whose
+  message has not come (the ordering machine's stream came before the other's bodies) is not
+  a row a page passes; the reply counts and the unread rows from the same record. The record is whole after every unit that changes
   the synced rows, in that unit: a local write, an increment, and a whole content, which
   empties it and derives it anew (data.md 6.3). A store whose record is missing a part is
   given it whole when it opens.
@@ -485,7 +494,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   calls it again, in a new unit, while it returns `limit`.
 
 **State the module owns**: `message`, `chat_order`, `chat_read`; and its derived record,
-`chat_unplaced`, `chat_late` and `chat_noted` ([data.md](data.md) section 6.3), which decides
+`chat_unplaced`, `chat_late`, `chat_placed` and `chat_noted` ([data.md](data.md) section 6.3), which decides
 nothing. The delivery row and the bound that finds the next arrival are `delivery`'s
 ([data.md](data.md) sections 6.2 and 6.3). Nothing in memory but subscribers. The crate
 exports no table name and no SQL except through its adapter's functions for `node`:

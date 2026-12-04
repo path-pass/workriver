@@ -977,7 +977,9 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
 /// longest thread's root and twenty roots of 320 placed replies each, with their counts. The
 /// profile gives each long thread its own intent, so that page is made for the measurement,
 /// last, on the directory itself: the twenty roots and their replies are written into the
-/// longest thread's channel right after its root, and the page is read around that root. `A3A_SEEDED` names a seeded directory to read and change so (it gets the
+/// longest thread's channel right after its root, and the page is read around that root.
+/// Then the review's two schedules (60,000 order rows whose bodies have not come) and the
+/// record derived anew, as a whole content derives it. `A3A_SEEDED` names a seeded directory to read and change so (it gets the
 /// user's standing token); without it `year/10` is seeded into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
 /// workriver --test dev -- --ignored --nocapture chats_reads_on_the_longest_channel`.
 #[test]
@@ -1129,6 +1131,24 @@ fn chats_reads_on_the_longest_channel() {
         .unwrap()
     });
     eprintln!("a page around the longest thread's root, with twenty of 320 after it (50): {:?}, {} replies counted", page.0, page.1);
+    // The review's two schedules: the ordering machine's stream came whole before the other
+    // stream's bodies, so 60,000 order rows lie past the channel's top with no message here.
+    // The newest page goes back past them, and the page forward from the `upto` read before
+    // them goes on past them to the end: each seeks what it can show (chat.md 4).
+    let before = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1, hub.clone())?.upto)).unwrap();
+    drop(chat);
+    drop(b);
+    let t = Instant::now();
+    orders_without_bodies(&data, &longest, 60_000);
+    let (_, b) = open(&data);
+    eprintln!("60,000 order rows without their bodies written and noted at the open: {:?}", t.elapsed());
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    let newest = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("bodies behind 60,000 orders: the newest page (50): {:?} for {} messages", newest.0, newest.1);
+    let onward = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), before.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("bodies behind 60,000 orders: forward from the upto read before them (50): {:?} for {} messages", onward.0, onward.1);
     // The worst case of a whole content: the record emptied and derived anew from every
     // message, which a whole content's unit does (here: emptied, then the open's derive step),
     // and the newest page right after it.
@@ -1136,7 +1156,7 @@ fn chats_reads_on_the_longest_channel() {
     drop(b);
     {
         let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
-        w.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_noted;").unwrap();
+        w.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_placed; DELETE FROM chat_noted;").unwrap();
     }
     let t = Instant::now();
     let (_, b) = open(&data);
@@ -1201,5 +1221,26 @@ fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
         rusqlite::params![root, at, top, roots],
     )
     .unwrap();
-    w.execute_batch("COMMIT").unwrap();
+    // The rows above `root` moved in place, which no unit does (an order row is written once):
+    // chat's derived record is emptied, as a whole content empties it, and the next open
+    // derives it anew.
+    w.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_placed; DELETE FROM chat_noted; COMMIT").unwrap();
+}
+
+/// Writes `n` order rows of the longest channel's orderer past its highest `pos`, whose
+/// messages are not here: the ordering machine's stream came whole before the other stream's
+/// bodies (the review's two schedules). Answers the highest `pos` before them.
+fn orders_without_bodies(data: &Path, intent: &str, n: u32) -> i64 {
+    let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    let (top, owner, project): (i64, String, String) = w
+        .query_row("SELECT pos, owner, project_id FROM chat_order WHERE intent_id = ?1 ORDER BY pos DESC LIMIT 1", [intent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?5)
+         INSERT INTO chat_order(message_id, owner, created_at, project_id, intent_id, thread_root, pos, at_human)
+         SELECT printf('0193fffe-0000-7000-8000-%012d', n), ?2, '2026-12-31T00:00:00.000Z', ?3, ?1, '', ?4 + n, 0 FROM k",
+        rusqlite::params![intent, owner, project, top, n],
+    )
+    .unwrap();
+    top
 }

@@ -1735,8 +1735,15 @@ the last part it needs. 21.3, 21.4 and 21.8 follow it: every slice has "written 
 **Rule 4. A read that pages is one snapshot with a position [one-way].** Every answer
 that is part of something longer is read in one view and says **where it was read up
 to**, in terms the next request can give back. Going on from a position never skips what
-was there. The reader goes on, one request in flight, **until an answer says it reached
-the end**: never "once". What it applies to:
+was there; in a conversation that is said of going back and going on together, since
+**going back gives the tail as it is now** (the live tail; chat.md 4 says it in the same
+words). A backward reading gives what is not placed now, then what is placed at or below
+`top`, the highest `pos` when the reading began. A message placed since the reading began
+is placed past `top`, so going back does not give it; going on from the `upto` held gives
+it, at its place. So going back alone can pass over a message that was there when the
+reading began, and going back together with going on from that `upto` passes over nothing.
+The reader goes on, one request in flight, **until an answer says it reached the end**:
+never "once". What it applies to:
 
 | Read | Its position, and what "the end" is |
 |---|---|

@@ -47,13 +47,15 @@ a channel, and answers `delivery`'s questions about a message (`addressed`, `for
 
 7. `chat_order` and `chat_read` store an absent intent or root as empty text, so a place is
    one comparable key; `message` stores them as `NULL`.
-8. **perf.md 3 item 3's partial index is widened** to `chat_order(project_id, intent_id,
-   thread_root, owner, pos) WHERE at_human = 1`: with the place and the orderer in the key,
+8. **perf.md 3 item 3's partial index is widened** to `chat_placed(project_id, intent_id,
+   thread_root, owner, pos, message_id) WHERE at_human = 1` (on the record of the placed that
+   are here, 14): with the place and the orderer in the key,
    the read position is the lower bound of each place's search, so a place read to its end
    costs one probe however long its history (the unit test counts SQLite's VM steps at 60
    and 60,000 mentions). The places that have mentions are found by a few seeks each.
 9. Indexes besides: `chat_order(project_id, intent_id, owner, pos)` for the next `pos`;
-   `chat_order(project_id, intent_id, thread_root, pos)` for a place's messages;
+   the key of `chat_placed(project_id, intent_id, thread_root, orderer, pos)` for a place's
+   placed messages;
    `message(intent_id, ord, created_at, id)` and the partial `message(project_id, ord,
    created_at, id) WHERE intent_id IS NULL` for a channel's tail and placing;
    `message(intent_id, thread_root)` and the partial `message(project_id, thread_root) WHERE
@@ -92,14 +94,15 @@ a channel, and answers `delivery`'s questions about a message (`addressed`, `for
     (`Refusal::WrongWay`); both are `position.invalid` on the wire.
 12. **Around a message**: `(limit - 1) / 2` older than it when there are, it, the rest
     newer; a short side gives its room to the other.
-13. **Indexes**: `placed_after` on `chat_order_place` (`pos` past the cursor); a thread's
+13. **Indexes**: `placed` and `placed_after` on the key of `chat_placed` (`pos` past the
+    cursor, the placed whose message is here); a thread's
     page takes its replies there in `pos` order with the limit, then adds the root and
     sorts that page; the tail on `chat_unplaced_place` past the cursor; the arrivals a
     reader passed on `chat_unplaced_arrival` and `chat_late_arrival` past `seen` (covering,
     each limited to the page before the union), the last arrival on the place's arrival
-    index; the unread rows on `chat_order_mention` from the larger of the read position and
+    index; the unread rows on `chat_placed_mention` from the larger of the read position and
     the cursor, and an unread position's row by its key; the reply counts one seek of
-    `chat_order_place` per root (`thread_root IN` a JSON list). These are the smallest set:
+    `chat_placed`'s key per root (`thread_root IN` a JSON list). These are the smallest set:
     each read is one seek plus at most the page's rows, and the unit tests assert the plans
     and the VM steps at 600 and 60,000 messages, the review's four worst cases among them
     (`the_four_worst_reads_cost_a_page_however_long_the_channel`).
@@ -110,10 +113,13 @@ a channel, and answers `delivery`'s questions about a message (`addressed`, `for
     `year/10`'s longest channel before: 0.5 and 1.5 ms, linear in the channel).
     `chat_unplaced` holds the messages with no order row, with their arrival; `chat_late` the
     bodies that came after their order row; `chat_noted` the rowid through which `message`
-    and `chat_order` were looked at. `noting` (four statements, each past its mark) is the
+    and `chat_order` were looked at; `chat_placed` every order row whose message is here
+    (the review found a page of the placed walking the order rows whose bodies had not come:
+    420,056 VM steps for a two-row page at 60,000 such rows; on the record, 60 at any size).
+    `noting` (six statements, each past its mark) is the
     part's derive step (`Part::derive`): the store runs it in every unit that changes synced
     rows (a local write, an increment, a whole content after it empties the record) and at
-    open, so the reads trust the record and look at nothing past it. The three tables and
+    open, so the reads trust the record and look at nothing past it. The four tables and
     their indexes are created, checked and rebuilt together (`Part::at_open`: any of them
     missing, all are dropped and made again).
 

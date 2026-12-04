@@ -2100,6 +2100,28 @@ fn four_callers_read_around_a_task_card_and_hold_positions_of_their_own_list() {
     assert_eq!(get(s.port, &changed, &user).code(), "chat.other_page_machine");
 }
 
+/// A thread's position read before its content changed is the invalid-position refusal even
+/// when the change removed the thread's root: the content epoch is checked before the root is
+/// looked up.
+#[test]
+fn a_threads_position_after_its_root_went_with_the_content_is_invalid() {
+    let (fx, s, user) = serve_fx(to_the_user(4));
+    let h = hub(&s, &user);
+    let root = card_of(&fx, &fx.blind_task);
+    let url = format!("/api/chat?place=intent:{}&root={root}&hub={h}&limit=1", fx.team.intent.as_str());
+    let page = ok(get(s.port, &url, &user));
+    let resume = format!("{url}&after={}", page["upto"].as_str().unwrap());
+    assert_eq!(get(s.port, &resume, &user).status, 200);
+    // What a whole content does in one unit: the epoch advances and the root is gone.
+    let c = store(&fx);
+    c.execute_batch("BEGIN IMMEDIATE; INSERT INTO meta(key, value) VALUES ('content_epoch', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;").unwrap();
+    assert_eq!(c.execute("DELETE FROM message WHERE id = ?1", [&root]).unwrap(), 1);
+    c.execute_batch("COMMIT").unwrap();
+    let stale = get(s.port, &resume, &user);
+    assert_eq!((stale.status, stale.code().as_str()), (422, "position.invalid"), "{}", stale.body);
+    assert_eq!(get(s.port, &url, &user).code(), "chat.root_elsewhere");
+}
+
 /// An unread position whose message is gone is the invalid-position refusal.
 #[test]
 fn an_unread_position_whose_message_is_gone_is_refused() {
