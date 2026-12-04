@@ -972,10 +972,13 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
 
 /// A3a's measurement (page.md 21.3, 21.7): chat's reads on the longest channel of a seeded
 /// directory, each the median of 7 runs in one process: the first page, a page around a
-/// message in the middle, catching up 1,000 newer by `read_after`, a page with the longest
-/// thread's root (its reply count), and the user's unread rows. `A3A_SEEDED` names a seeded
-/// directory to read (it gets the user's standing token); without it `year/10` is seeded
-/// into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
+/// message in the middle, catching up 1,000 newer by `read_after`, catching up with nothing
+/// new, the user's unread rows, and a page of long threads (page.md 21.2 item 1): the
+/// longest thread's root and twenty roots of 320 placed replies each, with their counts. The
+/// profile gives each long thread its own intent, so that page is made for the measurement,
+/// last, on the directory itself: the twenty roots and their replies are written into the
+/// longest thread's channel right after its root, and the page is read around that root. `A3A_SEEDED` names a seeded directory to read and change so (it gets the
+/// user's standing token); without it `year/10` is seeded into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
 /// workriver --test dev -- --ignored --nocapture chats_reads_on_the_longest_channel`.
 #[test]
 #[ignore = "a measurement: run in a release build (see the comment)"]
@@ -1065,17 +1068,101 @@ fn chats_reads_on_the_longest_channel() {
     let upto = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1, hub.clone())?.upto)).unwrap();
     let at_end = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), upto.clone(), 50, hub.clone())?.messages.len())));
     eprintln!("catching up with nothing new (after the first page's upto): {:?}", at_end.0);
-    let root = workriver_chat::MessageId::parse(&thread_root).unwrap();
-    let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
-    let with_root = median(&|| {
-        read(&|v| {
-            let p = chat.read_around(v, &scope, thread_place.clone(), root.clone(), 50, hub.clone())?;
-            Ok(p.messages.iter().filter_map(|m| m.replies).max().unwrap_or(0) as usize)
-        })
-    });
-    eprintln!("a page around the longest thread's root (50 roots, their counts): {:?}, the largest count {}", with_root.0, with_root.1);
     for (what, within) in [("all", Within::All), ("the longest channel", Within::Place(place.clone()))] {
         let rows = median(&|| read(&|v| Ok(chat.unread_messages(v, &scope, within.clone(), None, 50, hub.clone())?.messages.len())));
         eprintln!("unread rows, first page of 50, {what}: {:?} for {} rows", rows.0, rows.1);
     }
+    // The longest thread: its newest page, then all of it forward from its root.
+    let root = workriver_chat::MessageId::parse(&thread_root).unwrap();
+    let thread = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: Some(root.clone()) };
+    let newest = median(&|| read(&|v| Ok(chat.read(v, &scope, thread.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("the longest thread, its newest page (50): {:?} for {} messages", newest.0, newest.1);
+    let whole = median(&|| {
+        read(&|v| {
+            let mut p = chat.read_around(v, &scope, thread.clone(), root.clone(), 50, hub.clone())?;
+            let mut seen = p.messages.len();
+            while let Some(at) = p.newer.clone() {
+                p = chat.read_after(v, &scope, thread.clone(), at, 50, hub.clone())?;
+                seen += p.messages.len();
+            }
+            Ok(seen)
+        })
+    });
+    eprintln!("the longest thread forward from its root, 50 a page: {:?} for {} messages", whole.0, whole.1);
+    // The page of long threads, on the store opened again after it is written (chat looks at
+    // what came when it opens, as it does in the unit that writes).
+    drop(chat);
+    drop(b);
+    long_threads_beside(&data, &thread_root, 20, 320);
+    let (_, b) = open(&data);
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
+    let page = median(&|| {
+        b.read(|v| {
+            let p = chat.read_around(v, &scope, thread_place.clone(), root.clone(), 50, hub.clone())?;
+            let counts: Vec<u32> = p.messages.iter().filter_map(|m| m.replies).filter(|&n| n > 0).collect();
+            assert_eq!(counts.iter().filter(|&&n| n == 320).count(), 20, "twenty of 320 on the page: {counts:?}");
+            assert!(counts.contains(&(replies as u32)), "the longest thread's root: {counts:?}");
+            Ok::<_, workriver_chat::Error>(counts.iter().sum::<u32>() as usize)
+        })
+        .unwrap()
+    });
+    eprintln!("a page around the longest thread's root, with twenty of 320 after it (50): {:?}, {} replies counted", page.0, page.1);
+}
+
+/// Writes `roots` roots of `each` placed replies into the channel of the thread `root`, by
+/// the orderer that placed it, right after `root` on the main line: every row of the channel
+/// above `root` moves up by `roots`, so the order stays whole. The replies go after the
+/// channel's last row.
+fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
+    let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    // A directory measured before has them.
+    if w.query_row("SELECT EXISTS (SELECT 1 FROM message WHERE id LIKE '0193ffff-%')", [], |r| r.get(0)).unwrap() {
+        return;
+    }
+    w.execute_batch("BEGIN").unwrap();
+    let (at, top): (i64, i64) = w
+        .query_row(
+            "SELECT r.pos, (SELECT max(o.pos) FROM chat_order o WHERE o.project_id = r.project_id AND o.intent_id = r.intent_id AND o.owner = r.owner)
+               FROM chat_order r WHERE r.message_id = ?1 AND r.thread_root = ''",
+            [root],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    w.execute(
+        "UPDATE chat_order SET pos = pos + ?2
+          WHERE pos > ?3 AND (project_id, intent_id, owner) = (SELECT project_id, intent_id, owner FROM chat_order WHERE message_id = ?1 AND thread_root = '')",
+        rusqlite::params![root, roots, at],
+    )
+    .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?2)
+         INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text)
+         SELECT printf('0193ffff-0000-7000-8000-%012d', n), m.owner, m.created_at, m.project_id, m.intent_id, NULL, m.author, m.kind, 'a long thread'
+           FROM message m, k WHERE m.id = ?1",
+        rusqlite::params![root, roots],
+    )
+    .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?2), j(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM j WHERE n < ?3)
+         INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text)
+         SELECT printf('0193ffff-0000-7000-9000-%06x%06x', k.n, j.n), m.owner, m.created_at, m.project_id, m.intent_id,
+                printf('0193ffff-0000-7000-8000-%012d', k.n), m.author, m.kind, 'a reply'
+           FROM message m, k, j WHERE m.id = ?1",
+        rusqlite::params![root, roots, each],
+    )
+    .unwrap();
+    // The roots at `at` + 1 to `at` + `roots`; the replies after the channel's last row, in the
+    // order they were written.
+    w.execute(
+        "INSERT INTO chat_order(message_id, owner, created_at, project_id, intent_id, thread_root, pos, at_human)
+         SELECT m.id, r.owner, m.created_at, r.project_id, r.intent_id, coalesce(m.thread_root, ''),
+                CASE WHEN m.thread_root IS NULL THEN ?2 + CAST(substr(m.id, 25) AS INTEGER)
+                     ELSE ?3 + ?4 + row_number() OVER (PARTITION BY m.thread_root IS NULL ORDER BY m.rowid) END, 0
+           FROM message m, chat_order r WHERE r.message_id = ?1 AND r.thread_root = '' AND m.id LIKE '0193ffff-%'",
+        rusqlite::params![root, at, top, roots],
+    )
+    .unwrap();
+    w.execute_batch("COMMIT").unwrap();
 }
