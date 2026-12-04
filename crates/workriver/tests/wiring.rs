@@ -31,7 +31,7 @@ fn user_scope(w: &World) -> Scope {
 /// names, read there (chat.md 5).
 fn target_in(w: &World, v: &View<'_>, agent: &AgentId) -> Result<(Scope, u32), Error> {
     let row = Others::agent(w.n.stand, v, agent)?.expect("the agent's row");
-    let blind = Facts::blind(w.n.stand, v, agent)?.here_or(Error::Missing)?;
+    let blind = Facts::blind(w.n.stand, v, agent)?.here_or(|w| Error::Missing(w.into()))?;
     Ok((chat::scope_of(w.n.b, v, &row.agent, blind.as_ref())?, row.agent.generation))
 }
 
@@ -430,7 +430,7 @@ fn a_post_that_names_no_place_answers_where_its_turn_s_delivery_was() {
             let by = chat::scope(w.n.b, view, &pr)?;
             let bound = k.d().bound(view, &on_me, &turn)?;
             let at = chat::post_place(chat, view, &by, None, bound.as_ref())?;
-            let team = work::team_of(w.n.b, view, &t.intent)?.here_or(Error::Missing)?;
+            let team = work::team_of(w.n.b, view, &t.intent)?.here_or(|w| Error::Missing(w.into()))?;
             authorize(&pr, Action::ChatPost, &Target::place(&w.project, at.clone()))?;
             let routing = chat::routing(&by, &at, Some(&Recipient::Teamlead), &PlaceFacts { team }, None)?;
             Ok::<_, Error>((at.clone(), chat.post(u, &by, at, "a question", routing, AuthorTurn(Some(turn.clone())), None)?))

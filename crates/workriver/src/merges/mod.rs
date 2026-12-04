@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use workriver_unit::{Backend, Fault, FaultKind, Side};
 
 use crate::access::chat::{self, Place, Poster};
-use crate::access::{Action, Caller, Error, Row, Target, authorize};
+use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
 use crate::ids::{IntentId, LineId, MergeId, MergeRequestId, MessageId, ProjectId, TaskId};
 use crate::projects::{Here, Model, ProjectsStore, require_serving};
 use crate::work::{self, FindingState, Intent, LineState, Page, TaskAt, WorkStore};
@@ -94,11 +94,11 @@ fn author<B: ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, p: &cr
 }
 
 fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, Error> {
-    t.ok_or_else(|| Error::Missing(format!("{what} {id}")))
+    t.ok_or_else(|| Error::Missing(Why::new("not_found", format!("{what} {id}")).with("what", &what).with("id", &id)))
 }
 
 fn nonempty(what: &str, s: &str) -> Result<(), Error> {
-    if s.trim().is_empty() { Err(Error::Invalid(format!("{what} is empty"))) } else { Ok(()) }
+    if s.trim().is_empty() { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
 }
 
 fn intent_of<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<Intent, Error> {
@@ -119,7 +119,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let row = authorize(&p, action, &Target::intent(&intent.project, &intent.id))?;
             work::require_on_machine(&p, &self.here.me, row)?;
             if request.machine != self.here.me {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is machine {}'s", request.machine)));
+                return Err(Error::Invalid(format!("{row}: merge request {id} is machine {}'s", request.machine).into()));
             }
             let by = author(self.b, view, c, &p, &side)?;
             f(unit, by, row, intent, request)
@@ -141,10 +141,10 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
             let by = author(self.b, view, c, &p, &side)?;
             if l.state != LineState::Closed {
-                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", l.no, l.state)));
+                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", l.no, l.state).into()));
             }
             let Some(repository) = l.repository.clone() else {
-                return Err(Error::Invalid(format!("{row}: line {} names no repository: it has nothing to merge", l.no)));
+                return Err(Error::Invalid(format!("{row}: line {} names no repository: it has nothing to merge", l.no).into()));
             };
             nonempty("the branch", branch)?;
             nonempty("the candidate commit", head_sha)?;
@@ -168,10 +168,10 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     pub fn withdraw(&self, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<(), Error> {
         self.team_side(c, id, Action::MergeWithdraw, |unit, _, row, _, mut request| {
             if request.state != RequestState::Requested {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn")));
+                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn").into()));
             }
             if self.b.result(O, B::view(unit), id, &request.machine)?.is_some() {
-                return Err(Error::Invalid(format!("{row}: merge request {id} has a result")));
+                return Err(Error::Invalid(format!("{row}: merge request {id} has a result").into()));
             }
             request.state = RequestState::Withdrawn;
             self.b.update_request(O, unit, &request)?;
@@ -199,11 +199,11 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
         self.team_side(c, id, Action::MergeResult, |unit, by, row, intent, request| {
             let view = B::view(unit);
             if let Some(r) = self.b.result(O, view, id, &request.machine)? {
-                return if r.outcome == outcome { Ok(()) } else { Err(Error::Invalid(format!("{row}: merge request {id} has a result already"))) };
+                return if r.outcome == outcome { Ok(()) } else { Err(Error::Invalid(format!("{row}: merge request {id} has a result already").into())) };
             }
             work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
             if request.state != RequestState::Requested {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn")));
+                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn").into()));
             }
             let with_turn = self.b.merge_of(O, view, id)?.is_some_and(|m| m.state == MergeState::Turn);
             let result = MergeResult { request: id.clone(), machine: request.machine.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone(), with_turn };
@@ -225,7 +225,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let row = authorize(&p, action, &Target::intent(&intent.project, &intent.id))?;
             require_serving(self.b, view, self.here, row)?;
             if self.b.result(O, view, id, &request.machine)?.is_some() {
-                return Err(Error::Invalid(format!("{row}: merge request {id} has a result here")));
+                return Err(Error::Invalid(format!("{row}: merge request {id} has a result here").into()));
             }
             let merge = self.b.merge_of(O, view, id)?;
             let by = author(self.b, view, c, &p, &side)?;
@@ -239,10 +239,10 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     pub fn queue(&self, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<MergeId, Error> {
         self.page(c, id, Action::MergeQueue, |unit, _, row, intent, request, merge| {
             if request.state != RequestState::Requested {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn here")));
+                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn here").into()));
             }
             if merge.is_some() {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is in the order already")));
+                return Err(Error::Invalid(format!("{row}: merge request {id} is in the order already").into()));
             }
             let last = self.b.last_queue_no(O, B::view(unit))?;
             let queue_no = last.unwrap_or(0).checked_add(1).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, "the queue's number is at its end")))?;
@@ -258,12 +258,12 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     pub fn turn(&self, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<(), Error> {
         self.page(c, id, Action::MergeTurn, |unit, by, row, intent, request, merge| {
             if request.state != RequestState::Requested {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn here")));
+                return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn here").into()));
             }
             let mut merge = match merge {
                 Some(m) if matches!(m.state, MergeState::Queued | MergeState::Returned) => m,
-                Some(m) => return Err(Error::Invalid(format!("{row}: merge request {id} is {:?}", m.state))),
-                None => return Err(Error::Invalid(format!("{row}: merge request {id} is not in the order"))),
+                Some(m) => return Err(Error::Invalid(format!("{row}: merge request {id} is {:?}", m.state).into())),
+                None => return Err(Error::Invalid(format!("{row}: merge request {id} is not in the order").into())),
             };
             merge.state = MergeState::Turn;
             self.b.update_merge(O, unit, &merge)?;
@@ -279,8 +279,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             nonempty("the note", note)?;
             let mut merge = match merge {
                 Some(m) if matches!(m.state, MergeState::Queued | MergeState::Turn) => m,
-                Some(m) => return Err(Error::Invalid(format!("{row}: merge request {id} is {:?}", m.state))),
-                None => return Err(Error::Invalid(format!("{row}: merge request {id} is not in the order"))),
+                Some(m) => return Err(Error::Invalid(format!("{row}: merge request {id} is {:?}", m.state).into())),
+                None => return Err(Error::Invalid(format!("{row}: merge request {id} is not in the order").into())),
             };
             merge.state = MergeState::Returned;
             merge.note = Some(note.to_string());

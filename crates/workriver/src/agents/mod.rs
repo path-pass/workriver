@@ -147,11 +147,11 @@ impl<B: ChatStore> Copy for Agents<'_, B> {}
 
 
 fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, Error> {
-    t.ok_or_else(|| Error::Missing(format!("{what} {id}")))
+    t.ok_or_else(|| Error::Missing(access::Why::new("not_found", format!("{what} {id}")).with("what", &what).with("id", &id)))
 }
 
 fn nonempty(what: &str, s: &str) -> Result<(), Error> {
-    if s.trim().is_empty() { Err(Error::Invalid(format!("{what} is empty"))) } else { Ok(()) }
+    if s.trim().is_empty() { Err(Error::Invalid(format!("{what} is empty").into())) } else { Ok(()) }
 }
 
 fn broken(why: String) -> Error {
@@ -411,7 +411,7 @@ fn closing(d: &Delivery) -> Result<CloseAccepted, Error> {
 /// copy lacking a stream it needs (data.md 5.5), which the caller tries again.
 fn not_yet(e: delivery::Error) -> Error {
     match e {
-        delivery::Error::NotYet(what) => Error::Missing(format!("not here yet: {what}")),
+        delivery::Error::NotYet(what) => Error::Missing(format!("not here yet: {what}").into()),
         delivery::Error::Fault(f) => Error::Fault(f),
     }
 }
@@ -527,7 +527,7 @@ pub fn list_agents<B: AgentsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Ca
         Some(i) => {
             let at = found("intent", i, work::intent(b, view, i)?)?;
             if &at.project != project {
-                return Err(Error::Invalid(format!("intent {i} is of another project")));
+                return Err(Error::Invalid(access::Why::new("agents.intent_of_another_project", format!("intent {i} is of another project")).with("intent", &i)));
             }
             Target::intent(project, i)
         }
@@ -682,10 +682,10 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let installed: Vec<String> = self.b.harnesses(O, view, me)?.into_iter().filter(Harness::installed).map(|h| h.harness).collect();
             if !installed.contains(&new.harness) {
                 let list = if installed.is_empty() { "none".to_string() } else { installed.join(", ") };
-                return Err(Error::Invalid(format!("{row}: harness {} is not installed on this machine; installed: {list}", new.harness)));
+                return Err(Error::Invalid(format!("{row}: harness {} is not installed on this machine; installed: {list}", new.harness).into()));
             }
             if self.b.named(O, view, &i.project, Some(intent), &new.name)?.is_some() {
-                return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name)));
+                return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));
             }
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let dir = new.dir.clone().unwrap_or_else(|| projects::project_dir(self.data, &i.project).display().to_string());
@@ -709,15 +709,15 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let row = authorize(&p, Action::AgentResume, &Target::agent(reference(&a)))?;
             work::require_on_machine(&p, me, row)?;
             if &a.machine != me {
-                return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine")));
+                return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
             }
             let intent = a.intent.clone().ok_or_else(|| broken(format!("worker {id} has no intent")))?;
             work::require_working(self.b, view, me, row, &intent)?;
             if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() {
-                return Err(Error::Invalid(format!("{row}: agent {id} is closed")));
+                return Err(Error::Invalid(format!("{row}: agent {id} is closed").into()));
             }
             if a.state != AgentState::Stopped {
-                return Err(Error::Invalid(format!("{row}: agent {id} is {:?}, not stopped", a.state)));
+                return Err(Error::Invalid(format!("{row}: agent {id} is {:?}, not stopped", a.state).into()));
             }
             Ok(new_generation(self.b, unit, a)?.generation)
         })
@@ -737,7 +737,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let row = authorize(&p, Action::AgentStop, &Target::agent(reference(&a)))?;
             work::require_on_machine(&p, me, row)?;
             if &a.machine != me {
-                return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine")));
+                return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
             }
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let (d, more) = self.arrive_local(unit, &a, generation, Order::Stop { turn }, Sender::Agent(by))?;
@@ -764,8 +764,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let (d, more) = self.arrive_local(unit, &a, generation, Order::Close, Sender::Agent(by))?;
             match closing(&d)? {
-                CloseAccepted::Restarted => Err(Error::Invalid(format!("{row}: agent {id} has moved to generation {}; look at it as it is now", a.generation))),
-                CloseAccepted::NoTarget => Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine"))),
+                CloseAccepted::Restarted => Err(Error::Invalid(format!("{row}: agent {id} has moved to generation {}; look at it as it is now", a.generation).into())),
+                CloseAccepted::NoTarget => Err(Error::Invalid(format!("{row}: agent {id} has no generation {generation} on this machine").into())),
                 done => Ok((done, more)),
             }
         })
@@ -992,7 +992,7 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
         let view = B::view(unit);
         let by: Scope = access_chat::scope(self.b, view, &Principal::workriver())?;
         let team = match &place.channel {
-            Channel::Intent(i) => work::team_of(self.b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}")))?,
+            Channel::Intent(i) => work::team_of(self.b, view, i)?.here_or(|what| Error::Missing(format!("not here yet: {what}").into()))?,
             Channel::Project(_) => None,
         };
         let named = match &to {

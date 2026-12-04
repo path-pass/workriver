@@ -13,7 +13,7 @@
 use std::fmt;
 
 use super::chat::{self, Channel, Place};
-use super::{Error, Principal, Role, Who};
+use super::{Error, Principal, Role, Who, Why};
 use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 
 /// One action of the inventory, as `<object>.<verb>`.
@@ -497,17 +497,17 @@ pub fn authorize(p: &Principal<'_>, action: Action, target: &Target) -> Result<&
     let who = p.who();
     let Some((row, scopes)) = INVENTORY.iter().filter(|r| r.actions.contains(&action)).find_map(|r| r.allowed.iter().find(|(w, _)| *w == who).map(|(_, s)| (r, *s)))
     else {
-        return Err(Error::NotAllowed(format!("no row allows a {who} to {action}")));
+        return Err(Error::NotAllowed(Why::new("access.no_row", format!("no row allows a {who} to {action}")).with("action", &action)));
     };
     if !scopes.iter().any(|s| within(p, *s, target)) {
-        return Err(Error::NotAllowed(format!("{row}: {action} is outside the {who}'s scope")));
+        return Err(Error::NotAllowed(Why::new("access.outside_scope", format!("{row}: {action} is outside the {who}'s scope")).with("row", row.id).with("action", &action)));
     }
     if let Some(scope) = row.second {
         let Some(second) = &target.second else {
-            return Err(Error::NotAllowed(format!("{row}: {action} relates two objects and the second is not named")));
+            return Err(Error::NotAllowed(Why::new("access.second_not_named", format!("{row}: {action} relates two objects and the second is not named")).with("row", row.id).with("action", &action)));
         };
         if *scopes != [Scope::Any] && !within(p, scope, second) {
-            return Err(Error::NotAllowed(format!("{row}: {action}'s second object is outside the {who}'s scope")));
+            return Err(Error::NotAllowed(Why::new("access.second_outside_scope", format!("{row}: {action}'s second object is outside the {who}'s scope")).with("row", row.id).with("action", &action)));
         }
     }
     Ok(row)

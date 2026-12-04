@@ -9,17 +9,37 @@ pub use workriver_chat::{AuthorTurn, Channel, Hub, Place, Places, Recipient, Rou
 use workriver_unit::Side;
 
 use super::inventory::AgentRef;
-use super::{BlindTask, Error, Principal, Role, Who, consistent};
+use super::{BlindTask, Error, Principal, Role, Who, Why, consistent};
 use crate::ids::{MachineId, MessageId, ProjectId};
 use crate::projects::{self, ProjectsStore};
+
+/// A refusal of chat, with its stable code.
+fn why(r: &Refusal) -> Why {
+    let code = match r {
+        Refusal::OutOfScope => "chat.out_of_scope",
+        Refusal::NoSuchMessage => "chat.no_such_message",
+        Refusal::NotHere => "chat.not_here",
+        Refusal::RootElsewhere => "chat.root_elsewhere",
+        Refusal::RootIsReply => "chat.root_is_reply",
+        Refusal::EmptyText => "chat.empty_text",
+        Refusal::Routing(_) => "chat.routing",
+        Refusal::TurnOfAnother => "chat.turn_of_another",
+        Refusal::NotTheUser => "chat.not_the_user",
+        Refusal::OtherPageMachine => "chat.other_page_machine",
+        Refusal::NotVoidable => "chat.not_voidable",
+        Refusal::NotResendable(_) => "chat.not_resendable",
+        Refusal::TooMany => "chat.too_many",
+    };
+    Why::new(code, format!("chat: {r}"))
+}
 
 impl From<wc::Error> for Error {
     fn from(e: wc::Error) -> Error {
         match e {
             wc::Error::Fault(f) => Error::Fault(f),
-            wc::Error::Refused(r @ Refusal::OutOfScope) => Error::NotAllowed(format!("chat: {r}")),
-            wc::Error::Refused(r @ (Refusal::NoSuchMessage | Refusal::NotHere)) => Error::Missing(format!("chat: {r}")),
-            wc::Error::Refused(r) => Error::Invalid(format!("chat: {r}")),
+            wc::Error::Refused(r @ Refusal::OutOfScope) => Error::NotAllowed(why(&r)),
+            wc::Error::Refused(r @ (Refusal::NoSuchMessage | Refusal::NotHere)) => Error::Missing(why(&r)),
+            wc::Error::Refused(r) => Error::Invalid(why(&r)),
         }
     }
 }
@@ -33,10 +53,10 @@ pub(super) fn places(p: &Principal<'_>) -> Result<(wc::Who, Places), Error> {
         Who::Workriver => Ok((wc::Who::System, Places::All)),
         Who::Manager | Who::Teamlead | Who::Worker | Who::BlindWorker => {
             // An agent principal is made only from a binding that holds its row.
-            let agent = p.agent().ok_or_else(|| Error::NotAllowed(format!("a {} principal without its agent", p.who())))?;
+            let agent = p.agent().ok_or_else(|| Error::NotAllowed(Why::new("access.no_agent", format!("a {} principal without its agent", p.who()))))?;
             rule(agent, p.blind())
         }
-        Who::Sidecar | Who::Peer => Err(Error::NotAllowed(format!("a {} does not use chat", p.who()))),
+        Who::Sidecar | Who::Peer => Err(Error::NotAllowed(Why::new("chat.not_for_this_principal", format!("a {} does not use chat", p.who())))),
     }
 }
 
@@ -49,14 +69,14 @@ fn rule(agent: &AgentRef, blind: Option<&BlindTask>) -> Result<(wc::Who, Places)
         (Role::Worker, _, Some(b)) => Places::Thread { intent: b.intent.clone(), root: b.thread_root.clone() },
         // `consistent` refused a teamlead or a worker with no intent.
         (Role::Teamlead | Role::Worker, Some(i), _) => Places::Intent(i.clone()),
-        (Role::Teamlead | Role::Worker, None, _) => return Err(Error::Invalid(format!("agent {} has no intent", agent.id))),
+        (Role::Teamlead | Role::Worker, None, _) => return Err(Error::Invalid(Why::new("access.agent_without_intent", format!("agent {} has no intent", agent.id)).with("agent", &agent.id))),
     };
     Ok((who, places))
 }
 
 /// The page machine now, as the project stream here says (chat.md 3.3): `Scope.hub`.
 pub fn hub<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Hub, Error> {
-    let h = projects::newest_hub(b, view)?.ok_or_else(|| Error::Invalid("no page machine is on record here: chat is not usable yet".into()))?;
+    let h = projects::newest_hub(b, view)?.ok_or_else(|| Error::Invalid(Why::new("chat.no_page_machine", "no page machine is on record here: chat is not usable yet")))?;
     Ok(Hub { n: h.n, machine: h.machine })
 }
 
@@ -125,7 +145,7 @@ pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &Pla
         Channel::Project(p) => (p, None),
         Channel::Intent(_) => match &facts.team {
             Some((p, m)) => (p, Some(m)),
-            None => return Err(Error::Invalid("an intent's channel is usable once the intent is delegated".into())),
+            None => return Err(Error::Invalid(Why::new("chat.intent_not_delegated", "an intent's channel is usable once the intent is delegated"))),
         },
     };
     let asked = match (asked, &by.who) {
@@ -138,7 +158,7 @@ pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &Pla
     let named = match &recipient {
         Recipient::Agent(id) => match agent {
             Some(a) if &a.id == id => Some(a),
-            _ => return Err(Error::Missing(format!("agent {id} is not here"))),
+            _ => return Err(Error::Missing(Why::new("chat.no_such_agent", format!("agent {id} is not here")).with("agent", &id))),
         },
         _ => None,
     };
@@ -146,7 +166,7 @@ pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &Pla
     let side = match &recipient {
         Recipient::Human => None,
         Recipient::Manager => Some(Side::Project),
-        Recipient::Teamlead => Some(Side::Machine(team.cloned().ok_or_else(|| Error::Invalid("the project's channel has no teamlead".into()))?)),
+        Recipient::Teamlead => Some(Side::Machine(team.cloned().ok_or_else(|| Error::Invalid(Why::new("chat.no_teamlead_in_project_channel", "the project's channel has no teamlead")))?)),
         Recipient::Agent(_) => named.map(|a| if a.role == Role::Manager { Side::Project } else { Side::Machine(a.machine.clone()) }),
     };
     Ok(Routing { recipient: Some(recipient), side, ord: None })
@@ -155,7 +175,7 @@ pub fn routing(by: &Scope, place: &Place, asked: Option<&Recipient>, facts: &Pla
 /// Whether the author may reach the recipient in this place (chat.md sections 2 and 5;
 /// permissions.md W22, W23, T18, T19). The one place that refuses the user naming the user.
 fn reachable(by: &Scope, place: &Place, project: &ProjectId, recipient: &Recipient, named: Option<&AgentRef>) -> Result<(), Error> {
-    let refuse = |why: &str| Err(Error::Invalid(format!("{} may not be the recipient here: {why}", show(recipient))));
+    let refuse = |why: &str| Err(Error::Invalid(Why::new("chat.not_a_recipient_here", format!("{} may not be the recipient here: {why}", show(recipient)))));
     let intent = match &place.channel {
         Channel::Intent(i) => Some(i),
         Channel::Project(_) => None,
@@ -198,6 +218,6 @@ pub fn post_place<B: ChatStore>(chat: &Chat<B>, view: &B::View<'_>, by: &Scope, 
     if let Some(place) = named {
         return Ok(place);
     }
-    let Some(message) = bound else { return Err(Error::Invalid("the post names no place and the message of its turn is not known for certain: name the place".into())) };
-    chat.place_of(view, by, message)?.here_or(|what| Error::Missing(format!("the post names no place and {what}, the message of its turn, is not here yet")))?.ok_or_else(|| Error::Invalid("the post names no place and the message of its turn is not one it may read: name the place".into()))
+    let Some(message) = bound else { return Err(Error::Invalid(Why::new("chat.no_place", "the post names no place and the message of its turn is not known for certain: name the place"))) };
+    chat.place_of(view, by, message)?.here_or(|what| Error::Missing(Why::new("chat.no_place", format!("the post names no place and {what}, the message of its turn, is not here yet"))))?.ok_or_else(|| Error::Invalid(Why::new("chat.no_place", "the post names no place and the message of its turn is not one it may read: name the place")))
 }

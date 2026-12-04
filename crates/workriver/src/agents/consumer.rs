@@ -675,7 +675,7 @@ impl Consumer {
         let e = self.entry(id);
         let waiting = !e.held.is_empty();
         if e.held.len() >= SHARE {
-            return Err(Step::Failed(Error::Invalid(format!("{SHARE} frames held behind one that waits for a stream"))));
+            return Err(Step::Failed(Error::Invalid(format!("{SHARE} frames held behind one that waits for a stream").into())));
         }
         e.held.push_back(frame);
         if waiting {
@@ -727,7 +727,7 @@ impl Consumer {
         let Some(a) = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))? else { return Ok(After::default()) };
         let side = keeper(&a);
         let own = side == ag.mine();
-        let left = || Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one")));
+        let left = || Step::Failed(Error::Invalid(format!("a frame of generation {generation} of agent {id}, which is not its present one").into()));
         // permissions.md 7.1 and runtime.md 12.3: whether the row is still of this
         // generation, read where it is used. A live frame of another fails; one read from the
         // file writes nothing of it.
