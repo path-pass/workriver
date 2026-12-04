@@ -1670,7 +1670,8 @@ which this spells out and does not change).
    - **A reload, a new tab and a restart of the browser keep the session**: the storage
      is the origin's. A token the daemon no longer knows gets "not authenticated", the
      page drops it and **navigates its top document to `/sign-in`** (a real navigation,
-     not a change of its address by script), which shows the sign-in page with the
+     not a change of its address by script; exactly that path, with no query and no
+     fragment, and by the top document itself: a frame's navigation causes nothing), which shows the sign-in page with the
      command to run. That navigation is the one thing the page can cause in the desktop
      client, which then signs the window in again by itself ([client.md](client.md) 3,
      the sign-in path); it carries nothing, and the page knows nothing of the client.
@@ -2204,15 +2205,24 @@ with and without a page, recorded, with no threshold (decision 151).
 `open_and_serve_get_the_marker_and_status_does_not`; `an_address_that_is_not_the_daemons_loopback_is_not_loaded`.
 The start: `not_running_shows_the_start_and_starts`; `a_serve_that_lost_to_another_ends_in_the_winners_page`;
 `a_start_that_never_serves_ends_at_its_deadline_and_says_so`; `a_refused_serve_shows_the_commands_words`;
-`a_daemon_the_user_stopped_is_not_started_again_by_itself`; `no_core_on_the_path_says_how_to_install`.
-The window: `quitting_and_a_killed_client_both_leave_the_daemon_and_its_agents` (seen by
-a process that is not the client); `a_second_start_raises_the_window_and_its_arguments_do_nothing`;
-`a_link_to_another_origin_opens_in_the_browser_and_only_http`. Client.md 4's check 1, as
+`a_daemon_the_user_stopped_is_not_started_again_by_itself`; `no_core_on_the_path_says_how_to_install`;
+`a_serve_that_lost_waits_for_the_winner_to_say_where_it_serves`; `a_slow_command_ends_at_the_acts_one_deadline`;
+`only_the_exact_sign_in_address_is_loaded`; `a_daemon_on_port_80_is_read`;
+`a_login_shell_that_fails_finds_nothing_elsewhere`; `a_core_another_account_could_replace_is_not_run`;
+`check_again_finds_a_core_installed_since`.
+The window: `quitting_the_client_that_started_the_daemon_leaves_it_and_its_agents` and
+`killing_the_client_that_started_the_daemon_leaves_it_and_its_agents` (seen by a process
+that is not the client); `a_second_start_raises_the_window_and_its_arguments_do_nothing`;
+`a_link_to_another_origin_opens_in_the_browser_and_only_http`;
+`only_a_users_click_on_a_link_of_the_top_document_opens_the_browser`. Client.md 4's check 1, as
 C2's are made: `the_daemons_page_reaches_no_command`. The sign-in path (client.md 3), with
 a stand-in for the page's part, which P1 builds:
 `a_daemon_restarted_under_an_open_page_signs_in_again_without_a_reload`;
 `a_page_on_another_origin_going_to_the_sign_in_path_causes_nothing`;
-`a_refusing_daemon_does_not_make_the_client_loop`. Decision 146's first check:
+`a_refusing_daemon_does_not_make_the_client_loop`;
+`the_limit_of_one_sign_in_is_per_start_of_the_daemon`;
+`only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in`;
+`closing_the_page_ends_what_it_was_waiting_for`; `a_burst_of_navigations_makes_no_threads`. Decision 146's first check:
 `the_pane_is_a_second_view_of_the_window`. Measured in the window, by the report's method: memory after load and
 idle, and idle CPU (decision 148).
 

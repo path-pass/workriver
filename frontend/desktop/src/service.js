@@ -38,6 +38,8 @@ function parts(why) {
     case 'looking': return { title: 'service.looking' }
     case 'agent_shell': return { title: 'service.agent_shell.title', text: 'service.agent_shell.text' }
     case 'not_installed': return { title: 'service.not_installed.title', text: 'service.not_installed.text', block: why.install, buttons: [check()] }
+    case 'login_shell': return { title: 'service.login_shell.title', text: 'service.login_shell.text', block: why.said, buttons: [check()] }
+    case 'untrusted': return { title: 'service.untrusted.title', text: 'service.untrusted.text', vars: { path: why.path }, block: why.why, buttons: [check()] }
     case 'setting': return { title: 'service.setting.title', text: 'service.setting.text', vars: { name: why.name } }
     case 'not_running': return { title: 'service.not_running.title', text: 'service.not_running.text', buttons: [start()] }
     case 'unreadable': return { title: 'service.unreadable.title', block: why.said, buttons: [check()] }

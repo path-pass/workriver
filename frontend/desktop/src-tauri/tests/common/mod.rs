@@ -138,13 +138,14 @@ pub fn login_shell(dir: &Path, path: &[&Path]) -> PathBuf {
 }
 
 /// A core of the test's own in `dir`, named as the core is: it writes each call (the command,
-/// its `WORKRIVER_*` variables and `SENTINEL`) to `dir/calls`, answers `status` with
-/// `dir/status.json` and `open` with `dir/open.txt`, and runs `dir/serve.sh` for `serve`.
+/// its `WORKRIVER_*` variables and `SENTINEL`) to `dir/calls` under a lock of its own (calls run at once), waits `dir/delay-<command>`
+/// seconds when that file is there, answers `status` with `dir/status.sh` when there is one
+/// (else `dir/status.json`) and `open` with `dir/open.txt`, and runs `dir/serve.sh` for `serve`.
 pub fn fake_core(dir: &Path) -> PathBuf {
     std::fs::write(dir.join("status.json"), r#"{"serving":false,"address":null}"#).unwrap();
     std::fs::write(dir.join("open.txt"), "").unwrap();
     std::fs::write(dir.join("serve.sh"), "exit 0\n").unwrap();
-    script(dir, "workriver-next", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\n{ printf 'call %s\\n' \"$1\"; env | grep '^WORKRIVER_' | sort; printf 'SENTINEL=%s\\nend\\n' \"${SENTINEL-}\"; } >> \"$d/calls\"\ncase \"$1\" in\n  status) cat \"$d/status.json\" ;;\n  open) cat \"$d/open.txt\" ;;\n  serve) exec /bin/sh \"$d/serve.sh\" ;;\nesac\n")
+    script(dir, "workriver-next", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nrec=\"$(printf 'call %s\\n' \"$1\"; env | grep '^WORKRIVER_' | sort; printf 'SENTINEL=%s\\nend' \"${SENTINEL-}\")\"\nuntil mkdir \"$d/calls.lock\" 2>/dev/null; do sleep 0.01; done\nprintf '%s\\n' \"$rec\" >> \"$d/calls\"\nrmdir \"$d/calls.lock\"\n[ -f \"$d/delay-$1\" ] && sleep \"$(cat \"$d/delay-$1\")\"\ncase \"$1\" in\n  status) if [ -f \"$d/status.sh\" ]; then exec /bin/sh \"$d/status.sh\"; fi; cat \"$d/status.json\" ;;\n  open) cat \"$d/open.txt\" ;;\n  serve) exec /bin/sh \"$d/serve.sh\" ;;\nesac\n")
 }
 
 /// The calls the fake core in `dir` received: each its command and the lines after it.

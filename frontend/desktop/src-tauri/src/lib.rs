@@ -2,15 +2,18 @@
 //! daemon, with the terminal's pane docked at its bottom (decision 146). It carries the window,
 //! the terminal (C2) and starting the service; the page does not know it exists.
 
+mod action;
 pub mod core;
 pub mod login;
 mod pane;
+mod pipe;
+pub mod single;
 pub mod start;
 #[cfg(feature = "test-hooks")]
 mod hooks;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -18,9 +21,8 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl, WindowBuilder, WindowEvent};
 
 pub use pane::{Frames, Pane, Rect, frames};
-use start::{Shown, Why};
+use start::{Shown, Signed, Why};
 
-use crate::core::Core;
 
 /// The window's label.
 pub const WINDOW: &str = "main";
@@ -51,29 +53,49 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The page view's last navigation: whether one is under way and has not finished.
+/// What the page view's one waiter watches (client.md 3): one waiter per page view, which
+/// ends when the view closes; navigations reset its one deadline and a sign-in is asked of it,
+/// so a burst of navigations makes no threads and a burst of sign-ins one sign-in.
 #[derive(Default)]
-struct Navigation {
-    generation: u64,
-    pending: bool,
+struct Watched {
+    /// The page view now: a new number each time one is made or closed. A waiter whose number
+    /// is not this one ends.
+    view: u64,
+    /// When the top document's own navigation under way has failed, if it has not finished.
+    deadline: Option<Instant>,
+    /// The page went to the sign-in path.
+    sign_in: bool,
     /// The address the page view last finished loading.
     at: Option<Url>,
 }
 
+#[derive(Default)]
+struct Watch {
+    w: Mutex<Watched>,
+    changed: Condvar,
+}
+
+/// What the waiter is to do.
+enum Job {
+    SignIn,
+    Failed,
+}
+
 /// The client's state.
 pub struct Client {
-    /// The core, found once at the start; or why there is none.
-    core: OnceLock<Result<Core, Why>>,
+    /// The core, as last looked for; or why there is none. Looked for again by "Check again"
+    /// while what was found may change.
+    core: Mutex<Option<Result<core::Core, Why>>>,
     /// Where a `serve` the client starts writes its output.
     log: PathBuf,
     shown: Mutex<Shown>,
     /// The daemon's port while its page is shown.
     port: Mutex<Option<u16>>,
-    /// When the client last signed the page in by itself.
-    last_again: Mutex<Option<Instant>>,
-    /// Held while a start or a look runs: one at a time.
+    /// The start of the daemon the client last signed in to by itself, and when.
+    signed: Mutex<Option<Signed>>,
+    /// Held while a start, a look or a sign-in runs: one at a time.
     busy: Mutex<()>,
-    navigation: Mutex<Navigation>,
+    watch: Watch,
     pane: Mutex<Pane>,
 }
 
@@ -120,6 +142,7 @@ fn upper_frame(app: &AppHandle) -> tauri::Result<Rect> {
 }
 
 /// Opens `url` in the system's browser when it is `http` or `https`; nothing else is opened.
+/// Called only for a user's click on a link (client.md 2).
 fn to_browser(url: &Url) {
     if !matches!(url.scheme(), "http" | "https") {
         tell(json!({"browser_refused": url.scheme()}));
@@ -129,7 +152,20 @@ fn to_browser(url: &Url) {
     tell(json!({"browser": url.as_str()}));
     #[cfg(not(feature = "test-hooks"))]
     {
-        let _ = std::process::Command::new("/usr/bin/open").arg(url.as_str()).env_clear().env("PATH", "/usr/bin:/bin").stdin(std::process::Stdio::null()).spawn().map(|mut c| std::thread::spawn(move || c.wait()));
+        if let Ok(mut c) = std::process::Command::new("/usr/bin/open").arg(url.as_str()).env_clear().env("PATH", "/usr/bin:/bin").stdin(std::process::Stdio::null()).spawn() {
+            let _ = std::thread::Builder::new().name("open-wait".into()).spawn(move || c.wait());
+        }
+    }
+}
+
+/// A navigation that would leave the page view (another origin, or a new window): it is never
+/// followed in the client; it opens in the system's browser only when the user clicked a link
+/// of the top document. Anything else (a script's, a redirect's, a frame's) is refused and
+/// nothing is opened.
+fn leave(url: &Url, facts: Option<action::Facts>) {
+    match facts {
+        Some(f) if f.users_click() && (f.main_frame || f.new_window) => to_browser(url),
+        _ => tell(json!({"browser_denied": url.as_str(), "facts": format!("{facts:?}")})),
     }
 }
 
@@ -140,48 +176,34 @@ fn bundled(label: &str, doc: &'static str) -> WebviewBuilder<tauri::Wry> {
     WebviewBuilder::new(label, WebviewUrl::App(path.into())).incognito(TEST_STORE).on_navigation(move |url| url.as_str() == doc).on_new_window(|_, _| NewWindowResponse::Deny)
 }
 
-/// What a navigation of the page view may do: stay on the daemon's origin; a link elsewhere
-/// opens in the system's browser and the view stays. On the origin, the sign-in path makes the
-/// client sign the page in again, and a navigation that does not finish in time makes it ask.
+/// What a navigation of the page view may do (client.md 3, the sign-in path): stay on the
+/// daemon's origin, or [`leave`]. On the origin, only the top document's own navigation counts,
+/// as WebKit tells it ([`action`]): to exactly the sign-in path (no query, no fragment) it asks
+/// for a sign-in; any other that is not a change of the fragment alone sets the deadline by which
+/// it must finish. A frame's navigation causes nothing; without WebKit's facts, nothing does.
 fn page_navigation(app: &AppHandle, url: &Url) -> bool {
+    let facts = action::now();
     let c = client(app);
     let Some(port) = *lock(&c.port) else { return false };
-    if !core::on_daemons_origin(url, port) {
-        to_browser(url);
+    if !core::on_daemons_origin(url, port) || facts.is_some_and(|f| f.new_window) {
+        leave(url, facts);
         return false;
     }
-    let generation = {
-        let mut n = lock(&c.navigation);
-        // A change of the fragment alone stays in the document and finishes nothing.
-        let same_document = url.fragment().is_some() && n.at.as_ref().is_some_and(|at| without_fragment(at) == without_fragment(url));
-        if same_document {
-            None
-        } else {
-            n.generation += 1;
-            n.pending = true;
-            Some(n.generation)
-        }
+    let Some(f) = facts.filter(action::Facts::top_documents_own) else {
+        tell(json!({"frame_navigation": url.as_str(), "facts": format!("{facts:?}")}));
+        return true;
     };
-    if let Some(g) = generation {
-        let a = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(NAVIGATION_WITHIN);
-            let c = client(&a);
-            let failed = {
-                let n = lock(&c.navigation);
-                n.pending && n.generation == g
-            };
-            if failed {
-                tell(json!({"navigation_failed": g}));
-                again(&a);
-            }
-        });
+    let mut w = lock(&c.watch.w);
+    // A change of the fragment alone stays in the document and finishes nothing.
+    let same_document = url.fragment().is_some() && w.at.as_ref().is_some_and(|at| without_fragment(at) == without_fragment(url));
+    if !same_document {
+        w.deadline = Some(Instant::now() + NAVIGATION_WITHIN);
     }
-    if url.path() == SIGN_IN {
-        tell(json!({"sign_in_path": true}));
-        let a = app.clone();
-        std::thread::spawn(move || again(&a));
+    if url.path() == SIGN_IN && url.query().is_none() && url.fragment().is_none() {
+        tell(json!({"sign_in_path": true, "user": f.user}));
+        w.sign_in = true;
     }
+    c.watch.changed.notify_all();
     true
 }
 
@@ -191,13 +213,67 @@ fn without_fragment(u: &Url) -> String {
     u.into()
 }
 
-/// Signs the page in again by itself ([`start::again`]), and shows what came of it.
-fn again(app: &AppHandle) {
+/// The page view `view`'s one waiter: it waits for a sign-in asked or a deadline passed, then
+/// signs the page in again by itself ([`start::again`]) when the view is still the one shown,
+/// checked again once it holds the right to change the window. It ends when the view closes or
+/// is replaced.
+fn waiter(app: AppHandle, view: u64) {
+    let c = client(&app);
+    loop {
+        let job = {
+            let mut w = lock(&c.watch.w);
+            loop {
+                if w.view != view {
+                    return;
+                }
+                if w.sign_in {
+                    w.sign_in = false;
+                    w.deadline = None;
+                    break Job::SignIn;
+                }
+                match w.deadline {
+                    Some(d) if Instant::now() >= d => {
+                        w.deadline = None;
+                        break Job::Failed;
+                    }
+                    Some(d) => w = c.watch.changed.wait_timeout(w, d.saturating_duration_since(Instant::now())).unwrap_or_else(PoisonError::into_inner).0,
+                    None => w = c.watch.changed.wait(w).unwrap_or_else(PoisonError::into_inner),
+                }
+            }
+        };
+        let _busy = lock(&c.busy);
+        if lock(&c.watch.w).view != view || lock(&c.port).is_none() {
+            return;
+        }
+        if let Job::Failed = job {
+            tell(json!({"navigation_failed": view}));
+        }
+        let Some(Ok(core)) = lock(&c.core).clone() else { return };
+        let shown = start::again(&core, &mut lock(&c.signed), Instant::now());
+        show(&app, shown);
+    }
+}
+
+/// Starts the waiter of a page view just made, numbered anew; the one before it ends.
+fn new_page_view(app: &AppHandle) {
     let c = client(app);
-    let Some(Ok(core)) = c.core.get() else { return };
-    let Ok(_busy) = c.busy.try_lock() else { return };
-    let shown = start::again(core, &mut lock(&c.last_again), Instant::now());
-    show(app, shown);
+    let view = {
+        let mut w = lock(&c.watch.w);
+        *w = Watched { view: w.view + 1, ..Watched::default() };
+        c.watch.changed.notify_all();
+        w.view
+    };
+    let a = app.clone();
+    if let Err(e) = std::thread::Builder::new().name("page-waiter".into()).spawn(move || waiter(a, view)) {
+        eprintln!("the page's waiter cannot start ({e}): a refused sign-in or a failed navigation will not be seen");
+    }
+}
+
+/// The page view closed: its waiter ends, and nothing it was waiting for is done.
+fn page_view_closed(c: &Client) {
+    let mut w = lock(&c.watch.w);
+    *w = Watched { view: w.view + 1, ..Watched::default() };
+    c.watch.changed.notify_all();
 }
 
 /// Shows `shown`: the daemon's page (the `service` view closed), or the `service` view (the
@@ -231,23 +307,28 @@ fn put(app: &AppHandle, shown: Shown) -> tauri::Result<()> {
             match app.get_webview(PAGE) {
                 Some(p) => p.navigate(url)?,
                 None => {
+                    if !action::installed() {
+                        eprintln!("what WebKit says of a navigation cannot be read: the page can cause nothing in the client");
+                    }
                     let (nav, load) = (app.clone(), app.clone());
                     let b = WebviewBuilder::new(PAGE, WebviewUrl::External(url))
                         .incognito(TEST_STORE)
                         .on_navigation(move |u| page_navigation(&nav, u))
                         .on_new_window(|u, _| {
-                            to_browser(&u);
+                            leave(&u, action::now());
                             NewWindowResponse::Deny
                         })
                         .on_page_load(move |_, p| {
+                            // WebKit reports the top document's loads alone.
                             if p.event() == PageLoadEvent::Finished {
                                 let c = client(&load);
-                                let mut n = lock(&c.navigation);
-                                n.pending = false;
-                                n.at = Some(p.url().clone());
+                                let mut w = lock(&c.watch.w);
+                                w.deadline = None;
+                                w.at = Some(p.url().clone());
                                 tell(json!({"page_loaded": p.url().path()}));
                             }
                         });
+                    new_page_view(app);
                     window.add_child(b, LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h))?;
                 }
             }
@@ -255,6 +336,7 @@ fn put(app: &AppHandle, shown: Shown) -> tauri::Result<()> {
         Shown::Service(why) => {
             *lock(&c.port) = None;
             tell(json!({"shown": "service", "why": why}));
+            page_view_closed(&c);
             if let Some(p) = app.get_webview(PAGE) {
                 p.close()?;
             }
@@ -286,7 +368,7 @@ fn state(c: &Client) -> Value {
         Shown::Service(w) => w.clone(),
         Shown::Page { .. } => Why::Looking,
     };
-    let exe = match c.core.get() {
+    let exe = match &*lock(&c.core) {
         Some(Ok(core)) => Some(core.exe.display().to_string()),
         _ => None,
     };
@@ -304,9 +386,11 @@ async fn service_state(webview: Webview, again: bool) -> Result<Value, String> {
         let a = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let c = client(&a);
-            let Some(Ok(core)) = c.core.get() else { return };
             let Ok(_busy) = c.busy.try_lock() else { return };
-            let shown = start::look(core);
+            let shown = match found(&c) {
+                Ok(core) => start::look(&core, Instant::now() + start::LOOK_WITHIN),
+                Err(why) => Shown::Service(why),
+            };
             show(&a, shown);
         })
         .await
@@ -324,9 +408,9 @@ async fn service_start(webview: Webview) -> Result<Value, String> {
     let a = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let c = client(&a);
-        let Some(Ok(core)) = c.core.get() else { return Err("no core".to_string()) };
         let Ok(_busy) = c.busy.try_lock() else { return Err("busy".to_string()) };
-        let shown = start::start(core, &c.log, start::START_WITHIN, start::ASK_EVERY);
+        let Some(Ok(core)) = lock(&c.core).clone() else { return Err("no core".to_string()) };
+        let shown = start::start(&core, &c.log, start::START_WITHIN, start::ASK_EVERY);
         show(&a, shown);
         Ok(())
     })
@@ -338,11 +422,21 @@ async fn service_start(webview: Webview) -> Result<Value, String> {
 /// The window: the `service` view in the page's place until the client knows more, and the
 /// terminal's pane below.
 fn compose(app: &AppHandle) -> tauri::Result<()> {
-    let window = WindowBuilder::new(app, WINDOW).title("workriver").inner_size(1200.0, 800.0).min_inner_size(480.0, 320.0).build()?;
+    // The test build's window never takes the focus from the user's own (it runs on their
+    // screen while they work); a release's does.
+    let window = WindowBuilder::new(app, WINDOW).title("workriver").inner_size(1200.0, 800.0).min_inner_size(480.0, 320.0).focused(!TEST_STORE).build()?;
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let f = frames(size.width, size.height, Pane::Collapsed);
     window.add_child(bundled(SERVICE, SERVICE_DOC), LogicalPosition::new(f.page.x, f.page.y), LogicalSize::new(f.page.w, f.page.h))?;
     window.add_child(bundled(TERMINAL, TERMINAL_DOC), LogicalPosition::new(f.terminal.x, f.terminal.y), LogicalSize::new(f.terminal.w, f.terminal.h))?;
+    if let Some(t) = app.get_webview(TERMINAL) {
+        t.with_webview(|w| {
+            // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+            if let Err(e) = unsafe { action::install(w.inner()) } {
+                eprintln!("what WebKit says of a navigation cannot be read ({e}): the page can cause nothing in the client");
+            }
+        })?;
+    }
     let handle = app.clone();
     window.on_window_event(move |e| {
         if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = e {
@@ -352,23 +446,37 @@ fn compose(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The core as last found, or found again when what was found may change (a core installed
+/// since, a login shell mended): what "Check again" and the client's start look for. The
+/// caller holds `busy`.
+fn found(c: &Client) -> Result<core::Core, Why> {
+    let cached = lock(&c.core).clone();
+    match cached {
+        Some(Ok(core)) => Ok(core),
+        Some(Err(why)) if !why.may_change() => Err(why),
+        _ => {
+            let own = core::own_env();
+            let home = login::get(&own, "HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+            let f = start::find(&own, &home);
+            *lock(&c.core) = Some(f.clone());
+            f
+        }
+    }
+}
+
 /// Finds the core and looks, on a thread of its own: what the client does at its start.
-fn begin(app: &AppHandle) {
+fn begin(app: &AppHandle) -> tauri::Result<()> {
     let a = app.clone();
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("begin".into()).spawn(move || {
         let c = client(&a);
-        let own = core::own_env();
-        let home = login::get(&own, "HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
-        let found = c.core.get_or_init(|| start::find(&own, &home));
-        let shown = match found {
-            Ok(core) => {
-                let _busy = lock(&c.busy);
-                start::look(core)
-            }
-            Err(why) => Shown::Service(why.clone()),
+        let _busy = lock(&c.busy);
+        let shown = match found(&c) {
+            Ok(core) => start::look(&core, Instant::now() + start::LOOK_WITHIN),
+            Err(why) => Shown::Service(why),
         };
         show(&a, shown);
-    });
+    })?;
+    Ok(())
 }
 
 /// Brings the window forward: what a second start of the client does, and nothing else.
@@ -377,33 +485,73 @@ fn raise(app: &AppHandle) {
     if let Some(w) = app.get_window(WINDOW) {
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        // The test build tells it and takes no focus.
+        if !TEST_STORE {
+            let _ = w.set_focus();
+        }
+    }
+}
+
+/// The account's home: `HOME`, else the system's user database.
+fn home() -> Option<PathBuf> {
+    if let Some(h) = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()) {
+        return Some(h);
+    }
+    // SAFETY: getpwuid returns a pointer into static storage or null; it is read at once, before
+    // any other thread asks.
+    unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        if pw.is_null() || (*pw).pw_dir.is_null() {
+            return None;
+        }
+        let d = std::ffi::CStr::from_ptr((*pw).pw_dir).to_bytes();
+        (!d.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_encoded_bytes_unchecked(d)))
     }
 }
 
 /// Runs the client until it is quit. Quitting stops nothing but the client: the daemon a
-/// `serve` started runs in a session of its own.
+/// `serve` started runs in a session of its own. A second start of the client brings the first
+/// one's window forward and ends (single.rs).
 pub fn run() {
+    let Some(home) = home() else {
+        eprintln!("the account's home is not known");
+        std::process::exit(1);
+    };
+    let held = match single::claim(&single::dir(&home)) {
+        Ok(single::Start::First(h)) => h,
+        Ok(single::Start::Second) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("only one client may run, and that cannot be made sure of: {e}");
+            std::process::exit(1);
+        }
+    };
     tauri::Builder::default()
-        // Its arguments and directory are not read (client.md 2).
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| raise(app)))
         .invoke_handler(tauri::generate_handler![service_state, service_start])
-        .setup(|app| {
+        .setup(move |app| {
+            // The test build is no application of the Dock and is never made the active one.
+            #[cfg(feature = "test-hooks")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let logs = app.path().app_log_dir()?;
             app.manage(Arc::new(Client {
-                core: OnceLock::new(),
+                core: Mutex::new(None),
                 log: start::serve_log(logs),
                 shown: Mutex::new(Shown::Service(Why::Looking)),
                 port: Mutex::new(None),
-                last_again: Mutex::new(None),
+                signed: Mutex::new(None),
                 busy: Mutex::new(()),
-                navigation: Mutex::new(Navigation::default()),
+                watch: Watch::default(),
                 pane: Mutex::new(Pane::Collapsed),
             }));
             compose(app.handle())?;
+            let h = app.handle().clone();
+            held.listen(move || {
+                let a = h.clone();
+                let _ = h.run_on_main_thread(move || raise(&a));
+            })?;
+            app.manage(held);
             #[cfg(feature = "test-hooks")]
             hooks::listen(app.handle().clone());
-            begin(app.handle());
+            begin(app.handle())?;
             Ok(())
         })
         .run(tauri::generate_context!())

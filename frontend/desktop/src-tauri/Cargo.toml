@@ -26,18 +26,19 @@ tauri-build = { version = "2.6", features = [] }
 # Tauri 2 (Apache-2.0 OR MIT), decision 138. `unstable` is its multiwebview: the page and the
 # terminal's pane are two views of one window (decision 146).
 tauri = { version = "2.13", features = ["unstable"] }
-# A second start brings the running window forward (client.md 2). Apache-2.0 OR MIT, Tauri's own.
-tauri-plugin-single-instance = "2.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # setsid for the started service, getpwuid for the account's login shell; already in the
 # lock file through Tauri.
 libc = "0.2"
 
+# What WebKit says of a navigation and Tauri does not pass on (src/action.rs): its frame and
+# whether a user's click started it. MIT, already in the lock file through Tauri and wry.
+objc2 = "0.6"
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo"] }
 # The test build alone: a click sent to the client's own window through AppKit, the way a
-# user's click comes (a script's click on a link is no user's, and WebKit does not follow it).
+# user's click comes (one a script makes is no user's: src/action.rs).
 # MIT, already in the lock file through Tauri.
-objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSEvent", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSGeometry"] }
 
@@ -45,7 +46,7 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
 # The client's test build (client.md 4, "How these are tested"): a control on standard input
 # that evaluates a script in a named view or clicks in it, and effects that leave the machine
 # (opening the system's browser) replaced by a line on standard output. No release has it.
-test-hooks = ["dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
+test-hooks = ["dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dev-dependencies]
 tempfile = "3"

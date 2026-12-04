@@ -70,12 +70,34 @@ terminal's output may do (section 4). Revision 3: decision 146 and the pane's on
 - **PROPOSED, not confirmed** (the manager's reading): a "maximize" that gives the pane
   the whole window and back (a third value of the same command); one terminal with one shell in the first version, no tabs
   for several shells.
-- **A second start of the client** brings the running window forward (Tauri's
-  single-instance plugin) and does nothing else: its arguments are not read. The client
-  registers no address scheme of its own and opens no link given from outside.
-- **A link in the page to another origin** opens in the system's browser, and only an
-  `http` or `https` one; the `page` view itself stays on the daemon's origin, and no view
-  opens a new window.
+- **A second start of the client** brings the running window forward and does nothing
+  else: its arguments and its directory are not read and not sent. One client per account:
+  the first holds an exclusive lock (`flock`) on `instance.lock` in the client's own
+  directory, `~/Library/Application Support/<identifier>`, which only the account may enter
+  (made `0700`; a directory another account owns or may enter, or a link, is refused and
+  the client does not start); a second start that finds the lock held writes one byte to
+  the named pipe `raise` beside it (opened without following a link, written only when it
+  is the account's own pipe that only it may read), and ends. Not Tauri's single-instance
+  plugin: its endpoint is a socket in `/tmp` named by the identifier alone, which another
+  account can take first, and to which a second start sends its directory and arguments.
+  A test with its own home has its own lock. The client registers no address scheme of its
+  own and opens no link given from outside.
+- **A link in the page to another origin** opens in the system's browser **only when the
+  user clicked it** in the top document, and only an `http` or `https` one; the `page`
+  view itself stays on the daemon's origin, and no view opens a new window. A navigation to
+  another origin, or a new window, that a script, a redirect or a frame starts opens
+  nothing and is refused. What the platform gives for "the user clicked": Tauri 2.13 and
+  wry 0.58 pass the client a destination address alone, so the client reads WebKit's own
+  description of the navigation (`WKNavigationAction`), by wrapping wry's delegate method
+  that receives it (`frontend/desktop/src-tauri/src/action.rs`): the link was activated
+  (`navigationType`), by a mouse button (`buttonNumber`), while WebKit processed a user's
+  gesture (`_isUserInitiated`), from the top document (`sourceFrame`). The last is WebKit's
+  own and not in its public headers: when the action does not answer to it, or the wrapper
+  cannot be put in place (another wry), nothing counts as a user's click and nothing opens
+  (fail closed). **What remains**: a script running inside the handling of the user's own
+  click (a click handler that changes the link's address, or opens another) still counts as
+  that click, as it does in any browser; only addresses the user's click started open, and
+  only in the browser, never in the window.
 - **Closing the window or quitting the client stops nothing**: the daemon and every agent
   go on, as they do when a browser tab closes ([sidecar.md](sidecar.md): a daemon's stop
   signals no child; the same reasoning one level up), whether the client quit or was
@@ -123,12 +145,26 @@ the user's token only under `WORKRIVER_USER=1` (runtime.md 4.1). So:
 - **It loads only the daemon it asked.** The address `open` printed is loaded only when it
   is `http://127.0.0.1:` and the port `status` gave.
 
-**One executable, one data directory.** The executable is found once, at the client's
-start, on the login shell's PATH (so a core installed by brew is found without a
-setting); its full path is shown on the `service` view and used for all three commands.
-The client passes no data directory and no port: the core's own for the account, the
-same a terminal's `workriver` uses, so both mean one daemon. Not found: the `service`
-view says so, with the install command to copy.
+**One executable, one data directory.** The executable is found at the client's start,
+on the login shell's PATH (so a core installed by brew is found without a setting); its
+full path is shown on the `service` view and used for all three commands. The client
+passes no data directory and no port: the core's own for the account, the same a
+terminal's `workriver` uses, so both mean one daemon. Not found: the `service` view says
+so, with the install command to copy; "Check again" looks for it again, so a core
+installed since is found without a restart of the client.
+
+- **Only an executable nobody else may change is run.** The first one on the login
+  shell's PATH is taken with its links resolved, and run only when the file and every
+  directory above it are owned by the account or by the system (root) and none may be
+  written by others (group or world), and the file is a regular one its owner may run.
+  Otherwise the `service` view names it and why, and runs nothing: a later one on PATH is
+  not tried instead, since the user's shell would run the first.
+- **A login shell that cannot be read finds nothing.** Its environment is read once at
+  the start, between two markers the client prints (a helper the shell's profile started
+  and left holding the output does not make it lost: the reading stops at the closing
+  marker, then the shell's exit is awaited by the same deadline). When the shell fails, ends
+  badly, or does not answer within its limit, the `service` view says so with its words,
+  and nothing is looked for: the client's own PATH (the Dock's) is never searched instead.
 
 **The start has one outcome.** Only the core decides who serves: the data directory's
 lock (`node`). The client never ends, replaces or takes over a daemon.
@@ -136,7 +172,7 @@ lock (`node`). The client never ends, replaces or takes over a daemon.
 | | |
 |---|---|
 | At the client's start | `status`. Running and serving: `open --print`, and the `page` view loads it. Anything else: the `service` view, with what `status` said (not running; running and not serving the page, with the page machine's name; not installed; an answer the client cannot read) |
-| "Start the service" | `serve`, then `status` again and again until one of the four ends below, **within one limit from the click** (30 s **[two-way]**) |
+| "Start the service" | `serve`, then `status` again and again until one of the four ends below, **within one limit from the click** (30 s **[two-way]**). **One clock**: every command of the start (`status`, `serve`, `open`) and the reading of each one's output end at that one deadline; none has a budget of its own. A look (the client's start, "Check again", a sign-in by itself) has one deadline the same way (15 s). A command's output is bounded (64 KiB): more is refused, not cut |
 | It serves | `open --print`, the `page` view. This is the end too when **this `serve` lost to another** (the user's own in a terminal, at the same moment): a `serve` that ends because the directory is held is not a failure, the client goes on asking, and the winner's page is what opens |
 | `serve` refused | The command's own words (this machine remembers another page machine, L2), with nothing offered beyond them: an emergency and `--keep` are the command line's (L3, L4), and the terminal pane is there for them |
 | It runs and does not serve | The page machine's name, as at start |
@@ -151,18 +187,37 @@ of the daemon's origin: a real navigation, not a change of its address by script
 page says what a browser's user does (run `workriver open`). The client watches the
 navigations of the `page` view alone:
 
-- A navigation that starts on the daemon's exact loopback origin (`http://127.0.0.1:` and
-  the port `status` gave) **at exactly `/sign-in`**, or one that has not finished within
-  10 s **[two-way]** (the web view reports no failure of its own; a change of the fragment
-  alone is no navigation), makes the client ask `status`; when a daemon serves, it runs
-  `open --print` (the instance proof decides who gets the credential, rule 2) and loads the
-  address, as at its start. When none serves, the `service` view, and nothing is started.
+- **Only the top document's own navigation counts**: one that targets the view's top
+  document and that the top document started, as WebKit says it (section 2, the link to
+  another origin: `targetFrame.isMainFrame`, `sourceFrame`). A frame's navigation, or one a
+  frame started for the top document, causes nothing, whatever its address; without
+  WebKit's description, nothing does.
+- Such a navigation on the daemon's exact loopback origin (`http://127.0.0.1:` and the port
+  `status` gave) **to exactly the path `/sign-in`**, with no query and no fragment, or one
+  that has not finished within 10 s **[two-way]** (the web view reports no failure of its
+  own; a change of the fragment alone is no navigation), makes the client ask `status`;
+  when a daemon serves, it runs `open --print` (the instance proof decides who gets the
+  credential, rule 2) and loads the address, as at its start. When none serves, the
+  `service` view, and nothing is started.
+- **One waiter per page view.** The view's navigations reset one deadline and ask one
+  sign-in of a single thread made with the view; a burst of navigations makes no thread,
+  and a burst of sign-ins one. When the view closes (the `service` view replaces it) the
+  waiter ends and nothing it was waiting for is done. Before it changes the window it takes
+  the one right to (a start, a look or a sign-in at a time) and checks again that its view
+  is still the one shown.
 - It carries nothing: the path is fixed, and nothing is read from the address. The same
   path on any other origin (another port, `localhost`) causes nothing: it is not loaded in
   the window, and opens in the system's browser as any other origin's link does.
-- It cannot loop: **at most one sign-in by itself in 30 s** **[two-way]**. A second
-  refusal right after shows the `service` view with the reason ("refused again right after
-  it signed in"), and the client does not try again until the user asks.
+- It cannot loop: **at most one sign-in by itself in 30 s to one start of the daemon**
+  **[two-way]**: a start is its port and the tag `status` gives (section 3's table), so a
+  daemon started again, on the same port or another, is signed in to at once. Only a
+  sign-in that ran (`open` asked) counts: a look that found no daemon, or could not read
+  it, counts nothing. A second refusal right after shows the `service` view with the
+  reason ("refused again right after it signed in"), and the client does not try again
+  until the user asks.
+- **What `open` printed is loaded only in its exact form**: `http://127.0.0.1:<port>/` with
+  the port `status` gave, then `#code=` and 64 lowercase hexadecimal digits, and nothing
+  else (one closing line end). Anything else is not the daemon's sign-in and is not loaded.
 
 **Until the cutover** the development executable stands for the core (page.md 21.6, C1):
 `workriver-next` found on the login shell's PATH, its `status`, `open --print` and `serve`
@@ -173,7 +228,13 @@ absolute path; without it the `service` view names the setting) and `WORKRIVER_N
 neither reaches any command's environment (they are `WORKRIVER_*`). The stand-in's
 `status` has no "running and not serving": the client shows what it has. A `serve` the
 client starts writes its output to the client's own log directory
-(`~/Library/Logs/<identifier>/serve.log`), whose path the `service` view gives.
+(`~/Library/Logs/<identifier>/serve.log`, the directory `0700`, the file `0600`, never
+followed if it is a link), whose path the `service` view gives. **The log is appended to,
+never cut**: another `serve` (one the user ran, writing there too) may still own it. Each
+start writes a line that marks where it begins, and the `service` view shows the end of
+what this start wrote, read from that mark. Past 1 MiB the file is renamed `serve.log.1`
+(the one before is replaced) and a new one begun: a process still writing the old file
+keeps it.
 
 **No version is compared.** The page comes from the daemon, so page and service are
 always one version; what must stay compatible is the three commands above.
@@ -190,8 +251,8 @@ by nothing else.** A page is content agents write into (messages, Markdown, diag
 path from it to a shell would be a path from any agent to the user's shell. And what a
 shell prints is content too: the far side of an `ssh` writes it.
 
-**Everything the client can be asked to do** (the commands the release registers; no
-plugin adds one but single-instance, which has none):
+**Everything the client can be asked to do** (the commands the release registers; the client
+uses no plugin):
 
 | Commands | Reached by | Never by |
 |---|---|---|
@@ -202,6 +263,15 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
 
 1. **The view `page` reaches no command**: no capability names its label or a remote
    address. The test makes the call from the daemon's page, and it does not arrive.
+   **The stated limit**: Tauri 2.13 puts its call bridge (`__TAURI_INTERNALS__`) into every
+   view and has no way to make a view without it, so the daemon's page can make calls; its
+   access list refuses each, by name ("not allowed"), before any handler. The one call
+   Tauri exempts from that list, `plugin:__TAURI_CHANNEL__|fetch`, returns only what was
+   queued for a channel of the calling view itself: the page's view has no channel, so it
+   gets "data not found" (or "missing channel id header"), and never anything of the
+   `service` or `terminal` view. The test makes each call from the page, the client's
+   commands and a plugin's included, requires each to end in its named refusal, and that
+   no handler was entered.
 2. **A capability names a view; the command checks the document.** One capability gives
    the service's two commands to the label `service`, one the pty's four and the pane's one to `terminal`;
    each command checks again, in Rust, its caller's label **and that the caller's address

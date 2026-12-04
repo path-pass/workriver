@@ -113,6 +113,35 @@ fn none_within(c: &mut Client, d: Duration, pred: impl Fn(&Value) -> bool) {
     }
 }
 
+/// Runs `js` in the page after two seconds: by then WebKit no longer counts the gesture that the
+/// test's own evaluation carries, so what `js` does is the page's script alone, no user's.
+fn late(c: &mut Client, js: &str) {
+    c.eval("page", &format!("setTimeout(() => {{ {js} }}, 2000), 1"));
+}
+
+/// A link filling the page, to `href` with `target`, for a click.
+fn link(c: &mut Client, href: &str, target: &str) {
+    c.eval("page", &format!("(() => {{ document.querySelectorAll('.wr').forEach(a => a.remove()); const a = document.createElement('a'); a.className = 'wr'; a.href = '{href}'; a.target = '{target}'; a.style = 'position:fixed;inset:0;display:block;z-index:9'; document.body.append(a); return 1 }})()"));
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+/// A frame filling the page whose body is `html`: the empty document a frame has from its start
+/// (of the page's origin), written by the page. Its navigation to `about:blank` is refused like
+/// any address not the daemon's, and the empty document stays; a frame with an address of its
+/// own would not load (`srcdoc` is not the daemon's, and the daemon's pages refuse to be framed).
+/// A link in it fills the frame; its style is set by script, since the page's content policy,
+/// which the frame inherits, refuses a style attribute.
+fn frame(c: &mut Client, html: &str) {
+    c.eval("page", &format!("(() => {{ document.querySelectorAll('.wr').forEach(a => a.remove()); const f = document.createElement('iframe'); f.className = 'wr'; f.id = 'fr'; f.style = 'position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:9'; document.body.append(f); const d = f.contentDocument; d.body.innerHTML = '{html}'; d.querySelectorAll('a').forEach(a => a.style = 'position:fixed;inset:0;display:block'); return 1 }})()"));
+    std::thread::sleep(Duration::from_millis(500));
+}
+
+/// The number of threads of process `pid`.
+fn threads(pid: u32) -> usize {
+    let out = Command::new("/bin/ps").args(["-M", "-p", &pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().count().saturating_sub(1)
+}
+
 /// Captures the client's window alone (by its own process's window number) into `name` when
 /// `WR_SHOTS` names a directory and `WR_WINID` a program that prints a process's windows.
 fn shot(c: &Client, name: &str) {
@@ -241,35 +270,55 @@ fn a_daemon_the_user_stopped_is_not_started_again_by_itself() {
     assert!(c.quit().success());
 }
 
-/// Client.md 2: quitting the client, or killing it, stops neither the daemon it started nor its
-/// agents: seen by this test's process, which is not the client.
-#[test]
-fn quitting_and_a_killed_client_both_leave_the_daemon_and_its_agents() {
-    let _one = one_at_a_time();
+/// A world whose data directory has agents: the demo profile, whose manager and team leads the
+/// daemon starts again (on the fake harness).
+fn seeded() -> World {
     let w = World::new();
-    // A data directory with agents: the demo profile, whose manager and team lead the daemon
-    // starts again (on the fake harness).
     std::fs::remove_dir(&w.data).unwrap();
     let seeded = Command::new(real_core()).args(["seed", "--profile", "demo", "--data"]).arg(&w.data).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", w.home()).stdout(Stdio::null()).status().unwrap();
     assert!(seeded.success());
-    let mut c = w.client(&[]);
+    w
+}
+
+/// The client under test starts the daemon itself (its `service` view's button), and the
+/// daemon starts its agents; what runs on the directory then.
+fn started_by_the_client(w: &World, c: &mut Client) -> Vec<u32> {
     c.wait(|v| why(v, "not_running"), LONG);
     std::thread::sleep(Duration::from_millis(800));
     c.eval("service", "document.querySelector('button').click(), 1");
-    page(&mut c);
+    page(c);
     assert!(until(LONG, || processes_of(&w.data).len() >= 3), "the daemon and its agents run: {:?}", processes_of(&w.data));
     std::thread::sleep(Duration::from_secs(2));
-    let before = processes_of(&w.data);
+    processes_of(&w.data)
+}
+
+/// Client.md 2: quitting the client that started the daemon stops neither it nor its agents:
+/// seen by this test's process, which is not the client.
+#[test]
+fn quitting_the_client_that_started_the_daemon_leaves_it_and_its_agents() {
+    let _one = one_at_a_time();
+    let w = seeded();
+    let mut c = w.client(&[]);
+    let before = started_by_the_client(&w, &mut c);
     assert!(c.quit().success());
     std::thread::sleep(Duration::from_secs(1));
     for p in &before {
         assert!(alive(*p), "{p} ended when the client quit");
     }
-    let mut again = w.client(&[]);
-    page(&mut again);
+    assert!(serving_port(&w.data).is_some(), "the daemon still serves");
+}
+
+/// Client.md 2: killing the client that started the daemon (its abrupt death, as the daemon's
+/// first parent) stops neither it nor its agents.
+#[test]
+fn killing_the_client_that_started_the_daemon_leaves_it_and_its_agents() {
+    let _one = one_at_a_time();
+    let w = seeded();
+    let mut c = w.client(&[]);
+    let before = started_by_the_client(&w, &mut c);
     // SAFETY: the client this test started.
-    assert_eq!(unsafe { libc::kill(again.child.id() as i32, libc::SIGKILL) }, 0);
-    let _ = again.child.wait();
+    assert_eq!(unsafe { libc::kill(c.child.id() as i32, libc::SIGKILL) }, 0);
+    let _ = c.child.wait();
     std::thread::sleep(Duration::from_secs(1));
     for p in &before {
         assert!(alive(*p), "{p} ended when the client was killed");
@@ -315,8 +364,8 @@ fn a_link_to_another_origin_opens_in_the_browser_and_only_http() {
     let mut user = w.serve(0);
     let mut c = w.client(&[]);
     let port = page(&mut c);
-    // Each link fills the page and is clicked as a user clicks, through AppKit: WebKit follows
-    // no click a script makes on a link.
+    // Each link fills the page and is clicked as a user clicks, through AppKit: only a user's
+    // click opens anything (a script's: the next test).
     let mut opened = Vec::new();
     let mut refused = Vec::new();
     for (href, target) in [("https://example.org/x", ""), ("http://example.com/y", "_blank"), ("mailto:someone@example.org", ""), ("file:///etc/hosts", ""), ("ftp://example.org/", "_blank"), ("javascript:void(0)", "")] {
@@ -341,7 +390,10 @@ fn a_link_to_another_origin_opens_in_the_browser_and_only_http() {
 }
 
 /// Client.md 4, check 1 (as C2 makes it): the daemon's page tries the client's commands itself,
-/// and none arrives; the bundled `service` document's call, the allowed one, arrived.
+/// each attempt ends in a named refusal, and none reaches a handler; the bundled `service`
+/// document's call, the allowed one, arrived. The one call Tauri lets through its access list
+/// from every view, its channel's fetch, answers the page with nothing: it finds only what was
+/// queued for the page's own view, and nothing is (client.md 4, the stated limit).
 #[test]
 fn the_daemons_page_reaches_no_command() {
     let _one = one_at_a_time();
@@ -352,17 +404,30 @@ fn the_daemons_page_reaches_no_command() {
     let mut user = w.serve(0);
     c.eval("service", "document.querySelector('button')?.click(), 1");
     page(&mut c);
-    let arrived_before = c.seen.iter().filter(|v| v.get("arrived").is_some()).count();
+    let from = c.seen.len();
     let tried = c.eval(
         "page",
-        "(() => { window.__wr_g = []; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) { window.__wr_g.push('no ipc'); return 'no ipc' } for (const [cmd, args] of [['service_state', { again: true }], ['service_start', {}], ['plugin:single-instance|ping', {}]]) { try { i.invoke(cmd, args).then(() => window.__wr_g.push('ok ' + cmd), e => window.__wr_g.push('refused ' + cmd + ': ' + e)) } catch (e) { window.__wr_g.push('threw ' + cmd) } } return 'tried' })()",
+        "(() => { window.__wr_g = {}; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) return 'no bridge'; const calls = [['service_state', { again: true }, undefined], ['service_start', {}, undefined], ['plugin:app|version', {}, undefined], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '0' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '1' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, undefined]]; calls.forEach(([cmd, args, opts], n) => { try { i.invoke(cmd, args, opts).then(v => window.__wr_g[n] = 'ok ' + JSON.stringify(v), e => window.__wr_g[n] = 'refused ' + String(e)) } catch (e) { window.__wr_g[n] = 'threw ' + String(e) } }); return calls.length })()",
     );
-    std::thread::sleep(Duration::from_secs(2));
-    let results = c.eval("page", "window.__wr_g");
-    eprintln!("the page's tries: {tried} {results}");
-    assert!(!results.to_string().contains("\"ok "), "{results}");
-    none_within(&mut c, Duration::from_secs(1), |v| v.get("arrived").is_some() || v.get("refused").is_some());
-    assert_eq!(c.seen.iter().filter(|v| v.get("arrived").is_some()).count(), arrived_before);
+    assert_eq!(tried, 6, "the page made each call");
+    let mut results = Value::Null;
+    assert!(until(Duration::from_secs(10), || {
+        results = c.eval("page", "window.__wr_g");
+        results.as_object().is_some_and(|o| o.len() == 6)
+    }), "each call ended: {results}");
+    eprintln!("the page's calls: {results}");
+    let r = |n: usize| results[n.to_string()].as_str().unwrap_or_default().to_string();
+    for n in 0..3 {
+        assert!(r(n).starts_with("refused ") && r(n).contains("not allowed"), "call {n}: {}", r(n));
+    }
+    assert_eq!(r(3), "refused data not found");
+    assert_eq!(r(4), "refused data not found");
+    assert_eq!(r(5), "refused missing channel id header");
+    // Over the whole time, from before the first call: no handler of the client's was entered,
+    // to accept or to refuse.
+    std::thread::sleep(Duration::from_secs(1));
+    let _ = c.try_wait(|_| false, Duration::from_millis(500));
+    assert!(c.seen[from..].iter().all(|v| v.get("arrived").is_none() && v.get("refused").is_none()), "{:?}", &c.seen[from..]);
     assert!(c.quit().success());
     let _ = user.kill();
     let _ = user.wait();
@@ -401,11 +466,12 @@ fn a_page_on_another_origin_going_to_the_sign_in_path_causes_nothing() {
     let mut c = w.client(&[]);
     let port = page(&mut c);
     let other = free_port();
+    // Not loaded, and not opened either: no user clicked a link.
     c.eval("page", &format!("location.assign('http://127.0.0.1:{other}/sign-in'), 1"));
-    c.wait(|v| v["browser"] == format!("http://127.0.0.1:{other}/sign-in").as_str(), Duration::from_secs(10));
+    c.wait(|v| v["browser_denied"] == format!("http://127.0.0.1:{other}/sign-in").as_str(), Duration::from_secs(10));
     c.eval("page", &format!("location.assign('http://localhost:{port}/sign-in'), 1"));
-    c.wait(|v| v["browser"] == format!("http://localhost:{port}/sign-in").as_str(), Duration::from_secs(10));
-    none_within(&mut c, Duration::from_secs(2), |v| v.get("sign_in_path").is_some() || v.get("shown").is_some());
+    c.wait(|v| v["browser_denied"] == format!("http://localhost:{port}/sign-in").as_str(), Duration::from_secs(10));
+    none_within(&mut c, Duration::from_secs(2), |v| v.get("sign_in_path").is_some() || v.get("shown").is_some() || v.get("browser").is_some());
     assert_eq!(common::text(&c.eval("page", "location.origin")), format!("http://127.0.0.1:{port}"));
     assert!(c.quit().success());
     let _ = user.kill();
@@ -432,4 +498,147 @@ fn a_refusing_daemon_does_not_make_the_client_loop() {
     assert!(c.quit().success());
     let _ = user.kill();
     let _ = user.wait();
+}
+
+/// Client.md 2: the system's browser opens only for a user's click on a link of the top
+/// document (P2-2): a script's click on a link, a script's navigation or new window, and a
+/// user's click on a link inside a frame open nothing, and the page stays where it is.
+#[test]
+fn only_a_users_click_on_a_link_of_the_top_document_opens_the_browser() {
+    let _one = one_at_a_time();
+    let w = World::new();
+    let mut user = w.serve(0);
+    let mut c = w.client(&[]);
+    let port = page(&mut c);
+    let denied = |c: &mut Client, url: &str| {
+        let u = url.to_string();
+        c.wait(move |v| v["browser_denied"] == u.as_str(), Duration::from_secs(10));
+    };
+    // The positive control: the user's click.
+    link(&mut c, "https://example.org/user", "");
+    c.send(json!({"click": "page", "at": [200, 200]}));
+    c.wait(|v| v["browser"] == "https://example.org/user", Duration::from_secs(10));
+    link(&mut c, "https://example.org/script", "");
+    late(&mut c, "document.querySelector('.wr').click()");
+    denied(&mut c, "https://example.org/script");
+    link(&mut c, "https://example.org/script-blank", "_blank");
+    late(&mut c, "document.querySelector('.wr').click()");
+    denied(&mut c, "https://example.org/script-blank");
+    late(&mut c, "location.assign('https://example.org/assign')");
+    denied(&mut c, "https://example.org/assign");
+    late(&mut c, "window.open('https://example.org/open')");
+    denied(&mut c, "https://example.org/open");
+    // A link in a frame to another origin that would load in the frame is stopped by the page's
+    // own content policy before the client is asked; one that leaves for the top document is the
+    // client's to decide, and the frame started it.
+    frame(&mut c, "<a href=\\'https://example.org/in-frame\\' target=\\'_top\\'>x</a>");
+    assert_eq!(c.eval("page", "document.getElementById('fr').contentDocument.querySelectorAll('a').length"), 1, "the frame holds the link");
+    c.send(json!({"click": "page", "at": [200, 200]}));
+    denied(&mut c, "https://example.org/in-frame");
+    none_within(&mut c, Duration::from_secs(2), |v| v.get("browser").is_some());
+    assert_eq!(c.seen.iter().filter(|v| v.get("browser").is_some()).count(), 1, "the user's click alone");
+    assert_eq!(common::text(&c.eval("page", "location.origin")), format!("http://127.0.0.1:{port}"));
+    assert!(c.quit().success());
+    let _ = user.kill();
+    let _ = user.wait();
+}
+
+/// The sign-in path's contract (P2-3): only the top document's own navigation to exactly the
+/// sign-in path signs the window in again. A frame going there causes nothing; neither does the
+/// path with a query or a fragment, or an address changed by script; a frame's navigation sets
+/// no deadline (it would never be seen to finish).
+#[test]
+fn only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in() {
+    let _one = one_at_a_time();
+    let w = World::new();
+    let mut user = w.serve(0);
+    let mut c = w.client(&[]);
+    page(&mut c);
+    frame(&mut c, "<p>a frame</p>");
+    late(&mut c, "document.getElementById('fr').contentWindow.location.assign('/sign-in')");
+    c.wait(|v| v["frame_navigation"].as_str().is_some_and(|u| u.ends_with("/sign-in")), Duration::from_secs(10));
+    c.eval("page", "history.pushState(null, '', '/sign-in'), 1");
+    // Longer than a navigation is given: the frame's set no deadline.
+    none_within(&mut c, NAVIGATION_WITHIN_AND_SOME, |v| v.get("sign_in_path").is_some() || v.get("navigation_failed").is_some() || v.get("shown").is_some());
+    for near in ["/sign-in?x=1", "/sign-in#x"] {
+        c.eval("page", &format!("location.assign('{near}'), 1"));
+        c.wait(|v| v.get("page_loaded").is_some(), LONG);
+    }
+    none_within(&mut c, Duration::from_secs(2), |v| v.get("sign_in_path").is_some() || v.get("shown").is_some());
+    c.eval("page", "location.assign('/sign-in'), 1");
+    c.wait(|v| v["sign_in_path"] == true, LONG);
+    page(&mut c);
+    assert_eq!(session(&mut c), 200);
+    assert!(c.quit().success());
+    let _ = user.kill();
+    let _ = user.wait();
+}
+
+const NAVIGATION_WITHIN_AND_SOME: Duration = Duration::from_secs(12);
+
+/// Closing the page ends what it was waiting for (P2-8): with the daemon stopped, a navigation
+/// that fails is under way when the page goes to the sign-in path; the sign-in finds no daemon
+/// and the `service` view replaces the page; nothing of the page is done after that, the failed
+/// navigation's deadline included.
+#[test]
+fn closing_the_page_ends_what_it_was_waiting_for() {
+    let _one = one_at_a_time();
+    let w = World::new();
+    let mut user = w.serve(0);
+    let mut c = w.client(&[]);
+    page(&mut c);
+    stop(&w.data);
+    let _ = user.wait();
+    c.eval("page", "location.assign('/a'), 1");
+    std::thread::sleep(Duration::from_secs(3));
+    c.eval("page", "location.assign('/sign-in'), 1");
+    c.wait(|v| why(v, "not_running"), LONG);
+    none_within(&mut c, NAVIGATION_WITHIN_AND_SOME, |v| v.get("shown").is_some() || v.get("navigation_failed").is_some() || v.get("sign_in_path").is_some());
+    assert!(processes_of(&w.data).is_empty(), "the client started nothing");
+    assert!(c.quit().success());
+}
+
+/// One waiter for the page's navigations (P2-10): a burst of them makes no thread of its own,
+/// and the page still signs in when it goes to the sign-in path after it.
+#[test]
+fn a_burst_of_navigations_makes_no_threads() {
+    let _one = one_at_a_time();
+    let w = World::new();
+    let mut user = w.serve(0);
+    let mut c = w.client(&[]);
+    page(&mut c);
+    std::thread::sleep(Duration::from_secs(1));
+    let before = threads(c.child.id());
+    c.eval("page", "(() => { for (let n = 0; n < 40; n++) setTimeout(() => location.assign('/?n=' + n), n * 5); return 1 })()");
+    std::thread::sleep(Duration::from_millis(600));
+    let during = threads(c.child.id());
+    assert!(during < before + 5, "{before} threads before, {during} during");
+    c.wait(|v| v.get("page_loaded").is_some(), LONG);
+    c.eval("page", "location.assign('/sign-in'), 1");
+    c.wait(|v| v["sign_in_path"] == true, LONG);
+    page(&mut c);
+    assert!(c.quit().success());
+    let _ = user.kill();
+    let _ = user.wait();
+}
+
+/// Client.md 3 (P3-5): no core where the login shell looks; once one is installed there,
+/// "Check again" finds it, with no restart of the client.
+#[test]
+fn check_again_finds_a_core_installed_since() {
+    let _one = one_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let shell = login_shell(dir.path(), &[&bin]);
+    let data = data_dir(dir.path());
+    let _stops = Stops(data.clone());
+    let (s, d) = (shell.display().to_string(), data.display().to_string());
+    let mut c = Client::start(dir.path(), &[("SHELL", s.as_str()), ("WORKRIVER_NEXT_DATA", d.as_str())]);
+    c.wait(|v| why(v, "not_installed"), LONG);
+    std::thread::sleep(Duration::from_millis(800));
+    std::os::unix::fs::symlink(real_core(), bin.join("workriver-next")).unwrap();
+    c.eval("service", "document.querySelector('button').click(), 1");
+    c.wait(|v| why(v, "not_running"), LONG);
+    assert!(c.quit().success());
 }
