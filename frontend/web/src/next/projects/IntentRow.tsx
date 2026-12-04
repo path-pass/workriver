@@ -84,8 +84,8 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
           <span className={cn('picked-title min-w-0 truncate text-sm', !picked && 'text-[color-mix(in_oklch,var(--rail-ink)_88%,var(--rail))]')} lang={contentLang(intent.title)}>
             {intent.title}
           </span>
-          {/* absent-part: the intent's size after its title (every intent read, R4; A6) */}
-          {/* absent-part: the intent's needs-you number (GET /api/projects/{id}/sidebar, R15; A3b) */}
+          {/* absent-part: the intent's size after its title (the sidebar and every intent read, R1 and R4; A6) */}
+          {/* absent-part: the intent's needs-you number (GET /api/projects/{id}/sidebar, R1; A3b) */}
           <NeedNumber />
         </span>
         <span className="flex min-w-0 items-center justify-between gap-1.5 text-xs">

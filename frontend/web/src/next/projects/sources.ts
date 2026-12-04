@@ -13,9 +13,9 @@ export interface ProjectRow {
   project: Project
   /** The project's manager on its line; null: none is live. Undefined: not read. */
   manager: Agent | null | undefined
-  // absent-part: the count of intents under way, "进行中的 intent N" (GET /api/projects, R1/R4; page.md 14.1, 19 item 11)
+  // absent-part: the count of intents under way, "进行中的 intent N" (GET /api/projects, R1; page.md 14.1, 19 item 11)
   underWay?: number
-  // absent-part: the needs-you number over the project and all its intents (GET /api/projects, R1/R15; A3b)
+  // absent-part: the needs-you number over the project and all its intents (GET /api/projects, R1; A3b)
   needs?: number
 }
 
@@ -47,9 +47,9 @@ export interface ProjectLevel {
   machines: Machine[]
   /** This machine (the one that serves the page). */
   here: string
-  // absent-part: the ended count, "已结束 (N)" (GET /api/projects/{id}/sidebar, R4; page.md 14.1)
+  // absent-part: the ended count, "已结束 (N)" (GET /api/projects/{id}/sidebar, R1; page.md 14.1)
   ended?: number
-  // absent-part: the other projects' needs-you number beside "← 所有项目" (GET /api/projects/{id}/sidebar, R15; A3b)
+  // absent-part: the other projects' needs-you number beside "← 所有项目" (GET /api/projects/{id}/sidebar, R1; A3b)
   othersNeed?: number
 }
 
@@ -71,8 +71,8 @@ export async function pickedIntent(id: string): Promise<PickedIntent> {
   return { parts, lead }
 }
 
-// absent-part: an intent row's state in README 5.2's words, its team's and teamlead's state and its machine's connection (GET /api/projects/{id}/sidebar, R4 with R5/R12 and R3; page.md 14.1)
-// absent-part: an intent row's needs-you number (GET /api/projects/{id}/sidebar, R15; A3b)
-// absent-part: an intent's size, S/M/L (every intent read, R4; A6)
+// absent-part: an intent row's state in README 5.2's words, its team's and teamlead's state and its machine's connection (GET /api/projects/{id}/sidebar, R1 with R5, R12 and R3; page.md 14.1)
+// absent-part: an intent row's needs-you number (GET /api/projects/{id}/sidebar, R1; A3b)
+// absent-part: an intent's size, S/M/L (the sidebar and every intent read, R1 and R4; A6)
 // absent-part: a machine's trouble, "机器 · 1 台离线" (GET /api/machines, R3: connection and version; N5)
 // absent-part: tasks by name in go to, `i14#5` (GET /api/names, R4/R7; A3b)

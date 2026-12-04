@@ -18,7 +18,7 @@ export function agentLine(a: Agent | null): Said {
   if (!a) return { key: 'agent.none', tone: 'neutral' }
   switch (a.state) {
     case 'closed':
-      // absent-part: who closed it, "closed by you / by its teamlead / by workriver" (GET /api/agents, R24 widened; A4)
+      // absent-part: who closed it, "closed by you / by its teamlead / by workriver" (GET /api/agents, R12; A4)
       return { key: 'agent.closed', tone: 'neutral' }
     case 'starting':
       return { key: 'agent.starting', tone: 'amber' }

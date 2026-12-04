@@ -18,7 +18,7 @@ function readFolds(): Folds {
   const kept = recall(FOLDS)
   const f = kept ? (JSON.parse(kept) as Partial<Folds>) : {}
   // Narrow, the conversation is shown first (page.md 13).
-  return { left: f.left === true, right: f.right === true, over: false, pane: 'conversation' }
+  return { left: f.left === true, right: f.right === true, over: false, part: 'conversation' }
 }
 
 /** The conversation the right column shows for an address: the intent's, else the project's. */
@@ -58,7 +58,7 @@ export function App() {
   }, [where])
   // Narrow, picking an intent on the projects shows its work.
   useEffect(() => {
-    if (picked !== null && width === 'narrow' && folds.pane === 'projects') setFolds({ ...folds, pane: 'work' })
+    if (picked !== null && width === 'narrow' && folds.part === 'projects') setFolds({ ...folds, part: 'work' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked])
 

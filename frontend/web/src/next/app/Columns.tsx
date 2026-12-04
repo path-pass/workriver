@@ -16,7 +16,7 @@ import { NEED } from './roles'
 import { useAppText } from './text'
 
 export type Width = 'wide' | 'medium' | 'narrow'
-export type Pane = 'projects' | 'work' | 'conversation'
+export type Part = 'projects' | 'work' | 'conversation'
 
 function widthNow(): Width {
   if (window.matchMedia('(min-width: 1280px)').matches) return 'wide'
@@ -43,7 +43,7 @@ export interface Folds {
   right: boolean
   /** The left column opened over the middle (a strip's open state). */
   over: boolean
-  pane: Pane
+  part: Part
 }
 
 export function Columns({
@@ -69,22 +69,22 @@ export function Columns({
   const r = useResize({ key: 'workriver.next.right', variable: '--next-right-w', def: 420, min: 340, max: 640, edge: 'left' })
 
   if (width === 'narrow') {
-    const places: Pane[] = ['projects', 'work', 'conversation']
+    const places: Part[] = ['projects', 'work', 'conversation']
     return (
       <div className="flex min-h-0 flex-1 flex-col" data-width="narrow">
         <div className="flex min-h-0 flex-1 flex-col">
-          {folds.pane === 'projects' && <div className="rail flex min-h-0 flex-1 flex-col bg-rail text-rail-ink">{left}</div>}
-          {folds.pane === 'work' && <div className="flex min-h-0 flex-1 flex-col">{middle}</div>}
-          {folds.pane === 'conversation' && <div className="flex min-h-0 flex-1 flex-col">{right}</div>}
+          {folds.part === 'projects' && <div className="rail flex min-h-0 flex-1 flex-col bg-rail text-rail-ink">{left}</div>}
+          {folds.part === 'work' && <div className="flex min-h-0 flex-1 flex-col">{middle}</div>}
+          {folds.part === 'conversation' && <div className="flex min-h-0 flex-1 flex-col">{right}</div>}
         </div>
         <nav aria-label={t('narrow.bar')} className="flex flex-none border-t border-line bg-surface">
           {places.map(p => (
             <button
               key={p}
               type="button"
-              aria-current={folds.pane === p ? 'page' : undefined}
-              className={cn('flex h-12 flex-1 items-center justify-center gap-1.5 text-xs', folds.pane === p ? 'font-[650] text-ink' : 'text-ink-2')}
-              onClick={() => setFolds({ ...folds, pane: p })}
+              aria-current={folds.part === p ? 'page' : undefined}
+              className={cn('flex h-12 flex-1 items-center justify-center gap-1.5 text-xs', folds.part === p ? 'font-[650] text-ink' : 'text-ink-2')}
+              onClick={() => setFolds({ ...folds, part: p })}
             >
               {t(`narrow.${p}`)}
               {p === 'projects' && needs !== undefined && needs > 0 && <span className={NEED}>{needs > 99 ? '99+' : num(needs)}</span>}
