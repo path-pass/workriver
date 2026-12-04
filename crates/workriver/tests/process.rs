@@ -920,6 +920,25 @@ impl Ws {
         }
     }
 
+    /// Whether the daemon's end of the connection shows within `within` to a peer that uses it
+    /// as a sidecar does: a ping now and then (a closed connection may show nothing to a peer
+    /// that only waits to read, measured on macOS's loopback for more than 20 s).
+    fn closed_when_used(&mut self, within: Duration) -> bool {
+        use futures_util::SinkExt as _;
+        let end = Instant::now() + within;
+        while Instant::now() < end {
+            let s = &mut self.s;
+            let pinged = self.rt.block_on(async { tokio::time::timeout(BOUND, s.send(tokio_tungstenite::tungstenite::Message::Ping(Vec::new().into()))).await.is_ok_and(|r| r.is_ok()) });
+            if !pinged {
+                return true;
+            }
+            if let Next::Closed = self.next(Duration::from_millis(200).min(end.saturating_duration_since(Instant::now()))) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// The first text within `within` that contains `what`.
     fn text_with(&mut self, what: &str, within: Duration) -> Option<String> {
         let end = Instant::now() + within;
@@ -2266,10 +2285,14 @@ fn ends_under_backpressure() {
     while c.rt.publish(conn, FromDaemon::More) {
         assert!(Instant::now() < end, "the buffer never filled");
     }
-    assert!(w.closed_within(BOUND), "the connection ends while its reader waits for room");
+    // The daemon's own end first, while the consumer is still held: the connection takes no
+    // more, and its end is in the queue, once.
     let queue = c.spy.queue.get().unwrap();
     until("its end in the queue", || (queue.ends_waiting(conn) > 0).then_some(()));
+    assert!(!c.rt.publish(conn, FromDaemon::More), "the connection is cut");
     c.holds("its end is in the queue once", || queue.ends_waiting(conn) == 1);
+    // Then the peer, which sees the end once it uses the connection, as a sidecar does.
+    assert!(w.closed_when_used(BOUND), "the connection ends while its reader waits for room");
     c.spy.go.store(true, Ordering::SeqCst);
     std::fs::remove_file(&hold).unwrap();
 }
