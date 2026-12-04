@@ -589,6 +589,8 @@ struct Shape {
     needing_you: usize,
     /// Lines, tasks and findings of the largest intent.
     large: Option<(usize, usize, usize)>,
+    /// The to-dos: open, archived, started.
+    todos: (usize, usize, usize),
     /// The days from the first message to the last, at most.
     days: u64,
 }
@@ -612,6 +614,8 @@ const YEAR: Shape = Shape {
     live_agents: 200,
     needing_you: 30,
     large: Some((120, 1500, 4000)),
+    // perf.md names none: the generator's own numbers (profile.rs).
+    todos: (120, 60, 20),
     // 26 times today's two weeks.
     days: 364,
 };
@@ -640,6 +644,7 @@ impl Shape {
             live_agents: p.live_agents,
             needing_you: p.needing_you,
             large: p.large,
+            todos: (p.open_todos, p.archived_todos, p.started_todos),
             days: p.days,
         }
     }
@@ -689,6 +694,12 @@ fn has_shape(data: &Path, want: &Shape) {
             .unwrap();
         assert_eq!((have.0 as usize, have.1 as usize, have.2 as usize), large);
     }
+    // The to-dos in each state; a started one names a draft of its title, with its card.
+    let todos = (n("SELECT COUNT(*) FROM todo WHERE state = 'open'"), n("SELECT COUNT(*) FROM todo WHERE state = 'archived'"), n("SELECT COUNT(*) FROM todo WHERE state = 'started'"));
+    assert_eq!(todos, want.todos);
+    let begun = n("SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.title = t.title AND i.state = 'draft' AND i.size IS t.size
+                   WHERE t.state = 'started' AND EXISTS (SELECT 1 FROM message m WHERE m.record_kind = 'todo' AND m.record_id = t.id AND coalesce(m.intent_id, '') = '')");
+    assert_eq!(begun, want.todos.2);
     has_days(data, want.days);
 }
 
@@ -721,6 +732,26 @@ fn seed_year_scaled_down_has_perfs_shapes() {
     let data = tmp.path().join("year-10");
     seed(&data, "year/10", 1);
     has_shape(&data, &Shape::declared(&profile::named("year/10").unwrap()));
+}
+
+/// The demo's to-dos, for the page: some in each state, sizes on to-dos and intents, a
+/// restored one among the open ones, the order not the order they were added in.
+#[test]
+fn the_demo_has_to_dos_in_each_state_and_sizes() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let c = peek(&data);
+    let n = |sql: &str| one::<i64>(&c, sql);
+    for (state, want) in [("open", 5), ("archived", 2), ("started", 2)] {
+        assert_eq!(n(&format!("SELECT COUNT(*) FROM todo WHERE state = '{state}'")), want, "{state}");
+    }
+    assert!(n("SELECT COUNT(DISTINCT project_id) FROM todo WHERE state = 'open'") >= 2, "in every project");
+    assert!(n("SELECT COUNT(DISTINCT size) FROM todo") == 3 && n("SELECT COUNT(*) FROM todo WHERE size IS NULL") > 0, "every size, and none");
+    assert!(n("SELECT COUNT(DISTINCT size) FROM intent") == 3 && n("SELECT COUNT(*) FROM intent WHERE size IS NULL") > 0, "every size, and none");
+    assert!(n("SELECT COUNT(*) FROM todo WHERE added_by = 'human'") > 0 && n("SELECT COUNT(*) FROM todo WHERE added_by <> 'human'") > 0, "by the user and by a manager");
+    // Restored: open, last written after a later one was added.
+    assert!(n("SELECT COUNT(*) FROM todo t WHERE t.state = 'open' AND EXISTS (SELECT 1 FROM todo u WHERE u.created_at > t.created_at AND u.rank < t.rank AND u.project_id = t.project_id AND u.state = 'open')") > 0, "an order that is not the order of adding");
 }
 
 #[test]
@@ -781,7 +812,7 @@ fn every_seeded_row_is_in_its_writers_stream() {
             "message",
             format!(
                 "CASE WHEN x.author = 'human' THEN 'hub'
-                      WHEN x.author = 'system' THEN CASE WHEN x.record_kind IN ('merge', 'intent', '') THEN 'hub' ELSE {team} END
+                      WHEN x.author = 'system' THEN CASE WHEN x.record_kind IN ('merge', 'intent', 'todo', '') THEN 'hub' ELSE {team} END
                       ELSE (SELECT CASE WHEN a.role = 'manager' THEN 'hub' ELSE a.owner END FROM agent a WHERE a.id = x.author) END"
             ),
         ),

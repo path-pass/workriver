@@ -39,7 +39,7 @@ use crate::delivery::{self, ChatNotices, Deliveries, Kind as DKind, Origin, Send
 use crate::ids::{AgentId, IntentId, LineId, MachineId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::inputs::Counter;
 use crate::merges::{self, Merges, Way};
-use crate::projects::{self, Approvals, Here, How, Model, NewProject, PageMachine, Source};
+use crate::projects::{self, Approvals, Here, How, Model, NewProject, NewTodo, PageMachine, Size, Source};
 use crate::work::{self, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Work};
 pub use profile::Profile;
 
@@ -159,6 +159,9 @@ fn split(total: usize, n: usize) -> Vec<usize> {
     (0..n).map(|i| total / n + usize::from(i < total % n)).collect()
 }
 
+/// The sizes the seeded intents and to-dos go round.
+const SIZES: [Option<Size>; 4] = [None, Some(Size::S), Some(Size::M), Some(Size::L)];
+
 /// What one intent is to become.
 #[derive(Clone, Debug)]
 struct Plan {
@@ -173,6 +176,10 @@ struct Plan {
     chatter: usize,
     thread: usize,
     gate: bool,
+    /// Its size (decision 130): the intents go round none, S, M and L.
+    size: Option<Size>,
+    /// A draft begun from a to-do (W18a): the to-do added, then started.
+    todo: bool,
 }
 
 impl Plan {
@@ -296,6 +303,7 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     g.setup()?;
     g.intents()?;
     g.top_up()?;
+    g.todos()?;
     g.finish()?;
     // The managers have taken in all but their newest message.
     let managers: Vec<AgentId> = g.projects.iter().map(|p| p.2.a.id.clone()).collect();
@@ -323,6 +331,9 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("messages", "SELECT COUNT(*) FROM message", p.messages),
         ("agents", "SELECT COUNT(*) FROM agent", p.agents),
         ("live agents", "SELECT COUNT(*) FROM agent WHERE state <> 'closed'", p.live_agents),
+        ("open to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'open'", p.open_todos),
+        ("archived to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'archived'", p.archived_todos),
+        ("started to-dos", "SELECT COUNT(*) FROM todo WHERE state = 'started'", p.started_todos),
     ];
     let mut missed = Vec::new();
     for (what, sql, n) in want {
@@ -644,7 +655,7 @@ impl Gen {
         let mut t = 0;
         for (i, end) in ends.into_iter().enumerate() {
             let machine = i % p.machines.max(1);
-            let mut plan = Plan { project: i % p.projects, machine, end, lines: 0, tasks: 0, findings: 0, workers: 0, chatter: 0, thread: 0, gate: false };
+            let mut plan = Plan { project: i % p.projects, machine, end, lines: 0, tasks: 0, findings: 0, workers: 0, chatter: 0, thread: 0, gate: false, size: SIZES[i % SIZES.len()], todo: false };
             if end != End::Draft {
                 // The large intent is the first, the long channels and threads the first ones.
                 let k = t - usize::from(p.large.is_some() && t > 0);
@@ -677,6 +688,10 @@ impl Gen {
         for plan in plans.iter_mut().filter(|x| x.end == End::Live).take(p.needing_you) {
             plan.gate = true;
         }
+        // The first drafts begun from a to-do.
+        for plan in plans.iter_mut().filter(|x| x.end == End::Draft).take(p.started_todos) {
+            plan.todo = true;
+        }
         plans
     }
 
@@ -707,7 +722,16 @@ impl Gen {
         let title = words::title(&mut self.r);
         let goal = words::sentence(&mut self.r, 18);
         let a = &self.machines[0];
-        let intent = m("intent add", a.work().add_intent(&mc_c, &project, &NewIntent { title, goal, lead: None, size: None }))?;
+        if plan.todo {
+            // Added by the user or the manager, by turns; started an hour later by the user.
+            let by = if plan.project % 2 == 0 { &self.user } else { &mc_c };
+            let t = m("todo add", projects::add_todo(a.b, a.here, by, &project, &NewTodo { title, text: goal, size: plan.size }))?;
+            self.tick(Duration::from_secs(3600));
+            let a = &self.machines[0];
+            m("todo start", projects::start_todo(a.b, a.here, &self.user, &t, &a.work()))?;
+            return Ok(());
+        }
+        let intent = m("intent add", a.work().add_intent(&mc_c, &project, &NewIntent { title, goal, lead: None, size: plan.size }))?;
         if plan.end == End::Draft {
             return Ok(());
         }
@@ -1047,6 +1071,40 @@ impl Gen {
     }
 
     /// The managers' words in their project channels, up to the profile's messages.
+    /// The projects' to-dos that are not started, at the end of the days, by turns of the
+    /// projects, each added by the user or the manager, through `projects`' commands: the
+    /// archived ones last; every fifth open one archived once and restored (to the end of the
+    /// order); the last open one moved to the front of its project's order.
+    fn todos(&mut self) -> anyhow::Result<()> {
+        let (open, archived) = (self.p.open_todos, self.p.archived_todos);
+        let mut last = None;
+        for k in 0..open + archived {
+            self.tick(Duration::from_secs(600));
+            let (project, mgr) = {
+                let p = &self.projects[k % self.projects.len()];
+                (p.0.clone(), p.2.c.clone())
+            };
+            let by = if k % 3 == 0 { self.user.clone() } else { mgr };
+            let new = NewTodo { title: words::title(&mut self.r), text: words::sentence(&mut self.r, 12), size: SIZES[(k + 1) % SIZES.len()] };
+            let a = &self.machines[0];
+            let t = m("todo add", projects::add_todo(a.b, a.here, &by, &project, &new))?;
+            if k >= open || k % 5 == 2 {
+                m("todo archive", projects::archive_todo(a.b, a.here, &by, &t))?;
+            }
+            if k < open && k % 5 == 2 {
+                m("todo restore", projects::restore_todo(a.b, a.here, &self.user, &t))?;
+            }
+            if k < open {
+                last = Some((t, by));
+            }
+        }
+        if let Some((t, by)) = last {
+            let a = &self.machines[0];
+            m("todo rank", projects::rank_todo(a.b, a.here, &by, &t, 0))?;
+        }
+        Ok(())
+    }
+
     fn top_up(&mut self) -> anyhow::Result<()> {
         self.sync()?;
         let have = self.page().b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0)).map_err(workriver_store::fault) })? as usize;

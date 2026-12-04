@@ -87,6 +87,13 @@ pub struct Profile {
     pub large: Option<(usize, usize, usize)>,
     /// Rows in each output file of an agent of the page machine.
     pub output_rows: usize,
+    /// A project's to-dos at the end, across the projects (perf.md names none: the numbers
+    /// are this file's): open (every fifth of them archived once and restored, and one moved
+    /// to the front of its project's order), archived, and started (each became one of the
+    /// drafts, with its record card).
+    pub open_todos: usize,
+    pub archived_todos: usize,
+    pub started_todos: usize,
     /// The days the records are spread over, from the first to the last.
     pub days: u64,
 }
@@ -115,6 +122,9 @@ pub fn named(name: &str) -> Option<Profile> {
             long_messages: 5,
             large: Some((120, 1500, 4000)),
             output_rows: 24,
+            open_todos: 120,
+            archived_todos: 60,
+            started_todos: 20,
             // 26 times today's two weeks (perf.md 1).
             days: 364,
         },
@@ -137,6 +147,9 @@ pub fn named(name: &str) -> Option<Profile> {
             long_messages: 5,
             large: None,
             output_rows: 40,
+            open_todos: 6,
+            archived_todos: 2,
+            started_todos: 2,
             // Today's two weeks (perf.md 1).
             days: 14,
         },
@@ -159,6 +172,9 @@ pub fn named(name: &str) -> Option<Profile> {
             long_messages: 5,
             large: None,
             output_rows: 60,
+            open_todos: 5,
+            archived_todos: 2,
+            started_todos: 2,
             days: 7,
         },
         _ => return None,
@@ -190,6 +206,9 @@ impl Profile {
             long_messages: self.long_messages,
             large: self.large.map(|(l, t, f)| (d(l), d(t), d(f))),
             output_rows: self.output_rows,
+            open_todos: d(self.open_todos),
+            archived_todos: d(self.archived_todos),
+            started_todos: d(self.started_todos),
             days: self.days,
         }
     }
@@ -204,6 +223,7 @@ impl Profile {
         need(self.live >= 1 && self.live < teams, format!("{} live intents need fewer than the {teams} intents with a team, and one", self.live))?;
         need(self.needing_you <= self.live, format!("{} intents needing the user, of {} live", self.needing_you, self.live))?;
         need(self.drafts >= 1, "at least one draft".into())?;
+        need(self.started_todos <= self.drafts, format!("{} started to-dos, each one of the {} drafts", self.started_todos, self.drafts))?;
         // Each live intent's teamlead and at least one worker, beside the managers.
         need(self.live_agents >= self.projects + 2 * self.live, format!("{} live agents for {} managers and {} live teams of two", self.live_agents, self.projects, self.live))?;
         // Every team at least a teamlead and a worker.
