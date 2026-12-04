@@ -1129,7 +1129,7 @@ fn t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let end = i.dir.join("end-harness");
-    let (mut child, s) = spawned(&mut d, &i, &["session", "far", "quiet"], |c| {
+    let (mut child, s) = spawned(&mut d, &i, &["session", "far", "quiet", "second"], |c| {
         c.env("FAKE_END", &end);
     });
     let h = harness_row(&i);
@@ -1146,8 +1146,8 @@ fn t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone() {
     d.frame(WAIT, |f| matches!(f, ToDaemon::Stopped { .. })).expect("stopped");
     assert!(i.rows().iter().any(|r| r.kind == "stopped"));
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
-    // 2.8 ended its group alone: the three live.
-    for role in ["session", "far", "quiet"] {
+    // 2.8 ended its group alone: the four live.
+    for role in ["session", "far", "quiet", "second"] {
         assert!(s.alive(role), "{role} was ended with the harness's group");
     }
     // A new endpoint, the close in its first `owed`, before `events`.
@@ -1160,6 +1160,10 @@ fn t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone() {
     d2.send(&FromDaemon::Owed { requests: vec![close(1)] });
     d2.send(&FromDaemon::Events { after: 0 });
     let o = closed(&mut d2);
+    // The second marker of the session the `launch` row recorded, though the sidecar was
+    // started again after the harness was reaped.
+    assert_eq!(ended_as(&o, s.pid("second")), Some(format!("FAKE_SESSION=s{}", h.pid)), "{o:?}");
+    assert!(!s.alive("second"), "second outlived the close");
     for role in ["session", "far"] {
         assert_eq!(ended_as(&o, s.pid(role)), Some(format!("{MARKER}={ours}")), "{role}: {o:?}");
         assert!(!s.alive(role), "{role} outlived the close");

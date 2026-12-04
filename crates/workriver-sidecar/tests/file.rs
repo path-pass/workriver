@@ -585,9 +585,37 @@ fn the_launch_and_tool_rows_are_read_as_written() {
     assert_eq!((one.harness.as_str(), one.boot.as_deref()), ("fake", Some("b")), "the boot as the core wrote it");
     let two = reader.launched(2).unwrap().unwrap();
     assert_eq!(two.boot, None, "a row written before the boot was recorded");
-    let ran = reader.commands(2).unwrap();
+    let commands = reader.commands(2).unwrap();
+    assert!(commands.incomplete.is_empty(), "{commands:?}");
+    let ran = commands.ran;
     assert_eq!(ran.len(), 1, "a row with all four, once; the old one and the pid alone tie nothing: {ran:?}");
     assert_eq!((ran[0].pid, ran[0].start, ran[0].sid, ran[0].leader), (me, live.start, live.session, 77));
     assert_eq!(ran[0].start, System.row(me).unwrap().unwrap().start, "the same number for the live process");
-    assert!(reader.launched(3).unwrap().is_none() && reader.commands(3).unwrap().is_empty());
+    assert!(reader.launched(3).unwrap().is_none() && reader.commands(3).unwrap() == Default::default());
+}
+
+/// A tool row that cannot be read, or one with a number that is not one, is named as
+/// what could not be looked for; an older row without the numbers is not.
+#[test]
+fn a_damaged_tool_row_is_incomplete_never_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    {
+        let mut r = Rig::on(&path, 1);
+        r.up();
+    }
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let insert = |body: &str| {
+        let seq: i64 = c.query_row("SELECT MAX(seq) + 1 FROM event", [], |r| r.get(0)).unwrap();
+        c.execute("INSERT INTO event (seq, generation, turn, kind, at, body) VALUES (?1, 1, 0, 'tool', 't', ?2)", rusqlite::params![seq, body]).unwrap();
+        seq
+    };
+    let cut = insert("{\"pid\": 4");
+    let wrong = insert("{\"pid\": \"x\", \"start\": 1, \"sid\": 2, \"leader\": 3}");
+    insert("{\"item\": \"c0\", \"pid\": 4}");
+    drop(c);
+    let got = Reader::open(&path).unwrap().commands(1).unwrap();
+    assert!(got.ran.is_empty());
+    assert_eq!(got.incomplete.len(), 2, "{got:?}");
+    assert!(got.incomplete[0].contains(&cut.to_string()) && got.incomplete[1].contains(&wrong.to_string()), "{got:?}");
 }

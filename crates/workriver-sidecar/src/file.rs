@@ -654,19 +654,38 @@ impl Reader {
 
     /// `generation`'s recorded command processes (4.3): of each `tool` row that has all four
     /// of `pid`, `start`, `sid` and `leader`, those four, once per process. A row with fewer
-    /// ties nothing and is not given.
-    pub fn commands(&self, generation: u32) -> rusqlite::Result<Vec<Ran>> {
-        let mut st = self.conn.prepare("SELECT body FROM event WHERE generation = ?1 AND kind = 'tool' ORDER BY seq")?;
-        let bodies = st.query_map(params![generation], |r| r.get::<_, String>(0))?;
-        let mut out: Vec<Ran> = Vec::new();
+    /// (one written before they were recorded) ties nothing and is not given. **A row that
+    /// cannot be read, or whose numbers make no sense, is named in `incomplete`** (6.0, A4):
+    /// what it recorded could not be looked for, and that is said, never skipped.
+    pub fn commands(&self, generation: u32) -> rusqlite::Result<Commands> {
+        let mut st = self.conn.prepare("SELECT seq, body FROM event WHERE generation = ?1 AND kind = 'tool' ORDER BY seq")?;
+        let bodies = st.query_map(params![generation], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Commands::default();
         for b in bodies {
-            let Ok(v) = serde_json::from_str::<Value>(&b?) else { continue };
-            let n = |k: &str| v.get(k).and_then(Value::as_u64);
-            let (Some(pid), Some(start), Some(sid), Some(leader)) = (n("pid"), n("start"), n("sid"), n("leader")) else { continue };
-            let (Ok(pid), Ok(sid)) = (u32::try_from(pid), u32::try_from(sid)) else { continue };
+            let (seq, body) = b?;
+            let damaged = |why: &str| format!("the tool row {seq} of generation {generation} {why}");
+            let v = match serde_json::from_str::<Value>(&body) {
+                Ok(v) if v.is_object() => v,
+                _ => {
+                    out.incomplete.push(damaged("cannot be read"));
+                    continue;
+                }
+            };
+            // Absent: an older row. There and not a number of its kind: a damaged one.
+            let n = |k: &str| v.get(k).map(Value::as_u64);
+            let (pid, start, sid, leader) = (n("pid"), n("start"), n("sid"), n("leader"));
+            if [pid, start, sid, leader].iter().any(|x| matches!(x, Some(None))) {
+                out.incomplete.push(damaged("has a number that is not one"));
+                continue;
+            }
+            let (Some(Some(pid)), Some(Some(start)), Some(Some(sid)), Some(Some(leader))) = (pid, start, sid, leader) else { continue };
+            let (Ok(pid), Ok(sid)) = (u32::try_from(pid), u32::try_from(sid)) else {
+                out.incomplete.push(damaged("names a pid or a session out of range"));
+                continue;
+            };
             let ran = Ran { pid, start, sid, leader };
-            if !out.contains(&ran) {
-                out.push(ran);
+            if !out.ran.contains(&ran) {
+                out.ran.push(ran);
             }
         }
         Ok(out)
@@ -681,6 +700,13 @@ pub struct Launched {
     /// None in a row written before the boot was recorded, or when it could not be read:
     /// then nothing that generation recorded ties anything.
     pub boot: Option<String>,
+}
+
+/// A generation's recorded command processes, and what of its rows could not be read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Commands {
+    pub ran: Vec<Ran>,
+    pub incomplete: Vec<String>,
 }
 
 /// A recorded command's process (4.3): its pid and start, its session and that session's

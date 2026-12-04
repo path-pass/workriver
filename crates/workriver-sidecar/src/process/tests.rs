@@ -634,6 +634,21 @@ fn both_markers_come_from_one_image() {
     assert!(t.sends_to(210).is_empty(), "{:?}", t.sends());
 }
 
+/// A Linux `stat` whose name holds spaces, brackets and bytes that are not UTF-8 is read
+/// (the fields after its last closing bracket); one cut short is no answer.
+#[test]
+fn a_stat_line_is_read_whatever_the_name_holds() {
+    let mut line = b"4242 (a) b (\\xff".to_vec();
+    line.extend_from_slice(&[0xff, 0xfe, b')', b')']);
+    line.extend_from_slice(b" S 7 8 9 0 -1 4194560 0 0 0 0 1 2 0 0 20 0 1 0 12345 0 0");
+    let s = super::table::stat(&line).expect("read");
+    assert_eq!(s, super::table::Stat { ticks: 12345, parent: 7, group: 8, session: 9, exited: false });
+    let zombie = b"5 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0";
+    assert!(super::table::stat(zombie).unwrap().exited);
+    assert_eq!(super::table::stat(b"5 (x) S 1 5"), None, "cut short");
+    assert_eq!(super::table::stat(b"5 x S 1 5 5"), None, "no name");
+}
+
 /// A recorded command's leader that has exited and is not reaped yet is gone as a
 /// leader: its members are shown `unverifiable`, never signalled, as with a leader no longer
 /// there; a leader's pid with another start is still neither.

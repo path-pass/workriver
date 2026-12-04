@@ -264,6 +264,10 @@ pub struct Core {
 
     harness: Harness,
     spawned: Option<(u32, Option<u64>, u32, u32, Option<String>)>,
+    /// The session this generation's `launch` row recorded, read back when the file was
+    /// opened: what a close looks for by the second marker after the harness was reaped and
+    /// the sidecar started again. None for a generation that never launched.
+    recorded_session: Option<String>,
     session: Option<String>,
     model: Option<String>,
     version: Option<String>,
@@ -328,6 +332,7 @@ impl Core {
             harness: Harness::NotStarted,
             spawned: None,
             session: None,
+            recorded_session: None,
             model: None,
             version: None,
             stop_reason: None,
@@ -352,6 +357,11 @@ impl Core {
         }
         for r in loaded.rows.iter().filter(|r| r.generation == generation) {
             core.turn = core.turn.max(r.turn);
+            if r.kind == "launch"
+                && core.recorded_session.is_none()
+            {
+                core.recorded_session = r.body.get("session").and_then(serde_json::Value::as_str).map(str::to_owned);
+            }
             if let Some(n) = notice_of(r) {
                 core.notices.push((r.seq, n));
             }
@@ -360,9 +370,10 @@ impl Core {
     }
 
     /// The second marker of the session the harness said it is up on (6.2): what the end of
-    /// its processes looks for beside the marker (6.1 step 3). None before it is up.
+    /// its processes looks for beside the marker (6.1 step 3); after a start again, the one
+    /// this generation's `launch` row recorded. None when it never was up.
     pub fn second_marker(&self) -> Option<(String, String)> {
-        self.session.as_deref().and_then(|s| self.adapter.second_marker(s))
+        self.session.as_deref().or(self.recorded_session.as_deref()).and_then(|s| self.adapter.second_marker(s))
     }
 
     /// Handles one input at time `at` (RFC 3339) and returns what follows, in order.

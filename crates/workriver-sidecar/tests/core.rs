@@ -1448,3 +1448,18 @@ fn a_connection_that_has_not_read_its_owed_acts_on_no_request() {
     assert!(!r.written.is_empty());
 }
 
+
+/// A sidecar started again on its generation's file after the
+/// harness was reaped still closes by the second marker of the session its `launch` row
+/// recorded; a generation that never launched has none.
+#[test]
+fn a_core_opened_again_keeps_the_recorded_session_for_its_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let mut rig = Rig::on(&path, 1);
+    rig.up();
+    let expected = rig.core.second_marker().expect("a session once it is up");
+    drop(rig);
+    assert_eq!(Rig::on(&path, 1).core.second_marker(), Some(expected));
+    assert_eq!(Rig::on(&path, 2).core.second_marker(), None, "a generation that never launched");
+}

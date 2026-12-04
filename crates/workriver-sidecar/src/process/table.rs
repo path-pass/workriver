@@ -370,28 +370,38 @@ fn row(pid: u32) -> io::Result<Option<Row>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let text = match std::fs::read_to_string(format!("{dir}/stat")) {
+    // Bytes, not text: the name is whatever bytes the process gave itself.
+    let bytes = match std::fs::read(format!("{dir}/stat")) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
         Err(e) => return Err(e),
     };
-    // `pid (name) state ppid pgrp session ...`: the name may hold anything, so the fields are
-    // counted from its closing bracket.
-    let bad = || io::Error::other(format!("/proc/{pid}/stat makes no sense"));
-    let (_, rest) = text.rsplit_once(") ").ok_or_else(bad)?;
+    let s = stat(&bytes).ok_or_else(|| io::Error::other(format!("/proc/{pid}/stat makes no sense")))?;
+    Ok(Some(Row { pid, start: s.ticks * 1_000_000 / procfs::ticks_per_second(), parent: s.parent, group: s.group, session: s.session, exited: s.exited, mine: owner == me() }))
+}
+
+/// The fields of a Linux `/proc/<pid>/stat` that a row takes.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) struct Stat {
+    pub ticks: u64,
+    pub parent: u32,
+    pub group: u32,
+    pub session: u32,
+    pub exited: bool,
+}
+
+/// `pid (name) state ppid pgrp session ...`: the name may hold any bytes, brackets and spaces
+/// among them, and need not be UTF-8, so the fields are counted from its last closing bracket,
+/// and only what follows it is read as text.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn stat(bytes: &[u8]) -> Option<Stat> {
+    let close = bytes.iter().rposition(|b| *b == b')')?;
+    let rest = std::str::from_utf8(bytes.get(close + 1..)?).ok()?;
     let f: Vec<&str> = rest.split_whitespace().collect();
-    let num = |i: usize| f.get(i).and_then(|s| s.parse::<u64>().ok()).ok_or_else(bad);
-    let state = f.first().ok_or_else(bad)?;
-    let ticks = num(19)?;
-    Ok(Some(Row {
-        pid,
-        start: ticks * 1_000_000 / procfs::ticks_per_second(),
-        parent: num(1)? as u32,
-        group: num(2)? as u32,
-        session: num(3)? as u32,
-        exited: *state == "Z" || *state == "X",
-        mine: owner == me(),
-    }))
+    let num = |i: usize| f.get(i).and_then(|s| s.parse::<u64>().ok());
+    let state = *f.first()?;
+    Some(Stat { ticks: num(19)?, parent: u32::try_from(num(1)?).ok()?, group: u32::try_from(num(2)?).ok()?, session: u32::try_from(num(3)?).ok()?, exited: state == "Z" || state == "X" })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
