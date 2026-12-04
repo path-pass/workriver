@@ -58,12 +58,12 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     let remembered: Remembered = Arc::default();
     let mut stand: Option<&'static Stand> = None;
     let opened = Node::open(
-        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings::default() },
+        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings::default(), before_listening: None },
         super::schema(),
         |b, chat| {
             let st: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())));
             stand = Some(st);
-            Unbuilt { others: st, counter: st, here: here(&me, &remembered, true) }
+            Unbuilt { others: st, work: st, counter: st, here: here(&me, &remembered, true) }
         },
         |h| Arc::new(Sidecars::new(settings, h.clone())),
     )?;

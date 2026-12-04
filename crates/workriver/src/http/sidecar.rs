@@ -1,4 +1,4 @@
-//! `http` (code.md 4.3), as far as N2.2 builds it: one route, `GET /api/sidecar`, on the
+//! `GET /api/sidecar`, the sidecar's WebSocket, on the
 //! local listener (sidecar.md 3.1, 14.1.1). Before the upgrade the bearer token goes through
 //! `access`: an unknown or ended token, or one that is not a sidecar's, is refused (401) and
 //! nothing is upgraded (permissions.md 7.1, the entry's half). A read that fails is not a
@@ -18,21 +18,13 @@ use axum::routing::get;
 use workriver_store::Sqlite;
 use workriver_unit::Backend;
 
-use crate::access::{self, Caller, Connection, Facts};
-use crate::agents::Agents;
-use crate::agents::sidecars::{Attach, Authenticate};
+use super::Entry;
+use crate::access::{self, Caller, Connection};
+use crate::agents::sidecars::Authenticate;
 
-/// What the route needs, given by `node`.
-pub struct Entry {
-    pub b: &'static Sqlite,
-    pub agents: Agents<'static, Sqlite>,
-    pub facts: &'static dyn Facts<Sqlite>,
-    pub runtime: Arc<dyn Attach>,
-}
-
-/// The local listener's routes.
-pub fn router(entry: Arc<Entry>) -> Router {
-    Router::new().route("/api/sidecar", get(sidecar)).with_state(entry)
+/// The sidecar's route.
+pub(super) fn routes() -> Router<Arc<Entry>> {
+    Router::new().route("/api/sidecar", get(sidecar))
 }
 
 fn refused(why: &str) -> Response {
@@ -56,12 +48,12 @@ async fn sidecar(State(e): State<Arc<Entry>>, headers: HeaderMap, upgrade: Resul
     let Some(token) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) else {
         return refused("no bearer token");
     };
-    let credential = match access::authenticate(e.b, token.trim()) {
+    let credential = match access::authenticate(e.parts.b, token.trim()) {
         Ok(c) => c,
         Err(err) => return not_read(&err),
     };
-    let caller: Caller<'static, Sqlite> = Caller::new(credential, Connection { on_hello: true, peer: None }, e.facts);
-    match e.b.read(|view| caller.principal(view).map(|p| p.sidecar().is_some())) {
+    let caller: Caller<'static, Sqlite> = Caller::new(credential, Connection { on_hello: true, peer: None }, e.parts.facts);
+    match e.parts.b.read(|view| caller.principal(view).map(|p| p.sidecar().is_some())) {
         Ok(true) => {}
         Ok(false) => return refused("not a sidecar's token"),
         Err(err) => return not_read(&err),
@@ -72,7 +64,7 @@ async fn sidecar(State(e): State<Arc<Entry>>, headers: HeaderMap, upgrade: Resul
     };
     let bound = e.runtime.bounds().frame;
     upgrade.max_message_size(bound).max_frame_size(bound).on_upgrade(move |socket| async move {
-        let agents = e.agents;
+        let agents = e.parts.agents;
         let authenticate: Authenticate = Box::new(move |conn, frame| agents.frame(&caller, conn, frame).map(|(_, event)| event).map_err(|err| err.to_string()));
         e.runtime.attach(socket, authenticate).await;
     })

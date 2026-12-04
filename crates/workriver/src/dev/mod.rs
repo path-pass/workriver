@@ -25,17 +25,11 @@ use crate::node;
 /// The node's schema with the stand-ins' tables: what `serve`, `seed` and the tests open
 /// (`node::schema`'s modules, and `stand::v1` in the same step).
 pub fn schema() -> Schema {
-    use crate::{access, agents, merges, projects, work};
     fn v1(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-        access::sqlite::v1(conn)?;
-        projects::sqlite::v1(conn)?;
-        work::sqlite::v1(conn)?;
-        merges::sqlite::v1(conn)?;
-        agents::sqlite::v1(conn)?;
+        node::v1(conn)?;
         stand::v1(conn)
     }
-    let tables = [access::sqlite::V1, projects::sqlite::V1, work::sqlite::V1, merges::sqlite::V1, agents::sqlite::V1].concat();
-    Schema::new(vec![Version { tables, step: v1 }])
+    Schema::new(vec![Version { tables: node::tables(), step: v1 }])
         .and_then(|s| s.with_part(workriver_chat::sqlite::part()))
         .and_then(|s| s.with_part(crate::delivery::sqlite::part()))
         .expect("the modules' schema is well formed")

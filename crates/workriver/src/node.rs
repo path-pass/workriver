@@ -1,6 +1,8 @@
 //! `node` (code.md 4.3): assembly only, no decision and no recovery logic. In this order
 //! (sidecar.md 14.1.1): `<data>/lock` (2.1: a second daemon on that directory says so and
-//! stops); the store; the listener, bound (a daemon that cannot have its port starts nothing
+//! stops); the store; what its caller does before the port is listened on
+//! ([`Settings::before_listening`]: page.md 21.2 rule 2's check and the user's token file); the
+//! listener, bound (a daemon that cannot have its port starts nothing
 //! that could act); the queue's handle; the runtime, made by its caller's function from that
 //! handle (`node` has no default runtime); the store's change notice into the handle; the
 //! consumer's thread; then `http` serves (frames that come before the consumer takes them
@@ -24,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use workriver_chat::Chat;
-use workriver_store::{Schema, Sqlite, Version};
+use workriver_store::{Schema, Sqlite, Table, Version};
 
 use crate::access;
 use crate::agents::sidecars::Attach;
@@ -33,7 +35,8 @@ use crate::delivery::{self, Deliveries};
 use crate::ids::{IntentId, MachineId};
 use crate::inputs::Counter;
 use crate::projects::{self, Here};
-use crate::work;
+use crate::merges::Merges;
+use crate::work::{self, Work};
 
 /// Where and how it runs.
 pub struct Settings {
@@ -43,42 +46,67 @@ pub struct Settings {
     pub port: u16,
     pub me: MachineId,
     pub timings: Timings,
+    /// Called with the store once it is open and before the port is listened on: an error
+    /// ends the open having listened on nothing (page.md 21.2 rule 2, point 3).
+    pub before_listening: Option<BeforeListening>,
 }
 
-/// What `agents` needs of modules not built yet, given by `node`'s caller until they exist.
+/// What [`Settings::before_listening`] holds.
+pub type BeforeListening = Box<dyn FnOnce(&'static Sqlite) -> anyhow::Result<()>>;
+
+/// What `agents` and `work` need of modules not built yet, given by `node`'s caller until
+/// they exist.
 pub struct Unbuilt {
     pub others: &'static dyn Others<Sqlite>,
+    pub work: &'static dyn work::Others<Sqlite>,
     /// `inputs`' counter of `ord`, for the failure notices delivery posts.
     pub counter: &'static dyn Counter<Sqlite>,
     pub here: Here<Sqlite>,
 }
 
+/// The modules' tables at schema version 1, one line a module: what each registers with the
+/// store and its step. Chat's and delivery's are parts of their own ([`schema`]).
+const MODULES: &[(&[Table], workriver_store::Step)] = &[
+    (access::sqlite::V1, access::sqlite::v1),
+    (projects::sqlite::V1, projects::sqlite::v1),
+    (work::sqlite::V1, work::sqlite::v1),
+    (crate::merges::sqlite::V1, crate::merges::sqlite::v1),
+    (agents::sqlite::V1, agents::sqlite::v1),
+];
+
+/// The synced tables the modules register at version 1.
+pub fn tables() -> Vec<Table> {
+    MODULES.iter().flat_map(|(t, _)| t.iter().copied()).collect()
+}
+
+/// Version 1's step of every module, in [`MODULES`]' order.
+pub fn v1(conn: &workriver_store::rusqlite::Connection) -> workriver_store::rusqlite::Result<()> {
+    MODULES.iter().try_for_each(|(_, step)| step(conn))
+}
+
 /// The modules' schema, built so far: each module's tables, chat's part and delivery's. A
 /// caller whose stand-ins keep tables of their own gives its own schema to [`Node::start`].
 pub fn schema() -> Schema {
-    fn v1(conn: &workriver_store::rusqlite::Connection) -> workriver_store::rusqlite::Result<()> {
-        access::sqlite::v1(conn)?;
-        projects::sqlite::v1(conn)?;
-        work::sqlite::v1(conn)?;
-        crate::merges::sqlite::v1(conn)?;
-        agents::sqlite::v1(conn)
-    }
-    let tables = [access::sqlite::V1, projects::sqlite::V1, work::sqlite::V1, crate::merges::sqlite::V1, agents::sqlite::V1].concat();
-    Schema::new(vec![Version { tables, step: v1 }])
+    Schema::new(vec![Version { tables: tables(), step: v1 }])
         .and_then(|s| s.with_part(workriver_chat::sqlite::part()))
         .and_then(|s| s.with_part(delivery::sqlite::part()))
         .expect("the modules' schema is well formed")
 }
 
-/// What `node` put together, for its caller (the tests call `agents`' functions on it as a
-/// route will).
+/// What `node` put together, for its caller and for the entry (`http`), whose handlers call
+/// the modules' functions on it: one line a module.
 #[derive(Clone, Copy)]
 pub struct Parts {
     pub b: &'static Sqlite,
+    pub me: &'static MachineId,
+    pub data: &'static Path,
+    pub here: &'static Here<Sqlite>,
     pub chat: &'static Chat<Sqlite>,
     pub agents: Agents<'static, Sqlite>,
     pub deliveries: &'static Deliveries<'static, Sqlite>,
     pub facts: &'static AccessFacts<'static, Sqlite>,
+    pub work: &'static Work<'static, Sqlite>,
+    pub merges: &'static Merges<'static, Sqlite>,
 }
 
 /// A daemon put together and not started: its store is open and its change notice goes into
@@ -144,10 +172,13 @@ impl Node {
             return Err(anyhow!("another daemon runs on {} ({e})", s.data.display()));
         }
         let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &s.me, &schema).context("the store cannot be opened")?);
+        let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
+        if let Some(before) = s.before_listening {
+            before(b)?;
+        }
         // Before anything that could act: a daemon that cannot have its port stops here.
         let listener = std::net::TcpListener::bind(("127.0.0.1", s.port)).with_context(|| format!("127.0.0.1:{} cannot be listened on", s.port))?;
         listener.set_nonblocking(true).context("the listener cannot be made non-blocking")?;
-        let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         let chat: &'static Chat<Sqlite> = leak(Chat::new(shared, |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| work::team_of(b, v, i)));
         let handle = Handle::new();
         let rt: &'static Arc<dyn Attach> = leak(runtime(&handle));
@@ -161,9 +192,11 @@ impl Node {
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, objects, notices, facts });
         let runtime: &'static dyn Runtime = &**rt;
         let agents = Agents { b, here, data, runtime, chat, others: un.others, delivery: deliveries };
+        let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others: un.work, posts: leak(work::ChatPosts { b, chat, counter: un.counter }) });
+        let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat, counter: un.counter }) });
         let wake = handle.clone();
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
-        Ok(Opened { parts: Parts { b, chat, agents, deliveries, facts }, handle, runtime: rt, listener, timings: s.timings, lock })
+        Ok(Opened { parts: Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges }, handle, runtime: rt, listener, timings: s.timings, lock })
     }
 
 }
@@ -188,7 +221,7 @@ impl Opened {
         };
         let addr = listener.local_addr()?;
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
-        let entry = Arc::new(crate::http::Entry { b: parts.b, agents: parts.agents, facts: parts.facts, runtime: Arc::clone(rt) });
+        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt)));
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         server.spawn(async move {
             let serve = axum::serve(listener, crate::http::router(entry)).with_graceful_shutdown(async move {

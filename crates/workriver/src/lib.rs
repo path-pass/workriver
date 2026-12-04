@@ -16,10 +16,13 @@ pub mod agents;
 pub mod delivery;
 #[cfg(feature = "dev")]
 pub mod dev;
+pub mod files;
 pub mod http;
 pub mod ids;
 pub mod inputs;
 pub mod merges;
+pub mod metrics;
 pub mod node;
 pub mod projects;
+pub mod views;
 pub mod work;
