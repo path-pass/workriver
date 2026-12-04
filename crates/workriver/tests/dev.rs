@@ -1,0 +1,971 @@
+//! A0 (docs/design/next/page.md 21.3, 21.7): the development build's executable,
+//! `workriver-next`, run as a process: `serve` on a data directory with the fake harness, and
+//! `seed`'s profiles (perf.md 1, 5) with their writers (data.md 2). Every case runs the
+//! executable on a temporary directory of its own and takes its port from the system; the
+//! seeded source of ids and times is set only inside those processes, never in this one.
+
+mod node;
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use node::TestFacts;
+use tempfile::TempDir;
+use workriver::access::{self, Caller, Connection, Standing};
+use workriver::ids::IntentId;
+use workriver::dev::seed::profile::{self, Profile};
+use workriver::projects::{self, Approvals, Here, How, Model, NewProject, PageMachine};
+use workriver_chat::{Channel, Chat, Place};
+use workriver_store::Sqlite;
+use workriver_store::rusqlite::{self, OpenFlags};
+use workriver_unit::Backend;
+
+const EXE: &str = env!("CARGO_BIN_EXE_workriver-next");
+
+/// A port nothing listens on now, chosen by the system; never 47820.
+fn free_port() -> u16 {
+    loop {
+        let p = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if p != 47820 {
+            return p;
+        }
+    }
+}
+
+/// A `serve` process, held from its spawn: dropping it ends and reaps it, and never panics;
+/// once it served (or while it still runs) its sidecars and harnesses are ended first (the end
+/// file) and waited for, with its port. One that ended by itself (a refused start) is only
+/// reaped: the end file would end another daemon's agents. [`Serve::end`] is the same, and
+/// fails when anything is left.
+struct Serve {
+    child: Child,
+    data: PathBuf,
+    port: u16,
+    /// What it wrote to stderr, beside the data directory.
+    log: PathBuf,
+    serving: bool,
+    stopped: bool,
+}
+
+impl Serve {
+    /// `serve` on `data`, once it said it serves; or what it said when it ended first.
+    fn start(data: &Path) -> Result<Serve, String> {
+        Serve::on(data, free_port(), &[])
+    }
+
+    /// `serve` on `data` and `port` (0: the system's), with `env` beside `RUST_LOG`.
+    fn on(data: &Path, port: u16, env: &[(&str, &str)]) -> Result<Serve, String> {
+        let log = data.with_extension(format!("serve-{port}-{}.log", std::process::id()));
+        let mut cmd = Command::new(EXE);
+        cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").envs(env.iter().copied());
+        Serve::spawn(cmd, data, port, &log, Duration::from_secs(60))
+    }
+
+    /// `cmd`, which is to say "serving <data> on <addr>" within `deadline`. The guard holds the
+    /// child from its spawn: a deadline missed is a panic that still ends it.
+    fn spawn(mut cmd: Command, data: &Path, port: u16, log: &Path, deadline: Duration) -> Result<Serve, String> {
+        let child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(log).unwrap()).spawn().unwrap();
+        let mut s = Serve { child, data: data.to_path_buf(), port, log: log.to_path_buf(), serving: false, stopped: false };
+        let out = BufReader::new(s.child.stdout.take().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+        let until = Instant::now() + deadline;
+        loop {
+            if let Ok(line) = rx.recv_timeout(Duration::from_millis(50))
+                && line.starts_with("serving ")
+            {
+                s.serving = true;
+                // The port it serves on, the system's when it was given 0.
+                s.port = line.rsplit(':').next().and_then(|p| p.trim().parse().ok()).expect("serving names its address");
+                return Ok(s);
+            }
+            if let Some(status) = s.child.try_wait().unwrap() {
+                return Err(format!("{status}: {}", std::fs::read_to_string(&s.log).unwrap()));
+            }
+            assert!(Instant::now() < until, "serve did not start in time");
+        }
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap()
+    }
+}
+
+impl Serve {
+    /// Ends it, as dropping it does, and fails when a process of its directory is left or its
+    /// port still listens.
+    fn end(mut self) {
+        if let Err(e) = self.stop() {
+            panic!("{e}");
+        }
+    }
+
+    /// Ends and reaps the child, whatever else fails; once it served (or while it still runs)
+    /// ends its sidecars and harnesses first (the end file) and waits for them and its port.
+    /// What is left, or a listing that failed, is the error; it never panics. Run again, it
+    /// does nothing.
+    fn stop(&mut self) -> Result<(), String> {
+        if self.stopped {
+            return Ok(());
+        }
+        self.stopped = true;
+        let running = matches!(self.child.try_wait(), Ok(None));
+        let end = workriver::dev::end_file(&self.data);
+        if self.serving || running {
+            // A directory that is not there has no sidecar to end: not an error here.
+            let _ = std::fs::write(&end, b"");
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if !(self.serving || running) {
+            return Ok(());
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let r = loop {
+            let left = match listing(&self.data) {
+                Ok(left) => left,
+                Err(e) => break Err(e),
+            };
+            let open = self.port != 0 && listens(self.port);
+            if left.is_empty() && !open {
+                break Ok(());
+            }
+            if Instant::now() >= deadline {
+                break Err(format!("left after serve: {left:?}, listening on {}: {open}", self.port));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let _ = std::fs::remove_file(&end);
+        r
+    }
+}
+
+impl Drop for Serve {
+    fn drop(&mut self) {
+        if let Err(e) = self.stop() {
+            eprintln!("serve on {}: {e}", self.data.display());
+        }
+    }
+}
+
+/// The processes whose arguments or environment name `data` (a sidecar names its instance
+/// directory, a harness its end file): what a stopped daemon must not leave. A listing that
+/// fails is a failure, never an empty list.
+fn left(data: &Path) -> Vec<String> {
+    listing(data).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`left`], or why the processes could not be listed.
+fn listing(data: &Path) -> Result<Vec<String>, String> {
+    let out = Command::new("ps").args(["-E", "-axww", "-o", "pid=,command="]).output().map_err(|e| format!("ps cannot run: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err(format!("the processes cannot be listed: {} {}", out.status, String::from_utf8_lossy(&out.stderr)));
+    }
+    let me = std::process::id().to_string();
+    let needle = data.display().to_string();
+    Ok(String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.contains(&needle) && !l.contains(" ps ") && l.split_whitespace().next() != Some(me.as_str())).map(|l| l.chars().take(200).collect()).collect())
+}
+
+fn listens(port: u16) -> bool {
+    TcpListener::bind(("127.0.0.1", port)).is_err()
+}
+
+/// `seed`, and what it reported.
+fn seed(data: &Path, profile: &str, seed: u64) -> serde_json::Value {
+    let out = Command::new(EXE).args(["seed", "--data"]).arg(data).args(["--profile", profile, "--seed", &seed.to_string()]).output().unwrap();
+    assert!(out.status.success(), "seed {profile}: {}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A read-only connection to a data directory's store (while `serve` may be running).
+fn peek(data: &Path) -> rusqlite::Connection {
+    rusqlite::Connection::open_with_flags(data.join("workriver.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
+}
+
+fn one<T: rusqlite::types::FromSql>(c: &rusqlite::Connection, sql: &str) -> T {
+    c.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+/// The store of a stopped data directory, with the user's caller over `facts`.
+fn open(data: &Path) -> (workriver::ids::MachineId, Sqlite) {
+    let me = workriver::dev::machine_of(data).unwrap().expect("a data directory names its machine");
+    let b = Sqlite::open(&data.join("workriver.sqlite"), &me, &workriver::dev::schema()).unwrap();
+    (me, b)
+}
+
+fn user<'a>(b: &Sqlite, me: &workriver::ids::MachineId, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
+    let secret = access::standing(b, me, Standing::User).unwrap();
+    Caller::new(access::authenticate(b, secret.expose()).unwrap(), Connection::default(), facts)
+}
+
+/// A data directory not made yet: `serve` makes it.
+fn private(data: &Path) -> PathBuf {
+    data.join("data")
+}
+
+// ---- serve ------------------------------------------------------------------------------
+
+#[test]
+fn serve_holds_the_data_directory_and_a_second_serve_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    let first = Serve::start(&data).unwrap();
+    // The directory is the daemon's alone: private, and locked against a second daemon.
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&data).unwrap().permissions().mode() & 0o777, 0o700);
+    let second = Serve::start(&data).err().expect("a second serve on the same directory is refused");
+    assert!(second.contains("another daemon"), "{second}");
+    // The first still serves.
+    assert!(first.child.id() > 0 && listens(first.port));
+    first.end();
+    // Once it is stopped, the directory can be served again.
+    Serve::start(&data).unwrap().end();
+}
+
+#[test]
+fn a_new_directory_takes_the_page_machines_role() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    Serve::start(&data).unwrap().end();
+    let hub = {
+        let (me, b) = open(&data);
+        let hub = b.read(|v| projects::newest_hub(&b, v)).unwrap().expect("the page machine's role is taken");
+        assert_eq!(hub.machine, me, "this machine holds it");
+        assert_eq!(hub.how, How::First);
+        hub
+    };
+    // Served again, it keeps the role: no second claim.
+    Serve::start(&data).unwrap().end();
+    let (_, b) = open(&data);
+    let again = b.read(|v| projects::newest_hub(&b, v)).unwrap().unwrap();
+    assert_eq!((again.id, again.n), (hub.id, hub.n));
+    assert_eq!(one::<i64>(&peek(&data), "SELECT COUNT(*) FROM hub"), 1);
+}
+
+/// A project added by the user to a stopped data directory: its manager is what the daemon
+/// starts when it starts.
+fn add_project(data: &Path) {
+    let (me, b) = open(data);
+    let facts = TestFacts::default();
+    let user = user(&b, &me, &facts);
+    let hub = b.read(|v| projects::newest_hub(&b, v)).unwrap().unwrap();
+    let page = PageMachine { n: hub.n, machine: hub.machine };
+    let here = Here { me: me.clone(), service_runs: true, remembered: Box::new(move |_| Ok(Some(page.clone()))) };
+    let new = NewProject { title: "harbor".into(), manager: Model { harness: "claude".into(), model: None }, lead: Model { harness: "codex".into(), model: None }, approvals: Approvals::Ask };
+    projects::add_project(&b, &here, &user, &new).unwrap();
+}
+
+/// The manager's id, once its row is `idle`.
+fn manager_up(data: &Path, serve: &Serve) -> String {
+    let c = peek(data);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let row: Option<(String, String, Option<String>)> = c.query_row("SELECT id, state, start_error FROM agent WHERE role = 'manager'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok();
+        if let Some((id, state, _)) = &row
+            && state == "idle"
+        {
+            return id.clone();
+        }
+        if Instant::now() >= deadline {
+            panic!("the manager did not come up: {row:?}\n{}", serve.log());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_fake_agent_starts_and_its_sidecar_connects() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    Serve::start(&data).unwrap().end();
+    add_project(&data);
+    let serve = Serve::start(&data).unwrap();
+    let id = manager_up(&data, &serve);
+    // Its sidecar connected and wrote its output: the state it reported is in the file.
+    let output = data.join("agents").join(&id).join("output.sqlite");
+    let states: i64 = rusqlite::Connection::open_with_flags(&output, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap().query_row("SELECT COUNT(*) FROM event WHERE kind = 'state'", [], |r| r.get(0)).unwrap();
+    assert!(states > 0, "no state in {}", output.display());
+    serve.end();
+    assert!(left(&data).is_empty());
+}
+
+#[test]
+fn serve_on_port_0_tells_its_sidecars_the_port_it_took() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    Serve::start(&data).unwrap().end();
+    add_project(&data);
+    let serve = Serve::on(&data, 0, &[]).unwrap();
+    assert!(serve.port != 0 && listens(serve.port));
+    let id = manager_up(&data, &serve);
+    // The sidecar connected (the manager is up), to the port in its launch settings.
+    let launch = std::fs::read_to_string(data.join("agents").join(&id).join("launch.json")).unwrap();
+    assert!(launch.contains(&format!("127.0.0.1:{}/", serve.port)), "{launch}");
+}
+
+#[test]
+fn a_start_that_loses_the_directory_changes_nothing_in_it() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    // The directory's lock held, as a daemon holds it, and no machine named yet.
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
+    let held = std::fs::File::options().write(true).create(true).truncate(false).open(data.join("lock")).unwrap();
+    held.try_lock().unwrap();
+    let names = || -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    };
+    let refused = Serve::start(&data).err().expect("a second start is refused");
+    assert!(refused.contains("another daemon"), "{refused}");
+    let out = Command::new(EXE).args(["seed", "--data"]).arg(&data).args(["--profile", "demo"]).output().unwrap();
+    assert!(!out.status.success());
+    // Nothing written: no store, no machine named.
+    assert_eq!(names(), vec!["lock".to_string()]);
+    // Let go, the directory is served, and its machine named once.
+    drop(held);
+    Serve::start(&data).unwrap().end();
+    let me = workriver::dev::machine_of(&data).unwrap().expect("named");
+    Serve::start(&data).unwrap().end();
+    assert_eq!(workriver::dev::machine_of(&data).unwrap(), Some(me));
+}
+
+#[test]
+fn a_seeded_directory_moved_elsewhere_is_refused_with_one_line() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let moved = tmp.path().join("moved");
+    std::fs::rename(&data, &moved).unwrap();
+    // What the directory holds, each file with its size and time.
+    let held = || -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut v: Vec<_> = std::fs::read_dir(&moved).unwrap().map(|e| e.unwrap()).map(|e| { let m = e.metadata().unwrap(); (e.file_name().to_string_lossy().into_owned(), m.len(), m.modified().unwrap()) }).collect();
+        v.sort();
+        v
+    };
+    let before = held();
+    let port = free_port();
+    let refused = Serve::on(&moved, port, &[]).err().expect("a moved seeded directory is refused");
+    let line = refused.lines().filter(|l| l.contains("was seeded at")).collect::<Vec<_>>();
+    assert_eq!(line.len(), 1, "{refused}");
+    let made = std::fs::canonicalize(tmp.path()).unwrap().join("demo");
+    assert!(line[0].contains(&made.display().to_string()) && line[0].contains("used where it was made"), "{refused}");
+    // Nothing started, nothing listening, nothing written.
+    assert!(left(&moved).is_empty() && !listens(port));
+    assert_eq!(held(), before);
+    // Back where it was made, it serves.
+    std::fs::rename(&moved, &data).unwrap();
+    Serve::start(&data).unwrap().end();
+}
+
+#[test]
+fn a_serve_that_never_says_it_serves_is_ended_by_its_guard() {
+    // A child that lives and says nothing; its environment names the directory, as a
+    // daemon's children's do. Once with the directory there, once before it is made.
+    for made in [true, false] {
+        let tmp = TempDir::new().unwrap();
+        let data = tmp.path().join("quiet");
+        if made {
+            std::fs::create_dir(&data).unwrap();
+        }
+        let mut cmd = Command::new("/bin/sleep");
+        cmd.arg("30").env("QUIET_DATA", &data);
+        let log = tmp.path().join("quiet.log");
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, 0, &log, Duration::from_millis(300)).map(|_| ())));
+        assert!(r.is_err(), "the deadline is a failure");
+        assert!(left(&data).is_empty(), "made {made}: {:?}", left(&data));
+    }
+}
+
+#[test]
+fn the_process_list_sees_a_live_child() {
+    let tmp = TempDir::new().unwrap();
+    let named = tmp.path().join("child");
+    std::os::unix::fs::symlink("/bin/sleep", &named).unwrap();
+    let mut child = Command::new(&named).arg("15").spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let seen = left(tmp.path());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+}
+
+// ---- seed -------------------------------------------------------------------------------
+
+/// One value of a row, by its type: a row is a list of them, so no separator in a text can
+/// make two rows alike.
+#[derive(Debug, PartialEq)]
+enum Val {
+    Null,
+    Int(i64),
+    Real(u64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+/// Every synced row of a store (the tables with an owner), every row of every output file and
+/// the machine the directory names, ids and times included, each table's rows in the order of
+/// all their columns, under keys that cannot meet: `store/<table>`, `file/<agent>/<table>`,
+/// `machine-file`. The data directory's own path, which the records name (the agents' places
+/// are under it), is written `<data>`: two runs write two directories.
+fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
+    let at = data.display().to_string();
+    let dump = |c: &rusqlite::Connection, tables: &[String], prefix: &str, into: &mut BTreeMap<String, Vec<Vec<Val>>>| {
+        for t in tables {
+            let n = c.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{t}')"), [], |r| r.get::<_, i64>(0)).unwrap() as usize;
+            let order: Vec<String> = (1..=n).map(|i| i.to_string()).collect();
+            let mut st = c.prepare(&format!("SELECT * FROM \"{t}\" ORDER BY {}", order.join(","))).unwrap();
+            let rows = st
+                .query_map([], |r| {
+                    Ok((0..n)
+                        .map(|i| match r.get_ref(i).unwrap() {
+                            rusqlite::types::ValueRef::Null => Val::Null,
+                            rusqlite::types::ValueRef::Integer(v) => Val::Int(v),
+                            rusqlite::types::ValueRef::Real(v) => Val::Real(v.to_bits()),
+                            rusqlite::types::ValueRef::Text(v) => Val::Text(String::from_utf8_lossy(v).replace(&at, "<data>")),
+                            rusqlite::types::ValueRef::Blob(v) => Val::Blob(v.to_vec()),
+                        })
+                        .collect())
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            into.insert(format!("{prefix}{t}"), rows);
+        }
+    };
+    let mut out = BTreeMap::new();
+    let c = peek(data);
+    let synced: Vec<String> = c
+        .prepare("SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'owner') ORDER BY m.name")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(synced.len() > 20 && synced.iter().any(|t| t == "machine"), "{synced:?}");
+    dump(&c, &synced, "store/", &mut out);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path().join("output.sqlite")).collect();
+    files.sort();
+    for f in files {
+        let c = rusqlite::Connection::open_with_flags(&f, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        // Every table but `meta`, which holds the file's own identity (random, made by the
+        // sidecar crate's writer) and its format: not a row of the output.
+        let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'meta' ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        let name = f.parent().unwrap().file_name().unwrap().to_string_lossy().to_string();
+        dump(&c, &tables, &format!("file/{name}/"), &mut out);
+    }
+    out.insert("machine-file".into(), vec![vec![Val::Text(std::fs::read_to_string(data.join("machine")).unwrap())]]);
+    out
+}
+
+#[test]
+fn seed_twice_with_one_seed_generates_the_same_rows() {
+    let tmp = TempDir::new().unwrap();
+    let (a, b, c) = (tmp.path().join("a"), tmp.path().join("b"), tmp.path().join("c"));
+    seed(&a, "demo", 7);
+    seed(&b, "demo", 7);
+    seed(&c, "demo", 8);
+    let (ga, gb, gc) = (generated(&a), generated(&b), generated(&c));
+    let rows: usize = ga.values().map(Vec::len).sum();
+    assert!(rows > 1000 && ga.keys().any(|k| k.ends_with("/event")) && ga["store/machine"].len() == 2, "{rows} rows");
+    for (k, v) in &ga {
+        assert_eq!(Some(v), gb.get(k), "{k} differs between two runs of one seed");
+    }
+    assert_eq!(ga.len(), gb.len());
+    // The comparison can tell: another seed gives other rows.
+    assert_ne!(ga, gc);
+}
+
+#[test]
+fn the_comparison_of_two_runs_sees_one_changed_value_of_any_synced_table() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let before = generated(&data);
+    assert_eq!(before, generated(&data));
+    let writer = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    // A machine's name, the machine table being one of the synced ones like any other.
+    assert_eq!(writer.execute("UPDATE machine SET name = 'renamed' WHERE name = 'desk'", []).unwrap(), 1);
+    assert_ne!(before, generated(&data), "a machine's name changed");
+    // A text that would join two columns into the same words.
+    let after = generated(&data);
+    assert_eq!(writer.execute("UPDATE machine SET name = 'desk|x' WHERE name = 'renamed'", []).unwrap(), 1);
+    assert_ne!(after, generated(&data));
+}
+
+/// The shapes perf.md 1 asks of a profile, for A0's tables: the one check of a profile's
+/// shape, given the numbers to meet.
+struct Shape {
+    projects: usize,
+    machines: usize,
+    intents: usize,
+    lines: usize,
+    tasks: usize,
+    findings: usize,
+    messages: usize,
+    agents: usize,
+    /// The longest channel at least, then the next ones each over.
+    longest_channel: usize,
+    channels_over: (usize, usize),
+    longest_thread: usize,
+    threads_over: (usize, usize),
+    /// Hundredths of the messages that are 2 to 20 KB.
+    long_messages: usize,
+    live: usize,
+    live_agents: usize,
+    needing_you: usize,
+    /// Lines, tasks and findings of the largest intent.
+    large: Option<(usize, usize, usize)>,
+    /// The days from the first message to the last, at most.
+    days: u64,
+}
+
+/// The year of perf.md 1, its numbers written here: never read from the generator's profile.
+const YEAR: Shape = Shape {
+    projects: 6,
+    machines: 4,
+    intents: 1500,
+    lines: 3500,
+    tasks: 30_000,
+    findings: 45_000,
+    messages: 500_000,
+    agents: 12_000,
+    longest_channel: 60_000,
+    channels_over: (5, 10_000),
+    longest_thread: 800,
+    threads_over: (20, 300),
+    long_messages: 5,
+    live: 60,
+    live_agents: 200,
+    needing_you: 30,
+    large: Some((120, 1500, 4000)),
+    // 26 times today's two weeks.
+    days: 364,
+};
+
+impl Shape {
+    /// What a profile declares, as the generator's parameters say: for a profile perf.md gives
+    /// no numbers to (the year scaled down), whose check is only that the generator does what
+    /// it is asked, on the year's shapes. DERIVED from the profile under test, so it cannot
+    /// catch a change of the profile itself: [`YEAR`] does.
+    fn declared(p: &Profile) -> Shape {
+        Shape {
+            projects: p.projects,
+            machines: p.machines,
+            intents: p.intents,
+            lines: p.lines,
+            tasks: p.tasks,
+            findings: p.findings,
+            messages: p.messages,
+            agents: p.agents,
+            longest_channel: p.long_channels[0],
+            channels_over: (p.long_channels.len() - 1, p.long_channels[1..].iter().copied().min().unwrap_or(0).saturating_sub(1)),
+            longest_thread: p.long_threads[0],
+            threads_over: (p.long_threads.len() - 1, p.long_threads[1..].iter().copied().min().unwrap_or(0).saturating_sub(1)),
+            long_messages: p.long_messages,
+            live: p.live,
+            live_agents: p.live_agents,
+            needing_you: p.needing_you,
+            large: p.large,
+            days: p.days,
+        }
+    }
+}
+
+/// The counts and shapes of `want` in the seeded directory `data`.
+fn has_shape(data: &Path, want: &Shape) {
+    let c = peek(data);
+    let n = |sql: &str| one::<i64>(&c, sql) as usize;
+    let list = |sql: &str| -> Vec<usize> { c.prepare(sql).unwrap().query_map([], |r| r.get::<_, i64>(0)).unwrap().map(|x| x.unwrap() as usize).collect() };
+    // The counts.
+    assert_eq!(n("SELECT COUNT(*) FROM project"), want.projects);
+    assert_eq!(n("SELECT COUNT(*) FROM machine"), want.machines);
+    assert_eq!(n("SELECT COUNT(*) FROM intent"), want.intents);
+    assert_eq!(n("SELECT COUNT(*) FROM line"), want.lines);
+    assert_eq!(n("SELECT COUNT(*) FROM task"), want.tasks);
+    assert_eq!(n("SELECT COUNT(*) FROM finding"), want.findings);
+    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages);
+    assert_eq!(n("SELECT COUNT(*) FROM agent"), want.agents);
+    // Long channels and threads, the longest first.
+    let (more, over) = want.channels_over;
+    let channels = list(&format!("SELECT COUNT(*) AS k FROM chat_order WHERE intent_id <> '' AND thread_root = '' GROUP BY intent_id ORDER BY k DESC LIMIT {}", more + 1));
+    assert!(channels.len() == more + 1 && channels[0] >= want.longest_channel && channels[1..].iter().all(|k| *k > over), "channels {channels:?}");
+    let (more, over) = want.threads_over;
+    let threads = list(&format!("SELECT COUNT(*) AS k FROM chat_order WHERE thread_root <> '' GROUP BY thread_root ORDER BY k DESC LIMIT {}", more + 1));
+    assert!(threads.len() == more + 1 && threads[0] >= want.longest_thread && threads[1..].iter().all(|k| *k > over), "threads {threads:?}");
+    // Long messages (2 to 20 KB): their share, within a point.
+    let long = n("SELECT COUNT(*) FROM message WHERE length(text) BETWEEN 2048 AND 20480");
+    let share = long as f64 * 100.0 / want.messages as f64;
+    assert!((share - want.long_messages as f64).abs() <= 1.0, "{long} long messages: {share:.2}%");
+    // Many at once: the intents under way, on every machine they can be, the live agent rows,
+    // the intents with a gate waiting for the user.
+    assert_eq!(n("SELECT COUNT(*) FROM intent WHERE state = 'delegated'"), want.live);
+    assert_eq!(n("SELECT COUNT(DISTINCT machine_id) FROM intent WHERE state = 'delegated'"), want.live.min(want.machines));
+    assert_eq!(n("SELECT COUNT(*) FROM agent WHERE state <> 'closed'"), want.live_agents);
+    assert_eq!(n("SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'"), want.needing_you);
+    // The large intent.
+    if let Some(large) = want.large {
+        let have: (i64, i64, i64) = c
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM line l WHERE l.intent_id = i.id), (SELECT COUNT(*) FROM task t WHERE t.intent_id = i.id),
+                        (SELECT COUNT(*) FROM finding f JOIN task t ON t.id = f.task_id WHERE t.intent_id = i.id)
+                 FROM intent i ORDER BY 2 DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((have.0 as usize, have.1 as usize, have.2 as usize), large);
+    }
+    has_days(data, want.days);
+}
+
+/// The records span the profile's days: from the first message to the last, at most that
+/// many and more than nine tenths of them.
+fn has_days(data: &Path, days: u64) {
+    let c = peek(data);
+    let (first, last): (String, String) = c.query_row("SELECT MIN(created_at), MAX(created_at) FROM message", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    let t = |s: &str| humantime::parse_rfc3339(s).unwrap();
+    let span = t(&last).duration_since(t(&first)).unwrap().as_secs_f64() / 86_400.0;
+    assert!(span <= days as f64 && span > days as f64 * 0.9, "{span:.2} days from {first} to {last}, for {days}");
+}
+
+/// The year itself takes minutes in a release build and about an hour in a debug one: run it
+/// with `cargo test --release -p workriver --test dev -- --ignored seed_year_has_perfs_shapes`.
+/// The default suite runs the same generator and the same check on the year scaled down.
+#[test]
+#[ignore = "the year profile: run in a release build (see the comment)"]
+fn seed_year_has_perfs_shapes() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("year");
+    let report = seed(&data, "year", 1);
+    has_shape(&data, &YEAR);
+    eprintln!("year: {report}");
+}
+
+#[test]
+fn seed_year_scaled_down_has_perfs_shapes() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("year-10");
+    seed(&data, "year/10", 1);
+    has_shape(&data, &Shape::declared(&profile::named("year/10").unwrap()));
+}
+
+#[test]
+fn a_scale_that_cannot_keep_the_years_shapes_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("year-1500");
+    let out = Command::new(EXE).args(["seed", "--data"]).arg(&data).args(["--profile", "year/1500"]).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("year/1500"), "{} {said}", out.status);
+    // Refused before anything is made.
+    assert!(!data.exists());
+}
+
+#[test]
+fn every_seeded_row_is_in_its_writers_stream() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("small");
+    seed(&data, "small", 3);
+    let c = peek(&data);
+    let page: String = std::fs::read_to_string(data.join("machine")).unwrap();
+    // The team's machine of an intent; a row of a team's record must be on it.
+    let team = "(SELECT machine_id FROM intent WHERE id = x.intent_id)";
+    let of_task = "(SELECT i.machine_id FROM task t JOIN intent i ON i.id = t.intent_id WHERE t.id = x.task_id)";
+    let agent_side = "(SELECT CASE WHEN a.role = 'manager' THEN 'hub' ELSE a.owner END FROM agent a WHERE a.id = x.agent_id)";
+    // data.md 2, table by table: the stream each row must be in.
+    let rules: Vec<(&str, String)> = vec![
+        ("hub", "'hub'".into()),
+        ("machine", "'hub'".into()),
+        ("project", "'hub'".into()),
+        ("repository", "'hub'".into()),
+        ("project_machine", "'hub'".into()),
+        ("intent", "'hub'".into()),
+        ("todo", "'hub'".into()),
+        ("merge", "'hub'".into()),
+        ("chat_read", "'hub'".into()),
+        ("team", team.into()),
+        ("line", team.into()),
+        ("task", team.into()),
+        ("merge_request", team.into()),
+        ("note", team.into()),
+        ("task_dep", of_task.into()),
+        ("evidence", of_task.into()),
+        ("finding", of_task.into()),
+        ("merge_result", "(SELECT i.machine_id FROM merge_request r JOIN intent i ON i.id = r.intent_id WHERE r.id = x.request_id)".into()),
+        // Every agent's row, the manager's too, on the machine it runs on: a manager on the
+        // page machine, a team's agents on the team's machine.
+        ("agent", format!("CASE WHEN x.role = 'manager' THEN '{page}' ELSE {team} END")),
+        // A delivery to a manager on P, to a teamlead or worker on its machine; its tries
+        // with it.
+        ("delivery", format!("COALESCE({agent_side}, CASE WHEN x.recipient = 'manager' THEN 'hub' ELSE {team} END)")),
+        ("delivery_attempt", agent_side.into()),
+        // The project channel ordered by P, an intent's channel by its team's machine (P while
+        // it has none).
+        ("chat_order", format!("CASE WHEN x.intent_id = '' THEN 'hub' ELSE COALESCE({team}, 'hub') END")),
+        // A manager's or the user's words on P, a teamlead's or worker's on its machine, a
+        // system message in the stream of the record it shows.
+        (
+            "message",
+            format!(
+                "CASE WHEN x.author = 'human' THEN 'hub'
+                      WHEN x.author = 'system' THEN CASE WHEN x.record_kind IN ('merge', 'intent', '') THEN 'hub' ELSE {team} END
+                      ELSE (SELECT CASE WHEN a.role = 'manager' THEN 'hub' ELSE a.owner END FROM agent a WHERE a.id = x.author) END"
+            ),
+        ),
+        // The arrival numbers in the stream of the deliveries they number; what a side has
+        // arrived, by that side.
+        ("counter", "x.owner".into()),
+        ("delivery_seen", "x.owner".into()),
+        ("machine_harness", "x.machine_id".into()),
+        ("reminder", "x.owner".into()),
+    ];
+    let synced: Vec<String> = c
+        .prepare("SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'owner')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for t in &synced {
+        assert!(rules.iter().any(|(r, _)| r == t), "no writer rule for table {t}");
+    }
+    let mut checked = 0;
+    for (t, want) in &rules {
+        let rows = one::<i64>(&c, &format!("SELECT COUNT(*) FROM \"{t}\""));
+        let wrong: Vec<String> = c
+            .prepare(&format!("SELECT x.owner || ' <> ' || COALESCE({want}, 'NULL') FROM \"{t}\" x WHERE x.owner IS NOT {want} LIMIT 5"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(wrong.is_empty(), "{t}: rows in the wrong stream: {wrong:?}");
+        checked += rows;
+    }
+    // Both kinds of stream are written: P, the page machine's and the other machine's.
+    let owners: i64 = one(&c, "SELECT COUNT(DISTINCT owner) FROM message");
+    assert_eq!(owners, 3);
+    // Every row a machine's or P's: what the packets of each stream carried.
+    for stream in ["hub".to_string(), page.trim().to_string()] {
+        assert!(one::<i64>(&c, &format!("SELECT COUNT(*) FROM agent WHERE owner = '{stream}'")) + one::<i64>(&c, &format!("SELECT COUNT(*) FROM intent WHERE owner = '{stream}'")) > 0);
+    }
+    assert!(checked > 5000, "{checked}");
+    // Today's two weeks (perf.md 1).
+    has_days(&data, 14);
+}
+
+#[test]
+fn the_store_opens_what_seed_wrote() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 5);
+    // The owners' reads read it.
+    {
+        let (me, b) = open(&data);
+        let facts = TestFacts::default();
+        let user = user(&b, &me, &facts);
+        let projects = b.read(|v| Ok::<_, workriver_unit::Fault>(projects::open_projects(&b, v, &user))).unwrap().unwrap();
+        assert_eq!(projects.len(), 2);
+        let longest: String = one(&peek(&data), "SELECT intent_id FROM chat_order WHERE intent_id <> '' AND thread_root = '' GROUP BY intent_id ORDER BY COUNT(*) DESC LIMIT 1");
+        let intent = IntentId::parse(&longest).unwrap();
+        let shown = b.read(|v| workriver::work::intent(&b, v, &intent)).unwrap().expect("its intent");
+        assert_eq!(shown.id, intent);
+        let b = Arc::new(b);
+        let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+        let page = b
+            .read(|v| {
+                let scope = access::chat::scope(&*b, v, &user.principal(v).unwrap()).unwrap();
+                Ok::<_, workriver_unit::Fault>(chat.read(v, &scope, Place { channel: Channel::Intent(intent.clone()), root: None }, None, 50, scope.hub.clone()).unwrap())
+            })
+            .unwrap();
+        assert_eq!(page.messages.len(), 50);
+        assert!(page.older.is_some());
+    }
+    // The daemon opens it, and serves.
+    let serve = Serve::start(&data).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(listens(serve.port));
+    serve.end();
+}
+
+/// `seed` with the file mode mask `mask` in its process.
+fn seed_masked(data: &Path, profile: &str, seed: u64, mask: libc::mode_t) {
+    let mut cmd = Command::new(EXE);
+    cmd.args(["seed", "--data"]).arg(data).args(["--profile", profile, "--seed", &seed.to_string()]);
+    masked(&mut cmd, mask);
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "seed {profile}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn masked(cmd: &mut Command, mask: libc::mode_t) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: umask touches nothing but the child's own mask, and is safe after a fork.
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::umask(mask);
+            Ok(())
+        })
+    };
+}
+
+/// The agent rows not closed, grouped: (on this machine, role, state, generation, how many).
+fn agents_now(data: &Path) -> Vec<(bool, String, String, i64, i64)> {
+    let me = workriver::dev::machine_of(data).unwrap().unwrap();
+    let c = peek(data);
+    let mut st = c
+        .prepare("SELECT owner = ?1, role, state, generation, COUNT(*) FROM agent WHERE state <> 'closed' GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, 2, 3, 4")
+        .unwrap();
+    st.query_map([me.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(Result::unwrap).collect()
+}
+
+/// Every agent row whole, for telling whether any changed.
+fn agent_rows(data: &Path) -> Vec<Vec<Val>> {
+    let c = peek(data);
+    let n = c.query_row("SELECT COUNT(*) FROM pragma_table_info('agent')", [], |r| r.get::<_, i64>(0)).unwrap() as usize;
+    let mut st = c.prepare("SELECT * FROM agent ORDER BY id").unwrap();
+    st.query_map([], |r| {
+        Ok((0..n)
+            .map(|i| match r.get_ref(i).unwrap() {
+                rusqlite::types::ValueRef::Null => Val::Null,
+                rusqlite::types::ValueRef::Integer(v) => Val::Int(v),
+                rusqlite::types::ValueRef::Real(v) => Val::Real(v.to_bits()),
+                rusqlite::types::ValueRef::Text(v) => Val::Text(String::from_utf8_lossy(v).into_owned()),
+                rusqlite::types::ValueRef::Blob(v) => Val::Blob(v.to_vec()),
+            })
+            .collect())
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+/// What `serve` makes of the demo (`dev::seed::profile`, "After serve"): the page machine's
+/// managers and live teamleads started again as generation 2, one teamlead at work on the
+/// message its harness holds a turn open on, the others idle; its live workers stopped; the
+/// other machine's agents as that machine's stream left them (two teamleads idle, a worker
+/// working, one lost); twenty closed.
+fn after_serve_on_demo() -> Vec<(bool, String, String, i64, i64)> {
+    let row = |here: bool, role: &str, state: &str, generation: i64, n: i64| (here, role.to_string(), state.to_string(), generation, n);
+    vec![
+        row(true, "manager", "idle", 2, 2),
+        row(true, "teamlead", "idle", 2, 1),
+        row(true, "teamlead", "working", 2, 1),
+        row(true, "worker", "stopped", 1, 2),
+        row(false, "teamlead", "idle", 1, 2),
+        row(false, "worker", "lost", 1, 1),
+        row(false, "worker", "working", 1, 1),
+    ]
+}
+
+/// A seeded directory is a daemon's directory after it stopped: `serve` on it does what the
+/// product does at a start, and it succeeds, whatever the file mode mask the seed and the
+/// daemon ran with; then nothing changes.
+#[test]
+fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
+    for mask in [0o022, 0o077] {
+        let tmp = TempDir::new().unwrap();
+        let data = tmp.path().join("demo");
+        seed_masked(&data, "demo", 1, mask);
+        let mut cmd = Command::new(EXE);
+        let port = free_port();
+        cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string()]).env("RUST_LOG", "info");
+        masked(&mut cmd, mask);
+        let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+        // The states it comes to, once the agents started again have taken what waited for
+        // them (a second of no change to any row).
+        let want = after_serve_on_demo();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut rows = agent_rows(&data);
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let now = agent_rows(&data);
+            if now == rows && agents_now(&data) == want {
+                break;
+            }
+            rows = now;
+            assert!(Instant::now() < deadline, "mask {mask:o}: {:?}\n{}", agents_now(&data), serve.log());
+        }
+        assert_eq!(one::<i64>(&peek(&data), "SELECT COUNT(*) FROM agent WHERE state = 'closed'"), 20);
+        // Settled: no agent row changes for five seconds more, nothing is refused or retried.
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(rows == agent_rows(&data), "mask {mask:o}: an agent row changed\n{}", serve.log());
+        let log = serve.log();
+        assert!(!log.contains("WARN") && !log.contains("ERROR"), "mask {mask:o}:\n{log}");
+        // The daemon, and a sidecar and a harness for each of the four agents it started.
+        assert_eq!(left(&data).len(), 9, "{:?}", left(&data));
+        serve.end();
+    }
+}
+
+/// A seeded fact is written once and everything that shows it agrees: an agent's row and its
+/// output file tell the same generation, session and turns; the file has the kinds of
+/// sidecar.md 4.3 such a history has, a closed agent's its close; a closed agent's tokens are
+/// ended and its close carried out on the side that keeps its deliveries.
+#[test]
+fn an_agents_row_and_its_output_file_tell_one_history() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 2);
+    let c = peek(&data);
+    let mut files = 0;
+    let mut closed_files = 0;
+    for e in std::fs::read_dir(data.join("agents")).unwrap() {
+        let dir = e.unwrap().path();
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700, "{}", dir.display());
+        let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let (generation, session, turn, ended, state): (i64, String, i64, Option<i64>, String) =
+            c.query_row("SELECT generation, session, turn, ended_turn, state FROM agent WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap();
+        let f = rusqlite::Connection::open_with_flags(dir.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let q = |sql: &str| -> Vec<String> { f.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect() };
+        // One generation, the row's; launched in the row's session.
+        let gens: Vec<i64> = f.prepare("SELECT DISTINCT generation FROM event").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(gens, vec![generation]);
+        assert_eq!(q("SELECT json_extract(body, '$.session') FROM event WHERE kind = 'launch'"), vec![session.clone()]);
+        assert_eq!(q("SELECT json_extract(body, '$.session') FROM event WHERE kind = 'state' ORDER BY seq LIMIT 1"), vec![session]);
+        // Its turns: the last started is the row's turn, the last ended its ended turn.
+        let last: i64 = f.query_row("SELECT MAX(turn) FROM event WHERE kind = 'turn'", [], |r| r.get(0)).unwrap();
+        let last_ended: Option<i64> = f.query_row("SELECT MAX(turn) FROM event WHERE kind = 'turn' AND json_extract(body, '$.phase') = 'ended'", [], |r| r.get(0)).unwrap();
+        assert_eq!((last, last_ended), (turn, ended), "agent {id}");
+        // The kinds of such a history.
+        let kinds = q("SELECT DISTINCT kind FROM event ORDER BY kind");
+        for k in ["launch", "state", "prompt", "outcome", "turn", "reasoning", "delta", "message", "used", "tool", "notice", "compacted", "frame", "other"] {
+            assert!(kinds.iter().any(|x| x == k), "agent {id}: no {k} in {kinds:?}");
+        }
+        // Each ended turn with its usage and whole diff; a file's change with its diff.
+        assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM event WHERE kind = 'turn' AND json_extract(body, '$.phase') = 'ended' AND (json_extract(body, '$.diff') IS NULL OR json_extract(body, '$.usage') IS NULL)"), 0);
+        assert!(one::<i64>(&f, "SELECT COUNT(*) FROM event WHERE kind = 'tool' AND json_extract(body, '$.tool') = 'file' AND json_extract(body, '$.diff') IS NOT NULL") > 0);
+        // Each prompt's action has its outcome's row.
+        assert_eq!(one::<i64>(&f, "SELECT COUNT(*) FROM action a WHERE a.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM event e WHERE e.seq = a.seq AND e.kind = 'outcome')"), 0);
+        // How it ended.
+        let end = q("SELECT kind FROM event ORDER BY seq DESC LIMIT 1").remove(0);
+        match state.as_str() {
+            "closed" => {
+                closed_files += 1;
+                assert_eq!(end, "closed", "agent {id}");
+                // Its close: the action's outcome is the closed row, and the close's delivery
+                // is carried out on the side that keeps it.
+                let action: String = f.query_row("SELECT a.id FROM action a JOIN event e ON e.seq = a.seq WHERE a.kind = 'close' AND e.kind = 'closed'", [], |r| r.get(0)).unwrap();
+                let thing = action.strip_prefix("close:").unwrap();
+                assert_eq!(one::<String>(&c, &format!("SELECT state FROM delivery WHERE thing_id = '{thing}' AND agent_id = '{id}' AND kind = 'close'")), "effect");
+            }
+            "stopped" => assert_eq!(end, "stopped", "agent {id}"),
+            _ => assert!(end == "state" || end == "used" || end == "delta", "agent {id} {state}: ends with {end}"),
+        }
+        files += 1;
+    }
+    assert!(files >= 7 && closed_files >= 1, "{files} files, {closed_files} closed");
+    // A closed agent's tokens are ended, as its close ended them.
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed' AND t.ended_at IS NULL"), 0);
+    assert!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed'") > 0);
+}

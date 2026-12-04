@@ -30,6 +30,8 @@ session 特性会运行 bindgen）。在 Ubuntu 24.04 上验证过的做法：
 托管 agent 的测试要求运行它们的进程的会话首进程（session leader）在测试期间一直活着：host 会拒绝会话首进程
 已经不在的调用方。在终端前台跑是一种办法；从一个随后就退出的 shell 里用 `nohup … &` 或 `setsid` 启动则不行，
 那样 hosted 测试会报 “Connection reset by peer”，hosted 服务的测试则表现为启动一直没有就绪。
+整轮测试跑的是缩小后的生成器 year 数据集；完整的 year 要用 release 构建跑：
+`cargo test --release -p workriver --test dev -- --ignored seed_year_has_perfs_shapes`。
 
 二进制文件在 `target/release/workriver`。我们不替你安装，下面任选一种：
 
