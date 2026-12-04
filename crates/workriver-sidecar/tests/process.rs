@@ -185,6 +185,14 @@ impl Started {
         Started { child, dir: Some(dir.to_path_buf()), harness: None }
     }
 
+    /// A sidecar started where another holds the lock, to be refused it: it makes no harness,
+    /// and the directory's `harness.json` and stop channel are the owner's, so its guard takes
+    /// nothing of the directory and ends its own child alone.
+    fn refused(mut self) -> Started {
+        self.dir = None;
+        self
+    }
+
     /// Takes the harness as `harness.json` names it, the record of the sidecar that made it,
     /// written while it held it: checked gone after the test, never signalled. No file: no
     /// harness was made yet. A file that cannot be read or makes no sense: a process the
@@ -627,13 +635,16 @@ fn a_sidecar_takes_its_lock_once_and_only_its_own() {
         let mut first = i.spawn(None);
         bind(&mut d, vec![]);
         up(&mut d);
-        let harness = i.harness_pid().expect("the owner's harness");
-        let mut second = i.spawn(None);
+        let (harness, start) = i.harness().expect("the owner's harness");
+        let mut second = i.spawn(None).refused();
         assert_eq!(exits(&mut second, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LOCKED));
         assert_eq!(d.connections(), 1);
-        // The refused one is let go while the owner runs: the owner's harness is not its.
+        // The refused one is let go while the owner runs: the owner's harness is not its. Alive
+        // by its identity and not exited (a harness that exited and is not reaped yet is no
+        // live one).
         drop(second);
-        assert!(alive(harness), "the refused sidecar's guard ended the owner's harness");
+        let runs = System.row(harness).ok().flatten().is_some_and(|r| r.start == start && !r.exited);
+        assert!(runs, "the refused sidecar's guard ended the owner's harness");
         kill(&mut first, libc::SIGTERM);
         assert_eq!(exits(&mut first, WAIT).and_then(|s| s.code()), Some(0));
     }
