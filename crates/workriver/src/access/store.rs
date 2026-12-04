@@ -62,6 +62,10 @@ pub trait AccessStore: Backend {
     /// Ends the live session token with this secret, with `reason`: whether there was one.
     fn end_session(&self, unit: &mut Self::Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault>;
 
+    /// Ends every live session token, with `reason` (a daemon's start: a session lives no
+    /// longer than the instance that issued it). Returns how many ended.
+    fn end_sessions(&self, unit: &mut Self::Unit<'_>, reason: &str) -> Result<usize, Fault>;
+
     /// Calls `f` after every committed change to tokens, outside the unit.
     fn watch(&self, f: Box<dyn Fn(AccessChanged) + Send + Sync>);
 }

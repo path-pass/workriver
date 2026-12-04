@@ -64,8 +64,19 @@ enum Cmd {
     Host { dir: PathBuf },
 }
 
+/// The log, as `RUST_LOG` asks, never with an HTTP client's own lines: what a client logs of a
+/// request or an answer at any level would carry the user's token or a code (rule 2).
+fn log() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::{EnvFilter, Layer, filter};
+    let no_client = filter::filter_fn(|m| !(m.target().starts_with("ureq") || m.target().starts_with("hyper") || m.target().starts_with("httparse")));
+    let layer = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(EnvFilter::from_default_env()).with_filter(no_client);
+    let _ = tracing_subscriber::registry().with(layer).try_init();
+}
+
 fn main() {
-    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).try_init();
+    log();
     if std::env::args().nth(1).as_deref() == Some("--fake-harness") {
         std::process::exit(dev::fake_harness());
     }
@@ -92,9 +103,18 @@ fn main() {
                 println!("{address}");
                 0
             }
+            // The browser opens a page of the private directory that sends it on to the
+            // address: the code is never an argument of a process (rule 2).
             Ok(address) => {
                 let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-                match std::process::Command::new(opener).arg(&address).status() {
+                let page = match dev::user::opener_page(&data, &address) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("{e:#}");
+                        std::process::exit(1);
+                    }
+                };
+                match std::process::Command::new(opener).arg(&page).status() {
                     Ok(s) if s.success() => 0,
                     _ => {
                         eprintln!("the browser could not be opened; run again with --print and open the address yourself");

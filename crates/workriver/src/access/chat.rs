@@ -37,7 +37,8 @@ impl From<wc::Error> for Error {
     fn from(e: wc::Error) -> Error {
         match e {
             wc::Error::Fault(f) => Error::Fault(f),
-            wc::Error::Refused(r @ Refusal::OutOfScope) => Error::NotAllowed(why(&r)),
+            // What chat's scope does not hold is R14's refusal: the refusal names its row.
+            wc::Error::Refused(r @ Refusal::OutOfScope) => Error::NotAllowed(why(&r).with("row", "R14")),
             wc::Error::Refused(r @ (Refusal::NoSuchMessage | Refusal::NotHere)) => Error::Missing(why(&r)),
             wc::Error::Refused(r) => Error::Invalid(why(&r)),
         }

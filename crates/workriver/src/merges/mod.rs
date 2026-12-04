@@ -571,22 +571,21 @@ pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'
     Ok(Page { items: views(b, view, page.items.into_iter().map(|(r, m, _)| (r, m)).collect())?, next: page.next })
 }
 
-/// Where a reading of [`of_project`] stands: after a request of an intent at its place in
-/// rank order (rank, number, id), of the intents ranked by `epoch` when the reading began.
+/// Where a reading of [`of_project`] stands: after a request, by its intent's rank and its own
+/// id, among the intents ranked by `epoch` when the reading began. The key is whole: it does
+/// not name the intent, so a request moved or removed since leaves the reading where it was.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectAt {
     pub rank: i64,
-    pub intent_no: i64,
-    pub intent: IntentId,
     pub request: MergeRequestId,
     pub epoch: i64,
 }
 
-/// R9 every merge request of a project in one order (page.md 21.2, the page's merges): by
-/// its intent's rank (then the intent's number and id), then by request id, queued or not;
-/// never the order of the queue. Those after `at`. An intent ranked or made after the
-/// reading began is left out of the rest of it, and the rest of the intent it stands in is
-/// read only while that intent keeps its place (`work::Page` 4).
+/// R9 every merge request of a project in one order (page.md 14.1 and 21.2, the page's
+/// merges): by its intent's rank, then by request id, queued or not; never the order of the
+/// queue. Requests of intents of equal rank are one run by request id (the page groups them by
+/// intent itself, section 6.1). Those after `at`. An intent ranked or made after the reading
+/// began is left out of the rest of it (`work::Page` 4).
 pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&ProjectAt>, limit: u32) -> Result<Page<MergeView, ProjectAt>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadMerges, &Target::project(project))?;
@@ -597,29 +596,36 @@ pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Cal
         None => work::rank_epoch(b, view)?,
     };
     let mut rows: Vec<(MergeRequest, ProjectAt)> = Vec::new();
-    let place = |i: (i64, i64, &IntentId), r: &MergeRequest| ProjectAt { rank: i.0, intent_no: i.1, intent: i.2.clone(), request: r.id.clone(), epoch };
-    if let Some(a) = at {
-        let unmoved = work::intent(b, view, &a.intent)?.is_some_and(|i| i.ranked <= epoch && &i.project == project && i.rank == a.rank);
-        if unmoved {
-            for r in b.requests_page(O, view, &a.intent, Some(&a.request), want as u32)? {
-                let pl = place((a.rank, a.intent_no, &a.intent), &r);
-                rows.push((r, pl));
-            }
-        }
-    }
-    let mut after = at.map(|a| (a.rank, a.intent_no, a.intent.clone()));
-    while rows.len() < want {
-        let intents = work::ranked_intents(b, view, project, after.as_ref().map(|(r, n, i)| (*r, *n, i)), epoch, INTENTS_AT_ONCE)?;
-        let Some(last) = intents.last() else { break };
-        after = Some((last.rank, last.no, last.id.clone()));
-        for i in intents {
-            for r in b.requests_page(O, view, &i.id, None, (want - rows.len()) as u32)? {
-                let pl = place((i.rank, i.no, &i.id), &r);
-                rows.push((r, pl));
-            }
-            if rows.len() == want {
+    // The intents in rank order, a rank's whole group at a time: the first group is the
+    // position's own rank (those after its request), then each rank after it.
+    // Every intent of the position's rank and above: after the last place of the rank below
+    // (no intent's number is the largest integer, so the id there is never compared).
+    let mut after: Option<(i64, i64, IntentId)> = at.and_then(|a| a.rank.checked_sub(1)).map(|r| (r, i64::MAX, IntentId::parse("ffffffff-ffff-ffff-ffff-ffffffffffff").expect("a canonical id")));
+    let mut pending: Vec<work::Intent> = Vec::new();
+    'ranks: while rows.len() < want {
+        // One rank's intents, read in batches until the rank changes or none is left.
+        let mut group: Vec<work::Intent> = std::mem::take(&mut pending);
+        loop {
+            let rank = group.first().map(|i| i.rank);
+            if rank.is_some() && group.last().map(|i| i.rank) != rank {
+                pending = group.split_off(group.iter().position(|i| Some(i.rank) != rank).expect("a rank that changed"));
                 break;
             }
+            let intents = work::ranked_intents(b, view, project, after.as_ref().map(|(r, n, i)| (*r, *n, i)), epoch, INTENTS_AT_ONCE)?;
+            let Some(last) = intents.last() else { break };
+            after = Some((last.rank, last.no, last.id.clone()));
+            group.extend(intents);
+        }
+        let Some(rank) = group.first().map(|i| i.rank) else { break 'ranks };
+        let from = at.filter(|a| a.rank == rank).map(|a| &a.request);
+        let mut run: Vec<MergeRequest> = Vec::new();
+        for i in &group {
+            run.extend(b.requests_page(O, view, &i.id, from, (want - rows.len()) as u32)?);
+        }
+        run.sort_by(|x, y| x.id.cmp(&y.id));
+        for r in run.into_iter().take(want - rows.len()) {
+            let place = ProjectAt { rank, request: r.id.clone(), epoch };
+            rows.push((r, place));
         }
     }
     let page = Page::cut(rows, limit, |(_, place)| place.clone());

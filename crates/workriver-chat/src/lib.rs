@@ -296,8 +296,15 @@ impl<B: ChatStore> Chat<B> {
         Ok(())
     }
 
+    /// The side [`Chat::mark_read`]'s unit is opened for: the read positions (`chat_read`)
+    /// are the project stream's (P), written on the page machine. The caller asks chat, never
+    /// works it out.
+    pub fn read_positions_side(&self) -> Side {
+        Side::Project
+    }
+
     /// Moves the user's read position of a place (chat.md 3.3), under the page machine the
-    /// page was loaded under.
+    /// page was loaded under, in a unit opened for [`Chat::read_positions_side`].
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos, hub: Hub) -> Result<()> {
         if scope.who != Who::Human {
             return refuse(Refusal::NotTheUser);

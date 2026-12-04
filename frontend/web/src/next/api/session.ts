@@ -7,6 +7,11 @@
 /** Where the session's token is kept: this origin's own storage. */
 export const TOKEN_KEY = 'workriver.session'
 
+/** Whether the fragment is a sign-in fragment (`#code=…`), with a code or not. */
+export function isSignIn(hash: string): boolean {
+  return hash.startsWith('#code=')
+}
+
 /** The one-time code in a fragment `#code=<64 hex>`, if there is one. */
 export function codeIn(hash: string): string | null {
   const m = /^#code=([0-9a-f]{64})$/.exec(hash)
@@ -28,13 +33,14 @@ export interface Deps {
 }
 
 /**
- * The session's token: the one a code in the address is exchanged for (the fragment is taken
- * out of the address first, whatever the exchange answers), else the one kept. None when
- * there is neither, or the exchange is refused: the page then shows its sign-in page.
+ * The session's token: the one a code in the address is exchanged for (a sign-in fragment is
+ * taken out of the address first, whatever the exchange answers; any other fragment, such as
+ * a message's anchor, stays), else the one kept. None when there is neither, or the exchange
+ * is refused: the page then shows its sign-in page.
  */
 export async function startSession(d: Deps): Promise<string | null> {
   const code = codeIn(d.location.hash)
-  if (d.location.hash) d.replace(d.location.pathname + d.location.search)
+  if (isSignIn(d.location.hash)) d.replace(d.location.pathname + d.location.search)
   if (code) {
     const r = await d.fetch('/api/sign-in', {
       method: 'POST',

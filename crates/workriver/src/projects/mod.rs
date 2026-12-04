@@ -420,6 +420,18 @@ pub fn approvals_for<B: ProjectsStore>(b: &B, view: &B::View<'_>, project: &Proj
     Ok(b.machine_approvals(view, project, machine)?.unwrap_or(p.approvals))
 }
 
+/// R2 a project's approval mode on `machine`, as the project's page shows it: the override
+/// stored for that machine (none when the machine follows the project's own), and the mode it
+/// comes to. W4's receipt: a later change of the project's mode reaches the machine exactly
+/// when `set` is none.
+pub fn machine_approvals<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, machine: &MachineId) -> Result<(Option<Approvals>, Approvals), Error> {
+    let p = caller.principal(view)?;
+    let proj = found("project", project, b.project(view, project)?)?;
+    authorize(&p, Action::ReadProject, &Target::project(project))?;
+    let set = b.machine_approvals(view, project, machine)?;
+    Ok((set, set.unwrap_or(proj.approvals)))
+}
+
 /// L1 `machine route`: the user, on this machine, sets how it reaches a machine known here.
 /// A local record: this machine's side.
 pub fn set_route<B: ProjectsStore>(b: &B, here: &Here<B>, caller: &Caller<'_, B>, machine: &MachineId, ssh: &str) -> Result<(), Error> {
@@ -566,6 +578,12 @@ pub fn repositories<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller
 pub fn machines<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>) -> Result<Vec<Machine>, Error> {
     authorize(&caller.principal(view)?, Action::ReadMachines, &Target::none())?;
     Ok(b.machines(view)?)
+}
+
+/// R3 one machine (a write's receipt reads only the row it wrote).
+pub fn show_machine<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &MachineId) -> Result<Machine, Error> {
+    authorize(&caller.principal(view)?, Action::ReadMachines, &Target::none())?;
+    found("machine", id, b.machine(view, id)?)
 }
 
 /// R21 a project's to-dos, a page at a time in the order they were written: those after

@@ -104,6 +104,10 @@ impl AccessStore for Sqlite {
         Ok(n == 1)
     }
 
+    fn end_sessions(&self, unit: &mut Unit<'_>, reason: &str) -> Result<usize, Fault> {
+        unit.conn().execute(&format!("UPDATE token SET ended_at = {NOW}, end_reason = ?1 WHERE kind = 'session' AND ended_at IS NULL"), [reason]).map_err(fault)
+    }
+
     fn watch(&self, f: Box<dyn Fn(AccessChanged) + Send + Sync>) {
         self.on_commit(move |tables| {
             if let Some(notice) = notice(tables) {

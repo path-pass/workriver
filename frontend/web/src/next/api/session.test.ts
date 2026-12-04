@@ -42,6 +42,21 @@ describe('the sign-in exchange', () => {
     expect(t.replaced).toEqual(['/projects?x=1'])
   })
 
+  it('keeps an ordinary anchor: only a sign-in fragment is taken out', async () => {
+    const t = deps('#m-0193a000-0000-7000-8000-00000000000a', null)
+    t.store.set(TOKEN_KEY, 'K')
+    expect(await startSession(t.d)).toBe('K')
+    expect(t.replaced).toEqual([])
+    expect(t.posted).toEqual([])
+  })
+
+  it('takes out a sign-in fragment that holds no code too', async () => {
+    const t = deps('#code=not-one', null)
+    expect(await startSession(t.d)).toBeNull()
+    expect(t.replaced).toEqual(['/projects?x=1'])
+    expect(t.posted).toEqual([])
+  })
+
   it('with no code, the kept token and no request', async () => {
     const t = deps('', null)
     t.store.set(TOKEN_KEY, 'K')

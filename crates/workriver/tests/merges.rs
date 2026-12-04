@@ -484,3 +484,32 @@ fn a_projects_requests_are_by_rank_then_request_queued_or_not() {
     not_allowed(w.n.b.read(|v| merges::of_project(w.n.b, v, &high.tl, &w.project, None, 50)));
     assert!(w.n.b.read(|v| merges::of_project(w.n.b, v, &w.user, &w.project, None, 50)).is_ok());
 }
+
+/// The table's merges row at equal ranks: by the request's id, whichever intent it is of, and
+/// so across pages of any size.
+#[test]
+fn at_equal_ranks_requests_are_by_their_id() {
+    let w = World::new();
+    let x = w.team("x");
+    let y = w.team("y");
+    w.work().rank_intent(&w.mc, &x.intent, 5).unwrap();
+    w.work().rank_intent(&w.mc, &y.intent, 5).unwrap();
+    let x1 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x1", "x1").unwrap();
+    let y1 = w.merges().request(&y.tl, &closed_line(&w, &y, &w.remote), "y1", "y1").unwrap();
+    let x2 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x2", "x2").unwrap();
+    let mut want = vec![x1, y1, x2];
+    want.sort();
+    for limit in [1, 2, 50] {
+        let mut seen = Vec::new();
+        let mut at = None;
+        loop {
+            let page = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project, at.as_ref(), limit)).unwrap();
+            seen.extend(page.items.into_iter().map(|v| v.request.id));
+            match page.next {
+                Some(next) => at = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(seen, want, "{limit} a page");
+    }
+}

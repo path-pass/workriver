@@ -1,16 +1,24 @@
 //! The records as the API answers them, and paging on the wire (page.md 21.2 rule 4, code.md
 //! 4.6): a list is `{ items, next }`, `next` a position the next request gives back as it is
-//! (opaque: the key of the last row, written as text) and absent at the end; a limit is
-//! clamped to the read's bound.
+//! and absent at the end; a limit is clamped to the read's bound.
+//!
+//! **A position names its list, its place and what it was read under** (rule 4): the list
+//! (`tasks`, `sidebar`, …), the place the list is of (an intent, a project, a conversation
+//! and the page machine it was read under), and the key of the last row, whole (never an id
+//! the service looks up again, which a removed row would turn into a restart). Given to
+//! another list or place, or not one this service wrote, it is the invalid-position refusal
+//! (`http.bad_position`, 422): never a restart and never a panic.
 
 use serde_json::{Value, json};
 
 use super::answer::Refusal;
 use crate::agents::{Agent, By};
-use crate::ids::{IntentId, MergeRequestId, TaskId};
-use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Showing, Way};
-use crate::projects::{Machine, Model, ProjectView, Repository, Source};
-use crate::work::{Evidence, Finding, Intent, IntentAt, Line, Note, Page, TaskDetail, Team};
+use crate::ids::{EvidenceId, FindingId, IntentId, MergeRequestId, NoteId, ProjectId, TaskId};
+use crate::merges::{MergeResult, MergeView, Outcome, ProjectAt, RequestState, Shows, Showing, Way};
+use crate::agents::Harness;
+use crate::projects::{Model, ProjectView, Repository, Source};
+use crate::views::{AgentParts, MachineParts, MessageParts};
+use crate::work::{Evidence, Finding, FindingAt, Intent, IntentAt, Line, Note, Page, TaskDetail, Team};
 
 /// A unit-like enum's name as the wire spells it: its variant in snake case.
 pub fn word<T: std::fmt::Debug>(t: &T) -> String {
@@ -34,33 +42,66 @@ pub fn limit(asked: Option<u32>, most: u32) -> u32 {
     asked.unwrap_or(most).clamp(1, most)
 }
 
-/// A position written as text: its parts as a JSON array, hex-encoded, so that the reader
-/// passes it back as it is and works nothing out of it.
-pub fn position(parts: Value) -> String {
-    parts.to_string().bytes().map(|b| format!("{b:02x}")).collect()
+/// The refusal of a position this service did not give for this list and place.
+pub fn bad_position() -> Refusal {
+    Refusal::invalid("http.bad_position", "not a position this service gave for this list")
 }
 
-/// A position given back: its parts, or a refusal of a position this service did not make.
-pub fn parts(text: &str) -> Result<Vec<Value>, Refusal> {
-    let bad = || Refusal::invalid("http.bad_position", "not a position this service gave");
-    if !text.len().is_multiple_of(2) || text.len() > 4096 {
-        return Err(bad());
+/// A position written as text: its list, its place and the key of its last row as a JSON
+/// array, hex-encoded, so that the reader passes it back as it is and works nothing out of it.
+pub fn position(list: &str, place: &str, key: Value) -> String {
+    json!([list, place, key]).to_string().bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The longest position read: no list's key comes near it.
+const MOST_POSITION: usize = 4096;
+
+/// The value of one hex digit, of a byte (never of a character: text that is not ASCII is
+/// bytes like any other, and refused).
+fn hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
     }
-    let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();
-    let json: Value = bytes.and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(bad)?;
+}
+
+/// The key of a position given back for `list` and `place`, or the invalid-position refusal:
+/// for one of another list or place, and for bytes this service did not write.
+pub fn key(text: &str, list: &str, place: &str) -> Result<Value, Refusal> {
+    let raw = text.as_bytes();
+    if raw.is_empty() || !raw.len().is_multiple_of(2) || raw.len() > MOST_POSITION {
+        return Err(bad_position());
+    }
+    let bytes: Option<Vec<u8>> = raw.as_chunks::<2>().0.iter().map(|[h, l]| Some(hex_digit(*h)? << 4 | hex_digit(*l)?)).collect();
+    let json: Value = bytes.and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(bad_position)?;
     match json {
-        Value::Array(a) => Ok(a),
-        _ => Err(bad()),
+        Value::Array(mut a) if a.len() == 3 && a[0] == list && a[1] == place => Ok(a.remove(2)),
+        _ => Err(bad_position()),
     }
 }
 
-/// The parts of a position as `n` values of the expected kinds, or the refusal.
-pub fn int(v: &Value) -> Result<i64, Refusal> {
-    v.as_i64().ok_or_else(|| Refusal::invalid("http.bad_position", "not a position this service gave"))
+/// The key of a position as `N` parts, for `list` and `place`.
+pub fn parts<const N: usize>(text: &str, list: &str, place: &str) -> Result<[Value; N], Refusal> {
+    match key(text, list, place)? {
+        Value::Array(a) => a.try_into().map_err(|_| bad_position()),
+        _ => Err(bad_position()),
+    }
 }
 
+/// A part of a key: a number, or the refusal.
+pub fn int(v: &Value) -> Result<i64, Refusal> {
+    v.as_i64().ok_or_else(bad_position)
+}
+
+/// A part of a key: text, or the refusal.
 pub fn text(v: &Value) -> Result<&str, Refusal> {
-    v.as_str().ok_or_else(|| Refusal::invalid("http.bad_position", "not a position this service gave"))
+    v.as_str().ok_or_else(bad_position)
+}
+
+/// An id that is a part of a key: one of the kind, or the invalid-position refusal.
+pub fn key_id<T, E>(v: &Value, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, Refusal> {
+    parse(text(v)?).map_err(|_| bad_position())
 }
 
 /// An id parsed from a path, a query or a position.
@@ -76,24 +117,54 @@ pub fn page(items: Vec<Value>, next: Option<String>) -> Value {
     }
 }
 
-pub fn intent_at(a: &IntentAt) -> String {
-    position(json!([a.rank, a.no, a.id.as_str(), a.epoch]))
+/// A position in a project's intents: `list` is `sidebar` (under way) or `ended`.
+pub fn intent_at(list: &str, project: &ProjectId, a: &IntentAt) -> String {
+    position(list, project.as_str(), json!([a.rank, a.no, a.id.as_str(), a.epoch]))
 }
 
-pub fn intent_at_of(text: &str) -> Result<IntentAt, Refusal> {
-    let p = parts(text)?;
-    let [rank, no, id_, epoch] = p.as_slice() else { return Err(Refusal::invalid("http.bad_position", "not a position this service gave")) };
-    Ok(IntentAt { rank: int(rank)?, no: int(no)?, id: id(self::text(id_)?, IntentId::parse, "intent id")?, epoch: int(epoch)? })
+pub fn intent_at_of(text: &str, list: &str, project: &ProjectId) -> Result<IntentAt, Refusal> {
+    let [rank, no, id_, epoch] = parts(text, list, project.as_str())?;
+    Ok(IntentAt { rank: int(&rank)?, no: int(&no)?, id: key_id(&id_, IntentId::parse)?, epoch: int(&epoch)? })
 }
 
-pub fn task_at(a: &(i64, TaskId)) -> String {
-    position(json!([a.0, a.1.as_str()]))
+/// A position in an intent's tasks.
+pub fn task_at(intent: &IntentId, a: &(i64, TaskId)) -> String {
+    position("tasks", intent.as_str(), json!([a.0, a.1.as_str()]))
 }
 
-pub fn task_at_of(text: &str) -> Result<(i64, TaskId), Refusal> {
-    let p = parts(text)?;
-    let [no, id_] = p.as_slice() else { return Err(Refusal::invalid("http.bad_position", "not a position this service gave")) };
-    Ok((int(no)?, id(self::text(id_)?, TaskId::parse, "task id")?))
+pub fn task_at_of(text: &str, intent: &IntentId) -> Result<(i64, TaskId), Refusal> {
+    let [no, id_] = parts(text, "tasks", intent.as_str())?;
+    Ok((int(&no)?, key_id(&id_, TaskId::parse)?))
+}
+
+/// A position in a task's findings.
+pub fn finding_at(task: &TaskId, a: &FindingAt) -> String {
+    position("findings", task.as_str(), json!([a.0, a.1.as_str()]))
+}
+
+pub fn finding_at_of(text: &str, task: &TaskId) -> Result<FindingAt, Refusal> {
+    let [no, id_] = parts(text, "findings", task.as_str())?;
+    Ok((int(&no)?, key_id(&id_, FindingId::parse)?))
+}
+
+/// A position in a task's evidence.
+pub fn evidence_at(task: &TaskId, a: &EvidenceId) -> String {
+    position("evidence", task.as_str(), json!([a.as_str()]))
+}
+
+pub fn evidence_at_of(text: &str, task: &TaskId) -> Result<EvidenceId, Refusal> {
+    let [id_] = parts(text, "evidence", task.as_str())?;
+    key_id(&id_, EvidenceId::parse)
+}
+
+/// A position in a task's notes.
+pub fn note_at(task: &TaskId, a: &NoteId) -> String {
+    position("notes", task.as_str(), json!([a.as_str()]))
+}
+
+pub fn note_at_of(text: &str, task: &TaskId) -> Result<NoteId, Refusal> {
+    let [id_] = parts(text, "notes", task.as_str())?;
+    key_id(&id_, NoteId::parse)
 }
 
 fn model(m: &Model) -> Value {
@@ -116,8 +187,25 @@ pub fn repository(r: &Repository) -> Value {
     json!({"id": r.id.as_str(), "project": r.project.as_str(), "name": r.name, "source": source, "state": word(&r.state)})
 }
 
-pub fn machine(m: &Machine) -> Value {
-    json!({"id": m.id.as_str(), "name": m.name, "state": word(&m.state)})
+fn ms(t: &std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// A harness row of a machine (R3): what was found, its version, the behaviour test's result
+/// and the quota as last seen.
+fn harness(h: &Harness) -> Value {
+    json!({
+        "harness": h.harness, "installed": h.installed(), "path": h.path, "version": h.version, "models": h.models,
+        "seen_at_ms": ms(&h.seen_at), "passed_version": h.passed_version, "check_result": h.check_result,
+        "check_summary": h.check_summary, "checked_at_ms": h.checked_at.as_ref().map(ms), "quota": word(&h.quota),
+        "quota_until": h.quota_until, "quota_seen_at_ms": h.quota_seen_at.as_ref().map(ms),
+    })
+}
+
+/// A machine (R3) with its harness rows (R3).
+pub fn machine(m: &MachineParts) -> Value {
+    let x = &m.machine;
+    json!({"id": x.id.as_str(), "name": x.name, "state": word(&x.state), "harnesses": m.harnesses.iter().map(harness).collect::<Vec<_>>()})
 }
 
 pub fn intent(i: &Intent) -> Value {
@@ -148,10 +236,27 @@ fn note(n: &Note) -> Value {
     json!({"id": n.id.as_str(), "intent": n.intent.as_str(), "task": opt(&n.task), "by": n.by.as_str(), "text": n.text})
 }
 
-/// A list inside a record: its first page, and that it goes on (the record's own reads
-/// give the rest).
-fn first<T, K>(p: &Page<T, K>, f: impl Fn(&T) -> Value) -> Value {
-    json!({"items": p.items.iter().map(f).collect::<Vec<_>>(), "more": p.next.is_some()})
+/// A list inside a record: its first page, that it goes on, and where (rule 4: every list
+/// that says "more" has its continuation on the wire, the position its own route takes).
+fn first<T, K>(p: &Page<T, K>, f: impl Fn(&T) -> Value, at: impl Fn(&K) -> String) -> Value {
+    let mut out = json!({"items": p.items.iter().map(f).collect::<Vec<_>>(), "more": p.next.is_some()});
+    if let Some(next) = &p.next {
+        out["next"] = json!(at(next));
+    }
+    out
+}
+
+/// A page of a task's evidence, findings or notes, by its own route.
+pub fn evidence_page(task: &TaskId, p: &Page<Evidence, EvidenceId>) -> Value {
+    page(p.items.iter().map(evidence).collect(), p.next.as_ref().map(|a| evidence_at(task, a)))
+}
+
+pub fn findings_page(task: &TaskId, p: &Page<Finding, FindingAt>) -> Value {
+    page(p.items.iter().map(finding).collect(), p.next.as_ref().map(|a| finding_at(task, a)))
+}
+
+pub fn notes_page(task: &TaskId, p: &Page<Note, NoteId>) -> Value {
+    page(p.items.iter().map(note).collect(), p.next.as_ref().map(|a| note_at(task, a)))
 }
 
 /// A task as R7 returns it (R8 for a blind worker: what `work` left of it is what is here).
@@ -163,7 +268,7 @@ pub fn task(d: &TaskDetail) -> Value {
         "thread_root": t.thread_root.as_str(), "reviews": opt(&t.reviews), "reviewed_sha": t.reviewed_sha, "cause": opt(&t.cause),
         "asked": t.asked.as_ref().map(model), "ran_model": t.ran_model, "delivery": opt(&t.delivery), "result": t.result.as_ref().map(word),
         "after": d.after.iter().map(|a| a.as_str()).collect::<Vec<_>>(), "delivery_note": d.delivery_note,
-        "evidence": first(&d.evidence, evidence), "findings": first(&d.findings, finding), "notes": first(&d.notes, note),
+        "evidence": first(&d.evidence, evidence, |a| evidence_at(&t.id, a)), "findings": first(&d.findings, finding, |a| finding_at(&t.id, a)), "notes": first(&d.notes, note, |a| note_at(&t.id, a)),
         "predecessor_dropped": d.predecessor_dropped,
     })
 }
@@ -198,10 +303,20 @@ pub fn merge_request(v: &MergeView) -> Value {
     })
 }
 
-pub fn merge_at(a: &(i64, i64, IntentId, MergeRequestId, i64)) -> String {
-    position(json!([a.0, a.1, a.2.as_str(), a.3.as_str(), a.4]))
+/// A position in a project's merge requests: its intent's rank, the request, and the reading's
+/// epoch.
+pub fn merge_at(project: &ProjectId, a: &ProjectAt) -> String {
+    position("merges", project.as_str(), json!([a.rank, a.request.as_str(), a.epoch]))
 }
 
+pub fn merge_at_of(text: &str, project: &ProjectId) -> Result<ProjectAt, Refusal> {
+    let [rank, request, epoch] = parts(text, "merges", project.as_str())?;
+    Ok(ProjectAt { rank: int(&rank)?, request: key_id(&request, MergeRequestId::parse)?, epoch: int(&epoch)? })
+}
+
+/// R12's base of an agent: its row, and section 5.3's situation as far as the row gives it.
+/// Never what its close found: the processes it ended, left alive or could not tell are
+/// R19's part ([`agent_parts`]), present only for a principal R19 allows.
 pub fn agent(a: &Agent) -> Value {
     let by = match &a.started_by {
         By::Human => json!({"kind": "user"}),
@@ -214,6 +329,31 @@ pub fn agent(a: &Agent) -> Value {
         "role": word(&a.role), "name": a.name, "harness": a.harness, "model": a.model, "runs_model": a.runs_model,
         "runs_version": a.runs_version, "generation": a.generation, "turn": a.turn, "state": word(&a.state),
         "state_since_ms": since, "quota_until": a.quota_until, "started_by": by, "closed_generation": a.closed_generation,
-        "close_outcome": a.close_outcome, "start_error": a.start_error, "blind": opt(&a.blind),
+        "start_error": a.start_error, "blind": opt(&a.blind),
     })
+}
+
+/// An agent as `agents` and `agents/{id}` answer it (rule 1): R12's base, and R19's part,
+/// what its last close found (as recorded, JSON; null when no close was accounted for),
+/// present only when R19 allows the caller.
+pub fn agent_parts(a: &AgentParts) -> Value {
+    let mut out = agent(&a.agent);
+    if let Some(outcome) = &a.close_outcome {
+        out["close_outcome"] = match outcome {
+            Some(text) => serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.clone())),
+            None => Value::Null,
+        };
+    }
+    out
+}
+
+/// A message as `chat`, `messages/{id}` and `messages?ids=` answer it (rule 1): what it holds
+/// (R14), and for a card of a task, the task by its own row (R7) under `record.task`, present
+/// only when that row allows the caller.
+pub fn message(m: &MessageParts) -> Value {
+    let mut out = super::chat::message(&m.message);
+    if let Some(t) = &m.task {
+        out["record"]["task"] = task(t);
+    }
+    out
 }

@@ -36,18 +36,6 @@ pub struct Served {
     pub node: Node,
 }
 
-/// The port to serve on: `port`, or for 0 one the system gives now. The sidecars are told the
-/// port before the daemon binds it (their settings are made first), so 0 is never passed
-/// on: a port is taken here and bound again by `node` at once; if another process takes it
-/// between the two, `node` says it cannot listen on it, and nothing was started.
-fn port_of(port: u16) -> anyhow::Result<u16> {
-    if port != 0 {
-        return Ok(port);
-    }
-    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).context("no port can be had from the system")?;
-    Ok(l.local_addr()?.port())
-}
-
 /// The daemon put together on `data`, not started: [`start`] is this and its start. A seeded
 /// directory that is not where it was made is refused first.
 pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
@@ -57,9 +45,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     // Its machine, named under its lock, which is let go just before `node` takes it: a
     // start that loses changes nothing in the directory.
     let me = super::claim(data)?.me;
-    let port = port_of(port)?;
     let exe = std::env::current_exe().context("this executable cannot be named")?;
-    let settings = super::sidecar_settings(data, port, &exe);
     let remembered: Remembered = Arc::default();
     let mut stand: Option<&'static Stand> = None;
     let opened = Node::open(
@@ -70,7 +56,9 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
             stand = Some(st);
             Unbuilt { others: st, work: st, counter: st, here: here(&me, &remembered, true) }
         },
-        |h| Arc::new(Sidecars::new(settings, h.clone())),
+        // The sidecars are told the port `node` bound (0 included: it binds once, after the
+        // user's token exists).
+        |h, port| Arc::new(Sidecars::new(super::sidecar_settings(data, port, &exe), h.clone())),
     )?;
     let (b, stand) = (opened.parts().b, stand.expect("node asked for the stand-ins"));
     // The page machine's role: taken on a new directory, kept on an old one.

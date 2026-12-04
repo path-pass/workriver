@@ -4,7 +4,16 @@
 //!
 //! A code is held here alone, in memory: used once, good for [`CODE_LIFE`]. It is never in
 //! a request line (`open` puts it in the address's fragment, which a browser does not send)
-//! and never in a log; the exchange takes it in its body.
+//! and never in a log; the exchange takes it in its body. Only the standing token issues
+//! one: a page's session cannot make another session.
+//!
+//! **Who receives the user's credential** (rule 2): before the command line sends the
+//! standing token, the listener proves it is this start of the daemon on that directory:
+//! `GET /api/instance?nonce=` (public) answers [`proof`], a hash of the instance's secret
+//! (made under the directory's lock at this start and written to the private directory, never
+//! sent), the port the listener serves on and the command line's nonce. A listener that is not
+//! this start cannot make it, and one that passes the nonce on to the daemon gets the proof of
+//! the daemon's own port, not of its own.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -12,16 +21,37 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking};
-use crate::access::{self, Who, chat};
+use crate::access::{self, Bound, Who, chat};
 use crate::ids;
+
+/// The proof of this start of the daemon (rule 2, who receives the credential): SHA-256 over
+/// a fixed label, the instance's secret, the port the listener serves on and the nonce the
+/// command line chose, in hex. The command line computes it from the secret file and compares.
+pub fn proof(secret: &str, port: u16, nonce: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"workriver instance proof\0");
+    h.update(secret.as_bytes());
+    h.update(b"\0");
+    h.update(port.to_be_bytes());
+    h.update(b"\0");
+    h.update(nonce.as_bytes());
+    ids::hex(&h.finalize())
+}
+
+/// A nonce or a code: 64 lower-case hex digits.
+pub fn is_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 
 /// How long a code is good for.
 pub const CODE_LIFE: Duration = Duration::from_secs(60);
@@ -59,6 +89,7 @@ impl Codes {
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new()
         .route("/api/session", get(session))
+        .route("/api/instance", get(instance))
         .route("/api/codes", post(code))
         .route("/api/sign-in", post(sign_in))
         .route("/api/sign-out", post(sign_out))
@@ -95,9 +126,20 @@ async fn session(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     .await
 }
 
+/// `GET /api/instance?nonce=<64 hex>` (public): this start's [`proof`] for the nonce, at the
+/// port this listener serves on. It carries no secret.
+async fn instance(State(e): State<Arc<Entry>>, Query(q): super::projects::Params) -> Answer {
+    let nonce = q.get("nonce").filter(|n| is_hex64(n)).ok_or_else(|| Refusal::invalid("http.bad_nonce", "a nonce is 64 lower-case hex digits"))?;
+    Ok(axum::Json(json!({"proof": proof(&e.instance, e.port, nonce)})))
+}
+
 /// `POST /api/codes`: a one-time code for the page, asked by the user's command line
-/// (`open`, as the user by rule 2 point 3).
+/// (`open`, as the user by rule 2 point 3), with the standing token alone: a page's session
+/// cannot make another.
 async fn code(State(e): State<Arc<Entry>>, called: Called) -> Answer {
+    if called.caller.bound() != Some(&Bound::User) {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.only_the_standing_token", "only the user's command line issues a code; a page's session cannot"));
+    }
     let entry = Arc::clone(&e);
     blocking(move || the_user(&entry, &called)).await?;
     Ok(axum::Json(json!({"code": e.codes.give(Instant::now()), "seconds": CODE_LIFE.as_secs()})))
@@ -124,11 +166,13 @@ async fn sign_in(State(e): State<Arc<Entry>>, body: Bytes) -> Answer {
     Ok(axum::Json(json!({"token": token.expose()})))
 }
 
-/// `POST /api/sign-out`: the session that calls ends; it is nobody after.
+/// `POST /api/sign-out`: the session that calls ends; it is nobody after, and its change
+/// streams end.
 async fn sign_out(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     blocking(move || {
         the_user(&e, &called)?;
         let ended = access::sign_out(e.parts.b, e.parts.me, &called.token)?;
+        e.changes.end_session(&called.token);
         Ok(axum::Json(json!({"signed_out": ended})))
     })
     .await

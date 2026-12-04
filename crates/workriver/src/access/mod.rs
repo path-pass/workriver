@@ -207,9 +207,11 @@ impl fmt::Debug for Secret {
 }
 
 /// What a good token is bound to: the first half of token → principal. Only
-/// [`authenticate`] makes one.
+/// [`authenticate`] makes one. It keeps the token, so that the user's standing (the standing
+/// token's, or a session's) is read again in the unit or view that acts
+/// ([`Caller::principal`]): a session that ended before it is nobody there.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Credential(Bound);
+pub struct Credential(Bound, Secret);
 
 impl Credential {
     pub fn bound(&self) -> &Bound {
@@ -433,6 +435,9 @@ pub trait Facts<B: Backend>: Send + Sync {
     fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault>;
     /// The machine is registered.
     fn registered(&self, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault>;
+    /// The token with this secret is here and has not ended: the user's standing, read in
+    /// the operation's own view (page.md 21.2 rule 2: standing is read in the unit that acts).
+    fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault>;
 }
 
 /// What the entry knows of the connection a call came on.
@@ -490,6 +495,15 @@ impl<'a, B: Backend> Caller<'a, B> {
         }
     }
 
+    /// What the caller's token is bound to; none for workriver's own reactions. Only the
+    /// standing token ([`Bound::User`]) issues a page's code.
+    pub fn bound(&self) -> Option<&Bound> {
+        match &self.who {
+            Calling::Credential(c, _) => Some(c.bound()),
+            Calling::Workriver => None,
+        }
+    }
+
     /// The caller of reactions (code.md section 2 rule 5). Never through the entry.
     pub fn workriver() -> Caller<'a, B> {
         Caller { who: Calling::Workriver, facts: None, turn: None }
@@ -504,7 +518,12 @@ impl<'a, B: Backend> Caller<'a, B> {
         };
         let facts = self.facts.ok_or_else(|| Error::NotAuthenticated(Why::new("access.no_facts", "no facts to bind with")))?;
         match &c.0 {
-            Bound::User | Bound::Session => principal(c, Binding::User),
+            Bound::User | Bound::Session => {
+                if !facts.live_token(view, c.1.expose())? {
+                    return Err(Error::NotAuthenticated(Why::new("access.token_ended", "the token has ended")));
+                }
+                principal(c, Binding::User)
+            }
             Bound::Agent { agent, .. } => {
                 let row = facts.agent(view, agent)?.here_or(not_here)?;
                 let blind = facts.blind(view, agent)?.here_or(not_here)?;
@@ -548,7 +567,7 @@ pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Er
     match token {
         None => Err(Error::NotAuthenticated(Why::new("access.unknown_token", "an unknown token"))),
         Some(Token { ended: Some(reason), .. }) => Err(Error::NotAuthenticated(Why::new("access.token_ended", format!("the token has ended: {reason}")))),
-        Some(Token { bound, ended: None }) => Ok(Credential(bound)),
+        Some(Token { bound, ended: None }) => Ok(Credential(bound, Secret(given.to_string()))),
     }
 }
 
@@ -602,6 +621,14 @@ pub fn sign_out<B: AccessStore>(b: &B, me: &MachineId, secret: &str) -> Result<b
         }
         Ok(b.end_session(unit, secret, "signed out")?)
     })
+}
+
+/// A new instance of the daemon starts (page.md 21.2 rule 2 point 4): every session of the
+/// page ends, whoever held it. A session lives no longer than the instance that issued it, so
+/// a token a later listener at the same address read is worthless once the user's daemon is
+/// back. Returns how many ended.
+pub fn end_sessions<B: AccessStore>(b: &B, me: &MachineId) -> Result<usize, Error> {
+    b.write(&Side::Machine(me.clone()), |unit| Ok(b.end_sessions(unit, "the daemon started again")?))
 }
 
 /// Why an agent's tokens end.

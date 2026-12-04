@@ -4,6 +4,7 @@
 //! reached from").
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::request::Parts as Head;
@@ -93,15 +94,32 @@ impl From<workriver_chat::Error> for Refusal {
     }
 }
 
+impl Refusal {
+    /// The refusal as the wire has it.
+    pub fn body(&self) -> Value {
+        json!({"refused": {"kind": self.kind, "code": self.code, "params": self.params, "message": self.message}})
+    }
+}
+
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
-        let body = json!({"refused": {"kind": self.kind, "code": self.code, "params": self.params, "message": self.message}});
-        (self.status, axum::Json(body)).into_response()
+        (self.status, axum::Json(self.body())).into_response()
     }
 }
 
 /// What a handler answers: a JSON value, or a refusal.
 pub type Answer = Result<axum::Json<Value>, Refusal>;
+
+/// What a write answers once it committed (page.md 21.2, "Writes"): the receipt `read`, the
+/// rows as read after the commit; or, when that read fails, still an answer that says the
+/// write happened: `written` (what was written, by id) and `not_read` (the refusal of the
+/// read). After the commit an answer is never a failure: a caller told so would write again.
+pub fn receipt(written: Value, read: Result<Value, Refusal>) -> Answer {
+    match read {
+        Ok(v) => Ok(axum::Json(v)),
+        Err(r) => Ok(axum::Json(json!({"written": written, "not_read": r.body()}))),
+    }
+}
 
 /// Runs a module's call, which reads or writes the store and may wait for it, off the
 /// listener's threads.
@@ -161,17 +179,41 @@ pub fn loopback(host: &str) -> bool {
     name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
 }
 
+/// The largest body a request carries: the API's are small JSON (A5b's files change it).
+pub const BODY_MOST: usize = 1 << 20;
+/// How long a request's body may take to arrive, from its head.
+pub const BODY_WITHIN: Duration = Duration::from_secs(10);
+
 /// The guard every request passes: its `Host` is this machine's loopback, or it is refused
-/// (the page is then never served under a name someone else controls). What goes out is
-/// never cross-origin and sets no cookie: no `Access-Control-*` header is ever written, and
-/// any `Set-Cookie` a layer might add is taken off.
+/// (the page is then never served under a name someone else controls). Its body arrives
+/// within [`BODY_WITHIN`] and holds at most [`BODY_MOST`] bytes, read here before any handler.
+/// What goes out is never cross-origin and sets no cookie: no `Access-Control-*` header is
+/// ever written, and any `Set-Cookie` a layer might add is taken off; and every refusal of an
+/// API route, the framework's own included (a method, a path or a query it cannot take), has
+/// the one shape.
 pub async fn guard(State(_): State<Arc<Entry>>, request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST).and_then(|v| v.to_str().ok()).or_else(|| request.uri().authority().map(|a| a.as_str()));
     if !host.is_some_and(loopback) {
         return Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.host_not_loopback", "this service answers only to 127.0.0.1, localhost or [::1]").into_response();
     }
     let api = request.uri().path().starts_with("/api/");
+    let too_large = || Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, "invalid", "http.body_too_large", format!("a body holds at most {BODY_MOST} bytes")).into_response();
+    let declared = request.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > BODY_MOST as u64) {
+        return too_large();
+    }
+    let (head, body) = request.into_parts();
+    let bytes = match tokio::time::timeout(BODY_WITHIN, axum::body::to_bytes(body, BODY_MOST)).await {
+        Err(_) => return Refusal::new(StatusCode::REQUEST_TIMEOUT, "invalid", "http.body_too_slow", format!("the body did not arrive within {} s", BODY_WITHIN.as_secs())).into_response(),
+        Ok(Err(e)) if is_limit(&e) => return too_large(),
+        Ok(Err(_)) => return Refusal::new(StatusCode::BAD_REQUEST, "invalid", "http.bad_body", "the body could not be read").into_response(),
+        Ok(Ok(b)) => b,
+    };
+    let request = Request::from_parts(head, axum::body::Body::from(bytes));
     let mut response = next.run(request).await;
+    if api {
+        response = in_shape(response);
+    }
     let h = response.headers_mut();
     h.remove(header::SET_COOKIE);
     let cross: Vec<_> = h.keys().filter(|k| k.as_str().starts_with("access-control-")).cloned().collect();
@@ -184,6 +226,44 @@ pub async fn guard(State(_): State<Arc<Entry>>, request: Request, next: Next) ->
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response
+}
+
+/// Whether reading a body failed on its size.
+fn is_limit(e: &axum::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(s) = source {
+        if s.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        source = s.source();
+    }
+    false
+}
+
+/// A refusal of an API route that has not the one shape (the framework's own: a method not
+/// routed, a path or a query that does not parse, a body too large) in that shape, its status
+/// and its protocol headers (`Allow`) kept.
+fn in_shape(response: Response) -> Response {
+    let status = response.status();
+    let json = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json") || v.starts_with("text/event-stream"));
+    if !(status.is_client_error() || status.is_server_error()) || json {
+        return response;
+    }
+    let (kind, code, message) = match status {
+        StatusCode::METHOD_NOT_ALLOWED => ("invalid", "http.method_not_allowed", "this route does not take this method".to_string()),
+        StatusCode::NOT_FOUND => ("missing", "http.no_route", "no such route".to_string()),
+        StatusCode::PAYLOAD_TOO_LARGE => ("invalid", "http.body_too_large", format!("a body holds at most {BODY_MOST} bytes")),
+        StatusCode::UNAUTHORIZED => ("not_authenticated", "http.not_authenticated", "this needs a bearer token: sign in".to_string()),
+        StatusCode::FORBIDDEN => ("not_allowed", "http.not_allowed", "refused".to_string()),
+        s if s.is_server_error() => ("broken", "broken", "the request ended without an answer".to_string()),
+        _ => ("invalid", "http.bad_request", "this request's path, query or body cannot be read".to_string()),
+    };
+    let keep: Vec<(header::HeaderName, HeaderValue)> = response.headers().iter().filter(|(k, _)| *k == header::ALLOW || *k == header::RETRY_AFTER).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut out = Refusal::new(status, kind, code, message).into_response();
+    for (k, v) in keep {
+        out.headers_mut().insert(k, v);
+    }
+    out
 }
 
 #[cfg(test)]

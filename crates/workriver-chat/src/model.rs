@@ -272,7 +272,9 @@ impl Cursor {
         plain.bytes().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// A cursor [`Cursor::to_text`] wrote; none for any other text.
+    /// A cursor [`Cursor::to_text`] wrote; none for any other text, and for one whose numbers
+    /// are out of what a reading makes (a placed message's `pos` is 1 or more, a reading's
+    /// `top` and an `ord` 0 or more): checked here, before any read of the store.
     pub fn from_text(text: &str) -> Option<Cursor> {
         if !text.len().is_multiple_of(2) || text.len() > 1024 || !text.is_ascii() {
             return None;
@@ -281,10 +283,11 @@ impl Cursor {
         let plain = String::from_utf8(bytes?).ok()?;
         let parts: Vec<&str> = plain.splitn(5, '|').collect();
         let id = |s: &str| MessageId::parse(s).ok();
+        let at_least = |s: &str, low: i64| s.parse::<i64>().ok().filter(|n| *n >= low);
         let mark = match parts.as_slice() {
-            ["o", ord, top, m, created_at] => Mark::TailOrd { ord: ord.parse().ok()?, created_at: created_at.to_string(), id: id(m)?, top: top.parse().ok()? },
-            ["r", top, m, created_at] => Mark::TailRest { created_at: created_at.to_string(), id: id(m)?, top: top.parse().ok()? },
-            ["p", pos] => Mark::Placed(pos.parse().ok()?),
+            ["o", ord, top, m, created_at] => Mark::TailOrd { ord: at_least(ord, 0)?, created_at: created_at.to_string(), id: id(m)?, top: at_least(top, 0)? },
+            ["r", top, m, created_at] => Mark::TailRest { created_at: created_at.to_string(), id: id(m)?, top: at_least(top, 0)? },
+            ["p", pos] => Mark::Placed(at_least(pos, 1)?),
             _ => return None,
         };
         Some(Cursor(mark))

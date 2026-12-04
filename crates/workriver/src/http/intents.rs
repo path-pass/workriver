@@ -1,6 +1,8 @@
 //! Intents and their tasks (page.md 14.1 and 21.2's A1 row): `intents/{id}` (R4, with R5,
 //! R6 and R9 by rule 1), `intents/{id}/tasks` and `tasks/{id}` (R7; R8 for a blind
-//! worker); writes W8 to W17, each answering the intent it wrote.
+//! worker), with each task's evidence, findings and notes going on by routes of their own;
+//! writes W8 to W17, each answering the intent it wrote ([`receipt`]: after the commit, never
+//! a failure).
 
 use std::sync::Arc;
 
@@ -13,7 +15,7 @@ use serde_json::{Value, json};
 use workriver_unit::Backend;
 
 use super::Entry;
-use super::answer::{Answer, Called, Refusal, blocking};
+use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::projects::{ModelIn, Params, body, limit};
 use super::wire::{self, id};
 use crate::ids::{IntentId, MachineId, ProjectId, TaskId};
@@ -25,6 +27,9 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/intents/{id}", get(one))
         .route("/api/intents/{id}/tasks", get(tasks))
         .route("/api/tasks/{id}", get(task))
+        .route("/api/tasks/{id}/evidence", get(evidence))
+        .route("/api/tasks/{id}/findings", get(findings))
+        .route("/api/tasks/{id}/notes", get(notes))
         .route("/api/projects/{id}/intents", post(add))
         .route("/api/intents/{id}/edit", post(edit))
         .route("/api/intents/{id}/lead", post(lead))
@@ -63,15 +68,58 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>
     .await
 }
 
-/// `GET /api/intents/{id}/tasks` (R7), in its order; the module's bound is the page's.
+/// How many tasks a page holds (page.md 14.1: 500), read in one view.
+pub const TASKS_PER_PAGE: u32 = 500;
+
+/// `GET /api/intents/{id}/tasks` (R7), in its order, up to [`TASKS_PER_PAGE`] a page.
 async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
     let id = intent_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let at = q.get("after").map(|a| wire::task_at_of(a)).transpose()?;
-        let limit = limit(&q, work::MOST_PER_PAGE)?;
-        let page = b.read(|v| work::tasks(b, v, e.parts.work.others, &called.caller, &id, at.as_ref(), limit))?;
-        Ok(axum::Json(wire::page(page.items.iter().map(wire::task).collect(), page.next.as_ref().map(wire::task_at))))
+        let at = q.get("after").map(|a| wire::task_at_of(a, &id)).transpose()?;
+        let limit = limit(&q, TASKS_PER_PAGE)?;
+        let page = b.read(|v| views::tasks(b, v, e.parts.work.others, &called.caller, &id, at.as_ref(), limit))?;
+        Ok(axum::Json(wire::page(page.items.iter().map(wire::task).collect(), page.next.as_ref().map(|a| wire::task_at(&id, a)))))
+    })
+    .await
+}
+
+/// `GET /api/tasks/{id}/evidence?after=` (R7; a blind worker's own): the task's evidence after
+/// the position its first page (in the task) or the page before gave, 50 a page.
+async fn evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
+    let id = id_task(&id)?;
+    let at = q.get("after").map(|a| wire::evidence_at_of(a, &id)).transpose()?;
+    let limit = limit(&q, work::EACH_IN_A_LIST)?;
+    blocking(move || {
+        let b = e.parts.b;
+        let page = b.read(|v| work::evidence(b, v, &called.caller, &id, at.as_ref(), limit))?;
+        Ok(axum::Json(wire::evidence_page(&id, &page)))
+    })
+    .await
+}
+
+/// `GET /api/tasks/{id}/findings?after=` (R7), 50 a page.
+async fn findings(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
+    let id = id_task(&id)?;
+    let at = q.get("after").map(|a| wire::finding_at_of(a, &id)).transpose()?;
+    let limit = limit(&q, work::EACH_IN_A_LIST)?;
+    blocking(move || {
+        let b = e.parts.b;
+        let page = b.read(|v| work::findings(b, v, &called.caller, &id, at.as_ref(), limit))?;
+        Ok(axum::Json(wire::findings_page(&id, &page)))
+    })
+    .await
+}
+
+/// `GET /api/tasks/{id}/notes?after=` (R7), 50 a page.
+async fn notes(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
+    let id = id_task(&id)?;
+    let at = q.get("after").map(|a| wire::note_at_of(a, &id)).transpose()?;
+    let limit = limit(&q, work::EACH_IN_A_LIST)?;
+    blocking(move || {
+        let b = e.parts.b;
+        let page = b.read(|v| work::notes(b, v, &called.caller, &id, at.as_ref(), limit))?;
+        Ok(axum::Json(wire::notes_page(&id, &page)))
     })
     .await
 }
@@ -93,11 +141,24 @@ fn id_task(s: &str) -> Result<TaskId, Refusal> {
 
 // --- writes (W8 to W17) ---
 
-/// The intent as the caller reads it now (R4), after a write.
-fn intent_now(e: &Entry, called: &Called, id: &IntentId) -> Answer {
+/// The intent as the caller reads it now (R4), after a write; with `more`, what the write
+/// says besides; or, when the read fails, that it was written.
+fn intent_now(e: &Entry, called: &Called, id: &IntentId, more: Value) -> Answer {
     let b = e.parts.b;
-    let i = b.read(|v| work::show_intent(b, v, &called.caller, id))?;
-    Ok(axum::Json(json!({"intent": wire::intent(&i)})))
+    let read = b.read(|v| work::show_intent(b, v, &called.caller, id)).map_err(Refusal::from).map(|i| {
+        let mut out = json!({"intent": wire::intent(&i)});
+        merge(&mut out, &more);
+        out
+    });
+    let mut written = json!({"intent": id.as_str()});
+    merge(&mut written, &more);
+    receipt(written, read)
+}
+
+fn merge(into: &mut Value, more: &Value) {
+    if let (Some(into), Some(more)) = (into.as_object_mut(), more.as_object()) {
+        into.extend(more.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
 }
 
 #[derive(Deserialize)]
@@ -126,7 +187,7 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<St
     }
     blocking(move || {
         let made = e.parts.work.add_intent(&called.caller, &project, &new)?;
-        intent_now(&e, &called, &made)
+        intent_now(&e, &called, &made, json!({}))
     })
     .await
 }
@@ -146,7 +207,7 @@ async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let edit = IntentEdit { title: x.title, goal: x.goal, brief: x.brief };
     blocking(move || {
         e.parts.work.edit_intent(&called.caller, &id, &edit)?;
-        intent_now(&e, &called, &id)
+        intent_now(&e, &called, &id, json!({}))
     })
     .await
 }
@@ -157,7 +218,7 @@ async fn lead(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let m: ModelIn = body(&b)?;
     blocking(move || {
         e.parts.work.set_lead(&called.caller, &id, &m.into())?;
-        intent_now(&e, &called, &id)
+        intent_now(&e, &called, &id, json!({}))
     })
     .await
 }
@@ -174,7 +235,7 @@ async fn rank(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let r: RankIn = body(&b)?;
     blocking(move || {
         e.parts.work.rank_intent(&called.caller, &id, r.rank)?;
-        intent_now(&e, &called, &id)
+        intent_now(&e, &called, &id, json!({}))
     })
     .await
 }
@@ -197,7 +258,7 @@ async fn delegate(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     let lead = d.lead.map(Into::into);
     blocking(move || {
         e.parts.work.delegate(&called.caller, &id, &machine, lead.as_ref(), d.brief.as_deref())?;
-        intent_now(&e, &called, &id)
+        intent_now(&e, &called, &id, json!({}))
     })
     .await
 }
@@ -207,9 +268,7 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
     let id = intent_id(&id)?;
     blocking(move || {
         let tried = e.parts.work.start_team_again(&called.caller, &id)?;
-        let mut out = intent_now(&e, &called, &id)?.0;
-        out["start_try"] = json!(tried);
-        Ok(axum::Json(out))
+        intent_now(&e, &called, &id, json!({"start_try": tried}))
     })
     .await
 }
@@ -232,7 +291,7 @@ async fn abandon(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     let n = note(&b)?;
     blocking(move || {
         e.parts.work.abandon(&called.caller, &id, n.note.as_deref())?;
-        intent_now(&e, &called, &id)
+        intent_now(&e, &called, &id, json!({}))
     })
     .await
 }
@@ -243,9 +302,7 @@ async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
     let (new, note) = body::<IntentIn>(&b)?.into_parts();
     blocking(move || {
         let made = e.parts.work.supersede(&called.caller, &id, &new, note.as_deref())?;
-        let mut out = intent_now(&e, &called, &made)?.0;
-        out["superseded"] = json!(id.as_str());
-        Ok(axum::Json(out))
+        intent_now(&e, &called, &made, json!({"superseded": id.as_str()}))
     })
     .await
 }
@@ -259,7 +316,7 @@ async fn split(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
     }
     blocking(move || {
         let made = e.parts.work.split(&called.caller, &id, &new)?;
-        intent_now(&e, &called, &made)
+        intent_now(&e, &called, &made, json!({}))
     })
     .await
 }
@@ -270,7 +327,7 @@ async fn done(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let n = note(&b)?;
     blocking(move || {
         e.parts.work.done(&called.caller, &id, n.note.as_deref())?;
-        intent_now(&e, &called, &id)
+        intent_now(&e, &called, &id, json!({}))
     })
     .await
 }

@@ -497,7 +497,9 @@ pub fn authorize(p: &Principal<'_>, action: Action, target: &Target) -> Result<&
     let who = p.who();
     let Some((row, scopes)) = INVENTORY.iter().filter(|r| r.actions.contains(&action)).find_map(|r| r.allowed.iter().find(|(w, _)| *w == who).map(|(_, s)| (r, *s)))
     else {
-        return Err(Error::NotAllowed(Why::new("access.no_row", format!("no row allows a {who} to {action}")).with("action", &action)));
+        // The rows of the action, none of which allows this principal: the refusal names them.
+        let rows: Vec<&str> = INVENTORY.iter().filter(|r| r.actions.contains(&action)).map(|r| r.id).collect();
+        return Err(Error::NotAllowed(Why::new("access.no_row", format!("no row allows a {who} to {action}")).with("row", &rows.join(",")).with("action", &action)));
     };
     if !scopes.iter().any(|s| within(p, *s, target)) {
         return Err(Error::NotAllowed(Why::new("access.outside_scope", format!("{row}: {action} is outside the {who}'s scope")).with("row", row.id).with("action", &action)));

@@ -1,6 +1,6 @@
 //! Projects, their repositories and machines (page.md 14.1 and 21.2's A1 row): reads R1,
 //! R2 with R2a, R2a, R3, R4's two lists, R9's merges; writes W1 to W7, each answering the
-//! row it wrote.
+//! row it wrote ([`receipt`]: after the commit, never a failure).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,12 +15,12 @@ use serde_json::{Value, json};
 use workriver_unit::{Backend, Fault};
 
 use super::Entry;
-use super::answer::{Answer, Called, Refusal, blocking};
+use super::answer::{Answer, Called, Refusal, blocking, receipt};
 use super::wire::{self, id};
-use crate::agents::{self, AgentState};
+use crate::agents::{self, AgentAt, AgentState};
 use crate::ids::{MachineId, ProjectId, RepositoryId};
 use crate::access::Role;
-use crate::merges::{self, ProjectAt};
+use crate::merges;
 use crate::projects::{self, Approvals, Model, NewProject, ProjectEdit, Source};
 use crate::views;
 use crate::work::{self, Phase};
@@ -110,13 +110,17 @@ async fn repositories(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
 }
 
 /// R4's two lists of a project's intents: under way (the sidebar, R1 and R4: the user's
-/// alone, 200 a page) and ended (50 a page).
+/// alone, 200 a page) and ended (50 a page), each with positions of its own.
 fn intents_in(e: &Entry, called: &Called, project: &ProjectId, phase: Phase, q: &HashMap<String, String>, most: u32) -> Answer {
     let b = e.parts.b;
-    let at = q.get("after").map(|a| wire::intent_at_of(a)).transpose()?;
+    let list = match phase {
+        Phase::UnderWay => "sidebar",
+        Phase::Ended => "ended",
+    };
+    let at = q.get("after").map(|a| wire::intent_at_of(a, list, project)).transpose()?;
     let limit = limit(q, most)?;
     let page = b.read(|v| work::intents_of(b, v, &called.caller, project, Some(phase), at.as_ref(), limit))?;
-    Ok(axum::Json(wire::page(page.items.iter().map(wire::intent).collect(), page.next.as_ref().map(wire::intent_at))))
+    Ok(axum::Json(wire::page(page.items.iter().map(wire::intent).collect(), page.next.as_ref().map(|a| wire::intent_at(list, project, a)))))
 }
 
 /// `GET /api/projects/{id}/sidebar` (R1, R4): the intents under way, in rank order. The
@@ -150,33 +154,20 @@ async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let at = q.get("after").map(|a| project_at(a)).transpose()?;
+        let at = q.get("after").map(|a| wire::merge_at_of(a, &id)).transpose()?;
         let limit = limit(&q, 50)?;
         let page = b.read(|v| merges::of_project(b, v, &called.caller, &id, at.as_ref(), limit))?;
-        let next = page.next.map(|a| wire::merge_at(&(a.rank, a.intent_no, a.intent, a.request, a.epoch)));
+        let next = page.next.map(|a| wire::merge_at(&id, &a));
         Ok(axum::Json(wire::page(page.items.iter().map(wire::merge_request).collect(), next)))
     })
     .await
 }
 
-fn project_at(text: &str) -> Result<ProjectAt, Refusal> {
-    let p = wire::parts(text)?;
-    let bad = || Refusal::invalid("http.bad_position", "not a position this service gave");
-    let [rank, no, intent, request, epoch] = p.as_slice() else { return Err(bad()) };
-    Ok(ProjectAt {
-        rank: wire::int(rank)?,
-        intent_no: wire::int(no)?,
-        intent: id(wire::text(intent)?, crate::ids::IntentId::parse, "intent id")?,
-        request: id(wire::text(request)?, crate::ids::MergeRequestId::parse, "merge request id")?,
-        epoch: wire::int(epoch)?,
-    })
-}
-
-/// `GET /api/machines` (R3). Harness rows, quota and output sizes are later slices'.
+/// `GET /api/machines` (R3): the machines with their harness rows. Output sizes (R13) are A4's.
 async fn machines(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| projects::machines(b, v, &called.caller))?;
+        let all = b.read(|v| views::machines(b, v, &called.caller))?;
         Ok(axum::Json(json!({"items": all.iter().map(wire::machine).collect::<Vec<_>>(), "this": e.parts.me.as_str()})))
     })
     .await
@@ -207,10 +198,15 @@ fn approvals(s: &str) -> Result<Approvals, Refusal> {
 }
 
 /// The project as the caller reads it now (R2), after a write.
-fn project_now(e: &Entry, called: &Called, id: &ProjectId) -> Answer {
+fn project_now(e: &Entry, called: &Called, id: &ProjectId) -> Result<Value, Refusal> {
     let b = e.parts.b;
     let p = b.read(|v| projects::show_project(b, v, &called.caller, id))?;
-    Ok(axum::Json(json!({"project": wire::project(&p)})))
+    Ok(json!({"project": wire::project(&p)}))
+}
+
+/// What a write of a project answers: the project, or that it was written.
+fn project_receipt(e: &Entry, called: &Called, id: &ProjectId) -> Answer {
+    receipt(json!({"project": id.as_str()}), project_now(e, called, id))
 }
 
 #[derive(Deserialize)]
@@ -228,7 +224,7 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
     let new = NewProject { title: p.title, manager: p.manager.into(), lead: p.lead.into(), approvals: approvals(&p.approvals)? };
     blocking(move || {
         let id = projects::add_project(e.parts.b, e.parts.here, &called.caller, &new)?;
-        project_now(&e, &called, &id)
+        project_receipt(&e, &called, &id)
     })
     .await
 }
@@ -249,7 +245,7 @@ async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let edit = ProjectEdit { title: p.title, manager: p.manager.map(Into::into), lead: p.lead.map(Into::into), approvals: p.approvals.as_deref().map(approvals).transpose()? };
     blocking(move || {
         projects::edit_project(e.parts.b, e.parts.here, &called.caller, &id, &edit)?;
-        project_now(&e, &called, &id)
+        project_receipt(&e, &called, &id)
     })
     .await
 }
@@ -259,38 +255,41 @@ async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     let id = project_id(&id)?;
     blocking(move || {
         projects::archive_project(e.parts.b, e.parts.here, &called.caller, &id)?;
-        project_now(&e, &called, &id)
+        project_receipt(&e, &called, &id)
     })
     .await
 }
 
 /// W6 `project start-again`: when the project's manager on this machine is closed or stopped,
-/// or there is none. Read from `agents`' list as the caller (R12), in the write's unit.
+/// or there is none. Read from `agents`' list of live agents as the caller (R12), in the
+/// write's unit.
 async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {
         let (b, me) = (e.parts.b, e.parts.me);
         let caller = &called.caller;
         let ended = |v: &<workriver_store::Sqlite as Backend>::View<'_>| -> Result<bool, Fault> {
-            let mut after = None;
+            let mut after: Option<AgentAt> = None;
             loop {
-                let page = agents::list_agents(b, v, caller, &id, None, after.as_ref(), agents::MOST_PER_PAGE).map_err(|e| match e {
+                let page = agents::list_agents(b, v, caller, &id, None, false, after.as_ref(), agents::MOST_PER_PAGE).map_err(|e| match e {
                     crate::access::Error::Fault(f) => f,
                     other => Fault::new(workriver_unit::FaultKind::Refused, other.to_string()),
                 })?;
-                if page.iter().any(|a| a.role == Role::Manager && &a.machine == me && !matches!(a.state, AgentState::Closed | AgentState::Stopped)) {
+                if page.iter().any(|(_, a)| a.role == Role::Manager && &a.machine == me && !matches!(a.state, AgentState::Closed | AgentState::Stopped)) {
                     return Ok(false);
                 }
                 match page.last() {
-                    Some(last) if page.len() == agents::MOST_PER_PAGE as usize => after = Some(last.id.clone()),
+                    Some((key, _)) if page.len() == agents::MOST_PER_PAGE as usize => after = Some(key.clone()),
                     _ => return Ok(true),
                 }
             }
         };
         let tried = projects::start_manager_again(b, e.parts.here, caller, &id, ended)?;
-        let mut out = project_now(&e, &called, &id)?.0;
-        out["start_try"] = json!(tried);
-        Ok(axum::Json(out))
+        let read = project_now(&e, &called, &id).map(|mut out| {
+            out["start_try"] = json!(tried);
+            out
+        });
+        receipt(json!({"project": id.as_str(), "start_try": tried}), read)
     })
     .await
 }
@@ -302,7 +301,8 @@ struct ApprovalsIn {
 }
 
 /// W4 `project machine --approvals`: the mode for this project on that machine, or none for
-/// the project's own.
+/// the project's own. It answers the override as stored (`approvals`, null when the machine
+/// follows the project) and, apart, the mode that comes to (`effective`).
 async fn machine_approvals(State(e): State<Arc<Entry>>, called: Called, Path((id, machine)): Path<(String, String)>, b: Bytes) -> Answer {
     let (id, machine) = (project_id(&id)?, machine_id(&machine)?);
     let a: ApprovalsIn = body(&b)?;
@@ -310,8 +310,11 @@ async fn machine_approvals(State(e): State<Arc<Entry>>, called: Called, Path((id
     blocking(move || {
         let b = e.parts.b;
         projects::set_machine_approvals(b, e.parts.here, &called.caller, &id, &machine, mode)?;
-        let now = b.read(|v| projects::approvals_for(b, v, &id, &machine))?;
-        Ok(axum::Json(json!({"project": id.as_str(), "machine": machine.as_str(), "approvals": wire::word(&now)})))
+        let written = json!({"project": id.as_str(), "machine": machine.as_str()});
+        let read = b.read(|v| projects::machine_approvals(b, v, &called.caller, &id, &machine)).map_err(Refusal::from).map(|(set, effective)| {
+            json!({"project": id.as_str(), "machine": machine.as_str(), "approvals": set.as_ref().map(wire::word), "effective": wire::word(&effective)})
+        });
+        receipt(written, read)
     })
     .await
 }
@@ -337,15 +340,18 @@ struct RepositoryIn {
     source: SourceIn,
 }
 
-/// The repository as it is now, after a write (R2a, through its project's list).
+/// The repository as it is now, after a write (R2a, through its project's list), or that it
+/// was written.
 fn repository_now(e: &Entry, called: &Called, id: &RepositoryId) -> Answer {
     let b = e.parts.b;
-    let r = b.read(|v| {
-        let r = projects::repository(b, v, id)?.ok_or_else(|| Refusal::missing("not_found", format!("repository {id}")))?;
-        let all = projects::repositories(b, v, &called.caller, &r.project)?;
-        Ok::<_, Refusal>(all.into_iter().find(|x| &x.id == id).unwrap_or(r))
-    })?;
-    Ok(axum::Json(json!({"repository": wire::repository(&r)})))
+    let read = b
+        .read(|v| {
+            let r = projects::repository(b, v, id)?.ok_or_else(|| Refusal::missing("not_found", format!("repository {id}")))?;
+            let all = projects::repositories(b, v, &called.caller, &r.project)?;
+            Ok::<_, Refusal>(all.into_iter().find(|x| &x.id == id).unwrap_or(r))
+        })
+        .map(|r| json!({"repository": wire::repository(&r)}));
+    receipt(json!({"repository": id.as_str()}), read)
 }
 
 /// W3 `project repo add`.
@@ -399,12 +405,12 @@ struct MachineIn {
     name: String,
 }
 
-/// The machine as it is now (R3), after a write.
+/// The machine as it is now (R3: that one row, with its harness rows), after a write, or that
+/// it was written.
 fn machine_now(e: &Entry, called: &Called, id: &MachineId) -> Answer {
     let b = e.parts.b;
-    let all = b.read(|v| projects::machines(b, v, &called.caller))?;
-    let m = all.iter().find(|m| &m.id == id).ok_or_else(|| Refusal::missing("not_found", format!("machine {id}")))?;
-    Ok(axum::Json(json!({"machine": wire::machine(m)})))
+    let read = b.read(|v| views::machine(b, v, &called.caller, id)).map_err(Refusal::from).map(|m| json!({"machine": wire::machine(&m)}));
+    receipt(json!({"machine": id.as_str()}), read)
 }
 
 /// W7 `machine add`.

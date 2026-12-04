@@ -4,7 +4,9 @@
 //! `chat.other_page_machine`, and the page reloads.
 //!
 //! A place is `place=project:<id>` or `place=intent:<id>`, with `root=<message id>` for a
-//! thread.
+//! thread. A page's `older` is a position of that conversation read under that page machine
+//! (rule 4): given for another conversation, another thread or under another page machine,
+//! it is the invalid-position refusal.
 
 use std::sync::Arc;
 
@@ -15,13 +17,14 @@ use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use workriver_chat::{self as wc, Author, Channel, Cursor, Hub, Message, Place};
-use workriver_unit::{Backend, Side};
+use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking};
 use super::projects::{Params, body, limit};
-use super::wire::id;
+use super::wire::{self, id};
 use crate::access::{self, chat};
+use crate::views;
 use crate::ids::{IntentId, MachineId, MessageId, ProjectId};
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
@@ -64,8 +67,8 @@ fn place_json(p: &Place) -> Value {
 }
 
 /// What a message itself holds (R14): its author, its recipient, its text, and for a card
-/// the kind and id of the record it shows; the record itself is a part of its own row, not
-/// read here.
+/// the kind and id of the record it shows; the record itself is a part of its own row
+/// ([`wire::message`]).
 pub fn message(m: &Message) -> Value {
     let author = match &m.author {
         Author::Human => json!({"kind": "user"}),
@@ -90,23 +93,36 @@ fn scope_under(e: &Entry, v: &<workriver_store::Sqlite as Backend>::View<'_>, ca
     Ok(scope)
 }
 
+/// The place a conversation's position is of: its channel, its thread and the page machine
+/// it was read under.
+fn conversation(at: &Place, hub: &Hub) -> String {
+    let channel = match &at.channel {
+        Channel::Project(p) => format!("project:{p}"),
+        Channel::Intent(i) => format!("intent:{i}"),
+    };
+    format!("{channel}|{}|{}:{}", at.root.as_ref().map_or("", |r| r.as_str()), hub.n, hub.machine)
+}
+
 /// `GET /api/chat?place=&root=&before=&limit=&hub=` (R14): a page back from the newest, or
 /// from `before`, 50 by default, clamped to 1..200. `older` is where the next older page
 /// starts; none when nothing older remains.
 async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer {
     let asked = hub(q.get("hub"))?;
     let at = place(q.get("place"), q.get("root"))?;
-    let before = q.get("before").map(|c| Cursor::from_text(c).ok_or_else(|| Refusal::invalid("http.bad_position", "not a position this service gave"))).transpose()?;
+    let of = conversation(&at, &asked);
+    let before = q.get("before").map(|c| Cursor::from_text(wire::text(&wire::key(c, "chat", &of)?)?).ok_or_else(wire::bad_position)).transpose()?;
     let limit = if q.contains_key("limit") { limit(&q, wc::MOST_PER_PAGE)? } else { 50 };
     blocking(move || {
         let b = e.parts.b;
-        let page = b.read(|v| {
+        let (page, parts) = b.read(|v| {
             let scope = scope_under(&e, v, &called, &asked)?;
-            Ok::<_, Refusal>(e.parts.chat.read(v, &scope, at.clone(), before.clone(), limit, asked.clone())?)
+            let page = e.parts.chat.read(v, &scope, at.clone(), before.clone(), limit, asked.clone())?;
+            let parts = views::messages(b, v, e.parts.work.others, &called.caller, page.messages.clone())?;
+            Ok::<_, Refusal>((page, parts))
         })?;
-        let mut out = json!({"messages": page.messages.iter().map(message).collect::<Vec<_>>(), "hub": hub_json(&page.hub)});
+        let mut out = json!({"messages": parts.iter().map(wire::message).collect::<Vec<_>>(), "hub": hub_json(&page.hub)});
         if let Some(older) = page.older {
-            out["older"] = json!(older.to_text());
+            out["older"] = json!(wire::position("chat", &of, json!(older.to_text())));
         }
         Ok(axum::Json(out))
     })
@@ -121,9 +137,10 @@ async fn full(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<String>
         let b = e.parts.b;
         let got = b.read(|v| {
             let scope = scope_under(&e, v, &called, &asked)?;
-            Ok::<_, Refusal>(e.parts.chat.full(v, &scope, m.clone())?)
+            let m = e.parts.chat.full(v, &scope, m.clone())?;
+            Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, vec![m])?.remove(0))
         })?;
-        Ok(axum::Json(json!({"message": message(&got)})))
+        Ok(axum::Json(json!({"message": wire::message(&got)})))
     })
     .await
 }
@@ -137,9 +154,10 @@ async fn beginnings(State(e): State<Arc<Entry>>, called: Called, Query(q): Param
         let b = e.parts.b;
         let got = b.read(|v| {
             let scope = scope_under(&e, v, &called, &asked)?;
-            Ok::<_, Refusal>(e.parts.chat.beginnings(v, &scope, &ids)?)
+            let got = e.parts.chat.beginnings(v, &scope, &ids)?;
+            Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, got)?)
         })?;
-        Ok(axum::Json(json!({"items": got.iter().map(message).collect::<Vec<_>>()})))
+        Ok(axum::Json(json!({"items": got.iter().map(wire::message).collect::<Vec<_>>()})))
     })
     .await
 }
@@ -154,14 +172,15 @@ struct MarkIn {
     hub: String,
 }
 
-/// W24 mark read: the place read up to `upto`, under the page machine given.
+/// W24 mark read: the place read up to `upto`, under the page machine given, in a unit of the
+/// side chat names for read positions (never one the entry picks).
 async fn mark_read(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
     let m: MarkIn = body(&b)?;
     let asked = hub(Some(&m.hub))?;
     let at = place(Some(&m.place), m.root.as_ref())?;
     blocking(move || {
-        let (b, me) = (e.parts.b, e.parts.me);
-        b.write(&Side::Machine(me.clone()), |unit| {
+        let b = e.parts.b;
+        b.write(&e.parts.chat.read_positions_side(), |unit| {
             let p = called.caller.principal(B::view(unit))?;
             access::authorize(&p, access::Action::ChatMarkRead, &access::Target::none())?;
             let scope = chat::scope(b, B::view(unit), &p)?;
