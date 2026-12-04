@@ -89,8 +89,9 @@ pub struct Profile {
     pub output_rows: usize,
     /// A project's to-dos at the end, across the projects (perf.md names none: the numbers
     /// are this file's): open (every fifth of them archived once and restored, and one moved
-    /// to the front of its project's order), archived, and started (each became one of the
-    /// drafts, with its record card).
+    /// to the front of its project's order), archived, and started (each became a draft, with
+    /// its record card: beside the `intents`, `drafts` and `messages` above, which are the
+    /// kinds the generator wrote before the to-dos).
     pub open_todos: usize,
     pub archived_todos: usize,
     pub started_todos: usize,
@@ -223,7 +224,6 @@ impl Profile {
         need(self.live >= 1 && self.live < teams, format!("{} live intents need fewer than the {teams} intents with a team, and one", self.live))?;
         need(self.needing_you <= self.live, format!("{} intents needing the user, of {} live", self.needing_you, self.live))?;
         need(self.drafts >= 1, "at least one draft".into())?;
-        need(self.started_todos <= self.drafts, format!("{} started to-dos, each one of the {} drafts", self.started_todos, self.drafts))?;
         // Each live intent's teamlead and at least one worker, beside the managers.
         need(self.live_agents >= self.projects + 2 * self.live, format!("{} live agents for {} managers and {} live teams of two", self.live_agents, self.projects, self.live))?;
         // Every team at least a teamlead and a worker.
