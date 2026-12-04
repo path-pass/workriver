@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest'
+import { format, parse, type Address } from './address'
+
+const P = '0193a000-0000-7000-8000-000000000001'
+const I = '0193a000-0000-7000-8000-000000000002'
+const NEW = '0193a000-0000-7000-8000-000000000003'
+
+describe('addresses (page.md 3.3)', () => {
+  it('an_address_names_ids_and_survives_a_supersede', () => {
+    const at: Address = { kind: 'intent', project: P, intent: I, view: 'code', task: 't1', right: 'needs' }
+    const text = format(at)
+    // Ids only: no display number (`i14`) anywhere in it.
+    expect(text).toBe(`/p/${P}/i/${I}?view=code&task=t1&right=needs`)
+    expect(parse(...split(text))).toEqual(at)
+    // The intent is superseded: a new intent with a new id. The old address still names the
+    // old intent, which is then shown as the earlier attempt; the new one has its own.
+    const superseded = parse(`/p/${P}/i/${I}`)
+    expect(superseded).toEqual({ kind: 'intent', project: P, intent: I })
+    expect(format({ kind: 'intent', project: P, intent: NEW })).not.toBe(format(superseded))
+    // A display number is not an id of an address: `/p/P/i/i14` names an intent whose id is
+    // "i14", which no intent has, so it shows "not here"; it never resolves a number.
+    expect(parse(`/p/${P}/i/i14`)).toEqual({ kind: 'intent', project: P, intent: 'i14' })
+  })
+
+  it('every address of 3.3 reads back as written', () => {
+    const all: Address[] = [
+      { kind: 'home' },
+      { kind: 'sign-in' },
+      { kind: 'project', project: P },
+      { kind: 'project', project: P, view: 'merges', thread: 'm1', message: 'm2' },
+      { kind: 'intent', project: P, intent: I, view: 'agents', agent: 'a1' },
+      { kind: 'intent', project: P, intent: I, thread: 'm1', message: 'm3' },
+      { kind: 'machines' },
+      { kind: 'machines', machine: 'mc1', right: 'needs' },
+    ]
+    for (const a of all) expect(parse(...split(format(a)))).toEqual(a)
+  })
+
+  it('what is not an address of the page is unknown, and a bad value is left out', () => {
+    expect(parse('/p')).toEqual({ kind: 'unknown', path: '/p' })
+    expect(parse('/x/y')).toEqual({ kind: 'unknown', path: '/x/y' })
+    expect(parse(`/p/${P}/i`)).toEqual({ kind: 'unknown', path: `/p/${P}/i` })
+    expect(parse(`/p/${P}`, '?view=flow')).toEqual({ kind: 'project', project: P })
+    expect(parse(`/p/${P}/i/${I}`, '?view=todos&task=a%2Fb')).toEqual({ kind: 'intent', project: P, intent: I })
+  })
+})
+
+function split(text: string): [string, string, string] {
+  const u = new URL(text, 'http://127.0.0.1')
+  return [u.pathname, u.search, u.hash]
+}

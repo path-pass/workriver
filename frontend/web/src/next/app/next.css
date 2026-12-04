@@ -1,0 +1,66 @@
+/* The new page's colour roles (page.md 2 and 4; presentation.md as N4 changes it). Colour
+   means state; violet (--you) marks where you act: what waits for you and the primary action.
+   What is picked and what has focus are drawn with the ink mark (--mark): the text's own ink,
+   on the dark left column its own ink. No state and no action uses it, so a picked thing never
+   reads as waiting for you. The tokens are index.css's; only their roles change here. */
+:root:root {
+  /* On :root, so what opens over the page (a dialog, a menu) has the same roles. */
+  --mark: var(--ink);
+  --ring: var(--ink);
+}
+:root .rail {
+  --mark: var(--rail-ink);
+  --ring: var(--rail-ink);
+}
+:focus-visible {
+  outline: 2px solid var(--mark);
+  outline-offset: 1px;
+}
+
+/* Picked: a thin straight bar (2 px, square ends, its own element) at the left edge and the
+   title in semibold. Never a fill. */
+.picked {
+  position: relative;
+}
+.picked::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 0;
+  background: var(--mark);
+}
+.picked .picked-title {
+  font-weight: 650;
+}
+
+/* The needs-you number: one meaning (how many things wait for the user here), one look: a
+   solid violet pill, 18 px high, at least 18 px wide, 11 px semibold tabular figures. */
+.need {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  background: var(--you);
+  color: var(--on-you);
+}
+.next-page .rail .need {
+  background: var(--rail-you);
+  color: var(--rail);
+}
+
+/* A row takes a quiet fill only under the pointer. */
+.next-page .rail .row:hover {
+  background: var(--rail-2);
+}

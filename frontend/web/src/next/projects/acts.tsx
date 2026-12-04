@@ -1,0 +1,176 @@
+// The actions of W1 to W17 (page.md 10) as dialogs, each one POST naming the exact target.
+// What the page shows after one is read again by the notice the write makes (live.ts); a
+// write that adds or makes a thing the user then looks at (a project, an intent, a superseding
+// or split intent) goes to it.
+import { useState } from 'react'
+import * as calls from '../api/calls'
+import { notRead, type Receipt } from '../api/client'
+import type { Intent, Machine, Model, Project } from '../api/types'
+import { go } from '../app/route'
+import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
+import { useProjectsText } from './text'
+import type { Act } from './words'
+
+/** The id an intent write answered: of the intent read back, or of the one written. */
+function intentOf(r: Receipt<{ intent: Intent }>): string | null {
+  if (notRead(r)) return typeof r.written.intent === 'string' ? r.written.intent : null
+  return r.intent.id
+}
+
+/** W1: add a project (its title, its manager's and teamleads' harness and model, ask or auto). */
+export function AddProject({ open, onOpenChange, machines }: { open: boolean; onOpenChange: (o: boolean) => void; machines: Machine[] }) {
+  const { t } = useProjectsText()
+  const hs = harnessNames(machines)
+  const [title, setTitle] = useState('')
+  const [manager, setManager] = useState<Model>({ harness: hs[0] ?? '', model: null })
+  const [lead, setLead] = useState<Model>({ harness: hs[0] ?? '', model: null })
+  const [approvals, setApprovals] = useState<'ask' | 'auto'>('ask')
+  return (
+    <ActDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('w1.title')}
+      submit={t('w1.submit')}
+      disabled={!title.trim() || !manager.harness || !lead.harness}
+      onSubmit={async () => {
+        const r = await calls.addProject({ title: title.trim(), manager, lead, approvals })
+        const id = notRead(r) ? (r.written.project as string) : r.project.id
+        go({ kind: 'project', project: id })
+      }}
+    >
+      <Field label={t('form.title')} value={title} onChange={setTitle} required />
+      <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={hs} />
+      <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+      <Choice label={t('form.approvals')} value={approvals} onChange={setApprovals} options={[{ value: 'ask', label: t('form.ask') }, { value: 'auto', label: t('form.auto') }]} />
+    </ActDialog>
+  )
+}
+
+/** W8: a new intent in the project (title, goal, the teamlead's harness and model). */
+export function NewIntent({ open, onOpenChange, project, machines }: { open: boolean; onOpenChange: (o: boolean) => void; project: Project; machines: Machine[] }) {
+  const { t } = useProjectsText()
+  const [title, setTitle] = useState('')
+  const [goal, setGoal] = useState('')
+  const [lead, setLead] = useState<Model>(project.lead)
+  // absent-part: the size of a new intent, S/M/L or none (W8, A6)
+  return (
+    <ActDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('w8.title')}
+      submit={t('w8.submit')}
+      disabled={!title.trim() || !goal.trim()}
+      onSubmit={async () => {
+        const id = intentOf(await calls.addIntent(project.id, { title: title.trim(), goal: goal.trim(), lead }))
+        if (id) go({ kind: 'intent', project: project.id, intent: id })
+      }}
+    >
+      <Field label={t('form.title')} value={title} onChange={setTitle} required />
+      <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
+      <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={harnessNames(machines)} />
+    </ActDialog>
+  )
+}
+
+/** One of a picked intent's actions (W9, W10, W12, W14 to W17), as its dialog. */
+export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClose: () => void; intent: Intent; machines: Machine[] }) {
+  const { t } = useProjectsText()
+  const open = true
+  const onOpenChange = (o: boolean) => {
+    if (!o) onClose()
+  }
+  const [title, setTitle] = useState(act === 'edit' ? intent.title : '')
+  const [goal, setGoal] = useState(act === 'edit' ? intent.goal : '')
+  const [brief, setBrief] = useState(intent.brief ?? '')
+  const [lead, setLead] = useState<Model>(intent.lead)
+  const [note, setNote] = useState('')
+  const [machine, setMachine] = useState('')
+  const hs = harnessNames(machines)
+  const name = `i${intent.no}`
+  const common = { open, onOpenChange }
+  switch (act) {
+    case 'edit':
+      // absent-part: an intent's size in its edit (W9, A6)
+      return (
+        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!title.trim() || !goal.trim()} onSubmit={() => calls.editIntent(intent.id, { title: title.trim(), goal: goal.trim(), brief })}>
+          <Field label={t('form.title')} value={title} onChange={setTitle} required />
+          <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
+          <Field label={t('form.brief')} value={brief} onChange={setBrief} lines={4} />
+        </ActDialog>
+      )
+    case 'lead':
+      return (
+        <ActDialog {...common} title={t('w10.title', { name })} submit={t('form.save')} disabled={!lead.harness} onSubmit={() => calls.setLead(intent.id, lead)}>
+          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+        </ActDialog>
+      )
+    case 'delegate': {
+      const active = machines.filter(m => m.state === 'active')
+      const picked = active.find(m => m.id === machine)
+      return (
+        <ActDialog
+          {...common}
+          title={t('w12.title', { name })}
+          ask={picked ? t('w12.ask', { name, machine: picked.name }) : undefined}
+          submit={t('w12.submit')}
+          disabled={!machine}
+          onSubmit={() => calls.delegate(intent.id, machine)}
+        >
+          <Choice label={t('form.machine')} value={machine} onChange={setMachine} options={active.map(m => ({ value: m.id, label: m.name }))} placeholder={t('form.pickMachine')} />
+        </ActDialog>
+      )
+    }
+    case 'startAgain':
+      // W13 asks nothing: the row's own button (IntentRow), in place.
+      return null
+    case 'abandon':
+      return (
+        <ActDialog {...common} title={t('w14.title', { name })} ask={t('w14.ask', { name })} submit={t('w14.submit')} danger onSubmit={() => calls.abandon(intent.id, note.trim() || undefined)}>
+          <Field label={t('form.note')} value={note} onChange={setNote} lines={3} />
+        </ActDialog>
+      )
+    case 'supersede':
+      return (
+        <ActDialog
+          {...common}
+          title={t('w15.title', { name })}
+          ask={t('w15.ask', { name })}
+          submit={t('w15.submit')}
+          disabled={!title.trim() || !goal.trim()}
+          onSubmit={async () => {
+            const r = await calls.supersede(intent.id, { title: title.trim(), goal: goal.trim(), lead, note: note.trim() || undefined })
+            const id = notRead(r) ? (r.written.intent as string) : r.intent.id
+            if (id) go({ kind: 'intent', project: intent.project, intent: id })
+          }}
+        >
+          <Field label={t('form.title')} value={title} onChange={setTitle} required />
+          <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
+          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+          <Field label={t('form.note')} value={note} onChange={setNote} lines={2} />
+        </ActDialog>
+      )
+    case 'split':
+      return (
+        <ActDialog
+          {...common}
+          title={t('w16.title', { name })}
+          submit={t('w16.submit')}
+          disabled={!title.trim() || !goal.trim()}
+          onSubmit={async () => {
+            const id = intentOf(await calls.split(intent.id, { title: title.trim(), goal: goal.trim(), lead }))
+            if (id) go({ kind: 'intent', project: intent.project, intent: id })
+          }}
+        >
+          <Field label={t('form.title')} value={title} onChange={setTitle} required />
+          <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
+          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+        </ActDialog>
+      )
+    case 'done':
+      return (
+        <ActDialog {...common} title={t('w17.title', { name })} submit={t('w17.submit')} onSubmit={() => calls.done(intent.id, note.trim() || undefined)}>
+          <Field label={t('form.note')} value={note} onChange={setNote} lines={3} />
+        </ActDialog>
+      )
+  }
+}
