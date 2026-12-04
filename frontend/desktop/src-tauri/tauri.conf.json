@@ -4,7 +4,8 @@
   "identifier": "dev.workriver.desktop",
   "version": "0.1.0",
   "build": {
-    "frontendDist": "../src"
+    "frontendDist": "../src",
+    "beforeBuildCommand": "pnpm run vendor"
   },
   "app": {
     "windows": [],
@@ -24,7 +25,8 @@
         "object-src": "'none'"
       },
       "capabilities": [
-        "service"
+        "service",
+        "terminal"
       ]
     }
   },

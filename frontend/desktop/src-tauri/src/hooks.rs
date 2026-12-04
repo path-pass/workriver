@@ -3,10 +3,18 @@
 //! and reads what happened on standard output, one JSON object a line. No release has it.
 //!
 //! - `{"eval": "<view>", "js": "<script>"}`: the script's value, `{"evaled": "<view>", "value": …}`.
-//! - `{"pane": <height> | null}`: the pane open at that height, or collapsed.
+//! - `{"pane": <height> | null | "max"}`: the pane open at that height, collapsed, or maximized.
+//! - `{"frames": true}`: each view's frame as AppKit has it (`{"frames": {<view>: [x, y, w, h,
+//!   visible height]}, "window": [w, h], "views": [<every view's label>], "windows": n, "title":
+//!   <the window's title>}`, from the window's top left, in points).
+//! - `{"ime": "<view>", "marked": [<text>…], "text": <text>}`: an input method's composition in
+//!   the view, as AppKit gives it to the view: each marked text in turn, then the text committed.
+//! - `{"menu": "terminal"}`: what the menu's terminal item (and its key) does.
+//! - `{"pasteboard": true}`: the system pasteboard's change count (never what it holds).
 //! - `{"size": [<width>, <height>]}`: the window's inner size, in logical pixels.
 //! - `{"click": "<view>", "at": [<x>, <y>]}`: a click of the left button at that point of the
 //!   view's document (CSS pixels from its top left), sent to the window through AppKit.
+//! - `{"close": true}`: the window is closed, as by its close button.
 //! - `{"quit": true}`: the client quits as its menu's Quit does.
 
 use std::io::{BufRead, Write};
@@ -25,7 +33,9 @@ pub fn tell(v: Value) {
 
 /// Reads the test's lines on a thread of their own until standard input ends.
 pub fn listen(app: AppHandle) {
-    tell(json!({"ready": std::process::id()}));
+    let mut env: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+    env.sort();
+    tell(json!({"ready": std::process::id(), "env": env}));
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -46,7 +56,7 @@ pub fn listen(app: AppHandle) {
                     None => tell(json!({"evaled": label, "error": "no such view"})),
                 }
             } else if asked.get("pane").is_some() {
-                let pane = asked["pane"].as_f64().map_or(Pane::Collapsed, Pane::Open);
+                let pane = if asked["pane"] == "max" { Pane::Max } else { asked["pane"].as_f64().map_or(Pane::Collapsed, Pane::Open) };
                 let a = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let r = set_pane(&a, pane);
@@ -60,11 +70,42 @@ pub fn listen(app: AppHandle) {
                 let label = label.to_string();
                 match (app.get_webview(&label), at.as_slice()) {
                     (Some(v), [x, y]) => {
-                        let (x, y) = (*x, *y);
-                        let r = v.with_webview(move |w| click(w, x, y));
-                        tell(json!({"clicked": label, "ok": r.is_ok()}));
+                        let ok = click(&v, *x, *y);
+                        tell(json!({"clicked": label, "ok": ok}));
                     }
                     _ => tell(json!({"clicked": label, "error": "no such view or point"})),
+                }
+            } else if asked["frames"] == true {
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || frames(&a));
+            } else if let Some(label) = asked["ime"].as_str() {
+                let marked: Vec<String> = asked["marked"].as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                let text = asked["text"].as_str().unwrap_or_default().to_string();
+                match app.get_webview(label) {
+                    Some(v) => {
+                        let l = label.to_string();
+                        let _ = v.with_webview(move |w| {
+                            let ok = compose(&w, &marked, &text);
+                            tell(json!({"ime": l, "ok": ok}));
+                        });
+                    }
+                    None => tell(json!({"ime": label, "error": "no such view"})),
+                }
+            } else if asked["menu"] == "terminal" {
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let r = crate::toggle_pane(&a);
+                    tell(json!({"menu": "terminal", "ok": r.is_ok()}));
+                });
+            } else if asked["pasteboard"] == true {
+                let _ = app.run_on_main_thread(|| {
+                    // AppKit's shared pasteboard; only its count is read.
+                    let n = objc2_app_kit::NSPasteboard::generalPasteboard().changeCount();
+                    tell(json!({"pasteboard": n}));
+                });
+            } else if asked["close"] == true {
+                if let Some(w) = app.get_window(crate::WINDOW) {
+                    let _ = w.close();
                 }
             } else if asked["quit"].as_bool() == Some(true) {
                 app.exit(0);
@@ -73,14 +114,14 @@ pub fn listen(app: AppHandle) {
     });
 }
 
-/// A click of the left button at (`x`, `y`) of the view's document, sent to its window as
-/// AppKit sends a user's: a down and an up, at the window's point for it.
-fn click(w: tauri::webview::PlatformWebview, x: f64, y: f64) {
-    use objc2::rc::Retained;
-    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
-    use objc2_foundation::NSPoint;
-    // SAFETY: the pointers are the live WKWebView and its window, on the main thread, where
-    // `with_webview` runs this.
+use objc2::rc::Retained;
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
+use objc2_foundation::NSPoint;
+
+/// The view and window of `w`, and the window's point for (`x`, `y`) of the view's document.
+///
+/// SAFETY: `w` is a live web view, and this runs on the main thread.
+unsafe fn point(w: &tauri::webview::PlatformWebview, x: f64, y: f64) -> (Retained<NSView>, Retained<NSWindow>, NSPoint) {
     unsafe {
         let view: Retained<NSView> = Retained::retain(w.inner().cast()).expect("the view");
         let window: Retained<NSWindow> = Retained::retain(w.ns_window().cast()).expect("the window");
@@ -90,9 +131,111 @@ fn click(w: tauri::webview::PlatformWebview, x: f64, y: f64) {
         let covered = (frame.size.height - inner).max(0.0);
         let local = if view.isFlipped() { NSPoint::new(x, covered + y) } else { NSPoint::new(x, frame.size.height - covered - y) };
         let at = view.convertPoint_toView(local, None);
-        for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
-            let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, NSEventModifierFlags::empty(), 0.0, window.windowNumber(), None, 0, 1, 1.0).expect("an event");
-            window.sendEvent(&e);
+        (view, window, at)
+    }
+}
+
+/// The time base of AppKit's events: seconds since the system started, asleep time left out.
+fn uptime() -> f64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: a clock read into a local.
+    unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut t) };
+    t.tv_sec as f64 + t.tv_nsec as f64 / 1e9
+}
+
+/// A gesture's number: a down and the moves and the up after it share one, as AppKit's do.
+static GESTURE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(1000);
+
+/// Sends `window` a mouse event of the left button at its point `at`, as AppKit sends a user's:
+/// stamped with the time it is sent (WebKit drops what seems older than what it had), with its
+/// gesture's number; a down starts a new gesture.
+fn send(window: &NSWindow, kind: NSEventType, at: NSPoint) {
+    use std::sync::atomic::Ordering;
+    let n = if kind == NSEventType::LeftMouseDown { GESTURE.fetch_add(1, Ordering::Relaxed) + 1 } else { GESTURE.load(Ordering::Relaxed) };
+    let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, NSEventModifierFlags::empty(), uptime(), window.windowNumber(), None, n, 1, 1.0).expect("an event");
+    window.sendEvent(&e);
+}
+
+/// A click of the left button at (`x`, `y`) of `v`'s document, sent to its window as AppKit
+/// sends a user's: a down and, a moment later as a person's, an up, at the window's point for
+/// it. (Sent in one turn of the main thread, WebKit may take the up before the down, and no
+/// click is made.)
+fn click(v: &tauri::Webview, x: f64, y: f64) -> bool {
+    let mut ok = true;
+    for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+        ok &= v
+            .with_webview(move |w| {
+                // SAFETY: the live WKWebView and its window, on the main thread, where
+                // `with_webview` runs this.
+                let (_, window, at) = unsafe { point(&w, x, y) };
+                send(&window, kind, at);
+            })
+            .is_ok();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    ok
+}
+
+/// An input method's composition, as AppKit gives it to the view taking the keys
+/// (`NSTextInputClient`): the view is made its window's first responder (the window is not made
+/// key, and the client not active), each marked text is set in turn, then the text committed.
+fn compose(w: &tauri::webview::PlatformWebview, marked: &[String], text: &str) -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Sel};
+    use objc2_foundation::{NSRange, NSString};
+    let none = NSRange::new(usize::MAX >> 1, 0);
+    // SAFETY: the live WKWebView and its window, on the main thread, where `with_webview` runs
+    // this; the selectors are NSTextInputClient's, checked before each is sent.
+    unsafe {
+        let view: &AnyObject = &*w.inner().cast::<AnyObject>();
+        let window: Retained<NSWindow> = Retained::retain(w.ns_window().cast()).expect("the window");
+        let responder: &objc2_app_kit::NSResponder = &*w.inner().cast::<objc2_app_kit::NSResponder>();
+        if !window.makeFirstResponder(Some(responder)) {
+            return false;
+        }
+        let set = Sel::register(c"setMarkedText:selectedRange:replacementRange:");
+        let insert = Sel::register(c"insertText:replacementRange:");
+        let responds = |s: Sel| -> bool { msg_send![view, respondsToSelector: s] };
+        if !responds(set) || !responds(insert) {
+            return false;
+        }
+        for m in marked {
+            let s = NSString::from_str(m);
+            let len = m.encode_utf16().count();
+            let _: () = msg_send![view, setMarkedText: &*s, selectedRange: NSRange::new(len, 0), replacementRange: none];
+        }
+        let t = NSString::from_str(text);
+        let _: () = msg_send![view, insertText: &*t, replacementRange: none];
+    }
+    true
+}
+
+/// Tells each view's frame as AppKit has it, from the window's content's top left, and its
+/// visible height; and the window's content size.
+fn frames(app: &AppHandle) {
+    let mut out = serde_json::Map::new();
+    let mut size = json!(null);
+    for label in [crate::PAGE, crate::SERVICE, crate::TERMINAL] {
+        let Some(v) = app.get_webview(label) else { continue };
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Already on the main thread: `with_webview` runs the closure at once there.
+        let _ = v.with_webview(move |w| {
+            // SAFETY: the live view, on the main thread.
+            unsafe {
+                let view: Retained<NSView> = Retained::retain(w.inner().cast()).expect("the view");
+                let parent = view.superview().expect("a view of the window");
+                let (f, b) = (view.frame(), parent.bounds());
+                let y = if parent.isFlipped() { f.origin.y } else { b.size.height - f.origin.y - f.size.height };
+                let _ = tx.send((json!([f.origin.x, y, f.size.width, f.size.height, view.visibleRect().size.height]), json!([b.size.width, b.size.height])));
+            }
+        });
+        if let Ok((f, s)) = rx.recv_timeout(std::time::Duration::from_secs(1)) {
+            out.insert(label.to_string(), f);
+            size = s;
         }
     }
+    let mut views: Vec<String> = app.webviews().into_keys().collect();
+    views.sort();
+    let title = app.get_window(crate::WINDOW).and_then(|w| w.title().ok());
+    tell(json!({"frames": out, "window": size, "views": views, "windows": app.windows().len(), "title": title}));
 }

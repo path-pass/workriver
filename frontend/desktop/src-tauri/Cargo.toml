@@ -36,17 +36,21 @@ libc = "0.2"
 # whether a user's click started it. MIT, already in the lock file through Tauri and wry.
 objc2 = "0.6"
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo"] }
+# The system's languages, for the one menu item's text (the bundled documents pick theirs from
+# the web view's); and, for the test build, a point in a window. MIT, already in the lock file
+# through Tauri.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSLocale", "NSArray", "NSString", "NSGeometry", "NSRange"] }
 # The test build alone: a click sent to the client's own window through AppKit, the way a
 # user's click comes (one a script makes is no user's: src/action.rs).
 # MIT, already in the lock file through Tauri.
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSEvent", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSEvent", "NSGraphicsContext", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
+portable-pty = "0.9"
 
 [features]
 # The client's test build (client.md 4, "How these are tested"): a control on standard input
 # that evaluates a script in a named view or clicks in it, and effects that leave the machine
 # (opening the system's browser) replaced by a line on standard output. No release has it.
-test-hooks = ["dep:objc2-app-kit", "dep:objc2-foundation"]
+test-hooks = ["dep:objc2-app-kit"]
 
 [dev-dependencies]
 tempfile = "3"

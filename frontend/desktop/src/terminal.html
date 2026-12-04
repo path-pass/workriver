@@ -3,12 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <title>workriver</title>
+    <link rel="stylesheet" href="vendor/xterm.css" />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="terminal.js"></script>
   </head>
   <body class="terminal">
-    <div class="handle"></div>
-    <div class="bar" id="bar"></div>
-    <div class="screen"></div>
+    <div class="handle" id="handle"></div>
+    <div class="bar">
+      <button type="button" class="toggle" id="toggle"><span class="chevron" aria-hidden="true"></span><span id="name"></span></button>
+      <span class="grow"></span>
+      <button type="button" class="icon" id="max" hidden></button>
+      <button type="button" class="icon" id="close" hidden>×</button>
+    </div>
+    <div class="screen" id="screen"></div>
   </body>
 </html>

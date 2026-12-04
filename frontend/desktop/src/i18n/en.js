@@ -1,5 +1,13 @@
 export default {
   'terminal.bar': 'Terminal',
+  'terminal.open': 'Open the terminal',
+  'terminal.collapse': 'Collapse the terminal',
+  'terminal.maximize': 'Give the terminal the whole window',
+  'terminal.restore': 'Give the page its room back',
+  'terminal.close': 'Close the terminal: its shell ends',
+  'terminal.resize': 'Drag to change the terminal’s height',
+  'terminal.ended': 'The shell ended. Press any key for a new one.',
+  'terminal.failed': 'The shell could not start: {why}',
   'service.looking': 'Looking for the service…',
   'service.checking': 'Checking…',
   'service.starting': 'Starting…',

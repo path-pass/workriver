@@ -1,5 +1,13 @@
 export default {
   'terminal.bar': '终端',
+  'terminal.open': '打开终端',
+  'terminal.collapse': '收起终端',
+  'terminal.maximize': '让终端占满窗口',
+  'terminal.restore': '把空间还给页面',
+  'terminal.close': '关闭终端：其中的 shell 会结束',
+  'terminal.resize': '拖动以改变终端高度',
+  'terminal.ended': 'shell 已结束。按任意键开一个新的。',
+  'terminal.failed': 'shell 未能启动：{why}',
   'service.looking': '正在查找服务…',
   'service.checking': '正在检查…',
   'service.starting': '正在启动…',

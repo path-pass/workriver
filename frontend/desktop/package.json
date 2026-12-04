@@ -4,9 +4,15 @@
   "version": "0.0.0",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "vendor": "node scripts/vendor.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-webgl": "0.19.0",
+    "@xterm/xterm": "6.0.0"
   }
 }

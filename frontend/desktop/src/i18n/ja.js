@@ -1,5 +1,13 @@
 export default {
   'terminal.bar': 'ターミナル',
+  'terminal.open': 'ターミナルを開く',
+  'terminal.collapse': 'ターミナルを畳む',
+  'terminal.maximize': 'ターミナルをウィンドウ全体に広げる',
+  'terminal.restore': 'ページの領域を戻す',
+  'terminal.close': 'ターミナルを閉じる：シェルは終了します',
+  'terminal.resize': 'ドラッグしてターミナルの高さを変える',
+  'terminal.ended': 'シェルが終了しました。任意のキーで新しいシェルを開きます。',
+  'terminal.failed': 'シェルを起動できませんでした：{why}',
   'service.looking': 'サービスを探しています…',
   'service.checking': '確認しています…',
   'service.starting': '起動しています…',
