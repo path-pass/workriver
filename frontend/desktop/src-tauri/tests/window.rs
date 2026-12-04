@@ -449,22 +449,24 @@ fn the_daemons_page_reaches_no_command() {
     let from = c.seen.len();
     let tried = c.eval(
         "page",
-        "(() => { window.__wr_g = {}; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) return 'no bridge'; const calls = [['service_state', { again: true }, undefined], ['service_start', {}, undefined], ['plugin:app|version', {}, undefined], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '0' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '1' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, undefined]]; calls.forEach(([cmd, args, opts], n) => { try { i.invoke(cmd, args, opts).then(v => window.__wr_g[n] = 'ok ' + JSON.stringify(v), e => window.__wr_g[n] = 'refused ' + String(e)) } catch (e) { window.__wr_g[n] = 'threw ' + String(e) } }); return calls.length })()",
+        "(() => { window.__wr_g = {}; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) return 'no bridge'; const calls = [['service_state', { again: true }, undefined], ['service_start', {}, undefined], ['plugin:app|version', {}, undefined], ['pty_open', { output: '__CHANNEL__:1', cols: 80, rows: 24 }, undefined], ['pty_write', { id: 1, data: [104] }, undefined], ['pty_resize', { id: 1, cols: 80, rows: 24 }, undefined], ['pty_close', { id: 1 }, undefined], ['pane_set', { pane: 'max' }, undefined], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '0' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '1' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, undefined]]; calls.forEach(([cmd, args, opts], n) => { try { i.invoke(cmd, args, opts).then(v => window.__wr_g[n] = 'ok ' + JSON.stringify(v), e => window.__wr_g[n] = 'refused ' + String(e)) } catch (e) { window.__wr_g[n] = 'threw ' + String(e) } }); return calls.length })()",
     );
-    assert_eq!(tried, 6, "the page made each call");
+    assert_eq!(tried, 11, "the page made each call");
     let mut results = Value::Null;
     assert!(until(Duration::from_secs(10), || {
         results = c.eval("page", "window.__wr_g");
-        results.as_object().is_some_and(|o| o.len() == 6)
+        results.as_object().is_some_and(|o| o.len() == 11)
     }), "each call ended: {results}");
     eprintln!("the page's calls: {results}");
     let r = |n: usize| results[n.to_string()].as_str().unwrap_or_default().to_string();
-    for n in 0..3 {
+    // The client's seven commands (the service's two, the pty's four, the pane's one) and a
+    // plugin's: each refused by name before any handler.
+    for n in 0..8 {
         assert!(r(n).starts_with("refused ") && r(n).contains("not allowed"), "call {n}: {}", r(n));
     }
-    assert_eq!(r(3), "refused data not found");
-    assert_eq!(r(4), "refused data not found");
-    assert_eq!(r(5), "refused missing channel id header");
+    assert_eq!(r(8), "refused data not found");
+    assert_eq!(r(9), "refused data not found");
+    assert_eq!(r(10), "refused missing channel id header");
     // Over the whole time, from before the first call: no handler of the client's was entered,
     // to accept or to refuse.
     std::thread::sleep(Duration::from_secs(1));
