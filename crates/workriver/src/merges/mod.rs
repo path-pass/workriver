@@ -571,6 +571,62 @@ pub fn queue<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'
     Ok(Page { items: views(b, view, page.items.into_iter().map(|(r, m, _)| (r, m)).collect())?, next: page.next })
 }
 
+/// Where a reading of [`of_project`] stands: after a request of an intent at its place in
+/// rank order (rank, number, id), of the intents ranked by `epoch` when the reading began.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectAt {
+    pub rank: i64,
+    pub intent_no: i64,
+    pub intent: IntentId,
+    pub request: MergeRequestId,
+    pub epoch: i64,
+}
+
+/// R9 every merge request of a project in one order (page.md 21.2, the page's merges): by
+/// its intent's rank (then the intent's number and id), then by request id, queued or not;
+/// never the order of the queue. Those after `at`. An intent ranked or made after the
+/// reading began is left out of the rest of it, and the rest of the intent it stands in is
+/// read only while that intent keeps its place (`work::Page` 4).
+pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&ProjectAt>, limit: u32) -> Result<Page<MergeView, ProjectAt>, Error> {
+    let p = c.principal(view)?;
+    authorize(&p, Action::ReadMerges, &Target::project(project))?;
+    let limit = clamp(limit);
+    let want = limit as usize + 1;
+    let epoch = match at {
+        Some(a) => a.epoch,
+        None => work::rank_epoch(b, view)?,
+    };
+    let mut rows: Vec<(MergeRequest, ProjectAt)> = Vec::new();
+    let place = |i: (i64, i64, &IntentId), r: &MergeRequest| ProjectAt { rank: i.0, intent_no: i.1, intent: i.2.clone(), request: r.id.clone(), epoch };
+    if let Some(a) = at {
+        let unmoved = work::intent(b, view, &a.intent)?.is_some_and(|i| i.ranked <= epoch && &i.project == project && i.rank == a.rank);
+        if unmoved {
+            for r in b.requests_page(O, view, &a.intent, Some(&a.request), want as u32)? {
+                let pl = place((a.rank, a.intent_no, &a.intent), &r);
+                rows.push((r, pl));
+            }
+        }
+    }
+    let mut after = at.map(|a| (a.rank, a.intent_no, a.intent.clone()));
+    while rows.len() < want {
+        let intents = work::ranked_intents(b, view, project, after.as_ref().map(|(r, n, i)| (*r, *n, i)), epoch, INTENTS_AT_ONCE)?;
+        let Some(last) = intents.last() else { break };
+        after = Some((last.rank, last.no, last.id.clone()));
+        for i in intents {
+            for r in b.requests_page(O, view, &i.id, None, (want - rows.len()) as u32)? {
+                let pl = place((i.rank, i.no, &i.id), &r);
+                rows.push((r, pl));
+            }
+            if rows.len() == want {
+                break;
+            }
+        }
+    }
+    let page = Page::cut(rows, limit, |(_, place)| place.clone());
+    let items = page.items.into_iter().map(|(r, _)| r).collect();
+    Ok(Page { items: views(b, view, with_merges(b, view, items)?)?, next: page.next })
+}
+
 /// Whether an intent has a merge request with no result and not withdrawn, as synced here
 /// (`team finish`, README 5.2 condition 5).
 pub fn unsettled<B: MergesStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {

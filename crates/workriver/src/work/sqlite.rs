@@ -8,7 +8,7 @@ use workriver_store::rusqlite::{Connection, OptionalExtension, Result as SqlResu
 use workriver_store::{Sqlite, Streams, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
+use super::store::{Evidence, Finding, FindingState, GateResult, Intent, IntentList, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::Model;
 
@@ -507,6 +507,7 @@ const LOW: (i64, &str) = (i64::MIN, "");
 const INTENTS_PAGE: &str = "SELECT id, project_id, no, title, goal, state, rank, machine_id, brief, lead_harness, lead_model, supersedes, split_from, start_try, start_by, close_note, human_try, ranked_no
      FROM intent WHERE project_id = ?1 AND (rank, no, id) > (?2, ?3, ?4) AND ranked_no <= ?5
        AND (?7 OR NOT EXISTS (SELECT 1 FROM intent successor WHERE successor.supersedes = intent.id))
+       AND (?8 = 0 OR (?8 = 1) = (state IN ('draft', 'delegated')))
      ORDER BY rank, no, id LIMIT ?6";
 
 /// A page of an intent's lines.
@@ -935,11 +936,13 @@ impl Port for Sqlite {
 
     fn intents_page(&self, _: Own, view: &View<'_>, list: IntentList<'_>, after: Option<(i64, i64, &IntentId)>, epoch: i64, limit: u32) -> Result<Vec<Intent>, Fault> {
         let (rank, no, id) = after.map_or((LOW.0, LOW.0, LOW.1), |(r, n, i)| (r, n, i.as_str()));
-        let (project, all_attempts) = match list {
-            IntentList::Current(project) => (project, false),
-            IntentList::All(project) => (project, true),
+        let (project, all_attempts, phase) = match list {
+            IntentList::Current(project) => (project, false, 0),
+            IntentList::All(project) => (project, true, 0),
+            IntentList::CurrentIn(project, Phase::UnderWay) => (project, false, 1),
+            IntentList::CurrentIn(project, Phase::Ended) => (project, false, 2),
         };
-        all(view, INTENTS_PAGE, params![project.as_str(), rank, no, id, epoch, limit, all_attempts], intent_row, intent)
+        all(view, INTENTS_PAGE, params![project.as_str(), rank, no, id, epoch, limit, all_attempts, phase], intent_row, intent)
     }
 
     fn lines_page(&self, _: Own, view: &View<'_>, intent: &IntentId, after: Option<(i64, &LineId)>, limit: u32) -> Result<Vec<Line>, Fault> {
@@ -1054,7 +1057,7 @@ mod tests {
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#]),
             ("finding_counts", FINDING_COUNTS, vec![&one]),
             ("implementations_page", IMPLEMENTATIONS_PAGE, vec![&"a", &low, &none, &10]),
-            ("intents_page", INTENTS_PAGE, vec![&"p", &low, &low, &none, &5, &10, &false]),
+            ("intents_page", INTENTS_PAGE, vec![&"p", &low, &low, &none, &5, &10, &false, &1]),
             ("lines_page", LINES_PAGE, vec![&"i", &low, &none, &10]),
             ("tasks_page", TASKS_PAGE, vec![&"i", &3, &"t", &10]),
             ("findings_page", FINDINGS_PAGE, vec![&"t", &3, &"f", &10]),

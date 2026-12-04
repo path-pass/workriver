@@ -11,6 +11,9 @@ use crate::ids::AgentId;
 pub enum Bound {
     /// The user's command line: made at the daemon's first start, kept in the data directory.
     User,
+    /// The user's page: a session, made at a sign-in, ended by signing out (page.md 21.2
+    /// rule 2 point 4). Its principal is the user.
+    Session,
     /// Another machine, come in over ssh: `/api/peer` only.
     Peer,
     /// An agent, for one generation: in its environment.
@@ -55,6 +58,9 @@ pub trait AccessStore: Backend {
     /// when `before` is none (a close), else those of a generation below `before` (a new
     /// generation). Returns how many it ended.
     fn end_tokens(&self, unit: &mut Self::Unit<'_>, agent: &AgentId, before: Option<u32>, reason: &str) -> Result<usize, Fault>;
+
+    /// Ends the live session token with this secret, with `reason`: whether there was one.
+    fn end_session(&self, unit: &mut Self::Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault>;
 
     /// Calls `f` after every committed change to tokens, outside the unit.
     fn watch(&self, f: Box<dyn Fn(AccessChanged) + Send + Sync>);

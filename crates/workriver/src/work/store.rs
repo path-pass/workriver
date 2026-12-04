@@ -26,6 +26,18 @@ pub enum IntentState {
 pub enum IntentList<'a> {
     Current(&'a ProjectId),
     All(&'a ProjectId),
+    /// The current attempts in these states only (the page's sidebar and its ended list,
+    /// page.md 14.1).
+    CurrentIn(&'a ProjectId, Phase),
+}
+
+/// Which intents a list holds by their state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Draft or delegated.
+    UnderWay,
+    /// Done or abandoned.
+    Ended,
 }
 
 /// Who raised an intent's `start_try` last.

@@ -30,7 +30,7 @@ pub mod sqlite;
 mod store;
 
 pub use posts::ChatPosts;
-pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
+pub use store::{Evidence, Finding, FindingState, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, WorkChanged};
 
 use store::{IntentList, Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
@@ -1491,6 +1491,12 @@ pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
 /// after `at`; the user; its manager. An intent ranked or made after the reading began is left
 /// out of the rest of it ([`Page`] 4).
 pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, at: Option<&IntentAt>, limit: u32) -> Result<Page<Intent, IntentAt>, Error> {
+    intents_of(b, view, c, project, None, at, limit)
+}
+
+/// R4 as [`intents`], those in `phase` only when one is named: the page's sidebar (under
+/// way) and its list of ended intents (page.md 14.1).
+pub fn intents_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId, phase: Option<Phase>, at: Option<&IntentAt>, limit: u32) -> Result<Page<Intent, IntentAt>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadIntent, &Target::project(project))?;
     let epoch = match at {
@@ -1498,7 +1504,11 @@ pub fn intents<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, proje
         None => rank_epoch(b, view)?,
     };
     let limit = clamp(limit);
-    let rows = b.intents_page(O, view, IntentList::Current(project), at.map(|a| (a.rank, a.no, &a.id)), epoch, limit + 1)?;
+    let list = match phase {
+        Some(phase) => IntentList::CurrentIn(project, phase),
+        None => IntentList::Current(project),
+    };
+    let rows = b.intents_page(O, view, list, at.map(|a| (a.rank, a.no, &a.id)), epoch, limit + 1)?;
     Ok(Page::cut(rows, limit, |i| IntentAt { rank: i.rank, no: i.no, id: i.id.clone(), epoch }))
 }
 

@@ -32,6 +32,7 @@ const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 fn kind(bound: &Bound) -> (&'static str, Option<&str>, Option<u32>) {
     match bound {
         Bound::User => ("user", None, None),
+        Bound::Session => ("session", None, None),
         Bound::Peer => ("peer", None, None),
         Bound::Agent { agent, generation } => ("agent", Some(agent.as_str()), Some(*generation)),
         Bound::Sidecar { agent, generation } => ("sidecar", Some(agent.as_str()), Some(*generation)),
@@ -61,6 +62,7 @@ impl AccessStore for Sqlite {
         let agent = agent.map(|a| AgentId::parse(&a).map_err(|_| broken())).transpose()?;
         let bound = match (kind.as_str(), agent, generation) {
             ("user", None, None) => Bound::User,
+            ("session", None, None) => Bound::Session,
             ("peer", None, None) => Bound::Peer,
             ("agent", Some(agent), Some(generation)) => Bound::Agent { agent, generation },
             ("sidecar", Some(agent), Some(generation)) => Bound::Sidecar { agent, generation },
@@ -92,6 +94,14 @@ impl AccessStore for Sqlite {
                 params![agent.as_str(), reason, before],
             )
             .map_err(fault)
+    }
+
+    fn end_session(&self, unit: &mut Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault> {
+        let n = unit
+            .conn()
+            .execute(&format!("UPDATE token SET ended_at = {NOW}, end_reason = ?2 WHERE secret = ?1 AND kind = 'session' AND ended_at IS NULL"), params![secret, reason])
+            .map_err(fault)?;
+        Ok(n == 1)
     }
 
     fn watch(&self, f: Box<dyn Fn(AccessChanged) + Send + Sync>) {

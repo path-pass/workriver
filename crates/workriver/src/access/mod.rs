@@ -367,7 +367,7 @@ impl<'v> Principal<'v> {
 fn principal<'v>(c: &Credential, binding: Binding<'_>) -> Result<Principal<'v>, Error> {
     let refuse = |why: String| Err(Error::NotAuthenticated(why.into()));
     match (&c.0, binding) {
-        (Bound::User, Binding::User) => Ok(Principal::new(Inner::User)),
+        (Bound::User | Bound::Session, Binding::User) => Ok(Principal::new(Inner::User)),
         (Bound::Agent { agent, generation }, Binding::Agent { row, blind }) => {
             let a = live(agent, *generation, row)?;
             consistent(a, blind.as_ref())?;
@@ -504,7 +504,7 @@ impl<'a, B: Backend> Caller<'a, B> {
         };
         let facts = self.facts.ok_or_else(|| Error::NotAuthenticated(Why::new("access.no_facts", "no facts to bind with")))?;
         match &c.0 {
-            Bound::User => principal(c, Binding::User),
+            Bound::User | Bound::Session => principal(c, Binding::User),
             Bound::Agent { agent, .. } => {
                 let row = facts.agent(view, agent)?.here_or(not_here)?;
                 let blind = facts.blind(view, agent)?.here_or(not_here)?;
@@ -531,6 +531,7 @@ fn not_here(what: String) -> Error {
 fn kind(bound: &Bound) -> &'static str {
     match bound {
         Bound::User => "user",
+        Bound::Session => "session",
         Bound::Peer => "peer",
         Bound::Agent { .. } => "agent",
         Bound::Sidecar { .. } => "sidecar",
@@ -554,7 +555,7 @@ pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Er
 /// Issues a token for an agent's or a sidecar's generation, in the caller's unit (opened
 /// for this machine's side: tokens are local). The agent's start writes it with the row.
 pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Result<Secret, Error> {
-    if matches!(bound, Bound::User | Bound::Peer) {
+    if matches!(bound, Bound::User | Bound::Session | Bound::Peer) {
         return Err(Error::Invalid(Why::new("access.standing_token", "the user's and the peers' tokens are standing tokens")));
     }
     let secret = Secret::new();
@@ -577,6 +578,29 @@ pub fn standing<B: AccessStore>(b: &B, me: &MachineId, kind: Standing) -> Result
         };
         b.put_token(unit, secret.expose(), &bound)?;
         Ok(secret)
+    })
+}
+
+/// A new session of the page (page.md 21.2 rule 2 point 4): a token bound to the user, made
+/// at a sign-in (the one-time code is the entry's), local to this machine.
+pub fn sign_in<B: AccessStore>(b: &B, me: &MachineId) -> Result<Secret, Error> {
+    b.write(&Side::Machine(me.clone()), |unit| {
+        let secret = Secret::new();
+        b.put_token(unit, secret.expose(), &Bound::Session)?;
+        Ok(secret)
+    })
+}
+
+/// Signs the session `secret` out: its token ends, and is nobody after. Whether a live session
+/// ended; a token that is not a session (the standing token) is refused.
+pub fn sign_out<B: AccessStore>(b: &B, me: &MachineId, secret: &str) -> Result<bool, Error> {
+    b.write(&Side::Machine(me.clone()), |unit| {
+        if let Some(t) = b.token(B::view(unit), secret)?
+            && t.bound != Bound::Session
+        {
+            return Err(Error::Invalid(Why::new("access.not_a_session", "only a session of the page is signed out")));
+        }
+        Ok(b.end_session(unit, secret, "signed out")?)
     })
 }
 
