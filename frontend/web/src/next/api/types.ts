@@ -120,3 +120,35 @@ export interface SessionInfo {
   machine: { id: string; name: string | null }
   version: string
 }
+
+/** A message as a page of chat gives it (R14): what the message itself holds. */
+export interface Message {
+  id: string
+  project: string
+  place: { channel: { kind: 'project' | 'intent'; id: string }; root: string | null }
+  author: { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'system' }
+  kind: 'text' | 'system'
+  /** A long text (over 4 KB) comes as its beginning, `long` set. */
+  text: string
+  long: boolean
+  record: { kind: string; id: string } | null
+  recipient: string | null
+  created_at: string
+  /** Its place in the conversation's order; null while it is not placed (the unplaced tail). */
+  pos: number | null
+  /** A root's count of placed replies. */
+  replies?: number | null
+}
+
+/**
+ * `GET /api/chat`: a page of a conversation, oldest first (page.md 21.2 rule 4). `older`
+ * while more remains back; `newer` while more remains on; `upto`, always, where the page was
+ * read up to forward.
+ */
+export interface ChatPage {
+  messages: Message[]
+  hub: { n: number; machine: string }
+  upto: string
+  older?: string
+  newer?: string
+}

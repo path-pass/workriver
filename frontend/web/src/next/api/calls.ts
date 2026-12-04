@@ -3,7 +3,7 @@
 import { http, type Receipt } from './client'
 import type { Life } from './live'
 import { toTheEnd, withQuery, type Page } from './pages'
-import type { Agent, Intent, IntentParts, Machine, Model, Project, Repository, SessionInfo, Source } from './types'
+import type { Agent, ChatPage, Intent, IntentParts, Machine, Model, Project, Repository, SessionInfo, Source } from './types'
 
 const enc = encodeURIComponent
 
@@ -32,6 +32,36 @@ export const liveAgents = (project: string, life: Life, intent?: string) =>
 export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
 
 export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
+
+/** A conversation: a channel's main line, or a thread of it (`root`). */
+export interface Conversation {
+  channel: 'project' | 'intent'
+  id: string
+  root?: string
+}
+
+let loadedUnder: Promise<string | undefined> | null = null
+/**
+ * The page machine this page was loaded under, as a chat read names it (`<number>:<machine>`),
+ * read once. None when the service names none: the read is then refused by the service.
+ */
+export function pageMachine(): Promise<string | undefined> {
+  loadedUnder ??= session().then(
+    s => (s.page_machine ? `${s.page_machine.n}:${s.page_machine.machine}` : undefined),
+    e => {
+      loadedUnder = null
+      throw e
+    },
+  )
+  return loadedUnder
+}
+
+/** Which way a page of a conversation is read: back from the newest (none), back from an `older`, around a message, or on from an `upto`. */
+export type Way = { before?: string; around?: string; after?: string }
+
+/** One page of a conversation (R14), 50 messages unless `limit` says otherwise. */
+export const chat = async (c: Conversation, way: Way = {}, limit?: number) =>
+  http().get<ChatPage>(withQuery('/api/chat', { place: `${c.channel}:${c.id}`, root: c.root, hub: await pageMachine(), ...way, limit: limit?.toString() }))
 
 // --- writes: W1 to W6 (a project), W8 to W17 (an intent) ---
 
