@@ -1677,20 +1677,40 @@ seems to need a rule of its own shows that one of these is read wrongly.
      stops below it) is read under that lock while it is held; once it is reaped, or its
      wait failed, it ties nothing new and bounds no walk. What it tied while it was held
      stays tied, each process by its own identity. **A wait that failed is no exit**: that
-     child is `unverifiable`, never `ended`, and is waited for apart, never on the loop. **A stated limit**: the process would have to exit, and its number be given
+     child is `unverifiable`, never `ended`, and is waited for apart, never on the loop.
+     What of its own took it (its marker, its recorded command's session) still takes it,
+     its start known: it is then read and sent to as any process is (the walk, its
+     identity, a hold of its own), never as the child it was; a later scan looks at it
+     again for that. **A stated limit**: the process would have to exit, and its number be given
      to a new process of this account, between the two.
 4. **A read keeps its answers apart, and one that failed is never an answer.** Of one
    variable of one process: its value; the environment is readable and has none; the
    environment cannot be read (macOS withholds its own binaries'; Linux refuses a process
    that is not dumpable; an environment with nothing in it is this too); the process is
    gone. Only the first is a tie, and only the first is evidence against. **"Cannot be
-   read" is the system's deliberate refusal and nothing else**: Linux `EACCES` or `EPERM`
-   on the process's `environ`; macOS `EINVAL` or `EPERM` of `KERN_PROCARGS2` for a process
-   the table still lists; an empty environment. "Gone" is no such process (`ENOENT`,
-   `ESRCH`; macOS `EINVAL`) with its row gone too. Every other error, and a record that
-   cannot be parsed, is a failed read: in a walk it leaves the walk unfinished (no
-   signal, `unverifiable`, why); at a scan, a process whose environment could not be
-   looked at is named in `incomplete`. **What an
+   read" is only what the system positively shows to be its withholding, or an empty
+   environment**, per system:
+   - **Linux**: `EACCES` or `EPERM` on the process's `environ` (the access check of its
+     open: a process that is not dumpable, or another account's); a file that is there and
+     empty. "Gone": `ENOENT` or `ESRCH` with its row gone too.
+   - **macOS**: **no error is a refusal.** The system withholds an environment
+     (`sysctl_procargsx`'s `omit_env_vars`: a restricted process, the system's own binaries
+     among them, read by another process without the entitlement, with SIP on) by
+     **cutting the `KERN_PROCARGS2` record right after its last argument**: a whole record
+     (its count, the executable's path ended and padded, exactly that many arguments each
+     ended) and not one byte more. That shape, and a whole record with no variable (an
+     empty environment, which still has the rest of the strings after it), are "cannot be
+     read". The record is read in one call into a buffer larger than the system's bound
+     (`kern.argmax`), so that one cut short (the system then gives the end of the region
+     and loses its start) is known; a record short of its frame is a failed read.
+     `EINVAL` is given for another account's process, a zombie, a process not there, and
+     one whose task, map or stack is not available (in an exec or an exit, measured); `EIO`
+     while an exec replaces its memory (measured): both are "not now", read again while the
+     row is listed with the same start and the close's time remains, a failed read if they
+     stay, and "gone" when the row is gone. `ESRCH` with the row gone is "gone".
+   Every other error, and a record that cannot be parsed, is a failed read: in a walk it
+   leaves the walk unfinished (no signal, `unverifiable`, why); at a scan, a process whose
+   environment could not be looked at is named in `incomplete`. **What an
    execution needs and could not read has two outcomes, and no third:**
    - **`failed`: it could not establish that it may act or look at all.** The boot (nothing
      compares), the table as a whole, the lock's file or the fence (rule B), its own
@@ -1874,12 +1894,17 @@ TERM gives no event, so this one deadline stays.
    deadline, which the close does not move**: the sidecar's one deadline is set when its
    first end begins, and a close that joins finishes by it, whatever is still there. A
    member the earlier end could not verify and the close's read proves is signalled again
-   by the close's moments. Each moment's signal reaches a process once, so what had it in
+   by the close's moments, under the identity that read gave it, its boot included (one
+   listed by its hold alone, when the table or the boot could not be read, knew none). **An
+   identity under a boot that is not known, or another, is never `ended` on that**: nothing
+   is sent to it, and it is `unverifiable`. Each moment's signal reaches a process once, so what had it in
    the earlier end does not have it again. **KILL is due a look (50 ms) before the
    deadline**, so that what it ended is seen gone by then; a look that comes late gives
    what is overdue and the end finishes at the deadline. **The deadline bounds the reads
-   too**: the snapshot, every walk and its tries, and every send are checked against it,
-   and what it reaches unchecked is `unverifiable`, the outcome saying the time ran out. **Whether an end is over is decided on what is read after a moment's
+   too**: it is asked before the processes are listed, before each process's reads, at
+   each step of a walk and its tries, and before every send. A scan past it reads nothing
+   more and lets the leader's lock go; what it reaches unchecked is `unverifiable`, and the
+   outcome says the time ran out and how many listed processes were not looked at. **Whether an end is over is decided on what is read after a moment's
    signals**, never before them: a process a moment's new scan found and that lived
    through its signal keeps the end open.
 6. **What is signalled at each of the two moments, marker readable or not** (the user's
@@ -1951,7 +1976,7 @@ computer never take each other's processes.
 
 | System | Environment | Start time |
 |---|---|---|
-| macOS | `sysctl` `KERN_PROCARGS2`, parsed past the arguments. **No variable at all is "cannot be read", not "no marker"** (the system withholds its own binaries' environment: N0, `/bin/sleep`, `/bin/sh`) | `proc_pidinfo` |
+| macOS | `sysctl` `KERN_PROCARGS2`, parsed past the arguments, whole or not at all (A4). **A record cut right after its arguments, or one with no variable, is "cannot be read", not "no marker"** (the system withholds its own binaries' environment: N0, `/bin/sleep`, `/bin/sh`; measured on macOS 26 to be exactly that cut) | `proc_pidinfo` |
 | Linux | `/proc/<pid>/environ`. **A refusal is "cannot be read"** (the kernel refuses the read of a process that is not dumpable, the same account's included), and so is a file that is there and empty for a process that has a command line | `/proc/<pid>/stat`: a time since the boot, which is why an identity that is written down carries the boot (2.4) |
 
 A start time is kept and compared whole, in the unit of 4.3, never rounded to a second:

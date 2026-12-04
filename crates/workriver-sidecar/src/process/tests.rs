@@ -396,13 +396,17 @@ fn what_the_read_before_a_signal_finds() {
 }
 
 /// The same pid and start under another boot names nothing: a recorded identity of it is
-/// gone, and a daemon recorded under it does not shield the process that has its numbers
-/// now. The boot's read failing: nothing compares, nothing but the held child is signalled.
+/// sent nothing, and never called ended on that (a boot not known, or another, is no
+/// evidence of an exit); a daemon recorded under it does not shield the process that has
+/// its numbers now. The boot's read failing: nothing compares, nothing but the held child is
+/// signalled.
 #[test]
 fn another_boot_names_nothing_and_no_boot_compares_nothing() {
     let t = world();
-    let old = Identity { pid: 201, start: 21, boot: "another".into() };
-    assert_eq!(send(&t, &look(), BOOT, &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Ended);
+    for boot in ["another", ""] {
+        let old = Identity { pid: 201, start: 21, boot: boot.into() };
+        assert!(matches!(send(&t, &look(), BOOT, &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
+    }
     assert!(t.sends().is_empty());
     let mut l = look();
     l.daemon = Daemon::fixed(Ok(Identity { pid: 201, start: 21, boot: "another".into() }));
@@ -796,14 +800,20 @@ fn only_the_systems_refusal_is_a_refusal() {
         assert_eq!(refusal(Some(libc::ESRCH), t()), Refusal::NotThere(t()));
         assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Failed(t()));
     }
+    // macOS: no errno is a refusal (the withheld environment is a record's shape, not an
+    // error); EINVAL and EIO are also given while an exec or an exit makes the process
+    // unavailable, so they are "not now", read again, never a refusal.
     #[cfg(target_os = "macos")]
     {
-        assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Refused);
-        assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Refused);
+        assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Unavailable(t()));
+        assert_eq!(refusal(Some(libc::EIO), t()), Refusal::Unavailable(t()));
+        assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Failed(t()));
         assert_eq!(refusal(Some(libc::ESRCH), t()), Refusal::NotThere(t()));
         assert_eq!(refusal(Some(libc::EACCES), t()), Refusal::Failed(t()));
     }
-    for e in [libc::EIO, libc::ENOMEM, libc::EMFILE, libc::EFAULT, libc::EINTR] {
+    #[cfg(target_os = "linux")]
+    assert_eq!(refusal(Some(libc::EIO), t()), Refusal::Failed(t()));
+    for e in [libc::ENOMEM, libc::EMFILE, libc::EFAULT, libc::EINTR] {
         assert_eq!(refusal(Some(e), t()), Refusal::Failed(t()), "errno {e}");
     }
     assert_eq!(refusal(None, t()), Refusal::Failed(t()));
@@ -813,13 +823,18 @@ fn only_the_systems_refusal_is_a_refusal() {
 /// `unverifiable`, nothing is sent after it, and the outcome says the time ran out.
 #[test]
 fn the_closes_deadline_bounds_every_check() {
+    // Past it before the read: nothing is listed or read, the leader alone is known, by its
+    // hold, and nothing is sent.
     let t = world();
     let late = Look { by: Some(std::time::Instant::now()), ..look() };
-    let mut set = Set::read(&t, late).unwrap();
+    let why = Set::read(&t, late.clone()).unwrap_err();
+    assert!(why.contains("time ran out"), "{why}");
+    assert!(t.trace().is_empty(), "{:?}", t.trace());
+    let mut set = Set::held_only(late, why);
     set.signal(&t, libc::SIGTERM);
     let o = set.outcome(&t);
-    assert!(pids(&o.unverifiable).contains(&201), "{o:?}");
-    assert!(t.sends_to(201).is_empty(), "{:?}", t.sends());
+    assert!(t.sends().is_empty(), "{:?}", t.sends());
+    assert!(pids(&o.unverifiable).contains(&HARNESS), "{o:?}");
     assert!(o.incomplete.iter().any(|w| w.contains("time ran out")), "{o:?}");
 
     let t = world();
@@ -872,8 +887,9 @@ fn a_lost_leader_is_never_ended() {
     let o = set.outcome(&t);
     assert!(pids(&o.unverifiable).contains(&HARNESS) && !pids(&o.ended).contains(&HARNESS), "{o:?}");
 
-    // Lost after the read: the same.
+    // Lost after the read, unmarked: the same.
     let t = world();
+    t.edit(HARNESS, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
     let l = look();
     let child = l.held.as_ref().unwrap().child.clone();
     let mut set = Set::read(&t, l).unwrap();
@@ -891,4 +907,131 @@ fn a_lost_leader_is_never_ended() {
 fn children_are_kept_waitable() {
     let status = role("role_reaping").status().unwrap();
     assert_eq!(status.code(), Some(0), "a child made after keep_children was reaped by the system");
+}
+
+/// The deadline is asked before each row's reads: a scan that runs out reads no further row
+/// and lets the leader's lock go, and says how much it did not look at.
+#[test]
+fn a_scan_past_its_deadline_reads_nothing_more() {
+    let t = world();
+    for pid in 400..408 {
+        t.add(pid, 1, pid, pid, 40, None);
+        t.at(&format!("env {pid}"), Box::new(|_, _| std::thread::sleep(Duration::from_millis(5))));
+    }
+    let by = std::time::Instant::now() + Duration::from_millis(12);
+    let l = Look { by: Some(by), ..look() };
+    let child = l.held.as_ref().unwrap().child.clone();
+    let set = Set::read(&t, l).unwrap();
+    let reads = |t: &Scripted| t.trace().iter().filter(|s| s.starts_with("env 40")).count();
+    assert!(reads(&t) <= 3, "{} reads of rows past the deadline: {:?}", reads(&t), t.trace());
+    assert!(set.incomplete.iter().any(|w| w.contains("were not looked at")), "{:?}", set.incomplete);
+    // The lock was let go: the leader can be reaped now.
+    assert!(child.live().is_some());
+}
+
+/// macOS's "could not be shown now" (EINVAL, EIO for a listed process, as in an exec or an
+/// exit) is no answer: read again while the process is the same and time remains; then
+/// the answer it gives. Still so: a failed read, and what a structural tie alone took is
+/// unverifiable, never signalled.
+#[test]
+fn an_environment_not_shown_now_is_read_again_and_never_a_refusal() {
+    let t = world();
+    t.unavailable_env(201, 2);
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(201), vec![libc::SIGTERM], "{:?}", set.outcome(&t));
+
+    // It stays so: an ancestor's and the candidate's.
+    for ancestor in [false, true] {
+        let t = world();
+        t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("HOME", "/h")]));
+        t.edit(201, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
+        t.unavailable_env(if ancestor { 201 } else { 202 }, usize::MAX);
+        let mut set = Set::read(&t, look()).unwrap();
+        set.signal(&t, libc::SIGTERM);
+        let o = set.outcome(&t);
+        assert!(t.sends_to(202).is_empty(), "{:?}", t.sends());
+        assert!(o.unverifiable.iter().any(|p| p.pid == 202 && p.why.as_deref().is_some_and(|w| w.contains("stayed"))), "{o:?}");
+    }
+}
+
+/// The macOS record of `KERN_PROCARGS2`: only a whole record cut right after its arguments
+/// (the system's withheld environment) or with no variable is a refusal; values from a whole
+/// record; anything short of the whole frame a failed read.
+#[test]
+fn only_a_whole_record_shows_a_withheld_environment() {
+    use super::table::{Refusal, procargs};
+    fn record(argc: i32, body: &[u8]) -> Vec<u8> {
+        let mut b = argc.to_ne_bytes().to_vec();
+        b.extend_from_slice(body);
+        b
+    }
+    let room = 1 << 20;
+    // Measured on macOS 26: /bin/sleep 30 read by another process of its account.
+    let withheld = record(2, b"/bin/sleep\0\0\0/bin/sleep\030\0");
+    assert_eq!(procargs(&withheld, room), Err(Refusal::Refused));
+    let shown = record(2, b"./x\0\0x\0a\0HOME=/h\0WORKRIVER_AGENT=m\0\0\0ptr_munge=\0");
+    assert_eq!(procargs(&shown, room), Ok(vec![&b"HOME=/h"[..], &b"WORKRIVER_AGENT=m"[..]]));
+    // A whole record of an empty environment (env -i): the rest of the strings, no variable.
+    let empty = record(1, b"./x\0\0x\0\0\0ptr_munge=\0");
+    assert_eq!(procargs(&empty, room), Err(Refusal::Refused));
+    for (what, bytes) in [
+        ("a count and nothing more", record(3, b"")),
+        ("no count", vec![1, 0]),
+        ("a path without its end", record(1, b"/bin/sl")),
+        ("an argument without its end", record(2, b"/bin/sleep\0\0/bin/sleep\03")),
+        ("fewer arguments than counted", record(3, b"/bin/sleep\0/bin/sleep\030\0")),
+        ("a negative count", record(-1, b"/bin/sleep\0")),
+    ] {
+        assert!(matches!(procargs(&bytes, room), Err(Refusal::Failed(_))), "{what}: {:?}", procargs(&bytes, room));
+    }
+    // A record that filled its buffer may have lost its start.
+    assert!(matches!(procargs(&shown, shown.len()), Err(Refusal::Failed(_))));
+}
+
+/// A held leader whose wait failed after it was taken, and that its own marker took too, is
+/// read again as any process is (its marker, its identity, the walk, a hold of its own),
+/// never sent to as the child it was; the same proof a fresh read would use.
+#[test]
+fn a_lost_leader_is_still_what_its_own_marker_took() {
+    let t = world();
+    let l = look();
+    let child = l.held.as_ref().unwrap().child.clone();
+    let mut set = Set::read(&t, l).unwrap();
+    *child.lock() = super::ChildState::Lost;
+    set.rescan(&t);
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "{:?}", set.outcome(&t));
+    assert!(t.trace().iter().any(|s| s == &format!("signal {HARNESS}")), "sent through a hold of its own: {:?}", t.trace());
+    assert!(!t.trace().iter().any(|s| s == &format!("child {HARNESS}")), "never as the child: {:?}", t.trace());
+
+    // Lost with an unknown start: not read as any process (its identity is not known).
+    let t = world();
+    let mut l = look();
+    l.held.as_mut().unwrap().start = None;
+    let child = l.held.as_ref().unwrap().child.clone();
+    let mut set = Set::read(&t, l).unwrap();
+    *child.lock() = super::ChildState::Lost;
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(HARNESS).is_empty(), "{:?}", t.sends());
+}
+
+/// A join that reopens a placeholder (a held leader listed by its hold when the table or the
+/// boot could not be read) takes the identity, boot included, of the read that proved it:
+/// the live process is signalled and never written ended.
+#[test]
+fn a_placeholder_reopened_by_a_join_is_never_ended_unsignalled() {
+    let t = world();
+    t.edit(HARNESS, |p| p.dies_at = None);
+    let l = look();
+    let child = l.held.as_ref().unwrap().child.clone();
+    *child.lock() = super::ChildState::Lost;
+    let mut set = Set::held_only(l.clone(), "the processes cannot be listed".into());
+    let fresh = Set::read(&t, l).unwrap();
+    set.join(fresh);
+    set.signal(&t, libc::SIGTERM);
+    let o = set.outcome(&t);
+    assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "{o:?}");
+    assert!(!pids(&o.ended).contains(&HARNESS), "{o:?}");
+    assert!(pids(&o.alive).contains(&HARNESS), "{o:?}");
 }
