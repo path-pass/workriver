@@ -3853,18 +3853,18 @@ fn entry_line(e: &Entry) -> String {
         ListedAs::HarnessLeft => "harness",
     };
     let fence = e.fence.map_or("-".to_string(), |f| f.to_string());
-    format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", e.agent.as_str(), e.pid, e.start, e.boot, listed, e.sidecar, fence, found)
+    format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", e.agent.as_str(), e.pid, e.start, e.boot, listed, e.sidecar, fence, e.command, found)
 }
 
 fn entry_from(line: &str) -> Entry {
-    let f: Vec<&str> = line.splitn(8, '\t').collect();
+    let f: Vec<&str> = line.splitn(9, '\t').collect();
     let listed = match f[4] {
         "generation" => ListedAs::Generation,
         "leftover" => ListedAs::Leftover,
         "second" => ListedAs::LeftoverBySecond,
         _ => ListedAs::HarnessLeft,
     };
-    let found = match f[7].strip_prefix("marker:") {
+    let found = match f[8].strip_prefix("marker:") {
         Some(m) => Found::Marker(m.to_string()),
         None => Found::Record,
     };
@@ -3876,6 +3876,7 @@ fn entry_from(line: &str) -> Entry {
         listed,
         sidecar: f[5] == "true",
         fence: (f[6] != "-").then(|| f[6].parse().unwrap()),
+        command: f[7].to_string(),
         found,
     }
 }
@@ -4014,8 +4015,10 @@ fn u2() {
 fn marked_process(dir: &Path, name: &str, marker: (&str, &str)) -> (Shapes, (u32, u64)) {
     let mut n = Shapes::new(&dir.join(name));
     let out = dir.join(format!("{name}.0"));
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--shape", "child"])
+    // Made by a shape that exits at once: the process stands under nothing the test (here the
+    // daemon) runs, as a process the user started does (6.0, A2).
+    let mut maker = Command::new(std::env::current_exe().unwrap())
+        .args(["--shape", "outside"])
         .arg(&n.stop)
         .arg(&out)
         .env(marker.0, marker.1)
@@ -4024,14 +4027,12 @@ fn marked_process(dir: &Path, name: &str, marker: (&str, &str)) -> (Shapes, (u32
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    until("the process is up", || std::fs::read_to_string(&out).ok().filter(|t| !t.is_empty()).map(drop));
-    let id = (child.id(), workriver_sidecar::process::start(child.id()).unwrap());
+    assert!(maker.wait().unwrap().success(), "the maker of {name}");
+    let line = std::fs::read_to_string(&out).unwrap();
+    let f: Vec<&str> = line.trim().split(' ').collect();
+    assert_eq!(f.first(), Some(&"outside"), "{line}");
+    let id: (u32, u64) = (f[1].parse().unwrap(), f[2].parse().unwrap());
     n.procs.insert("child".into(), id);
-    // Reaped when it exits (its guard ends it by its stop channel and waits by identity).
-    let mut child = child;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
     (n, id)
 }
 

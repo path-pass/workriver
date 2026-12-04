@@ -179,7 +179,7 @@ fn listing(rows: &[Agent], asked: &[(AgentId, (String, String))], seen: Seen) ->
             out.incomplete.push(format!("the fence of agent {} cannot be read: {why}", d.agent));
         }
     }
-    let entry = |id: &workriver_sidecar::process::Identity, agent: &AgentId, found: Found, listed: ListedAs| {
+    let entry = |id: &workriver_sidecar::process::Identity, agent: &AgentId, found: Found, listed: ListedAs, command: &str| {
         let d = dir(agent);
         Entry {
             pid: id.pid,
@@ -190,29 +190,30 @@ fn listing(rows: &[Agent], asked: &[(AgentId, (String, String))], seen: Seen) ->
             agent: agent.clone(),
             sidecar: d.and_then(|d| d.sidecar.as_ref()) == Some(id),
             fence: d.map_or(Ok(0), |d| d.fence.clone()).ok(),
+            command: command.to_string(),
         }
     };
-    for (id, by) in &seen.procs {
+    for (id, by, command) in &seen.procs {
         match by {
             SeenBy::Marker { agent, generation, value } => {
                 let listed = match row(agent) {
                     Some(a) if a.generation == *generation && !ended(a) => ListedAs::Generation,
                     _ => ListedAs::Leftover,
                 };
-                out.entries.push(entry(id, agent, Found::Marker(format!("{}={value}", workriver_sidecar::launch::MARKER)), listed));
+                out.entries.push(entry(id, agent, Found::Marker(format!("{}={value}", workriver_sidecar::launch::MARKER)), listed, command));
             }
             SeenBy::Second(i) => {
                 let Some((agent, (name, value))) = asked.get(*i) else { continue };
                 let listed = if row(agent).is_none_or(ended) { ListedAs::LeftoverBySecond } else { ListedAs::Generation };
-                out.entries.push(entry(id, agent, Found::Marker(format!("{name}={value}")), listed));
+                out.entries.push(entry(id, agent, Found::Marker(format!("{name}={value}")), listed, command));
             }
         }
     }
     for d in &seen.dirs {
-        let Some(id) = &d.left else { continue };
+        let Some((id, command)) = &d.left else { continue };
         // Whatever its environment shows: one entry, found by its maker's record.
         out.entries.retain(|e| !(e.pid == id.pid && e.start == id.start));
-        out.entries.push(entry(id, &d.agent, Found::Record, ListedAs::HarnessLeft));
+        out.entries.push(entry(id, &d.agent, Found::Record, ListedAs::HarnessLeft, command));
     }
     out
 }

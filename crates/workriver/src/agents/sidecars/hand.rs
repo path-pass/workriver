@@ -96,10 +96,29 @@ impl Hands {
         }
     }
 
-    /// A look found the lock held by this runtime's own execution: looked at again at the end
-    /// of the turn.
-    pub fn look_at_end(&self, agent: &AgentId) {
-        guard(&self.hands).entry(agent.clone()).or_default().looked = true;
+    /// The lock of `agent` for a reader that takes no turn (the list): `Ours` while an
+    /// execution of this runtime has the turn or keeps the lock (what the directory shows is
+    /// its, and is not read meanwhile); else tried once, without a wait, in the same step.
+    pub fn peek(&self, agent: &AgentId, dir: &std::path::Path) -> Tried {
+        let h = guard(&self.hands);
+        if h.get(agent).is_some_and(|a| a.busy || a.kept.is_some()) {
+            return Tried::Ours;
+        }
+        match lock::try_once(dir) {
+            Ok(l) => Tried::Taken(l),
+            Err(Refused::Held) => Tried::Held,
+            Err(Refused::Directory(e) | Refused::NotTheLock(e)) => Tried::Failed(e),
+        }
+    }
+
+    /// A look at `agent` while an execution of this runtime has its turn (or keeps its lock
+    /// for a spawn): `true`, and the look is owed at the turn's end, in the same step as the
+    /// turn is seen taken, so no end comes between; `false` when no execution has it.
+    pub fn later(&self, agent: &AgentId) -> bool {
+        let mut h = guard(&self.hands);
+        let Some(a) = h.get_mut(agent).filter(|a| a.busy) else { return false };
+        a.looked = true;
+        true
     }
 
     /// Whether the lock's waiter of `agent` runs (a unit test's).
@@ -114,9 +133,18 @@ impl Hands {
         guard(&self.hands).get(agent).is_some_and(|a| a.kept.as_ref().is_some_and(|(g, _)| *g == generation))
     }
 
-    /// Whether an execution of `agent` has the turn now.
-    pub fn busy(&self, agent: &AgentId) -> bool {
-        guard(&self.hands).get(agent).is_some_and(|a| a.busy)
+    /// The turn of `agent` ends: the one place `busy` is cleared, whoever ends it; whether a
+    /// look is owed at its end, which is put to the queue at once (the flag consumed here).
+    fn end_turn(&self, mut h: std::sync::MutexGuard<'_, HashMap<AgentId, Hand>>, agent: &AgentId) {
+        let looked = h.get_mut(agent).is_some_and(|a| {
+            a.busy = false;
+            std::mem::take(&mut a.looked)
+        });
+        drop(h);
+        self.free.notify_all();
+        if looked {
+            self.queue.put(Event::Look { agent: agent.clone() });
+        }
     }
 
     /// An execution put aside for the lock (B6), its turn given back first: the lock comes on
@@ -225,14 +253,11 @@ impl Hands {
     /// more, and the turn the kept lock held goes.
     pub fn spawned(&self, agent: &AgentId, generation: u32) {
         let mut h = guard(&self.hands);
-        if let Some(a) = h.get_mut(agent) {
-            a.not_started.remove(&generation);
-            if a.kept.is_none() {
-                a.busy = false;
-            }
+        let Some(a) = h.get_mut(agent) else { return };
+        a.not_started.remove(&generation);
+        if a.kept.is_none() {
+            self.end_turn(h, agent);
         }
-        drop(h);
-        self.free.notify_all();
     }
 
     /// `kill` of `agent`'s `generation` (2.7): the lock kept for it is let go, it is not
@@ -244,10 +269,8 @@ impl Hands {
         a.not_started.remove(&generation);
         if a.kept.as_ref().is_some_and(|(g, _)| *g == generation) {
             a.kept = None;
-            a.busy = false;
+            self.end_turn(h, agent);
         }
-        drop(h);
-        self.free.notify_all();
     }
 }
 
@@ -266,15 +289,6 @@ impl Drop for Turn {
         if self.kept {
             return;
         }
-        let looked = {
-            let mut h = guard(&self.hands.hands);
-            let a = h.entry(self.agent.clone()).or_default();
-            a.busy = false;
-            std::mem::take(&mut a.looked)
-        };
-        self.hands.free.notify_all();
-        if looked {
-            self.hands.queue.put(Event::Look { agent: self.agent.clone() });
-        }
+        self.hands.end_turn(guard(&self.hands.hands), &self.agent);
     }
 }

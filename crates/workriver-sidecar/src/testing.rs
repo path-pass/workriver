@@ -1169,6 +1169,14 @@ pub mod program {
                 record(&[("child", pid)]);
                 wait()
             }
+            "outside" => {
+                // A process of this one's environment that stands under nothing its creator
+                // runs: made, named with its start, and left (this one exits at once, so it is
+                // taken by the system's reaper); it waits on the same stop channel.
+                let p = under("wait", &|_| {});
+                record(&[("outside", p)]);
+                0
+            }
             "stubborn" => {
                 // A member of the harness's group that ignores TERM: KILL ends it.
                 // SAFETY: sets this process's disposition of one signal.

@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use workriver_sidecar::process;
-use workriver_sidecar::process::set::{Set, Tie};
+use workriver_sidecar::process::set::{Kept, Set, Tie};
 
 use axum::extract::ws::WebSocket;
 use workriver_sidecar::dir::{self, Policy};
@@ -49,6 +49,8 @@ mod files;
 mod hand;
 mod processes;
 mod record;
+#[cfg(all(test, feature = "stand-in"))]
+mod sweep_tests;
 mod sweep;
 
 pub use files::{read_tag, tag};
@@ -427,7 +429,7 @@ pub fn holding(dir: &Path) -> Holding {
             Ok(_) => return Holding::Nothing("the lock's file names a process of another boot".into()),
             Err(e) => return Holding::Nothing(format!("the boot cannot be read: {e}")),
         }
-        match process::running(h.pid, h.start) {
+        match process::runs(&System, h.pid, h.start) {
             Ok(true) => {}
             Ok(false) => return Holding::Nothing(format!("the process the lock's file names ({}) is gone", h.pid)),
             Err(why) => return Holding::Nothing(why),
@@ -438,7 +440,7 @@ pub fn holding(dir: &Path) -> Holding {
         };
         match System.holds(h.pid, id) {
             // Read again: the same process still, after the descriptors were read.
-            Ok(Holds::Yes) if process::running(h.pid, h.start) == Ok(true) => Holding::Sidecar(h.identity()),
+            Ok(Holds::Yes) if process::runs(&System, h.pid, h.start) == Ok(true) => Holding::Sidecar(h.identity()),
             Ok(Holds::Yes | Holds::Gone) => Holding::Nothing(format!("the process the lock's file names ({}) is gone", h.pid)),
             Ok(Holds::No) => Holding::Nothing(format!("the process the lock's file names ({}) holds no descriptor of it", h.pid)),
             Err(e) => Holding::Nothing(format!("the descriptors of {} cannot be read: {e}", h.pid)),
@@ -532,7 +534,7 @@ impl Sidecars {
             Some(t) if now.duration_since(t) >= self.s.bounds.harness_kill => libc::SIGKILL,
             _ => return,
         };
-        let mut set = Set::recorded(table, sweep::look(&self.s, Vec::new(), None, Vec::new()), vec![(id.clone(), vec![Tie::Record], String::new())]);
+        let mut set = Set::recorded(table, sweep::look(&self.s, Vec::new(), None, Vec::new()), vec![Kept::open(id.clone(), Tie::Record, String::new())]);
         set.signal(table, sig);
         let sent = set.entries().iter().any(|e| e.sends() > 0);
         let outcome = set.outcome(table);
@@ -756,9 +758,8 @@ impl Runtime for Sidecars {
             Err(e) => return not_known(&format!("{}: {e}", dir.display())),
         }
         // An execution of this runtime has the agent's turn: the look comes again at its end.
-        if self.exec.hands.busy(agent) {
+        if self.exec.hands.later(agent) {
             fresh();
-            self.exec.hands.look_at_end(agent);
             return Observed::NotKnown;
         }
         // The look, whatever this runtime holds or did: the lock is held from before
@@ -767,7 +768,11 @@ impl Runtime for Sidecars {
             hand::Tried::Taken(l) => l,
             hand::Tried::Ours => {
                 fresh();
-                self.exec.hands.look_at_end(agent);
+                // Kept for a spawn: owed at the turn's end; one that ended since is looked at
+                // again now.
+                if !self.exec.hands.later(agent) {
+                    self.look_again(agent, generation, Look::Uncertain);
+                }
                 return Observed::NotKnown;
             }
             hand::Tried::Held => {
@@ -793,7 +798,7 @@ impl Runtime for Sidecars {
         };
         let table = self.exec.table();
         let boot = table.boot().map_err(|e| e.to_string());
-        let id = match says(&h, self.exec.fence(agent), boot, |id| process::running(id.pid, id.start)) {
+        let id = match says(&h, self.exec.fence(agent), boot, |id| process::runs(&*table, id.pid, id.start)) {
             Says::Dead => return dead(),
             Says::NotKnown(why) => return not_known(&why),
             Says::Unrecorded => return self.unrecorded(agent, generation, &dir, &*table),

@@ -1129,6 +1129,41 @@ fn a_leader_gone_while_a_thread_runs_is_no_end() {
     until("its end", || System.row(pid).unwrap().is_none_or(|r| r.exited).then_some(()));
 }
 
+/// Whether a process runs has one reading, the table's (6.0, rule A): this process runs; one
+/// reaped has not; another account's live process is not known, never dead; and on Linux a
+/// process whose leader exited while another thread runs runs.
+#[test]
+fn whether_a_process_runs_is_the_tables_reading() {
+    let me = me();
+    assert_eq!(super::runs(&System, me.pid, me.start), Ok(true));
+    assert_eq!(super::runs(&System, me.pid, me.start + 1), Ok(false), "its pid with another start");
+    let mut gone = Command::new("/usr/bin/true").spawn().unwrap();
+    let id = (gone.id(), super::start(gone.id()).unwrap());
+    gone.wait().unwrap();
+    assert_eq!(super::runs(&System, id.0, id.1), Ok(false), "reaped");
+    // pid 1 is the system's, another account's, and runs.
+    let init = System.row(1).unwrap().expect("pid 1 is listed");
+    assert!(!init.mine && !init.exited, "{init:?}");
+    assert!(super::runs(&System, 1, init.start).is_err(), "another account's live process: not known, never dead");
+    #[cfg(target_os = "linux")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let (stop, out) = (dir.path().join("stop"), dir.path().join("out"));
+        let _k = Kid(role("role_leader_gone").env(ROLE_STOP, &stop).env(ROLE_OUT, &out).spawn().unwrap());
+        let pid: u32 = until("the process", || std::fs::read_to_string(&out).ok().and_then(|t| t.parse().ok()));
+        until("its leader's exit", || std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| super::table::stat(&b)).filter(|s| s.state == 'Z'));
+        let start = System.row(pid).unwrap().unwrap().start;
+        assert_eq!(super::runs(&System, pid, start), Ok(true), "a leader gone while a thread runs");
+        std::fs::write(&stop, "").unwrap();
+        until("its end", || (super::runs(&System, pid, start) == Ok(false)).then_some(()));
+    }
+    // A row that cannot be read: an error, never "not running".
+    let t = Scripted::new("b1");
+    t.add(70, 1, 70, 70, 5, None);
+    t.unreadable_row(70);
+    assert!(super::runs(&t, 70, 5).is_err(), "a failed read is never dead");
+}
+
 /// A process has ended when it is `X`, or `Z` with no other thread; a `Z` leader with another
 /// thread lives.
 #[test]
@@ -1760,7 +1795,7 @@ fn only_a_refused_table_falls_back_to_this_accounts_rows() {
     let called = Cell::new(0);
     let own = |_: Option<Instant>| {
         called.set(called.get() + 1);
-        Ok(vec![Row { pid: 7, start: 1, parent: 1, group: 7, session: 7, exited: false, mine: true }])
+        Ok(vec![Row { pid: 7, start: 1, parent: 1, group: 7, session: 7, exited: false, mine: true, name: String::new() }])
     };
     for errno in [libc::EPERM, libc::EACCES] {
         assert_eq!(super::table::listed(None, Err(Error::from_raw_os_error(errno)), &own).unwrap().len(), 1, "refused ({errno})");
@@ -1798,7 +1833,7 @@ fn no_retry_of_the_whole_table_begins_past_the_deadline() {
 #[test]
 fn an_unreadable_row_of_another_account_is_a_hole() {
     use super::table::{Unread, gather};
-    let mine = |pid| Row { pid, start: 1, parent: 1, group: pid, session: pid, exited: false, mine: true };
+    let mine = |pid| Row { pid, start: 1, parent: 1, group: pid, session: pid, exited: false, mine: true, name: String::new() };
     let read = |pid: u32| match pid {
         10 => Ok(Some(mine(10))),
         11 => Err(Unread { foreign: true, error: std::io::Error::from_raw_os_error(libc::EACCES) }),
@@ -1907,4 +1942,19 @@ fn w3_the_recorded_sessions() {
         let p = o.unverifiable.iter().find(|p| p.pid == pid).unwrap_or_else(|| panic!("{pid} unverifiable: {o:?}"));
         assert!(p.why.as_deref().is_some_and(|w| !w.is_empty()), "{pid}: with which: {p:?}");
     }
+}
+
+/// A row carries its command's name from the same read: this process's is its
+/// executable's file name, as long as the system keeps it (macOS 16 bytes, Linux 15); the
+/// name of a Linux record is all between its first `(` and its last `)`, brackets among it.
+#[test]
+fn a_row_carries_its_commands_name() {
+    let me = System.row(std::process::id()).unwrap().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let file = exe.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(!me.name.is_empty() && file.starts_with(&me.name) && me.name.len() >= file.len().min(15), "{:?} of {file}", me.name);
+    let listed = System.list(None).unwrap().into_iter().find(|r| r.pid == std::process::id()).unwrap();
+    assert_eq!(listed.name, me.name, "listed as read");
+    assert_eq!(super::table::comm(b"12 (a) (b) c) S 1 12 12 0"), "a) (b) c");
+    assert_eq!(super::table::comm(b"12 () S 1"), "");
 }

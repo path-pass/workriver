@@ -37,6 +37,8 @@ pub(super) enum Stage {
 #[derive(Clone, Debug)]
 pub(super) struct Rec {
     pub stage: Stage,
+    /// What it was first asked with (6.3: a list's entries whole).
+    pub target: String,
     pub entries: Option<String>,
     pub fence: Option<u32>,
     pub outcome: Option<String>,
@@ -109,19 +111,20 @@ impl Record {
     pub fn read(&self, id: &str, generation: u32) -> Result<Option<Rec>, String> {
         let row = self.with(|c| {
             c.query_row(
-                "SELECT a.state, b.entries, b.fence, a.outcome FROM action a LEFT JOIN beside b ON b.id = a.id AND b.generation = a.generation WHERE a.id = ?1 AND a.generation = ?2",
+                "SELECT a.state, b.entries, b.fence, a.outcome, a.target FROM action a LEFT JOIN beside b ON b.id = a.id AND b.generation = a.generation WHERE a.id = ?1 AND a.generation = ?2",
                 params![id, generation],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<String>>(3)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, String>(4)?)),
             )
             .optional()
         })?;
-        let Some((s, entries, fence, outcome)) = row else { return Ok(None) };
+        let Some((s, entries, fence, outcome, target)) = row else { return Ok(None) };
         let fence = fence.map(|f| u32::try_from(f).map_err(|_| format!("the record of {id} has a fence out of range"))).transpose()?;
-        Ok(Some(Rec { stage: stage(&s)?, entries, fence, outcome }))
+        Ok(Some(Rec { stage: stage(&s)?, target, entries, fence, outcome }))
     }
 
-    /// Before the first signal: the set and the fence it acts on (B4).
-    pub fn issued(&self, id: &str, generation: u32, entries: &str, fence: u32) -> Result<(), String> {
+    /// Before the first signal: what it acts on (B4: every part decided so far, each with its
+    /// sets), and the fence, for an execution of one agent.
+    pub fn issued(&self, id: &str, generation: u32, entries: &str, fence: Option<u32>) -> Result<(), String> {
         self.with(|c| {
             let t = c.transaction()?;
             t.execute("UPDATE action SET state = 'possibly_issued', at = ?3 WHERE id = ?1 AND generation = ?2", params![id, generation, now()])?;

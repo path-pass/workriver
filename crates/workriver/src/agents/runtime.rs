@@ -237,6 +237,8 @@ pub struct Entry {
     /// The generation `launch.json` named when it was listed (6.0, B5); none when that could
     /// not be read (the list says why in its `incomplete`).
     pub fence: Option<u32>,
+    /// Its command's name, from the read that listed it (6.3).
+    pub command: String,
 }
 
 /// The list (sidecar.md 6.3): its entries, and what it needed and could not read.
@@ -257,8 +259,8 @@ pub struct DirSeen {
     /// The sidecar its lock's file names and that holds it (2.6; 6.0, B1).
     pub sidecar: Option<workriver_sidecar::process::Identity>,
     /// With its lock free, the live harness `harness.json` names of the generation
-    /// `launch.json` names (6.5's evidence).
-    pub left: Option<workriver_sidecar::process::Identity>,
+    /// `launch.json` names (6.5's evidence), and its command's name.
+    pub left: Option<(workriver_sidecar::process::Identity, String)>,
 }
 
 /// How a process of [`Seen`] was found.
@@ -274,7 +276,8 @@ pub enum SeenBy {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seen {
     pub boot: String,
-    pub procs: Vec<(workriver_sidecar::process::Identity, SeenBy)>,
+    /// Each process taken, how, and its command's name.
+    pub procs: Vec<(workriver_sidecar::process::Identity, SeenBy, String)>,
     pub dirs: Vec<DirSeen>,
     pub incomplete: Vec<String>,
 }
