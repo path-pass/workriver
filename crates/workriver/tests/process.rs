@@ -3908,14 +3908,16 @@ fn name_in_lock(dir: &Path, (pid, start): (u32, u64)) {
 /// the sidecar's entry left out of the order; the lock's file rewritten to name a process that
 /// is gone; rewritten to name the `far`. And one made before: the lock's file names the `far`.
 /// Each: "sidecar not identified", no send to anything, every entry `unverifiable` and still
-/// listed; in the last the list marks no entry as the sidecar.
+/// listed; in the last the list marks no entry as the sidecar. **A process the harness starts
+/// after the list was read** (the `spawner`'s, at the TERM of step 4) gets nothing under the
+/// sweep and is not in its receipt; the one with the marker is ended by the close's own sweep.
 fn u1() {
     for case in ["sweep", "left_out", "gone", "far_after", "far_before"] {
         {
             let owner = Owner::new();
             let data = owner.data.clone();
             let port = free_port();
-            let (x, xdir, s) = world_left(&data, port, "far");
+            let (x, xdir, s) = world_left(&data, port, "far,spawner");
             let sidecar = sidecar_of(&xdir).unwrap();
             let harness = harness_of(&xdir).unwrap();
             freeze(&xdir, 1);
@@ -3947,6 +3949,11 @@ fn u1() {
             let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
             let outcome = rec.outcome.clone().unwrap();
             if case == "sweep" {
+                let late = until("what the spawner started at its TERM", || late_of(&xdir, 1));
+                for p in late.values() {
+                    assert!(held.sends_to(p.0).is_empty(), "{p:?}: nothing under the sweep: {:?}", guard(&held.sends));
+                    assert!(!outcome.to_string().contains(&format!("\"pid\":{}", p.0)), "{p:?}: not in the receipt: {outcome}");
+                }
                 assert_eq!(held.sends_to(sidecar.0), vec![libc::SIGTERM, libc::SIGKILL], "TERM, then KILL, to the sidecar");
                 let first_other = guard(&held.sends).iter().position(|s| s.0 != sidecar.0);
                 let kill = guard(&held.sends).iter().position(|s| *s == (sidecar.0, libc::SIGKILL));
@@ -3955,6 +3962,10 @@ fn u1() {
                     assert!(!alive(p.0, p.1));
                 }
                 c.until("the row closed", || c.state(&x) == AgentState::Closed);
+                let marked = late["late-marked"];
+                c.until("the late one with the marker ended", || !alive(marked.0, marked.1));
+                let close = c.agent(&x).close_outcome.unwrap();
+                assert!(close.contains(&format!("\"pid\":{}", marked.0)), "the close's own sweep ended it: {close}");
                 c.settle();
                 assert_eq!(c.agent(&x).generation, 1, "no generation claimed");
                 assert_eq!(c.spy.spawns_of(&x), 0);
@@ -3980,12 +3991,14 @@ fn u1() {
 /// U2: a sidecar that cannot connect (the daemon started again on another port); a close
 /// accepted; the user's sweep of its entries. The daemon's sends: one TERM, to the sidecar.
 /// The sidecar's: its harness (and what is its). The sidecar's `closed` row is the close's
-/// outcome, and the daemon's step 4 finds every entry gone.
+/// outcome, and the daemon's step 4 finds every entry gone. **A process the harness starts
+/// after the list was read** (the `spawner`'s, at the sidecar's TERM) is ended by the sidecar
+/// and is in the close's outcome, not in the receipt.
 fn u2() {
     {
         let owner = Owner::new();
         let data = owner.data.clone();
-        let (x, xdir, s) = world_left(&data, free_port(), "far");
+        let (x, xdir, s) = world_left(&data, free_port(), "far,spawner");
         let sidecar = sidecar_of(&xdir).unwrap();
         let c = Case::again(&data, free_port(), Some(owner), &Opts::default(), false);
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
@@ -4005,13 +4018,19 @@ fn u2() {
         c.until("the row closed", || c.state(&x) == AgentState::Closed);
         let close = c.agent(&x).close_outcome.unwrap();
         assert!(close.contains(&format!("\"pid\":{}", s.pid("far"))), "the sidecar's outcome: {close}");
+        let late = until("what the spawner started at its TERM", || late_of(&xdir, 1));
+        let marked = late["late-marked"];
+        assert!(!alive(marked.0, marked.1), "ended by the sidecar");
+        assert!(close.contains(&format!("\"pid\":{}", marked.0)), "in the close's outcome: {close}");
+        assert!(!outcome.to_string().contains(&format!("\"pid\":{}", marked.0)), "not in the receipt: {outcome}");
         drop(s);
     }
     none_left();
 }
 
 /// A process of the test's own with `marker` (`name=value`) in its environment, made by the
-/// shape `child` and ended by its guard: the guard, the process's identity.
+/// shape `outside` (under nothing the daemon runs) and ended by its guard's stop channel: the
+/// guard, the process's identity.
 fn marked_process(dir: &Path, name: &str, marker: (&str, &str)) -> (Shapes, (u32, u64)) {
     let mut n = Shapes::new(&dir.join(name));
     let out = dir.join(format!("{name}.0"));
@@ -4094,6 +4113,15 @@ fn w7() {
     none_left();
 }
 
+/// Whether a sweep's target names `agent`: its own (a marker sweep, the sweep before a
+/// spawn), or an entry of it (the user's).
+fn names(t: &SweepTarget, agent: &AgentId) -> bool {
+    match t {
+        SweepTarget::Marker { agent: a, .. } | SweepTarget::Before { agent: a, .. } => a == agent,
+        SweepTarget::Processes(entries) => entries.iter().any(|e| &e.agent == agent),
+    }
+}
+
 /// V3: generation 2 of V1 (here the lead's next generation) starts a `second` and a `far`; the
 /// daemon is restarted; then the user's sweep of a leftover the dead generation left, by its
 /// exact marker. No automatic sweep is asked for the agent after the restart; the user's sweep
@@ -4116,7 +4144,7 @@ fn v3() {
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
         c.until("the lead bound again", || c.rt.connections() >= 1 && c.state(&lead).running());
-        c.holds("no sweep asked for the agent", || guard(&c.spy.asked).iter().all(|a| !a.0.0.contains(lead.as_str())));
+        c.holds("no sweep asked for the agent", || guard(&c.spy.asked).iter().all(|(_, t)| !names(t, &lead)));
         let l = c.list();
         let far = entries_of(&l, old.of("far"));
         assert_eq!((far.len(), far[0].listed), (1, ListedAs::Leftover), "{l:?}");
