@@ -8,5 +8,5 @@ fn main() {
     }
     // The client's own commands are declared, so that none is allowed to a view by default:
     // only a capability names a view for them (client.md 4, check 2).
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&["service_state", "service_start", "pty_open", "pty_write", "pty_resize", "pty_close", "pane_set"]))).expect("the client's build");
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&["service_state", "service_start", "pty_open", "pty_read", "pty_write", "pty_resize", "pty_close", "pane_set"]))).expect("the client's build");
 }

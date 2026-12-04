@@ -5,7 +5,8 @@
   "packageManager": "pnpm@12.18.0",
   "scripts": {
     "tauri": "tauri",
-    "vendor": "node scripts/vendor.mjs"
+    "vendor": "node scripts/vendor.mjs",
+    "test": "node --test --test-timeout=20000 tests/terminal.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0"

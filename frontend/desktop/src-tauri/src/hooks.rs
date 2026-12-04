@@ -56,10 +56,15 @@ pub fn listen(app: AppHandle) {
                     None => tell(json!({"evaled": label, "error": "no such view"})),
                 }
             } else if asked.get("pane").is_some() {
-                let pane = if asked["pane"] == "max" { Pane::Max } else { asked["pane"].as_f64().map_or(Pane::Collapsed, Pane::Open) };
+                // A height as the document's handle asks it (remembered as it was once clamped).
+                let height = asked["pane"].as_f64();
+                let pane = if asked["pane"] == "max" { Pane::Max } else { height.map_or(Pane::Collapsed, Pane::Open) };
                 let a = app.clone();
                 let _ = app.run_on_main_thread(move || {
-                    let r = set_pane(&a, pane);
+                    let r = match height {
+                        Some(h) => crate::open_at(&a, h),
+                        None => set_pane(&a, pane),
+                    };
                     tell(json!({"pane": format!("{pane:?}"), "ok": r.is_ok()}));
                 });
             } else if let Some([w, h]) = asked["size"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).as_deref() {

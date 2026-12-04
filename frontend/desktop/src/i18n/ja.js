@@ -8,6 +8,7 @@ export default {
   'terminal.resize': 'ドラッグしてターミナルの高さを変える',
   'terminal.ended': 'シェルが終了しました。任意のキーで新しいシェルを開きます。',
   'terminal.failed': 'シェルを起動できませんでした：{why}',
+  'terminal.lost': 'シェルの出力を読めなくなったため、シェルを閉じました：{why}。任意のキーで新しいシェルを開きます。',
   'service.looking': 'サービスを探しています…',
   'service.checking': '確認しています…',
   'service.starting': '起動しています…',

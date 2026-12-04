@@ -1,7 +1,12 @@
 // The terminal's pane (client.md 2 and 4, decisions 139 and 146): its bar, the button that opens
 // and collapses it, the handle dragged for its height, and xterm.js on the client's own pty.
-// This document is the only one that reaches the pty's four commands and the pane's one; it
-// starts no program of its own and reads nothing the shell prints but to draw it.
+// This document is the only one that reaches the pty's commands and the pane's one; it starts no
+// program of its own and reads nothing the shell prints but to draw it.
+//
+// Everything here belongs to one shell generation (`gen`): the open's reply, the shell's output,
+// the keys waiting to be written, and the terminal's replies to what the shell printed. What
+// arrives for a generation that is no longer the current one is dropped; nothing of one reaches
+// the next. Only the user's keys, paste and input method reach a shell, and only they open one.
 import { Terminal } from './vendor/xterm.mjs'
 import { FitAddon } from './vendor/addon-fit.mjs'
 import { WebglAddon } from './vendor/addon-webgl.mjs'
@@ -11,19 +16,36 @@ const dict = pick()
 const I = window.__TAURI_INTERNALS__
 const $ = id => document.getElementById(id)
 const [handle, toggle, max, close, screen] = ['handle', 'toggle', 'max', 'close', 'screen'].map($)
+const encoder = new TextEncoder()
 
 $('name').textContent = t(dict, 'terminal.bar')
 handle.title = t(dict, 'terminal.resize')
 close.title = close.ariaLabel = t(dict, 'terminal.close')
 
+/** The most of the user's input one write carries. */
+const CHUNK = 16 * 1024
+/** The bracketed paste's two marks (client.md 4, check 7). */
+const PASTE_START = '\x1b[200~'
+const PASTE_END = '\x1b[201~'
+/** The terminal's own replies a running shell gets, and no other (client.md 4, check 7): the
+ * cursor's position (`CSI 6 n`), and the device's attributes, primary and secondary (`CSI c`,
+ * `CSI > c`): what a shell's line editor and a full-screen editor ask. */
+const REPLIES = [/^\x1b\[\d+;\d+R$/, /^\x1b\[\?[\d;]*c$/, /^\x1b\[>[\d;]*c$/]
+
 /** The pane as the client last set it: `collapsed`, `open` or `max`. */
 let pane = 'collapsed'
-/** The shell's number while one runs; `ended` once one ended and no other was opened. */
-let shell = null
-let ended = false
-let opening = false
 let term = null
 let fit = null
+/** The current shell generation, or none: `{ n, id, state, queue, writing }`, where `state` is
+ * `opening` (asked for, its number not known yet), `open` or `ended`. */
+let gen = null
+let generations = 0
+/** The generation whose output xterm.js is parsing now: the terminal's replies are its. */
+let parsing = null
+/** Settles once xterm.js has parsed the last output given to it. */
+let drawn = Promise.resolve()
+/** The data xterm.js gives next is the user's (its own word for it). */
+let user = false
 
 function render() {
   const collapsed = pane === 'collapsed'
@@ -47,7 +69,7 @@ function apply(state) {
     make()
     requestAnimationFrame(() => {
       refit()
-      if (shell === null && !ended) open()
+      if (gen === null) open()
       term.focus()
     })
   }
@@ -70,6 +92,17 @@ function make() {
   // OSC 52 (the clipboard): handled by nothing, and the clipboard add-on is not loaded.
   // OSC 8 (hyperlinks): taken as text. OSC 0, 1, 2 (titles): not shown anywhere.
   for (const osc of [52, 8, 0, 1, 2]) term.parser.registerOscHandler(osc, () => true)
+  // xterm.js says which of its data is the user's (a key, a paste, an input method, a click it
+  // reports) and which it made itself (a reply to what the shell printed, a focus report): its
+  // core's own event, fired just before the data. Without it nothing typed is taken for the
+  // user's, and nothing opens a shell.
+  const core = term._core?.coreService
+  if (core?.onUserInput) {
+    core.onUserInput(() => {
+      user = true
+      queueMicrotask(() => (user = false))
+    })
+  }
   fit = new FitAddon()
   term.loadAddon(fit)
   term.open(screen)
@@ -80,8 +113,17 @@ function make() {
   } catch {
     // The DOM renderer draws it then.
   }
-  term.onData(data => keys(new TextEncoder().encode(data)))
+  term.onData(data => {
+    const mine = user
+    user = false
+    if (mine) keys(encoder.encode(data))
+    else reply(data)
+  })
+  // Mouse reports in their binary form: only when the program asked for them, of the user's
+  // clicks.
   term.onBinary(data => keys(Uint8Array.from(data, c => c.charCodeAt(0) & 255)))
+  // The user's paste is the client's own (P1-2): taken before xterm.js sees it.
+  screen.addEventListener('paste', pasted, true)
   new ResizeObserver(refit).observe(screen)
   // For the client's tests: what the terminal shows.
   window.terminal = term
@@ -91,102 +133,165 @@ function refit() {
   if (!term || pane === 'collapsed' || screen.clientHeight === 0) return
   const before = [term.cols, term.rows]
   fit.fit()
-  if (shell !== null && (term.cols !== before[0] || term.rows !== before[1])) {
-    I.invoke('pty_resize', { id: shell, cols: term.cols, rows: term.rows }).catch(() => {})
+  const g = gen
+  if (g?.state === 'open' && (term.cols !== before[0] || term.rows !== before[1])) {
+    I.invoke('pty_resize', { id: g.id, cols: term.cols, rows: term.rows }).catch(() => {})
   }
 }
 
-/** A channel for the shell's output: its messages may come out of order, and are written in
- * the order the client sent them; its end is the shell's. */
-function channel(number) {
-  const waiting = new Map()
-  let next = 0
-  let last = null
-  const id = I.transformCallback(m => {
-    if ('end' in m) last = m.index
-    else waiting.set(m.index, m.message)
-    while (waiting.has(next)) {
-      term.write(new Uint8Array(waiting.get(next)))
-      waiting.delete(next++)
-    }
-    if (last !== null && next >= last) {
-      I.unregisterCallback(id)
-      endedShell(number)
-    }
-  })
-  return { id, number }
-}
-
-let numbers = 0
-let current = null
-
+/** A new shell generation: the client answers its number at once and starts the shell; its
+ * output, or why it did not start, is what reading that number gives. */
 async function open() {
-  if (opening) return
-  opening = true
-  ended = false
-  const c = channel(++numbers)
-  current = c.number
+  const g = { n: ++generations, id: null, state: 'opening', queue: [], writing: false }
+  gen = g
+  const size = [term.cols, term.rows]
+  let id
   try {
-    shell = await I.invoke('pty_open', { output: `__CHANNEL__:${c.id}`, cols: term.cols, rows: term.rows })
-    if (current !== c.number) return
-    if (queued.length) flush()
+    id = await I.invoke('pty_open', { cols: size[0], rows: size[1] })
   } catch (e) {
-    shell = null
-    ended = true
-    term.write(`\r\n${t(dict, 'terminal.failed', { why: String(e) })}\r\n`)
-  } finally {
-    opening = false
-  }
-}
-
-function endedShell(number) {
-  if (number !== current) return
-  shell = null
-  ended = true
-  term.write(`\r\n${t(dict, 'terminal.ended')}\r\n`)
-}
-
-// The user's keys go to the shell in their order, one write at a time.
-let queued = []
-let writing = false
-
-function keys(bytes) {
-  if (shell === null) {
-    // Keys while the shell starts wait for it; a key after it ended opens a new one, and is
-    // not sent.
-    if (opening) queued.push(...bytes)
-    else if (ended) open()
+    if (gen === g) fail(g, 'terminal.failed', e)
     return
   }
-  queued.push(...bytes)
-  flush()
+  if (gen !== g) {
+    // Closed, or another opened, while this one was asked for: its shell ends.
+    I.invoke('pty_close', { id }).catch(() => {})
+    return
+  }
+  g.id = id
+  g.state = 'open'
+  if (term.cols !== size[0] || term.rows !== size[1]) {
+    I.invoke('pty_resize', { id, cols: term.cols, rows: term.rows }).catch(() => {})
+  }
+  read(g)
+  flush(g)
 }
 
-async function flush() {
-  if (writing || shell === null || !queued.length) return
-  writing = true
-  const data = queued
-  queued = []
-  try {
-    await I.invoke('pty_write', { id: shell, data })
-  } catch {
-    // The shell ended meanwhile; its end says so.
-  } finally {
-    writing = false
-    if (queued.length) flush()
+/** Reads `g`'s output and draws it, a read at a time: the next read is made once xterm.js has
+ * parsed what the last one gave (P2-7), so the shell is read no faster than it is drawn. */
+async function read(g) {
+  let got = false
+  for (;;) {
+    let data
+    try {
+      data = await I.invoke('pty_read', { id: g.id })
+    } catch (e) {
+      if (gen === g) {
+        // Its output cannot be read: said, and the shell closed, rather than waiting forever.
+        fail(g, got ? 'terminal.lost' : 'terminal.failed', e)
+        I.invoke('pty_close', { id: g.id }).catch(() => {})
+      }
+      return
+    }
+    if (gen !== g) return
+    const bytes = new Uint8Array(data)
+    if (bytes.length === 0) {
+      end(g, `\r\n${t(dict, 'terminal.ended')}\r\n`)
+      return
+    }
+    got = true
+    parsing = g
+    await (drawn = new Promise(done => term.write(bytes, done)))
+    if (parsing === g) parsing = null
   }
+}
+
+/** `g` ends, with `text` shown; the next key of the user's opens a new shell. */
+function end(g, text) {
+  g.state = 'ended'
+  g.queue = []
+  if (parsing === g) parsing = null
+  term.write(text)
+}
+
+function fail(g, key, e) {
+  end(g, `\r\n${t(dict, key, { why: String(e) })}\r\n`)
+}
+
+/** The user's input (keys, a paste, an input method's text, a click the program asked to be
+ * told of): to the shell of the current generation, in order; while it starts, it waits for it.
+ * With no shell, the user's input opens a new one, and is not sent. */
+function keys(bytes) {
+  const g = gen
+  if (g && g.state !== 'ended') send(g, bytes)
+  else if (pane !== 'collapsed') open()
+}
+
+/** What xterm.js answers by itself to what a shell printed: only [`REPLIES`], only to the
+ * running shell whose output it was parsing; it opens nothing (P2-5). */
+function reply(data) {
+  const g = gen
+  if (g && g.state === 'open' && parsing === g && REPLIES.some(r => r.test(data))) send(g, encoder.encode(data))
+}
+
+/** Queues `bytes` for `g` in pieces of at most [`CHUNK`] and writes them. */
+function send(g, bytes) {
+  for (let i = 0; i < bytes.length; i += CHUNK) g.queue.push(bytes.subarray(i, i + CHUNK))
+  flush(g)
+}
+
+/** Writes what `g` has queued, one write at a time, in order, each at most [`CHUNK`] (P2-6). */
+async function flush(g) {
+  if (g.writing || g.state !== 'open' || gen !== g || !g.queue.length) return
+  g.writing = true
+  let size = 0
+  const parts = []
+  while (g.queue.length && (size === 0 || size + g.queue[0].length <= CHUNK)) {
+    const p = g.queue.shift()
+    parts.push(p)
+    size += p.length
+  }
+  const data = new Uint8Array(size)
+  let at = 0
+  for (const p of parts) {
+    data.set(p, at)
+    at += p.length
+  }
+  try {
+    await I.invoke('pty_write', { id: g.id, data: Array.from(data) })
+  } catch {
+    // The shell ended meanwhile; its output's end says so.
+  } finally {
+    g.writing = false
+    flush(g)
+  }
+}
+
+/** What the user pasted (P1-2), with the client's own marks around it when the program asked
+ * for a bracketed paste: every mark inside the text is taken out first (again until none is
+ * left), so that nothing pasted can end the paste early; line ends become returns, as typed. */
+export function forPaste(text, bracketed) {
+  let s = text.replace(/\r?\n/g, '\r')
+  for (let before = null; before !== s; ) {
+    before = s
+    s = s.split(PASTE_START).join('').split(PASTE_END).join('')
+  }
+  return bracketed ? PASTE_START + s + PASTE_END : s
+}
+
+function pasted(e) {
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  const text = e.clipboardData?.getData('text/plain')
+  if (!text || !term) return
+  term.scrollToBottom()
+  keys(encoder.encode(forPaste(text, term.modes.bracketedPasteMode)))
 }
 
 toggle.addEventListener('click', () => setPane(pane === 'collapsed' ? 'open' : 'collapsed'))
 max.addEventListener('click', () => setPane(pane === 'max' ? 'open' : 'max'))
 close.addEventListener('click', async () => {
-  const s = shell
-  shell = null
-  ended = false
-  current = null
-  queued = []
-  if (s !== null) await I.invoke('pty_close', { id: s }).catch(() => {})
-  term?.reset()
+  const g = gen
+  gen = null
+  if (g) {
+    g.state = 'ended'
+    g.queue = []
+    // One still being asked for closes when its number comes (`open`).
+    if (g.id !== null) I.invoke('pty_close', { id: g.id }).catch(() => {})
+  }
+  // What xterm.js still parses of the old output is drawn before the pane is cleared, never
+  // after it.
+  await drawn
+  if (gen === null) term?.reset()
   await setPane('collapsed')
 })
 

@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tauri::ipc::{Channel, Response};
+use tauri::ipc::Response;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, RunEvent, Url, Webview, WebviewBuilder, WebviewUrl, WindowBuilder, WindowEvent};
 
@@ -101,7 +101,7 @@ pub struct Client {
     busy: Mutex<()>,
     watch: Watch,
     pane: Mutex<Pane>,
-    /// The height the pane opens at: the last one it was open at.
+    /// The height the pane opens at: the last one it was set open at, as it was (clamped).
     height: Mutex<f64>,
     /// The terminal's shell.
     ptys: pty::Ptys,
@@ -184,16 +184,21 @@ pub fn arrange(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Puts the pane at `pane` and the views where it says; an open pane's height is remembered.
+/// Puts the pane at `pane` and the views where it says.
 pub fn set_pane(app: &AppHandle, pane: Pane) -> tauri::Result<()> {
-    let c = client(app);
-    *lock(&c.pane) = pane;
-    if let Pane::Open(h) = pane
-        && h.is_finite()
-    {
-        *lock(&c.height) = h;
-    }
+    *lock(&client(app).pane) = pane;
     arrange(app)
+}
+
+/// Opens the pane at `h` asked (the handle dragged, or a height given): at the height it has
+/// once clamped to the window, which is the height it is remembered at (P3-4), so that it opens
+/// again as it was seen, whatever the window became since.
+pub fn open_at(app: &AppHandle, h: f64) -> tauri::Result<()> {
+    let window = app.get_window(WINDOW).ok_or(tauri::Error::WindowNotFound)?;
+    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+    let had = frames(size.width, size.height, Pane::Open(h)).terminal.h;
+    *lock(&client(app).height) = had;
+    set_pane(app, Pane::Open(had))
 }
 
 /// The frame of the page's place now.
@@ -470,24 +475,36 @@ fn from_terminal(w: &Webview, command: &str) -> Result<(), String> {
 }
 
 /// Opens the terminal's shell (client.md 4, check 4): no argument names a program, an argument,
-/// an environment or a directory; the shell is the account's login shell in its home. Its output
-/// goes to `output`, the calling document's channel, which ends when the shell's terminal does.
-/// A shell already open is ended first: a document reloaded cannot reach the shell before.
-/// Returns the new shell's number, which the other three commands name.
+/// an environment or a directory; the shell is the account's login shell in its home. Answers
+/// the new shell's number at once, which the other four commands name, and starts the shell
+/// under it on a thread of its own: its output, or why it did not start, is what `pty_read` of
+/// that number answers. A shell already open is ended first.
+///
+/// Not `async`: the number is taken on the main thread, where the terminal document's loads are
+/// told too, so that a document reloaded after this call ends the shell it made, and one reloaded
+/// before it is no caller (P2-2).
 #[tauri::command]
-async fn pty_open(webview: Webview, output: Channel<Response>, cols: u16, rows: u16) -> Result<u64, String> {
+fn pty_open(webview: Webview, cols: u16, rows: u16) -> Result<u64, String> {
     from_terminal(&webview, "pty_open")?;
+    let home = home().ok_or("the account's home is not known")?;
     let app = webview.app_handle().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let c = client(&app);
-        let home = home().ok_or("the account's home is not known")?;
-        let own = core::own_env();
-        let (n, pid) = c.ptys.open(&own, &home, pty::Cells { cols, rows }, move |b| output.send(Response::new(b)).is_ok())?;
-        tell(json!({"shell": n, "pid": pid}));
-        Ok(n)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let n = client(&app).ptys.ask();
+    tauri::async_runtime::spawn_blocking(move || match client(&app).ptys.open(n, &core::own_env(), &home, pty::Cells { cols, rows }) {
+        Ok(pid) => tell(json!({"shell": n, "pid": pid})),
+        Err(e) => tell(json!({"shell_failed": n, "why": e})),
+    });
+    Ok(n)
+}
+
+/// The output of shell `id` since the document's last read, waiting for some: the document reads
+/// again only once its terminal drew what it got, so the shell's output is read no faster than
+/// it is drawn (P2-7). Empty at its end; refused when it has none (it did not start).
+#[tauri::command]
+async fn pty_read(webview: Webview, id: u64) -> Result<Response, String> {
+    from_terminal(&webview, "pty_read")?;
+    let app = webview.app_handle().clone();
+    let got = tauri::async_runtime::spawn_blocking(move || client(&app).ptys.read(id)).await.map_err(|e| e.to_string())??;
+    Ok(Response::new(got.unwrap_or_default()))
 }
 
 /// Writes the user's keys (or paste) to shell `id`.
@@ -505,12 +522,22 @@ fn pty_resize(webview: Webview, id: u64, cols: u16, rows: u16) -> Result<(), Str
     client(webview.app_handle()).ptys.resize(id, pty::Cells { cols, rows })
 }
 
-/// Ends shell `id`: closing the pane.
+/// Ends shell `id`: closing the pane (once an open of it under way has finished).
 #[tauri::command]
 async fn pty_close(webview: Webview, id: u64) -> Result<(), String> {
     from_terminal(&webview, "pty_close")?;
     let app = webview.app_handle().clone();
-    tauri::async_runtime::spawn_blocking(move || client(&app).ptys.close(id)).await.map_err(|e| e.to_string())?
+    let left = tauri::async_runtime::spawn_blocking(move || client(&app).ptys.close(id)).await.map_err(|e| e.to_string())??;
+    said_left(id, left);
+    Ok(())
+}
+
+/// Says what closing shell `n` could not end, if anything.
+fn said_left(n: u64, left: pty::Left) {
+    if !left.nothing() {
+        eprintln!("the terminal's shell {n} did not end with its pane: {left:?}");
+        tell(json!({"shell_left": n, "shell": left.shell, "terminal": left.terminal}));
+    }
 }
 
 /// The pane's one command (client.md 2): `collapsed`, `open` (at `height`, or the height it
@@ -521,14 +548,14 @@ fn pane_set(webview: Webview, pane: String, height: Option<f64>) -> Result<Value
     from_terminal(&webview, "pane_set")?;
     let app = webview.app_handle();
     let c = client(app);
-    let p = match (pane.as_str(), height) {
-        ("collapsed", _) => Pane::Collapsed,
-        ("max", _) => Pane::Max,
-        ("open", Some(h)) if h.is_finite() => Pane::Open(h),
-        ("open", None) => Pane::Open(*lock(&c.height)),
+    match (pane.as_str(), height) {
+        ("collapsed", _) => set_pane(app, Pane::Collapsed),
+        ("max", _) => set_pane(app, Pane::Max),
+        ("open", Some(h)) if h.is_finite() => open_at(app, h),
+        ("open", None) => set_pane(app, Pane::Open(*lock(&c.height))),
         _ => return Err("no such pane".into()),
-    };
-    set_pane(app, p).map_err(|e| e.to_string())?;
+    }
+    .map_err(|e| e.to_string())?;
     Ok(pane_state(app))
 }
 
@@ -624,13 +651,18 @@ fn compose(app: &AppHandle) -> tauri::Result<()> {
         if *lock(&client(&reload).pane) != Pane::Collapsed {
             let _ = set_pane(&reload, Pane::Collapsed);
         }
-        if let Some(n) = client(&reload).ptys.current() {
-            let a = reload.clone();
-            let _ = std::thread::Builder::new().name("shell-end".into()).spawn(move || {
-                let _ = client(&a).ptys.close(n);
+        // On the main thread, in the order of the document's own calls (`pty_open` takes its
+        // number here too): no shell asked for before this load is wanted any more, and the one
+        // there is, or an open of one under way, ends. A shell the new document asks for is not
+        // touched.
+        let last = client(&reload).ptys.forget();
+        let a = reload.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Some((n, left)) = client(&a).ptys.end_up_to(last) {
+                said_left(n, left);
                 tell(json!({"shell_ended": n, "by": "reload"}));
-            });
-        }
+            }
+        });
     });
     window.add_child(terminal, LogicalPosition::new(f.terminal.x, f.terminal.y), LogicalSize::new(f.terminal.w, f.terminal.h))?;
     // The test build can leave the wrappers out, as another wry would (P2-1): the page must
@@ -744,7 +776,7 @@ pub fn run() {
                 eprintln!("the pane could not be changed: {e}");
             }
         })
-        .invoke_handler(tauri::generate_handler![service_state, service_start, pty_open, pty_write, pty_resize, pty_close, pane_set])
+        .invoke_handler(tauri::generate_handler![service_state, service_start, pty_open, pty_read, pty_write, pty_resize, pty_close, pane_set])
         .setup(move |app| {
             // The test build is no application of the Dock and is never made the active one.
             #[cfg(feature = "test-hooks")]
@@ -780,7 +812,10 @@ pub fn run() {
             // The terminal's shell ends with the client (client.md 2): a hang-up, and it is
             // reaped. Killed, the client closes its terminal all the same, and the system hangs it up.
             if let RunEvent::Exit = e {
-                client(app).ptys.close_any();
+                let p = &client(app).ptys;
+                if let Some((n, left)) = p.end_up_to(p.forget()) {
+                    said_left(n, left);
+                }
             }
         });
 }

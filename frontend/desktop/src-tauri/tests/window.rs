@@ -449,24 +449,24 @@ fn the_daemons_page_reaches_no_command() {
     let from = c.seen.len();
     let tried = c.eval(
         "page",
-        "(() => { window.__wr_g = {}; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) return 'no bridge'; const calls = [['service_state', { again: true }, undefined], ['service_start', {}, undefined], ['plugin:app|version', {}, undefined], ['pty_open', { output: '__CHANNEL__:1', cols: 80, rows: 24 }, undefined], ['pty_write', { id: 1, data: [104] }, undefined], ['pty_resize', { id: 1, cols: 80, rows: 24 }, undefined], ['pty_close', { id: 1 }, undefined], ['pane_set', { pane: 'max' }, undefined], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '0' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '1' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, undefined]]; calls.forEach(([cmd, args, opts], n) => { try { i.invoke(cmd, args, opts).then(v => window.__wr_g[n] = 'ok ' + JSON.stringify(v), e => window.__wr_g[n] = 'refused ' + String(e)) } catch (e) { window.__wr_g[n] = 'threw ' + String(e) } }); return calls.length })()",
+        "(() => { window.__wr_g = {}; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) return 'no bridge'; const calls = [['service_state', { again: true }, undefined], ['service_start', {}, undefined], ['plugin:app|version', {}, undefined], ['pty_open', { cols: 80, rows: 24 }, undefined], ['pty_read', { id: 1 }, undefined], ['pty_write', { id: 1, data: [104] }, undefined], ['pty_resize', { id: 1, cols: 80, rows: 24 }, undefined], ['pty_close', { id: 1 }, undefined], ['pane_set', { pane: 'max' }, undefined], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '0' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, { headers: { 'Tauri-Channel-Id': '1' } }], ['plugin:__TAURI_CHANNEL__|fetch', null, undefined]]; calls.forEach(([cmd, args, opts], n) => { try { i.invoke(cmd, args, opts).then(v => window.__wr_g[n] = 'ok ' + JSON.stringify(v), e => window.__wr_g[n] = 'refused ' + String(e)) } catch (e) { window.__wr_g[n] = 'threw ' + String(e) } }); return calls.length })()",
     );
-    assert_eq!(tried, 11, "the page made each call");
+    assert_eq!(tried, 12, "the page made each call");
     let mut results = Value::Null;
     assert!(until(Duration::from_secs(10), || {
         results = c.eval("page", "window.__wr_g");
-        results.as_object().is_some_and(|o| o.len() == 11)
+        results.as_object().is_some_and(|o| o.len() == 12)
     }), "each call ended: {results}");
     eprintln!("the page's calls: {results}");
     let r = |n: usize| results[n.to_string()].as_str().unwrap_or_default().to_string();
-    // The client's seven commands (the service's two, the pty's four, the pane's one) and a
+    // The client's eight commands (the service's two, the pty's five, the pane's one) and a
     // plugin's: each refused by name before any handler.
-    for n in 0..8 {
+    for n in 0..9 {
         assert!(r(n).starts_with("refused ") && r(n).contains("not allowed"), "call {n}: {}", r(n));
     }
-    assert_eq!(r(8), "refused data not found");
     assert_eq!(r(9), "refused data not found");
-    assert_eq!(r(10), "refused missing channel id header");
+    assert_eq!(r(10), "refused data not found");
+    assert_eq!(r(11), "refused missing channel id header");
     // Over the whole time, from before the first call: no handler of the client's was entered,
     // to accept or to refuse.
     std::thread::sleep(Duration::from_secs(1));
@@ -588,9 +588,12 @@ fn only_a_users_click_on_a_link_of_the_top_document_opens_the_browser() {
 }
 
 /// The sign-in path's contract (P2-3): only the top document's own navigation to exactly the
-/// sign-in path signs the window in again. A frame going there causes nothing; neither does the
-/// path with a query or a fragment, or an address changed by script; a frame's navigation sets
-/// no deadline (it would never be seen to finish).
+/// sign-in path signs the window in again. A frame cannot go there itself: the daemon's content
+/// policy (`frame-src 'none'`) stops its load before the client is asked, and nothing follows. A
+/// navigation of the top document that a frame started (a link in it with `target=_top`, clicked
+/// by the user) reaches the client, which sees that the frame started it and causes nothing.
+/// Neither does the path with a query or a fragment, or an address changed by script; a
+/// navigation the client does not count sets no deadline (it would never be seen to finish).
 #[test]
 fn only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in() {
     let _one = one_at_a_time();
@@ -598,17 +601,32 @@ fn only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in() 
     let mut user = w.serve(0);
     let mut c = w.client(&[]);
     page(&mut c);
+    let quiet = |v: &Value| v.get("sign_in_path").is_some() || v.get("navigation_failed").is_some() || v.get("shown").is_some();
+    // An address changed by script: no navigation at all.
+    c.eval("page", "history.pushState(null, '', '/sign-in'), 1");
+    c.eval("page", "history.pushState(null, '', '/'), 1");
+    // A frame's own load of the path: stopped by the daemon's policy, before the client.
     frame(&mut c, "<p>a frame</p>");
     late(&mut c, "document.getElementById('fr').contentWindow.location.assign('/sign-in')");
-    c.wait(|v| v["frame_navigation"].as_str().is_some_and(|u| u.ends_with("/sign-in")), Duration::from_secs(10));
-    c.eval("page", "history.pushState(null, '', '/sign-in'), 1");
-    // Longer than a navigation is given: the frame's set no deadline.
-    none_within(&mut c, NAVIGATION_WITHIN_AND_SOME, |v| v.get("sign_in_path").is_some() || v.get("navigation_failed").is_some() || v.get("shown").is_some());
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(c.eval("page", "document.getElementById('fr').contentWindow.location.href"), "about:blank", "the frame did not load it");
+    assert!(c.seen.iter().all(|v| !v["navigation"].as_str().is_some_and(|u| u.ends_with("/sign-in"))), "the client was not asked");
+    // The top document sent to the path by a frame: the client is asked, sees the frame, and
+    // only lets it load.
+    frame(&mut c, "<a href=\\'/sign-in\\' target=\\'_top\\'>x</a>");
+    assert_eq!(c.eval("page", "document.getElementById('fr').contentDocument.querySelectorAll('a').length"), 1, "the frame holds the link");
+    c.send(json!({"click": "page", "at": [200, 200]}));
+    let seen = c.wait(|v| v["frame_navigation"].as_str().is_some_and(|u| u.ends_with("/sign-in")), Duration::from_secs(10));
+    assert!(seen["facts"].as_str().is_some_and(|f| f.contains("from_top: Some(false)")), "the frame started it: {seen}");
+    c.wait(|v| v["page_loaded"] == "/sign-in", LONG);
+    // Longer than a navigation is given: none of these set a deadline, and none signed in.
+    none_within(&mut c, NAVIGATION_WITHIN_AND_SOME, quiet);
     for near in ["/sign-in?x=1", "/sign-in#x"] {
         c.eval("page", &format!("location.assign('{near}'), 1"));
         c.wait(|v| v.get("page_loaded").is_some(), LONG);
     }
     none_within(&mut c, Duration::from_secs(2), |v| v.get("sign_in_path").is_some() || v.get("shown").is_some());
+    // The positive control: the top document's own navigation to exactly the path.
     c.eval("page", "location.assign('/sign-in'), 1");
     c.wait(|v| v["sign_in_path"] == true, LONG);
     page(&mut c);

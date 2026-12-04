@@ -41,14 +41,19 @@ impl Home {
 
     /// The client's own environment, as the Dock gives it (the test's home), with `more`.
     fn client(&self, more: &[(&str, &str)]) -> Client {
-        self.client_with(more, &[])
+        self.client_with(more, Some(&[]))
     }
 
-    fn client_with(&self, more: &[(&str, &str)], shell: &[(&str, &str)]) -> Client {
+    /// With `shell` for `SHELL` (`/bin/zsh` when empty; none at all when `None`).
+    fn client_with(&self, more: &[(&str, &str)], shell: Option<&[(&str, &str)]>) -> Client {
         let h = self.path().display().to_string();
         let hist = self.path().join(".zsh_history").display().to_string();
         let mut env: Vec<(&str, &str)> = vec![("ZDOTDIR", h.as_str()), ("HISTFILE", hist.as_str())];
-        env.extend_from_slice(if shell.is_empty() { &[("SHELL", "/bin/zsh")] } else { shell });
+        match shell {
+            Some([]) => env.push(("SHELL", "/bin/zsh")),
+            Some(s) => env.extend_from_slice(s),
+            None => {}
+        }
         env.extend_from_slice(more);
         let mut c = Client::start(self.path(), &env);
         c.wait(|v| v["shown"] == "service", LONG);
@@ -178,9 +183,10 @@ fn settle(c: &mut Client) {
     let _ = c.try_wait(|_| false, Duration::from_millis(800));
 }
 
-/// A channel of the view's own, for a call of `pty_open` made by hand: what it receives goes to
-/// `window.__wr_out`, as text.
-const CHANNEL: &str = "(() => { window.__wr_out = ''; const d = new TextDecoder(); return '__CHANNEL__:' + window.__TAURI_INTERNALS__.transformCallback(m => { if (m.message) window.__wr_out += d.decode(new Uint8Array(m.message)) }) })()";
+/// Reads shell `id`'s output by hand, as the document does, into `window.__wr_out`, as text.
+fn read_by_hand(c: &mut Client, id: u64) {
+    c.eval("terminal", &format!("(async () => {{ window.__wr_out = ''; const d = new TextDecoder(); for (;;) {{ const b = await window.__TAURI_INTERNALS__.invoke('pty_read', {{ id: {id} }}); if (!b.byteLength) break; window.__wr_out += d.decode(new Uint8Array(b)) }} }})(), 1"));
+}
 
 /// Check 2: the pty's commands are reached by the bundled terminal document in the view
 /// `terminal`, and by nothing else: not the `service` view, not a frame of the terminal's
@@ -201,7 +207,7 @@ fn only_the_bundled_terminal_document_reaches_the_pty() {
 
     // The `service` view: Tauri's access list refuses each by name before any handler.
     let from = c.seen.len();
-    for (cmd, args) in [("pty_open", "{ output: '__CHANNEL__:1', cols: 80, rows: 24 }"), ("pty_write", "{ id: 1, data: [104] }"), ("pty_resize", "{ id: 1, cols: 80, rows: 24 }"), ("pty_close", "{ id: 1 }"), ("pane_set", "{ pane: 'max' }")] {
+    for (cmd, args) in [("pty_open", "{ cols: 80, rows: 24 }"), ("pty_read", "{ id: 1 }"), ("pty_write", "{ id: 1, data: [104] }"), ("pty_resize", "{ id: 1, cols: 80, rows: 24 }"), ("pty_close", "{ id: 1 }"), ("pane_set", "{ pane: 'max' }")] {
         let r = call(&mut c, "service", cmd, args);
         assert!(r.starts_with("refused ") && r.contains("not allowed"), "{cmd} from the service view: {r}");
     }
@@ -334,6 +340,59 @@ fn the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked() {
     c.send(json!({"menu": "terminal"}));
     c.wait(|v| v["menu"] == "terminal", SHORT);
     assert_eq!(frame(&frames(&mut c), "terminal")[3], BAR);
+    // P3-4: the pane opens again at the height it had when it was last set open (the drag past
+    // the window's top, clamped), not at what was asked: a window taller than ever since gives it
+    // no more than it had.
+    c.send(json!({"size": [900, h + 150.0]}));
+    c.wait(|v| v["size"].is_array(), SHORT);
+    let h3 = frames(&mut c)["window"][1].as_f64().unwrap();
+    assert!(h3 - TOP - LEAST_PAGE > most, "the window leaves room for more than the pane had: {h3}");
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v["menu"] == "terminal", SHORT);
+    assert_eq!(frame(&frames(&mut c), "terminal")[3], most, "the height it had");
+    assert!(c.quit().success());
+}
+
+/// Check 2, the handler's own part (P3-3): a call from the right view whose document is not the
+/// bundled one (its address changed in place, which the view's navigation rule does not see)
+/// passes Tauri's access list, which knows only the view, and is refused by the command's own
+/// check, each of the terminal's six and the service's two; the same view's own document is let
+/// through first.
+#[test]
+fn a_command_from_its_view_with_another_document_is_refused_by_its_handler() {
+    let _one = one_at_a_time();
+    let home = Home::new();
+    let mut c = home.client(&[]);
+    settle(&mut c);
+    let from = c.seen.len();
+    assert!(call(&mut c, "terminal", "pane_set", "{ pane: 'collapsed' }").starts_with("ok "));
+    assert!(call(&mut c, "service", "service_state", "{ again: false }").starts_with("ok "));
+    settle(&mut c);
+    assert_eq!(handled(&c, from), [json!({"arrived": "pane_set"}), json!({"arrived": "service_state"})]);
+    for (view, to) in [("terminal", "/other.html"), ("service", "/service.html?x=1")] {
+        c.eval(view, &format!("history.pushState(null, '', '{to}'), 1"));
+        assert_eq!(c.eval(view, "location.href"), json!(format!("tauri://localhost{to}")));
+    }
+    let from = c.seen.len();
+    let calls = [
+        ("terminal", "pty_open", "{ cols: 80, rows: 24 }"),
+        ("terminal", "pty_read", "{ id: 1 }"),
+        ("terminal", "pty_write", "{ id: 1, data: [104] }"),
+        ("terminal", "pty_resize", "{ id: 1, cols: 80, rows: 24 }"),
+        ("terminal", "pty_close", "{ id: 1 }"),
+        ("terminal", "pane_set", "{ pane: 'max' }"),
+        ("service", "service_state", "{ again: true }"),
+        ("service", "service_start", "{}"),
+    ];
+    for (view, cmd, args) in calls {
+        let r = call(&mut c, view, cmd, args);
+        assert_eq!(r, "refused refused", "{cmd} from the {view} view with another document");
+    }
+    settle(&mut c);
+    let want: Vec<Value> = calls.iter().map(|(view, cmd, _)| json!({"refused": cmd, "label": view})).collect();
+    assert_eq!(handled(&c, from), want, "each handler was entered and refused it itself");
+    assert!(c.seen[from..].iter().all(|v| v.get("shell").is_none() && v.get("shown").is_none()), "nothing was done");
+    assert_eq!(frame(&frames(&mut c), "terminal")[3], BAR, "the pane was not set");
     assert!(c.quit().success());
 }
 
@@ -379,9 +438,9 @@ fn open_takes_no_program() {
     let home = Home::new();
     let mut c = home.client(&[]);
     settle(&mut c);
-    let ch = text(&c.eval("terminal", CHANNEL));
-    let r = call(&mut c, "terminal", "pty_open", &format!("{{ output: '{ch}', cols: 100, rows: 30, program: '/bin/echo', args: ['pwned'], env: {{ INJECTED: 'yes' }}, cwd: '/tmp', directory: '/tmp', shell: '/bin/sh' }}"));
+    let r = call(&mut c, "terminal", "pty_open", "{ cols: 100, rows: 30, output: '__CHANNEL__:1', program: '/bin/echo', args: ['pwned'], env: { INJECTED: 'yes' }, cwd: '/tmp', directory: '/tmp', shell: '/bin/sh' }");
     let id: u64 = r.strip_prefix("ok ").and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{r}"));
+    read_by_hand(&mut c, id);
     assert!(until(LONG, || text(&c.eval("terminal", "window.__wr_out")).contains("wr$")), "a prompt");
     let line = "echo \"[$0][$(pwd -P)][${INJECTED-none}]\"\r";
     let data: Vec<u8> = line.bytes().collect();
@@ -440,7 +499,7 @@ fn the_shell_has_nothing_of_workrivers_in_its_environment() {
         let home = Home::new();
         let dump = dumping_shell(home.path()).display().to_string();
         let own = [(name, value), ("WORKRIVER_NEXT_DATA", "/nowhere"), ("WORKRIVER_ANYTHING", "x"), ("KEEP_ME", "kept value")];
-        let mut c = home.client_with(&own, &[("SHELL", dump.as_str())]);
+        let mut c = home.client_with(&own, Some(&[("SHELL", dump.as_str())]));
         let ready = c.seen.iter().find(|v| v.get("ready").is_some()).unwrap().clone();
         let names: Vec<String> = ready["env"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
         assert!(names.iter().any(|n| n == name), "the client was started with {name}");
@@ -462,11 +521,29 @@ fn the_shell_has_nothing_of_workrivers_in_its_environment() {
         assert_eq!(value_of("KEEP_ME"), Some("kept value"));
         assert_eq!(value_of("HOME"), Some(home.path().to_str().unwrap()));
         assert!(c.quit().success());
-        // The account's zsh as a login shell: its profile adds nothing of workriver's either.
+        // A client with no `SHELL` of its own (P3-2): the account's login shell from the user
+        // database runs, as a login shell, and is given exactly the same, with `SHELL` naming
+        // it (the pty library's; client.md 4, check 6), as it writes down before any profile
+        // (its `.zshenv`, first of the user's files it reads). Its profile adds nothing of
+        // workriver's either.
+        let account = account_shell();
+        assert!(account.ends_with("/zsh"), "this check reads what zsh was given; the account's shell is {account}");
         let home = Home::new();
-        let mut c = home.client(&own);
+        std::fs::write(home.path().join(".zshenv"), DUMP_ZSHENV).unwrap();
+        let mut c = home.client_with(&own, None);
+        let ready = c.seen.iter().find(|v| v.get("ready").is_some()).unwrap().clone();
+        let names: Vec<String> = ready["env"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
+        assert!(!names.iter().any(|n| n == "SHELL"), "the client has no SHELL: {names:?}");
         settle(&mut c);
-        opened(&mut c);
+        let pid = opened(&mut c);
+        assert_eq!(exec_of(pid, "-"), ["-zsh"], "a login shell");
+        let got = given_env(home.path(), names.iter().any(|n| n == "LOGNAME"));
+        let got_names: Vec<&str> = got.iter().map(|(k, _)| k.as_str()).collect();
+        let mut want: Vec<String> = names.iter().filter(|n| !n.starts_with("WORKRIVER_")).cloned().chain(["TERM", "COLORTERM", "LC_CTYPE", "SHELL"].map(String::from)).collect();
+        want.sort();
+        want.dedup();
+        assert_eq!(got_names, want, "the client's own, less workriver's, with the three and SHELL");
+        assert!(got.contains(&("SHELL".into(), account.clone())), "{got:?}");
         typed(&mut c, "echo \"workrivers=$(env | grep -c '^WORKRIVER_') keep=$KEEP_ME\"\r");
         until_shown(&mut c, "workrivers=0 keep=kept value");
         assert!(c.quit().success());
@@ -539,10 +616,28 @@ fn the_users_copy_and_paste_work() {
     typed(&mut c, "\r");
     until_shown(&mut c, "\npasted-42-粘贴");
     // Bracketed, when the program asks: what `cat -v` sees of a paste.
-    typed(&mut c, "printf '\\033[?2004h'; cat -v\r");
+    // The terminal's echo off, so that what is shown is what `cat` was given.
+    typed(&mut c, "printf '\\033[?2004h'; stty -echo; cat -v\r");
     std::thread::sleep(Duration::from_millis(800));
     paste(&mut c, "inside\n");
     until_shown(&mut c, "^[[200~inside");
+    typed(&mut c, "\r");
+    until_shown(&mut c, "\n^[[201~");
+    // P1-2: an end mark in what is pasted (at its start, its middle and its end) does not end
+    // the paste: the client takes them out, and its own end comes once, last.
+    paste(&mut c, "\u{1b}[201~one\u{1b}[201~two\n\u{1b}[201~");
+    until_shown(&mut c, "^[[200~onetwo");
+    typed(&mut c, "\r");
+    let mut s = String::new();
+    assert!(until(LONG, || {
+        s = screen(&mut c);
+        s.split_once("^[[200~onetwo").is_some_and(|(_, t)| t.contains("\n^[[201~"))
+    }), "the paste's end came: {s}");
+    std::thread::sleep(Duration::from_millis(500));
+    let s = screen(&mut c);
+    let tail = &s[s.find("^[[200~onetwo").unwrap()..];
+    assert_eq!(tail.matches("^[[201~").count(), 1, "one end, the client's own: {tail}");
+    assert!(tail.trim_end().ends_with("^[[201~"), "{tail}");
     typed(&mut c, "\u{3}");
     c.send(json!({"pasteboard": true}));
     let after = c.wait(|v| v.get("pasteboard").is_some(), SHORT)["pasteboard"].clone();
@@ -624,12 +719,13 @@ fn the_shell_ends_with_the_client() {
         panic!("closing the pane ends the shell and its job, reaped:\n{}\n{:?}", String::from_utf8_lossy(&ps.stdout), &c.seen[c.seen.len().saturating_sub(8)..]);
     }
     assert_eq!(c.eval("terminal", "document.body.dataset.pane"), "collapsed");
-    // A reload: the shell before ends, and the new document reaches it by no number.
+    // A reload: the shell before ends, and the new document reaches it by no number. (The client
+    // ends it at the load; the old document, its read cut off by the reload, may close it
+    // first: either way it ends.)
     let (shell, job) = shell_and_job(&mut c, 7105);
     let old = c.seen.iter().rev().find_map(|v| v["shell"].as_u64()).unwrap();
     c.eval("terminal", "location.reload(), 1");
-    c.wait(|v| v["shell_ended"] == old, LONG);
-    assert!(until(SHORT, || !there(shell) && !there(job)), "a reload ends the shell before");
+    assert!(until(LONG, || !there(shell) && !there(job)), "a reload ends the shell before");
     std::thread::sleep(Duration::from_secs(1));
     let r = call(&mut c, "terminal", "pty_write", &format!("{{ id: {old}, data: [101, 120, 105, 116, 13] }}"));
     assert!(r.contains("no such shell"), "{r}");

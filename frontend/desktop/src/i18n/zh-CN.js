@@ -8,6 +8,7 @@ export default {
   'terminal.resize': '拖动以改变终端高度',
   'terminal.ended': 'shell 已结束。按任意键开一个新的。',
   'terminal.failed': 'shell 未能启动：{why}',
+  'terminal.lost': 'shell 的输出读不到了，所以关闭了这个 shell：{why}。按任意键开一个新的。',
   'service.looking': '正在查找服务…',
   'service.checking': '正在检查…',
   'service.starting': '正在启动…',

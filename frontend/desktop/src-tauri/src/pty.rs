@@ -2,21 +2,31 @@
 //! the account's login shell in it, as a terminal application gives one. Nothing here takes a
 //! program, an argument, an environment or a directory from anyone (check 4): the shell is the
 //! account's, started as a login shell in its home, with the client's own environment less
-//! everything of workriver's (check 6). Its bytes go to the one document that opened it, over
-//! that document's channel, and nowhere else (check 5).
+//! everything of workriver's (check 6). Its bytes go to the one document that opened it, as the
+//! replies of that document's reads, and nowhere else (check 5).
 //!
-//! One shell at a time: opening ends the one before (a reload of the terminal's document, which
-//! cannot reach the old one: each shell has its own number, and a write, a resize or a close
-//! naming another number is refused). Ending it is a hang-up: the shell and the job in the
-//! terminal's foreground get `SIGHUP`, as when a terminal's window closes, and the shell is
-//! reaped. A job the user detached on purpose (`disown`, `nohup`, a session of its own) is not
-//! promised to end.
+//! One shell at a time, numbered: a number is asked for first ([`Ptys::ask`], what the
+//! document's open does at once), and the shell is made under it ([`Ptys::open`]) only while it
+//! is still the one wanted. Opening, closing, forgetting (a reload, the client's end) are one at
+//! a time (`ops`): an open that finishes after its number was closed or forgotten, or after
+//! another was asked for, is ended by the close or the open that comes after it.
+//!
+//! **A process is signalled only through its handle while it is unreaped, never by a
+//! remembered number.** The shell's child lives in one place, [`Proc`], under one lock with its
+//! state; every signal to it and its reaping happen under that lock, so its process number is
+//! never signalled once the system may give it to another process. A thread of its own, made
+//! before the shell is, waits for it to exit (without reaping it), then reaps it and retires its
+//! shell at once, under the same locks: from then on no number of it is anyone's. The job in the
+//! terminal's foreground is reached through the terminal only: `TIOCSIG` on the pty's master,
+//! which signals the group in its foreground at that moment, in the kernel, while the shell (its
+//! session's leader) is still held.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -29,11 +39,29 @@ pub const TERM: (&str, &str) = ("TERM", "xterm-256color");
 pub const COLORTERM: (&str, &str) = ("COLORTERM", "truecolor");
 pub const CTYPE: (&str, &str) = ("LC_CTYPE", "UTF-8");
 
-/// How long a hung-up shell has to end before it is killed.
-const GRACE: Duration = Duration::from_millis(1500);
+/// How long closing waits for the terminal's session to end (the shell reaped, and nothing
+/// holding its terminal) after hanging it up, before it kills what is left: one deadline for
+/// all of it.
+pub const GRACE: Duration = Duration::from_millis(1500);
+/// How long a killed shell has to be reaped.
+const KILLED_WITHIN: Duration = Duration::from_millis(500);
+/// How often closing looks at the terminal's foreground while it waits.
+const LOOK_EVERY: Duration = Duration::from_millis(10);
+/// The most output kept for the document before the shell's output is read no further: the
+/// rest waits in the terminal, and the shell waits for it.
+pub const OUT_LIMIT: usize = 256 * 1024;
+/// The most one read of the document takes at once.
+const READ_MOST: usize = 256 * 1024;
+
+/// `TIOCSIG` of macOS's `<sys/ttycom.h>`, `_IO('t', 95)`: on a pty's master, signal the
+/// process group in the terminal's foreground (the signal is the argument's value).
+const TIOCSIG: libc::c_ulong = 0x2000_745f;
+/// What `tcgetpgrp` answers on macOS for a terminal with no foreground group (`NO_PID`).
+const NO_PID: libc::pid_t = 100_000;
 
 /// The shell's environment: `own` less every `WORKRIVER_*`, with [`TERM`], [`COLORTERM`], and
-/// [`CTYPE`] when `own` has no locale.
+/// [`CTYPE`] when `own` has no locale. (The pty library adds `SHELL`, the program it runs, when
+/// `own` has none: client.md 4, check 6.)
 pub fn environment(own: &Env) -> Env {
     let mut env: Env = without_workrivers(own.iter().cloned()).into_iter().filter(|(k, _)| k != TERM.0 && k != COLORTERM.0).collect();
     env.push((TERM.0.into(), TERM.1.into()));
@@ -57,6 +85,166 @@ impl Cells {
     }
 }
 
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The shell's process: its handle and whether it was reaped, under one lock.
+struct Proc {
+    s: Mutex<ProcState>,
+    reaped: Condvar,
+}
+
+struct ProcState {
+    /// The handle, until the shell is reaped.
+    child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
+    pid: libc::pid_t,
+}
+
+impl Proc {
+    fn is_reaped(&self) -> bool {
+        lock(&self.s).child.is_none()
+    }
+
+    /// Waits until the shell is reaped or `until`; whether it was.
+    fn wait_reaped(&self, until: Instant) -> bool {
+        let mut s = lock(&self.s);
+        while s.child.is_some() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            s = self.reaped.wait_timeout(s, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        true
+    }
+
+    /// Runs `f` with the shell's process number while the shell is held (not reaped): its
+    /// number is its own until then, and the terminal's session is its. Nothing when reaped.
+    fn held<T>(&self, f: impl FnOnce(libc::pid_t) -> T) -> Option<T> {
+        let s = lock(&self.s);
+        s.child.as_ref().map(|_| f(s.pid))
+    }
+}
+
+/// The group in the foreground of the terminal whose master is `fd`, if it has one.
+fn front(fd: libc::c_int) -> Option<libc::pid_t> {
+    // SAFETY: a query of a descriptor this client holds.
+    let g = unsafe { libc::tcgetpgrp(fd) };
+    (g > 1 && g != NO_PID).then_some(g)
+}
+
+/// Signals the group in the foreground of the terminal whose master is `fd`, as the kernel finds
+/// it now (`TIOCSIG`): no group's number is remembered or named.
+fn signal_front(fd: libc::c_int, sig: libc::c_int) {
+    // SAFETY: an ioctl on a descriptor this client holds; its argument is the signal's value.
+    unsafe {
+        libc::ioctl(fd, TIOCSIG, sig as libc::c_ulong);
+    }
+}
+
+/// A shell's output on its way to the document: read from the terminal no faster than the
+/// document takes it (at most [`OUT_LIMIT`] kept), and its end.
+struct Out {
+    s: Mutex<OutState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct OutState {
+    chunks: VecDeque<Vec<u8>>,
+    kept: usize,
+    /// What the document's read gets once nothing is kept: the end, or why the shell has none.
+    end: Option<Result<(), String>>,
+    /// A read is waiting.
+    reading: bool,
+    /// The terminal was let go by everything that held it (its output ended).
+    released: bool,
+}
+
+impl Out {
+    fn new() -> Arc<Out> {
+        Arc::new(Out { s: Mutex::new(OutState::default()), changed: Condvar::new() })
+    }
+
+    /// Keeps `bytes` for the document, waiting while too much is kept; once the output has
+    /// ended for the document, they are dropped (the terminal is still read to its end).
+    fn push(&self, bytes: &[u8]) {
+        let mut s = lock(&self.s);
+        while s.end.is_none() && s.kept >= OUT_LIMIT {
+            s = self.changed.wait(s).unwrap_or_else(PoisonError::into_inner);
+        }
+        if s.end.is_none() {
+            s.kept += bytes.len();
+            s.chunks.push_back(bytes.to_vec());
+            self.changed.notify_all();
+        }
+    }
+
+    /// The document's output ends: `Ok` its end, `Err` why there is none. The first end stays.
+    fn finish(&self, end: Result<(), String>) {
+        let mut s = lock(&self.s);
+        if s.end.is_none() {
+            s.end = Some(end);
+        }
+        self.changed.notify_all();
+    }
+
+    /// Nothing holds the terminal any more.
+    fn release(&self) {
+        let mut s = lock(&self.s);
+        s.released = true;
+        if s.end.is_none() {
+            s.end = Some(Ok(()));
+        }
+        self.changed.notify_all();
+    }
+
+    /// Waits until nothing holds the terminal, or `until`; whether nothing does.
+    fn wait_released(&self, until: Instant) -> bool {
+        let mut s = lock(&self.s);
+        while !s.released {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            s = self.changed.wait_timeout(s, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        true
+    }
+
+    /// The document's read: what was kept (at most [`READ_MOST`]), waiting for some; `None` at
+    /// the end. One read at a time.
+    fn take(&self) -> Result<Option<Vec<u8>>, String> {
+        let mut s = lock(&self.s);
+        if s.reading {
+            return Err("a read is under way".into());
+        }
+        s.reading = true;
+        loop {
+            if !s.chunks.is_empty() {
+                let mut got = Vec::new();
+                while let Some(c) = s.chunks.front() {
+                    if !got.is_empty() && got.len() + c.len() > READ_MOST {
+                        break;
+                    }
+                    let c = s.chunks.pop_front().unwrap_or_default();
+                    s.kept -= c.len();
+                    got.extend_from_slice(&c);
+                }
+                s.reading = false;
+                self.changed.notify_all();
+                return Ok(Some(got));
+            }
+            if let Some(end) = s.end.clone() {
+                s.reading = false;
+                return end.map(|()| None);
+            }
+            s = self.changed.wait(s).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
 /// A running shell.
 struct Shell {
     number: u64,
@@ -64,29 +252,100 @@ struct Shell {
     /// Apart from the shell, so that a write the shell does not take (it stopped reading) never
     /// keeps a close or a resize waiting.
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    pid: libc::pid_t,
-    /// Ends (is dropped) once the shell was reaped.
-    reaped: mpsc::Receiver<()>,
+    proc: Arc<Proc>,
+    out: Arc<Out>,
+}
+
+/// The numbers asked for.
+#[derive(Default)]
+struct Asked {
+    last: u64,
+    /// The number whose shell is wanted: the last asked for, until it is closed or forgotten.
+    wanted: Option<u64>,
+    /// The output of the last number asked for.
+    out: Option<(u64, Arc<Out>)>,
+}
+
+/// What was left of a shell when closing it gave up waiting: what closing could not end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Left {
+    /// The shell was not reaped.
+    pub shell: bool,
+    /// Something still held its terminal.
+    pub terminal: bool,
+}
+
+impl Left {
+    pub fn nothing(self) -> bool {
+        !self.shell && !self.terminal
+    }
 }
 
 /// The client's one shell, if any.
 #[derive(Default)]
 pub struct Ptys {
-    now: Mutex<Option<Shell>>,
-    numbers: Mutex<u64>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// Opening, closing and forgetting: one at a time.
+    ops: Mutex<()>,
+    /// The shell there is.
+    now: Arc<Mutex<Option<Shell>>>,
+    asked: Mutex<Asked>,
 }
 
 impl Ptys {
-    /// Starts the account's login shell in `home` with [`environment`] of `own`, at `size`,
-    /// after ending the one there was. Its output goes to `out`, a chunk at a time, until the
-    /// terminal is hung up; then `out` is dropped (the document's channel ends). Returns the
-    /// shell's number and its process.
-    pub fn open(&self, own: &Env, home: &Path, size: Cells, out: impl FnMut(Vec<u8>) -> bool + Send + 'static) -> Result<(u64, u32), String> {
-        self.close_any();
+    /// A number for the next shell, wanted from now on: the one before is no longer (its
+    /// output ends for its reader, and opening this one ends its shell).
+    pub fn ask(&self) -> u64 {
+        let mut a = lock(&self.asked);
+        a.last += 1;
+        if let Some((_, out)) = a.out.take() {
+            out.finish(Ok(()));
+        }
+        a.wanted = Some(a.last);
+        a.out = Some((a.last, Out::new()));
+        a.last
+    }
+
+    /// Starts shell `number` (asked for with [`Ptys::ask`]), the account's login shell in
+    /// `home` with [`environment`] of `own`, at `size`, after ending the one there was; nothing
+    /// when `number` is no longer wanted. Returns the shell's process.
+    pub fn open(&self, number: u64, own: &Env, home: &Path, size: Cells) -> Result<u32, String> {
+        let _ops = lock(&self.ops);
+        let out = {
+            let a = lock(&self.asked);
+            match &a.out {
+                Some((n, out)) if a.wanted == Some(number) && *n == number => Arc::clone(out),
+                _ => return Err("closed before it started".into()),
+            }
+        };
+        if let Some(s) = lock(&self.now).take() {
+            end(s);
+        }
+        match self.start(number, own, home, size, &out) {
+            Ok((shell, pid)) => {
+                *lock(&self.now) = Some(shell);
+                Ok(pid)
+            }
+            Err(e) => {
+                out.finish(Err(e.clone()));
+                Err(e)
+            }
+        }
+    }
+
+    fn start(&self, number: u64, own: &Env, home: &Path, size: Cells, out: &Arc<Out>) -> Result<(Shell, u32), String> {
+        // The two threads first: once the shell runs, nothing can fail to make its waiter.
+        let (to_reaper, reaper_gets) = mpsc::channel::<Arc<Proc>>();
+        let now = Arc::clone(&self.now);
+        std::thread::Builder::new().name("shell-wait".into()).spawn(move || reap(&now, number, reaper_gets)).map_err(|e| format!("the shell cannot be waited for: {e}"))?;
+        let (to_pump, pump_gets) = mpsc::channel::<(Box<dyn Read + Send>, Arc<Out>)>();
+        std::thread::Builder::new()
+            .name("shell-out".into())
+            .spawn(move || {
+                if let Ok((reader, out)) = pump_gets.recv() {
+                    pump(reader, &out);
+                }
+            })
+            .map_err(|e| format!("the shell's output cannot be read: {e}"))?;
         let pair = native_pty_system().openpty(size.pty()).map_err(|e| format!("no terminal: {e}"))?;
         let mut cmd = CommandBuilder::new_default_prog();
         cmd.env_clear();
@@ -94,40 +353,54 @@ impl Ptys {
             cmd.env(k, v);
         }
         cmd.cwd(home.as_os_str());
-        let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("the shell did not start: {e}"))?;
+        let child = pair.slave.spawn_command(cmd).map_err(|e| format!("the shell did not start: {e}"))?;
         drop(pair.slave);
-        let pid = child.process_id().ok_or("the shell has no process")? as libc::pid_t;
-        let reader = pair.master.try_clone_reader().map_err(|e| e.to_string());
-        let writer = pair.master.take_writer().map_err(|e| e.to_string());
-        let (reader, writer) = match (reader, writer) {
-            (Ok(r), Ok(w)) => (r, w),
-            (Err(e), _) | (_, Err(e)) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(e);
+        let Some(pid) = child.process_id() else {
+            // A child std gave no number: it cannot be waited for by number, so by its handle.
+            let mut child = child;
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("the shell has no process".into());
+        };
+        let proc = Arc::new(Proc { s: Mutex::new(ProcState { child: Some(child), pid: pid as libc::pid_t }), reaped: Condvar::new() });
+        if let Err(mpsc::SendError(proc)) = to_reaper.send(Arc::clone(&proc)) {
+            // The waiter is gone (it cannot be): kill and reap the shell here, by its handle.
+            let mut s = lock(&proc.s);
+            if let Some(mut c) = s.child.take() {
+                // SAFETY: the shell's own number while its handle is held, unreaped.
+                unsafe { libc::kill(s.pid, libc::SIGKILL) };
+                let _ = c.wait();
+            }
+            return Err("the shell cannot be waited for".into());
+        }
+        let parts = pair.master.try_clone_reader().and_then(|r| Ok((r, pair.master.take_writer()?)));
+        let (reader, writer) = match parts {
+            Ok(p) => p,
+            Err(e) => {
+                // SAFETY: as in `held`: the shell's own number while it is unreaped.
+                proc.held(|pid| unsafe { libc::kill(pid, libc::SIGKILL) });
+                return Err(format!("the terminal cannot be read: {e}"));
             }
         };
-        let (done, reaped) = mpsc::channel();
-        // The shell is reaped by a thread of its own, whatever its output does.
-        let waited = std::thread::Builder::new().name("shell-wait".into()).spawn(move || {
-            let _ = child.wait();
-            drop(done);
-        });
-        if let Err(e) = waited {
-            hang_up(pid, None);
-            return Err(format!("the shell cannot be waited for: {e}"));
+        if to_pump.send((reader, Arc::clone(out))).is_err() {
+            // SAFETY: as above.
+            proc.held(|pid| unsafe { libc::kill(pid, libc::SIGKILL) });
+            return Err("the shell's output cannot be read".into());
         }
-        std::thread::Builder::new().name("shell-out".into()).spawn(move || pump(reader, out)).map_err(|e| {
-            hang_up(pid, None);
-            format!("the shell's output cannot be read: {e}")
-        })?;
-        let number = {
-            let mut n = lock(&self.numbers);
-            *n += 1;
-            *n
+        Ok((Shell { number, master: pair.master, writer: Arc::new(Mutex::new(writer)), proc, out: Arc::clone(out) }, pid))
+    }
+
+    /// The document's read of shell `number`'s output: what it printed since the last read
+    /// (waiting for some), `None` at its end, or why there is none (it did not start).
+    pub fn read(&self, number: u64) -> Result<Option<Vec<u8>>, String> {
+        let out = {
+            let a = lock(&self.asked);
+            match &a.out {
+                Some((n, out)) if *n == number => Arc::clone(out),
+                _ => return Err("no such shell".into()),
+            }
         };
-        *lock(&self.now) = Some(Shell { number, master: pair.master, writer: Arc::new(Mutex::new(writer)), pid, reaped });
-        Ok((number, pid as u32))
+        out.take()
     }
 
     /// Writes `bytes` to shell `number`.
@@ -144,8 +417,21 @@ impl Ptys {
         s.master.resize(size.pty()).map_err(|e| e.to_string())
     }
 
-    /// Ends shell `number`: [`Ptys::close_any`] when it is the one there is.
-    pub fn close(&self, number: u64) -> Result<(), String> {
+    /// Ends shell `number`, once an open of it under way has finished: closing the pane.
+    /// Answers what was left of it.
+    pub fn close(&self, number: u64) -> Result<Left, String> {
+        {
+            let mut a = lock(&self.asked);
+            if a.wanted == Some(number) {
+                a.wanted = None;
+            }
+            if let Some((n, out)) = &a.out
+                && *n == number
+            {
+                out.finish(Ok(()));
+            }
+        }
+        let _ops = lock(&self.ops);
         let taken = {
             let mut now = lock(&self.now);
             if now.as_ref().is_none_or(|s| s.number != number) {
@@ -153,82 +439,148 @@ impl Ptys {
             }
             now.take()
         };
-        if let Some(s) = taken {
-            end(s);
-        }
-        Ok(())
+        Ok(taken.map(end).unwrap_or_default())
     }
 
-    /// The number of the shell there is, if any.
+    /// No shell asked for so far is wanted any more: what reloading the terminal's document and
+    /// the client's end do, at once (a document that loads after it asks anew). Answers the last
+    /// number asked for, for [`Ptys::end_up_to`].
+    pub fn forget(&self) -> u64 {
+        let mut a = lock(&self.asked);
+        a.wanted = None;
+        if let Some((_, out)) = &a.out {
+            out.finish(Ok(()));
+        }
+        a.last
+    }
+
+    /// Ends the shell there is when its number is `last` or before (once an open under way has
+    /// finished): the end of what [`Ptys::forget`] gave up. Answers its number and what was left.
+    pub fn end_up_to(&self, last: u64) -> Option<(u64, Left)> {
+        let _ops = lock(&self.ops);
+        let taken = {
+            let mut now = lock(&self.now);
+            if now.as_ref().is_some_and(|s| s.number <= last) { now.take() } else { None }
+        };
+        taken.map(|s| (s.number, end(s)))
+    }
+
+    /// The number of the shell there is, if any: a shell that ended and was reaped is none.
     pub fn current(&self) -> Option<u64> {
         lock(&self.now).as_ref().map(|s| s.number)
     }
+}
 
-    /// Ends the shell there is, if any, and waits (a bounded time) for it to be reaped: what
-    /// closing the pane, reloading its document and quitting the client do.
-    pub fn close_any(&self) {
-        let taken = lock(&self.now).take();
-        if let Some(s) = taken {
-            end(s);
+/// Waits for shell `number`'s exit without reaping it (its number stays its own), then reaps it
+/// and retires its shell at once, under the locks every signal to it takes.
+fn reap(now: &Mutex<Option<Shell>>, number: u64, gets: mpsc::Receiver<Arc<Proc>>) {
+    let Ok(proc) = gets.recv() else { return };
+    let pid = lock(&proc.s).pid;
+    loop {
+        // SAFETY: waits on a child of this process; WNOWAIT leaves it to be reaped below.
+        let r = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT)
+        };
+        if r == -1 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
         }
+        let retired = {
+            let mut slot = lock(now);
+            let mut s = lock(&proc.s);
+            let done = match s.child.as_mut().map(|c| c.try_wait()) {
+                Some(Ok(Some(_))) | Some(Err(_)) | None => true,
+                Some(Ok(None)) => false,
+            };
+            if !done {
+                // Not exited after all (cannot be, after waitid): wait again.
+                if r == -1 {
+                    // waitid failed for another reason: nothing to wait for by number.
+                    eprintln!("the shell {pid} cannot be waited for: {}", std::io::Error::last_os_error());
+                    return;
+                }
+                continue;
+            }
+            s.child = None;
+            proc.reaped.notify_all();
+            if slot.as_ref().is_some_and(|sh| sh.number == number) { slot.take() } else { None }
+        };
+        // Its master and writer closed outside the locks.
+        drop(retired);
+        return;
     }
 }
 
-/// Copies the terminal's output to `out` until the terminal ends or `out` says stop.
-fn pump(mut reader: Box<dyn Read + Send>, mut out: impl FnMut(Vec<u8>) -> bool) {
+/// Copies the terminal's output to `out` until nothing holds the terminal: a document that
+/// stopped reading leaves it to be read and dropped.
+fn pump(mut reader: Box<dyn Read + Send>, out: &Out) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         match reader.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => {
-                if !out(buf[..n].to_vec()) {
-                    break;
-                }
-            }
+            Ok(n) => out.push(&buf[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
+    drop(reader);
+    out.release();
 }
 
-/// The hang-up of a terminal: `SIGHUP` to the shell and to the job in the terminal's
-/// foreground (`fg`, its process group), as the system sends when a terminal closes.
-fn hang_up(shell: libc::pid_t, fg: Option<libc::pid_t>) {
-    // SAFETY: signals to the shell this client started and to the process group its terminal
-    // names in the foreground; a process already gone makes these fail, which is fine.
-    unsafe {
-        if let Some(g) = fg.filter(|g| *g > 1 && *g != shell) {
-            libc::kill(-g, libc::SIGHUP);
+/// Ends `s`: its terminal hung up, as when a terminal's window closes: the group in its
+/// foreground gets `SIGHUP` through the terminal, and again each time another comes to the
+/// front (the shell, once its job ended), while the shell is held. Within [`GRACE`] the session
+/// should be gone (the shell reaped, nothing holding the terminal); what is not is killed then
+/// (the foreground group through the terminal, the shell by its handle), and what is left after
+/// that is answered.
+fn end(s: Shell) -> Left {
+    let Shell { master, writer, proc, out, .. } = s;
+    out.finish(Ok(()));
+    let deadline = Instant::now() + GRACE;
+    let Some(fd) = master.as_raw_fd() else {
+        // No terminal to hang up: the shell by its handle.
+        // SAFETY: the shell's own number while it is unreaped.
+        proc.held(|pid| unsafe { libc::kill(pid, libc::SIGKILL) });
+        proc.wait_reaped(Instant::now() + KILLED_WITHIN);
+        return Left { shell: !proc.is_reaped(), terminal: false };
+    };
+    let mut hung: Option<Option<libc::pid_t>> = None;
+    loop {
+        let front_now = proc.held(|_| {
+            let g = front(fd);
+            if hung != Some(g) {
+                signal_front(fd, libc::SIGHUP);
+            }
+            g
+        });
+        match front_now {
+            None => break,
+            Some(g) => hung = Some(g),
         }
-        libc::kill(shell, libc::SIGHUP);
+        if Instant::now() >= deadline {
+            break;
+        }
+        proc.wait_reaped((Instant::now() + LOOK_EVERY).min(deadline));
     }
-}
-
-/// Ends `s`: a hang-up, then its terminal closed; a shell still there after [`GRACE`] is killed
-/// with its foreground job, and is reaped by its own thread.
-fn end(s: Shell) {
-    let fg = s.master.process_group_leader();
-    hang_up(s.pid, fg);
-    let Shell { master, writer, pid, reaped, .. } = s;
+    if !proc.is_reaped() {
+        proc.held(|pid| {
+            signal_front(fd, libc::SIGKILL);
+            // SAFETY: the shell's own number while it is unreaped (under its lock).
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        });
+        proc.wait_reaped(Instant::now() + KILLED_WITHIN);
+    }
+    // The client's ends of the terminal; the output's reader lets go of its own at the end.
     drop(writer);
     drop(master);
-    if let Err(mpsc::RecvTimeoutError::Timeout) = reaped.recv_timeout(GRACE) {
-        // SAFETY: as in hang_up.
-        unsafe {
-            if let Some(g) = fg.filter(|g| *g > 1 && *g != pid) {
-                libc::kill(-g, libc::SIGKILL);
-            }
-            libc::kill(pid, libc::SIGKILL);
-        }
-        let _ = reaped.recv_timeout(GRACE);
-    }
+    let released = out.wait_released(deadline.max(Instant::now() + KILLED_WITHIN));
+    Left { shell: !proc.is_reaped(), terminal: !released }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::ffi::OsString;
-    use std::time::Instant;
 
     fn env_of(pairs: &[(&str, &str)]) -> Env {
         pairs.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect()
@@ -252,51 +604,34 @@ mod tests {
         assert!(names(&environment(&env_of(&[("LC_ALL", "C")]))).iter().all(|n| n != "LC_CTYPE"));
     }
 
-    /// Without a window: a real pty with a shell of the test's own carries bytes both ways, a
-    /// resize reaches the shell, and closing ends the shell and its foreground job.
     #[test]
-    fn a_pty_carries_bytes_and_a_size_and_closing_ends_the_shell() {
-        let home = tempfile::tempdir().unwrap();
-        let own = env_of(&[("HOME", home.path().to_str().unwrap()), ("SHELL", "/bin/zsh"), ("ZDOTDIR", home.path().to_str().unwrap()), ("PATH", "/usr/bin:/bin")]);
-        let ptys = Ptys::default();
-        let (tx, rx) = mpsc::channel::<Vec<u8>>();
-        let (n, pid) = ptys.open(&own, home.path(), Cells { cols: 80, rows: 24 }, move |b| tx.send(b).is_ok()).unwrap();
-        let read_until = |want: &str| {
-            let until = Instant::now() + Duration::from_secs(10);
-            let mut seen = String::new();
-            while Instant::now() < until {
-                if let Ok(b) = rx.recv_timeout(Duration::from_millis(100)) {
-                    seen.push_str(&String::from_utf8_lossy(&b));
-                    if seen.contains(want) {
-                        return seen;
-                    }
-                }
+    fn the_output_is_kept_within_its_limit_and_read_in_order_to_its_end() {
+        let out = Out::new();
+        let o = Arc::clone(&out);
+        let writer = std::thread::spawn(move || {
+            for i in 0..40u8 {
+                o.push(&[i; 16 * 1024]);
             }
-            panic!("{want:?} did not come; seen {seen:?}");
-        };
-        ptys.write(n, b"stty size; echo at-$(pwd -P); echo done-1\r").unwrap();
-        read_until(&format!("at-{}\r\ndone-1\r\n", home.path().canonicalize().unwrap().display()));
-        ptys.resize(n, Cells { cols: 100, rows: 30 }).unwrap();
-        ptys.write(n, b"echo size-$(stty size)\r").unwrap();
-        read_until("size-30 100");
-        assert!(ptys.write(n + 1, b"x").is_err(), "another number reaches nothing");
-        ptys.write(n, b"sleep 4567\r").unwrap();
-        std::thread::sleep(Duration::from_millis(500));
-        let t = Instant::now();
-        ptys.close(n).unwrap();
-        assert!(t.elapsed() < GRACE, "the hang-up ended them, not the kill after it: {:?}", t.elapsed());
-        // SAFETY: signal 0 checks the process only.
-        assert!(unsafe { libc::kill(pid as i32, 0) } != 0, "the shell is gone");
-        let out = std::process::Command::new("/usr/bin/pgrep").args(["-f", "sleep 4567"]).output().unwrap();
-        assert!(String::from_utf8_lossy(&out.stdout).trim().is_empty(), "its foreground job is gone");
-        assert!(ptys.write(n, b"x").is_err());
-        // A shell at its prompt, with no job: its own hang-up ends it.
-        let (n, pid) = ptys.open(&own, home.path(), Cells { cols: 80, rows: 24 }, |_| true).unwrap();
-        std::thread::sleep(Duration::from_millis(800));
-        let t = Instant::now();
-        ptys.close(n).unwrap();
-        assert!(t.elapsed() < GRACE, "the hang-up ended the shell at its prompt: {:?}", t.elapsed());
-        // SAFETY: as above.
-        assert!(unsafe { libc::kill(pid as i32, 0) } != 0);
+            o.release();
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(lock(&out.s).kept <= OUT_LIMIT, "no more than the limit is kept while nobody reads");
+        let mut got = Vec::new();
+        while let Some(b) = out.take().unwrap() {
+            assert!(b.len() <= READ_MOST);
+            got.extend(b);
+        }
+        writer.join().unwrap();
+        assert_eq!(got.len(), 40 * 16 * 1024);
+        assert!(got.chunks(16 * 1024).enumerate().all(|(i, c)| c.iter().all(|b| *b == i as u8)), "in order");
+        // Ended for the document: what comes after is dropped, and the writer is not held.
+        let out = Out::new();
+        out.finish(Ok(()));
+        out.push(&[1; OUT_LIMIT * 2]);
+        out.push(&[1; 10]);
+        assert_eq!(out.take(), Ok(None));
+        let out = Out::new();
+        out.finish(Err("no shell".into()));
+        assert_eq!(out.take(), Err("no shell".into()));
     }
 }

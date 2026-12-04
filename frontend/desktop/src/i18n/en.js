@@ -8,6 +8,7 @@ export default {
   'terminal.resize': 'Drag to change the terminal’s height',
   'terminal.ended': 'The shell ended. Press any key for a new one.',
   'terminal.failed': 'The shell could not start: {why}',
+  'terminal.lost': 'The shell’s output could not be read, so the shell was closed: {why}. Press any key for a new one.',
   'service.looking': 'Looking for the service…',
   'service.checking': 'Checking…',
   'service.starting': 'Starting…',
