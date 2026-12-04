@@ -34,11 +34,18 @@ serde_json = "1"
 # lock file through Tauri.
 libc = "0.2"
 
+# The test build alone: a click sent to the client's own window through AppKit, the way a
+# user's click comes (a script's click on a link is no user's, and WebKit does not follow it).
+# MIT, already in the lock file through Tauri.
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSEvent", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSGeometry"] }
+
 [features]
 # The client's test build (client.md 4, "How these are tested"): a control on standard input
-# that evaluates a script in a named view, and effects that leave the machine (opening the
-# system's browser) replaced by a line on standard output. No release has it.
-test-hooks = []
+# that evaluates a script in a named view or clicks in it, and effects that leave the machine
+# (opening the system's browser) replaced by a line on standard output. No release has it.
+test-hooks = ["dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dev-dependencies]
 tempfile = "3"

@@ -50,10 +50,10 @@ impl Client {
         std::thread::spawn(move || {
             for line in BufReader::new(out).lines() {
                 let Ok(line) = line else { break };
-                if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                    if tx.send(v).is_err() {
-                        break;
-                    }
+                if let Ok(v) = serde_json::from_str::<Value>(&line)
+                    && tx.send(v).is_err()
+                {
+                    break;
                 }
             }
         });
@@ -117,4 +117,142 @@ impl Drop for Client {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Writes an executable script `name` in `dir`.
+pub fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join(name);
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+/// A login shell of the test's own in `dir`: as a profile would, it puts `path` first on PATH
+/// and sets a variable of its own and one of workriver's, then runs the command it is given.
+pub fn login_shell(dir: &Path, path: &[&Path]) -> PathBuf {
+    let path: Vec<String> = path.iter().map(|p| p.display().to_string()).collect();
+    script(dir, "login-sh", &format!("#!/bin/sh\n[ \"$1\" = -l ] || exit 9\nexport PATH={}:/usr/bin:/bin:/usr/sbin:/sbin\nexport SENTINEL=from-login\nexport WORKRIVER_FROM_PROFILE=1\nexec /bin/sh -c \"$3\"\n", path.join(":")))
+}
+
+/// A core of the test's own in `dir`, named as the core is: it writes each call (the command,
+/// its `WORKRIVER_*` variables and `SENTINEL`) to `dir/calls`, answers `status` with
+/// `dir/status.json` and `open` with `dir/open.txt`, and runs `dir/serve.sh` for `serve`.
+pub fn fake_core(dir: &Path) -> PathBuf {
+    std::fs::write(dir.join("status.json"), r#"{"serving":false,"address":null}"#).unwrap();
+    std::fs::write(dir.join("open.txt"), "").unwrap();
+    std::fs::write(dir.join("serve.sh"), "exit 0\n").unwrap();
+    script(dir, "workriver-next", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\n{ printf 'call %s\\n' \"$1\"; env | grep '^WORKRIVER_' | sort; printf 'SENTINEL=%s\\nend\\n' \"${SENTINEL-}\"; } >> \"$d/calls\"\ncase \"$1\" in\n  status) cat \"$d/status.json\" ;;\n  open) cat \"$d/open.txt\" ;;\n  serve) exec /bin/sh \"$d/serve.sh\" ;;\nesac\n")
+}
+
+/// The calls the fake core in `dir` received: each its command and the lines after it.
+pub fn calls(dir: &Path) -> Vec<(String, Vec<String>)> {
+    let text = std::fs::read_to_string(dir.join("calls")).unwrap_or_default();
+    let mut out = Vec::new();
+    let mut cur: Option<(String, Vec<String>)> = None;
+    for line in text.lines() {
+        if let Some(c) = line.strip_prefix("call ") {
+            cur = Some((c.to_string(), Vec::new()));
+        } else if line == "end" {
+            out.extend(cur.take());
+        } else if let Some((_, l)) = cur.as_mut() {
+            l.push(line.to_string());
+        }
+    }
+    out
+}
+
+/// The development executable the tests run as the core: `WORKRIVER_NEXT_EXE`, built from the
+/// repository with `cargo build -p workriver --features dev --bin workriver-next`.
+pub fn real_core() -> PathBuf {
+    let p = std::env::var_os("WORKRIVER_NEXT_EXE").map(PathBuf::from).expect("set WORKRIVER_NEXT_EXE to a built workriver-next (cargo build -p workriver --features dev --bin workriver-next)");
+    assert!(p.is_file(), "{} is not there", p.display());
+    p
+}
+
+/// A directory with the real core alone in it, named as the core is, for a login shell's PATH.
+pub fn real_core_dir(dir: &Path) -> PathBuf {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(real_core(), bin.join("workriver-next")).unwrap();
+    bin
+}
+
+/// A new data directory only this account may enter, as `serve` asks.
+pub fn data_dir(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir.join("data");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    d
+}
+
+/// The processes whose command line names `data`: the daemon on it and what it started.
+pub fn processes_of(data: &Path) -> Vec<u32> {
+    let out = Command::new("/usr/bin/pgrep").arg("-f").arg(data.as_os_str()).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+/// Whether process `pid` is there.
+pub fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 checks the process only.
+    unsafe { libc_kill(pid as i32, 0) == 0 }
+}
+
+unsafe extern "C" {
+    #[link_name = "kill"]
+    fn libc_kill(pid: i32, sig: i32) -> i32;
+}
+
+/// Ends every process on `data` and waits for them: what the user's own stop of the service
+/// would do. Tests end their daemons so; nothing of the user's is touched.
+pub fn stop(data: &Path) {
+    for sig in [15, 9] {
+        for p in processes_of(data) {
+            // SAFETY: a process found by its command line naming the test's own directory.
+            unsafe {
+                libc_kill(p as i32, sig);
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        while !processes_of(data).is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if processes_of(data).is_empty() {
+            return;
+        }
+    }
+}
+
+/// Ends the daemons of a test's directory when the test ends, passed or not.
+pub struct Stops(pub PathBuf);
+
+impl Drop for Stops {
+    fn drop(&mut self) {
+        stop(&self.0);
+    }
+}
+
+/// The port the daemon on `data` serves, as `status` says.
+pub fn serving_port(data: &Path) -> Option<u16> {
+    let out = Command::new(real_core()).args(["status", "--data"]).arg(data).env_clear().env("PATH", "/usr/bin:/bin").output().ok()?;
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["address"].as_str()?.trim_start_matches("http://127.0.0.1:").trim_end_matches('/').parse().ok()
+}
+
+/// Waits until `f` holds, within `limit`.
+pub fn until(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
+    let t = Instant::now() + limit;
+    while Instant::now() < t {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    f()
+}
+
+/// `{"eval"…}` is answered with JSON; a string of it.
+pub fn text(v: &Value) -> String {
+    v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())
 }
