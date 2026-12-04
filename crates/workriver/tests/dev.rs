@@ -62,7 +62,7 @@ impl Serve {
     fn on(data: &Path, port: u16, env: &[(&str, &str)]) -> Result<Serve, String> {
         let log = data.with_extension(format!("serve-{port}-{}.log", std::process::id()));
         let mut cmd = Command::new(EXE);
-        cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").envs(env.iter().copied());
+        cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").envs(env.iter().copied());
         Serve::spawn(cmd, data, port, &log, Duration::from_secs(60))
     }
 
@@ -878,7 +878,7 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         seed_masked(&data, "demo", 1, mask);
         let mut cmd = Command::new(EXE);
         let port = free_port();
-        cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string()]).env("RUST_LOG", "info");
+        cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN");
         masked(&mut cmd, mask);
         let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
         // The states it comes to, once the agents started again have taken what waited for

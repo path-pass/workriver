@@ -7,6 +7,7 @@ pub mod clock;
 pub mod seed;
 pub mod serve;
 pub mod stand;
+pub mod user;
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};

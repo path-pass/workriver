@@ -3,6 +3,11 @@
 //! harness, the only harness this machine has; until A2 `node` is given the stand-ins of
 //! [`super::stand`] for `inputs` and `sync`. On a new directory this machine takes the page
 //! machine's role before anything starts; on one it served before, it keeps it.
+//!
+//! Rule 2's order (page.md 21.2): the executable checks its environment first (the user's
+//! marker, no agent's token: [`super::user::here`]); then the directory and its lock, the
+//! store and the standing token, L2's case and the token's file ([`super::user::before_listening`]),
+//! and only then the port.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -58,7 +63,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     let remembered: Remembered = Arc::default();
     let mut stand: Option<&'static Stand> = None;
     let opened = Node::open(
-        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings::default(), before_listening: None },
+        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings::default(), before_listening: Some(super::user::before_listening(data.to_path_buf(), me.clone())) },
         super::schema(),
         |b, chat| {
             let st: &'static Stand = Box::leak(Box::new(Stand::new(b, chat, data.to_path_buf())));
@@ -94,7 +99,11 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     Ok(opened)
 }
 
-/// [`open`], then started: the consumer's thread and the listener.
+/// [`open`], then started: the consumer's thread and the listener; then its address written
+/// for `open` and `status` (rule 2: the token file was written before it listened).
 pub fn start(data: &Path, port: u16) -> anyhow::Result<Served> {
-    Ok(Served { node: open(data, port)?.start()? })
+    let node = open(data, port)?.start()?;
+    let file = super::user::serving_file(&std::path::absolute(data)?);
+    std::fs::write(&file, node.addr().port().to_string()).with_context(|| format!("{} cannot be written", file.display()))?;
+    Ok(Served { node })
 }

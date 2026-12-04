@@ -5,7 +5,13 @@
 //!   fake harness, until it is stopped. Creating `<dir>/end` ends its sidecars and harnesses.
 //! - `seed --data <dir> --profile small|year|demo --seed <n>`: a new data directory with that
 //!   profile of made-up records; prints what it wrote, with its time and size, as JSON.
+//! - `open --data <dir> [--print] [--port N]`: the page's address with a one-time code, as the
+//!   user (page.md 21.2 rule 2); `--port` names a forward's local port.
+//! - `status --data <dir>`: what the sign-in page shows: whether the daemon serves, where.
 //! - `host <dir>` and `--fake-harness`: the roles its sidecars and their harness play.
+//!
+//! `serve` and `open` act as the user: only in a shell with `WORKRIVER_USER=1` and no
+//! `WORKRIVER_TOKEN`; anything else is refused before anything is touched.
 
 use std::path::PathBuf;
 
@@ -37,6 +43,22 @@ enum Cmd {
         #[arg(long, default_value_t = 1)]
         seed: u64,
     },
+    /// The page's address with a one-time code in it, as the user.
+    Open {
+        #[arg(long)]
+        data: PathBuf,
+        /// Print the address; without it the browser is opened on it.
+        #[arg(long)]
+        print: bool,
+        /// The local port of a forward to name instead of the daemon's own.
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Whether the daemon serves the directory, and where: what the sign-in page shows.
+    Status {
+        #[arg(long)]
+        data: PathBuf,
+    },
     /// A sidecar with the fake adapter (started by the daemon).
     #[command(hide = true)]
     Host { dir: PathBuf },
@@ -49,7 +71,7 @@ fn main() {
     }
     let code = match Cli::parse().cmd {
         Cmd::Host { dir } => dev::host(&dir),
-        Cmd::Serve { data, port } => match dev::serve::start(&data, port) {
+        Cmd::Serve { data, port } => match dev::user::here().and_then(|()| dev::serve::start(&data, port)) {
             Ok(mut served) => {
                 println!("serving {} on {}", data.display(), served.node.addr());
                 match served.node.run() {
@@ -59,6 +81,36 @@ fn main() {
                         1
                     }
                 }
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        },
+        Cmd::Open { data, print, port } => match dev::user::open(&data, port) {
+            Ok(address) if print => {
+                println!("{address}");
+                0
+            }
+            Ok(address) => {
+                let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                match std::process::Command::new(opener).arg(&address).status() {
+                    Ok(s) if s.success() => 0,
+                    _ => {
+                        eprintln!("the browser could not be opened; run again with --print and open the address yourself");
+                        1
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        },
+        Cmd::Status { data } => match dev::user::status(&data) {
+            Ok(s) => {
+                println!("{s}");
+                0
             }
             Err(e) => {
                 eprintln!("{e:#}");
