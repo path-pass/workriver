@@ -639,7 +639,7 @@ impl History {
             end.e.leader_exited("ended by a signal".into());
         }
         let killed = |pid: u32| end.sent.get(&pid).is_some_and(|s| s.contains(&libc::SIGKILL));
-        let in_set = |pid: u32| end.set.entries.iter().any(|e| e.id.pid == pid);
+        let in_set = |pid: u32| end.set.entries().iter().any(|e| e.id().pid == pid);
         // The forced end is forced: past its deadline, what still runs of the set has been
         // sent KILL.
         for pid in [LEADER, MEMBER] {

@@ -25,18 +25,31 @@ fn finished(acts: &(Vec<i32>, bool)) -> bool {
     acts.1
 }
 
+/// The loop was busy: its first look comes after the deadline. What is overdue is done, and
+/// the end finishes there: the deadline is the sidecar's own and is never passed.
 #[test]
-fn a_late_first_look_kills_before_the_end_finishes() {
+fn a_late_first_look_gives_what_is_overdue_and_keeps_the_deadline() {
     let t0 = Instant::now();
     let mut e = Ending::new(t0, CLOSE_TERM);
-    // The loop was busy: its first look comes after the deadline. What is overdue is done.
     let late = t0 + CLOSE_ALL + Duration::from_millis(1);
     let acts = look(&mut e, late, false, false);
     assert_eq!(signals(&acts), vec![libc::SIGTERM, libc::SIGKILL]);
-    assert!(!finished(&acts), "it finished at the look that sent KILL");
-    e.leader_exited("ended by signal 9".into());
-    let acts = look(&mut e, late + TICK, true, true);
-    assert!(finished(&acts));
+    assert!(finished(&acts), "past the deadline it finishes at once");
+}
+
+/// On time, KILL is due a look before the deadline, so that what it ended is seen gone by
+/// then.
+#[test]
+fn kill_is_due_a_look_before_the_deadline() {
+    let t0 = Instant::now();
+    let mut e = Ending::new(t0, CLOSE_TERM);
+    assert_eq!(signals(&look(&mut e, t0 + Duration::from_millis(4000), false, false)), vec![libc::SIGTERM]);
+    let kill = t0 + CLOSE_ALL - TICK;
+    assert!(signals(&look(&mut e, kill - Duration::from_millis(1), false, false)).is_empty());
+    let acts = look(&mut e, kill, false, false);
+    assert_eq!(signals(&acts), vec![libc::SIGKILL]);
+    assert!(!finished(&acts));
+    assert!(finished(&look(&mut e, t0 + CLOSE_ALL, false, false)));
 }
 
 #[test]
@@ -62,7 +75,8 @@ fn a_term_late_in_the_end_is_followed_by_kill_by_the_deadline() {
 }
 
 /// The review's probe, on the machine's calls: a close that joins an end whose KILL is
-/// past gets moments of its own from when it joined: TERM, then KILL, before it finishes.
+/// past gets moments of its own from when it joined: TERM, then KILL, before it finishes,
+/// **and all of it within the first end's deadline**: a join never moves the sidecar's own.
 #[test]
 fn a_close_that_joins_an_end_gets_its_own_moments() {
     let t0 = Instant::now();
@@ -83,7 +97,33 @@ fn a_close_that_joins_an_end_gets_its_own_moments() {
         now = e.next_due().max(now + TICK);
     };
     assert_eq!(sigs, vec![libc::SIGTERM, libc::SIGKILL], "the joined close's own moments");
-    assert!(done >= joined + CLOSE_ALL, "its own forced end, from when it joined");
+    assert_eq!(done, t0 + CLOSE_ALL, "the first end's deadline, not one from the join");
+}
+
+/// The re-review's probe: an end begun at 0 that a close joins at 4 s finishes at 5 s, the
+/// deadline it had, whatever is still there.
+#[test]
+fn a_joined_end_settles_within_the_original_shutdown_deadline() {
+    let start = Instant::now();
+    let mut end = Ending::new(start, Duration::ZERO);
+    end.leader_exited("done".into());
+    end.moment(start);
+    end.moment(start + Duration::from_secs(2));
+    end.join(start + Duration::from_secs(4));
+    assert_eq!(end.moment(start + Duration::from_secs(4)), vec![libc::SIGTERM], "the joined close's TERM");
+    assert_eq!(end.moment(start + CLOSE_ALL), vec![libc::SIGKILL], "its KILL, overdue, given at the last look");
+    assert!(end.finish(start + CLOSE_ALL, false, true).is_some());
+    assert_eq!(end.deadline(), start + CLOSE_ALL);
+}
+
+/// A sidecar whose own deadline is earlier than the end's: the end finishes by it.
+#[test]
+fn an_end_finishes_by_the_sidecars_own_deadline() {
+    let t0 = Instant::now();
+    let by = t0 + Duration::from_secs(3);
+    let mut e = Ending::new(t0, CLOSE_TERM).within(by);
+    assert_eq!(e.deadline(), by);
+    assert!(e.finish(by, false, false).is_some());
 }
 
 /// The end decides it is over on what it reads after a look's
@@ -103,6 +143,7 @@ fn the_end_is_decided_after_the_signals() {
         by_marker: true,
         second: None,
         sessions: vec![],
+        by: None,
     };
     let mut set = Set::read(&table, l).unwrap();
     let start = Instant::now();
@@ -138,7 +179,7 @@ fn an_exited_leader_ties_by_its_session_not_its_tree() {
     t.add(102, 1, 102, 100, 3, None);
     let taken = |leader_lives: bool| {
         let look = look_for(50, Daemon::fixed(Ok(Identity { pid: 40, start: 1, boot: "b".into() })), MARK, Some((ChildHold::new(100), Some(1))), Moment::Close { leader_lives }, None);
-        Set::read(&t, look).unwrap().entries.into_iter().map(|e| (e.id.pid, e.ties)).collect::<Vec<_>>()
+        Set::read(&t, look).unwrap().entries().iter().map(|e| (e.id().pid, e.ties().to_vec())).collect::<Vec<_>>()
     };
     let alive = taken(true);
     assert!(alive.iter().any(|(p, ties)| *p == 101 && ties.contains(&Tie::Parent)), "the control: {alive:?}");
@@ -279,4 +320,61 @@ fn t2_the_close_sends_to_single_processes_only() {
     assert!(t.sends_to(other).is_empty() && t.sends_to(under).is_empty());
     let o = set.outcome(&t);
     assert!(![&o.ended, &o.alive, &o.unverifiable].iter().any(|l| l.iter().any(|p| p.pid == other || p.pid == under)), "{o:?}");
+}
+
+/// The look of the re-review's probes: the sidecar 50, the daemon 52, no leader.
+fn probe_look() -> workriver_sidecar::process::set::Look {
+    use workriver_sidecar::process::Identity;
+    use workriver_sidecar::process::set::{Daemon, Look};
+    Look {
+        me: 50,
+        daemon: Daemon::fixed(Ok(Identity { pid: 52, start: 1, boot: "b".into() })),
+        within: vec![50],
+        held: None,
+        markers: vec!["ours".into()],
+        by_marker: true,
+        second: None,
+        sessions: vec![],
+        by: None,
+    }
+}
+
+/// The re-review's probe: a candidate the first read saw carry the marker, whose ancestor
+/// cannot be read, is listed `unverifiable` with why at the first scan, never left out.
+#[test]
+fn a_marked_candidate_with_an_unreadable_ancestor_remains_visible_at_admission() {
+    use workriver_sidecar::process::scripted::Scripted;
+    use workriver_sidecar::process::set::Set;
+    let t = Scripted::new("b");
+    t.add(200, 1, 200, 200, 1, None);
+    t.add(201, 200, 201, 201, 2, Some(&[("WORKRIVER_AGENT", "ours")]));
+    t.unreadable_row(200);
+    let s = Set::read(&t, probe_look()).unwrap();
+    assert!(s.outcome(&t).unverifiable.iter().any(|p| p.pid == 201 && p.why.is_some()));
+}
+
+/// The re-review's probe: a member a first read could not verify (the daemon's lock cut
+/// short) and that a joined close proves is open again: it gets the close's moments.
+#[test]
+fn join_uses_positive_evidence_that_replaces_a_transient_lookup_error() {
+    use workriver_sidecar::host::tied::{Moment, look_for};
+    use workriver_sidecar::process::scripted::Scripted;
+    use workriver_sidecar::process::set::{Daemon, Set};
+    use workriver_sidecar::process::{ChildHold, ChildState};
+    let t = Scripted::new("b");
+    t.add(100, 50, 100, 100, 1, None);
+    t.edit(100, |p| p.row.exited = true);
+    t.add(201, 1, 100, 100, 2, Some(&[("WORKRIVER_AGENT", "ours")]));
+    let child = ChildHold::new(100);
+    *child.lock() = ChildState::Exited;
+    let first = look_for(50, Daemon::fixed(Err("temporarily unreadable".into())), "ours", Some((child.clone(), Some(1))), Moment::Died, None);
+    let mut old = Set::read(&t, first).unwrap();
+    assert_eq!(old.outcome(&t).unverifiable.len(), 1);
+    let later = look_for(50, probe_look().daemon, "ours", Some((child, Some(1))), Moment::Close { leader_lives: false }, None);
+    let new = Set::read(&t, later).unwrap();
+    assert_eq!(new.outcome(&t).alive.len(), 1);
+    old.join(new);
+    assert_eq!(old.outcome(&t).alive.len(), 1);
+    old.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(201), vec![libc::SIGTERM], "the joined close's moment reaches it");
 }

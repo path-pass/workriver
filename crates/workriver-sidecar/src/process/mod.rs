@@ -21,9 +21,12 @@ mod tests;
 pub use table::{Env, FileId, Holds, Identity, Row, System, Table, Var, boot};
 
 /// A child this process holds, and whether it still holds it (6.0, A1 "we made it"; A3):
-/// running, exited and held unreaped (its pid names nothing else), or reaped (its pid is
-/// nobody's). **Every reap and every signal to the child take its one lock**, so a signal is
-/// never sent to a pid that a wait reaped meanwhile. Clones share it.
+/// running, exited and held unreaped (its pid names nothing else), reaped (its pid is
+/// nobody's), or lost (a wait for it failed). **Every reap and every signal to the child take
+/// its one lock**, so a signal is never sent to a pid that a wait reaped meanwhile. Clones
+/// share it. **Its pid is a fact only while it is held** ([`ChildHold::live`]): what the
+/// pid ties (its group, its session, the parent chain under it, where an ancestor walk
+/// stops) is read only under a [`Live`].
 #[derive(Clone, Debug)]
 pub struct ChildHold {
     pid: u32,
@@ -36,8 +39,32 @@ pub enum ChildState {
     Running,
     /// It exited and is held unreaped.
     Exited,
-    /// It was reaped, or a wait failed and nothing says it is still held: never signalled.
+    /// It was reaped: never signalled, and its pid ties nothing.
     Reaped,
+    /// A wait for it failed (A4: a failed read is never an answer): nothing says it exited,
+    /// and nothing says its pid is still its own. Never signalled, its pid ties nothing, and
+    /// its end is not known: it is `unverifiable`, never `ended`.
+    Lost,
+}
+
+/// The held child's pid while it is a fact: its lock taken, and the child running or
+/// exited and unreaped. No reap happens while a `Live` is had, so the pid, and its group's
+/// and session's numbers, are the child's for as long as it is had. Only [`ChildHold::live`]
+/// makes one.
+pub struct Live<'a> {
+    pid: u32,
+    state: std::sync::MutexGuard<'a, ChildState>,
+}
+
+impl Live<'_> {
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Whether it still runs (it has not exited).
+    pub fn running(&self) -> bool {
+        *self.state == ChildState::Running
+    }
 }
 
 impl ChildHold {
@@ -62,8 +89,46 @@ impl ChildHold {
 
     /// Whether its pid is still its own: running, or exited and held.
     pub fn held(&self) -> bool {
-        self.state() != ChildState::Reaped
+        matches!(self.state(), ChildState::Running | ChildState::Exited)
     }
+
+    /// Its pid as a fact, under its lock, while it is held; none once it is reaped or lost.
+    pub fn live(&self) -> Option<Live<'_>> {
+        let state = self.lock();
+        matches!(*state, ChildState::Running | ChildState::Exited).then_some(Live { pid: self.pid, state })
+    }
+}
+
+/// Makes this process keep its children waitable until it reaps them (6.0, A3: a held
+/// child's pid is its own only while it is unreaped, and a child the system reaps by itself
+/// may have its number taken before a signal): SIGCHLD ignored is set back to its default,
+/// `SA_NOCLDWAIT` is cleared, and the action is read again. Why not, when it cannot be read,
+/// set, or does not hold after: then nothing may be started.
+pub fn keep_children() -> Result<(), String> {
+    let read = || {
+        // SAFETY: reads this process's action for SIGCHLD into a zeroed struct.
+        let mut a: libc::sigaction = unsafe { std::mem::zeroed() };
+        if unsafe { libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut a) } != 0 {
+            return Err(format!("the action for SIGCHLD cannot be read: {}", io::Error::last_os_error()));
+        }
+        Ok(a)
+    };
+    let reaps = |a: &libc::sigaction| a.sa_sigaction == libc::SIG_IGN || a.sa_flags & libc::SA_NOCLDWAIT != 0;
+    let mut a = read()?;
+    if reaps(&a) {
+        if a.sa_sigaction == libc::SIG_IGN {
+            a.sa_sigaction = libc::SIG_DFL;
+        }
+        a.sa_flags &= !libc::SA_NOCLDWAIT;
+        // SAFETY: sets this process's action for SIGCHLD from a struct read just before.
+        if unsafe { libc::sigaction(libc::SIGCHLD, &a, std::ptr::null_mut()) } != 0 {
+            return Err(format!("the action for SIGCHLD cannot be set: {}", io::Error::last_os_error()));
+        }
+    }
+    if reaps(&read()?) {
+        return Err("this process still lets the system reap its children (SIGCHLD ignored or SA_NOCLDWAIT)".into());
+    }
+    Ok(())
 }
 
 /// When process `pid` of this account started, in the system's own measure (microseconds

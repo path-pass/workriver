@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use super::scripted::Scripted;
 use super::ChildHold;
-use super::set::{Daemon, Held, Look, Recorded, Sent, Set, send};
+use super::set::{Daemon, Entry, Held, Look, Recorded, Sent, Set, send};
 use super::table::{FileId, Holds, Identity, Row, System, Table, Var};
 use super::{Waited, wait_exit};
 
@@ -75,7 +75,28 @@ fn role_undumpable() {
     wait_for_stop();
 }
 
-/// A child, killed and reaped when dropped.
+/// A process that lets the system reap its children (SIGCHLD ignored, and `SA_NOCLDWAIT`),
+/// as a sidecar may be started: [`super::keep_children`] gives the action back, so a child
+/// it makes stays waitable until it is reaped. Exits 0 when it does, 1 when not.
+#[test]
+#[ignore = "a role of the process tests"]
+fn role_reaping() {
+    // SAFETY: sets this process's own action for SIGCHLD; one thread runs here.
+    unsafe {
+        let mut a: libc::sigaction = std::mem::zeroed();
+        a.sa_sigaction = libc::SIG_IGN;
+        a.sa_flags = libc::SA_NOCLDWAIT;
+        libc::sigaction(libc::SIGCHLD, &a, std::ptr::null_mut());
+    }
+    super::keep_children().unwrap();
+    let child = Command::new("/usr/bin/true").spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    // Exited and still waitable: its exit is seen held, never ECHILD.
+    let held = super::exited(child.id()).is_ok_and(|e| e.is_some());
+    std::process::exit(if held { 0 } else { 1 });
+}
+
+/// A child, killed and reaped when dropped./// A child, killed and reaped when dropped.
 struct Kid(Child);
 
 impl Drop for Kid {
@@ -274,12 +295,13 @@ fn look() -> Look {
     Look {
         me: ME,
         daemon: Daemon::fixed(Ok(daemon_id())),
-        within: vec![ME, HARNESS],
-        held: Some(Held { child: ChildHold::new(HARNESS), pid: HARNESS, start: Some(20), tree: true, session: true, group: false }),
+        within: vec![ME],
+        held: Some(Held { child: ChildHold::new(HARNESS), start: Some(20), tree: true, session: true, group: false }),
         markers: vec![M.into()],
         by_marker: true,
         second: Some(("FAKE_SESSION".into(), "s1".into())),
         sessions: Vec::new(),
+        by: None,
     }
 }
 
@@ -293,12 +315,12 @@ fn pids(v: &[crate::protocol::Process]) -> Vec<u32> {
 fn the_acting_process_is_never_signalled() {
     let t = world();
     let mut set = Set::read(&t, look()).unwrap();
-    assert!(set.entries.iter().all(|e| e.id.pid != ME));
+    assert!(set.entries.iter().all(|e| e.id().pid != ME));
     set.signal(&t, libc::SIGTERM);
     assert!(t.sends_to(ME).is_empty());
     assert_eq!(t.sends_to(201), vec![libc::SIGTERM]);
     assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "the held leader, through its hold");
-    assert_eq!(send(&t, &look(), BOOT, &Identity { pid: ME, start: 10, boot: BOOT.into() }, None, &[], libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
+    assert_eq!(send(&t, &look(), BOOT, &Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
     assert!(t.sends_to(ME).is_empty());
 }
 
@@ -323,13 +345,13 @@ fn the_daemon_is_in_no_set_by_any_tie() {
         t.add(DAEMON, parent, 400, session, 5, Some(&env));
         t.add(301, DAEMON, 400, session, 6, Some(&[("WORKRIVER_AGENT", M)]));
         let mut set = Set::read(&t, look()).unwrap();
-        assert!(set.entries.iter().all(|e| e.id.pid != DAEMON && e.id.pid != 301), "{tie}: {:?}", set.entries);
+        assert!(set.entries.iter().all(|e| e.id().pid != DAEMON && e.id().pid != 301), "{tie}: {:?}", set.entries);
         set.signal(&t, libc::SIGTERM);
         set.signal(&t, libc::SIGKILL);
         assert!(t.sends_to(DAEMON).is_empty() && t.sends_to(301).is_empty(), "{tie}: {:?}", t.sends());
         let o = set.outcome(&t);
         assert!(!pids(&o.ended).contains(&DAEMON) && !pids(&o.alive).contains(&DAEMON) && !pids(&o.unverifiable).contains(&DAEMON), "{tie}: in no list");
-        assert_eq!(send(&t, &look(), BOOT, &daemon_id(), None, &[], libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
+        assert_eq!(send(&t, &look(), BOOT, &Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
     }
 }
 
@@ -380,12 +402,12 @@ fn what_the_read_before_a_signal_finds() {
 fn another_boot_names_nothing_and_no_boot_compares_nothing() {
     let t = world();
     let old = Identity { pid: 201, start: 21, boot: "another".into() };
-    assert_eq!(send(&t, &look(), BOOT, &old, None, &[], libc::SIGTERM, &mut None), Sent::Ended);
+    assert_eq!(send(&t, &look(), BOOT, &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Ended);
     assert!(t.sends().is_empty());
     let mut l = look();
     l.daemon = Daemon::fixed(Ok(Identity { pid: 201, start: 21, boot: "another".into() }));
     let set = Set::read(&t, l).unwrap();
-    assert!(set.entries.iter().any(|e| e.id.pid == 201), "a daemon of another boot names nothing here");
+    assert!(set.entries.iter().any(|e| e.id().pid == 201), "a daemon of another boot names nothing here");
 
     t.boot_is(Err("no boot"));
     let why = Set::read(&t, look()).expect_err("no boot");
@@ -433,7 +455,7 @@ fn a_recorded_session_is_taken_only_with_its_leader() {
     t.add(501, 500, 500, 500, 51, None);
     t.add(502, 1, 502, 500, 52, Some(&[("WORKRIVER_AGENT", "a9/1/abc")]));
     let set = Set::read(&t, crash(vec![rec(500, 50, BOOT)])).unwrap();
-    let taken: Vec<u32> = set.entries.iter().map(|e| e.id.pid).collect();
+    let taken: Vec<u32> = set.entries.iter().map(|e| e.id().pid).collect();
     assert_eq!(taken, vec![500, 501], "the leader and its member; not one of another start");
     for (r, what) in [(rec(500, 49, BOOT), "another start"), (rec(500, 50, "other"), "another boot")] {
         assert!(Set::read(&t, crash(vec![r])).unwrap().entries.is_empty(), "{what}");
@@ -482,7 +504,7 @@ fn the_one_send_is_one_order() {
     let t = world();
     t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("WORKRIVER_AGENT", M)]));
     let mut set = Set::read(&t, look_on(&t)).unwrap();
-    set.entries.retain(|e| e.id.pid == 202);
+    set.entries.retain(|e| e.id().pid == 202);
     t.clear_trace();
     set.signal(&t, libc::SIGTERM);
     // 202 read, its environment, its parent 201 read, 202 again (the environment and the link
@@ -516,7 +538,7 @@ fn the_identity_is_read_after_the_walk() {
     let t = world();
     t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("WORKRIVER_AGENT", M)]));
     let mut set = Set::read(&t, look()).unwrap();
-    set.entries.retain(|e| e.id.pid == 202);
+    set.entries.retain(|e| e.id().pid == 202);
     t.at("env 201", Box::new(|procs, _| procs.get_mut(&202).unwrap().row.start = 99));
     set.signal(&t, libc::SIGTERM);
     assert!(t.sends_to(202).is_empty(), "{:?}", t.sends());
@@ -591,7 +613,7 @@ fn a_link_is_the_parent_read_with_its_child() {
     let mut set = Set::read(&t, look()).unwrap();
     set.signal(&t, libc::SIGTERM);
     assert!(t.sends_to(300).is_empty(), "{:?}", t.sends());
-    assert!(set.entries.iter().all(|e| e.id.pid != 300), "{:?}", set.entries);
+    assert!(set.entries.iter().all(|e| e.id().pid != 300), "{:?}", set.entries);
 }
 
 /// Evidence that a process is another's beats every tie, the held one included: a held
@@ -601,7 +623,7 @@ fn evidence_against_beats_the_held_tie() {
     let t = world();
     t.edit(HARNESS, |p| p.env = Some([("WORKRIVER_AGENT".to_string(), "a9/1/abc".to_string())].into()));
     let mut set = Set::read(&t, look()).unwrap();
-    assert!(set.entries.iter().all(|e| e.id.pid != HARNESS), "{:?}", set.entries);
+    assert!(set.entries.iter().all(|e| e.id().pid != HARNESS), "{:?}", set.entries);
     set.signal(&t, libc::SIGTERM);
     assert!(t.sends_to(HARNESS).is_empty());
 
@@ -622,7 +644,7 @@ fn both_markers_come_from_one_image() {
     let t = world();
     t.add(210, 1, 210, 210, 30, Some(&[("FAKE_SESSION", "s1")]));
     let mut set = Set::read(&t, look()).unwrap();
-    assert!(set.entries.iter().any(|e| e.id.pid == 210), "taken by the second marker");
+    assert!(set.entries.iter().any(|e| e.id().pid == 210), "taken by the second marker");
     t.edit(210, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
     t.at(
         "env 210",
@@ -666,4 +688,207 @@ fn an_exited_recorded_leader_does_not_hide_its_members() {
     assert!(t.sends().is_empty(), "{:?}", t.sends());
     assert_eq!(pids(&set.outcome(&t).unverifiable), vec![501]);
     assert!(Set::read(&t, crash(rec(49))).unwrap().entries.is_empty(), "another start of that pid");
+}
+
+// --- Primitives that answer only what they know ------------------------------------------
+
+/// The look a close takes of the harness `child` (its start 20), as the host takes it.
+fn close_look(child: &ChildHold, moment: crate::host::tied::Moment) -> Look {
+    crate::host::tied::look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child.clone(), Some(20))), moment, None)
+}
+
+/// The harness was reaped and its number came round: a new session and group of that number,
+/// a member unmarked. The old leader's pid ties nothing now, by session, group or tree, and
+/// nothing of that new session is sent to.
+#[test]
+fn a_reaped_leader_ties_nothing_new() {
+    use crate::host::tied::Moment;
+    for moment in [Moment::Close { leader_lives: true }, Moment::Close { leader_lives: false }, Moment::Died] {
+        let t = world();
+        t.remove(201);
+        t.remove(HARNESS);
+        t.add(HARNESS, 1, HARNESS, HARNESS, 99, Some(&[("HOME", "/h")]));
+        t.add(401, HARNESS, HARNESS, HARNESS, 98, Some(&[("HOME", "/h")]));
+        let child = ChildHold::new(HARNESS);
+        *child.lock() = super::ChildState::Reaped;
+        let mut set = Set::read(&t, close_look(&child, moment)).unwrap();
+        assert!(set.entries().iter().all(|e| e.id().pid != 401), "{moment:?}: {:?}", set.entries());
+        set.signal(&t, libc::SIGTERM);
+        set.signal(&t, libc::SIGKILL);
+        assert!(t.sends().is_empty(), "{moment:?}: {:?}", t.sends());
+    }
+}
+
+/// A reaped leader bounds no walk: a marked process under the process that has the old
+/// leader's number now is walked through it, and that process's marker, another start's,
+/// drops it.
+#[test]
+fn a_reaped_leader_bounds_no_walk() {
+    use crate::host::tied::Moment;
+    let t = world();
+    t.remove(201);
+    t.remove(HARNESS);
+    t.add(HARNESS, 1, HARNESS, HARNESS, 99, Some(&[("WORKRIVER_AGENT", "a9/1/fff")]));
+    t.add(402, HARNESS, HARNESS, HARNESS, 98, Some(&[("WORKRIVER_AGENT", M)]));
+    let child = ChildHold::new(HARNESS);
+    *child.lock() = super::ChildState::Reaped;
+    let mut set = Set::read(&t, close_look(&child, Moment::Close { leader_lives: false })).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(402).is_empty(), "{:?}", t.sends());
+    assert!(set.entries().iter().all(|e| e.id().pid != 402), "{:?}", set.entries());
+}
+
+/// What the leader's pid took while it was held stays taken, by its own identity: a member
+/// of its session, read while the leader was held, is still sent to after the leader is
+/// reaped (and the member given another parent).
+#[test]
+fn what_was_taken_while_held_stays_taken() {
+    use crate::host::tied::Moment;
+    let t = world();
+    t.edit(201, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
+    let child = ChildHold::new(HARNESS);
+    let mut set = Set::read(&t, close_look(&child, Moment::Close { leader_lives: true })).unwrap();
+    assert!(set.entries().iter().any(|e| e.id().pid == 201), "{:?}", set.entries());
+    *child.lock() = super::ChildState::Reaped;
+    t.remove(HARNESS);
+    t.edit(201, |p| p.row.parent = 1);
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(201), vec![libc::SIGTERM]);
+    assert!(t.sends_to(HARNESS).is_empty());
+}
+
+/// A read of an environment that failed is no answer: not the system's refusal, which is
+/// an answer (an environment withheld), but nothing. The candidate's, or an ancestor's: the
+/// walk is unfinished, nothing is sent, and why is said.
+#[test]
+fn a_failed_environment_read_is_no_answer() {
+    for failing in [201, 202] {
+        let t = world();
+        t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("HOME", "/h")]));
+        let mut set = Set::read(&t, look()).unwrap();
+        set.entries.retain(|e| e.id().pid == 202);
+        t.failing_env(failing);
+        set.signal(&t, libc::SIGTERM);
+        assert!(t.sends_to(202).is_empty(), "{failing}: {:?}", t.sends());
+        let o = set.outcome(&t);
+        assert!(o.unverifiable.iter().any(|p| p.pid == 202 && p.why.as_deref().is_some_and(|w| w.contains("cannot be read"))), "{failing}: {o:?}");
+    }
+    // A process nothing structural ties, whose environment cannot be read at the scan: it may
+    // carry the marker, and the outcome says it was not looked at.
+    let t = world();
+    t.add(500, 1, 500, 500, 50, Some(&[("WORKRIVER_AGENT", M)]));
+    t.failing_env(500);
+    let set = Set::read(&t, look()).unwrap();
+    assert!(set.incomplete.iter().any(|w| w.contains("process 500")), "{:?}", set.incomplete);
+}
+
+/// The reader's errors, by the system's own errno: only the documented refusal is a refusal,
+/// only "no such process" may be gone, anything else is a failed read.
+#[test]
+fn only_the_systems_refusal_is_a_refusal() {
+    use super::table::{Refusal, refusal};
+    let t = || "e".to_string();
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(refusal(Some(libc::EACCES), t()), Refusal::Refused);
+        assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Refused);
+        assert_eq!(refusal(Some(libc::ENOENT), t()), Refusal::NotThere(t()));
+        assert_eq!(refusal(Some(libc::ESRCH), t()), Refusal::NotThere(t()));
+        assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Failed(t()));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Refused);
+        assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Refused);
+        assert_eq!(refusal(Some(libc::ESRCH), t()), Refusal::NotThere(t()));
+        assert_eq!(refusal(Some(libc::EACCES), t()), Refusal::Failed(t()));
+    }
+    for e in [libc::EIO, libc::ENOMEM, libc::EMFILE, libc::EFAULT, libc::EINTR] {
+        assert_eq!(refusal(Some(e), t()), Refusal::Failed(t()), "errno {e}");
+    }
+    assert_eq!(refusal(None, t()), Refusal::Failed(t()));
+}
+
+/// The close's one deadline bounds every check: what is not checked or sent by then is
+/// `unverifiable`, nothing is sent after it, and the outcome says the time ran out.
+#[test]
+fn the_closes_deadline_bounds_every_check() {
+    let t = world();
+    let late = Look { by: Some(std::time::Instant::now()), ..look() };
+    let mut set = Set::read(&t, late).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    let o = set.outcome(&t);
+    assert!(pids(&o.unverifiable).contains(&201), "{o:?}");
+    assert!(t.sends_to(201).is_empty(), "{:?}", t.sends());
+    assert!(o.incomplete.iter().any(|w| w.contains("time ran out")), "{o:?}");
+
+    let t = world();
+    let soon = Look { by: Some(std::time::Instant::now() + Duration::from_millis(30)), ..look() };
+    let mut set = Set::read(&t, soon).unwrap();
+    std::thread::sleep(Duration::from_millis(40));
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(201).is_empty(), "{:?}", t.sends());
+    let o = set.outcome(&t);
+    assert!(o.unverifiable.iter().any(|p| p.pid == 201 && p.why.as_deref().is_some_and(|w| w.contains("time ran out"))), "{o:?}");
+}
+
+/// A process that warranted a walk and whose walk could not be finished is listed
+/// `unverifiable`, with why: one the first read saw carry the marker, and one whose parent
+/// chain to the harness could not be read to its end. Neither is sent anything.
+#[test]
+fn what_warranted_a_walk_is_listed_when_the_walk_fails() {
+    let t = world();
+    t.add(600, 1, 600, 600, 60, None);
+    t.add(601, 600, 601, 601, 61, Some(&[("WORKRIVER_AGENT", M)]));
+    t.add(204, HARNESS, 204, 204, 24, None);
+    t.add(205, 204, 205, 205, 25, None);
+    t.unreadable_row(600);
+    t.unreadable_row(204);
+    let mut set = Set::read(&t, look()).unwrap();
+    let o = set.outcome(&t);
+    for pid in [601, 205] {
+        assert!(o.unverifiable.iter().any(|p| p.pid == pid && p.why.is_some()), "{pid}: {o:?}");
+    }
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(601).is_empty() && t.sends_to(205).is_empty(), "{:?}", t.sends());
+}
+
+/// A held leader whose wait failed is lost: never sent to as the held child, its pid ties
+/// nothing, and its end is not known: `unverifiable`, never `ended`. (One that carries the
+/// marker is taken by it, as any process is: by its own identity, never by the hold.)
+#[test]
+fn a_lost_leader_is_never_ended() {
+    // Lost before the read, and unmarked: nothing but its hold names it, and that is no
+    // longer a fact.
+    let t = world();
+    t.edit(HARNESS, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
+    let l = look();
+    let child = l.held.as_ref().unwrap().child.clone();
+    *child.lock() = super::ChildState::Lost;
+    let mut set = Set::read(&t, l).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(HARNESS).is_empty(), "{:?}", t.sends());
+    set.gone(&t);
+    let o = set.outcome(&t);
+    assert!(pids(&o.unverifiable).contains(&HARNESS) && !pids(&o.ended).contains(&HARNESS), "{o:?}");
+
+    // Lost after the read: the same.
+    let t = world();
+    let l = look();
+    let child = l.held.as_ref().unwrap().child.clone();
+    let mut set = Set::read(&t, l).unwrap();
+    *child.lock() = super::ChildState::Lost;
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(HARNESS).is_empty(), "{:?}", t.sends());
+    set.gone(&t);
+    let o = set.outcome(&t);
+    assert!(pids(&o.unverifiable).contains(&HARNESS) && !pids(&o.ended).contains(&HARNESS), "{o:?}");
+}
+
+/// A sidecar keeps its children waitable before it starts anything (A3): from a process
+/// that let the system reap them, a child it then makes is still held when it exits.
+#[test]
+fn children_are_kept_waitable() {
+    let status = role("role_reaping").status().unwrap();
+    assert_eq!(status.code(), Some(0), "a child made after keep_children was reaped by the system");
 }

@@ -95,6 +95,12 @@ pub type Make<'a> = &'a dyn Fn(&Launch) -> Result<Box<dyn Adapter>, String>;
 /// was started by hand, and then it opens the lock itself.
 pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
     let log = |s: &str| eprintln!("sidecar {}: {s}", dir.display());
+    // Its children kept waitable until it reaps them, before it starts anything (A3): a
+    // harness the system reaped by itself could have its number taken before a signal.
+    if let Err(e) = crate::process::keep_children() {
+        log(&format!("{e}: nothing is started"));
+        return EXIT_LAUNCH;
+    }
     // The lock before anything else, once (2.3).
     let lock = match lock_fd.map_or_else(|| lock::try_once(dir), |fd| lock::adopt(dir, fd)) {
         Ok(l) => l,
@@ -297,11 +303,12 @@ impl Host {
                 // The harness died (2.8) or a close's end reached it. With no end under way it
                 // died by itself: the members of its group, taken now while the leader is held
                 // unreaped, are ended, each by a signal of its own.
-                self.shutdown_by.get_or_insert(Instant::now() + CLOSE_ALL);
+                let now = std::time::Instant::now();
+                let by = self.shutdown_by.get_or_insert(Instant::from_std(now + CLOSE_ALL)).into_std();
                 if self.ending.is_none() {
                     let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
-                    self.set = Some(tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Died, None)));
-                    self.ending = Some(Ending::new(std::time::Instant::now(), Duration::ZERO));
+                    self.set = Some(tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Died, None, by)));
+                    self.ending = Some(Ending::new(now, Duration::ZERO).within(by));
                 }
                 if let Some(e) = &mut self.ending {
                     e.leader_exited(status);
@@ -462,14 +469,15 @@ impl Host {
                 }
             }
             Effect::EndHarness => {
-                self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
+                // The sidecar's one deadline: the snapshot, the end and its exit all within it.
+                let by = self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL).into_std();
                 // The snapshot first, before the harness's input is closed, with the ties that
                 // are certain now (6.1 step 3): the tree only while the leader lives, its
                 // session while it is held; once it is reaped, or none was started, the two
                 // markers alone. A close while the end of 2.8 runs adds to that end's set.
                 let leader_lives = self.ending.as_ref().is_none_or(|e| !e.leader_gone());
                 let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
-                let snap = tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Close { leader_lives }, self.core.second_marker()));
+                let snap = tied::snapshot(tied::look(&self.launch, leader, tied::Moment::Close { leader_lives }, self.core.second_marker(), by));
                 match &mut self.set {
                     Some(set) => set.join(snap),
                     None => self.set = Some(snap),
@@ -478,9 +486,10 @@ impl Host {
                     h.close_input();
                 }
                 match &mut self.ending {
-                    // What the close added gets moments of its own, from the close.
+                    // What the close added gets moments of its own, from the close, within the
+                    // end's deadline, which the join does not move.
                     Some(e) => e.join(self.began),
-                    None => self.ending = Some(if self.harness.is_some() { Ending::new(self.began, CLOSE_TERM) } else { Ending::without_leader(self.began) }),
+                    None => self.ending = Some(if self.harness.is_some() { Ending::new(self.began, CLOSE_TERM) } else { Ending::without_leader(self.began) }.within(by)),
                 }
             }
             Effect::Reconnect(r) => {
@@ -505,7 +514,8 @@ impl Host {
     fn tick_ending(&mut self, now: Instant) {
         use crate::process::System;
         let Some(e) = self.ending.as_mut() else { return };
-        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, None, tied::Moment::Close { leader_lives: false }, None)));
+        let by = e.deadline();
+        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, None, tied::Moment::Close { leader_lives: false }, None, by)));
         let left = e.deadline().saturating_duration_since(now.into_std());
         for sig in e.moment(now.into_std()) {
             set.rescan(&System);
@@ -517,10 +527,9 @@ impl Host {
         if let Some(f) = e.finish(now.into_std(), gone, self.stdout_closed || self.harness.is_none()) {
             let group = set.outcome(&System);
             if f.leader.is_some()
-                && let Some(h) = &mut self.harness
+                && let Some(h) = self.harness.take()
             {
                 h.reap();
-                self.harness = None;
             }
             self.ending = None;
             self.set = None;

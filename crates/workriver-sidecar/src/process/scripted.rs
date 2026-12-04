@@ -32,6 +32,7 @@ struct Inner {
     refused: HashSet<u32>,
     /// Pids whose row cannot be read (an error, not "no such process").
     unreadable_rows: HashSet<u32>,
+    failing_envs: HashSet<u32>,
     sends: Vec<(u32, libc::c_int)>,
     /// Called with the target after its hold is taken and before it is read again.
     after_hold: Option<Hook>,
@@ -60,7 +61,7 @@ pub struct Scripted {
 
 impl Scripted {
     pub fn new(boot: &str) -> Scripted {
-        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new() };
+        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new() };
         Scripted { inner: Arc::new(Mutex::new(inner)) }
     }
 
@@ -105,6 +106,11 @@ impl Scripted {
     /// The row of `pid` cannot be read from now on: an error, never an answer.
     pub fn unreadable_row(&self, pid: u32) {
         self.with(|i| i.unreadable_rows.insert(pid));
+    }
+
+    /// Reads of `pid`'s environment fail (an error that is no refusal: A4).
+    pub fn failing_env(&self, pid: u32) {
+        self.with(|i| i.failing_envs.insert(pid));
     }
 
     pub fn refuse(&self, pid: u32) {
@@ -176,6 +182,7 @@ impl Table for Scripted {
     fn env(&self, pid: u32, names: &[&str]) -> Env {
         self.with(|i| {
             let r = match i.procs.get(&pid) {
+                Some(_) if i.failing_envs.contains(&pid) => Env::Failed(format!("the environment of {pid} cannot be read")),
                 None => Env::Gone,
                 Some(p) if p.row.exited => Env::Gone,
                 Some(p) => match &p.env {

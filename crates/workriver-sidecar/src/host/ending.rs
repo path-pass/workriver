@@ -7,10 +7,12 @@
 //! **Its deadlines are absolute** ([`Ending::next_due`]): they are set when the end begins
 //! and when it signals, and do not move however much the harness writes meanwhile. The end
 //! begins when the close was taken, not when it is first looked at, so the commits before it
-//! count. **A look that comes late does what is overdue**: TERM and then KILL are given at the
-//! first look at or after their time, KILL no later than the deadline itself, and a KILL given
-//! at a look past the deadline gets one look more before the end finishes. With no leader to
-//! wait for (none was started, or it was reaped before the close) TERM is due at once.
+//! count. **The forced end's deadline is the sidecar's one deadline and never moves**: a close
+//! that joins an end gives what it added moments of its own, inside what is left of it, and
+//! the end finishes at the deadline whatever is still there. **A look that comes late does
+//! what is overdue**: TERM and then KILL are given at the first look at or after their time,
+//! KILL due a look before the deadline at the latest. With no leader to wait for (none was
+//! started, or it was reaped before the close) TERM is due at once.
 
 use std::time::{Duration, Instant};
 
@@ -33,12 +35,12 @@ pub struct Finished {
 #[derive(Clone, Debug)]
 pub struct Ending {
     since: Instant,
+    /// The forced end's deadline: set when the end begins, never later.
+    limit: Instant,
     term_at: Instant,
     kill_at: Option<Instant>,
     termed: bool,
     killed: bool,
-    /// The look at which the last KILL was given: it gets one look more.
-    killed_at: Option<Instant>,
     /// Whether there is a leader to wait for.
     held: bool,
     leader: Option<String>,
@@ -50,7 +52,14 @@ impl Ending {
     /// An end begun at `since` (when the close was taken, or the leader's exit seen); TERM is
     /// due `term_after` later at the latest.
     pub fn new(since: Instant, term_after: Duration) -> Ending {
-        Ending { since, term_at: since + term_after, kill_at: None, termed: false, killed: false, killed_at: None, held: true, leader: None, next_look: since }
+        Ending { since, limit: since + CLOSE_ALL, term_at: since + term_after, kill_at: None, termed: false, killed: false, held: true, leader: None, next_look: since }
+    }
+
+    /// The same end, finished by `by` at the latest (the sidecar's own deadline, when it is
+    /// earlier than the end's).
+    pub fn within(mut self, by: Instant) -> Ending {
+        self.limit = self.limit.min(by);
+        self
     }
 
     /// An end with no leader to wait for: none was started, or it was reaped (2.8) before.
@@ -63,10 +72,10 @@ impl Ending {
         !self.held || self.leader.is_some()
     }
 
-    /// The forced end's deadline: [`CLOSE_ALL`] after the end began (or after the close that
-    /// joined it).
+    /// The forced end's deadline: [`CLOSE_ALL`] after the end began, or the sidecar's own if
+    /// earlier; a close that joins it does not move it.
     pub fn deadline(&self) -> Instant {
-        self.since + CLOSE_ALL
+        self.limit
     }
 
     /// The leader exited (held unreaped), with how. It is looked at again at once.
@@ -77,18 +86,18 @@ impl Ending {
 
     /// A close taken at `since` joins this end (6.1: a close while the end of 2.8 runs adds
     /// to its set). What it added gets moments of its own, from then: TERM when the leader is
-    /// gone or [`CLOSE_TERM`] after the close, KILL [`CLOSE_KILL`] after that, all within
-    /// [`CLOSE_ALL`] of the close. The set gives each moment's signal to a process
-    /// once, so what had it already does not have it again.
+    /// gone or [`CLOSE_TERM`] after the close, KILL [`CLOSE_KILL`] after that, **all within
+    /// this end's deadline, which the join does not move**. The set gives each moment's
+    /// signal to a process once, so what had it already does not have it again.
     pub fn join(&mut self, since: Instant) {
         let since = since.max(self.since);
-        *self = Ending { held: self.held, leader: self.leader.take(), ..Ending::new(since, CLOSE_TERM) };
+        *self = Ending { held: self.held, leader: self.leader.take(), limit: self.limit, ..Ending::new(since, CLOSE_TERM) };
     }
 
     /// When the loop must call [`Ending::moment`] next, at the latest: an absolute time, the
     /// same however often it is asked.
     pub fn next_due(&self) -> Instant {
-        let mut due = self.next_look.min(self.since + CLOSE_ALL);
+        let mut due = self.next_look.min(self.limit);
         if !self.termed {
             due = due.min(self.term_at);
         }
@@ -104,26 +113,25 @@ impl Ending {
         let mut sigs = Vec::new();
         let deadline = self.deadline();
         self.next_look = now + TICK;
-        if !self.termed && (self.leader_gone() || now >= self.term_at || now >= deadline) {
+        if !self.termed && (self.leader_gone() || now >= self.term_at || now >= deadline.checked_sub(TICK).unwrap_or(deadline)) {
             self.termed = true;
-            self.kill_at = Some((now + CLOSE_KILL).min(deadline));
+            // A look before the deadline, so that what it ends is seen gone by then.
+            self.kill_at = Some((now + CLOSE_KILL).min(deadline.checked_sub(TICK).unwrap_or(deadline)));
             sigs.push(libc::SIGTERM);
         }
         if self.termed && !self.killed && self.kill_at.is_some_and(|k| now >= k) {
             self.killed = true;
-            self.killed_at = Some(now);
             sigs.push(libc::SIGKILL);
         }
         sigs
     }
 
     /// Whether the end finishes at this look, `gone` read **after** its signals: when
-    /// the leader and everything the set holds are gone and the output is closed; or past the
-    /// deadline, except that a KILL given at this very look first gets the next one, so that
-    /// what it ended is seen gone.
+    /// the leader and everything the set holds are gone and the output is closed; or at the
+    /// deadline, whatever is still there (it is listed `alive`).
     pub fn finish(&mut self, now: Instant, gone: bool, stdout_closed: bool) -> Option<Finished> {
         let done = self.leader_gone() && gone && stdout_closed;
-        if !done && (now < self.deadline() || self.killed_at == Some(now)) {
+        if !done && now < self.limit {
             return None;
         }
         Some(Finished { leader: self.leader.clone() })
@@ -135,6 +143,7 @@ impl Ending {
 /// whether the leader has exited (and how); `wait` sleeps up to the given time and gives the
 /// time after it. It returns by the deadline, whatever the processes do: the outcome, and the
 /// leader's exit if it was seen (only then is it to be reaped).
+/// `began` is when the end began, before its snapshot was taken: the snapshot counts.
 pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::Set, began: Instant, mut exited: impl FnMut() -> Option<String>, mut wait: impl FnMut(Duration) -> Instant) -> (crate::protocol::CloseOutcome, Option<String>) {
     let mut end = Ending::new(began, Duration::ZERO);
     let mut exit = None;

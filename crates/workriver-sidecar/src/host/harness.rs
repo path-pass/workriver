@@ -49,12 +49,24 @@ impl Harness {
         self.input.close();
     }
 
-    /// Reaps the harness, which has exited, under the lock every signal to it takes: its pid
-    /// is nobody's after that, and nothing is sent to it.
-    pub fn reap(&mut self) {
+    /// Reaps the harness, under the lock every signal to it takes, **only once its exit was
+    /// seen**: its pid is nobody's after that, and nothing is sent to it. One whose wait
+    /// failed (lost) is not known to have exited: it is waited for by a thread of its own,
+    /// never on the caller's, and nothing is sent to it meanwhile.
+    pub fn reap(mut self) {
         let mut g = self.hold.lock();
-        let _ = self.child.wait();
-        *g = process::ChildState::Reaped;
+        match *g {
+            process::ChildState::Exited => {
+                let _ = self.child.wait();
+                *g = process::ChildState::Reaped;
+            }
+            process::ChildState::Reaped => {}
+            process::ChildState::Running | process::ChildState::Lost => {
+                *g = process::ChildState::Lost;
+                drop(g);
+                wait_apart(self.child);
+            }
+        }
     }
 
     /// Closes the harness's input (6.1 step 4), the fence first.
@@ -190,7 +202,8 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
                     s
                 }
                 Err(e) => {
-                    *hold.lock() = process::ChildState::Reaped;
+                    // No exit was seen: lost, never reaped and never ended (A4).
+                    *hold.lock() = process::ChildState::Lost;
                     format!("its exit cannot be read: {e}")
                 }
             };
@@ -209,7 +222,10 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
 fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, launch: &Launch) -> CloseOutcome {
     use crate::process::System;
     let pid = child.id();
-    let mut set = super::tied::snapshot(super::tied::look(launch, Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, None));
+    // The forced end's clock runs from before the snapshot: the snapshot counts.
+    let began = std::time::Instant::now();
+    let by = began + super::ending::CLOSE_ALL;
+    let mut set = super::tied::snapshot(super::tied::look(launch, Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, None, by));
     let exited = || {
         let how = process::exited(pid).ok().flatten()?;
         let mut g = hold.lock();
@@ -222,19 +238,30 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
         std::thread::sleep(d);
         std::time::Instant::now()
     };
-    let (out, exit) = super::ending::drive(&System, &mut set, std::time::Instant::now(), exited, wait);
+    let (out, exit) = super::ending::drive(&System, &mut set, began, exited, wait);
     if exit.is_some() {
         let mut g = hold.lock();
         let _ = child.wait();
         *g = process::ChildState::Reaped;
     } else {
         // Still there: nothing more is sent to it, and its wait is its own thread's.
-        *hold.lock() = process::ChildState::Reaped;
-        let _ = std::thread::Builder::new().name("reap".into()).spawn(move || {
-            let _ = child.wait();
-        });
+        *hold.lock() = process::ChildState::Lost;
+        wait_apart(child);
     }
     out
+}
+
+/// Waits for `child` on a thread of its own: its exit was not seen, so a wait may block.
+/// Where no thread can be made, the wait is not done and the child is left to the system
+/// when this process ends (said on the error stream).
+fn wait_apart(mut child: Child) {
+    let pid = child.id();
+    let made = std::thread::Builder::new().name("reap".into()).spawn(move || {
+        let _ = child.wait();
+    });
+    if let Err(e) = made {
+        eprintln!("the harness {pid} is not waited for: no thread for its wait: {e}");
+    }
 }
 
 /// Each line of `r`, without its newline. A line longer than [`LINE`] is cut there (4.1):

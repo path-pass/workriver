@@ -46,10 +46,14 @@ pub enum Var {
     /// The environment is readable and has no such variable.
     Absent,
     /// The environment cannot be read: withheld (macOS, its own binaries), refused (Linux, a
-    /// process that is not dumpable), or empty, which is the same.
+    /// process that is not dumpable), or empty, which is the same. Only the system's
+    /// deliberate refusal is this ([`Refusal`]).
     Unreadable,
     /// The process is gone.
     Gone,
+    /// The read failed (A4: a failed read is never an answer): nothing is known of it, and
+    /// nothing may be decided on it.
+    Failed(String),
 }
 
 /// Several named variables of one process, from **one read of its environment** (6.0, A4;
@@ -60,6 +64,7 @@ pub enum Env {
     Values(Vec<Option<String>>),
     Unreadable,
     Gone,
+    Failed(String),
 }
 
 impl Env {
@@ -69,6 +74,7 @@ impl Env {
             Env::Values(v) => v.get(i).cloned().flatten().map_or(Var::Absent, Var::Value),
             Env::Unreadable => Var::Unreadable,
             Env::Gone => Var::Gone,
+            Env::Failed(e) => Var::Failed(e.clone()),
         }
     }
 }
@@ -201,14 +207,26 @@ impl Table for System {
                 }
             }
         });
+        // Whether it went, the system refused, or the read failed: the error says which, and
+        // the table says whether it is still there.
+        let there = || match self.row(pid) {
+            Ok(Some(r)) => Ok(!r.exited),
+            Ok(None) => Ok(false),
+            Err(e) => Err(e),
+        };
         match read {
             Ok(()) => Env::Values(values),
-            // Whether it went or withheld its environment: the table says.
-            Err(()) => match self.row(pid) {
-                Ok(Some(r)) if !r.exited => Env::Unreadable,
-                Ok(_) => Env::Gone,
-                Err(_) => Env::Unreadable,
+            Err(Refusal::Refused) => match there() {
+                Ok(true) => Env::Unreadable,
+                Ok(false) => Env::Gone,
+                Err(e) => Env::Failed(format!("its environment was refused and its row cannot be read: {e}")),
             },
+            Err(Refusal::NotThere(e)) => match there() {
+                Ok(false) => Env::Gone,
+                Ok(true) => Env::Failed(format!("its environment cannot be read: {e}")),
+                Err(x) => Env::Failed(format!("its environment cannot be read ({e}), nor its row: {x}")),
+            },
+            Err(Refusal::Failed(e)) => Env::Failed(format!("its environment cannot be read: {e}")),
         }
     }
 
@@ -409,52 +427,91 @@ fn row(_: u32) -> io::Result<Option<Row>> {
     Err(io::Error::other("no process table on this system"))
 }
 
+/// Why an environment gave no variables (A4): the three answers are kept apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The system's deliberate refusal, or an environment with no variable at all (the same).
+    Refused,
+    /// The process was not found: gone, if its row says so too.
+    NotThere(String),
+    /// Anything else: the read failed.
+    Failed(String),
+}
+
+/// What an error of the environment's read is, by the system's own errno: **only the
+/// documented refusal is a refusal**, only "no such process" may be a process gone, and
+/// every other error is a failed read. Linux: `/proc/<pid>/environ` of a process that is not
+/// dumpable, or another account's, fails with `EACCES` or `EPERM` (the ptrace access check
+/// of its open); a process gone gives `ENOENT` or `ESRCH`. macOS: `KERN_PROCARGS2` answers
+/// `EINVAL` both for a process it will not show (another account's) and for one that is not
+/// there (`sysctl_procargsx`), so `EINVAL` is a refusal for a process the table still lists
+/// and gone otherwise; `ESRCH` is not there.
+pub fn refusal(errno: Option<i32>, text: String) -> Refusal {
+    #[cfg(target_os = "linux")]
+    let (refused, missing): (&[i32], &[i32]) = (&[libc::EACCES, libc::EPERM], &[libc::ENOENT, libc::ESRCH]);
+    #[cfg(target_os = "macos")]
+    let (refused, missing): (&[i32], &[i32]) = (&[libc::EINVAL, libc::EPERM], &[libc::ESRCH]);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let (refused, missing): (&[i32], &[i32]) = (&[], &[]);
+    match errno {
+        Some(e) if refused.contains(&e) => Refusal::Refused,
+        Some(e) if missing.contains(&e) => Refusal::NotThere(text),
+        _ => Refusal::Failed(text),
+    }
+}
+
 /// Each variable of `pid`'s environment, as `NAME=value` bytes, given to `each`, from one
-/// read. `Err`: it cannot be read; no variable at all is that too (A4).
+/// read; or why there are none ([`refusal`]): no variable at all is a refusal (A4), and a
+/// buffer that cannot be parsed is a failed read.
 #[cfg(target_os = "macos")]
-fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), ()> {
+fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
     let mut len = 0;
+    let failed = || {
+        let e = io::Error::last_os_error();
+        refusal(e.raw_os_error(), e.to_string())
+    };
     // SAFETY: the first call sizes the buffer and the second fills at most `len` bytes of it.
     let bytes = unsafe {
         if libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut len, std::ptr::null_mut(), 0) != 0 {
-            return Err(());
+            return Err(failed());
         }
         let mut bytes = vec![0u8; len];
         if libc::sysctl(mib.as_mut_ptr(), 3, bytes.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) != 0 {
-            return Err(());
+            return Err(failed());
         }
         bytes.truncate(len);
         bytes
     };
+    let short = || Refusal::Failed(format!("its arguments' record of {} bytes cannot be parsed", bytes.len()));
     // argc, the executable's path, padding, argv, then the environment, each NUL-ended.
-    let (argc, rest) = bytes.split_first_chunk::<4>().ok_or(())?;
+    let (argc, rest) = bytes.split_first_chunk::<4>().ok_or_else(short)?;
     let argc = i32::from_ne_bytes(*argc).max(0) as usize;
     let mut strings = rest.split(|&b| b == 0);
-    strings.next().ok_or(())?;
+    strings.next().ok_or_else(short)?;
     let mut vars = strings.skip_while(|s| s.is_empty()).skip(argc).take_while(|s| !s.is_empty()).peekable();
     // No variable at all is an environment withheld, not an empty one.
     if vars.peek().is_none() {
-        return Err(());
+        return Err(Refusal::Refused);
     }
     vars.for_each(|s| each(s));
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), ()> {
-    let bytes = std::fs::read(format!("/proc/{pid}/environ")).map_err(|_| ())?;
+fn environment(pid: u32, each: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
+    let bytes = std::fs::read(format!("/proc/{pid}/environ")).map_err(|e| refusal(e.raw_os_error(), e.to_string()))?;
     // A file that is there and empty is a refusal too (6.2), and so is an empty environment (A4).
     if bytes.iter().all(|b| *b == 0) {
-        return Err(());
+        return Err(Refusal::Refused);
     }
     bytes.split(|&b| b == 0).filter(|s| !s.is_empty()).for_each(|s| each(s));
     Ok(())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn environment(_: u32, _: &mut dyn FnMut(&[u8])) -> Result<(), ()> {
-    Err(())
+fn environment(_: u32, _: &mut dyn FnMut(&[u8])) -> Result<(), Refusal> {
+    Err(Refusal::Failed("no process environment on this system".into()))
 }
 
 /// `struct proc_fileinfo` of `<sys/proc_info.h>`.
