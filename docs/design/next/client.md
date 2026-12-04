@@ -302,7 +302,7 @@ uses no plugin):
 | Commands | Reached by | Never by |
 |---|---|---|
 | The service's two: ask `status`, run "start the service" | The bundled `service` document, in the view `service` | The daemon's page; the terminal view; any other document or view |
-| The pty's four: open, write, resize, close (`pty_open`, `pty_write`, `pty_resize`, `pty_close`). **The pane's one** (`pane_set`): collapsed, open (at a height, or at the height it was last open at), or maximized (it moves the two views in the window and does nothing else: no program, no path, no address) | The bundled `terminal` document, in the view `terminal` | The daemon's page; the `service` view; any other document or view |
+| The pty's five: open, read, write, resize, close (`pty_open`, `pty_read`, `pty_write`, `pty_resize`, `pty_close`). **The pane's one** (`pane_set`): collapsed, open (at a height, or at the height it was last open at), or maximized (it moves the two views in the window and does nothing else: no program, no path, no address) | The bundled `terminal` document, in the view `terminal` | The daemon's page; the `service` view; any other document or view |
 
 It holds as these checks, each a test of C2 on the packaged application (page.md 21.7):
 
@@ -314,31 +314,52 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
    Tauri exempts from that list, `plugin:__TAURI_CHANNEL__|fetch`, returns only what was
    queued for a channel of the calling view itself: the page's view has no channel, so it
    gets "data not found" (or "missing channel id header"), and never anything of the
-   `service` or `terminal` view. The test makes each call from the page, the client's
+   `service` or `terminal` view (and the client queues nothing on a channel: the shell's
+   output is a command's reply, check 5). The test makes each call from the page, the client's
    commands and a plugin's included, requires each to end in its named refusal, and that
    no handler was entered.
 2. **A capability names a view; the command checks the document.** One capability gives
-   the service's two commands to the label `service`, one the pty's four and the pane's one to `terminal`;
+   the service's two commands to the label `service`, one the pty's five and the pane's one to `terminal`;
    each command checks again, in Rust, its caller's label **and that the caller's address
    is that bundled document**, and refuses anything else: another bundled document in
-   that view, a frame, a document reached by a redirect, a new window.
+   that view, a frame, a document reached by a redirect, a new window, the view's own
+   document whose address a script changed in place (which Tauri's access list, knowing only
+   the view, lets through to the handler, and the handler refuses).
 3. **The bundled views go nowhere**: a navigation to any other address is refused; their
    content policy allows the application's own files only (no remote script, no frame,
    no connection to any network address, the daemon's included); none opens a window.
-4. **The pty's commands carry bytes and a size, never a program**: open (the calling
-   document's channel for the output and a size in cells, nothing else: the account's login
-   shell, as a login shell, in the user's home), write (bytes), resize (a size), close. No
+4. **The pty's commands carry bytes and a size, never a program**: open (a size in cells,
+   nothing else: the account's login shell, as a login shell, in the user's home), read (the
+   shell's output, or its end), write (bytes), resize (a size), close. No
    command takes a program, an argument, an environment or a directory; a call that carries
    one anyway is answered as if it did not. The shell is `$SHELL` of the client's environment
    when it names a program it may run, else the account's entry in the system's user database,
    started as a login shell (its name with a leading `-`), with the terminal as its
    controlling one, in the home. **One shell at a time**, numbered: open ends the one before,
-   and write, resize and close name the number open answered, so a document reloaded (whose
-   load ends the shell before and collapses the pane) or anything else that did not open the
-   shell reaches it by no number.
+   and read, write, resize and close name the number open answered, so a document reloaded
+   (whose load ends the shell before and collapses the pane) or anything else that did not
+   open the shell reaches it by no number. **Open, close and a reload are one sequence**:
+   open answers its number at once, in the order the client receives the calls and the
+   view's loads, and starts the shell after; a close or a reload that comes after an open
+   ends the shell that open makes, even if it starts later, and nothing ended comes back.
+   **A shell is one generation in the document too**: the open's reply, each read, the input
+   waiting to be written and the terminal's replies (check 7) belong to the shell they were
+   made for, and what arrives for another is dropped. Its number is nobody's once it is
+   ended, and **a shell is signalled only through the client's own handle of it while it is
+   not reaped** (the process's number is never kept to signal later): the thread that waits
+   for it exists before it is started, reaps it as it exits, and then the shell is no longer
+   the current one, whoever asks. Its foreground job is reached through the terminal, never
+   by a number kept: the kernel's own call on the client's end of it (`TIOCSIG`) signals the
+   terminal's foreground group of that moment.
 5. **Nothing of the pty crosses a socket**: no TCP, no WebSocket, no route of the daemon;
    the client listens on nothing. Its bytes go between the client's process and its own
-   view, over Tauri's channel.
+   view as commands' arguments and replies. **The output is read as it is drawn**: the
+   document reads (`pty_read`, raw bytes, empty at the end) and reads again only once
+   xterm.js has parsed what the last read gave (its write's callback), and the client keeps
+   at most 256 KiB of output not yet read, reading the terminal no further until the
+   document has taken it, so a shell printing fast waits for the pane rather than filling
+   memory. A read that fails ends that shell with a line saying why, in the pane, and the
+   next key opens a new one; nothing stalls without a word.
 6. **The shell's environment is the client's own with every `WORKRIVER_*` removed**, and
    nothing of workriver's added: no token, no `WORKRIVER_USER`, no marker, whatever the client
    was started with and whatever it gives the core's commands (section 3). **What the client
@@ -346,9 +367,12 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
    terminal's type; without it the shell's line editor runs as on a dumb terminal), and
    `LC_CTYPE=UTF-8` only when none of `LC_ALL`, `LC_CTYPE` and `LANG` is set (a client started
    from the Dock has no locale, and the shell would show Chinese and Japanese as escapes; it
-   changes no language, as Terminal.app does). Anything else added fails check 6's test. One
-   thing the pty library does that the list does not name: when the client's own environment
-   has no `SHELL` (the Dock always gives one), it names the shell it runs there. A
+   changes no language, as Terminal.app does), and `SHELL` naming the shell it runs, when the
+   client's own environment had none (the Dock always gives one): the pty library sets it
+   for every program it starts and has no way not to, and `login(1)` gives it to every
+   terminal's shell on macOS, so a shell without it would be the odd one. Anything else
+   added fails check 6's test, which starts a client without `SHELL` and reads what the
+   shell was given before any profile of it ran. A
    `workriver` command typed there is whoever the user makes it (runtime.md 4.1), as in any
    terminal.
 7. **What the terminal prints changes nothing outside the pane.** The clipboard is
@@ -366,22 +390,35 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
    | An address in plain text | Text: the add-on that detects addresses is not loaded |
    | OSC 0, 1, 2 (a title) | Off: taken the same way; the document's title and the window's stay the client's |
    | CSI `t` (window operations and reports) | Off: xterm.js's `windowOptions` are left at their default, all off |
+   | What the terminal answers by itself (a report a program asks for, a focus report) | Sent only to the running shell whose output asked, and only these, the least a shell's line editor and a full-screen editor need: the cursor's position (`CSI 6 n`, its answer `CSI row ; col R`) and the device's attributes, primary and secondary (`CSI c`, `CSI > c`). Everything else xterm.js would answer (the device's status, `CSI ? 6 n`, a mode's state, a setting's, a colour's, a focus report) is dropped. **Nothing the terminal makes by itself opens a shell**: only the user's input does (xterm.js tells the user's input from its own by its core's event fired before the data; were that event gone, nothing would count as the user's and no shell would open) |
    | A bell | Nothing: xterm.js makes no sound, and nothing listens to its bell |
    | Copy | Only the user's: the system's Copy (⌘C, the menu's Edit ▸ Copy) makes WebKit's copy event, and xterm.js puts the selection on it. The document never writes the clipboard itself |
-   | Paste | Only the user's: the system's Paste (⌘V, Edit ▸ Paste) makes WebKit's paste event with the clipboard's text, which no script can make, and xterm.js sends the text as typed, **bracketed** (`ESC [200~` … `ESC [201~`) when the program asked for it (zsh does at its prompt). The document never reads the clipboard and never pastes by itself |
+   | Paste | Only the user's: the system's Paste (⌘V, Edit ▸ Paste) makes WebKit's paste event with the clipboard's text. The document takes that event before xterm.js does, and it makes no paste of its own anywhere, nor reads the clipboard (a script can make a paste event, but no script of this document does, and no other script runs in it). It sends the text as typed (line ends as returns), **bracketed** (`ESC [200~` … `ESC [201~`) when the program asked for it (zsh does at its prompt), **the marks being its own**: every `ESC [200~` and `ESC [201~` in the pasted text is taken out first, again until none is left, so that nothing pasted ends the paste early and is run as typed. A paste of any size is written in pieces of at most 16 KiB, in order, one write at a time |
    | A click on the terminal | Selects text, as in any terminal; no link, nothing opened |
    | An input method's composition (Chinese, Japanese) | The committed text reaches the shell as typed (WebKit's composition, then xterm.js's input) |
 
 8. **The shell ends with the client and with the pane.** Quitting the client, closing its
-   window, or the client killed ends the shell and the job in its terminal's foreground: the
-   client hangs the terminal up (`SIGHUP` to the shell and to the foreground process group,
-   its end of the terminal closed), waits a bounded time (1.5 s) and kills what is left,
-   and the shell is reaped by a thread of the client's; killed, the client's end of the
-   terminal is closed by the system, which hangs it up all the same. The pane's close button
-   (×) does the same and collapses the pane; collapsing it (its button, the menu item, the
+   window, or the pane's close button (×, which also collapses the pane) ends the shell's
+   session: the shell and the job in its terminal's foreground. The client hangs the
+   terminal up (`SIGHUP` to its foreground group through `TIOCSIG`, again whenever that
+   group changes, so the shell and then what it hands the terminal to get it), and waits a
+   bounded time (1.5 s) for the shell to be reaped; what is left it kills (`SIGKILL` to the
+   foreground group, the same way, and to the shell through its handle), then closes its end
+   of the terminal and waits, within the bound, for every process that still holds the
+   terminal to let it go. The hang-up is sent and not left to the closing of the client's
+   end: the thread that reads the output holds its own copy of that end, so closing one
+   copy hangs nobody up. A job that handles the hang-up to clean up is given the bound to
+   finish. When something is still there after all that (a process that left the foreground
+   and still holds the terminal), the client says so on its standard error, and closing
+   answers the document what is left. Collapsing the pane (its button, the menu item, the
    key) keeps the shell. **What survives is only what the user detached on purpose**: a
-   job `disown`ed, `nohup`, or in a session of its own, and what runs on the far side of an
-   `ssh`. A shell that ends by itself says so in the pane, and the next key opens a new one.
+   job sent to the background and `disown`ed, or in a session of its own, and what runs on
+   the far side of an `ssh`; a `nohup` job left in the foreground is ended after the bound
+   like any other. A shell that ends by itself says so in the pane, and the next key opens a
+   new one. **The stated limit**: the client killed (`SIGKILL`) neither waits nor kills after
+   the bound; the system closes every copy of its end of the terminal with the process, which
+   hangs the terminal up, and the kernel sends `SIGHUP` to the shell and the foreground group
+   itself. A job that ignores it is then left running.
 
 **How these are tested**: macOS has no WebDriver for its web view, so the client's test
 build (a feature no release has) evaluates a script in a named view and tells the test,
@@ -393,7 +430,14 @@ check has its allowed call, which arrives once, and its refused calls, which arr
 without the first a test passes on a client that does nothing. The tests are
 `frontend/desktop/src-tauri/tests/terminal.rs` (the window) and `tests/commands.rs` (the
 registered commands and the capabilities, from their files and from what Tauri's build made
-of them), with `the_daemons_page_reaches_no_command` in `tests/window.rs`. A click is AppKit's
+of them), with `the_daemons_page_reaches_no_command` in `tests/window.rs`. The window tests
+run the packaged application's executable (`WR_DESKTOP_EXE`: the `.app`'s
+`Contents/MacOS/workriver-desktop`, from `pnpm tauri build --debug --features test-hooks
+--bundles app`), and the cargo build's own during work; each says which it ran. Without a
+window: `tests/pty.rs` (the shell's life: its handle, its reaping, open and close in
+sequence, its environment) and `frontend/desktop/tests/terminal.test.mjs` (`pnpm test`: the
+document with the vendored xterm.js and stand-ins for the commands: generations, reads and
+writes, the paste's marks, the terminal's replies). A click is AppKit's
 event sent to the client's window, a down and an up apart as a person's are. **What a test
 cannot do here, and a person checks**: the system's Copy and Paste keys through the menu with
 the real pasteboard (a test does not touch the user's pasteboard: its copy and paste events
@@ -412,8 +456,8 @@ ends where the last move put it. The client clamps what is asked: an open pane i
 the bar and leaves the page's document at least 120 points **seen**; the view at the
 window's top has its document inset by what the title bar covers (32 points on macOS 26), so
 the page's frame keeps that much more. Maximized, the pane is the window below the title bar,
-and the page's frame only what the title bar covers. The height an open pane had is
-remembered while the client runs. The menu item (View ▸ "Show or Collapse the Terminal",
+and the page's frame only what the title bar covers. The height an open pane had (as
+clamped, not as asked) is remembered while the client runs. The menu item (View ▸ "Show or Collapse the Terminal",
 Ctrl+`) opens it at that height or collapses it without the document, and tells the
 document what the pane now is. The pane first opens at 320 points; the shell starts the
 first time the pane opens, not before.
@@ -432,6 +476,10 @@ read it. What an agent wants run reaches the user as a message, and the user cop
   application's own files, under the same content policy as the other bundled documents.
 - **Not promised**: a job the user detached from the shell, and what runs on the far side
   of an `ssh`, outlive the pane.
+- **Turned down for the output**: Tauri's channel (`tauri::ipc::Channel`). A message over
+  1 KiB is not carried with its event; the document fetches it by a call whose failure the
+  channel only logs, so a failed fetch leaves a gap and the next messages wait for it
+  forever, and the channel has no way to say "drawn". Reading by a command answers both.
 
 ## 5. Packaging (decision 143)
 
