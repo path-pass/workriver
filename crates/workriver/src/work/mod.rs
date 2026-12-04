@@ -37,9 +37,9 @@ use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
-use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
+use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId, TodoId};
 use crate::merges::{self, MergesStore};
-use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Source, require_serving};
+use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Size, Source, TodoStarts, require_serving};
 
 /// `work`'s storage port, as a bound: every backend that implements the port, inside `work`,
 /// has it. Its methods are not reachable through it (code.md 4.5 item 2): each takes a
@@ -276,6 +276,9 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// A delegated intent abandoned, or superseded by `superseded_by`, in its channel, to
     /// the teamlead. Written in the project's side (W14, W15).
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error>;
+    /// The record card of a started to-do, in the project's channel (decision 134). No
+    /// recipient. Written in the project's side (W18a).
+    fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error>;
 }
 
 /// `work` over one backend, with what `node` gives it: where it runs and the other modules'
@@ -382,6 +385,8 @@ pub struct NewIntent {
     pub goal: String,
     /// The teamlead's; the project's when none.
     pub lead: Option<Model>,
+    /// `S`, `M` or `L`, or none (decision 130).
+    pub size: Option<Size>,
 }
 
 /// What `intent edit` changes; a field left out stays.
@@ -390,6 +395,8 @@ pub struct IntentEdit {
     pub title: Option<String>,
     pub goal: Option<String>,
     pub brief: Option<String>,
+    /// `Some(None)` takes the size away.
+    pub size: Option<Option<Size>>,
 }
 
 /// What `line add` makes. A line that produces no code names no repository, and then no
@@ -494,6 +501,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             goal: new.goal.clone(),
             state: IntentState::Draft,
             rank: no,
+            size: new.size,
             machine: None,
             brief: None,
             lead,
@@ -540,7 +548,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// W9 `intent edit` (title, goal, brief): draft or delegated.
+    /// W9 `intent edit` (title, goal, brief, size): draft or delegated.
     pub fn edit_intent(&self, c: &Caller<'_, B>, id: &IntentId, edit: &IntentEdit) -> Result<(), Error> {
         self.page(c, id, Action::IntentEdit, |unit, _, row, mut intent| {
             open(row, &intent)?;
@@ -553,6 +561,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             if let Some(brief) = &edit.brief {
                 intent.brief = Some(brief.clone());
+            }
+            if let Some(size) = edit.size {
+                intent.size = size;
             }
             self.b.update_intent(O, unit, &intent)?;
             Ok(())
@@ -570,11 +581,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// W11 `intent rank`: draft or delegated. A new rank takes the next `ranked` number: a
+    /// W11 `intent rank`: draft or delegated; the rank within `projects::MOST_RANK`, as a
+    /// to-do's (W18). A new rank takes the next `ranked` number: a
     /// reading in rank order under way leaves the intent out of the rest of it (`Page`).
     pub fn rank_intent(&self, c: &Caller<'_, B>, id: &IntentId, rank: i64) -> Result<(), Error> {
         self.page(c, id, Action::IntentRank, |unit, _, row, mut intent| {
             open(row, &intent)?;
+            let rank = projects::bounded_rank(row, rank)?;
             if intent.rank != rank {
                 intent.ranked = next(self.b.last_ranked(O, B::view(unit))?, "the intents' rank number")?;
             }
@@ -1491,6 +1504,22 @@ fn clamp(limit: u32) -> u32 {
     limit.clamp(1, MOST_PER_PAGE)
 }
 
+/// W18a's parts that are `work`'s and chat's, written in `projects`' unit (`node` gives
+/// `projects` this): the draft as W8 makes it, and the record card, posted by workriver as a
+/// task's card is.
+impl<B: WorkStore + ProjectsStore + MergesStore> TodoStarts<B> for Work<'_, B> {
+    fn draft(&self, unit: &mut B::Unit<'_>, project: &ProjectId, title: &str, goal: &str, size: Option<Size>) -> Result<(IntentId, i64), Error> {
+        let intent = self.make(B::view(unit), project, &NewIntent { title: title.to_string(), goal: goal.to_string(), lead: None, size }, None)?;
+        self.b.insert_intent(O, unit, &intent)?;
+        Ok((intent.id, intent.no))
+    }
+
+    fn card(&self, unit: &mut B::Unit<'_>, project: &ProjectId, todo: &TodoId, text: &str) -> Result<MessageId, Error> {
+        let sys = system(self.b, B::view(unit), &Side::Project)?;
+        self.posts.todo_started(unit, &sys, &Place::main(Channel::Project(project.clone())), todo, text)
+    }
+}
+
 /// R4 an intent: the user; its project's manager; its teamlead and workers; and a teamlead,
 /// the intent its own supersedes or was split from.
 pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &IntentId) -> Result<Intent, Error> {
@@ -1718,7 +1747,7 @@ pub fn blind_review<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> R
     }
 }
 
-/// An intent's project, for `projects`' `todo add`.
+/// An intent's project, for a module that authorizes its own row.
 pub fn intent_project<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Option<ProjectId>, Fault> {
     Ok(b.intent(O, view, intent)?.map(|i| i.project))
 }

@@ -13,3 +13,6 @@ workriver-store.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+# The seeded generator of the randomized catching-up test (already in the lock file through
+# tempfile; the workspace's choice for seeded tests).
+fastrand = "2.5.0"

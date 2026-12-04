@@ -1903,9 +1903,10 @@ fn a3() {
     c.until("x bound", || c.state(&x) == AgentState::Idle);
     // Its connection is the last one the runtime numbered: the highest that takes a frame.
     let conn = (1..64).rev().map(Conn).find(|k| c.rt.publish(*k, FromDaemon::More)).expect("a connection");
-    // From here the test reads nothing on it.
+    // From here the test reads nothing on it. The frame that found it is the first one it
+    // holds: the count starts at one.
     let end = Instant::now() + BOUND;
-    let mut sent = 0u64;
+    let mut sent = 1u64;
     while c.rt.publish(conn, FromDaemon::More) {
         sent += 1;
         assert!(Instant::now() < end, "the buffer never filled after {sent} frames");

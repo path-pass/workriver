@@ -1749,15 +1749,22 @@ the last part it needs. 21.3, 21.4 and 21.8 follow it: every slice has "written 
 **Rule 4. A read that pages is one snapshot with a position [one-way].** Every answer
 that is part of something longer is read in one view and says **where it was read up
 to**, in terms the next request can give back. Going on from a position never skips what
-was there. The reader goes on, one request in flight, **until an answer says it reached
-the end**: never "once". What it applies to:
+was there; in a conversation that is said of going back and going on together, since
+**going back gives the tail as it is now** (the live tail; chat.md 4 says it in the same
+words). A backward reading gives what is not placed now, then what is placed at or below
+`top`, the highest `pos` when the reading began. A message placed since the reading began
+is placed past `top`, so going back does not give it; going on from the `upto` held gives
+it, at its place. So going back alone can pass over a message that was there when the
+reading began, and going back together with going on from that `upto` passes over nothing.
+The reader goes on, one request in flight, **until an answer says it reached the end**:
+never "once". What it applies to:
 
 | Read | Its position, and what "the end" is |
 |---|---|
 | Every `{ items, next }` list (code.md 4.6) | `next`; none at the end. **A position names its list, its place (the project, the intent, the task, the conversation and thread) and the whole key of the row it was read up to, and what it was read under** (a conversation's page machine). **A position is only one the service gave**: it carries a tag, 128 bits of HMAC-SHA-256 under a key the daemon's process makes when it starts and holds in memory alone, so one a client made, however well formed and whatever row it names, is refused, and no state is kept per position. (The smaller of the two ways: checking a key against its list's rows cannot tell a forged reading's epoch or rank from a given one, since those change between pages by right. A position of an earlier start is refused too; its sessions ended with it.) **Its anchor is gone** when the row it names is no longer in its list's place (removed, as a whole content replaced by a sync can remove one, or moved to another place), read in the page's own view; a row still there at another key or in another state moved, and the reading goes on from the position. Given to another list or place, with its anchor gone, not one the service gave, or as bytes that are no position, it is the invalid-position refusal (422, `position.invalid`): never a restart, never a fault. **Every nested list that says `more` has its `next`**, which its own route takes (a task's evidence, findings and notes). A project's merge requests: its intent's rank, then the request's id. Live and closed agents are two lists (`state=live`, 200 a page; `state=closed`, 50 a page); a page of tasks holds 500 |
-| A conversation | **A position is two, one for each part of the order `read` has**: the `pos` reached among the placed, and the `ord` reached in the unplaced tail. Going on reads the placed past the first **and** the tail past the second. So a message placed ahead of one that was seen unplaced is read (the page held U unplaced; M is placed, then U after it: the placed part gives M and U, and U, known by its id, moves to its place), which no single cursor at "the newest seen" can do. A page says `older` and `newer`; no `newer` is the end |
+| A conversation | **A position going on through the order is two, one for each part of the order `read` has**: the `pos` reached among the placed, and the place reached in the unplaced tail; going on reads the placed past the first **and** the tail past the second. So a message placed ahead of one that was seen unplaced is read (the page held U unplaced; M is placed, then U after it: the placed part gives M and U, and U, known by its id, moves to its place), which no single cursor at "the newest seen" can do. **A position at the end is the `pos` reached and the last message that arrived on the reader's machine**: going on gives what arrived after it that is not placed or is placed at or below that `pos` (a body that came after its place), then the placed past it. **Catching up gives every message the reader has not been given, whatever order a message's body and its place came in**; the one repeat is a message seen unplaced that comes again at its place (chat.md 4). A page says `older` and `newer`; **`newer` only when more remains, so that no `newer` is the end**; and **every page says `upto`**, the forward position it was read up to, both parts. Catching up is a read after the `upto` held, then after each answer's `newer` until an answer has none, holding the last answer's `upto` (chat.md 4). `upto` is a position the service gave like any other (http/wire.rs): one of an earlier start is the invalid-position refusal, and the page then reads from the newest again. **A position is valid only for the content it was read from**: a whole content applied on the reader's machine ends every conversation position read before it (the invalid-position refusal; data.md 5.4's content epoch), and the page reads from the newest again |
 | A conversation around a message | **The message is in its page, wherever it is.** In the unplaced tail: the page around it in the tail's order, with the positions of both parts. Unreadable or elsewhere: "not here" |
-| Catching up (a tab shown again, a connection back, a gap) | Forward from the newest cursor held, page after page, until no `newer`. A notice during it makes one more read after it (14.3) |
+| Catching up (a tab shown again, a connection back, a gap) | Forward from the `upto` held, page after page, until no `newer`. A notice during it makes one more read after it (14.3) |
 | The unread rows | The mention index's own key: channel, thread, ordering machine, `pos`. So the order is **by conversation (a channel, then a thread), oldest first inside one**; no order across conversations by time, since clocks of different machines are not compared (README door 7). Section 7.2's "oldest first" holds for gates and approvals, and for messages inside a conversation (OPEN 10) |
 | An agent's output | `through`: the `seq` the read walked up to, **rows it left out included** (sidecar.md 7 says so; the reader on `next` returns rows only and `head` is a second query, so a stretch of frames at the end is passed twice or a row after it is lost). The reader returns it from the read's own snapshot. A position is of one file: given to another (the file was replaced) it is refused, and the page reads from the end |
 | The change stream | It has no position, so **every connection is a new subscription**: the service registers it, then sends its first event; the page, on every first event (the first connection and each one after a loss alike), reads every open view again and says again which agent's output it shows. A change committed while no connection was open is then read, whatever followed it |
@@ -2230,7 +2237,8 @@ a stand-in for the page's part, which P1 builds:
 `a_refusing_daemon_does_not_make_the_client_loop`;
 `the_limit_of_one_sign_in_is_per_start_of_the_daemon`;
 `only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in`;
-`closing_the_page_ends_what_it_was_waiting_for`; `a_burst_of_navigations_makes_no_threads`. Decision 146's first check:
+`closing_the_page_ends_what_it_was_waiting_for`; `a_burst_of_navigations_makes_no_threads`;
+`a_slow_sign_in_page_is_signed_in_once_it_is_the_document` (C2's second review). Decision 146's first check:
 `the_pane_is_a_second_view_of_the_window`. Measured in the window, by the report's method: memory after load and
 idle, and idle CPU (decision 148).
 
@@ -2240,7 +2248,8 @@ counter; each with its allowed call, which must arrive once, and its refused cal
 must arrive never.** `the_daemons_page_reaches_no_command` (it tries the call itself, not
 only looks for the interface); `only_the_bundled_terminal_document_reaches_the_pty` (another
 label, another bundled document, a frame, a redirect, a new window, a second start's
-arguments); `only_the_service_document_reaches_the_start`; `the_registered_commands_are_these_seven_and_the_capabilities_these_two`;
+arguments); `only_the_service_document_reaches_the_start`; `the_registered_commands_are_these_eight_and_the_capabilities_these_two`;
+`a_command_from_its_view_with_another_document_is_refused_by_its_handler`;
 `the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked` (the two views'
 real frames in the packaged window, a height past the window clamped);
 `the_terminal_view_navigates_nowhere`; `open_takes_no_program`; `the_client_listens_on_nothing`;
@@ -2248,7 +2257,14 @@ real frames in the packaged window, a height past the window clamped);
 under the marker and under an agent's token); `what_the_far_side_prints_changes_no_clipboard_opens_nothing_and_titles_nothing`
 (OSC 52, OSC 8, a title, from a script standing for an ssh's far side) beside
 `the_users_copy_and_paste_work`; `it_is_a_login_shell_with_a_terminal`; `resize_reaches_the_shell`;
-`the_shell_ends_with_the_client`; CJK input and paste, by hand.
+`the_shell_ends_with_the_client`; `an_input_methods_committed_text_reaches_the_shell` (the
+composition as AppKit gives it to the view); `the_page_view_has_no_screen_time_controller`
+(client.md 2). The packaged application is the `.app` built
+with the test feature, its executable given to the tests (`WR_DESKTOP_EXE`). Without a
+window: `tests/pty.rs` (the shell's handle, reaping, open and close in sequence, the
+environment without `SHELL`) and the document's `tests/terminal.test.mjs`. By hand: the input method's own candidate window,
+the system's Copy and Paste keys with the real pasteboard, and a drag of the handle with the
+mouse (client.md 4, "How these are tested").
 
 **C3** — on a clean account: the core alone runs the service and a browser opens the
 page; the client installs after it and opens the same page; each upgrades alone.

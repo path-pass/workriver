@@ -42,8 +42,9 @@ impl Store {
     /// Replaces this copy of another's stream by a whole content, in one transaction and
     /// without capture: the watermark; the check over the whole changeset; the delete of that
     /// owner's rows; the inserts, their change count checked, any conflict rolling back everything;
-    /// every derived table emptied ([`crate::Schema::with_derived`]); the stream's packets
-    /// dropped; the progress set to the watermark and based on the present schema. Like
+    /// every derived table emptied ([`crate::Schema::with_derived`]); the content epoch
+    /// advanced ([`crate::View::content_epoch`]); the derived tables derived anew
+    /// ([`crate::Part::derive`]); the stream's packets dropped; the progress set to the watermark and based on the present schema. Like
     /// [`Store::apply`], it does not bound what it is given.
     pub fn apply_whole(&self, w: &Whole, replace: Replace) -> Result<Commit> {
         self.apply_whole_with(w, replace, || Ok::<(), Error>(()))
@@ -103,6 +104,11 @@ impl Store {
         for d in self.derived.iter() {
             conn.execute(&format!("DELETE FROM main.\"{d}\""), [])?;
         }
+        // Every row of the stream came again, after the rest: the order rows came to this copy
+        // in, and their local rowids, are another epoch's, and what was derived is derived
+        // anew, in this unit.
+        local::advance_epoch(conn)?;
+        crate::store::derive(conn, &self.derive)?;
         let mut tables = checked.tables;
         tables.extend(deleted_tables);
         local::delete_packets(conn, &w.stream, i64::MAX)?;

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "terminal",
+  "description": "The bundled terminal document opens, reads, writes, resizes and closes the client's own pty, and sets the pane (client.md 4). It names the view 'terminal' alone, and no remote address: the daemon's page and the service view reach none of it.",
+  "local": true,
+  "windows": [],
+  "webviews": ["terminal"],
+  "permissions": ["allow-pty-open", "allow-pty-read", "allow-pty-write", "allow-pty-resize", "allow-pty-close", "allow-pane-set"]
+}

@@ -84,6 +84,8 @@ impl Store {
         }
         let checked = check_changeset(conn, &self.tables, &p.stream, &p.changeset, Mode::Increment)?;
         apply_changeset(conn, &checked, &p.stream, &p.changeset)?;
+        // What the parts derive from the rows it changed, in the same unit.
+        crate::store::derive(conn, &self.derive)?;
         // After the change, as a local write's lookup runs: the same rows give the same places.
         let rows = resolve(conn, &self.tables, &checked.tables, checked.rows);
         local::insert_packet(conn, p)?;

@@ -15,6 +15,7 @@ mod projects;
 pub mod session;
 mod shell;
 mod sidecar;
+mod todos;
 pub mod wire;
 
 use std::pin::Pin;
@@ -152,6 +153,7 @@ pub fn router(entry: Arc<Entry>) -> Router {
         .merge(session::routes())
         .merge(projects::routes())
         .merge(intents::routes())
+        .merge(todos::routes())
         .merge(agents::routes())
         .merge(chat::routes())
         .merge(changes::routes())

@@ -287,6 +287,44 @@ fn status_names_no_earlier_start_while_the_next_one_starts() {
     assert!(late["serving"] == serde_json::json!(true) && late["starting"] == serde_json::json!(false) && b != a, "{late}");
 }
 
+/// `status` never makes a start fail (client.md 3: the client asks for it while it starts the
+/// daemon): with two threads asking what a directory says of its daemon as fast as they can,
+/// before each start's claim and all through it, every start on a fresh directory serves; and
+/// while it serves, `status` says so.
+#[test]
+fn status_in_a_tight_loop_never_makes_a_start_fail() {
+    let tmp = TempDir::new().unwrap();
+    for n in 0..24 {
+        let base = tmp.path().join(n.to_string());
+        std::fs::create_dir(&base).unwrap();
+        let data = private(&base);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let askers: Vec<_> = (0..2)
+            .map(|_| {
+                let (data, stop) = (data.clone(), Arc::clone(&stop));
+                std::thread::spawn(move || {
+                    let mut asked = 0u64;
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        // The directory may not be there yet, or be being made.
+                        let _ = workriver::dev::user::daemon(&data);
+                        asked += 1;
+                    }
+                    asked
+                })
+            })
+            .collect();
+        // Asked before the start's claim as well as during it.
+        std::thread::sleep(Duration::from_millis(20));
+        let served = Serve::start(&data);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let asked: u64 = askers.into_iter().map(|a| a.join().unwrap()).sum();
+        let served = served.unwrap_or_else(|e| panic!("start {n} failed while status was asked {asked} times: {e}"));
+        assert!(matches!(workriver::dev::user::daemon(&data).unwrap(), workriver::dev::user::Daemon::Serving { port, .. } if port == served.port));
+        served.end();
+        assert_eq!(workriver::dev::user::daemon(&data).unwrap(), workriver::dev::user::Daemon::None);
+    }
+}
+
 #[test]
 fn a_new_directory_takes_the_page_machines_role() {
     let tmp = TempDir::new().unwrap();
@@ -590,6 +628,165 @@ fn the_comparison_of_two_runs_sees_one_changed_value_of_any_synced_table() {
     assert_ne!(after, generated(&data));
 }
 
+/// What [`earlier_rows`] leaves out: the kinds of records the generator came to write after
+/// the rows it pins were made, and the columns added since. A slice that adds a kind adds
+/// its rows here (a whole table, or a filter on a table that existed) and its new columns;
+/// the pinned digests never change.
+const LATER_TABLES: &[&str] = &["todo"];
+const LATER_COLUMNS: &[(&str, &str)] = &[("intent", "size")];
+const LATER_ROWS: &[(&str, &str)] = &[
+    // A started to-do's draft, its record card and the card's place in the order.
+    ("intent", "id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)"),
+    ("message", "record_kind IS NOT 'todo'"),
+    ("chat_order", "message_id NOT IN (SELECT id FROM message WHERE record_kind = 'todo')"),
+];
+
+/// A digest of each synced table's rows (and of each output file's tables, by agent) of a
+/// data directory, leaving out what [`LATER_TABLES`], [`LATER_COLUMNS`] and [`LATER_ROWS`]
+/// name: the rows a profile had before those kinds were generated. The directory's path is
+/// written `<data>`.
+fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
+    use sha2::{Digest, Sha256};
+    let at = data.components().collect::<PathBuf>().display().to_string();
+    let digest = |c: &rusqlite::Connection, t: &str| -> String {
+        let cols: Vec<String> = c
+            .prepare(&format!("SELECT name FROM pragma_table_info('{t}') ORDER BY cid"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|n: &String| !LATER_COLUMNS.contains(&(t, n.as_str())))
+            .collect();
+        let filter: Vec<&str> = LATER_ROWS.iter().filter(|(x, _)| *x == t).map(|(_, f)| *f).collect();
+        let filter = if filter.is_empty() { String::new() } else { format!(" WHERE {}", filter.join(" AND ")) };
+        let list = cols.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+        let mut st = c.prepare(&format!("SELECT {list} FROM \"{t}\"{filter}")).unwrap();
+        let mut rows: Vec<Vec<u8>> = st
+            .query_map([], |r| {
+                let mut b = Vec::new();
+                for i in 0..cols.len() {
+                    let (tag, bytes): (u8, Vec<u8>) = match r.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Null => (0, Vec::new()),
+                        rusqlite::types::ValueRef::Integer(v) => (1, v.to_be_bytes().to_vec()),
+                        rusqlite::types::ValueRef::Real(v) => (2, v.to_bits().to_be_bytes().to_vec()),
+                        rusqlite::types::ValueRef::Text(v) => (3, String::from_utf8_lossy(v).replace(&at, "<data>").into_bytes()),
+                        rusqlite::types::ValueRef::Blob(v) => (4, v.to_vec()),
+                    };
+                    b.push(tag);
+                    b.extend((bytes.len() as u64).to_be_bytes());
+                    b.extend(bytes);
+                }
+                Ok(b)
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        rows.sort();
+        let mut h = Sha256::new();
+        h.update(cols.join(",").as_bytes());
+        for r in &rows {
+            h.update((r.len() as u64).to_be_bytes());
+            h.update(r);
+        }
+        format!("{} {}", rows.len(), h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>())
+    };
+    let mut out = BTreeMap::new();
+    let c = peek(data);
+    let synced: Vec<String> = c
+        .prepare("SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'owner') ORDER BY m.name")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for t in synced.iter().filter(|t| !LATER_TABLES.contains(&t.as_str())) {
+        out.insert(format!("store/{t}"), digest(&c, t));
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("agents")).unwrap().map(|e| e.unwrap().path().join("output.sqlite")).collect();
+    files.sort();
+    for f in files {
+        let c = rusqlite::Connection::open_with_flags(&f, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        // `meta` holds the file's own identity, random: not a row of the output.
+        let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'meta' ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        let name = f.parent().unwrap().file_name().unwrap().to_string_lossy().to_string();
+        for t in tables {
+            out.insert(format!("file/{name}/{t}"), digest(&c, &t));
+        }
+    }
+    out
+}
+
+
+/// The rows of `demo` seed 17 as the generator wrote them before it wrote to-dos (at
+/// 4a86edf): [`earlier_rows`]' digest of each table and output file, by this same function
+/// run on that tree.
+const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
+    ("file/019b76df-1027-7006-9c85-649b41efeb30/action", "5 9ad79003ad24aed70514d64485db0b3fca6ddeeea7e7eb94842d0ab56aaa3c92"),
+    ("file/019b76df-1027-7006-9c85-649b41efeb30/event", "77 cd64947a31a9a10306555b09a89d016d17c5129dba7a0d53025edfbe64c898f7"),
+    ("file/019b76df-1027-7006-9c85-649b41efeb30/sqlite_sequence", "1 4e387af2c336d47abd9f4c58c9182cd7b89b5a0b204606c886494fcb0a004d23"),
+    ("file/019b76e3-5ea2-7008-b8fc-45bd26158ada/action", "5 9a9700a3d2941df12857cec3607b6be55fee088dc8169a95e36d4a625c89ddbb"),
+    ("file/019b76e3-5ea2-7008-b8fc-45bd26158ada/event", "75 cc215c291525b3231455ac318b15809837a9f8bb5d34351ce8a45e820de3d7b6"),
+    ("file/019b76e3-5ea2-7008-b8fc-45bd26158ada/sqlite_sequence", "1 0efaa76dc465553484f06a0dfcf52ed8f455fac0614b72cf7180763348ab90b7"),
+    ("file/019b7724-5759-7002-9d04-e3fc8a498873/action", "7 41f0081d18d0e05662a6e6d710e63f407f4225caa614a7a940fbc1e951510d45"),
+    ("file/019b7724-5759-7002-9d04-e3fc8a498873/event", "91 9f3af0751f17dd0f7e8d733766f305d011f26c3345fc9d2099b4a9f79941985f"),
+    ("file/019b7724-5759-7002-9d04-e3fc8a498873/sqlite_sequence", "1 a76b6616087b4e6e3e5a40b890f675fa090290bf82cb44576e6d58ebea248e6c"),
+    ("file/019b888c-5e60-7002-88fc-e62ab679dc35/action", "8 e51e9bf6946e58f7bc6a873716f4f2c906c28640364305d40adbc15dca826d21"),
+    ("file/019b888c-5e60-7002-88fc-e62ab679dc35/event", "118 27c4aae16913358d3596a558044e3e018f65e69341a2a3a76ba4057e3f0350fc"),
+    ("file/019b888c-5e60-7002-88fc-e62ab679dc35/sqlite_sequence", "1 5eb1bf3c7e2be8a7381095e4512f00c32014e9c7d80470ada69cfa398d8fd1b9"),
+    ("file/019b888c-5e60-7006-a71d-5e55cf691525/action", "5 557b32ae94be9f915c9ece3543f713df37c99e78d621955d129346f0824ceaed"),
+    ("file/019b888c-5e60-7006-a71d-5e55cf691525/event", "80 fe87dc22674789c7c57470804623ff9c635838fe0d5a9846ea33f37eb1fd4135"),
+    ("file/019b888c-5e60-7006-a71d-5e55cf691525/sqlite_sequence", "1 164ae874403ec54898a3e4632b2437b6fbb607b2605c6c43d13e327a96ca1a0b"),
+    ("file/019b9164-84d9-7002-8ba7-be66fd6d3d9e/action", "8 d0246e3b2f0ec84c9c2515c650978d93779879028b112d3e6fd02c800a81cd2b"),
+    ("file/019b9164-84d9-7002-8ba7-be66fd6d3d9e/event", "121 d1e83ac52169c1acf4f29f103aaa35c670a987d6e328ca2bc3161910043682eb"),
+    ("file/019b9164-84d9-7002-8ba7-be66fd6d3d9e/sqlite_sequence", "1 0539f31744736ebd8002e61b7ab5318c0b1872ac87d7e308150e8760576279d7"),
+    ("file/019b9164-84d9-7006-a657-dd100db356f6/action", "5 95238511ec5cb54a4edebd09ebd7f533a567a1f63eac71a0c4e225cd2469ea9b"),
+    ("file/019b9164-84d9-7006-a657-dd100db356f6/event", "78 0e042a27726bb057bb46a450b7531077da6470f49c5c0da4468159ead531ca04"),
+    ("file/019b9164-84d9-7006-a657-dd100db356f6/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
+    ("store/agent", "30 d76756860f3cb35d84c7681cd51bcdcb69353016b6b48bf05cada7f107f6421b"),
+    ("store/chat_order", "400 952112e363922ff1739dbd99f5e74690fd429ac9e21e5077121ff2968af7b406"),
+    ("store/chat_read", "2 5546d4e50984ba0313e88ad9afa56facdbffb79652ab7e17ad78f0962f26af96"),
+    ("store/counter", "3 1e16989375c0bd56cc8042530abe920052d15be6fff2487a056d7b9b140e13a4"),
+    ("store/delivery", "155 820a9363b888549361838c71f084d76a2e7f64b4bd1e5a39e679a9e539173e76"),
+    ("store/delivery_attempt", "0 b874ab03a84f31a14fd2b9edef5929b73af4db777eca364c575869bc60846564"),
+    ("store/delivery_seen", "3 a12134cd203c0fbcf9eb48c2f2cdd8e00eb6abe69a77587c0426050c89b40817"),
+    ("store/evidence", "16 b8eabb075570df113c87a174a3115b1bf8f8e33b0a906e8ea7d296c1787df362"),
+    ("store/finding", "50 b88f3f337379a32e88fe99bd93e77b28e9c3ed139377e7b78b7c98a2ddc92913"),
+    ("store/hub", "1 d3e7f300e6c3328eb35505ec90eae46d0334995e926a8861b0ce07a174af2145"),
+    ("store/intent", "8 0cd880d28aef24cccf147bfb04df344b03907efa5ed366c9dfd950926cecce57"),
+    ("store/line", "14 544561f08c72977280948e6356c40edad69d58abc0c74e791e44b7a38d7a9423"),
+    ("store/machine", "2 85865b680d1463f7f7ba935e34e9a4356456ad65172b2ea7287e1abdbd2cef07"),
+    ("store/machine_harness", "0 39b868d46a8d660cf7d9b92e5e10a73326f1dbfec1b994e634554bb45e786d3d"),
+    ("store/merge", "4 959c78dedb011cdd53913fa7a0c7a179695b57d07a4a51b455fae0c9292391af"),
+    ("store/merge_request", "4 8f19b2038abc92d0d239f21744504f115f83bd49f2bdc771ec1e30729d6c5c7d"),
+    ("store/merge_result", "4 476289c911696b625eb7d993d5709bc9c73943ce6083f459df9cea180056923b"),
+    ("store/message", "400 911807d755a4664200307fd5bf6da6930234b490a37e35b64453e9aef1a80075"),
+    ("store/note", "0 df4d546d31418fc94545cdadce8fde450a536ebcd0027bd2b72171417fef7359"),
+    ("store/project", "2 c15735a6a3fbf11ba4a81fc646d61a56162fdfe4a94e0f2028da893ec6b46d8b"),
+    ("store/project_machine", "0 8ed4cff40eeddf5051e1a558568a1b17968d1fe993de0b3732ce6dc6f20065c7"),
+    ("store/reminder", "0 23ccd2ce88b0c112bc591c02a555790367016b7ee1b7e649401aaf643ace0fdf"),
+    ("store/repository", "5 02737d904b949f340628b7f3fa55edb2ec6fe4b1b1f91a379a7a8e2706aa7652"),
+    ("store/task", "60 c777a4358564bac68f56a94c95b01e2f3a1e876cbc231d8abba8d7910ff15bcc"),
+    ("store/task_dep", "28 a43394a23e116853853287dab306dfa073278acfd0e60bf558eb7d752efca092"),
+    ("store/team", "6 7e5305e56b5fb6c3020d006615614ad7765eb2a702f6a179dfc4e9b8e525740d"),
+];
+
+/// A kind added to the generator moves no row of the kinds before it (the module's rule):
+/// `demo` seed 17 has the rows it had before the to-dos, beside the to-dos' own.
+#[test]
+fn a_kind_added_to_the_generator_moves_no_earlier_row() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 17);
+    let now = earlier_rows(&data);
+    let before: BTreeMap<String, String> = DEMO_17_BEFORE_TODOS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let differ: Vec<String> = before.keys().chain(now.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|k| before.get(*k) != now.get(*k)).map(|k| format!("{k}: {:?} then, {:?} now", before.get(k), now.get(k))).collect();
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+    // The to-dos are there beside them, with their drafts and cards.
+    let c = peek(&data);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM todo"), 9);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'"), 2);
+}
+
 /// The shapes perf.md 1 asks of a profile, for A0's tables: the one check of a profile's
 /// shape, given the numbers to meet.
 struct Shape {
@@ -613,6 +810,8 @@ struct Shape {
     needing_you: usize,
     /// Lines, tasks and findings of the largest intent.
     large: Option<(usize, usize, usize)>,
+    /// The to-dos: open, archived, started.
+    todos: (usize, usize, usize),
     /// The days from the first message to the last, at most.
     days: u64,
 }
@@ -636,6 +835,8 @@ const YEAR: Shape = Shape {
     live_agents: 200,
     needing_you: 30,
     large: Some((120, 1500, 4000)),
+    // perf.md names none: the generator's own numbers (profile.rs).
+    todos: (120, 60, 20),
     // 26 times today's two weeks.
     days: 364,
 };
@@ -664,6 +865,7 @@ impl Shape {
             live_agents: p.live_agents,
             needing_you: p.needing_you,
             large: p.large,
+            todos: (p.open_todos, p.archived_todos, p.started_todos),
             days: p.days,
         }
     }
@@ -677,11 +879,15 @@ fn has_shape(data: &Path, want: &Shape) {
     // The counts.
     assert_eq!(n("SELECT COUNT(*) FROM project"), want.projects);
     assert_eq!(n("SELECT COUNT(*) FROM machine"), want.machines);
-    assert_eq!(n("SELECT COUNT(*) FROM intent"), want.intents);
+    // The intents and messages perf.md counts; a started to-do's draft and card come beside
+    // them (`todos` below).
+    assert_eq!(n("SELECT COUNT(*) FROM intent"), want.intents + want.todos.2);
+    assert_eq!(n("SELECT COUNT(*) FROM intent WHERE id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)"), want.intents);
     assert_eq!(n("SELECT COUNT(*) FROM line"), want.lines);
     assert_eq!(n("SELECT COUNT(*) FROM task"), want.tasks);
     assert_eq!(n("SELECT COUNT(*) FROM finding"), want.findings);
-    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages);
+    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2);
+    assert_eq!(n("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo'"), want.messages);
     assert_eq!(n("SELECT COUNT(*) FROM agent"), want.agents);
     // Long channels and threads, the longest first.
     let (more, over) = want.channels_over;
@@ -713,6 +919,12 @@ fn has_shape(data: &Path, want: &Shape) {
             .unwrap();
         assert_eq!((have.0 as usize, have.1 as usize, have.2 as usize), large);
     }
+    // The to-dos in each state; a started one names a draft of its title, with its card.
+    let todos = (n("SELECT COUNT(*) FROM todo WHERE state = 'open'"), n("SELECT COUNT(*) FROM todo WHERE state = 'archived'"), n("SELECT COUNT(*) FROM todo WHERE state = 'started'"));
+    assert_eq!(todos, want.todos);
+    let begun = n("SELECT COUNT(*) FROM todo t JOIN intent i ON i.id = t.intent_id AND i.title = t.title AND i.state = 'draft' AND i.size IS t.size
+                   WHERE t.state = 'started' AND EXISTS (SELECT 1 FROM message m WHERE m.record_kind = 'todo' AND m.record_id = t.id AND coalesce(m.intent_id, '') = '')");
+    assert_eq!(begun, want.todos.2);
     has_days(data, want.days);
 }
 
@@ -745,6 +957,26 @@ fn seed_year_scaled_down_has_perfs_shapes() {
     let data = tmp.path().join("year-10");
     seed(&data, "year/10", 1);
     has_shape(&data, &Shape::declared(&profile::named("year/10").unwrap()));
+}
+
+/// The demo's to-dos, for the page: some in each state, sizes on to-dos and intents, a
+/// restored one among the open ones, the order not the order they were added in.
+#[test]
+fn the_demo_has_to_dos_in_each_state_and_sizes() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let c = peek(&data);
+    let n = |sql: &str| one::<i64>(&c, sql);
+    for (state, want) in [("open", 5), ("archived", 2), ("started", 2)] {
+        assert_eq!(n(&format!("SELECT COUNT(*) FROM todo WHERE state = '{state}'")), want, "{state}");
+    }
+    assert!(n("SELECT COUNT(DISTINCT project_id) FROM todo WHERE state = 'open'") >= 2, "in every project");
+    assert!(n("SELECT COUNT(DISTINCT size) FROM todo") == 3 && n("SELECT COUNT(*) FROM todo WHERE size IS NULL") > 0, "every size, and none");
+    assert!(n("SELECT COUNT(DISTINCT size) FROM intent") == 3 && n("SELECT COUNT(*) FROM intent WHERE size IS NULL") > 0, "every size, and none");
+    assert!(n("SELECT COUNT(*) FROM todo WHERE added_by = 'human'") > 0 && n("SELECT COUNT(*) FROM todo WHERE added_by <> 'human'") > 0, "by the user and by a manager");
+    // Restored: open, last written after a later one was added.
+    assert!(n("SELECT COUNT(*) FROM todo t WHERE t.state = 'open' AND EXISTS (SELECT 1 FROM todo u WHERE u.created_at > t.created_at AND u.rank < t.rank AND u.project_id = t.project_id AND u.state = 'open')") > 0, "an order that is not the order of adding");
 }
 
 #[test]
@@ -805,7 +1037,7 @@ fn every_seeded_row_is_in_its_writers_stream() {
             "message",
             format!(
                 "CASE WHEN x.author = 'human' THEN 'hub'
-                      WHEN x.author = 'system' THEN CASE WHEN x.record_kind IN ('merge', 'intent', '') THEN 'hub' ELSE {team} END
+                      WHEN x.author = 'system' THEN CASE WHEN x.record_kind IN ('merge', 'intent', 'todo', '') THEN 'hub' ELSE {team} END
                       ELSE (SELECT CASE WHEN a.role = 'manager' THEN 'hub' ELSE a.owner END FROM agent a WHERE a.id = x.author) END"
             ),
         ),
@@ -1163,4 +1395,279 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
     assert!(workriver::dev::claim(&link).is_err(), "a lock that is a link was taken");
     assert!(!link.join("elsewhere").exists(), "what the link names was made");
     assert!(!link.join("machine").exists(), "the machine was written");
+}
+
+/// A3a's measurement (page.md 21.3, 21.7): chat's reads on the longest channel of a seeded
+/// directory, each the median of 7 runs in one process: the first page, a page around a
+/// message in the middle, catching up 1,000 newer by `read_after`, catching up with nothing
+/// new, the user's unread rows, and a page of long threads (page.md 21.2 item 1): the
+/// longest thread's root and twenty roots of 320 placed replies each, with their counts. The
+/// profile gives each long thread its own intent, so that page is made for the measurement,
+/// last, on the directory itself: the twenty roots and their replies are written into the
+/// longest thread's channel right after its root, and the page is read around that root.
+/// Then the review's two schedules (60,000 order rows whose bodies have not come) and the
+/// record derived anew, as a whole content derives it. `A3A_SEEDED` names a seeded directory to read and change so (it gets the
+/// user's standing token); without it `year/10` is seeded into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
+/// workriver --test dev -- --ignored --nocapture chats_reads_on_the_longest_channel`.
+#[test]
+#[ignore = "a measurement: run in a release build (see the comment)"]
+fn chats_reads_on_the_longest_channel() {
+    use workriver_chat::{Cursor, Scope, Within};
+    let tmp = TempDir::new().unwrap();
+    let data = match std::env::var_os("A3A_SEEDED") {
+        Some(d) => PathBuf::from(d),
+        None => {
+            let d = tmp.path().join("year-10");
+            seed(&d, "year/10", 1);
+            d
+        }
+    };
+    let c = peek(&data);
+    let longest: String = one(&c, "SELECT intent_id FROM chat_order WHERE intent_id <> '' AND thread_root = '' GROUP BY intent_id ORDER BY COUNT(*) DESC LIMIT 1");
+    let messages: i64 = c.query_row("SELECT count(*) FROM message WHERE intent_id = ?1", [&longest], |r| r.get(0)).unwrap();
+    let main: i64 = c.query_row("SELECT count(*) FROM chat_order WHERE intent_id = ?1 AND thread_root = ''", [&longest], |r| r.get(0)).unwrap();
+    let (thread_root, replies): (String, i64) = c.query_row("SELECT thread_root, count(*) FROM chat_order WHERE thread_root <> '' GROUP BY thread_root ORDER BY 2 DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    let thread_intent: String = c.query_row("SELECT intent_id FROM message WHERE id = ?1", [&thread_root], |r| r.get(0)).unwrap();
+    drop(c);
+    let (me, b) = open(&data);
+    let facts = TestFacts::default();
+    let user = user(&b, &me, &facts);
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let scope: Scope = b.read(|v| Ok::<_, workriver_unit::Fault>(access::chat::scope(&*b, v, &user.principal(v).unwrap()).unwrap())).unwrap();
+    let hub = scope.hub.clone();
+    let place = Place { channel: Channel::Intent(IntentId::parse(&longest).unwrap()), root: None };
+    let median = |f: &dyn Fn() -> usize| -> (Duration, usize) {
+        let mut runs: Vec<(Duration, usize)> = (0..7)
+            .map(|_| {
+                let t = Instant::now();
+                let n = f();
+                (t.elapsed(), n)
+            })
+            .collect();
+        runs.sort();
+        runs[3]
+    };
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    eprintln!("longest channel: {messages} messages, {main} on its main line; longest thread: {replies} replies");
+    let first = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("first page (read from the newest, 50): {:?} for {} messages", first.0, first.1);
+    let middle: workriver_chat::MessageId = b
+        .read(|v| {
+            let mut p = chat.read(v, &scope, place.clone(), None, 200, hub.clone())?;
+            for _ in 0..(main / 2 / 200) {
+                p = chat.read(v, &scope, place.clone(), p.older.clone(), 200, hub.clone())?;
+            }
+            Ok::<_, workriver_chat::Error>(p.messages[0].id.clone())
+        })
+        .unwrap();
+    let around = median(&|| read(&|v| Ok(chat.read_around(v, &scope, place.clone(), middle.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("around a message in the middle (50): {:?} for {} messages", around.0, around.1);
+    // 1,000 back from the newest, then forward to the end, 50 a page.
+    let from = b
+        .read(|v| {
+            let mut p = chat.read(v, &scope, place.clone(), None, 200, hub.clone())?;
+            for _ in 0..4 {
+                p = chat.read(v, &scope, place.clone(), p.older.clone(), 200, hub.clone())?;
+            }
+            Ok::<_, workriver_chat::Error>(chat.read_around(v, &scope, place.clone(), p.messages[0].id.clone(), 1, hub.clone())?.upto)
+        })
+        .unwrap();
+    let pages = std::cell::Cell::new(0);
+    let slowest = std::cell::Cell::new(Duration::ZERO);
+    let catch = median(&|| {
+        let mut seen = 0;
+        let mut at = from.clone();
+        let mut n = 0;
+        loop {
+            let t = Instant::now();
+            let p = b.read(|v| chat.read_after(v, &scope, place.clone(), at.clone(), 50, hub.clone())).unwrap();
+            slowest.set(slowest.get().max(t.elapsed()));
+            seen += p.messages.len();
+            n += 1;
+            match p.newer {
+                Some(c) => at = c,
+                None => break,
+            }
+        }
+        pages.set(n);
+        seen
+    });
+    eprintln!("catching up {} newer: {:?} in {} pages of 50 ({:?} a page, the slowest {:?})", catch.1, catch.0, pages.get(), catch.0 / pages.get(), slowest.get());
+    let upto = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1, hub.clone())?.upto)).unwrap();
+    let at_end = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), upto.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("catching up with nothing new (after the first page's upto): {:?}", at_end.0);
+    for (what, within) in [("all", Within::All), ("the longest channel", Within::Place(place.clone()))] {
+        let rows = median(&|| read(&|v| Ok(chat.unread_messages(v, &scope, within.clone(), None, 50, hub.clone())?.messages.len())));
+        eprintln!("unread rows, first page of 50, {what}: {:?} for {} rows", rows.0, rows.1);
+    }
+    // The longest thread: its newest page, then all of it forward from its root.
+    let root = workriver_chat::MessageId::parse(&thread_root).unwrap();
+    let thread = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: Some(root.clone()) };
+    let newest = median(&|| read(&|v| Ok(chat.read(v, &scope, thread.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("the longest thread, its newest page (50): {:?} for {} messages", newest.0, newest.1);
+    let whole = median(&|| {
+        read(&|v| {
+            let mut p = chat.read_around(v, &scope, thread.clone(), root.clone(), 50, hub.clone())?;
+            let mut seen = p.messages.len();
+            while let Some(at) = p.newer.clone() {
+                p = chat.read_after(v, &scope, thread.clone(), at, 50, hub.clone())?;
+                seen += p.messages.len();
+            }
+            Ok(seen)
+        })
+    });
+    eprintln!("the longest thread forward from its root, 50 a page: {:?} for {} messages", whole.0, whole.1);
+    // The review's worst cases (chat.md 4: each read a seek and the page), with positions
+    // written as the service writes them: a page back from a tail position of a reading that
+    // began when only 1 was placed, and a page forward from the channel's first arrival at
+    // `pos` 1, through the order and at the end (every later message came placed past it).
+    let hex = |plain: String| plain.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let epoch = b.read(|v| v.content_epoch()).unwrap();
+    let (first_at, first_id, newest_id, newest_at): (i64, String, String, String) = {
+        let c = peek(&data);
+        let (a, i): (i64, String) = c.query_row("SELECT rowid, id FROM message WHERE intent_id = ?1 AND thread_root IS NULL ORDER BY rowid LIMIT 1", [&longest], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (n, t): (String, String) = c.query_row("SELECT id, created_at FROM message WHERE intent_id = ?1 AND thread_root IS NULL ORDER BY rowid DESC LIMIT 1", [&longest], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        (a, i, n, t)
+    };
+    let old_top = Cursor::from_text(&hex(format!("{epoch}|r|1|{newest_id}|{newest_at}"))).unwrap();
+    let back_old = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), Some(old_top.clone()), 50, hub.clone())?.messages.len())));
+    eprintln!("worst case: a page back from a tail position whose reading began with 1 placed (50): {:?} for {} messages", back_old.0, back_old.1);
+    for (what, mark) in [("through the order", format!("a|1|{first_at}.{first_id}|-")), ("at the end", format!("n|1|{first_at}.{first_id}"))] {
+        let at = Cursor::from_text(&hex(format!("{epoch}|{mark}"))).unwrap();
+        let late = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), at.clone(), 50, hub.clone())?.messages.len())));
+        eprintln!("worst case: a page forward from the first arrival at pos 1, {what} (50): {:?} for {} messages", late.0, late.1);
+    }
+    // The page of long threads, on the store opened again after it is written (chat looks at
+    // what came when it opens, as it does in the unit that writes).
+    drop(chat);
+    drop(b);
+    long_threads_beside(&data, &thread_root, 20, 320);
+    let (_, b) = open(&data);
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let thread_place = Place { channel: Channel::Intent(IntentId::parse(&thread_intent).unwrap()), root: None };
+    let page = median(&|| {
+        b.read(|v| {
+            let p = chat.read_around(v, &scope, thread_place.clone(), root.clone(), 50, hub.clone())?;
+            let counts: Vec<u32> = p.messages.iter().filter_map(|m| m.replies).filter(|&n| n > 0).collect();
+            assert_eq!(counts.iter().filter(|&&n| n == 320).count(), 20, "twenty of 320 on the page: {counts:?}");
+            assert!(counts.contains(&(replies as u32)), "the longest thread's root: {counts:?}");
+            Ok::<_, workriver_chat::Error>(counts.iter().sum::<u32>() as usize)
+        })
+        .unwrap()
+    });
+    eprintln!("a page around the longest thread's root, with twenty of 320 after it (50): {:?}, {} replies counted", page.0, page.1);
+    // The review's two schedules: the ordering machine's stream came whole before the other
+    // stream's bodies, so 60,000 order rows lie past the channel's top with no message here.
+    // The newest page goes back past them, and the page forward from the `upto` read before
+    // them goes on past them to the end: each seeks what it can show (chat.md 4).
+    let before = b.read(|v| Ok::<_, workriver_chat::Error>(chat.read(v, &scope, place.clone(), None, 1, hub.clone())?.upto)).unwrap();
+    drop(chat);
+    drop(b);
+    let t = Instant::now();
+    orders_without_bodies(&data, &longest, 60_000);
+    let (_, b) = open(&data);
+    eprintln!("60,000 order rows without their bodies written and noted at the open: {:?}", t.elapsed());
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    let newest = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("bodies behind 60,000 orders: the newest page (50): {:?} for {} messages", newest.0, newest.1);
+    let onward = median(&|| read(&|v| Ok(chat.read_after(v, &scope, place.clone(), before.clone(), 50, hub.clone())?.messages.len())));
+    eprintln!("bodies behind 60,000 orders: forward from the upto read before them (50): {:?} for {} messages", onward.0, onward.1);
+    // The worst case of a whole content: the record emptied and derived anew from every
+    // message, which a whole content's unit does (here: emptied, then the open's derive step),
+    // and the newest page right after it.
+    drop(chat);
+    drop(b);
+    {
+        let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+        w.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_placed; DELETE FROM chat_noted;").unwrap();
+    }
+    let t = Instant::now();
+    let (_, b) = open(&data);
+    eprintln!("worst case: the record derived anew from every message (an open after it was emptied): {:?}", t.elapsed());
+    let b = Arc::new(b);
+    let chat = Chat::new(Arc::clone(&b), |b: &Sqlite, v: &workriver_store::View<'_>, i: &IntentId| workriver::work::team_of(b, v, i));
+    let read = |f: &dyn Fn(&workriver_store::View<'_>) -> workriver_chat::Result<usize>| -> usize { b.read(|v| f(v)).unwrap() };
+    let after = median(&|| read(&|v| Ok(chat.read(v, &scope, place.clone(), None, 50, hub.clone())?.messages.len())));
+    eprintln!("worst case: the newest page right after the record was derived anew (50): {:?} for {} messages", after.0, after.1);
+}
+
+/// Writes `roots` roots of `each` placed replies into the channel of the thread `root`, by
+/// the orderer that placed it, right after `root` on the main line: every row of the channel
+/// above `root` moves up by `roots`, so the order stays whole. The replies go after the
+/// channel's last row.
+fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
+    let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    // A directory measured before has them.
+    if w.query_row("SELECT EXISTS (SELECT 1 FROM message WHERE id LIKE '0193ffff-%')", [], |r| r.get(0)).unwrap() {
+        return;
+    }
+    w.execute_batch("BEGIN").unwrap();
+    let (at, top): (i64, i64) = w
+        .query_row(
+            "SELECT r.pos, (SELECT max(o.pos) FROM chat_order o WHERE o.project_id = r.project_id AND o.intent_id = r.intent_id AND o.owner = r.owner)
+               FROM chat_order r WHERE r.message_id = ?1 AND r.thread_root = ''",
+            [root],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    w.execute(
+        "UPDATE chat_order SET pos = pos + ?2
+          WHERE pos > ?3 AND (project_id, intent_id, owner) = (SELECT project_id, intent_id, owner FROM chat_order WHERE message_id = ?1 AND thread_root = '')",
+        rusqlite::params![root, roots, at],
+    )
+    .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?2)
+         INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text)
+         SELECT printf('0193ffff-0000-7000-8000-%012d', n), m.owner, m.created_at, m.project_id, m.intent_id, NULL, m.author, m.kind, 'a long thread'
+           FROM message m, k WHERE m.id = ?1",
+        rusqlite::params![root, roots],
+    )
+    .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?2), j(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM j WHERE n < ?3)
+         INSERT INTO message(id, owner, created_at, project_id, intent_id, thread_root, author, kind, text)
+         SELECT printf('0193ffff-0000-7000-9000-%06x%06x', k.n, j.n), m.owner, m.created_at, m.project_id, m.intent_id,
+                printf('0193ffff-0000-7000-8000-%012d', k.n), m.author, m.kind, 'a reply'
+           FROM message m, k, j WHERE m.id = ?1",
+        rusqlite::params![root, roots, each],
+    )
+    .unwrap();
+    // The roots at `at` + 1 to `at` + `roots`; the replies after the channel's last row, in the
+    // order they were written.
+    w.execute(
+        "INSERT INTO chat_order(message_id, owner, created_at, project_id, intent_id, thread_root, pos, at_human)
+         SELECT m.id, r.owner, m.created_at, r.project_id, r.intent_id, coalesce(m.thread_root, ''),
+                CASE WHEN m.thread_root IS NULL THEN ?2 + CAST(substr(m.id, 25) AS INTEGER)
+                     ELSE ?3 + ?4 + row_number() OVER (PARTITION BY m.thread_root IS NULL ORDER BY m.rowid) END, 0
+           FROM message m, chat_order r WHERE r.message_id = ?1 AND r.thread_root = '' AND m.id LIKE '0193ffff-%'",
+        rusqlite::params![root, at, top, roots],
+    )
+    .unwrap();
+    // The rows above `root` moved in place, which no unit does (an order row is written once):
+    // chat's derived record is emptied, as a whole content empties it, and the next open
+    // derives it anew.
+    w.execute_batch("DELETE FROM chat_unplaced; DELETE FROM chat_late; DELETE FROM chat_placed; DELETE FROM chat_noted; COMMIT").unwrap();
+}
+
+/// Writes `n` order rows of the longest channel's orderer past its highest `pos`, whose
+/// messages are not here: the ordering machine's stream came whole before the other stream's
+/// bodies (the review's two schedules). Answers the highest `pos` before them.
+fn orders_without_bodies(data: &Path, intent: &str, n: u32) -> i64 {
+    let w = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    let (top, owner, project): (i64, String, String) = w
+        .query_row("SELECT pos, owner, project_id FROM chat_order WHERE intent_id = ?1 ORDER BY pos DESC LIMIT 1", [intent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    w.execute(
+        "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < ?5)
+         INSERT INTO chat_order(message_id, owner, created_at, project_id, intent_id, thread_root, pos, at_human)
+         SELECT printf('0193fffe-0000-7000-8000-%012d', n), ?2, '2026-12-31T00:00:00.000Z', ?3, ?1, '', ?4 + n, 0 FROM k",
+        rusqlite::params![intent, owner, project, top, n],
+    )
+    .unwrap();
+    top
 }

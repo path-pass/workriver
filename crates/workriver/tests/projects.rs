@@ -10,6 +10,7 @@ use std::path::Path;
 use node::*;
 use workriver::access::{BlindTask, Caller, Error, Role};
 use workriver::ids::{Fresh, IntentId, ProjectId, RepositoryId, TaskId, TodoId};
+use workriver::projects::TodoStarts;
 use workriver::projects::{self, *};
 use workriver_store::Sqlite;
 use workriver_unit::{Backend, Fault};
@@ -51,6 +52,7 @@ struct World {
     /// An intent of `project`, as `work` will know it.
     intent: IntentId,
     manager: Calling,
+    manager_id: workriver::ids::AgentId,
     other_manager: Calling,
     teamlead: Calling,
     worker: Calling,
@@ -65,14 +67,16 @@ fn world() -> World {
     let project = projects::add_project(n.b, &here, &user, &new_project("one")).unwrap();
     let other = projects::add_project(n.b, &here, &user, &new_project("two")).unwrap();
     let intent = IntentId::new();
-    let manager = n.agent_caller(&agent(Role::Manager, &project, None, &n.me), None);
+    let manager_row = agent(Role::Manager, &project, None, &n.me);
+    let manager = n.agent_caller(&manager_row, None);
+    let manager_id = manager_row.id.clone();
     let other_manager = n.agent_caller(&agent(Role::Manager, &other, None, &n.me), None);
     let teamlead = n.agent_caller(&agent(Role::Teamlead, &project, Some(&intent), &n.me), None);
     let worker = n.agent_caller(&agent(Role::Worker, &project, Some(&intent), &n.me), None);
     let blind_task = BlindTask { task: TaskId::new(), intent: intent.clone(), thread_root: message_id() };
     let blind = n.agent_caller(&agent(Role::Worker, &project, Some(&intent), &n.me), Some(blind_task));
     let other_worker = n.agent_caller(&agent(Role::Worker, &other, Some(&IntentId::new()), &n.me), None);
-    World { n, here, user, project, other, intent, manager, other_manager, teamlead, worker, blind, other_worker }
+    World { n, here, user, project, other, intent, manager, manager_id, other_manager, teamlead, worker, blind, other_worker }
 }
 
 impl World {
@@ -82,9 +86,13 @@ impl World {
     }
 }
 
-/// W18 with `work`'s read of an intent's project, until `work` is built: the world's intent.
-fn add_todo(w: &World, c: &Calling, intent: Option<&IntentId>, text: &str) -> Result<TodoId, Error> {
-    projects::add_todo(w.n.b, &w.here, c, &w.project, intent, text, |_, i| Ok((i == &w.intent).then(|| w.project.clone())))
+/// W18 `todo add` of a to-do titled `title`, with no text and no size.
+fn add_todo(w: &World, c: &Calling, title: &str) -> Result<TodoId, Error> {
+    projects::add_todo(w.n.b, &w.here, c, &w.project, &NewTodo { title: title.into(), ..NewTodo::default() })
+}
+
+fn todo(w: &World, id: &TodoId) -> Todo {
+    w.n.b.read(|v| projects::show_todo(w.n.b, v, &w.user, id)).unwrap()
 }
 
 #[test]
@@ -332,25 +340,233 @@ fn w4_the_approval_mode_is_the_project_s_or_that_machine_s() {
 #[test]
 fn w18_to_dos_are_the_user_s_and_the_project_s_manager_s() {
     let w = world();
-    let mine = add_todo(&w, &w.manager, None, "note the open merge").unwrap();
-    let intent = w.intent.clone();
-    add_todo(&w, &w.user, Some(&intent), "ask about it").unwrap();
-    not_allowed(add_todo(&w, &w.other_manager, None, "x"));
-    for p in [&w.teamlead, &w.worker, &w.blind] {
-        not_allowed(add_todo(&w, p, None, "x"));
-    }
-    invalid(add_todo(&w, &w.manager, None, ""), "empty");
-    not_allowed(projects::done_todo(w.n.b, &w.here, &w.other_manager, &mine));
-    projects::done_todo(w.n.b, &w.here, &w.manager, &mine).unwrap();
-    projects::done_todo(w.n.b, &w.here, &w.manager, &mine).unwrap();
-    let todos = rd::todos(&w.n, &w.manager, &w.project).unwrap();
-    assert_eq!(todos.iter().map(|t| (t.text.as_str(), t.state, t.intent.as_ref())).collect::<Vec<_>>(), vec![
-        ("note the open merge", TodoState::Done, None),
-        ("ask about it", TodoState::Open, Some(&intent))
-    ]);
-    for p in [&w.other_manager, &w.teamlead, &w.worker, &w.blind] {
+    let mine = add_todo(&w, &w.manager, "note the open merge").unwrap();
+    let theirs = add_todo(&w, &w.user, "ask about it").unwrap();
+    not_allowed(add_todo(&w, &w.other_manager, "x"));
+    for p in [&w.teamlead, &w.worker, &w.blind, &w.other_worker] {
+        not_allowed(add_todo(&w, p, "x"));
+        not_allowed(projects::edit_todo(w.n.b, &w.here, p, &mine, &TodoEdit { title: Some("y".into()), ..TodoEdit::default() }));
+        not_allowed(projects::rank_todo(w.n.b, &w.here, p, &mine, 9));
+        not_allowed(projects::archive_todo(w.n.b, &w.here, p, &mine));
+        not_allowed(projects::start_todo(w.n.b, &w.here, p, &mine, &w.n.work(&w.here)));
         not_allowed(rd::todos(&w.n, p, &w.project));
+        not_allowed(rd::archived(&w.n, p, &w.project));
+        not_allowed(w.n.b.read(|v| projects::show_todo(w.n.b, v, p, &mine)));
     }
+    invalid(add_todo(&w, &w.manager, " "), "empty");
+    let todos = rd::todos(&w.n, &w.manager, &w.project).unwrap();
+    assert_eq!(todos.iter().map(|t| (t.title.as_str(), &t.added_by, t.state)).collect::<Vec<_>>(), vec![
+        ("note the open merge", &AddedBy::Agent(w.manager_id.clone()), TodoState::Open),
+        ("ask about it", &AddedBy::Human, TodoState::Open)
+    ]);
+    // The other project's manager writes, starts and reads none of this project's.
+    not_allowed(projects::archive_todo(w.n.b, &w.here, &w.other_manager, &theirs));
+    not_allowed(projects::start_todo(w.n.b, &w.here, &w.other_manager, &theirs, &w.n.work(&w.here)));
+    not_allowed(rd::todos(&w.n, &w.other_manager, &w.project));
+    // Restore is W18 too: the other principals are refused it.
+    projects::archive_todo(w.n.b, &w.here, &w.user, &theirs).unwrap();
+    for p in [&w.other_manager, &w.teamlead, &w.worker, &w.blind] {
+        not_allowed(projects::restore_todo(w.n.b, &w.here, p, &theirs));
+    }
+}
+
+#[test]
+fn w18_needs_the_to_do_in_its_state_and_the_project_open() {
+    let w = world();
+    let t = add_todo(&w, &w.user, "a").unwrap();
+    invalid(projects::restore_todo(w.n.b, &w.here, &w.user, &t), "is open, not archived");
+    projects::archive_todo(w.n.b, &w.here, &w.user, &t).unwrap();
+    for r in [
+        projects::edit_todo(w.n.b, &w.here, &w.user, &t, &TodoEdit { text: Some("x".into()), ..TodoEdit::default() }),
+        projects::rank_todo(w.n.b, &w.here, &w.user, &t, 3),
+        projects::archive_todo(w.n.b, &w.here, &w.user, &t),
+        projects::start_todo(w.n.b, &w.here, &w.user, &t, &w.n.work(&w.here)).map(|_| ()),
+    ] {
+        invalid(r, "is archived, not open");
+    }
+    projects::restore_todo(w.n.b, &w.here, &w.user, &t).unwrap();
+    projects::archive_project(w.n.b, &w.here, &w.user, &w.project).unwrap();
+    invalid(add_todo(&w, &w.user, "b"), "is not open");
+    invalid(projects::start_todo(w.n.b, &w.here, &w.user, &t, &w.n.work(&w.here)), "is not open");
+    invalid(projects::archive_todo(w.n.b, &w.here, &w.user, &t), "is not open");
+}
+
+#[test]
+fn a_todo_is_added_edited_ranked() {
+    let w = world();
+    let a = projects::add_todo(w.n.b, &w.here, &w.user, &w.project, &NewTodo { title: "a".into(), text: "why a".into(), size: Some(Size::S) }).unwrap();
+    let b = add_todo(&w, &w.manager, "b").unwrap();
+    let c = add_todo(&w, &w.manager, "c").unwrap();
+    let ta = todo(&w, &a);
+    assert_eq!((ta.title.as_str(), ta.text.as_str(), ta.size, ta.state, ta.intent.clone(), &ta.added_by), ("a", "why a", Some(Size::S), TodoState::Open, None, &AddedBy::Human));
+    // Each new one goes at the end of the order.
+    let order = |w: &World| rd::todos(&w.n, &w.user, &w.project).unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>();
+    assert_eq!(order(&w), ["a", "b", "c"]);
+    assert!(todo(&w, &a).rank < todo(&w, &b).rank && todo(&w, &b).rank < todo(&w, &c).rank);
+    // An edit writes what it names and keeps the rest; a null size takes the size away.
+    projects::edit_todo(w.n.b, &w.here, &w.manager, &a, &TodoEdit { title: Some("a2".into()), ..TodoEdit::default() }).unwrap();
+    let t = todo(&w, &a);
+    assert_eq!((t.title.as_str(), t.text.as_str(), t.size), ("a2", "why a", Some(Size::S)));
+    projects::edit_todo(w.n.b, &w.here, &w.user, &a, &TodoEdit { text: Some("now".into()), size: Some(Some(Size::L)), ..TodoEdit::default() }).unwrap();
+    assert_eq!((todo(&w, &a).text.as_str(), todo(&w, &a).size), ("now", Some(Size::L)));
+    projects::edit_todo(w.n.b, &w.here, &w.user, &a, &TodoEdit { size: Some(None), ..TodoEdit::default() }).unwrap();
+    assert_eq!(todo(&w, &a).size, None);
+    invalid(projects::edit_todo(w.n.b, &w.here, &w.user, &a, &TodoEdit { title: Some("".into()), ..TodoEdit::default() }), "empty");
+    // A rank moves it; the same rank again is no move (its rank number stays).
+    projects::rank_todo(w.n.b, &w.here, &w.manager, &c, todo(&w, &a).rank - 1).unwrap();
+    assert_eq!(order(&w), ["c", "a2", "b"]);
+    let ranked = todo(&w, &c).ranked;
+    assert!(ranked > todo(&w, &b).ranked, "a move takes a new rank number");
+    projects::rank_todo(w.n.b, &w.here, &w.manager, &c, todo(&w, &c).rank).unwrap();
+    assert_eq!(todo(&w, &c).ranked, ranked);
+}
+
+#[test]
+fn archive_and_restore_to_the_end() {
+    let w = world();
+    let ids: Vec<TodoId> = ["a", "b", "c"].iter().map(|t| add_todo(&w, &w.user, t).unwrap()).collect();
+    projects::archive_todo(w.n.b, &w.here, &w.manager, &ids[0]).unwrap();
+    // Archived, it is kept, out of the open list and in the archived one.
+    let t = todo(&w, &ids[0]);
+    assert_eq!((t.state, t.title.as_str()), (TodoState::Archived, "a"));
+    let titles = |t: Vec<Todo>| t.into_iter().map(|t| t.title).collect::<Vec<_>>();
+    assert_eq!(titles(rd::todos(&w.n, &w.user, &w.project).unwrap()), ["b", "c"]);
+    assert_eq!(titles(rd::archived(&w.n, &w.user, &w.project).unwrap()), ["a"]);
+    let count = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.user, &w.project, None, 50)).unwrap().archived;
+    assert_eq!(count, 1);
+    // Restored, it is open again at the end of the order, where it was first no more.
+    projects::restore_todo(w.n.b, &w.here, &w.user, &ids[0]).unwrap();
+    assert_eq!(titles(rd::todos(&w.n, &w.user, &w.project).unwrap()), ["b", "c", "a"]);
+    assert!(rd::archived(&w.n, &w.user, &w.project).unwrap().is_empty());
+    assert_eq!(todo(&w, &ids[0]).state, TodoState::Open);
+    // The end of the order: after the last open one, even when the last was archived.
+    projects::archive_todo(w.n.b, &w.here, &w.user, &ids[2]).unwrap();
+    projects::archive_todo(w.n.b, &w.here, &w.user, &ids[1]).unwrap();
+    projects::restore_todo(w.n.b, &w.here, &w.user, &ids[2]).unwrap();
+    assert_eq!(titles(rd::todos(&w.n, &w.user, &w.project).unwrap()), ["a", "c"]);
+}
+
+/// A rank is bounded where it is accepted, and appending (a new to-do, a restore) at the
+/// end, one above the highest open rank, never overflows.
+#[test]
+fn a_rank_beyond_the_bound_is_refused_and_appending_after_the_bound_works() {
+    let w = world();
+    let a = add_todo(&w, &w.user, "a").unwrap();
+    let b = add_todo(&w, &w.user, "b").unwrap();
+    for rank in [MOST_RANK + 1, -MOST_RANK - 1, i64::MAX, i64::MIN] {
+        match projects::rank_todo(w.n.b, &w.here, &w.user, &a, rank) {
+            Err(Error::Invalid(why)) => assert_eq!(why.code(), "rank.out_of_range", "{rank}: {why:?}"),
+            other => panic!("{rank}: {other:?} is not refused as out of range"),
+        }
+    }
+    assert_eq!(todo(&w, &a).rank, 1, "a refused rank writes nothing");
+    projects::rank_todo(w.n.b, &w.here, &w.user, &a, -MOST_RANK).unwrap();
+    projects::rank_todo(w.n.b, &w.here, &w.user, &a, MOST_RANK).unwrap();
+    projects::archive_todo(w.n.b, &w.here, &w.user, &b).unwrap();
+    let c = add_todo(&w, &w.user, "c").unwrap();
+    projects::restore_todo(w.n.b, &w.here, &w.user, &b).unwrap();
+    let order = rd::todos(&w.n, &w.user, &w.project).unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>();
+    assert_eq!(order, ["a", "c", "b"]);
+    assert_eq!((todo(&w, &c).rank, todo(&w, &b).rank), (MOST_RANK + 1, MOST_RANK + 2));
+}
+
+#[test]
+fn a_reading_of_todos_leaves_out_what_was_ranked_after_it_began() {
+    let w = world();
+    let ids: Vec<TodoId> = (0..4).map(|i| add_todo(&w, &w.user, &format!("t{i}")).unwrap()).collect();
+    let first = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.user, &w.project, None, 2)).unwrap().page;
+    assert_eq!(first.items.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["t0", "t1"]);
+    let at = first.next.clone().expect("it goes on");
+    // After the reading began: t0, read already, moves to the end; t3 moves before the place;
+    // a new one is added. None of them is read in the rest of this reading.
+    let last = todo(&w, &ids[3]).rank;
+    projects::rank_todo(w.n.b, &w.here, &w.user, &ids[0], last + 10).unwrap();
+    projects::rank_todo(w.n.b, &w.here, &w.user, &ids[3], -5).unwrap();
+    add_todo(&w, &w.user, "new").unwrap();
+    let rest = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.user, &w.project, Some(&at), 50)).unwrap().page;
+    assert_eq!(rest.items.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["t2"]);
+    assert!(rest.next.is_none());
+    // A reading that begins now reads each once.
+    let titles: Vec<String> = rd::todos(&w.n, &w.user, &w.project).unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, ["t3", "t1", "t2", "t0", "new"]);
+}
+
+#[test]
+fn a_started_todo_is_never_written_again() {
+    let w = world();
+    let t = projects::add_todo(w.n.b, &w.here, &w.manager, &w.project, &NewTodo { title: "share notes".into(), text: "a link to a note".into(), size: Some(Size::M) }).unwrap();
+    let started = projects::start_todo(w.n.b, &w.here, &w.manager, &t, &w.n.work(&w.here)).unwrap();
+    let before = todo(&w, &t);
+    assert_eq!((before.state, before.intent.as_ref()), (TodoState::Started, Some(&started.intent)));
+    // permissions.md section 8: `todo start` twice on one to-do is one intent; the second is
+    // refused, and so is every other write of it.
+    let w2 = w.n.work(&w.here);
+    for r in [
+        projects::start_todo(w.n.b, &w.here, &w.user, &t, &w2).map(|_| ()),
+        projects::edit_todo(w.n.b, &w.here, &w.user, &t, &TodoEdit { title: Some("x".into()), ..TodoEdit::default() }),
+        projects::rank_todo(w.n.b, &w.here, &w.user, &t, 1),
+        projects::archive_todo(w.n.b, &w.here, &w.user, &t),
+        projects::restore_todo(w.n.b, &w.here, &w.user, &t),
+    ] {
+        invalid(r, "is started");
+    }
+    assert_eq!(todo(&w, &t), before, "a started to-do is not written again");
+    let intents: i64 = w.n.raw().query_row("SELECT count(*) FROM intent WHERE project_id = ?1", [w.project.as_str()], |r| r.get(0)).unwrap();
+    assert_eq!(intents, 1, "one intent");
+    // It is in neither list.
+    assert!(rd::todos(&w.n, &w.user, &w.project).unwrap().is_empty());
+    assert!(rd::archived(&w.n, &w.user, &w.project).unwrap().is_empty());
+}
+
+#[test]
+fn start_is_one_packet() {
+    let w = world();
+    let t = projects::add_todo(w.n.b, &w.here, &w.user, &w.project, &NewTodo { title: "share notes".into(), text: "a link to a note".into(), size: Some(Size::L) }).unwrap();
+    let before = w.n.packets();
+    let started = projects::start_todo(w.n.b, &w.here, &w.user, &t, &w.n.work(&w.here)).unwrap();
+    // data.md 6.1: one transaction in the project stream.
+    assert_eq!(w.n.packets(), (before.0 + 1, before.1));
+    // The draft with the to-do's title, its text as the goal and its size.
+    let i = w.n.b.read(|v| workriver::work::show_intent(w.n.b, v, &w.user, &started.intent)).unwrap();
+    assert_eq!((i.title.as_str(), i.goal.as_str(), i.size, i.state, i.project.clone(), i.no), ("share notes", "a link to a note", Some(Size::L), workriver::work::IntentState::Draft, w.project.clone(), started.no));
+    // The to-do started, naming it; the card in the project channel, showing the to-do.
+    let t2 = todo(&w, &t);
+    assert_eq!((t2.state, t2.intent.as_ref()), (TodoState::Started, Some(&started.intent)));
+    let (channel, root, author, kind, record_kind, record_id, recipient, text): (String, Option<String>, String, String, String, String, Option<String>, String) = w
+        .n
+        .raw()
+        .query_row(
+            "SELECT m.project_id || '/' || coalesce(m.intent_id, ''), m.thread_root, m.author, m.kind, m.record_kind, m.record_id, m.recipient, m.text FROM message m WHERE m.id = ?1",
+            [started.card.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+        )
+        .unwrap();
+    assert_eq!((channel == format!("{}/", w.project.as_str()), root, author.as_str(), kind.as_str(), record_kind.as_str(), record_id.as_str(), recipient), (true, None, "system", "system", "todo", t.as_str(), None));
+    assert_eq!(text, format!("<@human> started the to-do \u{201c}share notes\u{201d} as intent {}.", started.no));
+}
+
+/// What W18a's parts are given by: `work`'s draft, and a card that is refused.
+struct NoCard<'a>(workriver::work::Work<'a, Sqlite>);
+
+impl TodoStarts<Sqlite> for NoCard<'_> {
+    fn draft(&self, unit: &mut <Sqlite as Backend>::Unit<'_>, project: &ProjectId, title: &str, goal: &str, size: Option<Size>) -> Result<(IntentId, i64), Error> {
+        self.0.draft(unit, project, title, goal, size)
+    }
+
+    fn card(&self, _: &mut <Sqlite as Backend>::Unit<'_>, _: &ProjectId, _: &TodoId, _: &str) -> Result<workriver::ids::MessageId, Error> {
+        Err(Error::Invalid("the card is refused".into()))
+    }
+}
+
+#[test]
+fn a_start_refused_in_any_part_writes_nothing() {
+    let w = world();
+    let t = add_todo(&w, &w.user, "share notes").unwrap();
+    let before = (w.n.packets(), todo(&w, &t));
+    invalid(projects::start_todo(w.n.b, &w.here, &w.user, &t, &NoCard(w.n.work(&w.here))), "the card is refused");
+    assert_eq!((w.n.packets(), todo(&w, &t)), before, "no to-do started");
+    let (intents, cards): (i64, i64) = w.n.raw().query_row("SELECT (SELECT count(*) FROM intent), (SELECT count(*) FROM message WHERE record_kind = 'todo')", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((intents, cards), (0, 0), "no draft, no card");
 }
 
 #[test]
@@ -414,9 +630,9 @@ fn every_change_reaches_the_watchers_after_commit() {
     let notices = w.n.project_notices();
     projects::add_machine(w.n.b, &w.here, &w.user, &mid(B), "b").unwrap();
     projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "app", &remote("https://example.org/u.git")).unwrap();
-    add_todo(&w, &w.user, None, "t").unwrap();
+    add_todo(&w, &w.user, "t").unwrap();
     projects::set_machine_approvals(w.n.b, &w.here, &w.user, &w.project, &mid(B), None).unwrap();
-    let _ = add_todo(&w, &w.teamlead, None, "refused");
+    let _ = add_todo(&w, &w.teamlead, "refused");
     let got = notices.lock().unwrap().clone();
     let one = |f: fn(&ProjectsChanged) -> bool| got.iter().filter(|c| f(c)).count();
     assert_eq!(got.len(), 4, "{got:?}");
@@ -470,7 +686,7 @@ fn a_caller_is_bound_in_the_unit_so_a_close_or_a_blind_assignment_before_it_is_s
     let manager = w.n.agent_caller(&row, None);
     // The manager is closed after the entry made its caller and before the write's unit.
     w.n.facts.close(&row.id);
-    let r = add_todo(&w, &manager, None, "late");
+    let r = add_todo(&w, &manager, "late");
     assert!(matches!(&r, Err(Error::NotAuthenticated(why)) if why.contains("closed")), "{r:?}");
     // A worker given a blind review after its caller was made reads as a blind worker.
     let row = agent(Role::Worker, &w.project, Some(&w.intent), &w.n.me);
@@ -481,46 +697,45 @@ fn a_caller_is_bound_in_the_unit_so_a_close_or_a_blind_assignment_before_it_is_s
 }
 
 #[test]
-fn w18_a_to_do_s_intent_is_resolved_in_its_unit_and_of_its_project() {
-    let w = world();
-    let r = add_todo(&w, &w.user, Some(&IntentId::new()), "an intent not here");
-    assert!(matches!(r, Err(Error::Missing(_))), "{r:?}");
-    let r = projects::add_todo(w.n.b, &w.here, &w.user, &w.project, Some(&w.intent), "elsewhere", |_, _| Ok(Some(w.other.clone())));
-    invalid(r, "another project");
-    assert!(add_todo(&w, &w.user, Some(&w.intent), "here").is_ok());
-}
-
-#[test]
 fn reads_share_the_caller_s_view_for_one_snapshot() {
     let w = world();
     projects::add_repository(w.n.b, &w.here, &w.user, &w.project, "app", &remote("https://example.org/app.git")).unwrap();
-    add_todo(&w, &w.manager, None, "one").unwrap();
+    add_todo(&w, &w.manager, "one").unwrap();
     let (project, repositories, todos) = w
         .n
         .b
-        .read(|v| Ok::<_, Error>((projects::show_project(w.n.b, v, &w.manager, &w.project)?, projects::repositories(w.n.b, v, &w.manager, &w.project)?, projects::open_todos(w.n.b, v, &w.manager, &w.project)?)))
+        .read(|v| Ok::<_, Error>((projects::show_project(w.n.b, v, &w.manager, &w.project)?, projects::repositories(w.n.b, v, &w.manager, &w.project)?, projects::open_todos(w.n.b, v, &w.manager, &w.project, None, 50)?)))
         .unwrap();
-    assert_eq!((project.title.as_str(), repositories.len(), todos.len()), ("one", 1, 1));
+    assert_eq!((project.title.as_str(), repositories.len(), todos.page.items.len()), ("one", 1, 1));
 }
 
 #[test]
-fn r21_to_dos_come_in_pages_and_the_open_ones_directly() {
+fn r21_open_to_dos_come_in_rank_order_and_archived_ones_newest_first_in_pages() {
     let w = world();
-    let ids: Vec<TodoId> = (0..5).map(|i| add_todo(&w, &w.manager, None, &format!("t{i}")).unwrap()).collect();
-    projects::done_todo(w.n.b, &w.here, &w.manager, &ids[0]).unwrap();
-    projects::done_todo(w.n.b, &w.here, &w.manager, &ids[3]).unwrap();
-    let page = |after: Option<&TodoId>| w.n.b.read(|v| projects::todos(w.n.b, v, &w.manager, &w.project, after, 2)).unwrap();
-    let first = page(None);
-    assert_eq!(first.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["t0", "t1"]);
-    assert_eq!(page(Some(&first[1].id)).iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["t2", "t3"]);
-    assert_eq!(page(Some(&ids[4])), vec![]);
-    let open = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.manager, &w.project)).unwrap();
-    assert_eq!(open.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["t1", "t2", "t4"]);
-    // A page after a to-do of another project.
-    let theirs = projects::add_todo(w.n.b, &w.here, &w.user, &w.other, None, "x", |_, _| Ok(None)).unwrap();
-    let r = w.n.b.read(|v| projects::todos(w.n.b, v, &w.manager, &w.project, Some(&theirs), 2));
-    invalid(r, "another project");
-    not_allowed(w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.other_manager, &w.project)));
+    let ids: Vec<TodoId> = (0..5).map(|i| add_todo(&w, &w.manager, &format!("t{i}")).unwrap()).collect();
+    projects::archive_todo(w.n.b, &w.here, &w.manager, &ids[0]).unwrap();
+    projects::archive_todo(w.n.b, &w.here, &w.manager, &ids[3]).unwrap();
+    let titles = |t: Vec<Todo>| t.into_iter().map(|t| t.title).collect::<Vec<_>>();
+    assert_eq!(titles(rd::todos(&w.n, &w.manager, &w.project).unwrap()), ["t1", "t2", "t4"]);
+    assert_eq!(titles(rd::archived(&w.n, &w.manager, &w.project).unwrap()), ["t3", "t0"], "newest first");
+    let open = w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.manager, &w.project, None, 2)).unwrap();
+    assert_eq!((open.page.items.len(), open.page.next.is_some(), open.archived), (2, true, 2));
+    // A position read up to a to-do of another project is no position of this list.
+    let theirs = projects::add_todo(w.n.b, &w.here, &w.user, &w.other, &NewTodo { title: "x".into(), ..NewTodo::default() }).unwrap();
+    let at = TodoAt { rank: 1, id: theirs, epoch: 100 };
+    invalid(w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.manager, &w.project, Some(&at), 2)), "no longer in this list");
+    not_allowed(w.n.b.read(|v| projects::open_todos(w.n.b, v, &w.other_manager, &w.project, None, 2)));
+}
+
+#[test]
+fn r21_to_dos_keep_their_rank_whatever_the_clock_says() {
+    let w = world();
+    let first = add_todo(&w, &w.manager, "first").unwrap();
+    // The clock steps back before the second is written.
+    w.n.raw().execute("UPDATE todo SET created_at = '2999-01-01T00:00:00.000Z' WHERE id = ?1", [first.as_str()]).unwrap();
+    add_todo(&w, &w.manager, "second").unwrap();
+    let titles: Vec<String> = rd::todos(&w.n, &w.manager, &w.project).unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, ["first", "second"]);
 }
 
 // --- review round 2 ---
@@ -543,15 +758,3 @@ fn r3_machines_are_listed_by_name_not_by_when_they_were_registered() {
     assert_eq!(names, ["b", "c"]);
 }
 
-#[test]
-fn r21_to_dos_keep_the_order_they_were_written_whatever_the_clock_says() {
-    let w = world();
-    let first = add_todo(&w, &w.manager, None, "first").unwrap();
-    // The clock steps back before the second is written.
-    w.n.raw().execute("UPDATE todo SET created_at = '2999-01-01T00:00:00.000Z' WHERE id = ?1", [first.as_str()]).unwrap();
-    add_todo(&w, &w.manager, None, "second").unwrap();
-    let texts: Vec<String> = rd::todos(&w.n, &w.manager, &w.project).unwrap().into_iter().map(|t| t.text).collect();
-    assert_eq!(texts, ["first", "second"]);
-    let after_first = w.n.b.read(|v| projects::todos(w.n.b, v, &w.manager, &w.project, Some(&first), 10)).unwrap();
-    assert_eq!(after_first.into_iter().map(|t| t.text).collect::<Vec<_>>(), ["second"]);
-}

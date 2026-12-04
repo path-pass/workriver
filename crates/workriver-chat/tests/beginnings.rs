@@ -34,6 +34,10 @@ fn each_message_is_given_as_a_page_gives_it_in_the_order_asked() {
     // place in the orderer's order or none while unplaced, its receipt.
     let mut paged = x.page(&user(), intent_main()).messages;
     paged.extend(x.page(&user(), in_thread(&root)).messages);
+    // But a root's reply count, which a page gives and `beginnings` does not (chat.md 4).
+    for p in &mut paged {
+        p.replies = None;
+    }
     for m in &got {
         assert_eq!(Some(m), paged.iter().find(|p| p.id == m.id), "{}", m.id);
     }

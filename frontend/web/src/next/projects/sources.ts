@@ -117,6 +117,5 @@ export async function presentAttempt(earlier: Intent, life: Life): Promise<Inten
 
 // absent-part: an intent row's state in README 5.2's words, its team's and teamlead's state and its machine's connection (GET /api/projects/{id}/sidebar, R1 with R5, R12 and R3; page.md 14.1)
 // absent-part: an intent row's needs-you number (GET /api/projects/{id}/sidebar, R1; A3b)
-// absent-part: an intent's size, S/M/L (the sidebar and every intent read, R1 and R4; A6)
 // absent-part: a machine's trouble, "机器 · 1 台离线" (GET /api/machines, R3: connection and version; N5)
 // absent-part: tasks by name in go to, `i14#5` (GET /api/names, R4/R7; A3b)

@@ -31,6 +31,11 @@ its scope and outside the state.
    columns returned. Spellings of a route are not listed.
 10. **Signing in to the page is not a row.** It is the authentication layer: the user proves
     who they are on that machine and gets the page's session. It touches no domain object.
+11. **A response is authorized part by part, never as a route** ([page.md](page.md) 21.2
+    rule 1). A response is a base, read by one row, and named additions, each read by a row of
+    its own. A caller who may not read the base is refused; one who may gets the base and
+    exactly the additions its principal may read, and an addition it may not read is absent
+    from the answer, never a refusal of the whole.
 
 ## 2. Principals and their bindings
 
@@ -167,7 +172,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R12 | An agent's state | The `agent` row | user; manager; teamlead; worker | its project / its intent |
 | R13 | An agent's output | Pages of its output file, fetched by P8 when it is elsewhere | user; teamlead | teamlead: a worker of its intent |
 | R14 | A channel or thread, one page; one message whole | [chat.md](chat.md) section 4, within the scope of its section 5 | user; manager; teamlead; worker; blind worker | chat.md section 5 |
-| R15 | Unread counts | Per channel | user | — |
+| R15 | Unread counts, and which messages those are, in pages; each is then read by R14 | Per channel | user | — |
 | R16 | An attachment: its row, its bytes | The row; the bytes, fetched by P7 when held elsewhere | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
 | R17 | A code diff | For a line or a commit of it, **in that line's repository**, computed by P11 on the line's team's machine | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
 | R18 | `workriver brief` | The caller's own brief ([runtime.md](runtime.md) section 7). **It includes, and this row grants, exactly:** for a teamlead, the handoff message of the intent it supersedes or was split from (that one message, not that channel); for a worker, the delivery notes of the tasks its task comes after (those messages). A blind worker's: its task and its thread only | manager; teamlead; worker; blind worker | itself |
