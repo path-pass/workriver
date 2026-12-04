@@ -10,15 +10,17 @@
 //! (`webView:decidePolicyForNavigationAction:decisionHandler:`): the wrapper notes what the
 //! action says for the view, on the main thread, then calls wry's own method, which calls the
 //! client's callback synchronously; the callback reads the note ([`now`]). The same for the
-//! user-interface delegate's request for a new window. Nothing else of wry's changes. When the
-//! wrapping cannot be put in place (another wry), [`now`] gives nothing, and every navigation
-//! counts as a frame's and no user's: nothing it could cause is done (fail closed).
+//! user-interface delegate's request for a new window. Nothing else of wry's changes. Both
+//! wrappers are put in place or neither; and what a navigation may cause is answered in one
+//! place, [`may`]: when the wrappers are not whole, or the action does not say a fact (its
+//! source frame, the user's gesture), nothing the page does causes anything (fail closed).
 
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Imp, Method, Sel};
 use objc2::{msg_send, sel};
 use objc2::runtime::NSObjectProtocol;
 use objc2_web_kit::{WKNavigationAction, WKNavigationType};
@@ -32,8 +34,9 @@ pub struct Facts {
     pub main_frame: bool,
     /// It asks for a new window (it targets no frame of the view).
     pub new_window: bool,
-    /// It was started by a frame other than the top document.
-    pub from_frame: bool,
+    /// What started it: the top document (`Some(true)`), a frame (`Some(false)`), or the web view
+    /// does not say (`None`: WebKit's `sourceFrame` may be absent).
+    pub from_top: Option<bool>,
     /// A link was activated (`WKNavigationTypeLinkActivated`).
     pub link: bool,
     /// The mouse button WebKit names for it (0: none).
@@ -42,19 +45,33 @@ pub struct Facts {
     pub user: Option<bool>,
 }
 
-impl Facts {
-    /// Whether the user started it with a click on a link of the top document: a link
-    /// activated, by a mouse button, while WebKit processed a user's gesture, from the top
-    /// document. A script's click on a link has no button and no gesture; a frame's is a frame's.
-    pub fn users_click(&self) -> bool {
-        self.link && self.button != 0 && self.user == Some(true) && !self.from_frame
-    }
+/// What a navigation of the page view could cause in the client (client.md 2 and 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// The system's browser opens its address: the user clicked a link of the top document.
+    Browser,
+    /// The client watches it (the sign-in path, and the deadline by which it must finish): the
+    /// top document's own navigation.
+    Watched,
+}
 
-    /// Whether it is the top document's own navigation: it targets the top document and the
-    /// top document started it.
-    pub fn top_documents_own(&self) -> bool {
-        self.main_frame && !self.from_frame
+/// The one answer to "may this navigation cause `effect`", for every caller: only when the
+/// wrappers are both in place (`whole`) and the web view said every fact. When the wrappers
+/// are not whole, or a fact is absent (no source frame, no answer to `_isUserInitiated`),
+/// nothing the page does causes anything: an unknown is never "the top document" and never
+/// "a click". The page's own navigations on the daemon's origin still load either way.
+pub fn may(whole: bool, facts: Option<Facts>, effect: Effect) -> bool {
+    let Some(f) = facts.filter(|_| whole) else { return false };
+    let (Some(from_top), Some(user)) = (f.from_top, f.user) else { return false };
+    match effect {
+        Effect::Browser => from_top && user && f.link && f.button != 0 && (f.main_frame || f.new_window),
+        Effect::Watched => from_top && f.main_frame,
     }
+}
+
+/// [`may`] with the wrappers as they are.
+pub fn may_cause(facts: Option<Facts>, effect: Effect) -> bool {
+    may(installed(), facts, effect)
 }
 
 thread_local! {
@@ -69,6 +86,8 @@ pub fn now() -> Option<Facts> {
 
 static POLICY: OnceLock<Imp> = OnceLock::new();
 static NEW_WINDOW: OnceLock<Imp> = OnceLock::new();
+/// Both wrappers are in place: set once, after the second is.
+static WHOLE: AtomicBool = AtomicBool::new(false);
 
 /// Reads the action's facts in `view`.
 ///
@@ -86,7 +105,7 @@ unsafe fn facts(view: *mut AnyObject, action: &WKNavigationAction) -> Facts {
         } else {
             None
         };
-        Facts { view: view as usize, main_frame: target.as_ref().is_some_and(|t| t.isMainFrame()), new_window: target.is_none(), from_frame: source.is_some_and(|s| !s.isMainFrame()), link: action.navigationType() == WKNavigationType::LinkActivated, button: action.buttonNumber(), user }
+        Facts { view: view as usize, main_frame: target.as_ref().is_some_and(|t| t.isMainFrame()), new_window: target.is_none(), from_top: source.map(|s| s.isMainFrame()), link: action.navigationType() == WKNavigationType::LinkActivated, button: action.buttonNumber(), user }
     }
 }
 
@@ -117,15 +136,16 @@ unsafe extern "C-unwind" fn new_window(this: *mut AnyObject, cmd: Sel, view: *mu
     }
 }
 
-/// Whether the wrappers are in place.
+/// Whether both wrappers are in place. Until they are, [`may`] answers no to everything.
 pub fn installed() -> bool {
-    POLICY.get().is_some() && NEW_WINDOW.get().is_some()
+    WHOLE.load(Ordering::Acquire)
 }
 
 /// Puts the wrappers in place, once, on the classes of the delegates wry gave `view` (a
 /// WKWebView of wry's, on the main thread): wry's classes are named by its version, so they are
-/// taken from a live view of its own and not by a name. Called with a bundled view, before the
-/// daemon's page is made. An error says what is missing.
+/// taken from a live view of its own and not by a name. Both methods are looked up before
+/// either is replaced: both are put in place or neither (P2-1). Called with a bundled view,
+/// before the daemon's page is made. An error says what is missing.
 ///
 /// # Safety
 ///
@@ -135,28 +155,61 @@ pub unsafe fn install(view: *mut c_void) -> Result<(), String> {
     DONE.get_or_init(|| {
         // SAFETY: the caller's; the methods replaced have the signatures of `PolicyFn` and
         // `NewWindowFn` (WKNavigationDelegate's and WKUIDelegate's), and each original is kept
-        // to be called.
+        // to be called before its wrapper can be.
         unsafe {
             let view = view as *mut AnyObject;
             let nav: *mut AnyObject = msg_send![view, navigationDelegate];
             let ui: *mut AnyObject = msg_send![view, UIDelegate];
             let (Some(nav), Some(ui)) = (nav.as_ref(), ui.as_ref()) else { return Err("the view has no delegate".into()) };
-            wrap(nav.class(), sel!(webView:decidePolicyForNavigationAction:decisionHandler:), policy as PolicyFn as *const (), &POLICY)?;
-            wrap(ui.class(), sel!(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:), new_window as NewWindowFn as *const (), &NEW_WINDOW)
+            let policy_m = method(nav.class(), sel!(webView:decidePolicyForNavigationAction:decisionHandler:))?;
+            let new_m = method(ui.class(), sel!(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))?;
+            POLICY.set(policy_m.implementation()).map_err(|_| "the navigation method was wrapped twice".to_string())?;
+            NEW_WINDOW.set(new_m.implementation()).map_err(|_| "the new window's method was wrapped twice".to_string())?;
+            policy_m.set_implementation(std::mem::transmute::<*const (), Imp>(policy as PolicyFn as *const ()));
+            new_m.set_implementation(std::mem::transmute::<*const (), Imp>(new_window as NewWindowFn as *const ()));
+            WHOLE.store(true, Ordering::Release);
+            Ok(())
         }
     })
     .clone()
 }
 
-unsafe fn wrap(c: &AnyClass, sel: Sel, with: *const (), keep: &OnceLock<Imp>) -> Result<(), String> {
-    let name = c.name().to_string_lossy();
-    let m = c.instance_method(sel).ok_or_else(|| format!("{name} has no {sel}"))?;
-    // The original is kept before the wrapper can be called.
-    keep.set(m.implementation()).map_err(|_| format!("{name} {sel} was wrapped twice"))?;
-    // SAFETY: the caller's: `with` has the method's signature.
-    unsafe {
-        let new: Imp = std::mem::transmute::<*const (), Imp>(with);
-        m.set_implementation(new);
+fn method(c: &AnyClass, sel: Sel) -> Result<&Method, String> {
+    c.instance_method(sel).ok_or_else(|| format!("{} has no {sel}", c.name().to_string_lossy()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A user's click on a link of the top document, every fact said.
+    const CLICK: Facts = Facts { view: 1, main_frame: true, new_window: false, from_top: Some(true), link: true, button: 1, user: Some(true) };
+
+    fn both(whole: bool, f: Facts) -> (bool, bool) {
+        (may(whole, Some(f), Effect::Browser), may(whole, Some(f), Effect::Watched))
     }
-    Ok(())
+
+    /// Each fact present, absent or unknown: an unknown is never the top document and never a
+    /// click, and wrappers that are not whole cause nothing (P2-1, P2-2).
+    #[test]
+    fn an_unknown_fact_causes_nothing() {
+        assert_eq!(both(true, CLICK), (true, true), "a user's click of the top document");
+        assert_eq!(both(false, CLICK), (false, false), "the wrappers not whole");
+        for e in [Effect::Browser, Effect::Watched] {
+            assert!(!may(true, None, e), "no facts");
+        }
+        // Who started it.
+        assert_eq!(both(true, Facts { from_top: None, ..CLICK }), (false, false), "no source frame");
+        assert_eq!(both(true, Facts { from_top: Some(false), ..CLICK }), (false, false), "a frame's");
+        // The gesture.
+        assert_eq!(both(true, Facts { user: None, ..CLICK }), (false, false), "the gesture not said");
+        assert_eq!(both(true, Facts { user: Some(false), ..CLICK }), (false, true), "a script's: watched, never a click");
+        // How.
+        assert_eq!(both(true, Facts { link: false, ..CLICK }), (false, true), "no link");
+        assert_eq!(both(true, Facts { button: 0, ..CLICK }), (false, true), "no button");
+        // What it targets.
+        assert_eq!(both(true, Facts { main_frame: false, new_window: true, ..CLICK }), (true, false), "a new window the user clicked");
+        assert_eq!(both(true, Facts { main_frame: false, new_window: true, from_top: None, ..CLICK }), (false, false));
+        assert_eq!(both(true, Facts { main_frame: false, ..CLICK }), (false, false), "a frame's document");
+    }
 }

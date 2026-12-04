@@ -7,31 +7,37 @@
 //! a second start sends one byte that means "come forward" and nothing of its own.
 //!
 //! - `instance.lock`: held (an exclusive `flock`) by the running client for its whole life.
-//! - `raise`: a named pipe the running client reads; each byte brings its window forward.
+//! - `raise`: a named pipe the running client reads from the moment it holds the lock; each
+//!   byte brings its window forward. A second start waits a bounded time for it.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// The application's identifier (tauri.conf.json).
 pub const IDENTIFIER: &str = "dev.workriver.desktop";
+
+/// How long a second start waits for the running client to read its request to come forward.
+pub const RAISE_WITHIN: Duration = Duration::from_secs(5);
 
 /// What a start of the client is.
 #[derive(Debug)]
 pub enum Start {
     /// The first: it holds the lock.
     First(Held),
-    /// A second: the running client was told to come forward (or was not running any more by
-    /// the time it was told); this start ends.
+    /// A second: the running client was told to come forward (the byte is in its pipe, which it
+    /// reads from the moment it holds the lock); this start ends.
     Second,
 }
 
-/// The lock, held for the client's life, and the pipe it reads.
+/// The lock, held for the client's life, and the pipe, open for reading from the moment the
+/// lock is held, so that a second start's byte waits there for [`Held::listen`].
 #[derive(Debug)]
 pub struct Held {
     _lock: File,
-    pipe: PathBuf,
+    reader: File,
 }
 
 /// The client's private directory under `home`.
@@ -51,56 +57,95 @@ pub fn private(dir: &Path) -> Result<(), String> {
         Err(e) => return Err(format!("{} cannot be made: {e}", dir.display())),
     }
     let m = std::fs::symlink_metadata(dir).map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
-    // SAFETY: getuid cannot fail.
-    let me = unsafe { libc::getuid() };
-    if !m.is_dir() || m.uid() != me || m.mode() & 0o077 != 0 {
+    if !m.is_dir() || m.uid() != me() || m.mode() & 0o077 != 0 {
         return Err(format!("{} must be a directory of this account that only it may enter", dir.display()));
     }
     Ok(())
 }
 
-/// Takes the lock in `dir`, or, when another client holds it, tells that one to come forward.
+fn me() -> u32 {
+    // SAFETY: getuid cannot fail.
+    unsafe { libc::getuid() }
+}
+
+/// Takes the lock in `dir`, or, when another client holds it, tells that one to come forward,
+/// waiting at most [`RAISE_WITHIN`] for it to read the request.
 pub fn claim(dir: &Path) -> Result<Start, String> {
+    claim_within(dir, RAISE_WITHIN)
+}
+
+/// [`claim`], a second start waiting at most `wait` for the running client's pipe (P3-2): until
+/// its byte is in the pipe (the running client reads it from the moment it holds the lock), it
+/// tries again, and takes the lock itself when the running client ended meanwhile; past `wait`
+/// it says so. `instance.lock` is opened without following a link or waiting, and must be a
+/// regular file of this account (P3-7).
+pub fn claim_within(dir: &Path, wait: Duration) -> Result<Start, String> {
     private(dir)?;
     let lock_path = dir.join("instance.lock");
-    let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&lock_path).map_err(|e| format!("{} cannot be opened: {e}", lock_path.display()))?;
+    let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(&lock_path).map_err(|e| format!("{} cannot be opened: {e}", lock_path.display()))?;
+    let m = lock.metadata().map_err(|e| format!("{} cannot be read: {e}", lock_path.display()))?;
+    if !m.is_file() || m.uid() != me() {
+        return Err(format!("{} is not a file of this account", lock_path.display()));
+    }
     let pipe = dir.join("raise");
-    match lock.try_lock() {
-        Ok(()) => {
-            // The pipe made anew by the holder alone, the account's only.
-            let _ = std::fs::remove_file(&pipe);
-            let c = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
-            // SAFETY: a valid path; mkfifo creates nothing else.
-            if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
-                return Err(format!("{} cannot be made: {}", pipe.display(), std::io::Error::last_os_error()));
-            }
-            Ok(Start::First(Held { _lock: lock, pipe }))
+    let until = Instant::now() + wait;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return first(lock, &pipe),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(e)) => return Err(format!("{} cannot be locked: {e}", lock_path.display())),
         }
-        Err(std::fs::TryLockError::WouldBlock) => {
-            raise(&pipe);
-            Ok(Start::Second)
+        if raise(&pipe)? {
+            return Ok(Start::Second);
         }
-        Err(std::fs::TryLockError::Error(e)) => Err(format!("{} cannot be locked: {e}", lock_path.display())),
+        if Instant::now() >= until {
+            return Err(format!("the running client did not take the request to come forward within {} s", wait.as_secs_f32()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
-/// Writes one byte to the running client's pipe, when it is the account's own pipe and someone
-/// reads it; nothing else is sent.
-fn raise(pipe: &Path) {
-    let Ok(mut f) = OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(pipe) else { return };
-    // SAFETY: getuid cannot fail.
-    let me = unsafe { libc::getuid() };
-    if f.metadata().is_ok_and(|m| m.file_type().is_fifo() && m.uid() == me && m.permissions().mode() & 0o077 == 0) {
-        let _ = f.write_all(b"r");
+/// The holder of the lock makes the pipe anew, the account's only, and opens it for reading at
+/// once (for writing too, so that a writer's end is no end of the reading).
+fn first(lock: File, pipe: &Path) -> Result<Start, String> {
+    let _ = std::fs::remove_file(pipe);
+    let c = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    // SAFETY: a valid path; mkfifo creates nothing else.
+    if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
+        return Err(format!("{} cannot be made: {}", pipe.display(), std::io::Error::last_os_error()));
+    }
+    let reader = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(pipe).map_err(|e| format!("{} cannot be opened: {e}", pipe.display()))?;
+    if !reader.metadata().is_ok_and(|m| m.file_type().is_fifo() && m.uid() == me()) {
+        return Err(format!("{} is not the pipe this client made", pipe.display()));
+    }
+    Ok(Start::First(Held { _lock: lock, reader }))
+}
+
+/// Writes one byte to the running client's pipe, when it is the account's own pipe that only it
+/// may read: `true` when the byte is in it (or the pipe is full of earlier ones), `false` when
+/// there is no pipe or no reader yet. Nothing else is sent.
+fn raise(pipe: &Path) -> Result<bool, String> {
+    let mut f = match OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(pipe) {
+        Ok(f) => f,
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENXIO)) => return Ok(false),
+        Err(e) => return Err(format!("{} cannot be opened: {e}", pipe.display())),
+    };
+    if !f.metadata().is_ok_and(|m| m.file_type().is_fifo() && m.uid() == me() && m.permissions().mode() & 0o077 == 0) {
+        return Err(format!("{} is not the running client's pipe", pipe.display()));
+    }
+    match f.write(b"r") {
+        Ok(1) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Ok(_) => Ok(false),
+        Err(e) => Err(format!("{} cannot be written: {e}", pipe.display())),
     }
 }
 
 impl Held {
     /// Reads the pipe on a thread of its own for the client's life: each byte calls `raise`;
-    /// what the byte is, is not read.
+    /// what the byte is, is not read. Bytes written before it was called are read first.
     pub fn listen(&self, raise: impl Fn() + Send + 'static) -> Result<(), String> {
-        // Opened for writing too, so that the reading waits for a writer instead of ending.
-        let mut f = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW).open(&self.pipe).map_err(|e| format!("{} cannot be opened: {e}", self.pipe.display()))?;
+        let mut f = self.reader.try_clone().map_err(|e| format!("the pipe cannot be read: {e}"))?;
         std::thread::Builder::new()
             .name("raise".into())
             .spawn(move || {
@@ -120,7 +165,6 @@ impl Held {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::channel;
-    use std::time::Duration;
 
     use super::*;
 
@@ -154,5 +198,54 @@ mod tests {
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::os::unix::fs::symlink(&d, &link).unwrap();
         assert!(claim(&link).is_err(), "a link is not the directory");
+    }
+
+    /// A second start that comes before the first listens is not lost (P3-2): the first reads
+    /// the pipe from the moment it holds the lock, and the byte waits there for its listener.
+    #[test]
+    fn a_second_start_before_the_first_listens_is_delivered() {
+        let home = tempfile::tempdir().unwrap();
+        let d = dir(home.path());
+        let Start::First(held) = claim(&d).unwrap() else { panic!("the first start") };
+        assert!(matches!(claim(&d).unwrap(), Start::Second));
+        let (tx, rx) = channel();
+        held.listen(move || tx.send(()).unwrap()).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).expect("raised by the start that came before the listener");
+    }
+
+    /// A start that finds the lock held and no reader waits a bounded time, then says so; one
+    /// whose first client ended meanwhile becomes the first (P3-2).
+    #[test]
+    fn a_second_start_with_no_reader_waits_a_bounded_time() {
+        let home = tempfile::tempdir().unwrap();
+        let d = dir(home.path());
+        private(&d).unwrap();
+        let holder = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(d.join("instance.lock")).unwrap();
+        holder.try_lock().unwrap();
+        let t = std::time::Instant::now();
+        let e = claim_within(&d, Duration::from_millis(400)).unwrap_err();
+        assert!(e.contains("did not take"), "{e}");
+        assert!(t.elapsed() >= Duration::from_millis(400) && t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        let late = std::thread::spawn({
+            let d = d.clone();
+            move || claim_within(&d, Duration::from_secs(5))
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        drop(holder);
+        assert!(matches!(late.join().unwrap().unwrap(), Start::First(_)));
+    }
+
+    /// A special file where the lock is is refused at once, not waited on (P3-7).
+    #[test]
+    fn a_pipe_where_the_lock_is_is_refused_at_once() {
+        let home = tempfile::tempdir().unwrap();
+        let d = dir(home.path());
+        private(&d).unwrap();
+        let c = std::ffi::CString::new(d.join("instance.lock").as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = channel();
+        std::thread::spawn(move || tx.send(claim(&d).map(|_| ())));
+        let got = rx.recv_timeout(Duration::from_secs(3)).expect("the start was not held");
+        assert!(got.unwrap_err().contains("instance.lock"));
     }
 }

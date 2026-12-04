@@ -75,11 +75,17 @@ terminal's output may do (section 4). Revision 3: decision 146 and the pane's on
   the first holds an exclusive lock (`flock`) on `instance.lock` in the client's own
   directory, `~/Library/Application Support/<identifier>`, which only the account may enter
   (made `0700`; a directory another account owns or may enter, or a link, is refused and
-  the client does not start); a second start that finds the lock held writes one byte to
-  the named pipe `raise` beside it (opened without following a link, written only when it
-  is the account's own pipe that only it may read), and ends. Not Tauri's single-instance
-  plugin: its endpoint is a socket in `/tmp` named by the identifier alone, which another
-  account can take first, and to which a second start sends its directory and arguments.
+  the client does not start; `instance.lock` is opened without following a link or waiting
+  and must be a regular file of the account). The holder makes the named pipe `raise`
+  beside it anew and opens it for reading at once, before its window is built, so that a
+  byte written then waits there for its reader. A second start that finds the lock held
+  writes one byte to that pipe (opened without following a link or waiting, written only
+  when it is the account's own pipe that only it may read), and ends; while there is no
+  pipe or no reader yet, it tries again for at most 5 s **[two-way]** (and takes the lock
+  itself if the first ended meanwhile), then says that the running client did not take the
+  request, and ends. Not Tauri's single-instance plugin: its endpoint is a socket in `/tmp`
+  named by the identifier alone, which another account can take first, and to which a
+  second start sends its directory and arguments.
   A test with its own home has its own lock. The client registers no address scheme of its
   own and opens no link given from outside.
 - **A link in the page to another origin** opens in the system's browser **only when the
@@ -91,13 +97,20 @@ terminal's output may do (section 4). Revision 3: decision 146 and the pane's on
   description of the navigation (`WKNavigationAction`), by wrapping wry's delegate method
   that receives it (`frontend/desktop/src-tauri/src/action.rs`): the link was activated
   (`navigationType`), by a mouse button (`buttonNumber`), while WebKit processed a user's
-  gesture (`_isUserInitiated`), from the top document (`sourceFrame`). The last is WebKit's
-  own and not in its public headers: when the action does not answer to it, or the wrapper
-  cannot be put in place (another wry), nothing counts as a user's click and nothing opens
-  (fail closed). **What remains**: a script running inside the handling of the user's own
-  click (a click handler that changes the link's address, or opens another) still counts as
-  that click, as it does in any browser; only addresses the user's click started open, and
-  only in the browser, never in the window.
+  gesture (`_isUserInitiated`), from the top document (`sourceFrame`). The gesture is
+  WebKit's own and not in its public headers, and the source frame may be absent (WebKit
+  declares it optional). **An unknown is never "the top document" and never "a click"**:
+  one function, `action::may`, answers for every effect the page could cause (the browser
+  here, the sign-in path and its deadline in section 3), and it answers no to all of them
+  when the wrappers are not both in place or the action does not say each fact (no source
+  frame, no answer to the gesture). The two wrappers (wry's navigation method and its new
+  window's) are looked up before either is replaced, so both are in place or neither
+  (another wry). Without them the daemon's page still loads and works on its origin, and
+  a load the client starts itself and that fails is still seen (section 3): only what the
+  page itself does causes nothing. **What remains**: a script running inside the handling
+  of the user's own click (a click handler that changes the link's address, or opens
+  another) still counts as that click, as it does in any browser; only addresses the
+  user's click started open, and only in the browser, never in the window.
 - **Closing the window or quitting the client stops nothing**: the daemon and every agent
   go on, as they do when a browser tab closes ([sidecar.md](sidecar.md): a daemon's stop
   signals no child; the same reasoning one level up), whether the client quit or was
@@ -117,7 +130,7 @@ one-way, is the plan's choice, page.md 21.9 item 6):
 
 | The client runs | As | The core answers |
 |---|---|---|
-| `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, a tag of its start (public, made at each start: it tells two starts on one port apart and proves nothing), its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project |
+| `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, a tag of its start (public, made at each start: it tells two starts on one port apart and proves nothing), its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project. **A start's record is invalid until that start writes it**: the first thing a start does under the data directory's lock is to remove the record an earlier start left, and it writes its own (port and tag) whole, at once, when it serves; between the two, `status` says the daemon is **starting** (it holds the directory and does not serve yet) and names no port and no tag, never the earlier start's. The client treats it as not yet serving |
 | `workriver open --print` | The user | The page's address with a one-time code that signs this window in (page.md 21.2 rule 2: used once, short-lived, never the user's token), on standard output and nowhere else. The command line sends the user's token only to the listener that proved this start of the daemon, directly and with no proxy (rule 2, point 3). The window is an origin with its own storage, as a browser's tab is: its session is its own, and no browser's is borrowed |
 | `workriver serve` | The user (permissions.md L2; at a first start by the order of page.md 21.2 rule 2, point 3: there is no token yet) | Starts the service, detached from the client: its own session, its output to the daemon's log |
 
@@ -147,18 +160,37 @@ the user's token only under `WORKRIVER_USER=1` (runtime.md 4.1). So:
 
 **One executable, one data directory.** The executable is found at the client's start,
 on the login shell's PATH (so a core installed by brew is found without a setting); its
-full path is shown on the `service` view and used for all three commands. The client
+full path is shown on the `service` view, and the file the PATH names is resolved and
+checked again for each of the three commands (below). The client
 passes no data directory and no port: the core's own for the account, the same a
 terminal's `workriver` uses, so both mean one daemon. Not found: the `service` view says
-so, with the install command to copy; "Check again" looks for it again, so a core
-installed since is found without a restart of the client.
+so, with the install command to copy; "Check again" looks for it again (the login shell
+read anew), so a core installed, upgraded or removed since is found without a restart of
+the client.
 
-- **Only an executable nobody else may change is run.** The first one on the login
-  shell's PATH is taken with its links resolved, and run only when the file and every
-  directory above it are owned by the account or by the system (root) and none may be
-  written by others (group or world), and the file is a regular one its owner may run.
-  Otherwise the `service` view names it and why, and runs nothing: a later one on PATH is
-  not tried instead, since the user's shell would run the first.
+- **Only an executable that only the account, root or an administrator could have
+  replaced is run.** The first one on the login shell's PATH is taken with its links
+  resolved, and run only when the file is a regular one its owner may run and it and every
+  directory above it are owned by the account or by root, and written by nobody else: by
+  their modes, none may be written by everyone, and one its group may write only when that
+  group is the system's administrators' (`admin`, looked up by name: gid 80 on a Mac); and
+  by their extended ACLs (read for the file and each directory; an entry that lets anyone
+  but the account, root or `admin` write, append, delete, delete a child, change the ACL or
+  the owner refuses it; an ACL that cannot be read refuses it, and says so). The
+  administrators' group is accepted because the promised install is Homebrew's (decision
+  143), which makes its Cellar and bin group-writable by `admin` (0775), and an
+  administrator can already replace anything on the Mac. Otherwise the `service` view
+  names it and why, and runs nothing: a later one on PATH is not tried instead, since the
+  user's shell would run the first.
+- **The executable checked is the executable run.** Before each command the file the PATH
+  names is resolved and checked again by the same rule (an upgrade that moved the link is
+  followed; a file changed so that it fails, or gone, is not run, and the command says
+  why), then opened without following a link or waiting, and the open file's identity
+  (device and inode) compared with the one checked; then the checked path is run. **What
+  remains**: macOS has no way to run an open file (no `fexecve`), so the exec looks the
+  path up once more after the comparison; changing what it finds in that moment needs the
+  right to write a directory of the checked chain, which only the account, root or an
+  administrator has.
 - **A login shell that cannot be read finds nothing.** Its environment is read once at
   the start, between two markers the client prints (a helper the shell's profile started
   and left holding the output does not make it lost: the reading stops at the closing
@@ -171,8 +203,8 @@ lock (`node`). The client never ends, replaces or takes over a daemon.
 
 | | |
 |---|---|
-| At the client's start | `status`. Running and serving: `open --print`, and the `page` view loads it. Anything else: the `service` view, with what `status` said (not running; running and not serving the page, with the page machine's name; not installed; an answer the client cannot read) |
-| "Start the service" | `serve`, then `status` again and again until one of the four ends below, **within one limit from the click** (30 s **[two-way]**). **One clock**: every command of the start (`status`, `serve`, `open`) and the reading of each one's output end at that one deadline; none has a budget of its own. A look (the client's start, "Check again", a sign-in by itself) has one deadline the same way (15 s). A command's output is bounded (64 KiB): more is refused, not cut |
+| At the client's start | `status`. Running and serving: `open --print`, and the `page` view loads it. Anything else: the `service` view, with what `status` said (not running; starting, with "Check again"; running and not serving the page, with the page machine's name; not installed; an answer the client cannot read) |
+| "Start the service" | `serve`, then `status` again and again until one of the four ends below (a daemon that is starting, this start's or the one it lost to, is waited for), **within one limit from the click** (30 s **[two-way]**). **One clock**: every command of the start (`status`, `serve`, `open`) and the reading of each one's output end at that one deadline; none has a budget of its own. A look (the client's start, "Check again", a sign-in by itself) has one deadline the same way (15 s). A command's output is bounded (64 KiB): more is refused, not cut |
 | It serves | `open --print`, the `page` view. This is the end too when **this `serve` lost to another** (the user's own in a terminal, at the same moment): a `serve` that ends because the directory is held is not a failure, the client goes on asking, and the winner's page is what opens |
 | `serve` refused | The command's own words (this machine remembers another page machine, L2), with nothing offered beyond them: an emergency and `--keep` are the command line's (L3, L4), and the terminal pane is there for them |
 | It runs and does not serve | The page machine's name, as at start |
@@ -190,8 +222,12 @@ navigations of the `page` view alone:
 - **Only the top document's own navigation counts**: one that targets the view's top
   document and that the top document started, as WebKit says it (section 2, the link to
   another origin: `targetFrame.isMainFrame`, `sourceFrame`). A frame's navigation, or one a
-  frame started for the top document, causes nothing, whatever its address; without
-  WebKit's description, nothing does.
+  frame started for the top document, causes nothing, whatever its address; when WebKit
+  does not say each fact (the wrappers not both in place, no source frame, no answer to the
+  gesture), nothing does (`action::may`, section 2). **A load the client starts itself**
+  (the page at its address with a code, at a start, a look or a sign-in) has the same
+  deadline, set by the client and not by what WebKit says, so that its failure is seen
+  even then.
 - Such a navigation on the daemon's exact loopback origin (`http://127.0.0.1:` and the port
   `status` gave) **to exactly the path `/sign-in`**, with no query and no fragment, or one
   that has not finished within 10 s **[two-way]** (the web view reports no failure of its
@@ -201,10 +237,14 @@ navigations of the `page` view alone:
   `service` view, and nothing is started.
 - **One waiter per page view.** The view's navigations reset one deadline and ask one
   sign-in of a single thread made with the view; a burst of navigations makes no thread,
-  and a burst of sign-ins one. When the view closes (the `service` view replaces it) the
-  waiter ends and nothing it was waiting for is done. Before it changes the window it takes
-  the one right to (a start, a look or a sign-in at a time) and checks again that its view
-  is still the one shown.
+  and a burst of sign-ins one. **Each decision to change the window is a new generation**,
+  taken when it is decided (not when the main thread applies it): it ends the waiter of the
+  generation before, a waiter's decision made under a generation no longer current is
+  dropped, and the change queued for the main thread carries its generation and is dropped
+  there when a later one was decided since. So the `service` view, once decided, is never
+  replaced by a sign-in that was under way. Before it changes the window a waiter takes the
+  one right to (a start, a look or a sign-in at a time) and checks again that its view is
+  still the one shown.
 - It carries nothing: the path is fixed, and nothing is read from the address. The same
   path on any other origin (another port, `localhost`) causes nothing: it is not loaded in
   the window, and opens in the system's browser as any other origin's link does.
@@ -226,15 +266,20 @@ the port, so the client takes them from its own environment, `WORKRIVER_NEXT_DAT
 absolute path; without it the `service` view names the setting) and `WORKRIVER_NEXT_PORT`
 (0 when not set: the system's port). Both are the stand-in's alone and go at the cutover;
 neither reaches any command's environment (they are `WORKRIVER_*`). The stand-in's
-`status` has no "running and not serving": the client shows what it has. A `serve` the
-client starts writes its output to the client's own log directory
-(`~/Library/Logs/<identifier>/serve.log`, the directory `0700`, the file `0600`, never
-followed if it is a link), whose path the `service` view gives. **The log is appended to,
-never cut**: another `serve` (one the user ran, writing there too) may still own it. Each
-start writes a line that marks where it begins, and the `service` view shows the end of
-what this start wrote, read from that mark. Past 1 MiB the file is renamed `serve.log.1`
-(the one before is replaced) and a new one begun: a process still writing the old file
-keeps it.
+`status` has no "running and not serving": the client shows what it has. **Each `serve`
+the client starts writes its output to a file of its own** in the client's own log
+directory, `~/Library/Logs/<identifier>/serve-<milliseconds since 1970>-<the client's
+process>.log`, whose path the `service` view gives; the words it shows are the end of that
+file, so they are that start's alone, whatever an earlier `serve` still writes to its own.
+The directory is opened without following a link and must be the account's; it is made
+`0700` through the open directory when it is not. The file is made new (`0600`; an entry
+already there by that name, a link or a pipe included, is refused), opened without
+following a link or waiting, and checked through the open file to be a regular file of the
+account. **Nothing is rotated or cut** (the smaller of the two choices): a daemon writes its
+file for as long as it runs, bounded by its own logging and not by the client, which has
+no hold on a writer it does not own. Each start removes the files of earlier starts beyond
+the newest 10 **[two-way]**; a daemon still writing one keeps writing to what it opened.
+Reading a log for its words opens it the same way and reads only a regular file.
 
 **No version is compared.** The page comes from the daemon, so page and service are
 always one version; what must stay compatible is the three commands above.

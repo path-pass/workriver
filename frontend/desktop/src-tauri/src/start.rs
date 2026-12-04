@@ -1,7 +1,7 @@
 //! What the window shows, and how the client gets there (client.md 3): the daemon's page when a
 //! daemon serves and this window signed in, else the `service` view saying why.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -45,6 +45,8 @@ pub enum Why {
     Setting { name: String },
     /// No daemon runs.
     NotRunning,
+    /// A daemon holds the data directory and does not serve yet.
+    Starting,
     /// `status` gave an answer the client cannot read.
     Unreadable { said: String },
     /// `open` failed.
@@ -85,13 +87,13 @@ pub fn find(own: &Env, home: &Path) -> Result<Core, Why> {
     }
     let shell = login::shell(own);
     let env = login::environment(&shell, own, home, login::WITHIN).map_err(|said| Why::LoginShell { said })?;
-    let exe = match login::find(&env, core::EXE) {
-        Found::Trusted(p) => p,
+    let (named, exe) = match login::find(&env, core::EXE) {
+        Found::Trusted { named, real } => (named, real),
         Found::Untrusted { path, why } => return Err(Why::Untrusted { path: path.display().to_string(), why }),
         Found::Missing => return Err(Why::NotInstalled { install: INSTALL.to_string() }),
     };
     let (data, port) = core::stand_in(own).map_err(|name| Why::Setting { name })?;
-    Ok(Core::new(exe, &env, data, port, home.to_path_buf()))
+    Ok(Core::new(named, exe, &env, data, port, home.to_path_buf()))
 }
 
 /// `open --print` for the daemon on `port`, by `until`: its page, when what it printed is the
@@ -112,6 +114,7 @@ pub fn look(core: &Core, until: Instant) -> Shown {
     match core.status(until) {
         Status::Serving { port, .. } => sign_in(core, port, until),
         Status::NotServing => Shown::Service(Why::NotRunning),
+        Status::Starting => Shown::Service(Why::Starting),
         Status::Unreadable(said) => Shown::Service(Why::Unreadable { said }),
     }
 }
@@ -120,13 +123,13 @@ pub fn look(core: &Core, until: Instant) -> Shown {
 /// within `limit` from now (client.md 3): one deadline for every command and its output, and a
 /// page signed in after it is not shown. A `serve` that ends because another holds the
 /// directory is no failure: the client goes on asking, and the winner's page is what opens.
-pub fn start(core: &Core, log: &Path, limit: Duration, every: Duration) -> Shown {
+pub fn start(core: &Core, logs: &Path, limit: Duration, every: Duration) -> Shown {
     let until = Instant::now() + limit;
-    let late = || Shown::Service(Why::Deadline { seconds: limit.as_secs(), log: log.display().to_string() });
-    let serving = match core.serve(log, until) {
+    let serving = match core.serve(logs, until) {
         Ok(s) => s,
         Err(words) => return Shown::Service(Why::Refused { words }),
     };
+    let late = || Shown::Service(Why::Deadline { seconds: limit.as_secs(), log: serving.log.display().to_string() });
     let mut free_since: Option<Instant> = None;
     loop {
         let ended = serving.ended();
@@ -141,12 +144,13 @@ pub fn start(core: &Core, log: &Path, limit: Duration, every: Duration) -> Shown
                 Some(s) if !s.success() => {
                     let since = *free_since.get_or_insert_with(Instant::now);
                     if since.elapsed() >= SETTLE {
-                        return Shown::Service(Why::Refused { words: core::log_words(log, serving.from) });
+                        return Shown::Service(Why::Refused { words: core::log_words(&serving.log) });
                     }
                 }
                 _ => free_since = None,
             },
-            Status::Unreadable(_) => free_since = None,
+            // A daemon still starting (this start's, or the one this start lost to) is waited for.
+            Status::Starting | Status::Unreadable(_) => free_since = None,
         }
         if Instant::now() >= until {
             return late();
@@ -180,11 +184,9 @@ pub fn again(core: &Core, last: &mut Option<Signed>, now: Instant) -> Shown {
             sign_in(core, port, until)
         }
         Status::NotServing => Shown::Service(Why::NotRunning),
+        Status::Starting => Shown::Service(Why::Starting),
         Status::Unreadable(said) => Shown::Service(Why::Unreadable { said }),
     }
 }
 
-/// Where a `serve` the client started writes its output: the client's own log directory.
-pub fn serve_log(logs: PathBuf) -> PathBuf {
-    logs.join("serve.log")
-}
+

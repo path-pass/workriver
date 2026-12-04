@@ -2335,7 +2335,9 @@ what is not built yet is a guess, and the list is taken again before each slice.
 9. `workriver status` and `workriver open` are not rows of the inventory: like signing
    in, they touch no domain object (permissions.md rule 10). `status` says only what the
    sign-in page shows to anyone on this machine before a session (section 11): running
-   or not, the port, the version, whether it serves the page, the page machine's name.
+   or not, or starting (a start holds the data directory and does not serve yet: it names
+   no port and no tag, never an earlier start's), the port, the version, whether it serves
+   the page, the page machine's name.
    `open` is the user's by rule 2. `workriver serve` is L2.
 10. **That a message is handed and unconfirmed is a fact and is always shown**, from the
     first second, on the message ("in progress · N") and on the agent's line ("held at

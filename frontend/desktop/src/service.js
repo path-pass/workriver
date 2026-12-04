@@ -42,6 +42,7 @@ function parts(why) {
     case 'untrusted': return { title: 'service.untrusted.title', text: 'service.untrusted.text', vars: { path: why.path }, block: why.why, buttons: [check()] }
     case 'setting': return { title: 'service.setting.title', text: 'service.setting.text', vars: { name: why.name } }
     case 'not_running': return { title: 'service.not_running.title', text: 'service.not_running.text', buttons: [start()] }
+    case 'starting': return { title: 'service.starting.title', text: 'service.starting.text', buttons: [check()] }
     case 'unreadable': return { title: 'service.unreadable.title', block: why.said, buttons: [check()] }
     case 'sign_in_refused': return { title: 'service.sign_in_refused.title', block: why.said, buttons: [check()] }
     case 'not_the_daemons': return { title: 'service.not_the_daemons.title', text: 'service.not_the_daemons.text', buttons: [check()] }

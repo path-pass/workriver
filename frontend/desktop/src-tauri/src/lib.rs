@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl, WindowBuilder, WindowEvent};
 
+use action::Effect;
 pub use pane::{Frames, Pane, Rect, frames};
 use start::{Shown, Signed, Why};
 
@@ -58,8 +59,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// so a burst of navigations makes no threads and a burst of sign-ins one sign-in.
 #[derive(Default)]
 struct Watched {
-    /// The page view now: a new number each time one is made or closed. A waiter whose number
-    /// is not this one ends.
+    /// The generation of what the window shows: a new number each time the client decides to
+    /// change it ([`decided`]). A waiter whose number is not this one ends, and a change queued
+    /// for the main thread under another number is dropped (P3-1).
     view: u64,
     /// When the top document's own navigation under way has failed, if it has not finished.
     deadline: Option<Instant>,
@@ -86,7 +88,7 @@ pub struct Client {
     /// The core, as last looked for; or why there is none. Looked for again by "Check again"
     /// while what was found may change.
     core: Mutex<Option<Result<core::Core, Why>>>,
-    /// Where a `serve` the client starts writes its output.
+    /// The client's log directory: each `serve` it starts writes a file of its own there.
     log: PathBuf,
     shown: Mutex<Shown>,
     /// The daemon's port while its page is shown.
@@ -152,8 +154,10 @@ fn to_browser(url: &Url) {
     tell(json!({"browser": url.as_str()}));
     #[cfg(not(feature = "test-hooks"))]
     {
-        if let Ok(mut c) = std::process::Command::new("/usr/bin/open").arg(url.as_str()).env_clear().env("PATH", "/usr/bin:/bin").stdin(std::process::Stdio::null()).spawn() {
-            let _ = std::thread::Builder::new().name("open-wait".into()).spawn(move || c.wait());
+        let mut c = std::process::Command::new("/usr/bin/open");
+        c.arg(url.as_str()).env_clear().env("PATH", "/usr/bin:/bin").stdin(std::process::Stdio::null());
+        if let Err(e) = core::spawn_reaped(&mut c, "open-wait") {
+            eprintln!("the browser was not opened: {e}");
         }
     }
 }
@@ -163,9 +167,10 @@ fn to_browser(url: &Url) {
 /// of the top document. Anything else (a script's, a redirect's, a frame's) is refused and
 /// nothing is opened.
 fn leave(url: &Url, facts: Option<action::Facts>) {
-    match facts {
-        Some(f) if f.users_click() && (f.main_frame || f.new_window) => to_browser(url),
-        _ => tell(json!({"browser_denied": url.as_str(), "facts": format!("{facts:?}")})),
+    if action::may_cause(facts, Effect::Browser) {
+        to_browser(url);
+    } else {
+        tell(json!({"browser_denied": url.as_str(), "facts": format!("{facts:?}")}));
     }
 }
 
@@ -178,18 +183,20 @@ fn bundled(label: &str, doc: &'static str) -> WebviewBuilder<tauri::Wry> {
 
 /// What a navigation of the page view may do (client.md 3, the sign-in path): stay on the
 /// daemon's origin, or [`leave`]. On the origin, only the top document's own navigation counts,
-/// as WebKit tells it ([`action`]): to exactly the sign-in path (no query, no fragment) it asks
-/// for a sign-in; any other that is not a change of the fragment alone sets the deadline by which
-/// it must finish. A frame's navigation causes nothing; without WebKit's facts, nothing does.
+/// as WebKit tells it ([`action::may`]): to exactly the sign-in path (no query, no fragment) it
+/// asks for a sign-in; any other that is not a change of the fragment alone sets the deadline by
+/// which it must finish. A frame's navigation causes nothing; when WebKit does not say every
+/// fact, nothing does (it still loads: it is on the daemon's origin).
 fn page_navigation(app: &AppHandle, url: &Url) -> bool {
     let facts = action::now();
+    tell(json!({"navigation": without_fragment(url)}));
     let c = client(app);
     let Some(port) = *lock(&c.port) else { return false };
     if !core::on_daemons_origin(url, port) || facts.is_some_and(|f| f.new_window) {
         leave(url, facts);
         return false;
     }
-    let Some(f) = facts.filter(action::Facts::top_documents_own) else {
+    let Some(f) = facts.filter(|_| action::may_cause(facts, Effect::Watched)) else {
         tell(json!({"frame_navigation": url.as_str(), "facts": format!("{facts:?}")}));
         return true;
     };
@@ -250,40 +257,52 @@ fn waiter(app: AppHandle, view: u64) {
         }
         let Some(Ok(core)) = lock(&c.core).clone() else { return };
         let shown = start::again(&core, &mut lock(&c.signed), Instant::now());
-        show(&app, shown);
+        show(&app, shown, Some(view));
     }
 }
 
-/// Starts the waiter of a page view just made, numbered anew; the one before it ends.
-fn new_page_view(app: &AppHandle) {
-    let c = client(app);
-    let view = {
-        let mut w = lock(&c.watch.w);
-        *w = Watched { view: w.view + 1, ..Watched::default() };
-        c.watch.changed.notify_all();
-        w.view
-    };
+/// The client decided to change what the window shows, on the waiter of generation `from`
+/// (`None`: the user's act or the client's start, which always counts): a new generation, which
+/// ends the waiter and drops every change queued under an older one; or `None` when `from` is no
+/// longer the generation shown, and the decision is dropped (P3-1).
+fn decided(w: &mut Watched, from: Option<u64>) -> Option<u64> {
+    if from.is_some_and(|g| g != w.view) {
+        return None;
+    }
+    *w = Watched { view: w.view + 1, ..Watched::default() };
+    Some(w.view)
+}
+
+/// Starts the waiter of the page view of generation `view`; the one before it ended when that
+/// generation was decided.
+fn start_waiter(app: &AppHandle, view: u64) {
     let a = app.clone();
     if let Err(e) = std::thread::Builder::new().name("page-waiter".into()).spawn(move || waiter(a, view)) {
         eprintln!("the page's waiter cannot start ({e}): a refused sign-in or a failed navigation will not be seen");
     }
 }
 
-/// The page view closed: its waiter ends, and nothing it was waiting for is done.
-fn page_view_closed(c: &Client) {
-    let mut w = lock(&c.watch.w);
-    *w = Watched { view: w.view + 1, ..Watched::default() };
-    c.watch.changed.notify_all();
-}
-
-/// Shows `shown`: the daemon's page (the `service` view closed), or the `service` view (the
-/// page closed) made anew, so that its document asks what to say.
-fn show(app: &AppHandle, shown: Shown) {
+/// Shows `shown`, decided by the waiter of generation `from` (`None`: by the user's act or the
+/// client's start): the daemon's page (the `service` view closed), or the `service` view (the
+/// page closed) made anew, so that its document asks what to say. The decision takes a new
+/// generation at once (a waiter's that is no longer current is dropped here), and the main
+/// thread applies it only while that generation is still the last decided.
+fn show(app: &AppHandle, shown: Shown, from: Option<u64>) {
     let c = client(app);
+    let generation = {
+        let mut w = lock(&c.watch.w);
+        let g = decided(&mut w, from);
+        c.watch.changed.notify_all();
+        g
+    };
+    let Some(generation) = generation else {
+        tell(json!({"dropped": kind(&shown), "from": from}));
+        return;
+    };
     *lock(&c.shown) = shown.clone();
     let a = app.clone();
     let r = app.run_on_main_thread(move || {
-        if let Err(e) = put(&a, shown) {
+        if let Err(e) = put(&a, shown, generation) {
             eprintln!("the window could not be changed: {e}");
         }
     });
@@ -292,8 +311,20 @@ fn show(app: &AppHandle, shown: Shown) {
     }
 }
 
-fn put(app: &AppHandle, shown: Shown) -> tauri::Result<()> {
+/// What `shown` is, without its address (which carries a sign-in code).
+fn kind(shown: &Shown) -> &'static str {
+    match shown {
+        Shown::Page { .. } => "page",
+        Shown::Service(_) => "service",
+    }
+}
+
+fn put(app: &AppHandle, shown: Shown, generation: u64) -> tauri::Result<()> {
     let c = client(app);
+    if lock(&c.watch.w).view != generation {
+        tell(json!({"dropped": kind(&shown), "generation": generation}));
+        return Ok(());
+    }
     let window = app.get_window(WINDOW).ok_or(tauri::Error::WindowNotFound)?;
     let r = upper_frame(app)?;
     match shown {
@@ -304,6 +335,10 @@ fn put(app: &AppHandle, shown: Shown) -> tauri::Result<()> {
             if let Some(s) = app.get_webview(SERVICE) {
                 s.close()?;
             }
+            // The client's own load: it has its deadline whatever the page's navigations say
+            // (a failed load is seen even when WebKit says nothing of them), and its waiter.
+            lock(&c.watch.w).deadline = Some(Instant::now() + NAVIGATION_WITHIN);
+            start_waiter(app, generation);
             match app.get_webview(PAGE) {
                 Some(p) => p.navigate(url)?,
                 None => {
@@ -328,7 +363,6 @@ fn put(app: &AppHandle, shown: Shown) -> tauri::Result<()> {
                                 tell(json!({"page_loaded": p.url().path()}));
                             }
                         });
-                    new_page_view(app);
                     window.add_child(b, LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h))?;
                 }
             }
@@ -336,7 +370,6 @@ fn put(app: &AppHandle, shown: Shown) -> tauri::Result<()> {
         Shown::Service(why) => {
             *lock(&c.port) = None;
             tell(json!({"shown": "service", "why": why}));
-            page_view_closed(&c);
             if let Some(p) = app.get_webview(PAGE) {
                 p.close()?;
             }
@@ -391,7 +424,7 @@ async fn service_state(webview: Webview, again: bool) -> Result<Value, String> {
                 Ok(core) => start::look(&core, Instant::now() + start::LOOK_WITHIN),
                 Err(why) => Shown::Service(why),
             };
-            show(&a, shown);
+            show(&a, shown, None);
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -411,7 +444,7 @@ async fn service_start(webview: Webview) -> Result<Value, String> {
         let Ok(_busy) = c.busy.try_lock() else { return Err("busy".to_string()) };
         let Some(Ok(core)) = lock(&c.core).clone() else { return Err("no core".to_string()) };
         let shown = start::start(&core, &c.log, start::START_WITHIN, start::ASK_EVERY);
-        show(&a, shown);
+        show(&a, shown, None);
         Ok(())
     })
     .await
@@ -429,7 +462,13 @@ fn compose(app: &AppHandle) -> tauri::Result<()> {
     let f = frames(size.width, size.height, Pane::Collapsed);
     window.add_child(bundled(SERVICE, SERVICE_DOC), LogicalPosition::new(f.page.x, f.page.y), LogicalSize::new(f.page.w, f.page.h))?;
     window.add_child(bundled(TERMINAL, TERMINAL_DOC), LogicalPosition::new(f.terminal.x, f.terminal.y), LogicalSize::new(f.terminal.w, f.terminal.h))?;
-    if let Some(t) = app.get_webview(TERMINAL) {
+    // The test build can leave the wrappers out, as another wry would (P2-1): the page must
+    // still load, and cause nothing.
+    #[cfg(feature = "test-hooks")]
+    let wrap = std::env::var_os("WR_TEST_WRAPPERS").is_none_or(|v| v != "off");
+    #[cfg(not(feature = "test-hooks"))]
+    let wrap = true;
+    if let Some(t) = app.get_webview(TERMINAL).filter(|_| wrap) {
         t.with_webview(|w| {
             // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
             if let Err(e) = unsafe { action::install(w.inner()) } {
@@ -446,13 +485,13 @@ fn compose(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The core as last found, or found again when what was found may change (a core installed
-/// since, a login shell mended): what "Check again" and the client's start look for. The
-/// caller holds `busy`.
+/// The core found again (a core installed, upgraded or removed since, a login shell mended):
+/// what "Check again" and the client's start look for; only an agent's shell, which is the
+/// client's own environment, is not looked at again. Each command checks the core again too
+/// (`core::Core::checked`). The caller holds `busy`.
 fn found(c: &Client) -> Result<core::Core, Why> {
     let cached = lock(&c.core).clone();
     match cached {
-        Some(Ok(core)) => Ok(core),
         Some(Err(why)) if !why.may_change() => Err(why),
         _ => {
             let own = core::own_env();
@@ -474,7 +513,7 @@ fn begin(app: &AppHandle) -> tauri::Result<()> {
             Ok(core) => start::look(&core, Instant::now() + start::LOOK_WITHIN),
             Err(why) => Shown::Service(why),
         };
-        show(&a, shown);
+        show(&a, shown, None);
     })?;
     Ok(())
 }
@@ -521,7 +560,7 @@ pub fn run() {
         Ok(single::Start::First(h)) => h,
         Ok(single::Start::Second) => std::process::exit(0),
         Err(e) => {
-            eprintln!("only one client may run, and that cannot be made sure of: {e}");
+            eprintln!("the client does not start: {e}");
             std::process::exit(1);
         }
     };
@@ -534,7 +573,7 @@ pub fn run() {
             let logs = app.path().app_log_dir()?;
             app.manage(Arc::new(Client {
                 core: Mutex::new(None),
-                log: start::serve_log(logs),
+                log: logs,
                 shown: Mutex::new(Shown::Service(Why::Looking)),
                 port: Mutex::new(None),
                 signed: Mutex::new(None),
@@ -556,4 +595,26 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("the client could not run");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A change decided later drops one queued before it; a waiter's decision made under a
+    /// generation that is no longer shown is dropped at once (P3-1).
+    #[test]
+    fn a_result_of_an_older_generation_is_dropped() {
+        let mut w = Watched::default();
+        let page = decided(&mut w, None).unwrap();
+        // The page's waiter decides a sign-in (its result queued), then the user's look decides
+        // the service view before the main thread applies the first.
+        let signed = decided(&mut w, Some(page)).unwrap();
+        let service = decided(&mut w, None).unwrap();
+        assert!(signed != w.view && service == w.view, "only the last decided is applied");
+        // A second notification of the old waiter, pending before the close: dropped.
+        assert_eq!(decided(&mut w, Some(page)), None);
+        assert_eq!(decided(&mut w, Some(signed)), None);
+        assert_eq!(w.view, service);
+    }
 }

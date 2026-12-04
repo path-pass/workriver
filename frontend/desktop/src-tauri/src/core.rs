@@ -15,6 +15,7 @@
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -38,8 +39,8 @@ pub const AGENT_TOKEN: &str = "WORKRIVER_TOKEN";
 /// The most of a command's output, on each of its two streams, the client reads; an answer
 /// longer than this is refused, never cut.
 pub const MOST: usize = 64 * 1024;
-/// The most of the log the client keeps before a start moves it aside.
-pub const LOG_MOST: u64 = 1024 * 1024;
+/// How many logs of the client's starts of the service are kept: a start removes the older ones.
+pub const LOGS_KEPT: usize = 10;
 
 /// What `status` said.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +50,9 @@ pub enum Status {
     Serving { port: u16, instance: Option<String> },
     /// No daemon runs.
     NotServing,
+    /// A daemon holds the data directory and does not serve yet: a start under way, which names
+    /// no port and no tag of its own yet (and never an earlier start's).
+    Starting,
     /// An answer the client cannot read, or the command failed: its words.
     Unreadable(String),
 }
@@ -57,7 +61,10 @@ pub enum Status {
 /// stand-in's directory and port.
 #[derive(Clone, Debug)]
 pub struct Core {
+    /// The executable as found, its links resolved: what the `service` view names.
     pub exe: PathBuf,
+    /// The file as named on the login shell's PATH: resolved and checked again at each command.
+    named: PathBuf,
     env: Env,
     data: PathBuf,
     port: u16,
@@ -72,16 +79,34 @@ struct Ran {
 }
 
 impl Core {
-    /// The core at `exe`, its commands run with `login` (workriver's own variables removed) in
-    /// `home`.
-    pub fn new(exe: PathBuf, login: &Env, data: PathBuf, port: u16, home: PathBuf) -> Core {
-        Core { exe, env: without_workrivers(login.iter().cloned()), data, port, home }
+    /// The core named `named` on the PATH, found to be `exe`, its commands run with `login`
+    /// (workriver's own variables removed) in `home`.
+    pub fn new(named: PathBuf, exe: PathBuf, login: &Env, data: PathBuf, port: u16, home: PathBuf) -> Core {
+        Core { exe, named, env: without_workrivers(login.iter().cloned()), data, port, home }
     }
 
-    /// A command of the core, with its environment built: the user's marker only when
-    /// `as_user`.
-    fn command(&self, args: &[&str], as_user: bool) -> Command {
-        let mut c = Command::new(&self.exe);
+    /// The executable to run now (P2-4): the PATH's file resolved and checked again as at the
+    /// client's start ([`crate::login::trusted`]: a core upgraded since is followed, one changed
+    /// or gone is not run), then opened without following a link or waiting on a special file,
+    /// and the open file's identity (device and inode) compared with the one checked. What
+    /// remains: macOS cannot run an open file (it has no `fexecve`), so the exec looks the path
+    /// up once more; changing what it finds in that moment needs the right to write a directory
+    /// of the checked chain, which only the account, root or an administrator has.
+    fn checked(&self) -> Result<PathBuf, String> {
+        use std::os::unix::fs::MetadataExt;
+        let c = crate::login::trusted(&self.named).map_err(|(p, why)| format!("{} is not run: {why}", p.display()))?;
+        let f = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&c.path).map_err(|e| format!("{} is not run: it cannot be opened: {e}", c.path.display()))?;
+        let m = f.metadata().map_err(|e| format!("{} is not run: {e}", c.path.display()))?;
+        if !m.is_file() || m.dev() != c.dev || m.ino() != c.ino {
+            return Err(format!("{} is not run: it changed while it was checked", c.path.display()));
+        }
+        Ok(c.path)
+    }
+
+    /// A command of the core, `exe` as [`Core::checked`] gave it, with its environment built:
+    /// the user's marker only when `as_user`.
+    fn command(&self, exe: &Path, args: &[&str], as_user: bool) -> Command {
+        let mut c = Command::new(exe);
         c.args(args).arg("--data").arg(&self.data).env_clear().envs(self.env.iter().cloned()).current_dir(&self.home).stdin(Stdio::null());
         if as_user {
             c.env(MARKER, "1");
@@ -96,7 +121,8 @@ impl Core {
         if Instant::now() >= until {
             return Err(format!("{name} was not run: the time for it had passed"));
         }
-        let mut child = self.command(args, as_user).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{} could not be run: {e}", self.exe.display()))?;
+        let exe = self.checked()?;
+        let mut child = self.command(&exe, args, as_user).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{} could not be run: {e}", self.exe.display()))?;
         let ended = |child: &mut Child, why: String| {
             let _ = child.kill();
             let _ = child.wait();
@@ -138,6 +164,7 @@ impl Core {
             _ => return Status::Unreadable(words(&ran.out, "")),
         };
         match (v["serving"].as_bool(), v["address"].as_str()) {
+            (Some(false), _) if v["starting"].as_bool() == Some(true) => Status::Starting,
             (Some(false), _) => Status::NotServing,
             (Some(true), Some(a)) => match daemon_port(a) {
                 Some(port) => Status::Serving { port, instance },
@@ -157,36 +184,27 @@ impl Core {
         Ok(ran.out)
     }
 
-    /// `serve`, as the user, detached from the client: in a session of its own, its output
-    /// appended to `log` after a line that marks this start, its standard input nothing. Its end
-    /// is waited for on a thread of its own, so that it is never left a zombie of the client's;
-    /// what it ended with is in the returned cell. Not run when `until` has passed.
-    pub fn serve(&self, log: &Path, until: Instant) -> Result<Serving, String> {
+    /// `serve`, as the user, detached from the client: in a session of its own, its output to a
+    /// log of this start's own in the directory `logs` ([`log_for_a_start`]), its standard input
+    /// nothing. Its end is waited for on a thread made before it runs, so that it is never left
+    /// a zombie of the client's; what it ended with is in the returned cell. Not run when
+    /// `until` has passed.
+    pub fn serve(&self, logs: &Path, until: Instant) -> Result<Serving, String> {
         if Instant::now() >= until {
             return Err("the start's time had passed before the service was run".into());
         }
-        let (out, from) = log_for_a_start(log)?;
+        let exe = self.checked()?;
+        let (out, log) = log_for_a_start(logs)?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
         let port = self.port.to_string();
-        let mut c = self.command(&["serve", "--port", &port], true);
+        let mut c = self.command(&exe, &["serve", "--port", &port], true);
         c.stdout(out).stderr(err);
         // SAFETY: setsid is async-signal-safe; nothing else runs between fork and exec.
         unsafe {
             c.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
         }
-        let child = c.spawn().map_err(|e| format!("{} could not be run: {e}", self.exe.display()))?;
-        let pid = child.id();
-        let ended = Arc::new(Mutex::new(None));
-        let cell = Arc::clone(&ended);
-        std::thread::Builder::new()
-            .name("serve-wait".into())
-            .spawn(move || {
-                let mut child: Child = child;
-                let s = child.wait().ok();
-                *cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = s;
-            })
-            .map_err(|e| format!("the service was started (process {pid}) and cannot be waited for: {e}"))?;
-        Ok(Serving { pid, ended, from })
+        let (pid, ended) = spawn_reaped(&mut c, "serve-wait").map_err(|e| format!("{} could not be run: {e}", self.exe.display()))?;
+        Ok(Serving { pid, ended, log })
     }
 
     /// The stand-in's data directory.
@@ -195,34 +213,110 @@ impl Core {
     }
 }
 
-/// The log for a start: the client's log directory private to the account; the file the
-/// account's alone, kept (another start may still write to it) and appended to; moved aside
-/// to `<log>.1` first when it is over [`LOG_MOST`] (a `serve` still writing to it goes on
-/// writing there). A line marks where this start's output begins; the offset after it is
-/// returned. A daemon writes to the file it was given for as long as it runs: what it writes
-/// is bounded by its own logging, not by the client.
-fn log_for_a_start(log: &Path) -> Result<(File, u64), String> {
-    if let Some(d) = log.parent() {
-        std::fs::create_dir_all(d).map_err(|e| format!("{} could not be made: {e}", d.display()))?;
-        let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+/// A log of this start's own (P3-3, P3-4, P3-5): in the client's log directory `logs`, made
+/// if it is not there; opened without following a link, it must be a directory of this account,
+/// and is made `0700` through the open directory when it is not. In it a new file of this start
+/// alone, `serve-<milliseconds since 1970>-<the client's process>.log`, made `0600` and opened
+/// without following a link or waiting (an entry already there by that name, whatever it is, is
+/// refused), then checked through the open file to be a regular file of this account. So the
+/// words a start shows are its own `serve`'s alone, whatever an earlier one still writes.
+/// Nothing is rotated or cut: a `serve` writes its own file for as long as it runs, bounded by
+/// its own logging, not by the client. The files of earlier starts beyond the newest
+/// [`LOGS_KEPT`] are removed (a daemon still writing one keeps writing to what it opened). The
+/// file to write and its path.
+pub fn log_for_a_start(logs: &Path) -> Result<(File, PathBuf), String> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let said = |what: &str, e: std::io::Error| format!("{what} {}: {e}", logs.display());
+    if let Some(parent) = logs.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{} cannot be made: {e}", parent.display()))?;
     }
-    if std::fs::symlink_metadata(log).is_ok_and(|m| m.len() > LOG_MOST) {
-        let aside = log.with_extension("log.1");
-        std::fs::rename(log, &aside).map_err(|e| format!("{} could not be moved aside: {e}", log.display()))?;
+    match std::fs::DirBuilder::new().mode(0o700).create(logs) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(said("cannot make", e)),
     }
-    let mut f = OpenOptions::new().create(true).append(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(log).map_err(|e| format!("{} could not be written: {e}", log.display()))?;
-    let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    writeln!(f, "\n--- a start of the service by the client, at {at} (seconds since 1970) ---").map_err(|e| format!("{} could not be written: {e}", log.display()))?;
-    let from = f.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
-    Ok((f, from))
+    let dir = OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(logs).map_err(|e| said("is not a directory that can be opened (a link is not one):", e))?;
+    let m = dir.metadata().map_err(|e| said("cannot read", e))?;
+    // SAFETY: getuid cannot fail.
+    let me = unsafe { libc::getuid() };
+    if !m.is_dir() || m.uid() != me {
+        return Err(format!("{} must be a directory of this account", logs.display()));
+    }
+    if m.mode() & 0o077 != 0 {
+        dir.set_permissions(std::fs::Permissions::from_mode(0o700)).map_err(|e| said("cannot be made private:", e))?;
+    }
+    let millis = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let name = format!("serve-{millis:015}-{}.log", std::process::id());
+    let c = std::ffi::CString::new(name.as_bytes()).map_err(|e| e.to_string())?;
+    // SAFETY: a valid directory descriptor and name; the descriptor returned is owned below.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), libc::O_WRONLY | libc::O_APPEND | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC, 0o600 as libc::c_uint) };
+    let path = logs.join(&name);
+    if fd < 0 {
+        return Err(format!("{} cannot be made: {}", path.display(), std::io::Error::last_os_error()));
+    }
+    // SAFETY: a descriptor openat just gave, owned by nobody else.
+    let mut f = unsafe { File::from_raw_fd(fd) };
+    let fm = f.metadata().map_err(|e| e.to_string())?;
+    if !fm.is_file() || fm.uid() != me {
+        return Err(format!("{} is not a file of this account", path.display()));
+    }
+    if fm.mode() & 0o7777 != 0o600 {
+        f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| format!("{} cannot be made private: {e}", path.display()))?;
+    }
+    // Blocking again: the daemon writes to it as to any file.
+    // SAFETY: fcntl on a descriptor this owns.
+    unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETFL, libc::O_WRONLY | libc::O_APPEND) };
+    writeln!(f, "--- a start of the service by the client, at {millis} (milliseconds since 1970) ---").map_err(|e| format!("{} cannot be written: {e}", path.display()))?;
+    // The files of earlier starts beyond the newest few: names sort as their times.
+    let mut earlier: Vec<std::ffi::OsString> = std::fs::read_dir(logs).map(|r| r.flatten().map(|e| e.file_name()).filter(|n| n.as_bytes().starts_with(b"serve-") && n.as_bytes().ends_with(b".log")).collect()).unwrap_or_default();
+    earlier.sort();
+    let drop = earlier.len().saturating_sub(LOGS_KEPT);
+    for n in &earlier[..drop] {
+        if let Ok(c) = std::ffi::CString::new(n.as_bytes()) {
+            // SAFETY: a valid directory descriptor and name; a link is removed, never followed.
+            unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) };
+        }
+    }
+    Ok((f, path))
+}
+
+/// What a reaped child ended with, once it ended.
+pub type Ended = Arc<Mutex<Option<ExitStatus>>>;
+
+/// Runs `c` with the thread that waits for its end made first (P3-6): when no thread can be
+/// made, nothing is run, so no child of the client is ever left without its waiter (a zombie for
+/// the client's life). Its process number, and the cell its end is written to.
+pub fn spawn_reaped(c: &mut Command, name: &str) -> Result<(u32, Ended), String> {
+    let (tx, rx) = std::sync::mpsc::channel::<Child>();
+    let ended: Ended = Arc::new(Mutex::new(None));
+    let cell = Arc::clone(&ended);
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            // No child comes when the spawn failed: the sender is dropped and this ends.
+            if let Ok(mut child) = rx.recv() {
+                let s = child.wait().ok();
+                *cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = s;
+            }
+        })
+        .map_err(|e| format!("no thread can wait for it, so it was not run: {e}"))?;
+    let child = c.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    // The waiter is there and waits for this one message: it cannot have gone.
+    tx.send(child).map_err(|std::sync::mpsc::SendError(mut child)| {
+        let _ = child.wait();
+        "its waiter was gone".to_string()
+    })?;
+    Ok((pid, ended))
 }
 
 /// A `serve` the client started.
 pub struct Serving {
     pub pid: u32,
-    ended: Arc<Mutex<Option<ExitStatus>>>,
-    /// Where its output begins in the log.
-    pub from: u64,
+    ended: Ended,
+    /// Its log, its own alone.
+    pub log: PathBuf,
 }
 
 impl Serving {
@@ -246,13 +340,15 @@ fn words(first: &str, second: &str) -> String {
     w
 }
 
-/// The last words a start wrote to `log`: the end of the file, at most [`MOST`] bytes, and
-/// nothing before `from` (where that start's output began).
-pub fn log_words(log: &Path, from: u64) -> String {
+/// The last words a start wrote to its own `log`: the end of the file, at most [`MOST`] bytes.
+/// Opened without following a link or waiting, and read only when it is a regular file.
+pub fn log_words(log: &Path) -> String {
     let mut s = Vec::new();
-    if let Ok(mut f) = File::open(log) {
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        let start = from.max(len.saturating_sub(MOST as u64)).min(len);
+    if let Ok(mut f) = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(log)
+        && let Ok(m) = f.metadata()
+        && m.is_file()
+    {
+        let start = m.len().saturating_sub(MOST as u64);
         if f.seek(SeekFrom::Start(start)).is_ok() {
             let _ = f.take(MOST as u64).read_to_end(&mut s);
         }
@@ -372,31 +468,62 @@ mod tests {
         assert!(!on_daemons_origin(&u("https://127.0.0.1:4000/"), 4000));
     }
 
-    /// The log keeps what came before (another start may still write to it), marks each start,
-    /// is the account's alone, and is moved aside when it is over its bound; its words are the
-    /// end of this start's output.
+    /// Each start writes a file of its own, private, in a private directory: what an earlier
+    /// `serve` still writes is never in this start's words; a directory or a file others could
+    /// read is made private; a link is not followed; old files beyond the newest few go.
     #[test]
-    fn the_log_keeps_each_start_and_its_words_are_its_end() {
+    fn each_start_has_a_log_of_its_own() {
+        use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("logs/serve.log");
-        let (mut f, from) = log_for_a_start(&log).unwrap();
-        writeln!(f, "first start").unwrap();
-        let (mut g, from2) = log_for_a_start(&log).unwrap();
-        assert!(from2 > from);
-        writeln!(g, "{}", "x".repeat(100_000)).unwrap();
-        writeln!(g, "the last line").unwrap();
-        let text = std::fs::read_to_string(&log).unwrap();
-        assert!(text.contains("first start") && text.matches("--- a start").count() == 2);
-        assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
-        let w = log_words(&log, from2);
-        assert!(w.ends_with("the last line") && !w.contains("first start"), "{}", &w[w.len() - 40..]);
-        assert_eq!(log_words(&log, from), log_words(&log, from), "bounded to the end, whatever the start");
-        assert!(log_words(&log, from).len() <= 4000);
-        // Over its bound, a start moves it aside.
-        let (_h, _) = log_for_a_start(&log).unwrap();
-        std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(&vec![b'y'; LOG_MOST as usize + 1]).unwrap();
-        let (_k, from4) = log_for_a_start(&log).unwrap();
-        assert!(dir.path().join("logs/serve.log.1").exists());
-        assert!(from4 < 200, "a new file: {from4}");
+        let logs = dir.path().join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // What a client before this one left: an old shared log others may read.
+        std::fs::write(logs.join("serve.log"), "an earlier start\n").unwrap();
+        std::fs::set_permissions(logs.join("serve.log"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut earlier = OpenOptions::new().append(true).open(logs.join("serve.log")).unwrap();
+        let (mut f, path) = log_for_a_start(&logs).unwrap();
+        assert_eq!(std::fs::metadata(&logs).unwrap().mode() & 0o777, 0o700, "the directory made private");
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        writeln!(f, "{}", "x".repeat(100_000)).unwrap();
+        writeln!(earlier, "the earlier writer, after this start began").unwrap();
+        writeln!(f, "the last line").unwrap();
+        let w = log_words(&path);
+        assert!(w.ends_with("the last line") && !w.contains("earlier"), "{}", &w[w.len() - 40..]);
+        assert!(w.len() <= 4000);
+        // Another start: another file.
+        std::thread::sleep(Duration::from_millis(2));
+        let (_g, second) = log_for_a_start(&logs).unwrap();
+        assert_ne!(path, second);
+        assert!(!log_words(&second).contains("the last line"));
+        // Only the newest few are kept.
+        for _ in 0..LOGS_KEPT + 3 {
+            std::thread::sleep(Duration::from_millis(2));
+            log_for_a_start(&logs).unwrap();
+        }
+        let kept = std::fs::read_dir(&logs).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("serve-")).count();
+        assert_eq!(kept, LOGS_KEPT);
+        assert!(!path.exists() && logs.join("serve.log").exists(), "the oldest of this client's went; nothing else");
+        // A link in the log directory's place is not followed.
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = dir.path().join("linked");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        assert!(log_for_a_start(&link).is_err());
+        assert_eq!(std::fs::metadata(&elsewhere).unwrap().mode() & 0o777, 0o755, "its target's mode is untouched");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+
+    /// A special file where a log is read is not waited on (P3-7).
+    #[test]
+    fn a_pipe_where_the_log_is_is_not_waited_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("serve.log");
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let t = std::time::Instant::now();
+        assert_eq!(log_words(&p), "");
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 }

@@ -14,6 +14,13 @@ use workriver_desktop::core::{self, Core, Status};
 use workriver_desktop::login::Env;
 use workriver_desktop::start::{self, Shown, Signed, Why};
 
+/// The one log a start of the client wrote in `logs`.
+fn the_log(logs: &Path) -> std::path::PathBuf {
+    let files: Vec<_> = std::fs::read_dir(logs).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    files[0].clone()
+}
+
 /// A look's deadline from now.
 fn soon() -> Instant {
     Instant::now() + start::LOOK_WITHIN
@@ -73,7 +80,7 @@ fn open_and_serve_get_the_marker_and_status_does_not() {
     std::fs::write(bin.join("open.txt"), "http://127.0.0.1:4000/#code=x\n").unwrap();
     let _ = core.status(soon());
     let _ = core.open(soon());
-    let s = core.serve(&dir.path().join("serve.log"), soon()).unwrap();
+    let s = core.serve(&dir.path().join("logs"), soon()).unwrap();
     assert!(until(Duration::from_secs(5), || s.ended().is_some()));
     let calls = calls(&bin);
     let names: Vec<&str> = calls.iter().map(|(c, _)| c.as_str()).collect();
@@ -132,12 +139,12 @@ fn a_start_that_never_serves_ends_at_its_deadline_and_says_so() {
     let bin = fake_dir(dir.path());
     let pid_file = dir.path().join("serve.pid");
     std::fs::write(bin.join("serve.sh"), format!("echo $$ > {}\nexec sleep 60\n", pid_file.display())).unwrap();
-    let log = dir.path().join("logs/serve.log");
+    let log = dir.path().join("logs");
     let t = Instant::now();
     let shown = start::start(&core, &log, Duration::from_secs(2), Duration::from_millis(100));
     // The limit is checked between asks: an ask under way at the limit ends first.
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
-    assert_eq!(shown, Shown::Service(Why::Deadline { seconds: 2, log: log.display().to_string() }));
+    assert_eq!(shown, Shown::Service(Why::Deadline { seconds: 2, log: the_log(&log).display().to_string() }));
     assert!(until(Duration::from_secs(10), || std::fs::read_to_string(&pid_file).is_ok_and(|p| p.ends_with('\n'))), "the serve ran");
     let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
     assert!(alive(pid), "nothing is ended");
@@ -153,7 +160,7 @@ fn a_refused_serve_shows_the_commands_words() {
     let (core, data) = real(dir.path());
     let _stops = Stops(data.clone());
     std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let log = dir.path().join("logs/serve.log");
+    let log = dir.path().join("logs");
     match start::start(&core, &log, Duration::from_secs(30), Duration::from_millis(100)) {
         Shown::Service(Why::Refused { words }) => {
             assert!(words.contains(&data.display().to_string()), "the command's words: {words}");
@@ -170,7 +177,7 @@ fn not_running_shows_the_start_and_starts() {
     let (core, data) = real(dir.path());
     let _stops = Stops(data.clone());
     assert_eq!(start::look(&core, soon()), Shown::Service(Why::NotRunning));
-    match start::start(&core, &dir.path().join("logs/serve.log"), Duration::from_secs(30), Duration::from_millis(100)) {
+    match start::start(&core, &dir.path().join("logs"), Duration::from_secs(30), Duration::from_millis(100)) {
         Shown::Page { address, port } => {
             assert_eq!(serving_port(&data), Some(port));
             assert!(core::signed_in(&address, port).is_some(), "{address}");
@@ -200,7 +207,7 @@ fn a_serve_that_lost_to_another_ends_in_the_winners_page() {
     // The winner holds the directory's lock before the client's `serve` runs.
     let lock = data.join("lock");
     assert!(until(Duration::from_secs(10), || std::fs::File::open(&lock).is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))));
-    let log = dir.path().join("logs/serve.log");
+    let log = dir.path().join("logs");
     let shown = start::start(&core, &log, Duration::from_secs(30), Duration::from_millis(100));
     let port = match shown {
         Shown::Page { port, .. } => port,
@@ -208,7 +215,7 @@ fn a_serve_that_lost_to_another_ends_in_the_winners_page() {
     };
     assert_eq!(serving_port(&data), Some(port));
     assert!(winner.try_wait().unwrap().is_none(), "the winner serves");
-    assert!(core::log_words(&log, 0).contains("another daemon runs"), "the client's serve lost: {}", core::log_words(&log, 0));
+    assert!(core::log_words(&the_log(&log)).contains("another daemon runs"), "the client's serve lost: {}", core::log_words(&the_log(&log)));
     let _ = winner.kill();
     let _ = winner.wait();
 }
@@ -284,11 +291,11 @@ fn a_slow_command_ends_at_the_acts_one_deadline() {
     let bin = fake_dir(dir.path());
     serving(&bin, 4000, "a");
     std::fs::write(bin.join("delay-open"), "3").unwrap();
-    let log = dir.path().join("logs/serve.log");
+    let log = dir.path().join("logs");
     let t = Instant::now();
     let shown = start::start(&core, &log, Duration::from_millis(400), Duration::from_millis(50));
     assert!(t.elapsed() < Duration::from_millis(1200), "{:?}", t.elapsed());
-    assert_eq!(shown, Shown::Service(Why::Deadline { seconds: 0, log: log.display().to_string() }));
+    assert_eq!(shown, Shown::Service(Why::Deadline { seconds: 0, log: the_log(&log).display().to_string() }));
     std::fs::write(bin.join("delay-status"), "3").unwrap();
     let t = Instant::now();
     match start::look(&core, Instant::now() + Duration::from_millis(400)) {
@@ -372,7 +379,7 @@ fn a_serve_that_lost_waits_for_the_winner_to_say_where_it_serves() {
     std::fs::write(bin.join("serve.sh"), format!("echo 'another daemon runs on the directory' >&2\ntouch {}\nexit 1\n", bin.join("lost").display())).unwrap();
     std::fs::write(bin.join("status.sh"), format!("if [ -f {} ]; then cat {}; else echo 'the serving file cannot be read' >&2; exit 1; fi\n", published.display(), bin.join("status.json").display())).unwrap();
     serving(&bin, 4000, "w");
-    let log = dir.path().join("logs/serve.log");
+    let log = dir.path().join("logs");
     let c = core.clone();
     let l = log.clone();
     let started = std::thread::spawn(move || start::start(&c, &l, Duration::from_secs(30), Duration::from_millis(50)));
@@ -385,7 +392,7 @@ fn a_serve_that_lost_waits_for_the_winner_to_say_where_it_serves() {
     assert!(!started.is_finished(), "the client still waits");
     std::fs::write(&published, "").unwrap();
     assert!(matches!(started.join().unwrap(), Shown::Page { port: 4000, .. }));
-    assert!(core::log_words(&log, 0).contains("another daemon runs"));
+    assert!(core::log_words(&the_log(&log)).contains("another daemon runs"));
 }
 
 /// A login shell that cannot be read finds nothing (P2-7): the client's own PATH, where a core
@@ -420,10 +427,79 @@ fn a_core_another_account_could_replace_is_not_run() {
     match start::find(&own(dir.path(), &shell, &dir.path().join("data")), dir.path()) {
         Err(Why::Untrusted { path, why }) => {
             assert!(path.ends_with("workriver-next"), "{path}");
-            assert!(why.contains("written by others"), "{why}");
+            assert!(why.contains("written by everyone"), "{why}");
         }
         other => panic!("{other:?}"),
     }
     assert!(calls(&bin).is_empty());
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The core is checked again at each command, and what was checked is what runs (P2-4): found
+/// through a link on the PATH (as brew's `bin` names a version in its Cellar), then made
+/// writable by everyone, it is not run; the link moved to another version (an upgrade, the old
+/// one removed), the new one is checked and run; that one removed, nothing is run.
+#[test]
+fn the_core_is_checked_again_at_each_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let version = |n: &str| {
+        let v = dir.path().join("Cellar").join(n);
+        std::fs::create_dir_all(&v).unwrap();
+        std::fs::set_permissions(&v, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake_core(&v);
+        v
+    };
+    let (one, bin) = (version("1"), dir.path().join("bin"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(one.join("workriver-next"), bin.join("workriver-next")).unwrap();
+    let shell = login_shell(dir.path(), &[&bin]);
+    let core = found(dir.path(), &own(dir.path(), &shell, &dir.path().join("data")));
+    assert_eq!(core.status(soon()), Status::NotServing);
+    assert_eq!(calls(&one).len(), 1);
+    std::fs::set_permissions(&one, std::fs::Permissions::from_mode(0o777)).unwrap();
+    match core.status(soon()) {
+        Status::Unreadable(said) => assert!(said.contains("not run") && said.contains("everyone"), "{said}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(core.open(soon()).unwrap_err().contains("not run"));
+    assert_eq!(calls(&one).len(), 1, "nothing ran");
+    std::fs::set_permissions(&one, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // An upgrade: the link names a new version, and the old one is gone.
+    let two = version("2");
+    std::fs::remove_file(bin.join("workriver-next")).unwrap();
+    std::os::unix::fs::symlink(two.join("workriver-next"), bin.join("workriver-next")).unwrap();
+    std::fs::remove_dir_all(&one).unwrap();
+    assert_eq!(core.status(soon()), Status::NotServing);
+    assert_eq!(calls(&two).len(), 1, "the new version ran");
+    std::fs::remove_dir_all(&two).unwrap();
+    assert!(matches!(core.status(soon()), Status::Unreadable(said) if said.contains("not run")));
+}
+
+/// A daemon that holds its directory and does not serve yet is starting (client.md 3; the core
+/// names no port and no tag for it, never an earlier start's): a look says so and starts nothing,
+/// a sign-in by itself signs nothing in and counts nothing, and a start waits for it, even once
+/// its own `serve` lost and longer than a refused start takes to settle.
+#[test]
+fn a_daemon_still_starting_is_not_serving_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = fake(dir.path());
+    let bin = fake_dir(dir.path());
+    let published = bin.join("published");
+    let starting = bin.join("starting.json");
+    std::fs::write(&starting, r#"{"serving":false,"starting":true,"address":null,"instance":null}"#).unwrap();
+    std::fs::write(bin.join("status.sh"), format!("if [ -f {} ]; then cat {}; else cat {}; fi\n", published.display(), bin.join("status.json").display(), starting.display())).unwrap();
+    serving(&bin, 4000, "s");
+    assert_eq!(start::look(&core, soon()), Shown::Service(Why::Starting));
+    let mut last = None;
+    assert_eq!(start::again(&core, &mut last, Instant::now()), Shown::Service(Why::Starting));
+    assert_eq!(last, None, "nothing was signed in");
+    assert!(!calls(&bin).iter().any(|(c, _)| c == "open" || c == "serve"), "nothing signed in, nothing started");
+    std::fs::write(bin.join("serve.sh"), "echo 'another daemon runs on the directory' >&2\nexit 1\n").unwrap();
+    let (c, logs) = (core.clone(), dir.path().join("logs"));
+    let started = std::thread::spawn(move || start::start(&c, &logs, Duration::from_secs(30), Duration::from_millis(50)));
+    std::thread::sleep(start::SETTLE * 2);
+    assert!(!started.is_finished(), "the client still waits for the daemon that is starting");
+    std::fs::write(&published, "").unwrap();
+    assert!(matches!(started.join().unwrap(), Shown::Page { port: 4000, .. }));
 }

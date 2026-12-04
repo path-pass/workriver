@@ -136,10 +136,15 @@ fn frame(c: &mut Client, html: &str) {
     std::thread::sleep(Duration::from_millis(500));
 }
 
-/// The number of threads of process `pid`.
+/// The number of threads of process `pid`, as `ps` lists them: a `ps` that failed, or listed
+/// none, is no count (P3-8).
 fn threads(pid: u32) -> usize {
     let out = Command::new("/bin/ps").args(["-M", "-p", &pid.to_string()]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).lines().count().saturating_sub(1)
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "ps failed: {}", String::from_utf8_lossy(&out.stderr));
+    let n = text.lines().count().saturating_sub(1);
+    assert!(n > 0, "ps listed no thread of {pid}: {text}");
+    n
 }
 
 /// Captures the client's window alone (by its own process's window number) into `name` when
@@ -267,6 +272,43 @@ fn a_daemon_the_user_stopped_is_not_started_again_by_itself() {
     c.wait(|v| why(v, "not_running"), LONG);
     std::thread::sleep(Duration::from_secs(2));
     assert!(processes_of(&w.data).is_empty(), "the client started nothing");
+    assert!(c.quit().success());
+}
+
+/// Without WebKit's facts (the wrappers left out, as another wry would leave them: P2-1, P2-2)
+/// the daemon's page still loads and works on its origin, and nothing it does causes anything:
+/// its way to the sign-in path signs nothing in, a user's click on a link to another origin opens
+/// no browser. A load the client starts itself and that fails is still seen.
+#[test]
+fn without_webkits_facts_the_page_loads_and_causes_nothing() {
+    let _one = one_at_a_time();
+    let w = World::new();
+    let mut user = w.serve(0);
+    let mut c = w.client(&[("WR_TEST_WRAPPERS", "off")]);
+    page(&mut c);
+    assert_eq!(session(&mut c), 200);
+    c.eval("page", "location.assign('/sign-in'), 1");
+    c.wait(|v| v["page_loaded"] == "/sign-in", LONG);
+    link(&mut c, "https://example.org/x", "");
+    c.send(json!({"click": "page", "at": [200, 200]}));
+    c.wait(|v| v["browser_denied"] == "https://example.org/x", Duration::from_secs(5));
+    none_within(&mut c, Duration::from_secs(3), |v| v.get("sign_in_path").is_some() || v.get("shown").is_some() || v.get("browser").is_some() || v.get("navigation_failed").is_some());
+    assert!(c.quit().success());
+    let _ = user.kill();
+    let _ = user.wait();
+    // A core that names a port nothing listens on: the client's own load of it fails, and is seen.
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    fake_core(&bin);
+    let port = free_port();
+    std::fs::write(bin.join("status.json"), format!(r#"{{"serving":true,"address":"http://127.0.0.1:{port}/","instance":"t"}}"#)).unwrap();
+    std::fs::write(bin.join("open.txt"), format!("http://127.0.0.1:{port}/#code={}\n", "e".repeat(64))).unwrap();
+    let shell = login_shell(dir.path(), &[&bin]);
+    let (s, d) = (shell.display().to_string(), dir.path().join("data").display().to_string());
+    let mut c = Client::start(dir.path(), &[("SHELL", s.as_str()), ("WORKRIVER_NEXT_DATA", d.as_str()), ("WR_TEST_WRAPPERS", "off")]);
+    c.wait(|v| shown(v, "page"), LONG);
+    c.wait(|v| v["navigation_failed"].is_u64(), Duration::from_secs(30));
     assert!(c.quit().success());
 }
 
@@ -598,8 +640,9 @@ fn closing_the_page_ends_what_it_was_waiting_for() {
     assert!(c.quit().success());
 }
 
-/// One waiter for the page's navigations (P2-10): a burst of them makes no thread of its own,
-/// and the page still signs in when it goes to the sign-in path after it.
+/// One waiter for the page's navigations (P2-10): a burst of them, which reaches the client's
+/// callback, makes no thread of its own, and the page still signs in when it goes to the
+/// sign-in path after it (P3-8: the counts are checked to be counts).
 #[test]
 fn a_burst_of_navigations_makes_no_threads() {
     let _one = one_at_a_time();
@@ -609,11 +652,19 @@ fn a_burst_of_navigations_makes_no_threads() {
     page(&mut c);
     std::thread::sleep(Duration::from_secs(1));
     let before = threads(c.child.id());
-    c.eval("page", "(() => { for (let n = 0; n < 40; n++) setTimeout(() => location.assign('/?n=' + n), n * 5); return 1 })()");
-    std::thread::sleep(Duration::from_millis(600));
+    // Each navigation started by an evaluation of its own: timers of the page would end with
+    // the document the first navigation replaces.
+    for n in 0..40 {
+        c.send(json!({"eval": "page", "js": format!("location.assign('/?n={n}'), 1")}));
+        std::thread::sleep(Duration::from_millis(15));
+    }
     let during = threads(c.child.id());
     assert!(during < before + 5, "{before} threads before, {during} during");
-    c.wait(|v| v.get("page_loaded").is_some(), LONG);
+    // The burst reached the client's callback: the count compared is of navigations seen.
+    let _ = c.try_wait(|_| false, Duration::from_millis(400));
+    let seen = c.seen.iter().filter(|v| v["navigation"].as_str().is_some_and(|u| u.contains("/?n="))).count();
+    assert!(seen >= 5, "{seen} of the burst's navigations reached the client");
+    assert!(until(LONG, || c.eval("page", "document.readyState") == "complete"), "the burst's last page loaded");
     c.eval("page", "location.assign('/sign-in'), 1");
     c.wait(|v| v["sign_in_path"] == true, LONG);
     page(&mut c);
