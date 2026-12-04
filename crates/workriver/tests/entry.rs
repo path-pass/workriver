@@ -21,7 +21,7 @@ use node::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
-use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, ProjectId, TaskId};
+use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, Approvals, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
@@ -429,6 +429,20 @@ fn walk(s: &Serve, path: &str, token: &str, limit: u32) -> Vec<Value> {
     }
 }
 
+/// `open` to-dos and `archived` ones more in project `p`, added (and archived) by the user:
+/// their ids, the open ones first.
+fn some_todos(s: &Serve, user: &str, p: &str, open: usize, archived: usize) -> Vec<String> {
+    (0..open + archived)
+        .map(|n| {
+            let t = ok(post(s.port, &format!("/api/projects/{p}/todos"), user, &json!({"title": format!("to-do {n}")})))["todo"]["id"].as_str().unwrap().to_string();
+            if n >= open {
+                ok(post(s.port, &format!("/api/todos/{t}/archive"), user, &json!({})));
+            }
+            t
+        })
+        .collect()
+}
+
 fn ids(items: &[Value]) -> Vec<String> {
     items.iter().map(|i| i["id"].as_str().unwrap().to_string()).collect()
 }
@@ -587,6 +601,7 @@ fn the_exchange_answers_the_sessions_token_once() {
 fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
     let (p, i, t, m, a) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.implement.as_str(), fx.w.n.me.as_str(), fx.w.manager.id.as_str());
     let r = fx.w.remote.as_str();
+    let todo = TodoId::new();
     vec![
         ("GET", "/api/session".into()),
         ("POST", "/api/codes".into()),
@@ -621,6 +636,15 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", format!("/api/intents/{i}/supersede")),
         ("POST", format!("/api/intents/{i}/split")),
         ("POST", format!("/api/intents/{i}/done")),
+        ("GET", format!("/api/projects/{p}/todos")),
+        ("GET", format!("/api/projects/{p}/todos?state=archived")),
+        ("POST", format!("/api/projects/{p}/todos")),
+        ("GET", format!("/api/todos/{todo}")),
+        ("POST", format!("/api/todos/{todo}/edit")),
+        ("POST", format!("/api/todos/{todo}/rank")),
+        ("POST", format!("/api/todos/{todo}/archive")),
+        ("POST", format!("/api/todos/{todo}/restore")),
+        ("POST", format!("/api/todos/{todo}/start")),
         ("GET", format!("/api/agents?project={p}&state=live")),
         ("GET", format!("/api/agents/{a}")),
         ("GET", format!("/api/chat?place=project:{p}&hub=1:{m}")),
@@ -773,7 +797,8 @@ fn paging_reads_each_row_once() {
     assert_eq!(unique.len(), seen.len(), "a row read twice: {seen:?}");
     // Every paged route, a row a page and all at once, gives the same rows once each.
     let i = fx.team.intent.as_str();
-    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/merges"), format!("/api/intents/{i}/tasks"), format!("/api/agents?project={p}&state=live")] {
+    some_todos(&s, &user, p, 3, 3);
+    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/merges"), format!("/api/intents/{i}/tasks"), format!("/api/agents?project={p}&state=live"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
         let one = ids(&walk(&s, &path, &user, 1));
         let unique: BTreeSet<_> = one.iter().collect();
         assert_eq!(unique.len(), one.len(), "{path}: {one:?}");
@@ -809,7 +834,8 @@ fn limits_are_clamped() {
     let (fx, s, user) = served();
     let p = fx.w.project.as_str();
     let i = fx.team.intent.as_str();
-    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/merges"), format!("/api/intents/{i}/tasks"), format!("/api/agents?project={p}&state=live")] {
+    some_todos(&s, &user, p, 2, 2);
+    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/merges"), format!("/api/intents/{i}/tasks"), format!("/api/agents?project={p}&state=live"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
         let sep = if path.contains('?') { '&' } else { '?' };
         let zero = ok(get(s.port, &format!("{path}{sep}limit=0"), &user));
         assert_eq!(zero["items"].as_array().unwrap().len(), 1, "{path}: 0 is 1");
@@ -836,6 +862,14 @@ fn limits_are_clamped() {
     let h = hub(&s, &user);
     let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&hub={h}&limit=100000"), &user));
     assert!(chat["messages"].as_array().unwrap().len() <= 200);
+    // To-dos, 50 a page in each list.
+    some_todos(&s, &user, p, 50, 50);
+    for path in [format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let page = ok(get(s.port, &format!("{path}{sep}limit=1000"), &user));
+        assert_eq!(page["items"].as_array().unwrap().len(), 50, "{path}");
+        assert!(page.get("next").is_some(), "{path}");
+    }
 }
 
 // --- the change stream ---
@@ -970,8 +1004,8 @@ fn never_an_empty_list() {
     let (fx, s, user) = served();
     let p = fx.w.project.as_str();
     let c = store(&fx);
-    c.execute_batch("DROP TABLE intent").unwrap();
-    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/intents?state=ended"), format!("/api/projects/{p}/merges")] {
+    c.execute_batch("DROP TABLE intent; DROP TABLE todo").unwrap();
+    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/intents?state=ended"), format!("/api/projects/{p}/merges"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
         let a = get(s.port, &path, &user);
         assert!(a.status >= 500, "{path}: {} {}", a.status, a.body);
         assert!(a.json().get("items").is_none(), "{path}: a failed read is not an empty list");
@@ -1616,6 +1650,10 @@ fn a_position_is_of_its_list_its_place_and_its_reading() {
     let tasks = next(&format!("/api/intents/{i}/tasks?limit=1"));
     let live = next(&format!("/api/agents?project={p}&state=live&limit=1"));
     let merges = next(&format!("/api/projects/{p}/merges?limit=1"));
+    some_todos(&s, &user, p, 2, 2);
+    some_todos(&s, &user, fx.ended_project.as_str(), 2, 2);
+    let todos = next(&format!("/api/projects/{p}/todos?limit=1"));
+    let archived = next(&format!("/api/projects/{p}/todos?state=archived&limit=1"));
     let bad = |path: String| {
         let a = get(s.port, &path, &user);
         assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"), "{path}: {}", a.body);
@@ -1627,6 +1665,13 @@ fn a_position_is_of_its_list_its_place_and_its_reading() {
     bad(format!("/api/intents/{i}/tasks?after={merges}"));
     bad(format!("/api/agents?project={p}&state=closed&after={live}"));
     bad(format!("/api/agents?project={p}&intent={i}&state=live&after={live}"));
+    let e = fx.ended_project.as_str();
+    bad(format!("/api/projects/{e}/todos?after={todos}"));
+    bad(format!("/api/projects/{e}/todos?state=archived&after={archived}"));
+    bad(format!("/api/projects/{p}/todos?state=archived&after={todos}"));
+    bad(format!("/api/projects/{p}/todos?after={archived}"));
+    bad(format!("/api/projects/{p}/todos?after={sidebar}"));
+    bad(format!("/api/projects/{p}/sidebar?after={todos}"));
     // A conversation's: of that place, that thread, that page machine.
     let h = hub(&s, &user);
     let older = ok(get(s.port, &format!("/api/chat?place=project:{p}&hub={h}&limit=1"), &user))["older"].as_str().map(str::to_string);
@@ -1642,6 +1687,8 @@ fn a_position_is_of_its_list_its_place_and_its_reading() {
         bad(format!("/api/intents/{i}/tasks?after={junk}"));
         bad(format!("/api/agents?project={p}&state=live&after={junk}"));
         bad(format!("/api/chat?place=project:{p}&hub={h}&before={junk}"));
+        bad(format!("/api/projects/{p}/todos?after={junk}"));
+        bad(format!("/api/projects/{p}/todos?state=archived&after={junk}"));
     }
 }
 
@@ -1652,7 +1699,10 @@ fn a_position_is_of_its_list_its_place_and_its_reading() {
 fn a_position_whose_anchor_is_gone_is_refused() {
     let (fx, s, user) = served();
     let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    some_todos(&s, &user, p, 2, 2);
     for (path, table) in [
+        (format!("/api/projects/{p}/todos"), "todo"),
+        (format!("/api/projects/{p}/todos?state=archived"), "todo"),
         (format!("/api/agents?project={p}&state=live"), "agent"),
         (format!("/api/intents/{i}/tasks"), "task"),
         (format!("/api/projects/{p}/sidebar"), "intent"),
@@ -1701,6 +1751,11 @@ fn a_position_the_service_did_not_give_is_refused() {
     let intents = walk(&s, &format!("/api/projects/{p}/sidebar"), &user, 50);
     let one = &intents[0];
     bad(format!("/api/projects/{p}/sidebar?after={}", forged("sidebar", p, json!([one["rank"], one["no"], one["id"], 0]))));
+    some_todos(&s, &user, p, 1, 1);
+    let open = walk(&s, &format!("/api/projects/{p}/todos"), &user, 50);
+    bad(format!("/api/projects/{p}/todos?after={}", forged("todos", p, json!([open[0]["rank"], open[0]["id"], 1_000_000]))));
+    let old = walk(&s, &format!("/api/projects/{p}/todos?state=archived"), &user, 50);
+    bad(format!("/api/projects/{p}/todos?state=archived&after={}", forged("archived_todos", p, json!([old[0]["updated_at"], old[0]["id"]]))));
     let agents = walk(&s, &format!("/api/agents?project={p}&state=live"), &user, 200);
     bad(format!("/api/agents?project={p}&state=live&after={}", forged("agents:live", p, json!(["9999-12-31 23:59:59", agents[0]["id"]]))));
     // A conversation's, of its place and page machine, at the oldest message there is.
@@ -1883,4 +1938,142 @@ fn a_head_that_does_not_come_is_not_waited_for() {
     let mut raw = Vec::new();
     let _ = c.read_to_end(&mut raw);
     assert!(started.elapsed() < Duration::from_secs(25), "the connection was held {:?}", started.elapsed());
+}
+
+// --- A6: to-dos and an intent's size ---
+
+/// W18 and W18a, and R21's three reads: each write answers the row it wrote; the user and the
+/// project's manager are allowed, every other principal refused with the row; outside its
+/// state each is refused with the to-do's state.
+#[test]
+fn each_write_of_w18_and_w18a_answers_the_row_written() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let mc = fx.manager.as_str();
+    let t = ok(post(s.port, &format!("/api/projects/{p}/todos"), mc, &json!({"title": "notes", "text": "a link", "size": "M"})))["todo"].clone();
+    let id = t["id"].as_str().unwrap().to_string();
+    assert_eq!((t["title"].clone(), t["text"].clone(), t["size"].clone(), t["state"].clone(), t["intent"].clone(), t["added_by"].clone(), t["project"].clone()), (json!("notes"), json!("a link"), json!("M"), json!("open"), Value::Null, json!({"kind": "agent", "agent": fx.w.manager.id.as_str()}), json!(p)));
+    let by_user = ok(post(s.port, &format!("/api/projects/{p}/todos"), &user, &json!({"title": "second"})))["todo"].clone();
+    assert_eq!((by_user["added_by"].clone(), by_user["size"].clone()), (json!({"kind": "user"}), Value::Null));
+    let e = ok(post(s.port, &format!("/api/todos/{id}/edit"), &user, &json!({"title": "notes 2", "size": null})))["todo"].clone();
+    assert_eq!((e["title"].clone(), e["text"].clone(), e["size"].clone()), (json!("notes 2"), json!("a link"), Value::Null));
+    let r = ok(post(s.port, &format!("/api/todos/{id}/rank"), mc, &json!({"rank": -3})))["todo"].clone();
+    assert_eq!(r["rank"], json!(-3));
+    let a = ok(post(s.port, &format!("/api/todos/{id}/archive"), mc, &json!({})))["todo"].clone();
+    assert_eq!(a["state"], json!("archived"));
+    let list = ok(get(s.port, &format!("/api/projects/{p}/todos"), &user));
+    assert_eq!((ids(list["items"].as_array().unwrap()), list["archived"].clone()), (vec![by_user["id"].as_str().unwrap().to_string()], json!(1)));
+    assert_eq!(ids(ok(get(s.port, &format!("/api/projects/{p}/todos?state=archived"), mc))["items"].as_array().unwrap()), vec![id.clone()]);
+    // Outside its state: an archived one is not edited, ranked, archived or started.
+    for (route, body) in [("edit", json!({"text": "x"})), ("rank", json!({"rank": 1})), ("archive", json!({})), ("start", json!({}))] {
+        let a = post(s.port, &format!("/api/todos/{id}/{route}"), &user, &body);
+        assert_eq!((a.status, a.code().as_str()), (422, "projects.todo_state"), "{route}: {}", a.body);
+    }
+    let back = ok(post(s.port, &format!("/api/todos/{id}/restore"), &user, &json!({})))["todo"].clone();
+    assert_eq!(back["state"], json!("open"));
+    assert!(back["rank"].as_i64().unwrap() > by_user["rank"].as_i64().unwrap(), "restored at the end");
+    let a = post(s.port, &format!("/api/todos/{id}/restore"), &user, &json!({}));
+    assert_eq!((a.status, a.code().as_str()), (422, "projects.todo_state"), "an open one is not restored");
+    // Every other principal is refused each route, with its row.
+    let other = by_user["id"].as_str().unwrap();
+    for (who, token) in [("the teamlead", fx.teamlead.as_str()), ("a worker", fx.worker.as_str()), ("a blind reviewer", fx.blind.as_str()), ("a worker of another intent", fx.other_worker.as_str())] {
+        for (method, path, row, body) in [
+            ("POST", format!("/api/projects/{p}/todos"), "W18", json!({"title": "x"})),
+            ("POST", format!("/api/todos/{other}/edit"), "W18", json!({"text": "x"})),
+            ("POST", format!("/api/todos/{other}/rank"), "W18", json!({"rank": 1})),
+            ("POST", format!("/api/todos/{other}/archive"), "W18", json!({})),
+            ("POST", format!("/api/todos/{id}/restore"), "W18", json!({})),
+            ("POST", format!("/api/todos/{other}/start"), "W18a", json!({})),
+            ("GET", format!("/api/projects/{p}/todos"), "R21", Value::Null),
+            ("GET", format!("/api/projects/{p}/todos?state=archived"), "R21", Value::Null),
+            ("GET", format!("/api/todos/{other}"), "R21", Value::Null),
+        ] {
+            let a = if method == "POST" { post(s.port, &path, token, &body) } else { get(s.port, &path, token) };
+            assert_eq!(a.status, 403, "{who}: {method} {path}: {}", a.body);
+            assert_eq!(a.json()["refused"]["params"]["row"], json!(row), "{who}: {method} {path}");
+        }
+    }
+    // W18a: the to-do started, the draft it became, the card.
+    let started = ok(post(s.port, &format!("/api/todos/{other}/start"), mc, &json!({})));
+    assert_eq!((started["todo"]["state"].clone(), started["todo"]["intent"].clone()), (json!("started"), started["intent"]["id"].clone()));
+    assert_eq!((started["intent"]["title"].clone(), started["intent"]["state"].clone(), started["intent"]["project"].clone()), (json!("second"), json!("draft"), json!(p)));
+    assert!(started["card"].is_string());
+    let a = post(s.port, &format!("/api/todos/{other}/start"), &user, &json!({}));
+    assert_eq!((a.status, a.code().as_str()), (422, "projects.todo_state"), "a second start: {}", a.body);
+    assert_eq!(ok(get(s.port, &format!("/api/todos/{other}"), &user))["todo"], started["todo"]);
+    // A size that is none of S, M and L.
+    let a = post(s.port, &format!("/api/projects/{p}/todos"), &user, &json!({"title": "y", "size": "XL"}));
+    assert_eq!((a.status, a.code().as_str()), (422, "http.bad_size"));
+    let a = get(s.port, &format!("/api/projects/{p}/todos?state=done"), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "http.bad_state"));
+}
+
+/// Decision 134: the start's record card is workriver's, in the project channel, to nobody:
+/// no delivery is made of it. Its to-do is a part by R21's row (rule 1): present for the user
+/// and the manager, absent for anyone R21 refuses who reads the message.
+#[test]
+fn the_card_has_no_recipient_and_no_delivery() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let h = hub(&s, &user);
+    let t = ok(post(s.port, &format!("/api/projects/{p}/todos"), &user, &json!({"title": "share notes", "size": "S"})))["todo"]["id"].as_str().unwrap().to_string();
+    let started = ok(post(s.port, &format!("/api/todos/{t}/start"), &user, &json!({})));
+    let card = started["card"].as_str().unwrap().to_string();
+    let no = started["intent"]["no"].clone();
+    let m = ok(get(s.port, &format!("/api/messages/{card}?hub={h}"), &user))["message"].clone();
+    assert_eq!((m["author"].clone(), m["kind"].clone(), m["recipient"].clone(), m["place"].clone()), (json!({"kind": "system"}), json!("system"), Value::Null, ok(get(s.port, &format!("/api/chat?place=project:{p}&hub={h}&limit=1"), &user))["messages"][0]["place"].clone()));
+    assert_eq!((m["record"]["kind"].clone(), m["record"]["id"].clone()), (json!("todo"), json!(t)));
+    assert_eq!(m["text"], json!(format!("<@human> started the to-do \u{201c}share notes\u{201d} as intent {no}.")));
+    assert_eq!(m["record"]["todo"], ok(get(s.port, &format!("/api/todos/{t}"), &user))["todo"], "the same part as the to-do's own route");
+    assert_eq!(m["record"]["todo"]["intent"], started["intent"]["id"]);
+    let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&hub={h}&limit=200"), &user));
+    assert!(ids(chat["messages"].as_array().unwrap()).contains(&card), "in the project channel");
+    let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1 OR at_message = ?1", [card.as_str()], |r| r.get(0)).unwrap();
+    assert_eq!(deliveries, 0, "no delivery of the card");
+    let manager = ok(get(s.port, &format!("/api/messages/{card}?hub={h}"), &fx.manager))["message"].clone();
+    assert_eq!(manager, m, "the manager reads the same, its to-do part included");
+    for (who, token) in [("the teamlead", fx.teamlead.as_str()), ("a worker", fx.worker.as_str()), ("a blind reviewer", fx.blind.as_str()), ("a worker of another intent", fx.other_worker.as_str())] {
+        let a = get(s.port, &format!("/api/messages/{card}?hub={h}"), token);
+        match a.status {
+            200 => {
+                let got = a.json()["message"].clone();
+                assert!(got["record"].get("todo").is_none(), "{who}: R21 refuses it the to-do");
+                assert_eq!(got["record"]["kind"], json!("todo"), "{who}");
+            }
+            403 => {}
+            other => panic!("{who}: {other} {}", a.body),
+        }
+    }
+}
+
+/// Decision 130: an intent's size, written by W8 and W9 and by a to-do's start, is in every
+/// read of the intent (R1's sidebar, R4); absent where none was given. The page draws it
+/// (`size_is_carried_and_shown` in the page's own tests).
+#[test]
+fn size_is_carried_and_shown() {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let mc = fx.manager.as_str();
+    let i = ok(post(s.port, &format!("/api/projects/{p}/intents"), mc, &json!({"title": "sized", "goal": "g", "size": "L"})))["intent"].clone();
+    let id = i["id"].as_str().unwrap().to_string();
+    assert_eq!(i["size"], json!("L"));
+    let none = ok(post(s.port, &format!("/api/projects/{p}/intents"), mc, &json!({"title": "plain", "goal": "g"})))["intent"].clone();
+    assert_eq!(none["size"], Value::Null);
+    let side = |id: &str| walk(&s, &format!("/api/projects/{p}/sidebar"), &user, 200).into_iter().find(|x| x["id"] == json!(id)).unwrap();
+    assert_eq!(side(&id)["size"], json!("L"));
+    assert_eq!(side(none["id"].as_str().unwrap())["size"], Value::Null);
+    // W9: a size, kept when the edit names none, taken away by null.
+    assert_eq!(ok(post(s.port, &format!("/api/intents/{id}/edit"), mc, &json!({"size": "S"})))["intent"]["size"], json!("S"));
+    assert_eq!(ok(post(s.port, &format!("/api/intents/{id}/edit"), mc, &json!({"title": "sized 2"})))["intent"]["size"], json!("S"));
+    assert_eq!(ok(get(s.port, &format!("/api/intents/{id}"), &user))["intent"]["size"], json!("S"));
+    assert_eq!(ok(post(s.port, &format!("/api/intents/{id}/edit"), mc, &json!({"size": null})))["intent"]["size"], Value::Null);
+    let a = post(s.port, &format!("/api/intents/{id}/edit"), mc, &json!({"size": "XS"}));
+    assert_eq!((a.status, a.code().as_str()), (422, "http.bad_size"));
+    let a = post(s.port, &format!("/api/projects/{p}/intents"), mc, &json!({"title": "t", "goal": "g", "size": "m"}));
+    assert_eq!((a.status, a.code().as_str()), (422, "http.bad_size"));
+    // A to-do's size goes to the draft it becomes.
+    let t = ok(post(s.port, &format!("/api/projects/{p}/todos"), &user, &json!({"title": "from a to-do", "size": "M"})))["todo"]["id"].as_str().unwrap().to_string();
+    let started = ok(post(s.port, &format!("/api/todos/{t}/start"), &user, &json!({})));
+    assert_eq!(started["intent"]["size"], json!("M"));
+    assert_eq!(side(started["intent"]["id"].as_str().unwrap())["size"], json!("M"));
 }

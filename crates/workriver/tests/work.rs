@@ -759,8 +759,6 @@ fn work_answers_the_facts_others_ask_of_it() {
             Ok::<_, workriver_unit::Fault>(())
         })
         .unwrap();
-    // projects' W18 names an intent of the project through work's read.
-    projects::add_todo(w.n.b, &w.here, &w.mc, &w.project, Some(&t.intent), "later", |v, i| work::intent_project(w.n.b, v, i)).unwrap();
 }
 
 // --- the fix round: the reviews' findings and README 9.1's new cases ---

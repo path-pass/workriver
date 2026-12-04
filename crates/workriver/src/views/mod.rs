@@ -11,9 +11,9 @@ use workriver_chat::Message;
 
 use crate::access::{Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, AgentAt, CloseOutcome, Harness};
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
+use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId, TodoId};
 use crate::merges::{self, MergeView};
-use crate::projects::{self, Machine, ProjectView, Repository};
+use crate::projects::{self, Machine, ProjectView, Repository, Todo};
 use crate::work::{self, Intent, Line, Page, TaskAt, TaskDetail, Team};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
@@ -153,11 +153,13 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 }
 
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a
-/// task, the task by its own row (R7; R8 for a blind worker's own), absent when that row
-/// refuses the caller. A2 adds a gate's answers (R24) and an approval's row (R10).
+/// task, the task by its own row (R7; R8 for a blind worker's own); for a card of a started
+/// to-do, the to-do by its own row (R21), which names the intent it became; each absent when
+/// its row refuses the caller. A2 adds a gate's answers (R24) and an approval's row (R10).
 pub struct MessageParts {
     pub message: Message,
     pub task: Option<TaskDetail>,
+    pub todo: Option<Todo>,
 }
 
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Vec<MessageParts>, Error> {
@@ -168,7 +170,11 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
                 Some(Ok(id)) => card(work::show_task(b, view, others, c, &id))?,
                 _ => None,
             };
-            Ok(MessageParts { message, task })
+            let todo = match message.record.as_ref().filter(|r| r.kind == "todo").map(|r| TodoId::parse(&r.id)) {
+                Some(Ok(id)) => card(projects::show_todo(b, view, c, &id))?,
+                _ => None,
+            };
+            Ok(MessageParts { message, task, todo })
         })
         .collect()
 }

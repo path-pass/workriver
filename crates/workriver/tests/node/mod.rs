@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
-use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TodoId};
+use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId};
 use workriver_chat::Chat;
 use workriver::projects::{self, Here, How, Machine, PageMachine, ProjectView, Repository, Todo};
 use workriver_store::rusqlite;
@@ -269,16 +269,32 @@ pub mod rd {
         n.b.read(|v| projects::machines(n.b, v, c))
     }
 
-    /// Every to-do of the project, a page at a time.
+    /// Every open to-do of the project in rank order, two at a time, until a page says it is
+    /// the end.
     pub fn todos(n: &Node, c: &Calling, project: &ProjectId) -> Result<Vec<Todo>, Error> {
         let mut all: Vec<Todo> = Vec::new();
+        let mut at: Option<projects::TodoAt> = None;
         loop {
-            let after: Option<TodoId> = all.last().map(|t| t.id.clone());
-            let page = n.b.read(|v| projects::todos(n.b, v, c, project, after.as_ref(), 2))?;
-            if page.is_empty() {
-                return Ok(all);
+            let page = n.b.read(|v| projects::open_todos(n.b, v, c, project, at.as_ref(), 2))?.page;
+            all.extend(page.items);
+            match page.next {
+                Some(next) => at = Some(next),
+                None => return Ok(all),
             }
-            all.extend(page);
+        }
+    }
+
+    /// Every archived to-do of the project, newest first, two at a time.
+    pub fn archived(n: &Node, c: &Calling, project: &ProjectId) -> Result<Vec<Todo>, Error> {
+        let mut all: Vec<Todo> = Vec::new();
+        let mut at: Option<projects::ArchivedAt> = None;
+        loop {
+            let page = n.b.read(|v| projects::archived_todos(n.b, v, c, project, at.as_ref(), 2))?;
+            all.extend(page.items);
+            match page.next {
+                Some(next) => at = Some(next),
+                None => return Ok(all),
+            }
         }
     }
 

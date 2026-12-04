@@ -707,7 +707,7 @@ impl Gen {
         let title = words::title(&mut self.r);
         let goal = words::sentence(&mut self.r, 18);
         let a = &self.machines[0];
-        let intent = m("intent add", a.work().add_intent(&mc_c, &project, &NewIntent { title, goal, lead: None }))?;
+        let intent = m("intent add", a.work().add_intent(&mc_c, &project, &NewIntent { title, goal, lead: None, size: None }))?;
         if plan.end == End::Draft {
             return Ok(());
         }

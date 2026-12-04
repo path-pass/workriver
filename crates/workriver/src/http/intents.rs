@@ -170,18 +170,21 @@ struct IntentIn {
     lead: Option<ModelIn>,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    size: Option<String>,
 }
 
 impl IntentIn {
-    fn into_parts(self) -> (NewIntent, Option<String>) {
-        (NewIntent { title: self.title, goal: self.goal, lead: self.lead.map(Into::into) }, self.note)
+    fn into_parts(self) -> Result<(NewIntent, Option<String>), Refusal> {
+        let size = self.size.as_deref().map(super::todos::size).transpose()?;
+        Ok((NewIntent { title: self.title, goal: self.goal, lead: self.lead.map(Into::into), size }, self.note))
     }
 }
 
 /// W8 `intent add`.
 async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<String>, b: Bytes) -> Answer {
     let project = id(&project, ProjectId::parse, "project id")?;
-    let (new, note) = body::<IntentIn>(&b)?.into_parts();
+    let (new, note) = body::<IntentIn>(&b)?.into_parts()?;
     if note.is_some() {
         return Err(Refusal::invalid("http.bad_body", "a new intent takes no note"));
     }
@@ -198,13 +201,15 @@ struct EditIn {
     title: Option<String>,
     goal: Option<String>,
     brief: Option<String>,
+    #[serde(default, deserialize_with = "super::todos::present")]
+    size: Option<Option<String>>,
 }
 
 /// W9 `intent edit`.
 async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
     let id = intent_id(&id)?;
     let x: EditIn = body(&b)?;
-    let edit = IntentEdit { title: x.title, goal: x.goal, brief: x.brief };
+    let edit = IntentEdit { title: x.title, goal: x.goal, brief: x.brief, size: super::todos::size_edit(x.size)? };
     blocking(move || {
         e.parts.work.edit_intent(&called.caller, &id, &edit)?;
         intent_now(&e, &called, &id, json!({}))
@@ -299,7 +304,7 @@ async fn abandon(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 /// W15 `intent supersede`: answers the new intent, with the old one's id.
 async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
     let id = intent_id(&id)?;
-    let (new, note) = body::<IntentIn>(&b)?.into_parts();
+    let (new, note) = body::<IntentIn>(&b)?.into_parts()?;
     blocking(move || {
         let made = e.parts.work.supersede(&called.caller, &id, &new, note.as_deref())?;
         intent_now(&e, &called, &made, json!({"superseded": id.as_str()}))
@@ -310,7 +315,7 @@ async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
 /// W16 `intent split`: answers the new intent.
 async fn split(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
     let id = intent_id(&id)?;
-    let (new, note) = body::<IntentIn>(&b)?.into_parts();
+    let (new, note) = body::<IntentIn>(&b)?.into_parts()?;
     if note.is_some() {
         return Err(Refusal::invalid("http.bad_body", "a split takes no note"));
     }
