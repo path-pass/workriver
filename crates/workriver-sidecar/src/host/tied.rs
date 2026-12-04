@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use crate::launch::Launch;
-use crate::process::{ChildHold, System};
+use crate::process::{ChildHold, System, Until};
 use crate::process::set::{Daemon, Held, Look, Set};
 
 /// The moment the snapshot is taken at, and so which ties it asks.
@@ -52,8 +52,12 @@ pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold
     }
 }
 
-/// The set of one read of the real table: a table that cannot be read gives the held leader
-/// alone, and why (6.0, A4).
+/// The set of one read of the real table, each of its reads bounded by the look's deadline
+/// ([`Until`]): a table that cannot be read gives the held leader alone, and why (6.0, A4).
 pub fn snapshot(look: Look) -> Set {
-    Set::read(&System, look.clone()).unwrap_or_else(|why| Set::held_only(look, why))
+    let read = match look.by {
+        Some(by) => Set::read(&Until(by), look.clone()),
+        None => Set::read(&System, look.clone()),
+    };
+    read.unwrap_or_else(|why| Set::held_only(look, why))
 }

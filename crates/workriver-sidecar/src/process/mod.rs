@@ -18,15 +18,15 @@ pub mod scripted;
 #[cfg(test)]
 mod tests;
 
-pub use table::{Env, FileId, Holds, Identity, Row, System, Table, Var, boot};
+pub use table::{Env, FileId, Holds, Identity, Row, System, Table, Until, Var, boot};
 
 /// A child this process holds, and whether it still holds it (6.0, A1 "we made it"; A3):
 /// running, exited and held unreaped (its pid names nothing else), reaped (its pid is
 /// nobody's), or lost (a wait for it failed). **Every reap and every signal to the child take
 /// its one lock**, so a signal is never sent to a pid that a wait reaped meanwhile. Clones
 /// share it. **Its pid is a fact only while it is held** ([`ChildHold::live`]): what the
-/// pid ties (its group, its session, the parent chain under it, where an ancestor walk
-/// stops) is read only under a [`Live`].
+/// pid ties (its group, its session, the parent chain under it, where a chain stops short of
+/// the daemon) is read only under a [`Live`].
 #[derive(Clone, Debug)]
 pub struct ChildHold {
     pid: u32,

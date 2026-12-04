@@ -1302,9 +1302,10 @@ fn t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree() {
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
 }
 
-/// T2: `other` (in the harness's group, another start's marker) and the unmarked process under
-/// it live before and after the close and are in no list; `child` is ended.
-fn t2_another_starts_subtree_is_neither_signalled_nor_listed() {
+/// T2: `other` (in the harness's group, another start's marker), the unmarked process under it
+/// and `child` are the agent's by the tree, whatever `other`'s marker says (decision 154): all
+/// three are ended by the close.
+fn t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent() {
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let (mut child, s) = spawned(&mut d, &i, &["other", "child"], |_| {});
@@ -1318,11 +1319,11 @@ fn t2_another_starts_subtree_is_neither_signalled_nor_listed() {
     assert_eq!((s.row("child").group, s.row("child").session), (h.group, h.session));
     assert_eq!(s.var("child", MARKER), Var::Value(ours.clone()));
     let o = close_now(&mut d);
-    assert!(ended_as(&o, s.pid("child")).is_some(), "{o:?}");
-    for role in ["other", "other-under"] {
-        assert!(s.alive(role), "{role} was ended");
-        assert!(!listed(&o, s.pid(role)), "{role} is listed: {o:?}");
+    for role in ["child", "other", "other-under"] {
+        assert!(ended_as(&o, s.pid(role)).is_some(), "{role}: {o:?}");
+        assert!(!s.alive(role), "{role} outlived the close");
     }
+    assert!(o.incomplete.is_empty(), "{o:?}");
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
 }
 
@@ -1464,17 +1465,16 @@ fn t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent() {
 /// `lock`) and the process under it live and are in no list; the rest is ended. With the
 /// `lock` unreadable, or cut short, only the harness is signalled and the others are
 /// `unverifiable`, the outcome `incomplete`. A daemon of another directory under the harness
-/// is ended; what it runs, of its own tag, gets no send.
+/// is the agent's (decision 154): it, its sidecar, its harness and what that started are
+/// ended by the close.
 ///
 /// **What stands in for the other directory's daemon**: not the daemon. A process of
 /// this test binary (`foreign`) that does what a daemon does to be one, as far as a close
-/// sees: it removes `WORKRIVER_AGENT` and `FAKE_SESSION` from its environment, takes its own
-/// `<out>.data/lock` and names itself in it with the one holder write; under it, `fsidecar`
-/// and `fharness`, then a process that outlives its parent, each carrying the other
-/// directory's tag in the marker. So this holds the rule a close applies (the tree takes the
-/// other daemon; the other tag drops what is under it), not the real daemon's wiring of a
-/// nested launch: that its marker removal (held by case w8 of the daemon's tests), its lock
-/// and its sidecars' tag are what this stand-in does is not checked here.
+/// sees: it removes `WORKRIVER_AGENT` from its environment, takes its own `<out>.data/lock`
+/// and names itself in it with the one holder write; under it `fsidecar`, `fharness` and a
+/// `child` of that, each carrying the other directory's tag in the marker. So this holds the
+/// rule a close applies (the tree takes them, whatever marker they show), not the real
+/// daemon's wiring of a nested launch.
 fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
     for lock in ["named", "unreadable", "cut short"] {
         let mut d = Daemon::start(TOKEN);
@@ -1520,7 +1520,7 @@ fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
     // A daemon of another directory, which names itself in its own `lock` and runs an agent
-    // of its own tag with a `far`.
+    // of its own tag with a `child`.
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
     let (mut child, s) = spawned(&mut d, &i, &["foreign"], |_| {});
@@ -1529,17 +1529,16 @@ fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
     assert_eq!(s.row("foreign").parent, h.pid);
     assert_eq!(s.row("fsidecar").parent, s.pid("foreign"));
     assert_eq!(s.row("fharness").parent, s.pid("fsidecar"));
-    assert_eq!(s.row("foreign-far").parent, 1);
-    for role in ["fsidecar", "fharness", "foreign-far"] {
+    assert_eq!(s.row("foreign-child").parent, s.pid("fharness"));
+    for role in ["fsidecar", "fharness", "foreign-child"] {
         assert!(matches!(s.var(role, MARKER), Var::Value(v) if v != ours), "{role}");
     }
     let o = close_now(&mut d);
-    assert!(ended_as(&o, s.pid("foreign")).is_some(), "{o:?}");
-    assert!(!s.alive("foreign"));
-    for role in ["fsidecar", "fharness", "foreign-far"] {
-        assert!(s.alive(role), "{role} was ended");
-        assert!(!listed(&o, s.pid(role)), "{role} is listed: {o:?}");
+    for role in ["foreign", "fsidecar", "fharness", "foreign-child"] {
+        assert!(ended_as(&o, s.pid(role)).is_some(), "{role}: {o:?}");
+        assert!(!s.alive(role), "{role} outlived the close");
     }
+    assert!(o.incomplete.is_empty(), "{o:?}");
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
 }
 
@@ -1591,7 +1590,7 @@ fn main() {
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
         ("a_resumed_session_is_reported_as_the_one_asked", a_resumed_session_is_reported_as_the_one_asked),
         ("t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree", t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree),
-        ("t2_another_starts_subtree_is_neither_signalled_nor_listed", t2_another_starts_subtree_is_neither_signalled_nor_listed),
+        ("t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent", t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent),
         ("t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start", t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start),
         ("t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone", t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone),
         ("t5_a_close_with_no_harness_ever_gives_an_empty_outcome", t5_a_close_with_no_harness_ever_gives_an_empty_outcome),

@@ -512,20 +512,21 @@ impl Host {
     /// signalled, one process a signal (TERM, then KILL); then the leader is reaped and the
     /// outcome is the set's (2.8, 6.1 steps 5 to 7).
     fn tick_ending(&mut self, now: Instant) {
-        use crate::process::System;
         let Some(e) = self.ending.as_mut() else { return };
         let by = e.deadline();
+        // Every read of this end bounded by its one deadline (6.1 step 5).
+        let table = crate::process::Until(by);
         let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, None, tied::Moment::Close { leader_lives: false }, None, by)));
         for sig in e.moment(now.into_std()) {
-            set.rescan(&System);
-            set.signal(&System, sig);
+            set.rescan(&table);
+            set.signal(&table, sig);
         }
         // Decided on what is read after this look's signals. With no harness there is
         // no output to wait for.
-        let gone = set.gone(&System);
+        let gone = set.gone(&table);
         // Finished on the time after this look's work, never the time it began at.
         if let Some(f) = e.finish(std::time::Instant::now(), gone, self.stdout_closed || self.harness.is_none()) {
-            let group = set.outcome(&System);
+            let group = set.outcome(&table);
             let left = e.deadline().saturating_duration_since(std::time::Instant::now());
             if f.leader.is_some()
                 && let Some(h) = self.harness.take()

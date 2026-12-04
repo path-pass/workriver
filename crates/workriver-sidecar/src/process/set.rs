@@ -1,7 +1,11 @@
 //! Rule A's set and its one send (sidecar.md 6.0): the processes an execution may signal,
-//! each taken by a fact read when it was true, built from one read of the table with what
-//! item 2 drops, and signalled one by one, each after its identity and what it was taken by
-//! are read again. The outcome is the three lists and `incomplete`.
+//! each taken by a fact read when it was true, built from one read of the table, and
+//! signalled one by one, each after its identity and what it was taken by are read again.
+//! **What the tree or a held session ties is never asked for its environment** (decision
+//! 154): what speaks against a process is its identity alone, the daemon `<data>/lock` names
+//! with what stands under it, and the acting process. An environment is read only to admit a
+//! process nothing structural ties, and only a complete, unambiguous read that shows the value
+//! admits ([`Env::Values`]). The outcome is the three lists and `incomplete`.
 //!
 //! [`send`] is the only place of this crate and the daemon's that signals a process, the held
 //! child included: one order at every moment. **No group is ever a target** (A5).
@@ -14,9 +18,9 @@ use crate::launch::MARKER;
 use crate::protocol::{CloseOutcome, Process};
 
 use super::{ChildHold, ChildState, Live};
-use super::table::{Env, Identity, NoHold, Row, Table, Var};
+use super::table::{Env, Identity, LATE, NoHold, Row, Table};
 
-/// An ancestor walk goes no further than this.
+/// A parent chain is followed no further than this (the tie of the tree, [`under`]).
 const STEPS: usize = 64;
 
 /// A fact that took a process into a set (6.0, A1's table).
@@ -45,10 +49,15 @@ impl Tie {
     fn own(&self) -> bool {
         matches!(self, Tie::Marker(_) | Tie::Second | Tie::Command(_))
     }
+
+    /// A fact an environment showed: the only ties for which one is read (R2).
+    fn shown(&self) -> bool {
+        matches!(self, Tie::Marker(_) | Tie::Second)
+    }
 }
 
-/// Where the daemon's identity is read (6.0, A2: "at the scan and again at each of its
-/// moments"): asked again before every send, never kept from an earlier read.
+/// Where the daemon's identity is read (6.0, A2: at the scan and again before each send),
+/// never kept from an earlier read.
 #[derive(Clone)]
 pub struct Daemon(Arc<dyn Fn() -> Result<Identity, String> + Send + Sync>);
 
@@ -77,8 +86,8 @@ impl std::fmt::Debug for Daemon {
 
 /// The leader the reader holds, and which of its ties are asked. **Its pid ties anything
 /// only while it is held**: each of the three is read under its [`Live`], at the scan; once
-/// it is reaped or lost it ties nothing new and bounds no walk. What it took while it was
-/// held stays taken, each by its own identity (A1's last paragraph).
+/// it is reaped or lost it ties nothing new. What it took while it was held stays taken, each
+/// by its own identity (A1's last paragraph).
 #[derive(Clone, Debug)]
 pub struct Held {
     /// The child, and whether its pid is still its own.
@@ -112,18 +121,18 @@ pub struct Recorded {
 pub struct Look {
     /// The process that acts: never in a set, never sent anything.
     pub me: u32,
-    /// The daemon as `<data>/lock` names it; why not, when that could not be read: then only
-    /// a held child is signalled, the rest is `unverifiable`, the outcome `incomplete`.
+    /// The daemon as `<data>/lock` names it: it and what stands under it are in no set. Why
+    /// not, when that could not be read: then only a held child is signalled, the rest is
+    /// `unverifiable`, the outcome `incomplete`.
     pub daemon: Daemon,
-    /// The launch's own sidecar: an ancestor walk (A2) stops below it, and below the held
-    /// leader while it is held.
+    /// The launch's own sidecar: what stands under it, or under the held leader while it is
+    /// held, is this launch's and not under the daemon (A2).
     pub within: Vec<u32>,
     pub held: Option<Held>,
-    /// The exact values of [`MARKER`] that are this set's; any other readable value of it is
-    /// another start's, and evidence against (A2).
+    /// The exact values of [`MARKER`] that are this set's.
     pub markers: Vec<String>,
-    /// Whether the markers (and the second marker) take a process into the set, here and at
-    /// each later moment. Not in 2.8, which runs no marker sweep: there they only drop.
+    /// Whether the markers (and the second marker) take a process nothing structural ties,
+    /// here and at each later moment. Not in 2.8, which runs no marker sweep.
     pub by_marker: bool,
     /// The second marker, `(name, value)` (6.2).
     pub second: Option<(String, String)>,
@@ -139,8 +148,6 @@ impl Look {
         self.by.is_some_and(|b| Instant::now() >= b)
     }
 }
-
-use super::table::LATE;
 
 /// Where an entry stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,7 +166,7 @@ enum State {
 pub struct Entry {
     id: Identity,
     ties: Vec<Tie>,
-    /// As it is listed: `name=value` of the marker it was found by, or empty.
+    /// As it is listed: `name=value` of the marker it was admitted by, or empty.
     listed: String,
     state: State,
     /// Signals sent to it.
@@ -202,10 +209,10 @@ impl Entry {
         self.sends
     }
 
-    /// An open entry taken by the marker, made by a test of this module to call [`send`] on.
+    /// An open entry taken by the tree, made by a test of this module to call [`send`] on.
     #[cfg(test)]
     pub(super) fn taken(id: Identity) -> Entry {
-        Entry::open(id, Tie::Marker(String::new()), Vec::new(), String::new())
+        Entry::open(id, Tie::Parent, Vec::new(), String::new())
     }
 
     fn held(&self) -> bool {
@@ -229,171 +236,76 @@ pub enum Sent {
     Refused(String),
 }
 
-/// What a walk from a candidate up to the launch's own processes found (6.0, A2).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Walk {
-    /// Nothing speaks against it; its row and its environment as the walk read them, the
-    /// environment between two reads of the row that give the same process.
-    Clear(Row, Env),
-    /// It, or an ancestor, is another's: in no set.
-    Against(String),
-    /// It is gone, or its pid names another process now.
-    Gone,
-    /// It changed under the read: its pid now names another start.
-    Other,
-    /// The walk could not be finished: a read failed, or it went on too long. Never
-    /// permission.
-    Unfinished(String),
-    /// A link or an ancestor moved while it was read: the walk may be tried again.
-    Moved(String),
-}
-
 /// The variables one read of an environment is asked for: the marker, and the second
-/// marker's name when there is one (both from one image).
+/// marker's name when there is one (both from one read).
 fn names(look: &Look) -> Vec<&str> {
     std::iter::once(MARKER).chain(look.second.as_ref().map(|(n, _)| n.as_str())).collect()
 }
 
-/// The walk of A2 from `id` up, each process read with its environment between two reads of
-/// its row, each link read as the parent between two reads of its child, until the
-/// launch's own sidecar or harness, or init. `start`: whether `id.start` is known (a held
-/// leader's may not be). What speaks against is the daemon `daemon` names (when it can be
-/// read) and another start's marker; an environment whose read failed is no answer, and the
-/// walk is unfinished. `leader`: the held leader's pid, given only while it is held
-/// ([`Live`]): the walk stops below it then, and never below a number it no longer holds.
-fn walk(table: &dyn Table, look: &Look, leader: Option<&Live>, daemon: Option<&Identity>, boot: &str, id: &Identity, start: bool) -> Walk {
-    let names = names(look);
-    // Each read asks the close's deadline first: past it, nothing more is read.
-    let read = |pid: u32| if look.late() { Err(std::io::Error::other(LATE)) } else { table.row(pid) };
-    let mut row = match read(id.pid) {
-        Ok(Some(r)) if !r.exited => r,
-        Ok(_) => return Walk::Gone,
-        Err(e) => return Walk::Unfinished(format!("it cannot be read again: {e}")),
-    };
-    if start && row.start != id.start {
-        return Walk::Other;
+/// What one read of an environment admits (6.0, A1's table; R2), and how it is then listed:
+/// nothing but from a complete, unambiguous read ([`Env::Values`]); there our marker, one of
+/// the exact values looked for; and the second marker when the same read shows no other
+/// value of our marker (the one place another start still counts).
+fn admits(look: &Look, env: &Env) -> (Vec<Tie>, String) {
+    let Env::Values(v) = env else { return (Vec::new(), String::new()) };
+    if !look.by_marker {
+        return (Vec::new(), String::new());
     }
-    if !row.mine {
-        return Walk::Unfinished("it is not this account's".into());
+    let marker = v.first().cloned().flatten();
+    let (mut ties, mut listed) = (Vec::new(), String::new());
+    if let Some(m) = marker.as_ref().filter(|m| look.markers.contains(m)) {
+        listed = format!("{MARKER}={m}");
+        ties.push(Tie::Marker(m.clone()));
     }
-    let mut own: Option<(Row, Env)> = None;
-    for step in 0..STEPS {
-        if look.late() {
-            return Walk::Unfinished(LATE.into());
+    if let Some((name, value)) = &look.second
+        && v.get(1).cloned().flatten().as_ref() == Some(value)
+        && marker.as_ref().is_none_or(|m| look.markers.contains(m))
+    {
+        if listed.is_empty() {
+            listed = format!("{name}={value}");
         }
-        let p = row.pid;
-        let what = if step == 0 { "it" } else { "an ancestor" };
-        let env = env_settled(table, look, p, Some(row.start), &names);
-        if let Env::Failed(e) = &env {
-            return Walk::Unfinished(format!("{what}: {e}"));
-        }
-        if daemon.is_some_and(|d| d.pid == p && d.start == row.start && d.boot == boot) {
-            return Walk::Against(format!("{what} is the daemon"));
-        }
-        // Another start's marker under any reading the read admits (A4).
-        if env.seen(0).iter().any(|v| !look.markers.contains(v)) {
-            return Walk::Against(format!("{what} shows another start's marker"));
-        }
-        let q = row.parent;
-        // Above the launch's own sidecar, the leader it holds, or init, nothing more is asked:
-        // the environment is bound to this process by one more read of its row.
-        let last = q <= 1 || look.within.contains(&q) || leader.is_some_and(|l| l.pid() == q);
-        let parent = if last {
-            None
-        } else {
-            match read(q) {
-                Ok(Some(r)) if !r.exited => Some(r),
-                Ok(_) => return Walk::Moved("an ancestor went while it was read".into()),
-                Err(e) => return Walk::Unfinished(format!("an ancestor cannot be read: {e}")),
-            }
-        };
-        let back = match read(p) {
-            Ok(Some(r)) if !r.exited && r.start == row.start => r,
-            Ok(Some(r)) if step == 0 && !r.exited => return Walk::Other,
-            Ok(_) if step == 0 => return Walk::Gone,
-            Ok(_) => return Walk::Moved("an ancestor went while it was read".into()),
-            Err(e) => return Walk::Unfinished(format!("{what} cannot be read again: {e}")),
-        };
-        if back.parent != q {
-            return Walk::Moved("a link moved while it was read".into());
-        }
-        if step == 0 {
-            own = Some((back, env));
-        }
-        match parent {
-            None => {
-                let (r, e) = own.expect("the candidate is read first");
-                return Walk::Clear(r, e);
-            }
-            Some(r) => row = r,
-        }
+        ties.push(Tie::Second);
     }
-    Walk::Unfinished(format!("its ancestors go on beyond {STEPS} links"))
+    (ties, listed)
 }
 
-/// How often a walk is tried while a link moves under it, and the pause between: an ancestor
-/// that is exiting (one the moment just signalled) has its children given another parent by
-/// the system within that time.
-const TRIES: usize = 5;
-const SETTLE: std::time::Duration = std::time::Duration::from_millis(10);
-
-/// One read of `pid`'s environment, read again while the system cannot show it now
-/// ([`Env::Unavailable`]) and the process is still listed with the start `start`, within the
-/// close's deadline and [`TRIES`]; still so, a failed read (A4), never a refusal. Gone from
-/// the table, or another start under its pid: gone.
-fn env_settled(table: &dyn Table, look: &Look, pid: u32, start: Option<u64>, names: &[&str]) -> Env {
-    if look.late() {
-        return Env::Failed(LATE.into());
+/// Whether row `r` is the daemon `d`, or stands under it in the read `by_pid` (6.0, A2): its
+/// parent chain in those rows reaches the daemon before it reaches the launch's own sidecar,
+/// the held leader while it is held (`stops`), or init. Nothing is read: a process enters no
+/// subtree after its start (it is only ever given to init), so what this read shows of the
+/// identity stands. None: the chain in the rows does not end.
+fn under_daemon(by_pid: &HashMap<u32, Row>, r: &Row, d: &Identity, boot: &str, stops: &[u32]) -> Option<bool> {
+    if d.boot != boot {
+        // An identity under another boot names nothing.
+        return Some(false);
     }
-    let mut env = table.env(pid, names);
-    for _ in 1..TRIES {
-        if !matches!(env, Env::Unavailable(_)) {
-            return env;
+    let mut x = r;
+    for _ in 0..=by_pid.len() {
+        if x.pid == d.pid && x.start == d.start {
+            return Some(true);
         }
-        if look.by.is_some_and(|b| Instant::now() + SETTLE >= b) {
-            break;
+        let p = x.parent;
+        if p <= 1 || stops.contains(&p) {
+            return Some(false);
         }
-        match table.row(pid) {
-            Ok(Some(r)) if !r.exited && start.is_none_or(|s| r.start == s) => {}
-            Ok(_) => return Env::Gone,
-            Err(e) => return Env::Failed(format!("its environment could not be shown, and its row cannot be read again: {e}")),
+        match by_pid.get(&p) {
+            Some(next) => x = next,
+            None => return Some(false),
         }
-        std::thread::sleep(SETTLE);
-        if look.late() {
-            return Env::Failed(LATE.into());
-        }
-        env = table.env(pid, names);
     }
-    match env {
-        Env::Unavailable(e) => Env::Failed(format!("{e}, and it stayed so")),
-        e => e,
-    }
-}
-
-/// The walk, tried again while a link moves under it; still moving, it is unfinished. The
-/// tries are bounded by the close's one deadline too (`look.by`), never by the candidate's.
-fn walk_settled(table: &dyn Table, look: &Look, leader: Option<&Live>, daemon: Option<&Identity>, boot: &str, id: &Identity, start: bool) -> Walk {
-    if look.late() {
-        return Walk::Unfinished(LATE.into());
-    }
-    let mut w = walk(table, look, leader, daemon, boot, id, start);
-    for _ in 1..TRIES {
-        if !matches!(w, Walk::Moved(_)) {
-            break;
-        }
-        if look.by.is_some_and(|b| Instant::now() + SETTLE >= b) {
-            return Walk::Unfinished("the close's time ran out while a link moved".into());
-        }
-        std::thread::sleep(SETTLE);
-        w = walk(table, look, leader, daemon, boot, id, start);
-    }
-    w
+    None
 }
 
 /// Whether the candidate still shows one of the facts it was taken by that are its own (A1's
-/// last paragraph), on the row and the one environment the walk read.
-fn shows(look: &Look, ties: &[Tie], row: &Row, env: &Env) -> Result<(), String> {
+/// last paragraph), on its row read again and, for what an environment admitted, the one
+/// environment read again for it.
+fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), String> {
+    if ties.is_empty() {
+        // Not made by this module's entries ([`Entry::open`]); refused all the same.
+        return Err("nothing took it".into());
+    }
     let held = look.held.as_ref().map(Held::pid);
+    let shown = env.map(|e| admits(look, e).0).unwrap_or_default();
     let mut missing = Vec::new();
     for t in ties {
         let holds = match t {
@@ -401,8 +313,7 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: &Env) -> Result<(), String> 
             Tie::Session => Some(row.session) == held,
             Tie::Group => Some(row.group) == held,
             Tie::Command(s) => row.session == *s,
-            Tie::Marker(v) => env.var(0) == Var::Value(v.clone()),
-            Tie::Second => look.second.as_ref().is_some_and(|(_, v)| env.var(1) == Var::Value(v.clone())),
+            Tie::Marker(_) | Tie::Second => shown.contains(t),
         };
         if holds {
             return Ok(());
@@ -415,41 +326,42 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: &Env) -> Result<(), String> 
             Tie::Held | Tie::Parent => "",
         });
     }
-    if ties.is_empty() {
-        // Not made by this module's entries ([`Entry::open`]); refused all the same.
-        return Err("nothing took it".into());
-    }
     Err(format!("what it was taken by no longer shows: {}", missing.join(", ")))
 }
 
 /// The one send (6.0, A1's last paragraph, A2, A3), the same at every moment, in one order:
-/// never the acting process; the daemon named again, and with none named nothing but the
-/// held child is sent to (`missing` says why); the held leader's lock, had from here to the
-/// signal, so that its pid is a fact throughout or ties and bounds nothing; the hold (Linux:
-/// the pid descriptor, before anything is read); the walk of A2 with each process's
-/// environment read once, a walk that cannot be finished no permission; what it was taken
-/// by; and last, adjacent to the signal, its identity, or for the held child whether it still
-/// runs. **Only an entry of a set is sent to** (private: a test of this module calls it): the
-/// held child is the one its tie names, the proof the entry's own ties.
-pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, e: &Entry, sig: libc::c_int, missing: &mut Option<String>) -> Sent {
+/// never the acting process; the daemon named again, the one the read named (`named`), or
+/// nothing but the held child is sent to (`missing` says why); the held leader's lock, had
+/// from here to the signal, so that its pid is a fact throughout or ties nothing; the hold
+/// (Linux: the pid descriptor, before anything is read); for a process an environment
+/// admitted, that environment read again and admitting it by the same standard (R2); and
+/// last, adjacent to the signal, its row: its identity, its account, and what of its own it
+/// was taken by, or for the held child whether it still runs. A process the tree or a
+/// session ties is never asked for its environment (R1). The deadline is asked before each
+/// of these. **Only an entry of a set is sent to** (private: a test of this module calls
+/// it): the held child is the one its tie names, the proof the entry's own ties.
+pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, named: Option<&Identity>, e: &Entry, sig: libc::c_int, missing: &mut Option<String>) -> Sent {
     let id = &e.id;
     if id.pid == look.me || id.pid <= 1 {
         return Sent::Unverifiable("it is the process that acts".into());
     }
     let mut child = look.held.as_ref().filter(|h| e.held() && h.pid() == id.pid);
     let mut ties = e.ties.clone();
-    let daemon = look.daemon.now();
-    let daemon = match &daemon {
-        Ok(d) if d == id => return Sent::Unverifiable("it is the daemon".into()),
-        Ok(d) => Some(d),
-        Err(why) => {
-            *missing = Some(why.clone());
-            if child.is_none() {
-                return Sent::Unverifiable(format!("the daemon is not named: {why}"));
-            }
-            None
-        }
+    if look.late() {
+        return Sent::Unverifiable(LATE.into());
+    }
+    let named_now = match look.daemon.now() {
+        Ok(d) if d == *id => return Sent::Unverifiable("it is the daemon".into()),
+        Ok(d) if Some(&d) == named => None,
+        Ok(_) => Some("the daemon <data>/lock names is not the one the read named".to_string()),
+        Err(why) => Some(why),
     };
+    if let Some(why) = &named_now {
+        *missing = Some(why.clone());
+        if child.is_none() {
+            return Sent::Unverifiable(format!("the daemon is not named: {why}"));
+        }
+    }
     let live = look.held.as_ref().and_then(|h| h.child.live());
     if let Some(c) = child
         && live.is_none()
@@ -460,7 +372,7 @@ pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, e: &Entry, sig: l
         if !(c.child.state() == ChildState::Lost && c.start.is_some() && ties.iter().any(Tie::own)) {
             return released(&c.child);
         }
-        if let Some(why) = daemon.is_none().then(|| missing.clone()).flatten() {
+        if let Some(why) = named_now {
             return Sent::Unverifiable(format!("the daemon is not named: {why}"));
         }
         ties.retain(|t| *t != Tie::Held);
@@ -480,44 +392,41 @@ pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, e: &Entry, sig: l
             Err(NoHold::Failed(e)) => return Sent::Unverifiable(format!("it cannot be held: {e}")),
         },
     };
-    let start = child.is_none_or(|c| c.start.is_some());
-    let (row, env) = match walk_settled(table, look, live.as_ref(), daemon, boot, id, start) {
-        Walk::Clear(r, e) => (r, e),
-        Walk::Gone => return Sent::Ended,
-        Walk::Other => return Sent::Unverifiable("its pid names another process now".into()),
-        Walk::Against(why) | Walk::Unfinished(why) | Walk::Moved(why) => return Sent::Unverifiable(why),
+    // Only what nothing structural took is asked for its environment.
+    let env = if ties.iter().all(Tie::shown) {
+        if look.late() {
+            return Sent::Unverifiable(LATE.into());
+        }
+        Some(table.env(id.pid, &names(look)))
+    } else {
+        None
     };
-    if let Err(why) = shows(look, &ties, &row, &env) {
+    if look.late() {
+        return Sent::Unverifiable(LATE.into());
+    }
+    let row = match table.row(id.pid) {
+        Ok(Some(r)) if !r.exited => r,
+        Ok(_) => return Sent::Ended,
+        Err(e) => return Sent::Unverifiable(format!("it cannot be read again: {e}")),
+    };
+    if child.is_none_or(|c| c.start.is_some()) && row.start != id.start {
+        return Sent::Unverifiable("its pid names another process now".into());
+    }
+    if !row.mine {
+        return Sent::Unverifiable("it is not this account's".into());
+    }
+    if let Err(why) = shows(look, &ties, &row, env.as_ref()) {
         return Sent::Unverifiable(why);
     }
+    if look.late() {
+        return Sent::Unverifiable(LATE.into());
+    }
     let result = match (child, hold) {
-        (Some(_), _) => {
-            // Under the lock every reap takes, had since before the walk: a child reaped
-            // meanwhile is never sent to.
-            if !live.as_ref().is_some_and(Live::running) {
-                return Sent::Ended;
-            }
-            if look.late() {
-                return Sent::Unverifiable(LATE.into());
-            }
-            table.signal_child(id.pid, sig)
-        }
-        (None, Some(hold)) => {
-            if look.late() {
-                return Sent::Unverifiable(LATE.into());
-            }
-            match table.row(id.pid) {
-                Ok(Some(r)) if !r.exited && r.start == id.start && r.mine => {}
-                Ok(Some(r)) if !r.exited && r.start != id.start => return Sent::Unverifiable("its pid names another process now".into()),
-                Ok(Some(r)) if !r.exited => return Sent::Unverifiable("it is not this account's".into()),
-                Ok(_) => return Sent::Ended,
-                Err(e) => return Sent::Unverifiable(format!("it cannot be read again: {e}")),
-            }
-            if look.late() {
-                return Sent::Unverifiable(LATE.into());
-            }
-            table.signal(&hold, sig)
-        }
+        // Under the lock every reap takes, had since before the reads: a child reaped
+        // meanwhile is never sent to.
+        (Some(_), _) if !live.as_ref().is_some_and(Live::running) => return Sent::Ended,
+        (Some(_), _) => table.signal_child(id.pid, sig),
+        (None, Some(hold)) => table.signal(&hold, sig),
         (None, None) => unreachable!("a hold is taken for every process that is not a held child"),
     };
     drop(live);
@@ -537,15 +446,14 @@ fn released(child: &ChildHold) -> Sent {
     }
 }
 
-/// Said of a process that shows a marker of this set under some reading of its environment
-/// and not under every one.
-const DOUBT: &str = "its environment's record admits readings that differ on its marker: not taken, never signalled";
-
 /// Said of what was still open when the close's time ran out, not read again.
 const LATE_END: &str = "the close's time ran out before it was seen ended";
 
 /// Said of a held child whose wait failed.
 const LOST: &str = "its exit could not be observed: a wait for it failed";
+
+/// Said of what the read's own rows give no end of a parent chain for.
+const ENDLESS: &str = "its parent chain in the read does not end";
 
 /// The processes an execution signals.
 #[derive(Clone, Debug)]
@@ -553,6 +461,9 @@ pub struct Set {
     look: Look,
     /// The boot of the read; empty when it could not be read (nothing compares).
     boot: String,
+    /// The daemon as the read named it: what it excluded by, and what each send must read
+    /// again; why not, when it could not be read.
+    named: Result<Identity, String>,
     pub(crate) entries: Vec<Entry>,
     /// What it needed and could not read, by name.
     pub incomplete: Vec<String>,
@@ -572,10 +483,11 @@ impl Set {
         }
         let rows = table.list(look.by).map_err(|e| format!("the processes cannot be listed: {e}"))?;
         let by_pid: HashMap<u32, Row> = rows.iter().map(|r| (r.pid, r.clone())).collect();
-        let mut set = Set { look, boot, entries: Vec::new(), incomplete: Vec::new() };
-        let daemon = set.look.daemon.now();
-        if let Err(why) = &daemon {
-            set.incomplete.push(format!("the daemon's identity: {why}"));
+        // The daemon, asked for only while time remains (a listing may have taken it all).
+        let named = if look.late() { Err(LATE.to_string()) } else { look.daemon.now() };
+        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new() };
+        if let Err(why) = &set.named {
+            set.note(format!("the daemon's identity: {why}"));
         }
         // The recorded commands' sessions whose leader is the same process now, and those
         // whose leader is gone or has exited (decision 145: their members are shown, never
@@ -600,7 +512,8 @@ impl Set {
         // The leader's pid is a fact for this whole read, or for none of it: its lock is had
         // until every candidate is taken (no reap meanwhile).
         let live = held.as_ref().and_then(|h| h.child.live());
-        let mut held_dropped = false;
+        let mut stops = set.look.within.clone();
+        stops.extend(live.as_ref().map(Live::pid));
         let mut late = false;
         let mut looked = 0;
         for r in &rows {
@@ -614,6 +527,11 @@ impl Set {
             if r.pid == set.look.me || (r.exited && !leader_row) {
                 continue;
             }
+            // The daemon and what stands under it: in no set and in no list, whatever ties it.
+            let daemon = set.named.as_ref().ok().map(|d| under_daemon(&by_pid, r, d, &set.boot, &stops));
+            if daemon == Some(Some(true)) {
+                continue;
+            }
             let mut ties = Vec::new();
             let mut unknown = None;
             if let (Some(h), Some(l)) = (&held, &live) {
@@ -624,7 +542,7 @@ impl Set {
                         match under(&by_pid, table, &mut edges, r.pid, l, h.start, set.look.by) {
                             Ok(true) => ties.push(Tie::Parent),
                             Ok(false) => {}
-                            Err(why) => unknown = Some(why),
+                            Err(why) => unknown = Some(format!("whether it is under the harness could not be read: {why}")),
                         }
                     }
                     if h.session && r.session == l.pid() {
@@ -638,81 +556,53 @@ impl Set {
             if live_sessions.contains(&r.session) {
                 ties.push(Tie::Command(r.session));
             }
-            let lost_member = ties.is_empty() && lost.contains(&r.session);
-            // What nothing structural ties is walked only if it shows a marker now; the walk's
-            // own read of its environment then says what it shows. An environment that could
-            // not be read is no answer: the outcome says so.
-            let mut seen = Vec::new();
-            let mut listed = String::new();
-            let mut untied = Env::Unreadable;
-            if ties.is_empty() && !lost_member && set.look.by_marker {
-                let env = env_settled(table, &set.look, r.pid, Some(r.start), &names);
-                if let Env::Failed(e) = &env {
-                    set.note(format!("process {} could not be looked at for a marker: {e}", r.pid));
-                }
-                listed = set.mark(&mut seen, &env);
-                untied = env;
-            }
+            let endless = daemon == Some(None);
             let id = Identity { pid: r.pid, start: r.start, boot: set.boot.clone() };
-            if ties.is_empty() && !lost_member && seen.is_empty() {
-                // A parent chain that could not be read to its end is not one that is not
-                // there: shown, never signalled.
-                if let Some(why) = unknown {
-                    set.entries.push(Entry::unverifiable(id, Vec::new(), listed, format!("whether it is under the harness could not be read: {why}")));
-                } else if let Some(shown) = set.doubt(&untied) {
-                    set.entries.push(Entry::unverifiable(id, Vec::new(), shown, DOUBT.into()));
+            let mut listed = String::new();
+            if ties.is_empty() {
+                // Nothing structural ties it: only a complete read of its environment that
+                // shows our marker, or the second marker, admits it (R2).
+                if set.look.by_marker {
+                    if set.look.late() {
+                        late = true;
+                    } else {
+                        let env = table.env(r.pid, &names);
+                        if let Env::Failed(e) = &env {
+                            set.note(format!("process {} could not be looked at for a marker: {e}", r.pid));
+                        }
+                        (ties, listed) = admits(&set.look, &env);
+                    }
                 }
-                continue;
-            }
-            if set.look.late() {
-                late = true;
-                ties.extend(seen);
-                set.entries.push(Entry::unverifiable(id, ties, listed, LATE.into()));
-                continue;
-            }
-            let start = !leader_row || held.as_ref().is_some_and(|h| h.start.is_some());
-            let env = match walk_settled(table, &set.look, live.as_ref(), daemon.as_ref().ok(), &set.boot, &id, start) {
-                Walk::Clear(_, env) => env,
-                Walk::Against(_) => {
-                    // In no set and in no list.
-                    held_dropped |= leader_row;
+                if ties.is_empty() {
+                    // A recorded command's session whose shell is gone, and a parent chain that
+                    // could not be read to its end, are shown, never signalled.
+                    if lost.contains(&r.session) {
+                        let why = "could not be confirmed as this agent's: its recorded command's shell is gone".to_string();
+                        set.entries.push(Entry::unverifiable(id, Vec::new(), listed, why));
+                    } else if let Some(why) = unknown {
+                        set.entries.push(Entry::unverifiable(id, Vec::new(), listed, why));
+                    }
                     continue;
                 }
-                Walk::Gone | Walk::Other => continue,
-                Walk::Unfinished(why) | Walk::Moved(why) => {
-                    // What warranted the walk is shown with why it could not be finished,
-                    // never signalled: a tie, a lost shell, or a marker seen by the first read.
-                    ties.extend(seen);
-                    set.entries.push(Entry::unverifiable(id, ties, listed, why));
-                    continue;
-                }
-            };
-            let listed = set.mark(&mut ties, &env);
-            let Some((first, more)) = ties.split_first().map(|(f, m)| (f.clone(), m.to_vec())) else {
-                if lost_member {
-                    let why = "could not be confirmed as this agent's: its recorded command's shell is gone".to_string();
-                    set.entries.push(Entry::unverifiable(id, Vec::new(), listed, why));
-                }
-                continue;
-            };
-            set.entries.push(match &daemon {
+            }
+            let (first, more) = (ties[0].clone(), ties[1..].to_vec());
+            set.entries.push(match &set.named {
                 Err(why) if !leader_row => Entry::unverifiable(id, ties, listed, format!("the daemon is not named: {why}")),
+                _ if endless && !leader_row => Entry::unverifiable(id, ties, listed, ENDLESS.into()),
                 _ => Entry::open(id, first, more, listed),
             });
         }
         drop(live);
         if late {
-            set.note(format!("{LATE}: what is listed unverifiable for it"));
+            set.note(format!("{LATE}: what nothing structural ties was not looked at for a marker"));
         }
         if looked < rows.len() {
             set.note(format!("{LATE}: {} of the {} processes listed were not looked at", rows.len() - looked, rows.len()));
         }
         // The held leader first, whatever the order of the read; one that is not listed (gone
-        // from the table, or its read raced) is still held, unless what was read of it
-        // speaks against it. One no longer held is listed by its hold: ended once reaped,
-        // unverifiable when its wait failed.
+        // from the table, or its read raced) is still held. One no longer held is listed by
+        // its hold: ended once reaped, unverifiable when its wait failed.
         if let Some(h) = &held
-            && !held_dropped
             && !set.entries.iter().any(|e| e.held() || (e.id.pid == h.pid() && Some(e.id.start) == h.start))
         {
             set.entries.push(Set::leader(h, set.boot.clone()));
@@ -733,50 +623,14 @@ impl Set {
         e
     }
 
-    /// The markers of one environment read that take the process (6.0, A1's table: ours,
-    /// exactly; the second marker), added to `ties`; how it is listed.
-    fn mark(&self, ties: &mut Vec<Tie>, env: &Env) -> String {
-        let mut listed = String::new();
-        if let Var::Value(v) = env.var(0)
-            && self.look.markers.contains(&v)
-        {
-            listed = format!("{MARKER}={v}");
-            if self.look.by_marker {
-                ties.push(Tie::Marker(v));
-            }
-        }
-        if let Some((name, value)) = self.look.second.as_ref().filter(|_| self.look.by_marker)
-            && env.var(1) == Var::Value(value.clone())
-        {
-            if listed.is_empty() {
-                listed = format!("{name}={value}");
-            }
-            ties.push(Tie::Second);
-        }
-        listed
-    }
-
-    /// What a read whose readings differ shows of this set's markers under some reading and
-    /// not under every one (A4: a tie only under every reading): how it is listed, or none.
-    fn doubt(&self, env: &Env) -> Option<String> {
-        if !matches!(env, Env::Readings(_)) || !self.look.by_marker {
-            return None;
-        }
-        if let Some(v) = env.seen(0).into_iter().find(|v| self.look.markers.contains(v)) {
-            return Some(format!("{MARKER}={v}"));
-        }
-        let (name, value) = self.look.second.as_ref()?;
-        env.seen(1).contains(value).then(|| format!("{name}={value}"))
-    }
-
     /// When nothing could be read: the held child alone, and why (6.0, A4).
     pub fn held_only(look: Look, why: String) -> Set {
         let entries = look.held.iter().map(|h| Set::leader(h, String::new())).collect();
-        Set { look, boot: String::new(), entries, incomplete: vec![why] }
+        Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why] }
     }
 
-    /// A new scan at a moment (6.1 step 6): what carries one of the two markers and is not in
-    /// the set yet, with what A2 drops dropped, the daemon named again.
+    /// A new scan at a moment (6.1 step 6): what a complete read of its environment admits
+    /// (R2) and is not in the set yet, what stands under the daemon the read named left out.
     pub fn rescan(&mut self, table: &dyn Table) {
         if self.boot.is_empty() || !self.look.by_marker {
             return;
@@ -792,10 +646,7 @@ impl Set {
                 return;
             }
         };
-        let daemon = self.look.daemon.now();
-        if let Err(why) = &daemon {
-            self.note(format!("the daemon's identity: {why}"));
-        }
+        let by_pid: HashMap<u32, Row> = rows.iter().map(|r| (r.pid, r.clone())).collect();
         let owned: Vec<String> = names(&self.look).into_iter().map(String::from).collect();
         let names: Vec<&str> = owned.iter().map(String::as_str).collect();
         let held = self.look.held.clone();
@@ -803,7 +654,9 @@ impl Set {
         // lock is the child's state's own).
         let lost = held.as_ref().is_some_and(|h| h.child.state() == ChildState::Lost);
         let live = held.as_ref().and_then(|h| h.child.live());
-        let mut late = false;
+        let mut stops = self.look.within.clone();
+        stops.extend(live.as_ref().map(Live::pid));
+        let named = self.named.clone();
         let mut looked = 0;
         for r in &rows {
             if self.look.late() {
@@ -817,66 +670,42 @@ impl Set {
             if r.pid == self.look.me || r.exited || existing.is_some_and(|k| !(lost && self.bare(&self.entries[k]))) {
                 continue;
             }
-            // Only what shows a marker now is walked.
-            let mut ties = Vec::new();
-            let env = env_settled(table, &self.look, r.pid, Some(r.start), &names);
+            if let Ok(d) = &named
+                && under_daemon(&by_pid, r, d, &self.boot, &stops) != Some(false)
+            {
+                continue;
+            }
+            let env = table.env(r.pid, &names);
             if let Env::Failed(e) = &env {
                 self.note(format!("process {} could not be looked at for a marker: {e}", r.pid));
             }
-            let seen = self.mark(&mut ties, &env);
-            if seen.is_empty() {
-                if existing.is_none()
-                    && let Some(shown) = self.doubt(&env)
-                {
-                    let id = Identity { pid: r.pid, start: r.start, boot: self.boot.clone() };
-                    self.entries.push(Entry::unverifiable(id, Vec::new(), shown, DOUBT.into()));
-                }
-                continue;
-            }
+            let (ties, listed) = admits(&self.look, &env);
+            let Some((first, more)) = ties.split_first().map(|(f, m)| (f.clone(), m.to_vec())) else { continue };
             let id = Identity { pid: r.pid, start: r.start, boot: self.boot.clone() };
-            if self.look.late() {
-                late = true;
-                self.entries.push(Entry::unverifiable(id, ties, seen, LATE.into()));
-                continue;
-            }
-            let entry = match walk_settled(table, &self.look, live.as_ref(), daemon.as_ref().ok(), &self.boot, &id, true) {
-                Walk::Clear(_, env) => {
-                    let mut ties = Vec::new();
-                    let listed = self.mark(&mut ties, &env);
-                    if let Some(k) = existing {
-                        if daemon.is_ok() && !ties.is_empty() {
-                            let e = &mut self.entries[k];
-                            e.id = id;
-                            for t in ties {
-                                if !e.ties.contains(&t) {
-                                    e.ties.push(t);
-                                }
-                            }
-                            if e.listed.is_empty() {
-                                e.listed = listed;
-                            }
-                            if matches!(e.state, State::Unverifiable(_)) {
-                                e.state = State::Open;
-                            }
+            if let Some(k) = existing {
+                if named.is_ok() {
+                    let e = &mut self.entries[k];
+                    e.id = id;
+                    for t in ties {
+                        if !e.ties.contains(&t) {
+                            e.ties.push(t);
                         }
-                        continue;
                     }
-                    let Some((first, more)) = ties.split_first().map(|(f, m)| (f.clone(), m.to_vec())) else { continue };
-                    match &daemon {
-                        Ok(_) => Entry::open(id, first, more, listed),
-                        Err(why) => Entry::unverifiable(id, ties, listed, format!("the daemon is not named: {why}")),
+                    if e.listed.is_empty() {
+                        e.listed = listed;
+                    }
+                    if matches!(e.state, State::Unverifiable(_)) {
+                        e.state = State::Open;
                     }
                 }
-                Walk::Against(_) | Walk::Gone | Walk::Other => continue,
-                Walk::Unfinished(_) | Walk::Moved(_) if existing.is_some() => continue,
-                Walk::Unfinished(why) | Walk::Moved(why) => Entry::unverifiable(id, ties, seen, why),
-            };
-            self.entries.push(entry);
+                continue;
+            }
+            self.entries.push(match &named {
+                Ok(_) => Entry::open(id, first, more, listed),
+                Err(why) => Entry::unverifiable(id, ties, listed, format!("the daemon is not named: {why}")),
+            });
         }
         drop(live);
-        if late {
-            self.note(format!("{LATE}: what is listed unverifiable for it"));
-        }
         if looked < rows.len() {
             self.note(format!("{LATE}: {} of the {} processes listed at a later moment were not looked at", rows.len() - looked, rows.len()));
         }
@@ -926,7 +755,7 @@ impl Set {
                 self.entries[i].state = State::Unverifiable(format!("the close's time ran out before it was sent signal {sig}"));
                 continue;
             }
-            let result = send(table, &self.look, &self.boot, e, sig, &mut missing);
+            let result = send(table, &self.look, &self.boot, self.named.as_ref().ok(), e, sig, &mut missing);
             let entry = &mut self.entries[i];
             match result {
                 Sent::Sent => {
@@ -1008,7 +837,8 @@ impl Set {
     /// 6.1): its entries not here yet, by identity, and what it could not read. An entry
     /// here that was `unverifiable` and that the later read proves is open again, its
     /// signals had kept: the later read's proof is read afresh, never the earlier doubt.
-    /// From then on this set is looked for by the later read's look.
+    /// From then on this set is looked for by the later read's look, and by the daemon both
+    /// reads named: one that differs between them names none.
     pub fn join(&mut self, later: Set) {
         for e in later.entries {
             if let Some(mine) = self.entries.iter_mut().find(|m| m.id.pid == e.id.pid && m.id.start == e.id.start) {
@@ -1038,6 +868,10 @@ impl Set {
         if self.boot.is_empty() {
             self.boot = later.boot;
         }
+        self.named = match (&self.named, later.named) {
+            (Ok(a), Ok(b)) if *a != b => Err("the daemon <data>/lock names changed between two reads".into()),
+            (_, b) => b,
+        };
         self.look = later.look;
     }
 
@@ -1055,8 +889,8 @@ impl Set {
 /// Whether the listed process `pid` stands under the held leader `top` (had [`Live`], its
 /// start `top_start`): each link the parent as read with its child, that is the parent read
 /// again, then the child read again with the same start and still that parent. `edges`
-/// keeps what each child's link gave. A read that failed, or a chain longer than the walk's
-/// bound, is no answer: why.
+/// keeps what each child's link gave. A read that failed, or a chain longer than its bound,
+/// is no answer: why.
 fn under(by_pid: &HashMap<u32, Row>, table: &dyn Table, edges: &mut HashMap<u32, Result<bool, String>>, pid: u32, top: &Live, top_start: Option<u64>, by: Option<Instant>) -> Result<bool, String> {
     let Some(mut x) = by_pid.get(&pid) else { return Ok(false) };
     let late = || by.is_some_and(|b| Instant::now() >= b);

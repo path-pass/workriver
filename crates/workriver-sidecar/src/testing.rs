@@ -962,17 +962,14 @@ pub mod program {
             }
             "foreign" | "fsidecar" | "fharness" => {
                 // A daemon of another data directory (`foreign`), as far as a close can tell: it
-                // removed the markers it was started with, names itself in its own `lock`, and
+                // removed the marker it was started with, names itself in its own `lock`, and
                 // what it runs carries its own directory's tag: its sidecar, its harness, and
-                // a `far` of that harness.
+                // a `child` of that harness, all in the agent's tree.
                 let tag = format!("{}/1/eeeeeeeeeeee", std::env::var("FAKE_OTHER_AGENT").unwrap_or_else(|_| "a8".into()));
                 let next = match name {
                     "foreign" => {
                         // SAFETY: before any thread of its own.
-                        unsafe {
-                            std::env::remove_var(MARKER);
-                            std::env::remove_var("FAKE_SESSION");
-                        }
+                        unsafe { std::env::remove_var(MARKER) };
                         let data = format!("{out}.data");
                         std::fs::create_dir_all(&data).unwrap();
                         let path = std::path::PathBuf::from(format!("{data}/lock"));
@@ -981,20 +978,19 @@ pub mod program {
                         "fsidecar"
                     }
                     "fsidecar" => "fharness",
-                    _ => "far",
+                    _ => "child",
                 };
                 let sub = format!("{out}.{next}");
                 pending(next);
                 let mut c = Command::new(&me);
                 c.arg("--shape").arg(next).arg(&stop).arg(&sub).env(MARKER, &tag).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-                let mut child = c.spawn().unwrap();
+                let child = c.spawn().unwrap();
                 let until = Instant::now() + Duration::from_secs(10);
                 while !settled(&sub) && Instant::now() < until {
                     std::thread::sleep(Duration::from_millis(5));
                 }
-                if next == "far" {
-                    let _ = child.wait();
-                }
+                // Waited for by its own stop channel, never here.
+                drop(child);
                 // What the process below wrote, passed on with the start it wrote (`?` where it
                 // had none); what cannot be read or makes no sense is passed on as a line that
                 // names no identity, so that the test fails rather than leaves it out.
@@ -1007,7 +1003,7 @@ pub mod program {
                             match (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next()) {
                                 (Some(r), Some(p), Some(st)) => {
                                     made.borrow_mut().insert(p, st.parse().ok());
-                                    lines.push((if r == "far" { "foreign-far".into() } else { r.to_string() }, p));
+                                    lines.push((if r == "child" { "foreign-child".into() } else { r.to_string() }, p));
                                 }
                                 _ => senseless.push(format!("{name}-below ? {l:?}")),
                             }

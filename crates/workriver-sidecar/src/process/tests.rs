@@ -203,7 +203,7 @@ fn the_row_of_a_child_after_setsid_and_after_two_forks() {
 }
 
 /// P1: one variable, four answers: there; not there in an environment with one unrelated
-/// variable; cannot be read (a withheld or refused environment, and one started with none);
+/// variable; not shown (a withheld or refused environment; on Linux one started with none);
 /// of a process that went.
 #[test]
 fn one_variable_has_four_answers() {
@@ -217,9 +217,12 @@ fn one_variable_has_four_answers() {
     assert_eq!(seen, Var::Value("1".into()));
     assert_eq!(System.var(other.0.id(), "WORKRIVER_AGENT"), Var::Absent, "readable, and no such variable");
 
+    // An environment with nothing in it: macOS's record shows its end, a complete read of no
+    // variable; Linux's `environ` is empty, which an exec or an ending process shows too.
     let bare = Kid(role("role_wait").env_clear().spawn().unwrap());
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(System.var(bare.0.id(), "WORKRIVER_AGENT"), Var::Unreadable, "an environment with nothing in it");
+    let want = if cfg!(target_os = "macos") { Var::Absent } else { Var::Unreadable };
+    assert_eq!(System.var(bare.0.id(), "WORKRIVER_AGENT"), want, "an environment with nothing in it");
 
     #[cfg(target_os = "macos")]
     let withheld = Kid(Command::new("/bin/sleep").arg("30").env("WORKRIVER_AGENT", "a1/2/abc").spawn().unwrap());
@@ -367,7 +370,7 @@ fn the_acting_process_is_never_signalled() {
     assert!(t.sends_to(ME).is_empty());
     assert_eq!(t.sends_to(201), vec![libc::SIGTERM]);
     assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "the held leader, through its hold");
-    assert_eq!(send(&t, &look(), BOOT, &Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
+    assert_eq!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
     assert!(t.sends_to(ME).is_empty());
 }
 
@@ -398,7 +401,7 @@ fn the_daemon_is_in_no_set_by_any_tie() {
         assert!(t.sends_to(DAEMON).is_empty() && t.sends_to(301).is_empty(), "{tie}: {:?}", t.sends());
         let o = set.outcome(&t);
         assert!(!pids(&o.ended).contains(&DAEMON) && !pids(&o.alive).contains(&DAEMON) && !pids(&o.unverifiable).contains(&DAEMON), "{tie}: in no list");
-        assert_eq!(send(&t, &look(), BOOT, &Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
+        assert_eq!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
     }
 }
 
@@ -429,8 +432,9 @@ fn what_the_read_before_a_signal_finds() {
     assert!(t.sends_to(204).is_empty() && pids(&o.ended).contains(&204), "{o:?}");
     assert!(pids(&o.ended).contains(&202) && pids(&o.ended).contains(&HARNESS), "{o:?}");
     assert_eq!(o.ended[0].pid, HARNESS, "the leader first");
-    assert!(o.ended.iter().find(|p| p.pid == 202).unwrap().marker.is_empty(), "tied without a marker: listed with none");
-    assert_eq!(o.ended.iter().find(|p| p.pid == HARNESS).unwrap().marker, format!("WORKRIVER_AGENT={M}"));
+    for pid in [202, HARNESS] {
+        assert!(o.ended.iter().find(|p| p.pid == pid).unwrap().marker.is_empty(), "tied without a read of its environment: listed with no marker");
+    }
 
     let t = world();
     let mut set = Set::read(&t, look()).unwrap();
@@ -452,7 +456,7 @@ fn another_boot_names_nothing_and_no_boot_compares_nothing() {
     let t = world();
     for boot in ["another", ""] {
         let old = Identity { pid: 201, start: 21, boot: boot.into() };
-        assert!(matches!(send(&t, &look(), BOOT, &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
+        assert!(matches!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
     }
     assert!(t.sends().is_empty());
     let mut l = look();
@@ -494,7 +498,7 @@ fn a_table_that_cannot_be_listed_gives_no_set() {
 }
 
 /// A recorded command's session (6.4): its members are taken when its leader is the same
-/// process at the read; with the leader gone they are shown and never signalled; a leader's
+/// process at the read, with no read of their environment; with the leader gone they are shown and never signalled; a leader's
 /// pid with another start, another boot: nothing.
 #[test]
 fn a_recorded_session_is_taken_only_with_its_leader() {
@@ -507,7 +511,7 @@ fn a_recorded_session_is_taken_only_with_its_leader() {
     t.add(502, 1, 502, 500, 52, Some(&[("WORKRIVER_AGENT", "a9/1/abc")]));
     let set = Set::read(&t, crash(vec![rec(500, 50, BOOT)])).unwrap();
     let taken: Vec<u32> = set.entries.iter().map(|e| e.id().pid).collect();
-    assert_eq!(taken, vec![500, 501], "the leader and its member; not one of another start");
+    assert_eq!(taken, vec![500, 501, 502], "the leader and its members, whatever marker one shows (decision 154)");
     for (r, what) in [(rec(500, 49, BOOT), "another start"), (rec(500, 50, "other"), "another boot")] {
         assert!(Set::read(&t, crash(vec![r])).unwrap().entries.is_empty(), "{what}");
     }
@@ -515,7 +519,7 @@ fn a_recorded_session_is_taken_only_with_its_leader() {
     let mut set = Set::read(&t, crash(vec![rec(500, 50, BOOT)])).unwrap();
     set.signal(&t, libc::SIGTERM);
     assert!(t.sends().is_empty());
-    assert_eq!(pids(&set.outcome(&t).unverifiable), vec![501]);
+    assert_eq!(pids(&set.outcome(&t).unverifiable), vec![501, 502]);
 }
 
 /// What the scripted table gives is what the product reads; the real table answers the
@@ -544,26 +548,28 @@ fn look_on(t: &Scripted) -> Look {
     Look { daemon: traced(t), ..look() }
 }
 
-/// The order of one send to a process two links under the harness (A1, A2, A3): the daemon
-/// read again; the hold (Linux: the pid descriptor, before anything is read); each process
-/// from the candidate up to the harness with its one environment read between two reads of
-/// its row, and each link a read of the child, of the parent, and of the child again; and
-/// last, adjacent to the signal, the candidate's identity. Moving or dropping any step
-/// changes this trace.
+/// The order of one send (A1, A2, A3): the daemon read again; the hold (Linux: the pid
+/// descriptor, before anything is read); for a process a marker admitted, its environment;
+/// and last, adjacent to the signal, its row. A process the tree ties is never asked for its
+/// environment. Moving or dropping any step changes this trace.
 #[test]
 fn the_one_send_is_one_order() {
     let t = world();
     t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("WORKRIVER_AGENT", M)]));
+    t.add(400, 1, 400, 400, 40, Some(&[("WORKRIVER_AGENT", M)]));
     let mut set = Set::read(&t, look_on(&t)).unwrap();
     set.entries.retain(|e| e.id().pid == 202);
     t.clear_trace();
     set.signal(&t, libc::SIGTERM);
-    // 202 read, its environment, its parent 201 read, 202 again (the environment and the link
-    // bound to 202's identity); 201's environment and 201 again (above it the harness); then
-    // 202 last, and the signal.
-    let want = ["daemon", "hold 202", "row 202", "env 202", "row 201", "row 202", "env 201", "row 201", "row 202", "signal 202"];
-    assert_eq!(t.trace(), want, "{:?}", t.trace());
+    assert_eq!(t.trace(), ["daemon", "hold 202", "row 202", "signal 202"], "{:?}", t.trace());
     assert_eq!(t.sends_to(202), vec![libc::SIGTERM]);
+
+    let mut set = Set::read(&t, look_on(&t)).unwrap();
+    set.entries.retain(|e| e.id().pid == 400);
+    t.clear_trace();
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.trace(), ["daemon", "hold 400", "env 400", "row 400", "signal 400"], "{:?}", t.trace());
+    assert_eq!(t.sends_to(400), vec![libc::SIGTERM]);
 }
 
 /// The held child's pid is its own only while it is held. Reaped, it is never sent to,
@@ -582,15 +588,15 @@ fn a_reaped_child_is_never_sent_to() {
     assert!(pids(&set.outcome(&t).ended).contains(&HARNESS));
 }
 
-/// The candidate becomes another process while its ancestors are read: its identity is
-/// read last, after the walk, and nothing is sent.
+/// The candidate becomes another process after it is held: its identity is read last, and
+/// nothing is sent.
 #[test]
-fn the_identity_is_read_after_the_walk() {
+fn the_identity_is_read_last() {
     let t = world();
     t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("WORKRIVER_AGENT", M)]));
     let mut set = Set::read(&t, look()).unwrap();
     set.entries.retain(|e| e.id().pid == 202);
-    t.at("env 201", Box::new(|procs, _| procs.get_mut(&202).unwrap().row.start = 99));
+    t.at("hold 202", Box::new(|procs, _| procs.get_mut(&202).unwrap().row.start = 99));
     set.signal(&t, libc::SIGTERM);
     assert!(t.sends_to(202).is_empty(), "{:?}", t.sends());
     assert!(pids(&set.outcome(&t).unverifiable).contains(&202));
@@ -622,32 +628,29 @@ fn the_daemon_is_read_again_before_each_send() {
     assert!(o.incomplete.iter().any(|w| w.contains("cut short")), "{o:?}");
 }
 
-/// A walk that cannot be finished (too many links, or a row that cannot be read) is no
-/// permission: no send, `unverifiable`, and why. (The review's probe asked that the member be
-/// in no set; it is listed `unverifiable` instead, which A1 asks of what cannot be read.)
+/// A process the tree alone could tie, whose parent chain to the harness is longer than its
+/// bound or cannot be read, is shown `unverifiable`, with why, and sent nothing.
 #[test]
-fn an_unfinished_walk_is_no_permission() {
-    let t = Scripted::new(BOOT);
-    t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));
-    t.add(ME, DAEMON, ME, ME, 10, Some(&[("WORKRIVER_AGENT", M)]));
-    t.add(HARNESS, ME, HARNESS, HARNESS, 20, None);
-    t.add(600, HARNESS, HARNESS, HARNESS, 3, Some(&[("WORKRIVER_AGENT", "a9/1/abc")]));
+fn a_chain_to_the_harness_that_cannot_be_read_is_no_permission() {
+    let t = world();
+    t.add(600, HARNESS, 600, 600, 3, None);
     for pid in 601..=665 {
-        t.add(pid, pid - 1, HARNESS, HARNESS, pid as u64, None);
+        t.add(pid, pid - 1, pid, pid, pid as u64, None);
     }
     let mut set = Set::read(&t, look()).unwrap();
     set.signal(&t, libc::SIGTERM);
-    assert!(t.sends_to(665).is_empty(), "a walk cut short admitted a member under another start");
+    assert!(t.sends_to(665).is_empty(), "{:?}", t.sends());
     let o = set.outcome(&t);
-    assert!(o.unverifiable.iter().any(|p| p.pid == 665 && p.why.as_deref().is_some_and(|w| w.contains("ancestors"))), "{o:?}");
+    assert!(o.unverifiable.iter().any(|p| p.pid == 665 && p.why.as_deref().is_some_and(|w| w.contains("links"))), "{o:?}");
 
     let t = world();
-    t.add(202, 201, HARNESS, HARNESS, 22, None);
+    t.add(204, HARNESS, 204, 204, 24, None);
+    t.add(205, 204, 205, 205, 25, None);
+    t.unreadable_row(204);
     let mut set = Set::read(&t, look()).unwrap();
-    t.unreadable_row(201);
     set.signal(&t, libc::SIGTERM);
-    assert!(t.sends_to(202).is_empty(), "{:?}", t.sends());
-    assert!(pids(&set.outcome(&t).unverifiable).contains(&202));
+    assert!(t.sends_to(205).is_empty(), "{:?}", t.sends());
+    assert!(set.outcome(&t).unverifiable.iter().any(|p| p.pid == 205 && p.why.as_deref().is_some_and(|w| w.contains("under the harness"))));
 }
 
 /// A link of the parent chain is the parent as read with its child. A process whose
@@ -667,24 +670,24 @@ fn a_link_is_the_parent_read_with_its_child() {
     assert!(set.entries.iter().all(|e| e.id().pid != 300), "{:?}", set.entries);
 }
 
-/// Evidence that a process is another's beats every tie, the held one included: a held
-/// harness that shows another start's marker is in no set; one that is the daemon, too.
+/// The held harness is the agent's whatever its environment shows (decision 154): another
+/// start's marker, at the read or at the send, takes nothing from it; its environment is not
+/// read.
 #[test]
-fn evidence_against_beats_the_held_tie() {
+fn the_held_harness_is_ended_whatever_its_environment_shows() {
+    let other = || Some([("WORKRIVER_AGENT".to_string(), "a9/1/abc".to_string())].into());
     let t = world();
-    t.edit(HARNESS, |p| p.env = Some([("WORKRIVER_AGENT".to_string(), "a9/1/abc".to_string())].into()));
+    t.edit(HARNESS, |p| p.env = other());
     let mut set = Set::read(&t, look()).unwrap();
-    assert!(set.entries.iter().all(|e| e.id().pid != HARNESS), "{:?}", set.entries);
     set.signal(&t, libc::SIGTERM);
-    assert!(t.sends_to(HARNESS).is_empty());
+    assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "{:?}", t.sends());
 
-    // Taken into the set, it shows another start's marker before the send: nothing is sent.
     let t = world();
     let mut set = Set::read(&t, look()).unwrap();
-    t.edit(HARNESS, |p| p.env = Some([("WORKRIVER_AGENT".to_string(), "a9/1/abc".to_string())].into()));
+    t.edit(HARNESS, |p| p.env = other());
     set.signal(&t, libc::SIGTERM);
-    assert!(t.sends_to(HARNESS).is_empty(), "{:?}", t.sends());
-    assert!(pids(&set.outcome(&t).unverifiable).contains(&HARNESS));
+    assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "{:?}", t.sends());
+    assert!(!t.trace().iter().any(|c| c == &format!("env {HARNESS}")), "{:?}", t.trace());
 }
 
 /// Both markers come from one read of the environment. A process taken by the second
@@ -707,19 +710,21 @@ fn both_markers_come_from_one_image() {
     assert!(t.sends_to(210).is_empty(), "{:?}", t.sends());
 }
 
-/// A Linux `stat` whose name holds spaces, brackets and bytes that are not UTF-8 is read
-/// (the fields after its last closing bracket); one cut short is no answer.
+/// A Linux `stat` whose name holds spaces, brackets, a state's letter, numbers and bytes that
+/// are not UTF-8 is read (the fields after its last closing bracket), the count of threads
+/// with it; one cut short is no answer.
 #[test]
 fn a_stat_line_is_read_whatever_the_name_holds() {
-    let mut line = b"4242 (a) b (\\xff".to_vec();
+    use super::table::{Stat, stat};
+    let mut line = b"4242 (a) Z 1 2 3 Threads:\t9 (\xff".to_vec();
     line.extend_from_slice(&[0xff, 0xfe, b')', b')']);
-    line.extend_from_slice(b" S 7 8 9 0 -1 4194560 0 0 0 0 1 2 0 0 20 0 1 0 12345 0 0");
-    let s = super::table::stat(&line).expect("read");
-    assert_eq!(s, super::table::Stat { ticks: 12345, parent: 7, group: 8, session: 9, exited: false, ending: false, kernel: false, env: (0, 0) });
-    let zombie = b"5 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0";
-    assert!(super::table::stat(zombie).unwrap().exited);
-    assert_eq!(super::table::stat(b"5 (x) S 1 5"), None, "cut short");
-    assert_eq!(super::table::stat(b"5 x S 1 5 5"), None, "no name");
+    line.extend_from_slice(b" S 7 8 9 0 -1 4194560 0 0 0 0 1 2 0 0 20 0 3 0 12345 0 0");
+    assert_eq!(stat(&line), Some(Stat { ticks: 12345, parent: 7, group: 8, session: 9, state: 'S', threads: 3 }));
+    let zombie = stat(b"5 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0").unwrap();
+    assert_eq!((zombie.state, zombie.threads), ('Z', 1));
+    assert_eq!(stat(b"5 (x) S 1 5"), None, "cut short");
+    assert_eq!(stat(b"5 x S 1 5 5"), None, "no name");
+    assert_eq!(stat(b"5 (x) SS 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0"), None, "no one state");
 }
 
 /// A recorded command's leader that has exited and is not reaped yet is gone as a
@@ -770,25 +775,6 @@ fn a_reaped_leader_ties_nothing_new() {
     }
 }
 
-/// A reaped leader bounds no walk: a marked process under the process that has the old
-/// leader's number now is walked through it, and that process's marker, another start's,
-/// drops it.
-#[test]
-fn a_reaped_leader_bounds_no_walk() {
-    use crate::host::tied::Moment;
-    let t = world();
-    t.remove(201);
-    t.remove(HARNESS);
-    t.add(HARNESS, 1, HARNESS, HARNESS, 99, Some(&[("WORKRIVER_AGENT", "a9/1/fff")]));
-    t.add(402, HARNESS, HARNESS, HARNESS, 98, Some(&[("WORKRIVER_AGENT", M)]));
-    let child = ChildHold::new(HARNESS);
-    *child.lock() = super::ChildState::Reaped;
-    let mut set = Set::read(&t, close_look(&child, Moment::Close { leader_lives: false })).unwrap();
-    set.signal(&t, libc::SIGTERM);
-    assert!(t.sends_to(402).is_empty(), "{:?}", t.sends());
-    assert!(set.entries().iter().all(|e| e.id().pid != 402), "{:?}", set.entries());
-}
-
 /// What the leader's pid took while it was held stays taken, by its own identity: a member
 /// of its session, read while the leader was held, is still sent to after the leader is
 /// reaped (and the member given another parent).
@@ -808,59 +794,58 @@ fn what_was_taken_while_held_stays_taken() {
     assert!(t.sends_to(HARNESS).is_empty());
 }
 
-/// A read of an environment that failed is no answer: not the system's refusal, which is
-/// an answer (an environment withheld), but nothing. The candidate's, or an ancestor's: the
-/// walk is unfinished, nothing is sent, and why is said.
+/// A read of an environment that failed is no answer: a process nothing structural ties is
+/// not admitted by it and the outcome says it was not looked at; one a marker admitted, whose
+/// read before a send fails or is not complete, is sent nothing and is `unverifiable`.
 #[test]
 fn a_failed_environment_read_is_no_answer() {
-    for failing in [201, 202] {
-        let t = world();
-        t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("HOME", "/h")]));
-        let mut set = Set::read(&t, look()).unwrap();
-        set.entries.retain(|e| e.id().pid == 202);
-        t.failing_env(failing);
-        set.signal(&t, libc::SIGTERM);
-        assert!(t.sends_to(202).is_empty(), "{failing}: {:?}", t.sends());
-        let o = set.outcome(&t);
-        assert!(o.unverifiable.iter().any(|p| p.pid == 202 && p.why.as_deref().is_some_and(|w| w.contains("cannot be read"))), "{failing}: {o:?}");
-    }
-    // A process nothing structural ties, whose environment cannot be read at the scan: it may
-    // carry the marker, and the outcome says it was not looked at.
     let t = world();
     t.add(500, 1, 500, 500, 50, Some(&[("WORKRIVER_AGENT", M)]));
     t.failing_env(500);
     let set = Set::read(&t, look()).unwrap();
+    assert!(set.entries.iter().all(|e| e.id().pid != 500), "{:?}", set.entries);
     assert!(set.incomplete.iter().any(|w| w.contains("process 500")), "{:?}", set.incomplete);
+
+    for how in ["failed", "not complete"] {
+        let t = world();
+        t.add(500, 1, 500, 500, 50, Some(&[("WORKRIVER_AGENT", M)]));
+        let mut set = Set::read(&t, look()).unwrap();
+        assert!(set.entries.iter().any(|e| e.id().pid == 500), "admitted by its marker");
+        if how == "failed" {
+            t.failing_env(500);
+        } else {
+            t.edit(500, |p| p.env = None);
+        }
+        set.signal(&t, libc::SIGTERM);
+        assert!(t.sends_to(500).is_empty(), "{how}: {:?}", t.sends());
+        assert!(pids(&set.outcome(&t).unverifiable).contains(&500), "{how}");
+    }
 }
 
-/// The reader's errors, by the system's own errno: only the documented refusal is a refusal,
-/// only "no such process" may be gone, anything else is a failed read.
+/// The reader's errors, by the system's own errno: what the system gives for a process it
+/// will not or cannot show now is no read (refused); only "no such process" may be gone;
+/// anything else is a failed read.
 #[test]
 fn only_the_systems_refusal_is_a_refusal() {
     use super::table::{Refusal, refusal};
     let t = || "e".to_string();
     #[cfg(target_os = "linux")]
     {
-        // Not a refusal by itself: an ending process gives it too (environ_look decides).
-        assert_eq!(refusal(Some(libc::EACCES), t()), Refusal::Unavailable(t()));
-        assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Unavailable(t()));
+        assert_eq!(refusal(Some(libc::EACCES), t()), Refusal::Refused);
+        assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Refused);
         assert_eq!(refusal(Some(libc::ENOENT), t()), Refusal::NotThere(t()));
         assert_eq!(refusal(Some(libc::ESRCH), t()), Refusal::NotThere(t()));
         assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Failed(t()));
+        assert_eq!(refusal(Some(libc::EIO), t()), Refusal::Failed(t()));
     }
-    // macOS: no errno is a refusal (the withheld environment is a record's shape, not an
-    // error); EINVAL and EIO are also given while an exec or an exit makes the process
-    // unavailable, so they are "not now", read again, never a refusal.
     #[cfg(target_os = "macos")]
     {
-        assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Unavailable(t()));
-        assert_eq!(refusal(Some(libc::EIO), t()), Refusal::Unavailable(t()));
+        assert_eq!(refusal(Some(libc::EINVAL), t()), Refusal::Refused);
+        assert_eq!(refusal(Some(libc::EIO), t()), Refusal::Refused);
         assert_eq!(refusal(Some(libc::EPERM), t()), Refusal::Failed(t()));
         assert_eq!(refusal(Some(libc::ESRCH), t()), Refusal::NotThere(t()));
         assert_eq!(refusal(Some(libc::EACCES), t()), Refusal::Failed(t()));
     }
-    #[cfg(target_os = "linux")]
-    assert_eq!(refusal(Some(libc::EIO), t()), Refusal::Failed(t()));
     for e in [libc::ENOMEM, libc::EMFILE, libc::EFAULT, libc::EINTR] {
         assert_eq!(refusal(Some(e), t()), Refusal::Failed(t()), "errno {e}");
     }
@@ -895,25 +880,21 @@ fn the_closes_deadline_bounds_every_check() {
     assert!(o.unverifiable.iter().any(|p| p.pid == 201 && p.why.as_deref().is_some_and(|w| w.contains("time ran out"))), "{o:?}");
 }
 
-/// A process that warranted a walk and whose walk could not be finished is listed
-/// `unverifiable`, with why: one the first read saw carry the marker, and one whose parent
-/// chain to the harness could not be read to its end. Neither is sent anything.
+/// What the tree might tie and could not be shown to: listed `unverifiable` with why, unless
+/// its own marker admits it (R2), which needs no chain.
 #[test]
-fn what_warranted_a_walk_is_listed_when_the_walk_fails() {
+fn an_unread_chain_hides_nothing_a_marker_admits() {
     let t = world();
-    t.add(600, 1, 600, 600, 60, None);
+    t.add(600, HARNESS, 600, 600, 60, None);
     t.add(601, 600, 601, 601, 61, Some(&[("WORKRIVER_AGENT", M)]));
-    t.add(204, HARNESS, 204, 204, 24, None);
-    t.add(205, 204, 205, 205, 25, None);
+    t.add(602, 600, 602, 602, 62, None);
     t.unreadable_row(600);
-    t.unreadable_row(204);
     let mut set = Set::read(&t, look()).unwrap();
-    let o = set.outcome(&t);
-    for pid in [601, 205] {
-        assert!(o.unverifiable.iter().any(|p| p.pid == pid && p.why.is_some()), "{pid}: {o:?}");
-    }
     set.signal(&t, libc::SIGTERM);
-    assert!(t.sends_to(601).is_empty() && t.sends_to(205).is_empty(), "{:?}", t.sends());
+    let o = set.outcome(&t);
+    assert_eq!(t.sends_to(601), vec![libc::SIGTERM], "{o:?}");
+    assert!(o.unverifiable.iter().any(|p| p.pid == 602 && p.why.is_some()), "{o:?}");
+    assert!(t.sends_to(602).is_empty(), "{:?}", t.sends());
 }
 
 /// A held leader whose wait failed is lost: never sent to as the held child, its pid ties
@@ -977,38 +958,14 @@ fn a_scan_past_its_deadline_reads_nothing_more() {
     assert!(child.live().is_some());
 }
 
-/// macOS's "could not be shown now" (EINVAL, EIO for a listed process, as in an exec or an
-/// exit) is no answer: read again while the process is the same and time remains; then
-/// the answer it gives. Still so: a failed read, and what a structural tie alone took is
-/// unverifiable, never signalled.
+/// The macOS record of `KERN_PROCARGS2`: values only from a record that holds the
+/// environment's end (R2); a record cut after its arguments (the system's withheld
+/// environment), inside its environment, or right after a variable shows nothing; a record
+/// short of its frame is a failed read. The path is padded to the process's pointer size, and
+/// only a record that fits no such padding is read every way, showing values only when every
+/// reading gives the same complete environment.
 #[test]
-fn an_environment_not_shown_now_is_read_again_and_never_a_refusal() {
-    let t = world();
-    t.unavailable_env(201, 2);
-    let mut set = Set::read(&t, look()).unwrap();
-    set.signal(&t, libc::SIGTERM);
-    assert_eq!(t.sends_to(201), vec![libc::SIGTERM], "{:?}", set.outcome(&t));
-
-    // It stays so: an ancestor's and the candidate's.
-    for ancestor in [false, true] {
-        let t = world();
-        t.add(202, 201, HARNESS, HARNESS, 22, Some(&[("HOME", "/h")]));
-        t.edit(201, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
-        t.unavailable_env(if ancestor { 201 } else { 202 }, usize::MAX);
-        let mut set = Set::read(&t, look()).unwrap();
-        set.signal(&t, libc::SIGTERM);
-        let o = set.outcome(&t);
-        assert!(t.sends_to(202).is_empty(), "{:?}", t.sends());
-        assert!(o.unverifiable.iter().any(|p| p.pid == 202 && p.why.as_deref().is_some_and(|w| w.contains("stayed"))), "{o:?}");
-    }
-}
-
-/// The macOS record of `KERN_PROCARGS2`: only a whole record cut right after its arguments
-/// (the system's withheld environment) or with no variable is a refusal; values from a whole
-/// record; anything short of the whole frame a failed read. The path is padded to the
-/// process's pointer size, and only a record that fits no such padding is read every way.
-#[test]
-fn only_a_whole_record_shows_a_withheld_environment() {
+fn only_a_complete_record_shows_an_environment() {
     use super::table::{Refusal, procargs};
     /// A record as the system makes it: the path, its NUL, the NULs that pad it to
     /// `pointer`, the arguments each with its NUL, then `rest`.
@@ -1033,14 +990,18 @@ fn only_a_whole_record_shows_a_withheld_environment() {
     }
     let room = 1 << 20;
     let env = b"HOME=/h\0WORKRIVER_AGENT=m\0\0\0ptr_munge=\0";
-    let vars = vec![vec![&b"HOME=/h"[..], &b"WORKRIVER_AGENT=m"[..]]];
+    let vars = vec![&b"HOME=/h"[..], &b"WORKRIVER_AGENT=m"[..]];
     // Measured on macOS 26: /bin/sleep 30 read by another process of its account (five NULs
-    // pad its path).
+    // pad its path), cut after its arguments.
     let withheld = raw(2, b"/bin/sleep\0\0\0\0\0\0/bin/sleep\x0030\0");
     assert_eq!(withheld, record(8, "/bin/sleep", &["/bin/sleep", "30"], b""));
     assert_eq!(procargs(&withheld, room, 8), Err(Refusal::Refused));
-    // A whole record of an empty environment (env -i): the rest of the strings, no variable.
-    assert_eq!(procargs(&record(8, "./x", &["x"], b"\0\0ptr_munge=\0"), room, 8), Err(Refusal::Refused));
+    // An empty environment (env -i): its end alone, then the rest of the strings.
+    assert_eq!(procargs(&record(8, "./x", &["x"], b"\0\0ptr_munge=\0"), room, 8), Ok(Vec::new()));
+    // Cut inside the environment, or right after a variable, before the environment's end.
+    for rest in [&b"HOME=/h\0WORKRIVER_AG"[..], b"HOME=/h\0WORKRIVER_AGENT=m\0", b"HOME=/h\0WORKRIVER_AGENT=m"] {
+        assert_eq!(procargs(&record(8, "./x", &["x"], rest), room, 8), Err(Refusal::Refused), "{rest:?}");
+    }
     // Every length of path, so every count of padding (none at all included), each with its
     // first argument empty and not: one reading, the variables all there.
     for len in 1..=16 {
@@ -1054,14 +1015,12 @@ fn only_a_whole_record_shows_a_withheld_environment() {
             }
         }
     }
-    // A record that fits no padding (fewer NULs than the alignment asks): every count of
-    // leading empty arguments the NULs may hold is a reading. Here one reading takes the
-    // marker for an argument, the other shows it.
-    let unaligned = raw(2, b"/bin/sleep\0\0x\0WORKRIVER_AGENT=m\0\0\0ptr_munge=\0");
-    let readings = procargs(&unaligned, room, 8).unwrap();
-    assert_eq!(readings.len(), 2, "{readings:?}");
-    assert!(readings.contains(&vec![&b"WORKRIVER_AGENT=m"[..]]) && readings.contains(&Vec::new()), "{readings:?}");
-    // ...and one whose every reading is cut is withheld.
+    // A record that fits no padding (fewer NULs than the alignment asks), with one reading (no
+    // argument, so no empty one): its values; with readings that differ: nothing.
+    let agree = raw(0, b"/bin/sleep\0\0HOME=/h\0\0");
+    assert_eq!(procargs(&agree, room, 8), Ok(vec![&b"HOME=/h"[..]]));
+    let differ = raw(2, b"/bin/sleep\0\0x\0WORKRIVER_AGENT=m\0\0\0ptr_munge=\0");
+    assert_eq!(procargs(&differ, room, 8), Err(Refusal::Refused));
     assert_eq!(procargs(&raw(2, b"/bin/sleep\0\x0030\0"), room, 8), Err(Refusal::Refused));
     for (what, bytes) in [
         ("a count and nothing more", raw(3, b"")),
@@ -1078,33 +1037,6 @@ fn only_a_whole_record_shows_a_withheld_environment() {
     assert!(matches!(procargs(&shown, shown.len(), 8), Err(Refusal::Failed(_))));
 }
 
-/// One read whose readings differ: a value is a tie only under every reading, and evidence
-/// against under any; a process a marker of ours takes under some reading only is shown,
-/// never signalled; one under the harness that shows another start's marker under any
-/// reading is in no set.
-#[test]
-fn a_record_read_two_ways_ties_only_what_both_show() {
-    use super::table::Env;
-    let two = Env::Readings(vec![vec![Some("a1/1/abc".into())], vec![None]]);
-    assert!(matches!(two.var(0), Var::Failed(_)), "{:?}", two.var(0));
-    assert_eq!(two.seen(0), vec!["a1/1/abc".to_string()]);
-    let same = Env::Readings(vec![vec![Some("x".into()), None], vec![Some("x".into()), Some("y".into())]]);
-    assert_eq!(same.var(0), Var::Value("x".into()));
-    let (t, look) = (world(), look());
-    // Ours under one reading, nothing under the other; no structural tie.
-    t.add(400, 1, 400, 400, 40, None);
-    t.readings(400, &[&[(MARKER, M)], &[]]);
-    // Under the harness, in its session: another start's marker under one reading.
-    t.add(401, HARNESS, HARNESS, HARNESS, 41, None);
-    t.readings(401, &[&[(MARKER, M)], &[(MARKER, "a8/1/abc")]]);
-    let mut set = Set::read(&t, look).unwrap();
-    set.signal(&t, libc::SIGTERM);
-    let o = set.outcome(&t);
-    assert!(t.sends_to(400).is_empty() && t.sends_to(401).is_empty(), "{:?}", t.sends());
-    assert!(o.unverifiable.iter().any(|p| p.pid == 400 && p.marker == format!("{MARKER}={M}")), "{o:?}");
-    assert!(!pids(&o.ended).contains(&401) && !pids(&o.alive).contains(&401) && !pids(&o.unverifiable).contains(&401), "{o:?}");
-}
-
 /// A process started with an empty first argument and one variable (macOS: the record's
 /// empty argument right after the path's padding) shows that variable, read as it is.
 #[test]
@@ -1118,7 +1050,7 @@ fn an_empty_first_argument_hides_no_variable() {
 }
 
 /// A held leader whose wait failed after it was taken, and that its own marker took too, is
-/// read again as any process is (its marker, its identity, the walk, a hold of its own),
+/// read again as any process is (its marker, its identity, a hold of its own),
 /// never sent to as the child it was; the same proof a fresh read would use.
 #[test]
 fn a_lost_leader_is_still_what_its_own_marker_took() {
@@ -1164,49 +1096,6 @@ fn a_placeholder_reopened_by_a_join_is_never_ended_unsignalled() {
     assert!(pids(&o.alive).contains(&HARNESS), "{o:?}");
 }
 
-/// Linux's `/proc/<pid>/environ`, by the shapes measured on Linux 7.0 (each with the `stat`
-/// read before and after it): only a refusal of a process that is not ending is a refusal;
-/// only an empty read whose `stat` shows the environment set and of no length is an empty
-/// environment (an exec shows that too for a moment: A4's stated limit); whatever else an
-/// exec or an ending process can give is "not now".
-#[test]
-fn linux_environ_is_an_answer_only_in_its_shape() {
-    use super::table::{EnvironLook, Stat, environ_look};
-    let live = |env: (u64, u64)| Stat { ticks: 50, parent: 1, group: 2, session: 3, exited: false, ending: false, kernel: false, env };
-    let empty: std::io::Result<Vec<u8>> = Ok(Vec::new());
-    let err = |e: i32| -> std::io::Result<Vec<u8>> { Err(std::io::Error::from_raw_os_error(e)) };
-    let set = live((1000, 1000));
-    let ending = Stat { ending: true, ..set.clone() };
-    let zombie = Stat { exited: true, ending: true, env: (0, 0), ..set.clone() };
-    let kernel = Stat { kernel: true, env: (0, 0), ..set.clone() };
-    let other = Stat { ticks: 51, ..set.clone() };
-    // (a) its variables.
-    assert_eq!(environ_look(&Ok(b"A=1\0".to_vec()), Some(&set), Some(&live((1000, 1004)))), EnvironLook::Values);
-    // (b) env -i: empty, the fields set and equal.
-    assert_eq!(environ_look(&empty, Some(&set), Some(&set)), EnvironLook::Empty);
-    // (d) an exec before its tables (fields 0), and an empty read seen with the new tables.
-    assert!(matches!(environ_look(&empty, Some(&set), Some(&live((0, 0)))), EnvironLook::NotNow(_)));
-    assert!(matches!(environ_look(&empty, Some(&set), Some(&live((1000, 1400)))), EnvironLook::NotNow(_)));
-    // (e) ending, a zombie; and a row that changed or went.
-    for after in [&ending, &zombie, &other] {
-        assert!(matches!(environ_look(&empty, Some(&set), Some(after)), EnvironLook::NotNow(_)), "{after:?}");
-    }
-    assert!(matches!(environ_look(&empty, Some(&set), None), EnvironLook::NotNow(_)));
-    // (c) not dumpable: refused, the process not ending.
-    for e in [libc::EACCES, libc::EPERM] {
-        assert_eq!(environ_look(&err(e), Some(&live((0, 0))), Some(&live((0, 0)))), EnvironLook::Refused);
-    }
-    // (e), (f): the same errno for an ending process, a zombie, a kernel thread, another row.
-    for after in [&ending, &zombie, &kernel, &other] {
-        assert!(matches!(environ_look(&err(libc::EACCES), Some(&set), Some(after)), EnvironLook::NotNow(_)), "{after:?}");
-    }
-    assert!(matches!(environ_look(&err(libc::EACCES), Some(&set), None), EnvironLook::NotNow(_)));
-    // Gone, and anything else.
-    assert!(matches!(environ_look(&err(libc::ENOENT), None, None), EnvironLook::NotThere(_)));
-    assert!(matches!(environ_look(&err(libc::ESRCH), None, None), EnvironLook::NotThere(_)));
-    assert!(matches!(environ_look(&err(libc::EIO), Some(&set), Some(&set)), EnvironLook::Failed(_)));
-}
-
 /// A zombie of our own (exited, not reaped) gives no answer of its environment but "gone"
 /// (Linux: the kernel refuses its environ as it does a not dumpable one's).
 #[test]
@@ -1229,9 +1118,10 @@ fn a_leader_gone_while_a_thread_runs_is_no_end() {
     let _k = Kid(role("role_leader_gone").env(ROLE_STOP, &stop).env(ROLE_OUT, &out).spawn().unwrap());
     let pid: u32 = until("the process", || std::fs::read_to_string(&out).ok().and_then(|t| t.parse().ok()));
     // What the case is: its leader a zombie, two threads counted.
-    until("its leader's exit", || std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| super::table::stat(&b)).filter(|s| s.exited).map(|_| ()));
-    let status = std::fs::read(format!("/proc/{pid}/status")).unwrap();
-    assert_eq!(super::table::threads(&status), Some(2), "{}", String::from_utf8_lossy(&status));
+    let s = until("its leader's exit", || std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| super::table::stat(&b)).filter(|s| s.state == 'Z'));
+    assert_eq!(s.threads, 2, "{s:?}");
+    let status = String::from_utf8(std::fs::read(format!("/proc/{pid}/status")).unwrap()).unwrap();
+    assert!(status.lines().any(|l| l.split_whitespace().eq(["Threads:", "2"])), "the same count as status gives: {status}");
     let r = System.row(pid).unwrap().expect("it is there");
     assert!(!r.exited, "a leader gone while a thread runs taken for the process's end: {r:?}");
     assert!(System.list(None).unwrap().iter().any(|x| x.pid == pid && !x.exited), "listed as it is");
@@ -1239,22 +1129,22 @@ fn a_leader_gone_while_a_thread_runs_is_no_end() {
     until("its end", || System.row(pid).unwrap().is_none_or(|r| r.exited).then_some(()));
 }
 
-/// The count of threads, and a zombie leader as the process's end only with no other thread.
+/// A process has ended when it is `X`, or `Z` with no other thread; a `Z` leader with another
+/// thread lives.
 #[test]
 fn a_zombie_leader_ends_the_process_only_alone() {
-    use super::table::{Stat, exited, threads};
-    assert_eq!(threads(b"Name:\tx\nState:\tZ (zombie)\nThreads:\t2\n"), Some(2));
-    assert_eq!(threads(b"Name:\tx\n"), None);
-    let z = Stat { ticks: 1, parent: 1, group: 1, session: 1, exited: true, ending: true, kernel: false, env: (0, 0) };
-    assert!(exited(&z, Some(1)));
-    assert!(!exited(&z, Some(2)));
-    assert!(!exited(&Stat { exited: false, ..z.clone() }, None));
+    use super::table::Stat;
+    let z = Stat { ticks: 1, parent: 1, group: 1, session: 1, state: 'Z', threads: 1 };
+    assert!(z.exited());
+    assert!(!Stat { threads: 2, ..z.clone() }.exited());
+    assert!(Stat { state: 'X', threads: 0, ..z.clone() }.exited());
+    assert!(!Stat { state: 'S', ..z.clone() }.exited());
 }
 
 /// The close's one deadline bounds every read: whatever moment it passes at, no call of the
-/// table begins after it: not the listing, a walk's reads or the environment's after their
-/// pauses, the parent chain's links, a send's last read or its signal, a later moment's
-/// scan, nor the end's last looks.
+/// table begins after it: not the listing, the daemon's read, an environment, the parent
+/// chain's links, a send's last read or its signal, a later moment's scan, nor the end's last
+/// looks.
 #[test]
 fn no_read_begins_after_the_close_deadline() {
     let slow = Duration::from_millis(3);
@@ -1268,9 +1158,8 @@ fn no_read_begins_after_the_close_deadline() {
         for p in 220..230 {
             t.add(p, 1, p, p, 40, Some(&[(MARKER, M)]));
         }
-        // In the harness's session, its environment never shown.
+        // In the harness's session.
         t.add(230, HARNESS, HARNESS, HARNESS, 50, Some(&[(MARKER, M)]));
-        t.unavailable_env(230, usize::MAX);
         t.slow(slow);
         let mut look = look();
         let by = Instant::now() + Duration::from_millis(d);
@@ -1340,21 +1229,20 @@ fn the_outcome_past_the_deadline_reads_nothing() {
     assert_eq!(o.unverifiable.len(), 4, "{o:?}");
 }
 
-/// The deadline passing in a send's walk, before its last read: neither that read nor the
+/// The deadline passing in a send, at its environment's read: neither its last read nor the
 /// signal is made.
 #[test]
-fn a_send_whose_walk_ends_late_sends_nothing() {
+fn a_send_that_runs_late_sends_nothing() {
     let t = world();
     t.add(300, 1, 300, 300, 40, Some(&[(MARKER, M)]));
     let mut look = look();
     look.held = None;
     let by = Instant::now() + Duration::from_millis(300);
     look.by = Some(by);
-    // The scan reads its row twice, the send's walk twice: the deadline passes at the walk's
-    // last read.
-    for k in 0..4 {
-        t.at("row 300", Box::new(move |_, _| {
-            if k == 3 {
+    // The scan reads its environment once, the send once more: the deadline passes there.
+    for k in 0..2 {
+        t.at("env 300", Box::new(move |_, _| {
+            if k == 1 {
                 std::thread::sleep((by + Duration::from_millis(5)).saturating_duration_since(Instant::now()));
             }
         }));
@@ -1366,26 +1254,113 @@ fn a_send_whose_walk_ends_late_sends_nothing() {
     assert!(!late.iter().any(|c| c.ends_with(" 300")), "{late:?}");
 }
 
-/// The deadline passing in the pause between two reads of an environment not shown now: it
-/// is not read again.
+/// The daemon is not read once the listing has used up the close's time (the review's P2-2):
+/// no read of `<data>/lock` begins after the deadline, and nothing but the held child is sent
+/// to. The machine's table under a deadline gives no answer past it.
 #[test]
-fn an_environment_is_not_read_again_after_its_pause_ran_late() {
+fn the_daemon_is_not_read_past_the_deadline() {
     let t = world();
-    t.add(230, HARNESS, HARNESS, HARNESS, 50, Some(&[(MARKER, M)]));
-    t.unavailable_env(230, usize::MAX);
-    let mut look = look();
-    let by = Instant::now() + Duration::from_millis(300);
-    look.by = Some(by);
-    // Its row is read by the parent chain, by the walk, then between the environment's two
-    // reads: that read returns just before the deadline, and the pause after it crosses it.
-    for k in 0..3 {
-        t.at("row 230", Box::new(move |_, _| {
-            if k == 2 {
-                std::thread::sleep(by.saturating_duration_since(Instant::now() + Duration::from_millis(2)));
+    let by = Instant::now() + Duration::from_millis(100);
+    t.at("list", Box::new(move |_, _| std::thread::sleep((by + Duration::from_millis(5)).saturating_duration_since(Instant::now()))));
+    let look = Look { by: Some(by), ..look_on(&t) };
+    let mut set = Set::read(&t, look).unwrap();
+    assert!(!t.trace().iter().any(|c| c == "daemon"), "{:?}", t.trace());
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends().iter().all(|(p, _)| *p == HARNESS), "{:?}", t.sends());
+
+    let past = super::table::Until(Instant::now());
+    assert!(past.list(None).is_err());
+    #[cfg(target_os = "macos")]
+    assert!(matches!(past.env(std::process::id(), &["HOME"]), super::table::Env::Failed(_)));
+}
+
+// --- Decision 154: what the tree or a held session ties is the agent's -------------------
+
+/// What the tree or the held session ties is never asked for its environment: a process under
+/// the harness, one under that, and one in the harness's session alone, each with an
+/// environment that cannot be read, is empty, or changes between reads, are ended with **no
+/// read of any environment**, at the scan or at a send.
+#[test]
+fn what_the_tree_or_session_ties_is_ended_with_no_environment_read() {
+    for shape in ["unreadable", "empty", "changing"] {
+        let t = Scripted::new(BOOT);
+        t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));
+        t.add(ME, DAEMON, ME, ME, 10, Some(&[(MARKER, M)]));
+        let tied = [HARNESS, 210, 211, 212];
+        for (pid, parent, group, session, start) in [(HARNESS, ME, HARNESS, HARNESS, 20), (210, HARNESS, 210, 210, 30), (211, 210, 210, 210, 31), (212, 1, 212, HARNESS, 32)] {
+            let env: Option<&[(&str, &str)]> = match shape {
+                "unreadable" => None,
+                "empty" => Some(&[]),
+                _ => Some(&[(MARKER, "a9/1/abc")]),
+            };
+            t.add(pid, parent, group, session, start, env);
+            if shape == "changing" {
+                for call in ["list", "hold", "row"] {
+                    let call = if call == "list" { call.to_string() } else { format!("{call} {pid}") };
+                    t.at(&call, Box::new(move |procs, _| {
+                        let p = procs.get_mut(&pid).unwrap();
+                        let next = if p.env.as_ref().is_some_and(|e| e.get(MARKER).is_some_and(|v| v == M)) { "a9/1/abc" } else { M };
+                        p.env = Some([(MARKER.to_string(), next.to_string())].into());
+                    }));
+                }
             }
-        }));
+        }
+        let mut set = Set::read(&t, look()).unwrap();
+        set.signal(&t, libc::SIGTERM);
+        set.signal(&t, libc::SIGKILL);
+        let o = set.outcome(&t);
+        let reads: Vec<String> = t.trace().into_iter().filter(|c| c.starts_with("env ")).collect();
+        assert!(reads.is_empty(), "{shape}: environments read: {reads:?}");
+        for pid in tied {
+            assert_eq!(t.sends_to(pid), vec![libc::SIGTERM], "{shape}: {pid}: {:?}", t.sends());
+            assert!(pids(&o.ended).contains(&pid), "{shape}: {pid}: {o:?}");
+        }
     }
-    let _ = Set::read(&t, look);
-    let late = t.calls_after(by);
-    assert!(!late.iter().any(|c| c == "env 230"), "{late:?}");
+}
+
+/// A daemon of another data directory that the agent started under its harness is the
+/// agent's: it, its sidecar, its harness and what that started (each with the other
+/// directory's marker) are ended by the close; this directory's daemon is still never
+/// signalled.
+#[test]
+fn another_directorys_daemon_under_the_harness_is_ended_with_what_it_started() {
+    let t = world();
+    let other = "a1/1/fff";
+    t.add(210, HARNESS, HARNESS, HARNESS, 30, Some(&[("HOME", "/h")]));
+    t.add(211, 210, 211, 211, 31, Some(&[(MARKER, other)]));
+    t.add(212, 211, 212, 212, 32, Some(&[(MARKER, other)]));
+    t.add(213, 212, 212, 212, 33, Some(&[(MARKER, other), ("FAKE_SESSION", "s1")]));
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    set.signal(&t, libc::SIGKILL);
+    let o = set.outcome(&t);
+    for pid in 210..=213 {
+        assert_eq!(t.sends_to(pid), vec![libc::SIGTERM], "{pid}: {:?}", t.sends());
+        assert!(pids(&o.ended).contains(&pid), "{pid}: {o:?}");
+    }
+    assert!(t.sends_to(DAEMON).is_empty() && t.sends_to(ME).is_empty(), "{:?}", t.sends());
+}
+
+/// A record whose readings differ (one takes the marker for an argument, the other shows it)
+/// is no read: nothing is admitted by it.
+#[test]
+fn an_ambiguous_record_shows_nothing() {
+    use super::table::{Refusal, procargs};
+    let mut b = 2i32.to_ne_bytes().to_vec();
+    b.extend_from_slice(b"/bin/sleep\0\0x\0WORKRIVER_AGENT=m\0\0\0ptr_munge=\0");
+    assert_eq!(procargs(&b, 1 << 20, 8), Err(Refusal::Refused));
+}
+
+/// A process nothing structural ties, whose one read gives our marker under one reading only,
+/// is not admitted: in no list, and sent nothing.
+#[test]
+fn a_marker_only_process_with_an_ambiguous_read_is_not_admitted() {
+    let t = world();
+    // What the table gives of a record whose readings differ (above): no complete read.
+    t.add(400, 1, 400, 400, 40, None);
+    let mut set = Set::read(&t, look()).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    let o = set.outcome(&t);
+    assert!(t.sends_to(400).is_empty(), "{:?}", t.sends());
+    assert!(![&o.ended, &o.alive, &o.unverifiable].iter().any(|l| pids(l).contains(&400)), "{o:?}");
 }

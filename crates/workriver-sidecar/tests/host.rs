@@ -287,8 +287,9 @@ fn closing_the_pipe_stops_every_write_and_keeps_the_input_open_until_its_end() {
 }
 
 /// T2, pure (sidecar.md 14.1.2): the same set on a scripted table. A close's two moments send
-/// to single processes only, the harness and `child`; `other` (another start's marker, in the
-/// harness's group) and the unmarked process under it get nothing.
+/// to single processes only: the harness, `child`, `other` (another start's marker, in the
+/// harness's group) and the unmarked process under it, all the agent's by the tree; never the
+/// daemon or the sidecar.
 #[test]
 fn t2_the_close_sends_to_single_processes_only() {
     use workriver_sidecar::host::tied::{Moment, look_for};
@@ -314,12 +315,13 @@ fn t2_the_close_sends_to_single_processes_only() {
         set.signal(&t, sig);
     }
     for (pid, _) in t.sends() {
-        assert!(pid == harness || pid == child, "a send to {pid}: {:?}", t.sends());
+        assert!([harness, child, other, under].contains(&pid), "a send to {pid}: {:?}", t.sends());
     }
-    assert_eq!(t.sends_to(child), vec![libc::SIGTERM, libc::SIGKILL]);
-    assert!(t.sends_to(other).is_empty() && t.sends_to(under).is_empty());
+    for pid in [child, other, under] {
+        assert_eq!(t.sends_to(pid), vec![libc::SIGTERM, libc::SIGKILL], "{pid}");
+    }
     let o = set.outcome(&t);
-    assert!(![&o.ended, &o.alive, &o.unverifiable].iter().any(|l| l.iter().any(|p| p.pid == other || p.pid == under)), "{o:?}");
+    assert!([other, under].iter().all(|p| o.alive.iter().any(|x| x.pid == *p)), "{o:?}");
 }
 
 /// The look of the re-review's probes: the sidecar 50, the daemon 52, no leader.
@@ -339,18 +341,23 @@ fn probe_look() -> workriver_sidecar::process::set::Look {
     }
 }
 
-/// The re-review's probe: a candidate the first read saw carry the marker, whose ancestor
-/// cannot be read, is listed `unverifiable` with why at the first scan, never left out.
+/// The re-review's probe, as decision 154 answers it: a candidate a complete read shows to
+/// carry the marker, whose ancestor cannot be read, is admitted by its own marker; no ancestor
+/// is read for it, at the scan or at the send.
 #[test]
-fn a_marked_candidate_with_an_unreadable_ancestor_remains_visible_at_admission() {
+fn a_marked_candidate_needs_no_read_of_its_ancestors() {
     use workriver_sidecar::process::scripted::Scripted;
     use workriver_sidecar::process::set::Set;
     let t = Scripted::new("b");
     t.add(200, 1, 200, 200, 1, None);
     t.add(201, 200, 201, 201, 2, Some(&[("WORKRIVER_AGENT", "ours")]));
     t.unreadable_row(200);
-    let s = Set::read(&t, probe_look()).unwrap();
-    assert!(s.outcome(&t).unverifiable.iter().any(|p| p.pid == 201 && p.why.is_some()));
+    let mut s = Set::read(&t, probe_look()).unwrap();
+    s.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(201), vec![libc::SIGTERM], "{:?}", s.outcome(&t));
+    // 200 is read once, as a candidate of its own; never as 201's ancestor.
+    let of_200: Vec<String> = t.trace().into_iter().filter(|c| c.ends_with(" 200")).collect();
+    assert_eq!(of_200, ["env 200"], "{:?}", t.trace());
 }
 
 /// The re-review's probe: a member a first read could not verify (the daemon's lock cut

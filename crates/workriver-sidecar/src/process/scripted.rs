@@ -3,7 +3,7 @@
 //! can read. What to signal is always the product's choice; this only answers its reads and
 //! records its sends.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -13,7 +13,7 @@ use super::table::{Env, FileId, Hold, Holds, NoHold, Row, Table};
 #[derive(Clone, Debug)]
 pub struct Proc {
     pub row: Row,
-    /// Its environment; none: it cannot be read.
+    /// Its environment; none: no complete read shows it.
     pub env: Option<BTreeMap<String, String>>,
     /// The files it holds a descriptor of.
     pub files: Vec<FileId>,
@@ -33,11 +33,6 @@ struct Inner {
     /// Pids whose row cannot be read (an error, not "no such process").
     unreadable_rows: HashSet<u32>,
     failing_envs: HashSet<u32>,
-    /// How many more reads of each one's environment the system cannot show (macOS's
-    /// `EINVAL` for a listed process, an exec or an exit).
-    unavailable_envs: HashMap<u32, usize>,
-    /// Processes whose environment one read gives under several readings (macOS's record).
-    readings: HashMap<u32, Vec<HashMap<String, String>>>,
     sends: Vec<(u32, libc::c_int)>,
     /// Called with the target after its hold is taken and before it is read again.
     after_hold: Option<Hook>,
@@ -71,7 +66,7 @@ pub struct Scripted {
 
 impl Scripted {
     pub fn new(boot: &str) -> Scripted {
-        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), unavailable_envs: HashMap::new(), readings: HashMap::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new(), slow: std::time::Duration::ZERO, times: Vec::new() };
+        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new(), slow: std::time::Duration::ZERO, times: Vec::new() };
         Scripted { inner: Arc::new(Mutex::new(inner)) }
     }
 
@@ -116,19 +111,6 @@ impl Scripted {
     /// The row of `pid` cannot be read from now on: an error, never an answer.
     pub fn unreadable_row(&self, pid: u32) {
         self.with(|i| i.unreadable_rows.insert(pid));
-    }
-
-    /// The next `reads` reads of `pid`'s environment are "could not be shown now"
-    /// ([`Env::Unavailable`]); `usize::MAX`, every one.
-    /// The environment of `pid` read under each of `readings` at once, as a record that does
-    /// not say where its arguments end gives it ([`Env::Readings`]).
-    pub fn readings(&self, pid: u32, readings: &[&[(&str, &str)]]) {
-        let r = readings.iter().map(|vars| vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()).collect();
-        self.with(|i| i.readings.insert(pid, r));
-    }
-
-    pub fn unavailable_env(&self, pid: u32, reads: usize) {
-        self.with(|i| i.unavailable_envs.insert(pid, reads));
     }
 
     /// Reads of `pid`'s environment fail (an error that is no refusal: A4).
@@ -218,21 +200,10 @@ impl Table for Scripted {
         self.with(|i| {
             let r = match i.procs.get(&pid) {
                 Some(_) if i.failing_envs.contains(&pid) => Env::Failed(format!("the environment of {pid} cannot be read")),
-                Some(p) if !p.row.exited && i.unavailable_envs.get(&pid).is_some_and(|n| *n > 0) => {
-                    let n = i.unavailable_envs.get_mut(&pid).expect("asked just now");
-                    *n = n.saturating_sub(usize::from(*n != usize::MAX));
-                    Env::Unavailable(format!("the environment of {pid} could not be shown now"))
-                }
                 None => Env::Gone,
                 Some(p) if p.row.exited => Env::Gone,
-                Some(_) if i.readings.contains_key(&pid) => {
-                    let mut r: Vec<Vec<Option<String>>> = i.readings[&pid].iter().map(|e| names.iter().map(|n| e.get(*n).cloned()).collect()).collect();
-                    r.dedup();
-                    if r.len() == 1 { Env::Values(r.remove(0)) } else { Env::Readings(r) }
-                }
                 Some(p) => match &p.env {
                     None => Env::Unreadable,
-                    Some(e) if e.is_empty() => Env::Unreadable,
                     Some(e) => Env::Values(names.iter().map(|n| e.get(*n).cloned()).collect()),
                 },
             };

@@ -220,7 +220,6 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
 /// is seen; one still there at the deadline is reported `alive` and reaped by a thread of its
 /// own when it exits, nothing more sent to it. The outcome is the set's.
 fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, launch: &Launch) -> CloseOutcome {
-    use crate::process::System;
     let pid = child.id();
     // The forced end's clock runs from before the snapshot: the snapshot counts.
     let began = std::time::Instant::now();
@@ -238,7 +237,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
         std::thread::sleep(d);
         std::time::Instant::now()
     };
-    let (out, exit) = super::ending::drive(&System, &mut set, began, exited, wait);
+    let (out, exit) = super::ending::drive(&process::Until(by), &mut set, began, exited, wait);
     if exit.is_some() {
         let mut g = hold.lock();
         let _ = child.wait();
