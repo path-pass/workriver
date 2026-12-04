@@ -123,8 +123,8 @@ fn settled(how: p::Settled) -> Reason {
 
 /// A close's outcome as the frame carries it, in `agents`' terms.
 pub fn close_outcome(o: &p::CloseOutcome) -> CloseOutcome {
-    let list = |v: &[p::Process]| v.iter().map(|p| Process { pid: p.pid, start: p.start.clone(), marker: p.marker.clone() }).collect();
-    CloseOutcome { ended: list(&o.ended), alive: list(&o.alive), unverifiable: list(&o.unverifiable) }
+    let list = |v: &[p::Process]| v.iter().map(|p| Process { pid: p.pid, start: p.start.clone(), marker: p.marker.clone(), why: p.why.clone() }).collect();
+    CloseOutcome { ended: list(&o.ended), alive: list(&o.alive), unverifiable: list(&o.unverifiable), incomplete: o.incomplete.clone() }
 }
 
 /// What a dead generation's file shows of one delivery, in the reports' own terms

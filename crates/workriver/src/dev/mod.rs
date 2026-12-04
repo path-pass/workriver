@@ -157,7 +157,7 @@ pub fn end_file(data: &Path) -> PathBuf {
 /// ([`Claim::tag`], sidecar.md 6.2), never a constant.
 pub fn sidecar_settings(data: &Path, port: u16, exe: &Path, tag: String) -> sidecars::Settings {
     let command: Vec<OsString> = vec![exe.into(), "host".into()];
-    sidecars::Settings { data: data.to_path_buf(), port, path: node::login_path(), tag, command, bounds: Bounds::default() }
+    sidecars::Settings { data: data.to_path_buf(), port, path: node::login_path(), tag, command, bounds: Bounds::default(), second: sidecars::Second::none() }
 }
 
 /// The role `host [--lock-fd <n>] <dir>`: a sidecar with the fake adapter, whose harness is

@@ -88,6 +88,14 @@ impl Runtime for Machine {
         Reader::open(&path).and_then(|r| r.notices(generation, after, limit)).map_err(|e| e.to_string())
     }
 
+    fn second_marker(&self, _: &str, _: &str) -> Option<(String, String)> {
+        None
+    }
+
+    fn processes(&self, _: &[(String, String)]) -> Result<workriver::agents::Seen, String> {
+        Err("the test's machine lists no processes".into())
+    }
+
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
         self.out.lock().unwrap().push(Out::Sweep(action.clone(), target.clone()));
     }
@@ -333,7 +341,7 @@ impl T {
                         SweepTarget::Marker { agent, generation } => Some((agent.clone(), *generation)),
                         _ => None,
                     };
-                    self.tell(Event::Swept(Swept { of: close, action, outcome: Vec::new(), failed: None }));
+                    self.tell(Event::Swept(Swept { of: close, action, outcome: Vec::new(), incomplete: Vec::new(), failed: None }));
                 }
                 // The launch timer is the shell's: this queue sets none, so nothing asks it.
                 Out::Kill(..) => {}

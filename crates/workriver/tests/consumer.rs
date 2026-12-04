@@ -1473,7 +1473,7 @@ fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
     let m = t.post(t.lead(), &x, "for generation 2");
     assert_eq!(t.state(&m).0, State::Waiting);
     // The first sweep's end again (a consumer begun again in the process, say).
-    t.tell(Event::Swept(agents::Swept { of: Some((x.clone(), 1)), action, outcome: Vec::new(), failed: None }));
+    t.tell(Event::Swept(agents::Swept { of: Some((x.clone(), 1)), action, outcome: Vec::new(), incomplete: Vec::new(), failed: None }));
     t.run();
     assert_eq!(t.state(&m).0, State::Waiting, "generation 1's sweep ends nothing of generation 2");
     assert_eq!(t.agent(&x).state, AgentState::Working);
@@ -1799,7 +1799,7 @@ fn a_sweep_s_end_that_names_no_close_leaves_a_dead_row_as_it_is() {
     t.run();
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     let action = agents::ActionId(format!("close:{}", ThingId::new()));
-    t.tell(Event::Swept(agents::Swept { of: Some((x.clone(), 1)), action, outcome: Vec::new(), failed: None }));
+    t.tell(Event::Swept(agents::Swept { of: Some((x.clone(), 1)), action, outcome: Vec::new(), incomplete: Vec::new(), failed: None }));
     t.run();
     let a = t.agent(&x);
     assert_eq!((a.state, a.closed_generation), (AgentState::Stopped, None), "no close is handed under that action id");

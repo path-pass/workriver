@@ -1,10 +1,10 @@
 //! The daemon's real agent runtime (sidecar.md 14.1.1): sidecars as child processes of this
 //! daemon, each over its WebSocket. It starts a sidecar (2.2) and ends the child it holds
 //! (12.1), looks at what the machine shows of a generation with no connection (2.6), reads a
-//! dead generation's file through the sidecar crate's reader, and holds the connections the
-//! entry attaches (3.1, 3.6). It never waits for another process in a call, and it sends no
-//! signal but the `kill` of its own child (6.5 is N2.3's). Its sweep only reports that it
-//! failed (N2.3 builds it).
+//! dead generation's file through the sidecar crate's reader, reads this machine's processes
+//! for the list (6.3, `processes.rs`), and holds the connections the entry attaches (3.1,
+//! 3.6). It never waits for another process in a call, and it sends no signal but the `kill`
+//! of its own child (6.5 is N2.3's). Its sweep only reports that it failed (N2.3 builds it).
 //!
 //! What comes back goes into the daemon's one queue through [`Handle`]: a child's exit, a
 //! sweep's end, a look it owes after answering `NotKnown`, and every frame of a connection
@@ -13,7 +13,7 @@
 //! Here: the settings, the bounds, the type and `Runtime` for it. A connection from its
 //! upgrade to its end, `publish` and the hang-ups are `connection.rs`'s; what is opened,
 //! removed and renamed inside an instance directory, `launch.json` and `sidecar.log`,
-//! `files.rs`'s.
+//! `files.rs`'s; the list's one read of the table, `processes.rs`'s.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -36,12 +36,13 @@ use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::protocol::{Decoded, FromDaemon, ToDaemon};
 
-use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
+use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget, Swept};
 use super::daemon::Handle;
 use crate::ids::AgentId;
 
 mod connection;
 mod files;
+mod processes;
 
 pub use files::{read_tag, tag};
 
@@ -101,6 +102,26 @@ pub struct Settings {
     /// executable, `host`, `--dir`.
     pub command: Vec<OsString>,
     pub bounds: Bounds,
+    /// The adapters' table of second markers (6.2): (harness, session) to (variable, value).
+    pub second: Second,
+}
+
+/// The adapters' table of second markers the runtime is made with (sidecar.md 6.2, 14.1.2
+/// commit 6): in the product the adapters' (empty until N2.4), in the tests the fake's.
+#[derive(Clone)]
+pub struct Second(pub Arc<dyn Fn(&str, &str) -> Option<(String, String)> + Send + Sync>);
+
+impl Second {
+    /// No harness names a second marker.
+    pub fn none() -> Second {
+        Second(Arc::new(|_, _| None))
+    }
+}
+
+impl std::fmt::Debug for Second {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Second")
+    }
 }
 
 /// How a frame of a connection becomes an event of the queue: the entry's authentication
@@ -170,6 +191,8 @@ pub struct Gates {
     /// In the child between its fork and its exec: the file `.0` is made, then the child
     /// waits while `.1` is missing (at most 60 s).
     pub forked: Option<(PathBuf, PathBuf)>,
+    /// Called by the list's read after its first read of the fences, before the table (G2).
+    pub listing: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Whether the lock's file names a live sidecar of the generation `launch.json` names (2.6;
@@ -645,13 +668,21 @@ impl Runtime for Sidecars {
         Reader::open(&self.dir(agent).join(wl::OUTPUT_FILE)).and_then(|r| r.notices(generation, after, limit)).map_err(|e| e.to_string())
     }
 
+    fn second_marker(&self, harness: &str, session: &str) -> Option<(String, String)> {
+        (self.s.second.0)(harness, session)
+    }
+
+    fn processes(&self, second: &[(String, String)]) -> Result<Seen, String> {
+        self.read_processes(second)
+    }
+
     /// The sweep is N2.3's: this one ends at once, `failed` (sidecar.md 12.2).
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
         let of = match target {
             SweepTarget::Marker { agent, generation } => Some((agent.clone(), *generation)),
             SweepTarget::Processes(_) => None,
         };
-        self.queue.put(Event::Swept(Swept { of, action: action.clone(), outcome: Vec::new(), failed: Some("the sweep is not built in this version".into()) }));
+        self.queue.put(Event::Swept(Swept { of, action: action.clone(), outcome: Vec::new(), incomplete: Vec::new(), failed: Some("the sweep is not built in this version".into()) }));
     }
 }
 
@@ -674,7 +705,7 @@ mod tests {
 
     fn runtime(data: &Path, command: Vec<OsString>) -> (Sidecars, Handle) {
         let h = Handle::new();
-        let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command, bounds: Bounds::default() };
+        let s = Settings { data: data.to_owned(), port: 0, path: String::new(), tag: "test".into(), command, bounds: Bounds::default(), second: Second::none() };
         (Sidecars::new(s, h.clone()), h)
     }
 

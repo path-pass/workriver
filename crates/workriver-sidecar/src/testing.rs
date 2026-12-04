@@ -434,6 +434,187 @@ impl Rig {
     }
 }
 
+/// The guard of what the fake harness's script `spawn` started (sidecar.md 14.1.2), shared by
+/// the sidecar's and the daemon's process tests: each process ended through its own stop
+/// channel, never by a number, and checked gone after the test.
+pub mod shapes {
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use crate::process::{Row, System, Table, Var};
+
+    /// How long the guard waits for one process to go.
+    const WAIT: Duration = Duration::from_secs(10);
+
+/// Every process a fixture of the running test recorded (pid and start), as it was recorded:
+/// after the test, each must be gone, whether it is still this process's child or not.
+static MADE: std::sync::Mutex<Vec<(u32, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// What a fixture made and could not identify (its start not read, its record not read or
+/// without sense): each fails the test, since it cannot be checked gone.
+static UNKNOWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub fn unknown(why: String) {
+    UNKNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(why);
+}
+
+pub fn made(pid: u32, start: u64) {
+    let mut m = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !m.contains(&(pid, start)) {
+        m.push((pid, start));
+    }
+}
+
+/// What the fixtures recorded that is still there, as the same process, or that could not be
+/// checked (a read that failed is never "gone"): each with why; forgotten after.
+pub fn left_made() -> Vec<String> {
+    let mut m = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let left = m
+        .iter()
+        .filter_map(|(pid, start)| match System.row(*pid) {
+            Ok(Some(r)) if r.start == *start && !r.exited => Some(format!("{pid} (start {start}) is still there")),
+            Ok(_) => None,
+            Err(e) => Some(format!("{pid} (start {start}) could not be checked: {e}")),
+        })
+        .collect::<Vec<_>>();
+    m.clear();
+    let mut u = UNKNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    left.into_iter().chain(u.drain(..).map(|w| format!("a process that could not be identified: {w}"))).collect()
+}
+
+/// The processes the fake harness's script `spawn` started, by role, as it wrote them: ended
+/// when this is dropped through their own stop channels, never by a number: the stop file,
+/// and the FIFO beside it for those that cannot watch the file (`/bin/sh` on macOS); each
+/// waited for, within a bound of its own. Made before the script runs, so that a test that
+/// fails before the script's list is read still ends what each shape wrote it started (its
+/// own file, each line with the start its creator read while it held the process); and
+/// each recorded for the check after the test.
+pub struct Shapes {
+    pub stop: PathBuf,
+    /// The script's list (`spawned`): the shapes' own files are `spawned.<k>`.
+    pub list: PathBuf,
+    pub procs: std::collections::BTreeMap<String, (u32, u64)>,
+}
+
+impl Shapes {
+    pub fn of(&self, role: &str) -> (u32, u64) {
+        *self.procs.get(role).unwrap_or_else(|| panic!("no {role} among {:?}", self.procs))
+    }
+
+    pub fn pid(&self, role: &str) -> u32 {
+        self.of(role).0
+    }
+
+    /// Whether `role`'s process is alive as the one that was started.
+    pub fn alive(&self, role: &str) -> bool {
+        let (pid, start) = self.of(role);
+        System.row(pid).ok().flatten().is_some_and(|r| r.start == start && !r.exited)
+    }
+
+    pub fn row(&self, role: &str) -> Row {
+        System.row(self.pid(role)).unwrap().unwrap_or_else(|| panic!("{role} is gone"))
+    }
+
+    pub fn var(&self, role: &str, name: &str) -> Var {
+        System.var(self.pid(role), name)
+    }
+}
+
+impl Drop for Shapes {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.stop, "");
+        // The FIFO's line to each that waits on it: written without waiting for a reader (none
+        // is there when none waits).
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(format!("{}.fifo", self.stop.display())) {
+            let _ = f.write_all(&[b'\n'; 64]);
+        }
+        // What the shapes wrote they started, though the script's list was never read: with
+        // the start recorded then, never one read from the number now. Exactly the manifests
+        // the script's ledger names (written before each start, so no ledger: nothing was
+        // started); each start in it, and each manifest it names, read: one missing,
+        // unreadable or empty, a line without sense or without a start, is a process the test
+        // cannot identify, which fails it; never left out.
+        let mut procs = self.procs.clone();
+        let ledger = format!("{}.ledger", self.list.display());
+        let entries = match std::fs::read_to_string(&ledger) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                unknown(format!("{ledger} cannot be read: {e}"));
+                String::new()
+            }
+        };
+        for entry in entries.lines() {
+            let w: Vec<&str> = entry.split_whitespace().collect();
+            let Some(k) = w.first().and_then(|k| k.parse::<usize>().ok()) else {
+                unknown(format!("a line of {ledger} names no shape: {entry:?}"));
+                continue;
+            };
+            match (w.get(2).and_then(|p| p.parse::<u32>().ok()), w.get(3).and_then(|s| s.parse::<u64>().ok())) {
+                (Some(pid), Some(start)) => {
+                    procs.entry(format!("shape#{k}")).or_insert((pid, start));
+                }
+                _ => unknown(format!("shape {k} was being started and was not recorded: {entry:?}")),
+            }
+            let path = format!("{}.{k}", self.list.display());
+            let text = match std::fs::read_to_string(&path) {
+                Ok(t) if !t.trim().is_empty() => t,
+                Ok(_) => {
+                    unknown(format!("{path} is empty"));
+                    continue;
+                }
+                Err(e) => {
+                    unknown(format!("{path} cannot be read: {e}"));
+                    continue;
+                }
+            };
+            for l in text.lines() {
+                let mut w = l.split_whitespace();
+                let (Some(role), Some(pid), Some(start)) = (w.next(), w.next().and_then(|p| p.parse::<u32>().ok()), w.next().and_then(|s| s.parse::<u64>().ok())) else {
+                    unknown(format!("a line of {path} names no identity: {l:?}"));
+                    continue;
+                };
+                let role = role.trim_end_matches('!').to_string();
+                if !procs.values().any(|(p, s)| *p == pid && *s == start) {
+                    procs.insert(format!("{role}#{k}"), (pid, start));
+                }
+            }
+        }
+        for (pid, start) in procs.values() {
+            made(*pid, *start);
+            let until = Instant::now() + WAIT;
+            while System.row(*pid).ok().flatten().is_some_and(|r| r.start == *start && !r.exited) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+
+    /// Its stop channel and its list, for the script's file `out` (`FAKE_SPAWNED`).
+    impl Shapes {
+        pub fn new(out: &std::path::Path) -> Shapes {
+            Shapes { stop: PathBuf::from(format!("{}.stop", out.display())), list: out.to_path_buf(), procs: Default::default() }
+        }
+
+        /// The script's list read once it is written (within the guard's bound): each line's role,
+        /// pid and start.
+        pub fn read(&mut self) {
+            let until = Instant::now() + WAIT;
+            while !self.list.exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            for l in std::fs::read_to_string(&self.list).expect("the shapes started").lines() {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                self.procs.insert(w[1].to_string(), (w[2].parse().unwrap(), w[3].parse().unwrap()));
+            }
+        }
+    }
+}
+
+
 pub mod program {
     //! The fake harness as a program, and the sidecar's loop with the fake adapter: the two
     //! roles a process test's own executable plays (sidecar.md 14.1.1), in this crate's tests

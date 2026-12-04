@@ -82,8 +82,16 @@ fn host(args: &[String]) -> i32 {
         let _ = std::fs::write(dir.join("sidecar.pid"), format!("{me} {start}"));
     }
     let data = dir.parent().and_then(Path::parent).expect("the data directory").to_path_buf();
+    let generation = serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("launch.json")).unwrap_or_default()).ok().and_then(|v| v["generation"].as_u64()).unwrap_or(0);
     // SAFETY: one thread runs in this process yet.
     unsafe {
+        // The script `spawn` (sidecar.md 14.1.2): its shapes in `shapes`, what it started in
+        // `spawned-<generation>`; another agent's marker for `both:agent` when the case names one.
+        std::env::set_var("FAKE_SPAWN", dir.join("shapes"));
+        std::env::set_var("FAKE_SPAWNED", dir.join(format!("spawned-{generation}")));
+        if let Ok(other) = std::fs::read_to_string(data.join("other-agent")) {
+            std::env::set_var("FAKE_OTHER_AGENT", other.trim());
+        }
         // Its loop holds while `freeze-<generation>` exists (the case's `freeze`).
         std::env::set_var(workriver_sidecar::host::FAIL, "files");
         std::env::set_var("FAKE_END", data.join("end"));
@@ -94,7 +102,6 @@ fn host(args: &[String]) -> i32 {
     }
     // The case's channel to it: `die-<generation>` ends it as a crash would, `end` (the case's
     // cleanup) likewise. Never a signal from the case.
-    let generation = serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("launch.json")).unwrap_or_default()).ok().and_then(|v| v["generation"].as_u64()).unwrap_or(0);
     let (die, end) = (dir.join(format!("die-{generation}")), data.join("end"));
     std::thread::spawn(move || {
         loop {
@@ -136,7 +143,7 @@ fn auto_reap(args: &[String]) -> i32 {
         libc::sigaction(libc::SIGCHLD, &a, std::ptr::null_mut());
     }
     let data = PathBuf::from(&args[0]);
-    let s = sidecars::Settings { data, port: 0, path: String::new(), tag: "test".into(), command: vec!["/usr/bin/true".into()], bounds: Bounds::default() };
+    let s = sidecars::Settings { data, port: 0, path: String::new(), tag: "test".into(), command: vec!["/usr/bin/true".into()], bounds: Bounds::default(), second: sidecars::Second::none() };
     let rt = Sidecars::new(s, Handle::new());
     let l = Launch {
         agent: AgentId::parse("01a23b33-16aa-7179-b98a-4ee841991f68").unwrap(),
@@ -205,7 +212,7 @@ fn daemon(args: &[String]) -> i32 {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                 });
-                c.rt.gate(sidecars::Gates { written: Some(at_written), forked: Some((data.with_extension("forked"), data.with_extension("go2"))) });
+                c.rt.gate(sidecars::Gates { written: Some(at_written), forked: Some((data.with_extension("forked"), data.with_extension("go2"))), listing: None });
                 vec![c.start_x_unwaited().as_str().to_owned()]
             } else {
                 c.start_x();
@@ -281,7 +288,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         command.push("--hold".into());
         command.push(h.clone().into_os_string());
     }
-    let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: o.bounds };
+    let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: o.bounds, second: fake_second() };
     let opened = daemon_node::Node::open(
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { launch: o.launch, observe_again: o.again, ..Timings::default() }, before_listening: None },
         node::schema(),
@@ -298,6 +305,12 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         },
     )?;
     Ok(Up { opened, rt: rt.unwrap(), spy, stand: stand.unwrap(), remembered })
+}
+
+/// The fake adapter's second marker (sidecar.md 6.2): what the fake harness starts carries
+/// its session in `FAKE_SESSION`.
+fn fake_second() -> sidecars::Second {
+    sidecars::Second(Arc::new(|_, session| Some(("FAKE_SESSION".into(), session.into()))))
 }
 
 /// The ids a case needs, kept in the data directory for a daemon started on it again.
@@ -824,6 +837,14 @@ impl Runtime for Spied {
 
     fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String> {
         self.inner.notices(agent, generation, after, limit)
+    }
+
+    fn second_marker(&self, harness: &str, session: &str) -> Option<(String, String)> {
+        self.inner.second_marker(harness, session)
+    }
+
+    fn processes(&self, second: &[(String, String)]) -> Result<agents::Seen, String> {
+        self.inner.processes(second)
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
@@ -2103,7 +2124,7 @@ fn n1() {
                 until("the other child after its fork", || at.exists().then_some(()));
             })
         };
-        c.rt.gate(sidecars::Gates { written: Some(made), forked: None });
+        c.rt.gate(sidecars::Gates { written: Some(made), forked: None, listing: None });
         c.start_x();
         c.rt.gate(sidecars::Gates::default());
         let x = c.x();
@@ -2561,7 +2582,157 @@ fn t7() {
     assert!(outcome["ended"].as_array().unwrap().iter().any(|p| p["pid"] == hp), "{outcome}");
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink)];
+// ---- 14.1.2: the list (6.3) ---------------------------------------------------------------
+
+use workriver::agents::{Entry, Found, ListedAs, Listing};
+use workriver_sidecar::testing::shapes::{Shapes, left_made};
+
+impl Case {
+    /// The shapes `shapes` started by `a`'s harness of generation `g` (the script `spawn`),
+    /// under their guard.
+    fn spawn_shapes(&self, a: &AgentId, g: u32, shapes: &[&str]) -> Shapes {
+        let dir = self.dir(a);
+        std::fs::write(dir.join("shapes"), shapes.join("\n")).unwrap();
+        let mut s = Shapes::new(&dir.join(format!("spawned-{g}")));
+        let m = thing(&self.post(a, "spawn"));
+        self.until("the spawn is taken", || self.dstate(&m).0 != State::Waiting);
+        s.read();
+        s
+    }
+
+    /// `a`'s sidecar of generation `g` crashes; its harness goes with it, the row is
+    /// `stopped` and the dead generation's file is read to its end (as K2 waits for it).
+    fn stop_dead(&self, a: &AgentId, g: u32) {
+        let dir = self.dir(a);
+        let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+        crash(&dir, g);
+        self.until("the harness gone with its sidecar", || !alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1));
+        self.until("the row stopped", || self.state(a) == AgentState::Stopped);
+        self.until("the dead generation's file read to its end", || self.position(a) == Some((g, head_of(&dir))));
+        let in_progress = format!("SELECT COUNT(*) FROM delivery WHERE agent_id = '{}' AND state IN ('handed', 'taken')", a.as_str());
+        self.until("what it was given is settled", || self.count(&in_progress) == 0);
+    }
+
+    fn list(&self) -> Listing {
+        self.parts().agents.processes().unwrap()
+    }
+}
+
+/// The entries of `l` for the process `(pid, start)`.
+fn entries_of(l: &Listing, (pid, start): (u32, u64)) -> Vec<Entry> {
+    l.entries.iter().filter(|e| e.pid == pid && e.start == start).cloned().collect()
+}
+
+/// What the fixtures made and is still there, checked after a case.
+fn none_left() {
+    let left = left_made();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// G1: the list of a running worker's `far` and `second`, and of `both` in its two forms; again
+/// once the worker is `stopped`.
+fn g1() {
+    let mut c = Case::lead(Opts::default());
+    let lead = c.names.lead.clone();
+    std::fs::write(c.data.join("other-agent"), lead.as_str()).unwrap();
+    c.start_x();
+    let x = c.x();
+    let boot = workriver_sidecar::process::boot().unwrap();
+    {
+        let s = c.spawn_shapes(&x, 1, &["far", "second", "both:agent", "both:tag"]);
+        let session = c.agent(&x).session.expect("its session");
+        let l = c.list();
+        let marker = format!("WORKRIVER_AGENT={}/1/test", x.as_str());
+        let far = entries_of(&l, s.of("far"));
+        assert_eq!(far.len(), 1, "{l:?}");
+        assert_eq!((&far[0].agent, &far[0].found, far[0].listed, far[0].fence, &far[0].boot, far[0].sidecar), (&x, &Found::Marker(marker.clone()), ListedAs::Generation, Some(1), &boot, false));
+        let second = entries_of(&l, s.of("second"));
+        assert_eq!(second.len(), 1, "{l:?}");
+        assert_eq!((&second[0].agent, &second[0].found, second[0].listed, second[0].fence, &second[0].boot), (&x, &Found::Marker(format!("FAKE_SESSION={session}")), ListedAs::Generation, Some(1), &boot));
+        // Under that agent, once, by its marker's generation (the worker's): the lead's
+        // present one or a generation its row has left.
+        let other = entries_of(&l, s.of("both:agent"));
+        assert_eq!(other.len(), 1, "once: {l:?}");
+        let as_lead = if c.agent(&lead).generation == 1 { ListedAs::Generation } else { ListedAs::Leftover };
+        assert_eq!((&other[0].agent, &other[0].found, other[0].listed), (&lead, &Found::Marker(format!("WORKRIVER_AGENT={}/1/test", lead.as_str())), as_lead));
+        assert!(entries_of(&l, s.of("both:tag")).is_empty(), "another directory's tag is not listed: {l:?}");
+        // Its sidecar, marked as such; one entry of it marked.
+        let (sp, st) = sidecar_of(&c.dir(&x)).unwrap();
+        let marked: Vec<&Entry> = l.entries.iter().filter(|e| e.agent == x && e.sidecar).collect();
+        assert_eq!(marked.len(), 1, "{l:?}");
+        assert_eq!((marked[0].pid, marked[0].start), (sp, st));
+        // Stopped: both are leftovers, with the same fence.
+        c.stop_dead(&x, 1);
+        let l = c.list();
+        let far = entries_of(&l, s.of("far"));
+        assert_eq!((far.len(), far[0].listed, far[0].fence), (1, ListedAs::Leftover, Some(1)), "{l:?}");
+        let second = entries_of(&l, s.of("second"));
+        assert_eq!((second.len(), second[0].listed, second[0].fence), (1, ListedAs::LeftoverBySecond, Some(1)), "{l:?}");
+        assert!(entries_of(&l, s.of("both:tag")).is_empty(), "{l:?}");
+        assert!(!l.entries.iter().any(|e| e.agent == x && e.sidecar), "no sidecar runs: none marked");
+    }
+    none_left();
+}
+
+/// The harness a dead sidecar left is an entry of the list whatever its environment shows,
+/// found by `harness.json`, listed as such (sidecar.md 6.3): the lock free, the record naming
+/// a live process of the generation `launch.json` names.
+fn harness_left() {
+    let c = Case::new();
+    let x = c.x();
+    let m = thing(&c.post(&x, "chatty"));
+    c.until("the chatty turn runs", || c.dstate(&m).0 != State::Waiting);
+    let dir = c.dir(&x);
+    let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+    crash(&dir, 1);
+    c.until("the sidecar gone, the lock free", || !alive(sidecar.0, sidecar.1) && workriver_sidecar::host::lock::try_once(&dir).is_ok());
+    assert!(alive(harness.0, harness.1), "the harness outlives its sidecar");
+    let l = c.list();
+    let e = entries_of(&l, harness);
+    assert_eq!(e.len(), 1, "one entry, whatever its marker shows: {l:?}");
+    assert_eq!((&e[0].agent, &e[0].found, e[0].listed, e[0].fence, e[0].sidecar), (&x, &Found::Record, ListedAs::HarnessLeft, Some(1), false));
+}
+
+/// G2: an entry is one fact. A stopped worker with a `second`; the list's read held between its
+/// first fences and the table while the worker is resumed; released: the read is made again
+/// and gives the entry as the live generation's, with the new fence.
+fn g2() {
+    let c = Case::new();
+    let x = c.x();
+    {
+        let s = c.spawn_shapes(&x, 1, &["second"]);
+        c.stop_dead(&x, 1);
+        let (reached, go) = (c.data.join("list-reached"), c.data.join("list-go"));
+        let calls = Arc::new(AtomicU64::new(0));
+        let (r, g, n) = (reached.clone(), go.clone(), Arc::clone(&calls));
+        let held: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::fs::write(&r, "").unwrap();
+                let until = Instant::now() + BOUND;
+                while !g.exists() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        });
+        c.rt.gate(sidecars::Gates { written: None, forked: None, listing: Some(held) });
+        let agents = c.parts().agents;
+        let listed = std::thread::scope(|scope| {
+            let h = scope.spawn(|| agents.processes().unwrap());
+            c.until("the list's read is held", || reached.exists());
+            assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+            c.until("generation 2 is up", || c.state(&x) == AgentState::Idle && c.agent(&x).generation == 2);
+            std::fs::write(&go, "").unwrap();
+            h.join().unwrap()
+        });
+        assert!(calls.load(Ordering::SeqCst) >= 2, "the read was made again");
+        let e = entries_of(&listed, s.of("second"));
+        assert_eq!(e.len(), 1, "{listed:?}");
+        assert_eq!((&e[0].agent, e[0].listed, e[0].fence), (&x, ListedAs::Generation, Some(2)), "never the old attribution with the new fence: {listed:?}");
+    }
+    none_left();
+}
+
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("l4", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

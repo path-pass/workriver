@@ -1123,6 +1123,14 @@ pub trait Runtime: Send + Sync {
     /// The notices of a generation known dead above `after`, from its file, a page at a
     /// time. `Err`: the file cannot be read.
     fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String>;
+    /// The second marker the adapter of `harness` names for `session` (sidecar.md 6.2): the
+    /// adapters' table the runtime is made with. (N2.3)
+    fn second_marker(&self, harness: &str, session: &str) -> Option<(String, String)>;
+    /// One read of this machine's processes for the list (sidecar.md 6.3), with each
+    /// instance directory's fence, the sidecar its lock's file names and the harness a dead
+    /// sidecar left, read as one fact; `Agents::processes()` groups it by the rows read
+    /// around it. `Err`: the boot or the table as a whole cannot be read. (N2.3)
+    fn processes(&self, second: &[(String, String)]) -> Result<Seen, String>;
     /// Starts a sweep on this machine. It always ends in exactly one `Swept`, its failure
     /// included (sidecar.md 12.2).
     fn sweep(&self, action: &ActionId, target: &SweepTarget);
@@ -1165,10 +1173,11 @@ pub enum SweepTarget {
 }
 /// `of`: the agent and generation the sweep was for (built as `close`); a user's sweep
 /// names none and settles its order by the action id. `failed`: why it did not run to its
-/// end; then `outcome` says nothing. (N2.2)
+/// end; then `outcome` says nothing. (N2.2) `incomplete`: what it needed and could not
+/// read, by name (sidecar.md 6.0, A4); each `unverifiable` process carries why. (N2.3)
 pub struct Swept {
     of: Option<(AgentId, u32)>, action: ActionId,
-    outcome: Vec<(Process, ProcessOutcome)>, failed: Option<String>,
+    outcome: Vec<(Process, ProcessOutcome)>, incomplete: Vec<String>, failed: Option<String>,
 }
 ```
 
