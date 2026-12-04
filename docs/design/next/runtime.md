@@ -1123,7 +1123,8 @@ pub trait Runtime: Send + Sync {
     /// `NotStarted` (its `Before` was asked and neither its spawn made nor its launch told
     /// off: nothing of it runs and it is not dead) (12.2; sidecar.md 2.2, 2.6). With
     /// `NotKnown` it has arranged the event that brings the next look (sidecar.md 2.6). May
-    /// signal the recorded harness after its sidecar is gone (6.5).
+    /// signal the recorded harness after its sidecar is gone (6.5): that one process, under
+    /// the agent's lock, through the one send with its record as its tie.
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// What the file of a generation known dead shows of one action (sidecar.md 4.2).
     fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence;

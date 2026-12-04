@@ -143,6 +143,12 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, 
 /// input, and the threads that read its output and errors and wait for its exit.
 fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boot: Option<String>, ev: UnboundedSender<Ev>, fail: Option<&str>, hold: process::ChildHold) -> Result<Pipe, String> {
     let pid = child.id();
+    // A test's fail point (`files`, sidecar.md 14.1.2 H3): killed while `unrecorded-<generation>`
+    // is in `dir`, between the harness's start and the record that names it.
+    if fail == Some("files") && dir.join(format!("unrecorded-{}", launch.generation)).exists() {
+        // SAFETY: signals this very process.
+        unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+    }
     // A start or a boot that could not be read is left out: the daemon reads such a record as
     // an identity it cannot check, never as a process that is gone (2.6).
     save(dir, &HarnessFile { generation: launch.generation, pid: Some(pid), start, pgid: Some(pid), sid: Some(pid), boot }).map_err(|e| format!("cannot write {HARNESS_FILE}: {e}"))?;

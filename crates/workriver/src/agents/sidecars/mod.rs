@@ -28,9 +28,10 @@ use std::pin::Pin;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use workriver_sidecar::process;
+use workriver_sidecar::process::set::{Set, Tie};
 
 use axum::extract::ws::WebSocket;
 use workriver_sidecar::dir::{self, Policy};
@@ -78,6 +79,11 @@ pub struct Bounds {
     /// `T_launch` (2.7): a launch's deadline is this long after its sweep before the spawn is
     /// first asked, kept with the launch.
     pub launch: Duration,
+    /// 6.5: the harness a gone sidecar recorded, still running, is sent TERM at the first look
+    /// this long after it was first seen so...
+    pub harness_term: Duration,
+    /// ...and KILL at the first look this long after the TERM.
+    pub harness_kill: Duration,
 }
 
 impl Default for Bounds {
@@ -92,6 +98,8 @@ impl Default for Bounds {
             look_first: Duration::from_millis(250),
             look_most: Duration::from_secs(5),
             launch: Duration::from_secs(120),
+            harness_term: Duration::from_secs(1),
+            harness_kill: Duration::from_secs(5),
         }
     }
 }
@@ -171,6 +179,56 @@ enum Look {
     Uncertain,
 }
 
+/// 6.5's state of one recorded harness whose sidecar is gone: when it was first seen, when it
+/// was sent TERM, and whether nothing more is tried. Kept in memory alone: after a restart the
+/// grace starts again.
+struct Grace {
+    first: Instant,
+    term: Option<Instant>,
+    done: bool,
+}
+
+/// What `harness.json` shows to a look that holds the agent's lock (2.6 case 2; 6.5).
+#[derive(Debug, PartialEq, Eq)]
+enum Says {
+    Dead,
+    NotKnown(String),
+    /// Made before the harness's start, and nothing since (2.4): the sidecar died while it
+    /// started it.
+    Unrecorded,
+    /// The process it names, whole, of this boot and running: 6.5's.
+    Runs(process::Identity),
+}
+
+/// What `h` shows, read with the generation `launch.json` names (`fence`, B5), the boot now
+/// (A3) and whether the process it names runs. A record that does not prove proves nothing:
+/// one of a generation other than the fence's is of no start the directory is of (`Dead`); one
+/// not whole, or whose boot cannot be read, compares nothing (`NotKnown`); another boot's names
+/// a process that is gone.
+fn says(h: &HarnessFile, fence: Result<u32, String>, boot: Result<String, String>, running: impl FnOnce(&process::Identity) -> Result<bool, String>) -> Says {
+    match fence {
+        Ok(f) if f == h.generation => {}
+        Ok(_) => return Says::Dead,
+        Err(why) => return Says::NotKnown(why),
+    }
+    if h.before_start() {
+        return Says::Unrecorded;
+    }
+    let Some(id) = h.identity() else {
+        return Says::NotKnown(format!("{} names a process it does not identify whole", wl::HARNESS_FILE));
+    };
+    match boot {
+        Ok(b) if b == id.boot => {}
+        Ok(_) => return Says::Dead,
+        Err(why) => return Says::NotKnown(format!("the boot cannot be read: {why}")),
+    }
+    match running(&id) {
+        Ok(true) => Says::Runs(id),
+        Ok(false) => Says::Dead,
+        Err(why) => Says::NotKnown(why),
+    }
+}
+
 /// The real runtime.
 pub struct Sidecars {
     s: Settings,
@@ -182,6 +240,8 @@ pub struct Sidecars {
     next_conn: AtomicU64,
     /// Per generation, the pause of its next repeated look (2.6: 250 ms doubling to 5 s).
     pauses: Mutex<HashMap<(AgentId, u32), Pause>>,
+    /// 6.5's, by (agent, generation, pid, start).
+    graces: Mutex<HashMap<(AgentId, u32, u32, u64), Grace>>,
     /// What a sweep's worker acts with, the hands and the record among it (rule B).
     exec: Arc<sweep::Exec>,
 }
@@ -328,7 +388,7 @@ impl Sidecars {
             #[cfg(feature = "stand-in")]
             gates: Arc::default(),
         });
-        Sidecars { s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), exec }
+        Sidecars { s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), graces: Mutex::default(), exec }
     }
 
     /// The points the next spawns and sweeps are held at, and the table a sweep reads (a
@@ -454,6 +514,73 @@ impl Sidecars {
             now
         };
         self.look_after(agent, after);
+    }
+
+    /// 6.5, the one process the daemon ends by itself: the harness its sidecar recorded, that
+    /// sidecar certainly gone (the caller holds the lock it would hold). TERM at the first look
+    /// [`Bounds::harness_term`] after it was first seen, KILL at the first look
+    /// [`Bounds::harness_kill`] after the TERM, each through the one send with its record as
+    /// its tie (6.0, A1): that one process and no other. Nothing more is tried after the KILL,
+    /// or once a send could not be made. Each signal is logged; nothing is recorded.
+    fn grace(&self, agent: &AgentId, generation: u32, id: &process::Identity, table: &dyn process::Table) {
+        let now = Instant::now();
+        let mut graces = lock(&self.graces);
+        let g = graces.entry((agent.clone(), generation, id.pid, id.start)).or_insert(Grace { first: now, term: None, done: false });
+        let sig = match g.term {
+            _ if g.done => return,
+            None if now.duration_since(g.first) >= self.s.bounds.harness_term => libc::SIGTERM,
+            Some(t) if now.duration_since(t) >= self.s.bounds.harness_kill => libc::SIGKILL,
+            _ => return,
+        };
+        let mut set = Set::recorded(table, sweep::look(&self.s, Vec::new(), None, Vec::new()), vec![(id.clone(), vec![Tie::Record], String::new())]);
+        set.signal(table, sig);
+        let sent = set.entries().iter().any(|e| e.sends() > 0);
+        let outcome = set.outcome(table);
+        tracing::warn!(agent = %agent, generation, pid = id.pid, sig, sent, ?outcome, "the harness of a sidecar that is gone (6.5)");
+        if sig == libc::SIGTERM && sent {
+            g.term = Some(now);
+        } else {
+            g.done = true;
+        }
+    }
+
+    /// A start that left no record of its harness (2.4; 14.1.2 H3): the record made before the
+    /// harness's start, and none since. Within a close's forced end it may still be written;
+    /// past it, a process that shows this generation's exact marker is the harness that start
+    /// left, and while one does, or the processes cannot be read, the answer is `NotKnown`.
+    fn unrecorded(&self, agent: &AgentId, generation: u32, dir: &Path, table: &dyn process::Table) -> Observed {
+        let key = (agent.clone(), generation);
+        let age = match std::fs::symlink_metadata(dir.join(wl::HARNESS_FILE)).and_then(|m| m.modified()) {
+            Ok(t) => SystemTime::now().duration_since(t).unwrap_or_default(),
+            Err(e) => {
+                tracing::warn!(agent = %agent, generation, error = %e, "what the machine shows cannot be read; looked at again");
+                self.look_again(agent, generation, Look::Uncertain);
+                return Observed::NotKnown;
+            }
+        };
+        if age < self.s.bounds.young {
+            lock(&self.pauses).remove(&key);
+            self.look_after(agent, self.s.bounds.young - age);
+            return Observed::NotKnown;
+        }
+        let marker = format!("{agent}/{generation}/{}", self.s.tag);
+        match Set::read(table, sweep::look(&self.s, vec![marker], None, Vec::new())) {
+            Ok(set) if set.entries().is_empty() && set.incomplete.is_empty() => {
+                lock(&self.pauses).remove(&key);
+                Observed::Dead
+            }
+            Ok(set) => {
+                let pids: Vec<u32> = set.entries().iter().map(|e| e.id().pid).collect();
+                tracing::warn!(agent = %agent, generation, ?pids, incomplete = ?set.incomplete, "a start that recorded no harness: what shows its marker, or could not be read");
+                self.look_again(agent, generation, Look::Running);
+                Observed::NotKnown
+            }
+            Err(why) => {
+                tracing::warn!(agent = %agent, generation, why, "what the machine shows cannot be read; looked at again");
+                self.look_again(agent, generation, Look::Uncertain);
+                Observed::NotKnown
+            }
+        }
     }
 }
 
@@ -613,6 +740,7 @@ impl Runtime for Sidecars {
         };
         let dead = || {
             lock(&self.pauses).remove(&key);
+            lock(&self.graces).retain(|k, _| (&k.0, k.1) != (agent, generation));
             Observed::Dead
         };
         // The sweep before its spawn was asked, and neither the spawn was made nor the launch
@@ -663,40 +791,19 @@ impl Runtime for Sidecars {
             Ok(_) => return dead(),
             Err(why) => return not_known(&why),
         };
-        if h.before_start() {
-            // The record made before the harness's start, and none since: the sidecar died
-            // while it started it. Dead once it is older than a close's forced end.
-            let age = match std::fs::symlink_metadata(dir.join(wl::HARNESS_FILE)).and_then(|m| m.modified()) {
-                Ok(t) => SystemTime::now().duration_since(t).unwrap_or_default(),
-                Err(e) => return not_known(&format!("{}: {e}", wl::HARNESS_FILE)),
-            };
-            fresh();
-            return if age < self.s.bounds.young {
-                self.look_after(agent, self.s.bounds.young - age);
-                Observed::NotKnown
-            } else {
-                dead()
-            };
-        }
-        // An identity only when it is whole: anything less shows nothing of a process.
-        let Some(id) = h.identity() else {
-            return not_known(&format!("{} names a process it does not identify whole", wl::HARNESS_FILE));
+        let table = self.exec.table();
+        let boot = table.boot().map_err(|e| e.to_string());
+        let id = match says(&h, self.exec.fence(agent), boot, |id| process::running(id.pid, id.start)) {
+            Says::Dead => return dead(),
+            Says::NotKnown(why) => return not_known(&why),
+            Says::Unrecorded => return self.unrecorded(agent, generation, &dir, &*table),
+            Says::Runs(id) => id,
         };
-        // An identity read from a file is compared only under its boot (6.0, A3): another
-        // boot names a process that is gone; a boot that cannot be read compares nothing.
-        match process::boot() {
-            Ok(b) if b == id.boot => {}
-            Ok(_) => return dead(),
-            Err(e) => return not_known(&format!("the boot cannot be read: {e}")),
-        }
-        match process::running(id.pid, id.start) {
-            Ok(true) => {
-                self.look_again(agent, generation, Look::Running);
-                Observed::NotKnown
-            }
-            Ok(false) => dead(),
-            Err(why) => not_known(&why),
-        }
+        // Its sidecar is certainly gone (the lock is ours) and the process it recorded runs:
+        // 6.5, under this lock.
+        self.grace(agent, generation, &id, &*table);
+        self.look_again(agent, generation, Look::Running);
+        Observed::NotKnown
     }
 
     fn evidence(&self, agent: &AgentId, generation: u32, action: &str) -> Evidence {
@@ -757,6 +864,26 @@ mod tests {
             assert!(std::time::Instant::now() < until, "the sweep before the spawn kept no lock");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// H2, its pure half (6.5, 2.6): a record that does not prove proves nothing. The daemon
+    /// itself is the one send's to refuse (rule A, item 2: H2's daemon half).
+    #[test]
+    fn a_record_that_does_not_prove_proves_nothing() {
+        let id = process::Identity { pid: 4242, start: 77, boot: "b1".into() };
+        let whole = |generation| HarnessFile { generation, pid: Some(4242), start: Some(77), pgid: Some(4242), sid: Some(4242), boot: Some("b1".into()) };
+        let runs = |i: &process::Identity| Ok(i.pid == 4242 && i.start == 77);
+        let boot = || Ok("b1".to_string());
+        assert_eq!(says(&whole(1), Ok(1), boot(), runs), Says::Runs(id), "whole, of this boot, running");
+        assert_eq!(says(&HarnessFile { start: Some(78), ..whole(1) }, Ok(1), boot(), runs), Says::Dead, "a live pid with another start");
+        assert_eq!(says(&HarnessFile { boot: Some("b0".into()), ..whole(1) }, Ok(1), boot(), runs), Says::Dead, "the same numbers under another boot");
+        assert!(matches!(says(&HarnessFile { boot: None, ..whole(1) }, Ok(1), boot(), runs), Says::NotKnown(_)), "no boot");
+        assert_eq!(says(&whole(1), Ok(2), boot(), runs), Says::Dead, "a generation other than launch.json's");
+        assert_eq!(says(&whole(1), Ok(0), boot(), runs), Says::Dead, "no launch.json");
+        assert!(matches!(says(&whole(1), Err("unread".into()), boot(), runs), Says::NotKnown(_)), "a fence that cannot be read");
+        assert!(matches!(says(&whole(1), Ok(1), Err("unread".into()), runs), Says::NotKnown(_)), "the boot's read failing");
+        assert!(matches!(says(&whole(1), Ok(1), boot(), |_| Err("unread".into())), Says::NotKnown(_)), "whether it runs cannot be read");
+        assert_eq!(says(&HarnessFile { generation: 1, ..HarnessFile::default() }, Ok(1), boot(), runs), Says::Unrecorded, "made before the harness's start");
     }
 
     fn launch(agent: &AgentId) -> Launch {
@@ -825,6 +952,9 @@ mod tests {
         let dir = rt.dir(&agent);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // `launch.json` of that generation (the fence, 6.5), and its record before the start.
+        let l = wl::Launch { protocol: 1, agent: agent.as_str().into(), generation: 1, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), approvals: "ask".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new() };
+        std::fs::write(dir.join(wl::LAUNCH_FILE), serde_json::to_vec(&l).unwrap()).unwrap();
         std::fs::write(dir.join(wl::HARNESS_FILE), r#"{"generation":1}"#).unwrap();
         assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a young record before the start");
         assert!(!lock(&rt.pauses).contains_key(&(agent.clone(), 1)), "its pause went");

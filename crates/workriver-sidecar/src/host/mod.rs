@@ -51,7 +51,9 @@ pub const EXIT_SECOND: i32 = 76;
 /// 1.6 s later; or `start:output`, `start:errors`, `start:exit`: that helper thread of the
 /// harness's start fails (harness::start); or `files`: while a file `freeze-<generation>` is
 /// in the instance directory the loop holds (at most 60 s each time), so the sidecar reads,
-/// writes and answers nothing and keeps its lock: one that hangs, without a signal.
+/// writes and answers nothing and keeps its lock: one that hangs, without a signal; and while
+/// a file `unrecorded-<generation>` is there, the sidecar is killed between its harness's start
+/// and the record that names it (harness::start).
 pub const FAIL: &str = "WORKRIVER_SIDECAR_FAIL";
 
 /// One frame: at most this (3.1).

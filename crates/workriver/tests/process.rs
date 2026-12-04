@@ -101,6 +101,8 @@ fn host(args: &[String]) -> i32 {
         std::env::set_var("FAKE_MUTE", dir.join("mute"));
         // Its harness ends by itself when `harness-stop` appears (V10).
         std::env::set_var("FAKE_STOP", dir.join("harness-stop"));
+        // Its harness outlives its input while `linger` is there (H3).
+        std::env::set_var("FAKE_LINGER", dir.join("linger"));
     }
     // The case's channel to it: `die-<generation>` ends it as a crash would, `end` (the case's
     // cleanup) likewise. Never a signal from the case.
@@ -356,11 +358,15 @@ fn daemon(args: &[String]) -> i32 {
             // the worker, a line each) closed, its harness's entry taken from the list and
             // written to `<data>.entry`, and the order of it asked and held at
             // `possibly_issued`: `<data>.at` made, then nothing more (the test kills this
-            // daemon there).
-            let c = Case::from_up(up, &data, port);
+            // daemon there). 6.5's sends to the harness are refused by its table from the start.
             let text = std::fs::read_to_string(data.with_extension("order")).unwrap();
             let (action, x) = text.split_once('\n').unwrap();
             let x = AgentId::parse(x).unwrap();
+            let held = Arc::new(Held::default());
+            guard(&held.refuse).insert(harness_of(&data.join("agents").join(x.as_str())).unwrap().0);
+            let table: Arc<dyn workriver_sidecar::process::Table + Send + Sync> = held;
+            up.rt.gate(sidecars::Gates { table: Some(Arc::clone(&table)), ..sidecars::Gates::default() });
+            let c = Case::from_up(up, &data, port);
             c.close(&x, 1);
             let e = entries_of(&c.list(), harness_of(&c.dir(&x)).unwrap()).remove(0);
             let line = entry_line(&e);
@@ -374,7 +380,7 @@ fn daemon(args: &[String]) -> i32 {
                     }
                 }
             });
-            c.rt.gate(sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() });
+            c.rt.gate(sidecars::Gates { sweep_at: Some(hold), table: Some(table), ..sidecars::Gates::default() });
             c.rt.sweep(&ActionId(action.into()), &SweepTarget::Processes(vec![entry_from(&line)]));
             std::mem::forget(c);
         }
@@ -3048,7 +3054,13 @@ struct Held {
     unlistable: AtomicBool,
     /// No pid descriptor for these pids (U4: a system that gives none).
     no_descriptor: Mutex<std::collections::HashSet<u32>>,
+    /// The boot cannot be read (H2).
+    boot_fails: AtomicBool,
     sends: Mutex<Vec<(u32, i32)>>,
+    /// Each send, when it was made.
+    sent_at: Mutex<Vec<(u32, i32, Instant)>>,
+    /// Each send refused.
+    refused: Mutex<Vec<(u32, i32)>>,
 }
 
 impl Held {
@@ -3059,6 +3071,9 @@ impl Held {
 
 impl workriver_sidecar::process::Table for Held {
     fn boot(&self) -> std::io::Result<String> {
+        if self.boot_fails.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("the test's table cannot read the boot"));
+        }
         workriver_sidecar::process::System.boot()
     }
     fn list(&self, by: Option<Instant>) -> std::io::Result<Vec<workriver_sidecar::process::Row>> {
@@ -3084,15 +3099,35 @@ impl workriver_sidecar::process::Table for Held {
     }
     fn signal(&self, hold: &workriver_sidecar::process::table::Hold, sig: i32) -> std::io::Result<bool> {
         if guard(&self.refuse).contains(&hold.pid) || guard(&self.refuse_once).remove(&hold.pid) {
+            guard(&self.refused).push((hold.pid, sig));
             return Err(std::io::Error::other("the test's table refuses this send"));
         }
         guard(&self.sends).push((hold.pid, sig));
+        guard(&self.sent_at).push((hold.pid, sig, Instant::now()));
         workriver_sidecar::process::System.signal(hold, sig)
     }
     fn signal_child(&self, pid: u32, sig: i32) -> std::io::Result<bool> {
         guard(&self.sends).push((pid, sig));
         workriver_sidecar::process::System.signal_child(pid, sig)
     }
+}
+
+/// The runtime's table is `held` and its sweeps are tapped into `taps` (and held by `hold`):
+/// [`Case::sweeps`], or before a daemon's consumer starts.
+fn gate_sweeps(rt: &Sidecars, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(&str, &ActionId) + Send + Sync + 'static) {
+    let t = Arc::clone(taps);
+    let table: Arc<dyn workriver_sidecar::process::Table + Send + Sync> = held.clone();
+    rt.gate(sidecars::Gates {
+        table: Some(table),
+        sweep_at: Some(Arc::new(move |point: &str, action: &ActionId| {
+            match point.strip_prefix("swept:") {
+                Some(failed) => guard(&t.swept).push((action.0.clone(), failed == "failed")),
+                None => guard(&t.at).push((point.to_string(), action.0.clone())),
+            }
+            hold(point, action);
+        })),
+        ..sidecars::Gates::default()
+    });
 }
 
 /// One row of `machine.sqlite`: the action, its generation, kind, state and outcome.
@@ -3152,19 +3187,7 @@ impl Case {
     /// The sweeps' table and points held by the test: `held`'s table, every point and `Swept`
     /// kept in `taps`, and `hold` called at each point (it may wait or panic).
     fn sweeps(&self, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(&str, &ActionId) + Send + Sync + 'static) {
-        let t = Arc::clone(taps);
-        let table: Arc<dyn workriver_sidecar::process::Table + Send + Sync> = held.clone();
-        self.rt.gate(sidecars::Gates {
-            table: Some(table),
-            sweep_at: Some(Arc::new(move |point: &str, action: &ActionId| {
-                match point.strip_prefix("swept:") {
-                    Some(failed) => guard(&t.swept).push((action.0.clone(), failed == "failed")),
-                    None => guard(&t.at).push((point.to_string(), action.0.clone())),
-                }
-                hold(point, action);
-            })),
-            ..sidecars::Gates::default()
-        });
+        gate_sweeps(&self.rt, held, taps, hold);
     }
 
     fn asked_of(&self, prefix: &str) -> usize {
@@ -4379,7 +4402,9 @@ fn v5() {
 
 /// U4: the harness without its sidecar, and the daemon without a handle. A worker's harness
 /// that has become a program whose environment the system does not show (macOS `/bin/sh`,
-/// Linux not dumpable), its sidecar killed, the daemon restarted; a close accepted; the entry
+/// Linux not dumpable), its sidecar killed, the daemon restarted with 6.5's sends refused by
+/// the table (each daemon that looks at it: the harness is the user's sweep's); a close
+/// accepted; the entry
 /// taken from the real list, written and read back; the user's sweep of it. The list has it
 /// as the harness its sidecar left, found by `harness.json` (no marker). The lock is free, so
 /// at once: ended (TERM ignored, then KILL), `Dead`, the row `closed`. With no pid descriptor:
@@ -4411,9 +4436,24 @@ fn u4() {
                 assert_eq!(rec.state, "possibly_issued", "{rec:?}");
                 replayed = Some(entry_from(&std::fs::read_to_string(data.with_extension("entry")).unwrap()));
             }
-            let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
+            // The daemon opened again with 6.5's sends to the harness refused by its table, in
+            // place before the consumer starts; lifted once 6.5 tried its TERM (nothing more is
+            // tried then), so the user's sweep is what ends it.
+            let up = open(&data, port, &Opts::default()).unwrap_or_else(|e| panic!("{e:#}"));
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-            c.sweeps(&held, &taps, |_, _| {});
+            guard(&held.refuse).insert(harness.0);
+            gate_sweeps(&up.rt, &held, &taps, |_, _| {});
+            let mut c = Case::from_up(up, &data, port);
+            c._owner = Some(owner);
+            c.until("6.5's TERM refused", || guard(&held.refused).contains(&(harness.0, libc::SIGTERM)));
+            // Nothing more is tried (6.5): the refusal kept through several of the looks that
+            // follow, and nothing else asked of the table.
+            let until = Instant::now() + 3 * Bounds::default().look_first * 8;
+            while Instant::now() < until {
+                assert_eq!(*guard(&held.refused), vec![(harness.0, libc::SIGTERM)], "{case}: one try, refused");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            guard(&held.refuse).remove(&harness.0);
             if case != "replay" {
                 c.close(&x, 1);
             }
@@ -4606,7 +4646,154 @@ fn v5b() {
     none_left();
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w9", w9), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b)];
+/// 6.5's two times: TERM at the first look this long after the harness was first seen with
+/// its sidecar gone, KILL at the first look this long after the TERM.
+const TERM_AFTER: Duration = Duration::from_secs(1);
+const KILL_AFTER: Duration = Duration::from_secs(5);
+
+/// H1 (6.5): the script `chatty` (it ignores its closed input and TERM), its sidecar killed, a
+/// process of the test's own beside it. The harness is the same process after its sidecar is
+/// gone; the table's sends are TERM and then KILL, to it alone, the TERM at least 6.5's grace
+/// after the sidecar was told to die (no sighting is earlier) and within the looks that
+/// follow, the KILL likewise after the TERM; the other process lives; then `Dead`.
+fn h1() {
+    {
+        let c = Case::new();
+        let x = c.x();
+        let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
+        c.sweeps(&held, &taps, |_, _| {});
+        let m = thing(&c.post(&x, "chatty"));
+        c.until("the chatty turn runs", || c.dstate(&m).0 != State::Waiting);
+        let dir = c.dir(&x);
+        let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+        let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let theirs = (other.id(), workriver_sidecar::process::start(other.id()).unwrap());
+        let told = Instant::now();
+        crash(&dir, 1);
+        c.until("the sidecar gone, the lock free", || !alive(sidecar.0, sidecar.1) && workriver_sidecar::host::lock::try_once(&dir).is_ok());
+        assert_eq!(harness_of(&dir), Some(harness), "the same record");
+        assert!(alive(harness.0, harness.1), "the harness is the same process after its sidecar is gone");
+        let most = Bounds::default().look_most;
+        c.until_for("the harness ended", TERM_AFTER + KILL_AFTER + 2 * most + BOUND, || !alive(harness.0, harness.1));
+        let sends = guard(&held.sent_at).clone();
+        assert_eq!(sends.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), vec![(harness.0, libc::SIGTERM), (harness.0, libc::SIGKILL)], "TERM, then KILL, to it alone");
+        let (term, kill) = (sends[0].2 - told, sends[1].2 - sends[0].2);
+        assert!(term >= TERM_AFTER && term < TERM_AFTER + most + Duration::from_secs(2), "the TERM {term:?} after the sidecar's end");
+        assert!(kill >= KILL_AFTER && kill < KILL_AFTER + most + Duration::from_secs(2), "the KILL {kill:?} after the TERM");
+        assert!(alive(theirs.0, theirs.1), "the other process lives");
+        // The test's own child, through its handle.
+        other.kill().unwrap();
+        other.wait().unwrap();
+        c.until("then Dead", || c.spy.observed_of(&x, Observed::Dead) > 0);
+    }
+    none_left();
+}
+
+/// H2 (6.5, 2.6), the daemon's half: a record that does not prove proves nothing. The
+/// worker's sidecar and harness gone, its `harness.json` written to name a live process of the
+/// test's with another start; the same numbers under another boot; no `boot`; a generation
+/// other than `launch.json`'s; the daemon itself; and the process whole, with the boot's read
+/// failing. Each looked at past 6.5's grace: no send in any; `Dead`, `Dead`, `NotKnown`,
+/// `Dead`, `NotKnown`, `NotKnown`.
+fn h2() {
+    use workriver_sidecar::launch::{HARNESS_FILE, HarnessFile};
+    {
+        let c = Case::new();
+        let x = c.x();
+        c.stop_dead(&x, 1);
+        let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
+        c.sweeps(&held, &taps, |_, _| {});
+        let dir = c.dir(&x);
+        let mut child = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let (pid, start) = (child.id(), workriver_sidecar::process::start(child.id()).unwrap());
+        let me = std::process::id();
+        let my_start = workriver_sidecar::process::start(me).unwrap();
+        let boot = workriver_sidecar::process::boot().unwrap();
+        let recorded = std::fs::read(dir.join(HARNESS_FILE)).unwrap();
+        let file = |generation: u32, pid: u32, start: u64, boot: Option<&str>| HarnessFile { generation, pid: Some(pid), start: Some(start), pgid: Some(pid), sid: Some(pid), boot: boot.map(str::to_owned) };
+        let cases = [
+            ("a live process with another start", 1, file(1, pid, start + 1, Some(&boot)), false, Observed::Dead),
+            ("the same numbers under another boot", 1, file(1, pid, start, Some("another boot")), false, Observed::Dead),
+            ("no boot", 1, file(1, pid, start, None), false, Observed::NotKnown),
+            ("a generation other than launch.json's", 2, file(2, pid, start, Some(&boot)), false, Observed::Dead),
+            ("the daemon itself", 1, file(1, me, my_start, Some(&boot)), false, Observed::NotKnown),
+            ("the boot's read failing", 1, file(1, pid, start, Some(&boot)), true, Observed::NotKnown),
+        ];
+        for (what, g, h, boot_fails, answer) in cases {
+            held.boot_fails.store(boot_fails, Ordering::SeqCst);
+            std::fs::write(dir.join(HARNESS_FILE), serde_json::to_vec(&h).unwrap()).unwrap();
+            // Looked at past 6.5's grace, as the daemon's repeated looks would.
+            let until = Instant::now() + TERM_AFTER + Duration::from_millis(500);
+            let mut seen = Vec::new();
+            while Instant::now() < until {
+                seen.push(c.rt.observe(&x, g));
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            assert!(seen.iter().all(|o| *o == answer), "{what}: {seen:?}, not {answer:?}");
+            assert!(guard(&held.sends).is_empty() && guard(&held.refused).is_empty(), "{what}: nothing sent: {:?}", guard(&held.sends));
+        }
+        // The record as the stopped generation left it, naming none of these, before the boot
+        // reads again.
+        std::fs::write(dir.join(HARNESS_FILE), recorded).unwrap();
+        held.boot_fails.store(false, Ordering::SeqCst);
+        assert!(alive(pid, start), "the test's process lives");
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    none_left();
+}
+
+/// H3 (2.6, 6.5): a start that left no record of its harness. The worker resumed with its
+/// sidecar killed between the harness's start and the second write of `harness.json` (the
+/// hook `unrecorded-2`), the harness alive and showing its marker (it lingers while `linger`
+/// is there). Past the grace the look stays `NotKnown` for as long as that process shows the
+/// marker, and no generation is claimed; after the test ends it (`linger` removed), `Dead`.
+fn h3() {
+    {
+        let c = Case::new();
+        let x = c.x();
+        c.stop_dead(&x, 1);
+        let dir = c.dir(&x);
+        std::fs::write(dir.join("unrecorded-2"), "").unwrap();
+        std::fs::write(dir.join("linger"), "").unwrap();
+        let spawns = c.spy.spawns_of(&x);
+        assert_eq!(c.parts().agents.resume(&c.tl(), &x).unwrap(), 2);
+        c.until("the sidecar killed before the record named it", || {
+            workriver_sidecar::host::lock::try_once(&dir).is_ok() && workriver_sidecar::launch::HarnessFile::read(&dir).is_some_and(|h| h.generation == 2 && h.before_start())
+        });
+        // With its sidecar gone, what shows the marker is its harness.
+        let marker = Found::Marker(format!("{}={}/2/test", workriver_sidecar::launch::MARKER, x.as_str()));
+        let harness = until("the harness, unrecorded, showing its marker", || {
+            let l = c.list();
+            let e: Vec<_> = l.entries.iter().filter(|e| e.found == marker).collect();
+            (e.len() == 1).then(|| (e[0].pid, e[0].start))
+        });
+        let dead_2 = || guard(&c.spy.observed).iter().filter(|o| o.0 == x && o.1 == 2 && o.2 == Observed::Dead).count();
+        let written = std::fs::metadata(dir.join(workriver_sidecar::launch::HARNESS_FILE)).unwrap().modified().unwrap();
+        // Past the grace (`young`).
+        let past = written + Bounds::default().young + Duration::from_millis(500);
+        std::thread::sleep(past.duration_since(std::time::SystemTime::now()).unwrap_or_default());
+        c.holds("NotKnown while it shows its marker, no generation claimed", || {
+            let now = (alive(harness.0, harness.1), c.rt.observe(&x, 2), dead_2(), c.agent(&x).generation, c.spy.spawns_of(&x));
+            let want = (true, Observed::NotKnown, 0, 2, spawns + 1);
+            if now != want {
+                eprintln!("H3: {now:?}, not {want:?}");
+            }
+            now == want
+        });
+        std::fs::remove_file(dir.join("linger")).unwrap();
+        c.until("the harness ended by the test", || !alive(harness.0, harness.1));
+        c.until("then Dead", || dead_2() > 0);
+        // The record its start never wrote, naming the harness the test saw end, so that the
+        // cleanup checks it as any other.
+        let boot = workriver_sidecar::process::boot().unwrap();
+        let h = workriver_sidecar::launch::HarnessFile { generation: 2, pid: Some(harness.0), start: Some(harness.1), pgid: Some(harness.0), sid: Some(harness.0), boot: Some(boot) };
+        std::fs::write(dir.join(workriver_sidecar::launch::HARNESS_FILE), serde_json::to_vec(&h).unwrap()).unwrap();
+    }
+    none_left();
+}
+
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w9", w9), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

@@ -649,6 +649,8 @@ pub mod program {
     /// something and it ends). When the file named by `FAKE_DOWN` exists it exits at once, before
     /// it is up; when the one named by `FAKE_MUTE` exists it never says it is up, and exits as
     /// soon as the `FAKE_DOWN` file appears.
+    /// While the file named by `FAKE_LINGER` exists it outlives its input (at most 60 s), and it
+    /// exits once that file is removed.
     /// With `FAKE_LOG` it appends every line it reads, whole or cut short, to that file: what
     /// the harness itself received. When the file named by `FAKE_END` appears it exits at once:
     /// a test's way to end it with no signal.
@@ -977,6 +979,10 @@ pub mod program {
         }
         if outlive {
             std::thread::sleep(Duration::from_secs(60));
+        }
+        let until = Instant::now() + Duration::from_secs(60);
+        while exists("FAKE_LINGER") && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
         }
         0
     }

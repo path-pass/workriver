@@ -211,7 +211,7 @@ pub(super) fn left(d: &Deadline) -> Result<Duration, String> {
 
 /// What a set is looked for by in the daemon: it acts itself, and is named by `<data>/lock`
 /// (2.1), read again at each send.
-fn look(s: &Settings, markers: Vec<String>, second: Option<(String, String)>, sessions: Vec<Recorded>) -> Look {
+pub(super) fn look(s: &Settings, markers: Vec<String>, second: Option<(String, String)>, sessions: Vec<Recorded>) -> Look {
     let lock = s.data.join("lock");
     let daemon = Daemon::read(move || Holder::read(&lock).map(|h| h.identity()));
     Look { me: std::process::id(), daemon, within: Vec::new(), held: None, markers, by_marker: true, second, sessions, by: None }
@@ -230,8 +230,8 @@ impl Exec {
         Ok(opened)
     }
 
-    /// The table a sweep reads and signals by: the machine's, or a test's.
-    fn table(&self) -> Arc<dyn Table + Send + Sync> {
+    /// The table a sweep, and 6.5, reads and signals by: the machine's, or a test's.
+    pub(super) fn table(&self) -> Arc<dyn Table + Send + Sync> {
         #[cfg(feature = "stand-in")]
         if let Some(t) = guard(&self.gates).table.clone() {
             return t;
