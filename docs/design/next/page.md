@@ -2230,7 +2230,8 @@ a stand-in for the page's part, which P1 builds:
 `a_refusing_daemon_does_not_make_the_client_loop`;
 `the_limit_of_one_sign_in_is_per_start_of_the_daemon`;
 `only_the_top_documents_own_navigation_to_exactly_the_sign_in_path_signs_in`;
-`closing_the_page_ends_what_it_was_waiting_for`; `a_burst_of_navigations_makes_no_threads`. Decision 146's first check:
+`closing_the_page_ends_what_it_was_waiting_for`; `a_burst_of_navigations_makes_no_threads`;
+`a_slow_sign_in_page_is_signed_in_once_it_is_the_document` (C2's second review). Decision 146's first check:
 `the_pane_is_a_second_view_of_the_window`. Measured in the window, by the report's method: memory after load and
 idle, and idle CPU (decision 148).
 

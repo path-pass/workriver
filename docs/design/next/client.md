@@ -143,7 +143,7 @@ one-way, is the plan's choice, page.md 21.9 item 6):
 
 | The client runs | As | The core answers |
 |---|---|---|
-| `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, a tag of its start (public, made at each start: it tells two starts on one port apart and proves nothing), its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project. **A start's record is invalid until that start writes it**: the first thing a start does under the data directory's lock is to remove the record an earlier start left, and it writes its own (port and tag) whole, at once, when it serves; between the two, `status` says the daemon is **starting** (it holds the directory and does not serve yet) and names no port and no tag, never the earlier start's. The client treats it as not yet serving |
+| `workriver status --json` | Nobody: no credential is read | What the sign-in page shows to anyone on this machine: whether a daemon runs on the account's data directory, its port, a tag of its start (public, made at each start: it tells two starts on one port apart and proves nothing), its version, whether it serves the page now, and the page machine's name when it is another. Nothing of a project. **A start's record is invalid until that start writes it**: the first thing a start does under the data directory's lock is to remove the record an earlier start left, and it writes its own (port and tag) whole, at once, when it serves; between the two, `status` says the daemon is **starting** (it holds the directory and does not serve yet) and names no port and no tag, never the earlier start's. The client treats it as not yet serving. **Asking never makes a start fail**: `status` learns that a daemon holds the directory without touching the lock a start claims (the holder of that lock also marks the directory itself held, and `status` looks only at that mark), so a client asking while it starts the daemon is never taken for another daemon |
 | `workriver open --print` | The user | The page's address with a one-time code that signs this window in (page.md 21.2 rule 2: used once, short-lived, never the user's token), on standard output and nowhere else. The command line sends the user's token only to the listener that proved this start of the daemon, directly and with no proxy (rule 2, point 3). The window is an origin with its own storage, as a browser's tab is: its session is its own, and no browser's is borrowed |
 | `workriver serve` | The user (permissions.md L2; at a first start by the order of page.md 21.2 rule 2, point 3: there is no token yet) | Starts the service, detached from the client: its own session, its output to the daemon's log |
 
@@ -240,14 +240,22 @@ navigations of the `page` view alone:
   gesture), nothing does (`action::may`, section 2). **A load the client starts itself**
   (the page at its address with a code, at a start, a look or a sign-in) has the same
   deadline, set by the client and not by what WebKit says, so that its failure is seen
-  even then.
+  even then, **when it loads a document**: when the view's document is at the address
+  already but for its fragment, WebKit changes the fragment alone and loads nothing,
+  whoever starts it, so no deadline is set (none would ever be met); the page takes the
+  code in that document itself (`hashchange`), and a code it is refused brings it to the
+  sign-in path. So the deadline means what it says: a document that did not load.
 - Such a navigation on the daemon's exact loopback origin (`http://127.0.0.1:` and the port
   `status` gave) **to exactly the path `/sign-in`**, with no query and no fragment, or one
   that has not finished within 10 s **[two-way]** (the web view reports no failure of its
   own; a change of the fragment alone is no navigation), makes the client ask `status`;
   when a daemon serves, it runs `open --print` (the instance proof decides who gets the
   credential, rule 2) and loads the address, as at its start. When none serves, the
-  `service` view, and nothing is started.
+  `service` view, and nothing is started. **The sign-in starts once the sign-in page is the
+  view's document** (WebKit commits that navigation), not when the navigation is decided:
+  until then the document before it is still shown, and the address with the code, a
+  change of its fragment alone there, would reach that document and stop the sign-in
+  page's load. A navigation decided after it, or a commit of another address, cancels it.
 - **One waiter per page view.** The view's navigations reset one deadline and ask one
   sign-in of a single thread made with the view; a burst of navigations makes no thread,
   and a burst of sign-ins one. **Each decision to change the window is a new generation**,
@@ -355,6 +363,14 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
    open answers its number at once, in the order the client receives the calls and the
    view's loads, and starts the shell after; a close or a reload that comes after an open
    ends the shell that open makes, even if it starts later, and nothing ended comes back.
+   **Until the shell is there** (started and installed under its number), input for that
+   number waits in the client for it and a size given to it is kept (the last one), so
+   nothing the document sends once it has the number is lost; open's start ending in
+   failure, or the number closed, refuses them. A shell that ended before it could be
+   installed is never the current one. Replacing a shell ends the one before without
+   holding what its waiter needs (the locks are taken in one order: open and close, the
+   shell there is, the numbers, a shell's process), and what was left of it is said on the
+   standard error as closing says it (check 8).
    **A shell is one generation in the document too**: the open's reply, each read, the input
    waiting to be written and the terminal's replies (check 7) belong to the shell they were
    made for, and what arrives for another is dropped. Its number is nobody's once it is
@@ -369,10 +385,14 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
    view as commands' arguments and replies. **The output is read as it is drawn**: the
    document reads (`pty_read`, raw bytes, empty at the end) and reads again only once
    xterm.js has parsed what the last read gave (its write's callback), and the client keeps
-   at most 256 KiB of output not yet read, reading the terminal no further until the
-   document has taken it, so a shell printing fast waits for the pane rather than filling
-   memory. A read that fails ends that shell with a line saying why, in the pane, and the
-   next key opens a new one; nothing stalls without a word.
+   at most 256 KiB of output not yet read (a read of the terminal is kept only once it fits
+   with what is kept), reading the terminal no further until the document has taken it, so
+   a shell printing fast waits for the pane rather than filling memory. A read that fails
+   (the document's, or the client's of the terminal: not the terminal's ordinary hang-up,
+   which is its end) ends that shell with a line saying why, in the pane, and the next key
+   opens a new one; nothing stalls without a word. Input or a size the client refuses is
+   said in the pane the same way ("not sent to the shell"), and what waited behind it is
+   dropped with it.
 6. **The shell's environment is the client's own with every `WORKRIVER_*` removed**, and
    nothing of workriver's added: no token, no `WORKRIVER_USER`, no marker, whatever the client
    was started with and whatever it gives the core's commands (section 3). **What the client
@@ -403,7 +423,7 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
    | An address in plain text | Text: the add-on that detects addresses is not loaded |
    | OSC 0, 1, 2 (a title) | Off: taken the same way; the document's title and the window's stay the client's |
    | CSI `t` (window operations and reports) | Off: xterm.js's `windowOptions` are left at their default, all off |
-   | What the terminal answers by itself (a report a program asks for, a focus report) | Sent only to the running shell whose output asked, and only these, the least a shell's line editor and a full-screen editor need: the cursor's position (`CSI 6 n`, its answer `CSI row ; col R`) and the device's attributes, primary and secondary (`CSI c`, `CSI > c`). Everything else xterm.js would answer (the device's status, `CSI ? 6 n`, a mode's state, a setting's, a colour's, a focus report) is dropped. **Nothing the terminal makes by itself opens a shell**: only the user's input does (xterm.js tells the user's input from its own by its core's event fired before the data; were that event gone, nothing would count as the user's and no shell would open) |
+   | What the terminal answers by itself (a report a program asks for, a focus report) | Sent only to the running shell whose output asked, and only these, the least a shell's line editor and a full-screen editor need: the cursor's position (`CSI 6 n`, its answer `CSI row ; col R`) and the device's attributes, primary and secondary (`CSI c`, `CSI > c`). Everything else xterm.js would answer (the device's status, `CSI ? 6 n`, a mode's state, a setting's, a colour's, a focus report) is dropped. They go **the user's input's way**, in order with it, one write at a time, and **at most 1 KiB of them waits** (a reply is a few bytes): beyond that the shell is taking no input, and a reply is dropped, never kept without bound. **Nothing the terminal makes by itself opens a shell**: only the user's input does. xterm.js tells the user's input from its own by its core's event fired before the data; its mouse reports in binary form never carry that event, and are the user's only while the event is there. Were that event gone, nothing typed and no mouse report would count as the user's, and none would reach or open a shell; the paste is the document's own (WebKit's paste event, the user's Paste, below) and still would |
    | A bell | Nothing: xterm.js makes no sound, and nothing listens to its bell |
    | Copy | Only the user's: the system's Copy (⌘C, the menu's Edit ▸ Copy) makes WebKit's copy event, and xterm.js puts the selection on it. The document never writes the clipboard itself |
    | Paste | Only the user's: the system's Paste (⌘V, Edit ▸ Paste) makes WebKit's paste event with the clipboard's text. The document takes that event before xterm.js does, and it makes no paste of its own anywhere, nor reads the clipboard (a script can make a paste event, but no script of this document does, and no other script runs in it). It sends the text as typed (line ends as returns), **bracketed** (`ESC [200~` … `ESC [201~`) when the program asked for it (zsh does at its prompt), **the marks being its own**: every `ESC [200~` and `ESC [201~` in the pasted text is taken out first, again until none is left, so that nothing pasted ends the paste early and is run as typed. A paste of any size is written in pieces of at most 16 KiB, in order, one write at a time |
@@ -423,7 +443,8 @@ It holds as these checks, each a test of C2 on the packaged application (page.md
    copy hangs nobody up. A job that handles the hang-up to clean up is given the bound to
    finish. When something is still there after all that (a process that left the foreground
    and still holds the terminal), the client says so on its standard error, and closing
-   answers the document what is left. Collapsing the pane (its button, the menu item, the
+   answers the document what is left (`{shell, terminal}`), which the pane says (the shell
+   still running after it was killed; a program of it still holding its terminal). Collapsing the pane (its button, the menu item, the
    key) keeps the shell. **What survives is only what the user detached on purpose**: a
    job sent to the background and `disown`ed, or in a session of its own, and what runs on
    the far side of an `ssh`; a `nohup` job left in the foreground is ended after the bound
@@ -463,7 +484,10 @@ WebKit after the press, so the test drags with the document's own pointer events
 
 **The pane** (section 2, decision 146): the `terminal` document holds the bar (the button
 that opens and collapses it, and, open, a button that maximizes it and back and one that
-closes it), and the handle on its top edge. Dragged, the height follows the mouse by the
+closes it), and the handle on its top edge. **From the close button's click until the pane
+is collapsed nothing opens a shell**: the frame an opening pane scheduled to start one does
+nothing after a close, and a key typed while the close waits for the last output to be drawn
+opens nothing; the user opens the pane again for a new shell. Dragged, the height follows the mouse by the
 screen's coordinates (the view itself moves as it grows), asked once a frame, and the pane
 ends where the last move put it. The client clamps what is asked: an open pane is at least
 the bar and leaves the page's document at least 120 points **seen**; the view at the
