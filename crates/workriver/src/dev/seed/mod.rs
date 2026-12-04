@@ -251,7 +251,10 @@ pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
     workriver_unit::seeded::start(seed, at);
     // The directory and its machine (the seed's first id), held until the run ends: no daemon
     // opens it meanwhile.
-    let result = super::claim(data).and_then(|claim| generate(data, claim.me.clone(), p, seed, at));
+    let result = super::claim(data).and_then(|claim| {
+        claim.seeded(data)?;
+        generate(data, claim.me.clone(), p, seed, at)
+    });
     workriver_unit::seeded::stop();
     let (p, files, rows, counted, spent) = result?;
     let bytes = ["workriver.sqlite", "workriver.sqlite-wal"].iter().filter_map(|f| std::fs::metadata(data.join(f)).ok()).map(|m| m.len()).sum();

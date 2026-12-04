@@ -37,10 +37,11 @@ fn free_port() -> u16 {
     }
 }
 
-/// A `serve` process, held from its spawn: dropping it kills it, and once it served (or while
-/// it still runs) ends its sidecars and harnesses first (the end file) and waits until no
-/// process of its data directory is left and its port is free. One that ended by itself (a
-/// refused start) is only reaped: the end file would end another daemon's agents.
+/// A `serve` process, held from its spawn: dropping it ends and reaps it, and never panics;
+/// once it served (or while it still runs) its sidecars and harnesses are ended first (the end
+/// file) and waited for, with its port. One that ended by itself (a refused start) is only
+/// reaped: the end file would end another daemon's agents. [`Serve::end`] is the same, and
+/// fails when anything is left.
 struct Serve {
     child: Child,
     data: PathBuf,
@@ -48,6 +49,7 @@ struct Serve {
     /// What it wrote to stderr, beside the data directory.
     log: PathBuf,
     serving: bool,
+    stopped: bool,
 }
 
 impl Serve {
@@ -68,7 +70,7 @@ impl Serve {
     /// child from its spawn: a deadline missed is a panic that still ends it.
     fn spawn(mut cmd: Command, data: &Path, port: u16, log: &Path, deadline: Duration) -> Result<Serve, String> {
         let child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(log).unwrap()).spawn().unwrap();
-        let mut s = Serve { child, data: data.to_path_buf(), port, log: log.to_path_buf(), serving: false };
+        let mut s = Serve { child, data: data.to_path_buf(), port, log: log.to_path_buf(), serving: false, stopped: false };
         let out = BufReader::new(s.child.stdout.take().unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -98,21 +100,60 @@ impl Serve {
     }
 }
 
-impl Drop for Serve {
-    fn drop(&mut self) {
-        let running = matches!(self.child.try_wait(), Ok(None));
-        if !(self.serving || running) {
-            return;
+impl Serve {
+    /// Ends it, as dropping it does, and fails when a process of its directory is left or its
+    /// port still listens.
+    fn end(mut self) {
+        if let Err(e) = self.stop() {
+            panic!("{e}");
         }
-        std::fs::write(workriver::dev::end_file(&self.data), b"").unwrap();
+    }
+
+    /// Ends and reaps the child, whatever else fails; once it served (or while it still runs)
+    /// ends its sidecars and harnesses first (the end file) and waits for them and its port.
+    /// What is left, or a listing that failed, is the error; it never panics. Run again, it
+    /// does nothing.
+    fn stop(&mut self) -> Result<(), String> {
+        if self.stopped {
+            return Ok(());
+        }
+        self.stopped = true;
+        let running = matches!(self.child.try_wait(), Ok(None));
+        let end = workriver::dev::end_file(&self.data);
+        if self.serving || running {
+            // A directory that is not there has no sidecar to end: not an error here.
+            let _ = std::fs::write(&end, b"");
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !left(&self.data).is_empty() || (self.port != 0 && listens(self.port)) {
-            assert!(Instant::now() < deadline, "left after serve: {:?}, listening on {}: {}", left(&self.data), self.port, listens(self.port));
-            std::thread::sleep(Duration::from_millis(50));
+        if !(self.serving || running) {
+            return Ok(());
         }
-        let _ = std::fs::remove_file(workriver::dev::end_file(&self.data));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let r = loop {
+            let left = match listing(&self.data) {
+                Ok(left) => left,
+                Err(e) => break Err(e),
+            };
+            let open = self.port != 0 && listens(self.port);
+            if left.is_empty() && !open {
+                break Ok(());
+            }
+            if Instant::now() >= deadline {
+                break Err(format!("left after serve: {left:?}, listening on {}: {open}", self.port));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let _ = std::fs::remove_file(&end);
+        r
+    }
+}
+
+impl Drop for Serve {
+    fn drop(&mut self) {
+        if let Err(e) = self.stop() {
+            eprintln!("serve on {}: {e}", self.data.display());
+        }
     }
 }
 
@@ -120,11 +161,18 @@ impl Drop for Serve {
 /// directory, a harness its end file): what a stopped daemon must not leave. A listing that
 /// fails is a failure, never an empty list.
 fn left(data: &Path) -> Vec<String> {
-    let out = Command::new("ps").args(["-E", "-axww", "-o", "pid=,command="]).output().unwrap();
-    assert!(out.status.success() && !out.stdout.is_empty(), "the processes cannot be listed: {} {}", out.status, String::from_utf8_lossy(&out.stderr));
+    listing(data).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`left`], or why the processes could not be listed.
+fn listing(data: &Path) -> Result<Vec<String>, String> {
+    let out = Command::new("ps").args(["-E", "-axww", "-o", "pid=,command="]).output().map_err(|e| format!("ps cannot run: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err(format!("the processes cannot be listed: {} {}", out.status, String::from_utf8_lossy(&out.stderr)));
+    }
     let me = std::process::id().to_string();
     let needle = data.display().to_string();
-    String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.contains(&needle) && !l.contains(" ps ") && l.split_whitespace().next() != Some(me.as_str())).map(|l| l.chars().take(200).collect()).collect()
+    Ok(String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.contains(&needle) && !l.contains(" ps ") && l.split_whitespace().next() != Some(me.as_str())).map(|l| l.chars().take(200).collect()).collect())
 }
 
 fn listens(port: u16) -> bool {
@@ -178,16 +226,16 @@ fn serve_holds_the_data_directory_and_a_second_serve_is_refused() {
     assert!(second.contains("another daemon"), "{second}");
     // The first still serves.
     assert!(first.child.id() > 0 && listens(first.port));
-    drop(first);
+    first.end();
     // Once it is stopped, the directory can be served again.
-    drop(Serve::start(&data).unwrap());
+    Serve::start(&data).unwrap().end();
 }
 
 #[test]
 fn a_new_directory_takes_the_page_machines_role() {
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
-    drop(Serve::start(&data).unwrap());
+    Serve::start(&data).unwrap().end();
     let hub = {
         let (me, b) = open(&data);
         let hub = b.read(|v| projects::newest_hub(&b, v)).unwrap().expect("the page machine's role is taken");
@@ -196,7 +244,7 @@ fn a_new_directory_takes_the_page_machines_role() {
         hub
     };
     // Served again, it keeps the role: no second claim.
-    drop(Serve::start(&data).unwrap());
+    Serve::start(&data).unwrap().end();
     let (_, b) = open(&data);
     let again = b.read(|v| projects::newest_hub(&b, v)).unwrap().unwrap();
     assert_eq!((again.id, again.n), (hub.id, hub.n));
@@ -238,7 +286,7 @@ fn manager_up(data: &Path, serve: &Serve) -> String {
 fn a_fake_agent_starts_and_its_sidecar_connects() {
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
-    drop(Serve::start(&data).unwrap());
+    Serve::start(&data).unwrap().end();
     add_project(&data);
     let serve = Serve::start(&data).unwrap();
     let id = manager_up(&data, &serve);
@@ -246,7 +294,7 @@ fn a_fake_agent_starts_and_its_sidecar_connects() {
     let output = data.join("agents").join(&id).join("output.sqlite");
     let states: i64 = rusqlite::Connection::open_with_flags(&output, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap().query_row("SELECT COUNT(*) FROM event WHERE kind = 'state'", [], |r| r.get(0)).unwrap();
     assert!(states > 0, "no state in {}", output.display());
-    drop(serve);
+    serve.end();
     assert!(left(&data).is_empty());
 }
 
@@ -254,7 +302,7 @@ fn a_fake_agent_starts_and_its_sidecar_connects() {
 fn serve_on_port_0_tells_its_sidecars_the_port_it_took() {
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
-    drop(Serve::start(&data).unwrap());
+    Serve::start(&data).unwrap().end();
     add_project(&data);
     let serve = Serve::on(&data, 0, &[]).unwrap();
     assert!(serve.port != 0 && listens(serve.port));
@@ -268,10 +316,10 @@ fn serve_on_port_0_tells_its_sidecars_the_port_it_took() {
 fn a_start_that_loses_the_directory_changes_nothing_in_it() {
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
-    // A first start that holds the directory and has not named its machine yet.
+    // The directory's lock held, as a daemon holds it, and no machine named yet.
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
-    let held = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(data.join("machine")).unwrap();
+    let held = std::fs::File::options().write(true).create(true).truncate(false).open(data.join("lock")).unwrap();
     held.try_lock().unwrap();
     let names = || -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -282,30 +330,61 @@ fn a_start_that_loses_the_directory_changes_nothing_in_it() {
     assert!(refused.contains("another daemon"), "{refused}");
     let out = Command::new(EXE).args(["seed", "--data"]).arg(&data).args(["--profile", "demo"]).output().unwrap();
     assert!(!out.status.success());
-    // Nothing written: no store, no lock, no machine named.
-    assert_eq!(names(), vec!["machine".to_string()]);
-    assert_eq!(std::fs::read_to_string(data.join("machine")).unwrap(), "");
+    // Nothing written: no store, no machine named.
+    assert_eq!(names(), vec!["lock".to_string()]);
     // Let go, the directory is served, and its machine named once.
     drop(held);
-    drop(Serve::start(&data).unwrap());
+    Serve::start(&data).unwrap().end();
     let me = workriver::dev::machine_of(&data).unwrap().expect("named");
-    drop(Serve::start(&data).unwrap());
+    Serve::start(&data).unwrap().end();
     assert_eq!(workriver::dev::machine_of(&data).unwrap(), Some(me));
 }
 
 #[test]
-fn a_serve_that_never_says_it_serves_is_ended_by_its_guard() {
+fn a_seeded_directory_moved_elsewhere_is_refused_with_one_line() {
     let tmp = TempDir::new().unwrap();
-    let data = tmp.path().join("quiet");
-    std::fs::create_dir(&data).unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let moved = tmp.path().join("moved");
+    std::fs::rename(&data, &moved).unwrap();
+    // What the directory holds, each file with its size and time.
+    let held = || -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut v: Vec<_> = std::fs::read_dir(&moved).unwrap().map(|e| e.unwrap()).map(|e| { let m = e.metadata().unwrap(); (e.file_name().to_string_lossy().into_owned(), m.len(), m.modified().unwrap()) }).collect();
+        v.sort();
+        v
+    };
+    let before = held();
+    let port = free_port();
+    let refused = Serve::on(&moved, port, &[]).err().expect("a moved seeded directory is refused");
+    let line = refused.lines().filter(|l| l.contains("was seeded at")).collect::<Vec<_>>();
+    assert_eq!(line.len(), 1, "{refused}");
+    let made = std::fs::canonicalize(tmp.path()).unwrap().join("demo");
+    assert!(line[0].contains(&made.display().to_string()) && line[0].contains("used where it was made"), "{refused}");
+    // Nothing started, nothing listening, nothing written.
+    assert!(left(&moved).is_empty() && !listens(port));
+    assert_eq!(held(), before);
+    // Back where it was made, it serves.
+    std::fs::rename(&moved, &data).unwrap();
+    Serve::start(&data).unwrap().end();
+}
+
+#[test]
+fn a_serve_that_never_says_it_serves_is_ended_by_its_guard() {
     // A child that lives and says nothing; its environment names the directory, as a
-    // daemon's children's do.
-    let mut cmd = Command::new("/bin/sleep");
-    cmd.arg("30").env("QUIET_DATA", &data);
-    let log = tmp.path().join("quiet.log");
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, 0, &log, Duration::from_millis(300)).map(|_| ())));
-    assert!(r.is_err(), "the deadline is a failure");
-    assert!(left(&data).is_empty(), "{:?}", left(&data));
+    // daemon's children's do. Once with the directory there, once before it is made.
+    for made in [true, false] {
+        let tmp = TempDir::new().unwrap();
+        let data = tmp.path().join("quiet");
+        if made {
+            std::fs::create_dir(&data).unwrap();
+        }
+        let mut cmd = Command::new("/bin/sleep");
+        cmd.arg("30").env("QUIET_DATA", &data);
+        let log = tmp.path().join("quiet.log");
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, 0, &log, Duration::from_millis(300)).map(|_| ())));
+        assert!(r.is_err(), "the deadline is a failure");
+        assert!(left(&data).is_empty(), "made {made}: {:?}", left(&data));
+    }
 }
 
 #[test]
@@ -716,7 +795,7 @@ fn the_store_opens_what_seed_wrote() {
     let serve = Serve::start(&data).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     assert!(listens(serve.port));
-    drop(serve);
+    serve.end();
 }
 
 /// `seed` with the file mode mask `mask` in its process.
@@ -824,7 +903,7 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         assert!(!log.contains("WARN") && !log.contains("ERROR"), "mask {mask:o}:\n{log}");
         // The daemon, and a sidecar and a harness for each of the four agents it started.
         assert_eq!(left(&data).len(), 9, "{:?}", left(&data));
-        drop(serve);
+        serve.end();
     }
 }
 

@@ -10,7 +10,7 @@ pub mod stand;
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -45,37 +45,74 @@ pub fn schema() -> Schema {
 /// made for and opens for no other.
 const MACHINE: &str = "machine";
 
-/// A data directory's machine, held: the file that names it is locked for as long as this
-/// lives, so a second `serve` or `seed` on the directory is refused before it changes
-/// anything in it.
+/// The data directory's lock, the one `node` takes (`<data>/lock`): whoever holds it may
+/// change the directory.
+const LOCK: &str = "lock";
+
+/// The file in a seeded data directory that names the directory it was made at: its records
+/// name places under it.
+const SEEDED: &str = "seeded";
+
+/// A data directory held: its lock, and its machine, read or named under it. Dropped, the
+/// lock is let go (`serve` lets it go just before `node` takes it).
 pub struct Claim {
     pub me: MachineId,
-    _file: File,
+    _lock: File,
 }
 
-/// Takes the data directory `data` (made private if it is not there) and its machine: the
-/// one its file names, or a new one, written under the file's lock. A directory another
-/// `serve` or `seed` holds is refused with nothing written.
+impl Claim {
+    /// Records that the directory, at `at`, was made by `seed` (under the lock held).
+    pub fn seeded(&self, data: &Path) -> anyhow::Result<()> {
+        let at = std::fs::canonicalize(data).with_context(|| format!("{} cannot be named", data.display()))?;
+        publish(&data.join(SEEDED), at.as_os_str().as_encoded_bytes())
+    }
+}
+
+/// Writes `bytes` as the file `path`, whole or not at all: a file beside it, then renamed.
+fn publish(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let tmp = path.with_extension("new");
+    let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).with_context(|| format!("{} cannot be made", tmp.display()))?;
+    f.write_all(bytes).and_then(|()| f.sync_all()).with_context(|| format!("{} cannot be written", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("{} cannot be written", path.display()))
+}
+
+/// Takes the data directory `data` (made private if it is not there) under its lock, and its
+/// machine: the one it names, or a new one, named under the lock. A directory whose lock
+/// another daemon or `seed` holds is refused with nothing written.
 pub fn claim(data: &Path) -> anyhow::Result<Claim> {
     workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow::anyhow!("the data directory: {e}"))?;
-    let path = data.join(MACHINE);
-    let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&path).with_context(|| format!("{} cannot be opened", path.display()))?;
-    match file.try_lock() {
+    // Opened as `node` opens it.
+    let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(data.join(LOCK)).context("the data directory's lock cannot be opened")?;
+    match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => anyhow::bail!("another daemon runs on {} (or a seed writes it)", data.display()),
-        Err(TryLockError::Error(e)) => return Err(e).with_context(|| format!("{} cannot be locked", path.display())),
+        Err(TryLockError::Error(e)) => return Err(e).context("the data directory's lock cannot be taken"),
     }
-    let mut text = String::new();
-    file.read_to_string(&mut text).with_context(|| format!("{} cannot be read", path.display()))?;
-    let me = if text.trim().is_empty() {
-        // Empty: made by this claim, or by one that ended before it wrote.
-        let me = MachineId::parse(&workriver_unit::new_id()).expect("a new UUIDv7 is a machine id");
-        file.set_len(0).and_then(|()| file.write_all(me.as_str().as_bytes())).and_then(|()| file.sync_all()).with_context(|| format!("{} cannot be written", path.display()))?;
-        me
-    } else {
-        MachineId::parse(text.trim()).map_err(|e| anyhow::anyhow!("{} does not name a machine: {e}", path.display()))?
+    let me = match machine_of(data)? {
+        Some(me) => me,
+        None => {
+            let me = MachineId::parse(&workriver_unit::new_id()).expect("a new UUIDv7 is a machine id");
+            publish(&data.join(MACHINE), me.as_str().as_bytes())?;
+            me
+        }
     };
-    Ok(Claim { me, _file: file })
+    Ok(Claim { me, _lock: lock })
+}
+
+/// Refuses a seeded data directory that is not where it was made: its records name places
+/// under that directory, and nothing would start there. One line, before anything is changed
+/// or started.
+pub fn where_seeded(data: &Path) -> anyhow::Result<()> {
+    let made = match std::fs::read(data.join(SEEDED)) {
+        Ok(bytes) => PathBuf::from(std::ffi::OsString::from(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("{} cannot be read", data.join(SEEDED).display())),
+    };
+    let here = std::fs::canonicalize(data).with_context(|| format!("{} cannot be named", data.display()))?;
+    if std::fs::canonicalize(&made).ok().as_ref() != Some(&here) {
+        anyhow::bail!("{} was seeded at {}, and a seeded directory is used where it was made: seed it again here, or move it back", data.display(), made.display());
+    }
+    Ok(())
 }
 
 /// The machine the data directory `data` names, read without its lock (a stopped

@@ -26,10 +26,9 @@ fn here(me: &crate::ids::MachineId, remembered: &Remembered, service_runs: bool)
     Here { me: me.clone(), service_runs, remembered: Box::new(move |_| Ok(r.lock().unwrap_or_else(PoisonError::into_inner).clone())) }
 }
 
-/// A daemon of the development build, started, with its data directory's claim.
+/// A daemon of the development build, started.
 pub struct Served {
     pub node: Node,
-    _claim: super::Claim,
 }
 
 /// The port to serve on: `port`, or for 0 one the system gives now. The sidecars are told the
@@ -44,13 +43,15 @@ fn port_of(port: u16) -> anyhow::Result<u16> {
     Ok(l.local_addr()?.port())
 }
 
-/// The daemon put together on `data`, not started, and the directory's claim, which must
-/// live as long as it: [`start`] is this and its start.
-pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Claim)> {
+/// The daemon put together on `data`, not started: [`start`] is this and its start. A seeded
+/// directory that is not where it was made is refused first.
+pub fn open(data: &Path, port: u16) -> anyhow::Result<Opened> {
     // The directory, made private if it is not there, and its machine, under its lock.
     let data = &std::path::absolute(data).with_context(|| format!("{} cannot be made absolute", data.display()))?;
-    let claim = super::claim(data)?;
-    let me = claim.me.clone();
+    super::where_seeded(data)?;
+    // Its machine, named under its lock, which is let go just before `node` takes it: a
+    // start that loses changes nothing in the directory.
+    let me = super::claim(data)?.me;
     let port = port_of(port)?;
     let exe = std::env::current_exe().context("this executable cannot be named")?;
     let settings = super::sidecar_settings(data, port, &exe);
@@ -90,11 +91,10 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Claim)> {
     for p in projects {
         super::places(data, &p.id)?;
     }
-    Ok((opened, claim))
+    Ok(opened)
 }
 
 /// [`open`], then started: the consumer's thread and the listener.
 pub fn start(data: &Path, port: u16) -> anyhow::Result<Served> {
-    let (opened, claim) = open(data, port)?;
-    Ok(Served { node: opened.start()?, _claim: claim })
+    Ok(Served { node: open(data, port)?.start()? })
 }

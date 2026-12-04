@@ -7,6 +7,12 @@
 //!
 //! # After `serve`
 //!
+//! A seeded directory is used where it was made: its records name the agents' places under
+//! it, as the product's records name places by their whole path. `seed` writes the directory
+//! it made into it (`seeded`), and `serve` on a seeded directory that is no longer there
+//! refuses to start, in one line, before it changes or starts anything: seed again where it
+//! is, or move it back.
+//!
 //! A seeded directory is a daemon's directory after it stopped: the agents of the live
 //! intents and the managers are as their daemon left them, and none of their processes runs.
 //! `serve` on it does what the product does at a start (runtime.md 12.7): it observes each
