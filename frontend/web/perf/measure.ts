@@ -6,9 +6,8 @@ import { BINARY, daemon, endAgents, endChild, freePort, type Daemon } from '../e
 
 export const OUT = resolve(import.meta.dirname, '../../../.local/perf')
 
-/** The daemon to measure: PERF_DATA served as it is, or a copy of `small`; `stop` ends all it started. */
-export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string }> {
-  const data = process.env.PERF_DATA
+/** The daemon to measure: `data` (PERF_DATA) served as it is, or a copy of `small`; `stop` ends all it started. */
+export async function target(data = process.env.PERF_DATA): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string }> {
   if (!data) {
     const d = await daemon('small')
     return { d, stop: d.stop, data: 'small (seed 1)' }
@@ -22,12 +21,8 @@ export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'a
   mkdirSync(OUT, { recursive: true })
   const log = openSync(join(OUT, 'serve.log'), 'a')
   const child = spawn(binary, ['serve', '--data', data, '--port', String(port)], { env, stdio: ['ignore', log, log] })
-  // The daemon and every host it started for the data's agents (they outlive it by design),
-  // each waited for: at the end, and when the start fails.
-  const stop = async () => {
-    await endChild(child)
-    await endAgents(data)
-  }
+  // A start that fails, or is refused (another daemon serves `data`), ends its own process
+  // alone: the directory, and the agents there, are not this run's.
   try {
     const end = Date.now() + 120_000
     for (;;) {
@@ -36,8 +31,14 @@ export async function target(): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'a
       await new Promise(r => setTimeout(r, 200))
     }
   } catch (e) {
-    await stop()
+    await endChild(child)
     throw e
+  }
+  // The daemon seen serving, and every host it started for the data's agents (they outlive
+  // it by design), each waited for.
+  const stop = async () => {
+    await endChild(child)
+    await endAgents(data)
   }
   const code = () => execFileSync(binary, ['open', '--data', data, '--print'], { env, encoding: 'utf8' }).trim()
   let token: string | null = null

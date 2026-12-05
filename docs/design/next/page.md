@@ -836,7 +836,8 @@ conversation stays the one that was open.
   goes on is kept, and read once a page reaches the newest.
 - **When a page comes above**, its rows have their real heights before they are put above
   the view: they are drawn first, hidden, inside the list's scroller above its rows (the same
-  layout, so the same width, fractions and scrollbar included), measured, and given to the
+  layout, so the same width, fractions and scrollbar included), measured once (once their
+  heights exist they are neither drawn there nor measured again), and given to the
   virtual list with those heights before its first index goes down, which moves the view by
   their sum. So nothing in the view moves when
   the page comes or when its rows are drawn, whether the reader is still or moving the view,

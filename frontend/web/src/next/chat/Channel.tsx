@@ -73,7 +73,8 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
   // and scrollbar included), and measured; then given to the virtual list (`heightEstimates`)
   // while its first index is still the old one, and only then put above by a lower first
   // index, which takes them (patches/README.md). So nothing in the view moves when they are
-  // drawn, and the list moves the view by their sum alone, whoever else moves it.
+  // drawn, and the list moves the view by their sum alone, whoever else moves it. They are
+  // drawn hidden and measured once: once their heights exist, they are not drawn there again.
   const given = useRef(held)
   const [above, setAbove] = useState<{ of: Held; heights: number[]; put: boolean }>()
   const known = above?.of === held ? above : undefined
@@ -127,7 +128,7 @@ function List({ held, at, older, onward }: { held: Held; at?: string; older: (fi
         firstItemIndex={shown.first}
         heightEstimates={known?.heights}
         components={{ Header: Measure }}
-        context={{ of: held, coming, at, took }}
+        context={{ of: held, coming: known ? [] : coming, at, took }}
         initialTopMostItemIndex={jumped >= 0 ? { index: jumped, align: 'center' } : { index: items.length - 1, align: 'end' }}
         alignToBottom
         // A row's height before it is measured: given, the list skips its probe drawing (measured

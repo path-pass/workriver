@@ -54,7 +54,7 @@ export interface Daemon {
 }
 
 /** The instance locks of `data`'s agents (`<data>/agents/<id>/lock`). */
-function locks(data: string): string[] {
+export function locks(data: string): string[] {
   const dir = join(data, 'agents')
   let ids: string[]
   try {
@@ -71,7 +71,7 @@ function locks(data: string): string[] {
  * waiting), by a short perl that lets it go at once; whatever is written in it does not count.
  * A lock that is not there is not held; a try that cannot be made throws.
  */
-function held(lock: string): boolean {
+export function held(lock: string): boolean {
   const tried = spawnSync('perl', ['-MFcntl=:flock', '-e', 'open(my $f, "<", $ARGV[0]) or exit($!{ENOENT} ? 0 : 3); exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)', lock], { encoding: 'utf8' })
   if (tried.status === 0) return false
   if (tried.status === 1) return true
@@ -79,21 +79,24 @@ function held(lock: string): boolean {
 }
 
 /**
- * Ends the hosts of `data`'s agents after their daemon stopped (they outlive it by design):
- * with no signal, by the development build's end file (`<data>/end`, which every host it
- * started watches and ends at, its harness with it), then every agent's lock tried until all
- * are free, up to 15 s. A lock still held then throws, naming it, and nothing of `data` is
- * removed.
+ * Ends the hosts of `data`'s agents after their daemon stopped (they outlive it by design),
+ * only for a daemon this run started and saw serve: with no signal, by the development build's
+ * end file (`<data>/end`, which every host it started watches and ends at, its harness with
+ * it), then every agent's lock tried until all are free, up to 15 s. The end file is the
+ * stop's own: removed once every lock was taken and let go, so that the next daemon's hosts on
+ * `data` live. A lock still held then throws, naming it, and nothing of `data` is removed.
  */
 export async function endAgents(data: string) {
   const all = locks(data)
   if (all.length === 0) return
-  writeFileSync(join(data, 'end'), '')
+  const file = join(data, 'end')
+  writeFileSync(file, '')
   const left = () => all.filter(held)
   const end = Date.now() + 15_000
   while (left().length > 0 && Date.now() < end) await new Promise(r => setTimeout(r, 100))
   const still = left()
   if (still.length > 0) throw new Error(`instance locks still held after the stop; ${data} is kept:\n${still.join('\n')}`)
+  rmSync(file)
 }
 
 /** Ends `child` (SIGTERM, then SIGKILL after 10 s) and waits for its exit. */

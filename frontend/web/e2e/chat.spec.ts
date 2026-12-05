@@ -214,6 +214,34 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
   expect(r.worst, 'the most a row moved in a frame by anything but the reader').toBeLessThanOrEqual(1)
 })
 
+test('a_page_put_above_is_drawn_hidden_and_measured_once', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  await signedIn(page, d)
+  // Every measurement of a row drawn hidden (a message outside the list's own rows), counted.
+  await page.addInitScript(() => {
+    const w = window as unknown as { hidden: number }
+    w.hidden = 0
+    const own = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.hasAttribute('data-message') && this.closest('[aria-hidden="true"]') && !this.closest('[data-index]')) w.hidden++
+      return own.call(this)
+    }
+  })
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-count', '50')
+  await settled(page)
+  expect(await page.evaluate(() => (window as unknown as { hidden: number }).hidden)).toBe(0)
+  await list(page).locator('[data-virtuoso-scroller]').evaluate(e => (e.scrollTop = 0))
+  await expect(list(page)).toHaveAttribute('data-count', '100')
+  await page.evaluate(async () => {
+    for (let f = 0; f < 10; f++) await new Promise(ok => requestAnimationFrame(ok))
+  })
+  // Its 50 rows, each once: not again while its heights are given before it is put above.
+  expect(await page.evaluate(() => (window as unknown as { hidden: number }).hidden)).toBe(50)
+})
+
 test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
