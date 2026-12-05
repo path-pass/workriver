@@ -132,6 +132,8 @@ pub fn method(f: &Value) -> &str {
     f.get("method").and_then(Value::as_str).unwrap_or("")
 }
 
+/// The string at `p`; "" when the frame has none: "" is never an id, a method or a status a
+/// judge compares with, so a frame without the field names nothing.
 pub fn str_at<'a>(f: &'a Value, p: &str) -> &'a str {
     f.pointer(p).and_then(Value::as_str).unwrap_or("")
 }
@@ -155,7 +157,7 @@ impl<'a> Frames<'a> {
         let (i, f) = self.find(0, |f| f.get("method").is_none() && f.get("id") == Some(&Value::from(id)))?;
         Some((i, match f.get("error") {
             Some(e) => Err(e),
-            None => Ok(f.get("result").unwrap_or(&Value::Null)),
+            None => Ok(f.get("result").unwrap_or_else(|| broken(format!("a reply to {id} with neither result nor error")))),
         }))
     }
 

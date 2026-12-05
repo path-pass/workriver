@@ -179,7 +179,7 @@ const V0_174_0: &[Entry] = &[
     ("q3_question_answered", "Q3 control, interrupted with no answer: the further work did not run", Found, Checked),
     ("q3_question_answered", "Q3 a row of proof: text at the model, a frame in every answered run, absent from the control", NotFound, Checked),
     ("q4_question_answered_late", "Q4 (its Q2 run)", Unknown, Checked),
-    ("q4_question_answered_late", "Q4 answered after the turn completed", Unknown, Baseline),
+    ("q4_question_answered_late", "Q4 answered after the turn completed", Unknown, Checked),
     ("f0_question_feature_readable", "the feature's entry in the list", Found, Checked),
     ("f0_question_feature_readable", "F0 run 1 (file Some(true), None)", Found, Checked),
     ("f0_question_feature_readable", "F0 run 2 (file Some(false), None)", Found, Checked),

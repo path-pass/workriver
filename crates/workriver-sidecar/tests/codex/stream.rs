@@ -104,6 +104,7 @@ impl Call {
         let lists = self.body.get("tools").into_iter().chain(self.inputs().iter().filter(|i| i.get("type").and_then(Value::as_str) == Some("additional_tools")).filter_map(|i| i.get("tools")));
         for list in lists {
             for t in list.as_array().into_iter().flatten() {
+                // A tool without a name is offered as "", which names no tool a case asks about.
                 let name = t.get("name").and_then(Value::as_str).unwrap_or("");
                 match t.get("tools").and_then(Value::as_array) {
                     Some(sub) => out.extend(sub.iter().filter_map(|s| s.get("name").and_then(Value::as_str)).map(|s| format!("{name}/{s}"))),
@@ -170,8 +171,20 @@ impl Stream {
     }
 
     /// Every request the stream received, in order.
+    /// Every request the binary made of the model, whole. A body the judges could not read
+    /// (not JSON, no `input` list, a message whose content is not a list) fails the case:
+    /// read as no input it would be "the model was not told".
     pub fn calls(&self) -> Vec<Value> {
-        self.state.0.lock().unwrap().calls.clone()
+        let calls = self.state.0.lock().unwrap().calls.clone();
+        for (n, c) in calls.iter().enumerate() {
+            let Some(input) = c.get("input").and_then(Value::as_array) else {
+                super::point::broken(format!("model request {n}: no input list"));
+            };
+            if input.iter().any(|i| i.get("type").and_then(Value::as_str) == Some("message") && !i.get("content").is_some_and(Value::is_array)) {
+                super::point::broken(format!("model request {n}: a message whose content is not a list"));
+            }
+        }
+        calls
     }
 
     /// Waits until the stream has received `n` requests.

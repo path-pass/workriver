@@ -98,6 +98,9 @@ fn method(f: &Value) -> &str {
     f.get("method").and_then(Value::as_str).unwrap_or("")
 }
 
+/// The string at `p`; "" when the frame has none. Read of what the binary sent, not of a
+/// collection: "" is never an id, a method or a status a judge compares with, so a frame
+/// without the field names nothing (and is judged as the frame it is).
 fn str_at<'a>(f: &'a Value, p: &str) -> &'a str {
     f.pointer(p).and_then(Value::as_str).unwrap_or("")
 }
@@ -261,7 +264,7 @@ fn m1_handshake_start_resume(case: &Case) {
         if let Some((_, f)) = r.codex.request(m, STEP) {
             r.codex.answer(&f["id"], json!({"decision": "cancel"}));
         }
-        r.codex.turn_end(m, Some(&tid), STEP);
+        r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
         asks.push((experimental, tid, r.codex.close()));
     }
     for p in judge_m1(&hello, &starts, &resumes, &asks) {
@@ -334,7 +337,9 @@ fn asked(case: &Case, q: &stream::Queue, cfg: Config, extra: Value) -> (Run, Str
     (r, t, turn_id, m)
 }
 
-/// A file of the run's working directory, once it exists and is whole (written by rename).
+/// A file of the run's working directory, once it exists and is whole (written by rename). A
+/// read or parse that fails is tried again until `limit`; None then, and every caller fails
+/// the case on it.
 fn witness(h: &Home, name: &str, limit: Duration) -> Option<Value> {
     let p = h.work.join(name);
     codex::until(limit, || std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()))
@@ -350,7 +355,10 @@ fn witness_cmd(file: &str, gate: &str) -> String {
 fn witness_role(file: &str, gate: &str) -> i32 {
     let mut env = serde_json::Map::new();
     for n in ["CODEX_THREAD_ID", "WORKRIVER_AGENT", "WORKRIVER_TOKEN"] {
-        env.insert(n.into(), std::env::var(n).map(Value::String).unwrap_or(Value::Null));
+        // Unset is the measured value (null); a value that is not UTF-8 is no read: the
+        // witness then writes no report, and the case fails when it is not seen.
+        let v = std::env::var_os(n).map(|v| v.into_string().unwrap_or_else(|v| panic!("{n} not UTF-8: {v:?}")));
+        env.insert(n.into(), v.map(Value::String).unwrap_or(Value::Null));
     }
     // SAFETY: plain reads of this process's own ids.
     let (pid, ppid, pgid, sid) = unsafe { (libc::getpid(), libc::getppid(), libc::getpgid(0), libc::getsid(0)) };
@@ -368,10 +376,13 @@ fn witness_role(file: &str, gate: &str) -> i32 {
 /// complete read (null: unreadable or gone).
 fn system_read(pid: u32, names: &[&str]) -> Value {
     use workriver_sidecar::process::table::{Env, System, Table};
-    let row = System.row(pid).ok().flatten();
+    let row = System.row(pid).unwrap_or_else(|e| point::broken(format!("the system's table, process {pid}: {e}")));
     let env = System.env(pid, names);
+    // Unreadable and gone are the system's own answers: no values, which a judge reads as
+    // not seen (unknown), never as found or not found. A failed read fails the case.
     let values = match &env {
         Env::Values(v) => json!(v),
+        Env::Failed(e) => point::broken(format!("the system's read of process {pid}: {e}")),
         _ => Value::Null,
     };
     json!({"pid": pid, "row": row.map(|r| json!({"parent": r.parent, "group": r.group, "session": r.session, "name": r.name})), "env": format!("{env:?}"), "values": values})
@@ -383,7 +394,9 @@ fn sys_var(sys: &Value) -> Option<Option<String>> {
     sys["values"].as_array().map(|a| a.first().and_then(Value::as_str).map(str::to_string))
 }
 
-/// Whether `pid` is under `root` by the system's table (its parent chain reaches it).
+/// Whether `pid` is under `root` by the system's table (its parent chain reaches it). Read
+/// while `pid` is held alive (its witness waits on a gate), so every process of its chain is
+/// there: a row not found or not read fails the case; only the chain's top is "not under".
 fn under(pid: u32, root: u32) -> bool {
     use workriver_sidecar::process::table::{System, Table};
     let mut p = pid;
@@ -391,12 +404,14 @@ fn under(pid: u32, root: u32) -> bool {
         if p == root {
             return true;
         }
-        match System.row(p).ok().flatten() {
-            Some(r) if r.parent != 0 && r.parent != p => p = r.parent,
-            _ => return false,
+        match System.row(p) {
+            Ok(Some(r)) if r.parent != 0 && r.parent != p => p = r.parent,
+            Ok(Some(_)) => return false,
+            Ok(None) => point::broken(format!("process {p} of {pid}'s chain is not in the system's table while held")),
+            Err(e) => point::broken(format!("the system's table, process {p}: {e}")),
         }
     }
-    false
+    point::broken(format!("{pid}'s chain is longer than 64"))
 }
 
 // ---- M2 ---------------------------------------------------------------------------------
@@ -430,6 +445,7 @@ fn m2_turn_naming_and_join(case: &Case) {
     let a = turn(&mut r.codex, &t, "first", "act-m2-a");
     assert!(gate.wait_held(STEP), "the turn's request reaches the stream");
     let b = r.codex.send("turn/start", turn_params(&t, "second", "act-m2-b"));
+    // Its reply, a result or an error, is the binary's answer; the judge reads it from the frames.
     let _ = r.codex.reply_to(b, STEP).unwrap_or_else(|| point::broken("no reply to the second turn/start"));
     gate.release();
     r.codex.turn_end(m, Some(&a), STEP).unwrap_or_else(|| point::broken("the running turn did not end"));
@@ -577,7 +593,7 @@ fn m3_streamed_items(case: &Case) {
     r.codex.close();
     let turns = [&msg, &rs, &rs, &out, &patch, &pl];
     for ((kind, methods, of), (frames, turn_id)) in m3_kinds().into_iter().zip(turns) {
-        case.point(judge_streamed(kind, frames, turn_id.as_deref(), methods, of));
+        case.point(judge_streamed(kind, frames, turn_id, methods, of));
     }
 }
 
@@ -595,8 +611,8 @@ fn m3_kinds() -> [(&'static str, &'static [&'static str], Of); 6] {
     ]
 }
 
-/// One turn of M3: its frames, and its id (None: `turn/start` refused, the error in the frames).
-fn streamed_turn(r: &mut Run, t: &str, kind: &str, mode: Option<Value>) -> (Vec<Value>, Option<String>) {
+/// One turn of M3: its frames and its id. A refused `turn/start` fails the case.
+fn streamed_turn(r: &mut Run, t: &str, kind: &str, mode: Option<Value>) -> (Vec<Value>, String) {
     let m = r.codex.mark();
     let mut p = turn_params(t, kind, &format!("act-{}", kind.replace(' ', "-")));
     if let Some(mode) = mode {
@@ -604,21 +620,18 @@ fn streamed_turn(r: &mut Run, t: &str, kind: &str, mode: Option<Value>) -> (Vec<
     }
     let id = match r.codex.call("turn/start", p) {
         Ok(rep) => str_at(&rep, "/turn/id").to_string(),
-        Err(_) => return (r.codex.frames()[m..].to_vec(), None),
+        Err(e) => point::broken(format!("the {kind} turn/start: {e}")),
     };
     r.codex.turn_end(m, Some(&id), STEP).unwrap_or_else(|| point::broken(format!("the {kind} turn did not end")));
-    (r.codex.frames()[m..].to_vec(), Some(id))
+    (r.codex.frames()[m..].to_vec(), id)
 }
 
 /// A streamed item: its deltas (each with its text), the completed item they name, and that
 /// item holding every delta's bytes in their order. No delta of the kind in a turn that ended
 /// is "not triggered"; a delta without its text is a sign of another protocol: not found.
-fn judge_streamed(kind: &str, frames: &[Value], turn_id: Option<&str>, methods: &[&str], of: fn(&Value) -> String) -> Point {
+fn judge_streamed(kind: &str, frames: &[Value], turn_id: &str, methods: &[&str], of: fn(&Value) -> String) -> Point {
     let name = format!("{kind}: completed item holds its deltas byte for byte");
     let f = Frames(frames);
-    let Some(turn_id) = turn_id else {
-        return Point::new(name).trigger("the turn", Seen::No("turn/start refused".into())).part("-", Seen::NotSeen(String::new()));
-    };
     let deltas = f.all(0, |x| methods.contains(&method(x)));
     let trigger = match (deltas.is_empty(), f.turn_end(turn_id)) {
         (false, _) => Seen::Yes(format!("{} deltas", deltas.len())),
@@ -666,7 +679,7 @@ fn counter_m3() -> Vec<Counter> {
             v.push(turn_done("u1", "completed"));
             v
         };
-        let v = |f: Vec<Value>| judge_streamed(kind, &f, Some("u1"), methods, of).verdict();
+        let v = |f: Vec<Value>| judge_streamed(kind, &f, "u1", methods, of).verdict();
         let n = format!("{kind}: completed item holds its deltas byte for byte");
         let base = v(frames(vec![json!("ab"), json!("cd")], Some("abcd")));
         out.push(row("m3", &n, "the deltas without their text", base, v(frames(vec![Value::Null, Value::Null], Some("abcd"))), NotFound));
@@ -758,7 +771,7 @@ fn m5_codex_thread_id(case: &Case) {
         let sys = system_read(w["pid"].as_u64().unwrap() as u32, &["CODEX_THREAD_ID"]);
         case.rec.note("witness", json!({"self": w, "system": sys}));
         std::fs::write(r.home.work.join(&gate), "").unwrap();
-        r.codex.turn_end(m, Some(&tid), STEP);
+        r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
         case.point(judge_m5(label, &t, &w, &sys));
     }
     r.codex.close();
@@ -813,7 +826,8 @@ fn m6_process_id(case: &Case) {
             r.codex.answer(&req["id"], json!({"decision": "accept"}));
         }
         let w = witness(&r.home, &file, STEP).unwrap_or_else(|| point::broken("the witness did not report"));
-        let shell: u32 = std::fs::read_to_string(r.home.work.join(format!("{file}.shell"))).unwrap_or_default().split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let said = std::fs::read_to_string(r.home.work.join(format!("{file}.shell"))).unwrap_or_else(|e| point::broken(format!("run {n}: the shell's own id not read: {e}")));
+        let shell: u32 = said.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or_else(|| point::broken(format!("run {n}: the shell's own id unreadable: {said:?}")));
         let under_shell = under(shell, r.codex.pid);
         std::fs::write(r.home.work.join(&gate), "").unwrap();
         r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
@@ -931,8 +945,11 @@ fn m7_marker_on_an_mcp_server(case: &Case) {
     let cfg = json!({"config": {"mcp_servers.witness.env_vars": ["WORKRIVER_AGENT"]}});
     let seen = |label: &str, at: usize| {
         for (name, path, forwarded) in [("witness", &fwd, true), ("control", &ctl, false)] {
-            let rep = codex::until(STEP, || codex::mcp::reports(path).get(at).cloned());
-            let sys = rep.as_ref().map(|r| system_read(r["pid"].as_u64().unwrap() as u32, &["WORKRIVER_AGENT"]));
+            // A server that did not report its start within the bound is a run that could not
+            // collect (the judge's "no report" stays for its counter-frames only).
+            let rep = codex::until(STEP, || codex::mcp::reports(path).get(at).cloned()).unwrap_or_else(|| point::broken(format!("{name} ({label}): no report")));
+            let pid = rep["pid"].as_u64().unwrap_or_else(|| point::broken(format!("{name} ({label}): a report with no pid: {rep}"))) as u32;
+            let (rep, sys) = (Some(rep), Some(system_read(pid, &["WORKRIVER_AGENT"])));
             case.rec.note("mcp server", json!({"server": name, "label": label, "self": rep, "system": sys}));
             case.point(judge_m7(name, label, forwarded, rep.as_ref(), sys.as_ref()));
         }
@@ -941,7 +958,7 @@ fn m7_marker_on_an_mcp_server(case: &Case) {
     let t = thread_start(&mut c, thread_params(&home, "user", cfg.clone()));
     let m = c.mark();
     let tid = turn(&mut c, &t, "hello", "act-m7");
-    c.turn_end(m, Some(&tid), STEP);
+    c.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
     seen("start", 0);
     c.close();
     let mut c = start(case, &home, true, &env);
@@ -950,7 +967,7 @@ fn m7_marker_on_an_mcp_server(case: &Case) {
     c.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
     let m = c.mark();
     let tid = turn(&mut c, &t, "hello again", "act-m7-r");
-    c.turn_end(m, Some(&tid), STEP);
+    c.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
     seen("resume", 1);
     c.close();
 }
@@ -1009,6 +1026,7 @@ fn plain_text(s: &str) -> String {
 fn outputs_of(calls: &[Value], call_id: &str) -> Vec<String> {
     calls
         .iter()
+        // Every body has its input list: `Stream::calls` fails the case otherwise.
         .flat_map(|b| b["input"].as_array().cloned().unwrap_or_default())
         .filter(|i| i["type"].as_str().is_some_and(|t| t.ends_with("_output")) && i["call_id"] == call_id)
         .map(|i| match &i["output"] {
@@ -1041,16 +1059,20 @@ fn m8_error_replies(case: &Case) {
         let q = stream::Queue::new();
         q.call(call);
         let (mut r, _t, turn_id, m) = asked(case, &q, cfg, extra);
+        // No request within the bound: the turn must then end by itself, its end read; either
+        // way the turn's end is owed, or the case fails.
         let req = r.codex.request(m, STEP).map(|x| x.1);
         if let Some(req) = &req {
             match &reply {
                 Some(v) if method(req) == want => r.codex.answer(&req["id"], v.clone()),
                 _ => r.codex.answer_error(&req["id"], -32601, "not supported"),
             }
-            r.codex.turn_end(m, Some(&turn_id), STEP);
-            std::thread::sleep(WINDOW);
         }
+        r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        std::thread::sleep(WINDOW);
         let frames = r.codex.close();
+        // The MCP server's own faults (an answer it could not write or never got) fail the case.
+        codex::mcp::reports(&reports.path().join("r.jsonl"));
         let outputs = outputs_of(&r.stream.calls(), call_id);
         for p in judge_m8(label, want, &frames, &turn_id, req.as_ref(), &outputs) {
             case.point(p);
@@ -1136,7 +1158,9 @@ fn m9_two_approvals_at_once(case: &Case) {
     q.push(stream::items("resp_two", vec![stream::escalated("call_a", "/bin/echo a"), stream::escalated("call_b", "/bin/echo b")]));
     let (mut r, _t, turn_id, m) = asked(case, &q, Config::default(), json!({}));
     let first = r.codex.request(m, STEP).unwrap_or_else(|| point::broken("no request came"));
-    r.codex.request(first.0 + 1, WINDOW);
+    // The second request is waited for within the window only: not seen there, the judge's
+    // "both before either is answered" reads it as not seen (unknown), never as a verdict.
+    let _ = r.codex.request(first.0 + 1, WINDOW);
     // Everything before this place came before either answer.
     let answered_at = r.codex.mark();
     let reqs: Vec<Value> = r.codex.frames()[m..answered_at].iter().filter(|f| f.get("id").is_some() && !method(f).is_empty()).cloned().collect();
@@ -1149,7 +1173,7 @@ fn m9_two_approvals_at_once(case: &Case) {
             r.codex.answer(&s["id"], json!({"decision": "accept"}));
         }
     }
-    r.codex.turn_end(answered_at, Some(&turn_id), STEP);
+    r.codex.turn_end(answered_at, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
     std::thread::sleep(Duration::from_secs(2));
     let frames = r.codex.close();
     for p in judge_m9(&frames, m, answered_at, &turn_id) {
@@ -1279,7 +1303,7 @@ fn m12_usage_limit(case: &Case) {
     let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
     let m = r.codex.mark();
     let id = turn(&mut r.codex, &t, "hello", "act-m12");
-    r.codex.turn_end(m, Some(&id), STEP);
+    r.codex.turn_end(m, Some(&id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
     let read = r.codex.call("account/rateLimits/read", json!({}));
     let frames = r.codex.close();
     for p in judge_m12(&frames, m, &id, &read) {
@@ -1338,7 +1362,7 @@ fn m11_largest_frame(case: &Case) {
     r.codex.call("experimentalFeature/list", json!({"threadId": t})).unwrap_or_else(|e| point::broken(e));
     let m = r.codex.mark();
     let tid = turn(&mut r.codex, &t, "hello", "act-m11");
-    r.codex.turn_end(m, Some(&tid), STEP);
+    r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
     r.codex.close();
     let (bytes, what) = codex::LARGEST.lock().unwrap().clone();
     case.point(judge_m11(bytes, &what));
@@ -1386,9 +1410,28 @@ fn answered(case: &Case, call: impl Fn(&Home) -> Value, cfg: Config, extra: Valu
     c.answer(&req["id"], answer(&req));
     c.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
     std::thread::sleep(WINDOW);
-    let files = std::fs::read_dir(&home.work).unwrap().filter_map(Result::ok).filter(|e| e.path().is_file()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap_or_default())).collect();
+    let files = work_files(&home);
     let frames = c.close();
     Answer { frames, req, turn_id, files, calls: stream_.calls(), work: home.work_str() }
+}
+
+/// The files of the run's working directory and their contents. Every entry is read: an
+/// entry, a type or a file that cannot be read fails the case (a file missed is not a file
+/// not written).
+fn work_files(home: &Home) -> Vec<(String, String)> {
+    let dir = std::fs::read_dir(&home.work).unwrap_or_else(|e| point::broken(format!("the working directory: {e}")));
+    let mut out = Vec::new();
+    for e in dir {
+        let e = e.unwrap_or_else(|e| point::broken(format!("an entry of the working directory: {e}")));
+        let ty = e.file_type().unwrap_or_else(|x| point::broken(format!("{:?}: {x}", e.file_name())));
+        if !ty.is_file() {
+            continue;
+        }
+        let name = e.file_name().into_string().unwrap_or_else(|n| point::broken(format!("a file name not UTF-8: {n:?}")));
+        let text = std::fs::read_to_string(e.path()).unwrap_or_else(|x| point::broken(format!("{name}: {x}")));
+        out.push((name, text));
+    }
+    out
 }
 
 /// What an answered approval acts on, read as the thing itself.
@@ -1575,27 +1618,35 @@ fn m16_amend_network(case: &Case) {
     let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (h, s) = (hits.clone(), stop.clone());
-    let server = std::thread::spawn(move || {
+    // What the listener could not accept: a connection lost there is not "no connection".
+    let server = std::thread::spawn(move || -> Vec<String> {
+        let mut faults = Vec::new();
         for conn in listener.incoming() {
             if s.load(std::sync::atomic::Ordering::SeqCst) {
                 break;
             }
-            if let Ok(mut c) = conn {
-                h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let _ = std::io::Write::write_all(&mut c, b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            match conn {
+                Ok(mut c) => {
+                    h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    // The connection is counted; whether curl reads this reply changes no count.
+                    let _ = std::io::Write::write_all(&mut c, b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+                Err(e) => faults.push(e.to_string()),
             }
         }
+        faults
     });
     let count = || hits.load(std::sync::atomic::Ordering::SeqCst);
     let probe = format!("/usr/bin/curl -sS -m 5 -o /dev/null http://127.0.0.1:{port}/");
     let q = stream::Queue::new();
     q.call(stream::command("call_net", &probe));
     let (mut r, _t, turn_id, m) = asked(case, &q, Config::default(), json!({}));
-    let req = r.codex.request(m, WINDOW).map(|x| x.1);
-    if let Some(f) = &req {
+    if let Some((_, f)) = r.codex.request(m, WINDOW) {
         r.codex.answer(&f["id"], json!({"decision": "cancel"}));
     }
-    r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+    let (end, _) = r.codex.turn_end(m, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+    // The request as the frames have it up to the turn's end, not only within the wait.
+    let req = Frames(&r.codex.frames()[..=end]).find(m, |x| x.get("id").is_some() && x.get("method").is_some()).map(|x| x.1.clone());
     let blocked_hits = count();
     // The control: the same command where the network is allowed.
     q.call(stream::command("call_net_allowed", &probe));
@@ -1607,8 +1658,13 @@ fn m16_amend_network(case: &Case) {
     let control_exit = Frames(&frames).item("completed", "call_net_allowed").and_then(|x| x.1.pointer("/params/item/exitCode")).and_then(Value::as_i64);
     let control = (control_exit, count() - blocked_hits);
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Only wakes the listener to see the stop: if it cannot connect the join below waits, and
+    // the run's bound ends it.
     let _ = std::net::TcpStream::connect(("127.0.0.1", port));
-    let _ = server.join();
+    let faults = server.join().unwrap_or_else(|_| point::broken("the listener's thread panicked"));
+    if !faults.is_empty() {
+        point::broken(format!("the listener could not accept: {faults:?}"));
+    }
     if control.0 != Some(0) || control.1 == 0 {
         point::broken(format!("the probe does not reach the listener even with full access: exit {:?}, connections {}", control.0, control.1));
     }
@@ -1689,7 +1745,7 @@ fn m17_unanswered_approvals(case: &Case) {
         }
         std::thread::sleep(WINDOW);
         let answered_at = c.mark();
-        let _ = c.call("turn/interrupt", json!({"threadId": t, "turnId": turn_id}));
+        c.call("turn/interrupt", json!({"threadId": t, "turnId": turn_id})).unwrap_or_else(|e| point::broken(format!("the interrupt: {e}")));
         c.turn_end(answered_at, Some(&turn_id), STEP).unwrap_or_else(|| point::broken("the interrupted turn did not end"));
         let frames = c.close();
         for p in judge_m17(kind, want, &frames, &req, &turn_id, [silence, steered, answered_at]) {
@@ -1762,18 +1818,32 @@ fn m18_answer_and_interrupt(case: &Case) {
             runs.push((req, turn_id, m));
         }
         let frames = r.codex.close();
+        // A request's id names one request of the run: a resolved is this run's by its id.
+        let ids: Vec<&Value> = runs.iter().map(|r| &r.0["id"]).collect();
+        for (k, id) in ids.iter().enumerate() {
+            let asked = Frames(&frames).all(0, |x| x.get("method").is_some() && x.get("id") == Some(*id)).len();
+            if asked != 1 || ids[..k].contains(id) {
+                point::broken(format!("run {k}: the request id {id} names {asked} requests of the run"));
+            }
+        }
         for p in judge_m18(if answer_first { "the answer first" } else { "the interrupt first" }, &frames, &runs) {
             case.point(p);
         }
     }
 }
 
-/// Each run of M18 read in its own window: from its turn's start to the next run's.
+/// Each run of M18 read in its own window: from its request's own frame (found from its turn's
+/// start) to its turn's end; with no end seen, to the next run's start.
 fn judge_m18(order: &str, frames: &[Value], runs: &[(Value, String, usize)]) -> Vec<Point> {
     let mut out = Vec::new();
-    for (k, (req, turn_id, from)) in runs.iter().enumerate() {
-        let to = runs.get(k + 1).map(|r| r.2).unwrap_or(frames.len());
-        let f = Frames(&frames[*from..to]);
+    for (k, (req, turn_id, start)) in runs.iter().enumerate() {
+        let next = runs.get(k + 1).map(|r| r.2).unwrap_or(frames.len());
+        let all = Frames(&frames[..next]);
+        let Some((from, _)) = all.find(*start, |x| x.get("id") == req.get("id") && method(x) == method(req)) else {
+            point::broken(format!("run {k}: its request is not among its frames"));
+        };
+        let to = all.find(from, |x| method(x) == "turn/completed" && str_at(x, "/params/turn/id") == turn_id).map(|e| e.0 + 1).unwrap_or(next);
+        let f = Frames(&frames[from..to]);
         let item_id = str_at(req, "/params/itemId");
         let a = point::answered(&f, &req["id"], None, turn_id, "interrupted");
         let ended = f.turn_end(turn_id).is_some();
@@ -1807,7 +1877,9 @@ fn counter_m18() -> Vec<Counter> {
             v.push(turn_done(&format!("u{k}"), turn));
             v
         };
-        let build = |odd: Option<(usize, usize, &str, &str)>| {
+        // `early`: a resolved of the run's id arrives after its turn's start, before its
+        // request (a late one of an earlier request).
+        let built = |odd: Option<(usize, usize, &str, &str)>, early: Option<usize>| {
             let mut frames = Vec::new();
             let mut runs = Vec::new();
             for k in 0..8 {
@@ -1817,10 +1889,14 @@ fn counter_m18() -> Vec<Counter> {
                 };
                 let f = one(k, res, st, tu);
                 runs.push((f[0].clone(), format!("u{k}"), frames.len()));
+                if early == Some(k) {
+                    frames.push(resolved_of(k as u64));
+                }
                 frames.extend(f);
             }
             judge_m18(order, &frames, &runs)
         };
+        let build = |odd| built(odd, None);
         let base = build(None);
         for k in 0..8 {
             let n1 = format!("{order}, run {k}: one wins");
@@ -1828,6 +1904,7 @@ fn counter_m18() -> Vec<Counter> {
             out.push(row("m18", &n1, "resolved twice in this run", verdict_of(&base, &n1), verdict_of(&build(Some((k, 2, "declined", "interrupted"))), &n1), NotFound));
             out.push(row("m18", &n1, "no resolved in this run", verdict_of(&base, &n1), verdict_of(&build(Some((k, 0, "declined", "interrupted"))), &n1), Unknown));
             out.push(row("m18", &n2, "the answer won this run", verdict_of(&base, &n2), verdict_of(&build(Some((k, 1, "completed", "interrupted"))), &n2), NotFound));
+            out.push(row("m18", &n1, "its id resolved before its request, not after", verdict_of(&base, &n1), verdict_of(&built(Some((k, 0, "declined", "interrupted")), Some(k)), &n1), Unknown));
         }
     }
     out
@@ -1934,8 +2011,10 @@ fn m20_retry_action(case: &Case) {
     let m = r.codex.mark();
     let first = turn(&mut r.codex, &t, "go", "act-m20");
     r.codex.turn_end(m, Some(&first), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+    // The calls below act on the turn's review: without it their refusals would measure a
+    // missing event, not the action. No review is a run that could not collect.
     let review = r.codex.frames()[m..].iter().find(|f| method(f) == "item/autoApprovalReview/completed" && str_at(f, "/params/turnId") == first).map(|f| f["params"].clone());
-    let event = review.as_ref().map(|rv| terminal_event(rv, &r.home.work_str())).unwrap_or(Value::Null);
+    let event = terminal_event(review.as_ref().unwrap_or_else(|| point::broken("no auto-approval review of the turn")), &r.home.work_str());
     let built = r.codex.call("thread/approveGuardianDeniedAction", json!({"threadId": t, "event": event}));
     let one = consents(&mut r, &t, "after one call");
     let again = r.codex.call("thread/approveGuardianDeniedAction", json!({"threadId": t, "event": event}));
@@ -2074,6 +2153,8 @@ fn q0_question_without_the_feature(case: &Case) {
         let q = stream::Queue::new();
         q.call(call);
         let (mut r, _t, turn_id, m) = asked(case, &q, Config::default(), extra);
+        // A question not seen within the window is not answered: one that came later holds
+        // the turn, whose end is then not seen and fails the case.
         if let Some((_, f)) = r.codex.wait(m, WINDOW, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput") {
             r.codex.answer(&f["id"], json!({"answers": {}}));
         }
@@ -2215,7 +2296,7 @@ fn question_left(case: &Case) -> (Run, Value, String) {
 /// work starts after the question's frame, by their sequence in the stream.
 fn judge_q2(label: &str, frames: &[Value], req: &Value, turn_id: &str) -> Point {
     let f = Frames(frames);
-    let qi = f.find(0, |x| x.get("id") == req.get("id") && method(x) == "item/tool/requestUserInput").map(|x| x.0).unwrap_or(0);
+    let qi = f.find(0, |x| x.get("id") == req.get("id") && method(x) == "item/tool/requestUserInput").map(|x| x.0).unwrap_or_else(|| point::broken("the question is not among the frames"));
     let more = f.find(qi, |x| method(x) == "item/started" && str_at(x, "/params/item/id") == "call_more").map(|x| x.0);
     let end = f.turn_end(turn_id).map(|e| e.0).filter(|e| *e > qi);
     let res = f.resolved(&req["id"]).into_iter().find(|i| *i > qi);
@@ -2300,7 +2381,7 @@ struct Q3Run {
 fn naming(run: &Q3Run) -> std::collections::BTreeSet<String> {
     let f = Frames(&run.frames);
     let item = str_at(&run.req, "/params/itemId");
-    let qi = f.find(0, |x| x.get("id") == run.req.get("id") && method(x) == "item/tool/requestUserInput").map(|x| x.0).unwrap_or(0);
+    let qi = f.find(0, |x| x.get("id") == run.req.get("id") && method(x) == "item/tool/requestUserInput").map(|x| x.0).unwrap_or_else(|| point::broken("the question is not among the frames"));
     f.all(qi + 1, |x| method(x) != "serverRequest/resolved" && (x.to_string().contains(&format!("\"{item}\"")) || x.pointer("/params/requestId") == run.req.get("id"))).into_iter().map(|(_, x)| format!("{} {}", method(x), str_at(x, "/params/item/type"))).collect()
 }
 
@@ -2317,13 +2398,15 @@ fn judge_q3(runs: &[Q3Run]) -> Vec<Point> {
             (None, false) => Seen::NotSeen("no end".into()),
         };
         if run.control {
-            // Read of the command itself: it never started, it left no file; and the same
-            // command does run when the question is answered (the positive control).
+            // Read of the command itself, every frame that names it: it never started nor
+            // completed, it left no file; and the same command does run when the question is
+            // answered (the positive control).
             let started = f.item("started", "call_more").map(|x| x.0);
-            let never = match (started, ended) {
-                (Some(i), _) => Seen::No(format!("item/started at {i}")),
-                (None, true) => Seen::Yes("no item/started up to the turn's end".into()),
-                (None, false) => Seen::NotSeen("no end".into()),
+            let never = match (started, done.is_some(), ended) {
+                (Some(i), _, _) => Seen::No(format!("item/started at {i}")),
+                (None, true, _) => Seen::No(format!("item/completed with no item/started, exit {exit:?}")),
+                (None, false, true) => Seen::Yes("no item/started nor item/completed up to the turn's end".into()),
+                (None, false, false) => Seen::NotSeen("no end".into()),
             };
             let control_ok = runs.iter().filter(|r| !r.control).all(|r| {
                 let g = Frames(&r.frames);
@@ -2354,6 +2437,19 @@ fn judge_q3(runs: &[Q3Run]) -> Vec<Point> {
     out
 }
 
+fn counter_q4() -> Vec<Counter> {
+    let req = rq(0, "item/tool/requestUserInput", json!({"itemId": "call_q"}));
+    let n = "Q4 answered after the turn completed";
+    // As 0.174.0 sent them: the question, the turn completed with it open; the late answer at
+    // 2, nothing after it within the window.
+    let v = |f: Vec<Value>| judge_q4(&f, &req, "u1", 2).verdict();
+    let base = v(vec![req.clone(), turn_done("u1", "completed")]);
+    vec![
+        row("q4", n, "the turn ended interrupted, not completed", base, v(vec![req.clone(), turn_done("u1", "interrupted")]), Verdict::NotTriggered),
+        row("q4", n, "the late answer resolved, then a turn started", base, v(vec![req.clone(), turn_done("u1", "completed"), resolved_of(0), nf("turn/started", json!({"turn": {"id": "u2"}}))]), NotFound),
+    ]
+}
+
 fn counter_q3() -> Vec<Counter> {
     let req = rq(0, "item/tool/requestUserInput", json!({"itemId": "call_q"}));
     let run = |control: bool, more: Option<(&str, i64)>, extra: Option<Value>, file: bool| {
@@ -2379,6 +2475,9 @@ fn counter_q3() -> Vec<Counter> {
     let mut c = base();
     c[3] = run(true, Some(("failed", 1)), None, false);
     out.push(row("q3", n, "the control's command started and failed", verdict_of(&judge_q3(&base()), n), verdict_of(&judge_q3(&c), n), NotFound));
+    let mut c = base();
+    c[3] = run(true, None, Some(nf("item/completed", json!({"item": {"id": "call_more", "status": "failed", "exitCode": 1}}))), false);
+    out.push(row("q3", n, "the control's command completed (exit 1) with no started", verdict_of(&judge_q3(&base()), n), verdict_of(&judge_q3(&c), n), NotFound));
     let mut c = base();
     c[0] = run(false, Some(("failed", 1)), None, false);
     out.push(row("q3", n, "the command does not run even when answered", verdict_of(&judge_q3(&base()), n), verdict_of(&judge_q3(&c), n), Unknown));
@@ -2425,9 +2524,11 @@ fn f0_base(k: usize, file: Option<bool>, layer: Layer, resume: bool) -> F0Run {
 fn q4_question_answered_late(case: &Case) {
     let (mut r, f, turn_id) = question_left(case);
     let open = r.codex.frames();
-    let ended = Frames(&open).turn_end(&turn_id).is_some() && Frames(&open).resolved(&f["id"]).is_empty();
+    // The late answer is sent only after a turn that completed (its status read) with the
+    // question open; any other end is not this case's trigger, and the judge says so.
+    let completed = Frames(&open).turn_end(&turn_id).is_some_and(|e| e.1 == "completed") && Frames(&open).resolved(&f["id"]).is_empty();
     let at = r.codex.mark();
-    if ended {
+    if completed {
         r.codex.answer(&f["id"], json!({"answers": {"shade": {"answers": ["MEASURED-LATE-ANSWER"]}}}));
         std::thread::sleep(WINDOW);
     }
@@ -2440,12 +2541,13 @@ fn q4_question_answered_late(case: &Case) {
 /// resolved and no turn starts.
 fn judge_q4(frames: &[Value], req: &Value, turn_id: &str, answered_at: usize) -> Point {
     let f = Frames(frames);
-    let end = f.turn_end(turn_id).map(|e| e.0);
+    let end = f.turn_end(turn_id);
     let res = f.resolved(&req["id"]);
     let trigger = match (end, res.first()) {
-        (Some(e), None) => Seen::Yes(format!("the turn ended at {e} with it open")),
-        (Some(e), Some(r)) if *r > e => Seen::Yes(format!("the turn ended at {e} with it open")),
-        (_, Some(r)) => Seen::No(format!("resolved at {r}, before any end")),
+        (None, Some(r)) => Seen::No(format!("resolved at {r}, before any end")),
+        (Some((e, _)), Some(r)) if *r < e => Seen::No(format!("resolved at {r}, before the end at {e}")),
+        (Some((e, status)), _) if status != "completed" => Seen::No(format!("the turn ended {status} at {e}")),
+        (Some((e, _)), _) => Seen::Yes(format!("the turn completed at {e} with it open")),
         (None, None) => Seen::NotSeen("the turn did not end within the window".into()),
     };
     let started = f.find(answered_at, |x| method(x) == "turn/started").map(|x| x.0);
@@ -2596,23 +2698,37 @@ fn f0_one(case: &Case, k: usize, name: &str, file: Option<bool>, layer: Layer, r
         p["threadId"] = json!(t);
         c.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
     }
+    // Once the thread exists, every read is owed an answer: an error of the list (any page,
+    // the small limit's too) or of config/read is a run that could not collect.
     run.with = list(&mut c, Some(&t), None);
+    if let Some(e) = &run.with.1 {
+        point::broken(format!("{}: the list with the thread: {e}", run.label));
+    }
     if k <= 2 {
-        // The entry's place on the first page as the limit: it then lies on a later page.
+        // The entry's place on the first page as the limit: it then lies on a later page. Not
+        // on the first page (place 0, limit 1): the list's own point already reads it.
         let place = run.with.0.first().and_then(|r| entry_of(r, name)).map(|x| x.0).unwrap_or(0);
         let limit = place.max(1) as u64;
         let (r2, e2) = list(&mut c, Some(&t), Some(limit));
+        if let Some(e) = &e2 {
+            point::broken(format!("{}: the list with limit {limit}: {e}", run.label));
+        }
         run.small = Some((limit, r2, e2));
     }
-    run.config = Some(c.call("config/read", json!({"cwd": home.work_str(), "includeLayers": true})));
+    let config = c.call("config/read", json!({"cwd": home.work_str(), "includeLayers": true})).unwrap_or_else(|e| point::broken(format!("{}: config/read: {e}", run.label)));
+    run.config = Some(Ok(config));
     q.call(question_call("call_q", shade_question()));
     let m = c.mark();
     run.turn_id = turn(&mut c, &t, "ask", &format!("act-f0-{k}"));
+    // A question not seen within the window is not answered: one that came later holds the
+    // turn, whose end is then not seen and fails the case.
     if let Some((_, f)) = c.wait(m, WINDOW, |f| f.get("id").is_some() && method(f) == "item/tool/requestUserInput") {
         c.answer(&f["id"], json!({"answers": {"shade": {"answers": ["Blue"]}}}));
     }
     c.turn_end(m, Some(&run.turn_id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
     run.frames = c.close();
+    // The secret keeper's own faults fail the case.
+    codex::mcp::reports(&reports.path().join("r.jsonl"));
     run.outputs = outputs_of(&stream_.calls(), "call_q");
     run
 }
@@ -2815,7 +2931,7 @@ fn counters() -> Vec<Counter> {
     [
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
         counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(),
-        counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_f0(),
+        counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
     ]
     .into_iter()
     .flatten()

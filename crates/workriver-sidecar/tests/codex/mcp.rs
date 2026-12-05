@@ -14,25 +14,51 @@ pub const REPORTED: [&str; 3] = ["WORKRIVER_AGENT", "CODEX_THREAD_ID", "MEASURE_
 pub fn serve(report: &Path) -> i32 {
     let mut vars = serde_json::Map::new();
     for n in REPORTED {
-        vars.insert(n.into(), std::env::var(n).map(Value::String).unwrap_or(Value::Null));
+        // Unset is the measured value (null); a value not UTF-8 is a fault, reported.
+        let v = match std::env::var(n) {
+            Ok(v) => Value::String(v),
+            Err(std::env::VarError::NotPresent) => Value::Null,
+            Err(e) => json!({"fault": format!("{n}: {e}")}),
+        };
+        vars.insert(n.into(), v);
     }
     // SAFETY: plain reads of this process's own ids.
     let (pid, ppid, sid) = unsafe { (libc::getpid(), libc::getppid(), libc::getsid(0)) };
     let line = json!({"pid": pid, "ppid": ppid, "sid": sid, "env": vars}).to_string();
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(report).unwrap();
-    writeln!(f, "{line}").unwrap();
-    drop(f);
+    let append = |line: &str| {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(report).unwrap();
+        writeln!(f, "{line}").unwrap();
+    };
+    append(&line);
+    // What this server could not do (read its client, parse a line, write an answer) is
+    // reported as a fault line: the case's read of the reports fails on it.
+    let fault = |why: String| append(&json!({"fault": why}).to_string());
 
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     let mut lines = stdin.lock().lines();
     let mut send = |v: Value| {
-        let _ = writeln!(out, "{v}");
-        let _ = out.flush();
+        if let Err(e) = writeln!(out, "{v}").and_then(|_| out.flush()) {
+            fault(format!("the write of {v}: {e}"));
+        }
     };
     let mut asked = 0u64;
-    while let Some(Ok(line)) = lines.next() {
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+    loop {
+        let line = match lines.next() {
+            None => break,
+            Some(Ok(l)) => l,
+            Some(Err(e)) => {
+                fault(format!("the read of the client: {e}"));
+                break;
+            }
+        };
+        let msg = match serde_json::from_str::<Value>(&line) {
+            Ok(m) => m,
+            Err(e) => {
+                fault(format!("a line that is not JSON: {e}"));
+                continue;
+            }
+        };
         let id = msg.get("id").cloned();
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let Some(id) = id else { continue };
@@ -51,14 +77,24 @@ pub fn serve(report: &Path) -> i32 {
                     "requestedSchema": {"type": "object", "properties": {"shade": {"type": "string", "title": "Shade"}}, "required": ["shade"]}
                 }}));
                 // What came back for the form, reply or error, is the tool's text.
-                let mut got = Value::Null;
-                while let Some(Ok(l)) = lines.next() {
-                    let Ok(m) = serde_json::from_str::<Value>(&l) else { continue };
+                let mut got = None;
+                while let Some(l) = lines.next() {
+                    let m = match l.map_err(|e| e.to_string()).and_then(|l| serde_json::from_str::<Value>(&l).map_err(|e| e.to_string())) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            fault(format!("waiting for the form's answer: {e}"));
+                            break;
+                        }
+                    };
                     if m.get("id") == Some(&json!(ask)) && m.get("method").is_none() {
-                        got = m;
+                        got = Some(m);
                         break;
                     }
                 }
+                let Some(got) = got else {
+                    fault("the form's answer never came".into());
+                    break;
+                };
                 json!({"content": [{"type": "text", "text": got.to_string()}], "isError": false})
             }
             _ => {
@@ -72,6 +108,27 @@ pub fn serve(report: &Path) -> i32 {
 }
 
 /// The reports written so far.
+/// No file yet is no report yet (the caller waits for one); a file that cannot be read fails
+/// the case, and so does a line that is not JSON unless it is the last, still being written.
 pub fn reports(report: &Path) -> Vec<Value> {
-    std::fs::read_to_string(report).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    let text = match std::fs::read_to_string(report) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => super::point::broken(format!("the reports: {e}")),
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        match serde_json::from_str(l) {
+            Ok(v) if has_fault(&v) => super::point::broken(format!("the MCP server: {v}")),
+            Ok(v) => out.push(v),
+            Err(_) if i + 1 == lines.len() && !text.ends_with('\n') => {}
+            Err(e) => super::point::broken(format!("a report that is not JSON: {e}")),
+        }
+    }
+    out
+}
+
+fn has_fault(v: &Value) -> bool {
+    v.get("fault").is_some() || v.get("env").and_then(Value::as_object).is_some_and(|e| e.values().any(|x| x.get("fault").is_some()))
 }

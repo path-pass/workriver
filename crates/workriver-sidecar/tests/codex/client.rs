@@ -20,8 +20,9 @@ pub struct Codex {
     next: u64,
     rec: Rec,
     pub pid: u32,
-    /// Each reader thread says here that its pipe has ended.
-    readers: std::sync::mpsc::Receiver<()>,
+    /// Each reader thread says here that its pipe has ended: whole (end of file, every line
+    /// read and, on stdout, JSON), or with the fault that ended or spoiled it.
+    readers: std::sync::mpsc::Receiver<Result<(), String>>,
     ended: bool,
 }
 
@@ -79,23 +80,45 @@ impl Codex {
         let err = child.stderr.take().unwrap();
         let (done, readers) = std::sync::mpsc::channel();
         let (f, r, d) = (frames.clone(), rec.clone(), done.clone());
+        // A read error (a line not UTF-8 included) is not an end of file, and a line of stdout
+        // that is not JSON is not a frame: either is the reader's fault, which `close` turns
+        // into the case's failure. The line is kept as it came, as a string.
         std::thread::spawn(move || {
+            let mut fault = Ok(());
             for line in BufReader::new(out).lines() {
-                let Ok(line) = line else { break };
+                let line = match line {
+                    Ok(l) => l,
+                    Err(e) => {
+                        fault = Err(format!("stdout: {e}"));
+                        break;
+                    }
+                };
                 r.line("in", &line);
-                let v: Value = serde_json::from_str(&line).unwrap_or(Value::String(line));
+                let v: Value = serde_json::from_str(&line).unwrap_or_else(|e| {
+                    if fault.is_ok() {
+                        fault = Err(format!("stdout: a line that is not JSON: {e}"));
+                    }
+                    Value::String(line)
+                });
                 f.0.lock().unwrap().push(v);
                 f.1.notify_all();
             }
-            let _ = d.send(());
+            // The receiver is gone only once the client is: nobody is left to tell.
+            let _ = d.send(fault);
         });
         let r = rec.clone();
         std::thread::spawn(move || {
+            let mut fault = Ok(());
             for line in BufReader::new(err).lines() {
-                let Ok(line) = line else { break };
-                r.line("err", &line);
+                match line {
+                    Ok(l) => r.line("err", &l),
+                    Err(e) => {
+                        fault = Err(format!("stderr: {e}"));
+                        break;
+                    }
+                }
             }
-            let _ = done.send(());
+            let _ = done.send(fault);
         });
         let stdin = child.stdin.take();
         Codex { child, stdin, frames, next: 0, rec: rec.clone(), pid, readers, ended: false }
@@ -112,10 +135,10 @@ impl Codex {
     pub fn write(&mut self, v: &Value) {
         let line = v.to_string();
         self.rec.line("out", &line);
-        if let Some(s) = self.stdin.as_mut() {
-            let _ = s.write_all(line.as_bytes());
-            let _ = s.write_all(b"\n");
-            let _ = s.flush();
+        // A line the binary did not get is not a message sent: the case fails.
+        let Some(s) = self.stdin.as_mut() else { super::point::broken(format!("a write after the input was closed: {line}")) };
+        if let Err(e) = s.write_all(line.as_bytes()).and_then(|_| s.write_all(b"\n")).and_then(|_| s.flush()) {
+            super::point::broken(format!("the write of {line}: {e}"));
         }
     }
 
@@ -140,7 +163,7 @@ impl Codex {
         let (_, f) = self.wait(0, limit, |f| f.get("method").is_none() && f.get("id") == Some(&json!(id)))?;
         Some(match f.get("error") {
             Some(e) => Err(e.clone()),
-            None => Ok(f.get("result").cloned().unwrap_or(Value::Null)),
+            None => Ok(f.get("result").cloned().unwrap_or_else(|| super::point::broken(format!("a reply to {id} with neither result nor error")))),
         })
     }
 
@@ -218,13 +241,14 @@ impl Codex {
         let gone = exited(self.pid, Duration::from_secs(5));
         let drained = self.end();
         self.rec.note("app-server exit", json!(if gone { "exited" } else { "ended by the test" }));
-        if !drained {
-            super::point::broken("a pipe of the app-server was still open 5 s after its end: not every frame was read");
+        if let Err(e) = drained {
+            super::point::broken(format!("not every frame was read: {e}"));
         }
         self.frames()
     }
 
-    /// Kills the binary at once (and its group), as a crash.
+    /// Kills the binary at once (and its group), as a crash. What a killed binary's pipes
+    /// still held is not read: a caller of `kill` judges no frame of it after this point.
     pub fn kill(mut self) {
         let _ = self.end();
     }
@@ -233,25 +257,33 @@ impl Codex {
     /// binary leads is killed whether or not its leader has exited (while the leader is not yet
     /// reaped its id, the group's, cannot be another's), the leader reaped, and the reader
     /// threads waited for at most 5 s: a pipe a stray child still holds does not hang the run.
-    /// Whether both pipes ended within the bound (true when already ended).
-    fn end(&mut self) -> bool {
+    /// Whether both pipes ended within the bound, each whole (Ok when already ended).
+    fn end(&mut self) -> Result<(), String> {
         if self.ended {
-            return true;
+            return Ok(());
         }
         self.ended = true;
         drop(self.stdin.take());
         // SAFETY: a signal to the group this test's own child leads; the child is not reaped.
         unsafe { libc::kill(-(self.pid as i32), libc::SIGKILL) };
+        // Reaps the leader; its exit status is not a frame and no judge reads it.
         let _ = self.child.wait();
         let end = Instant::now() + Duration::from_secs(5);
+        let mut faults = Vec::new();
         for _ in 0..2 {
             let left = end.saturating_duration_since(Instant::now());
-            if self.readers.recv_timeout(left).is_err() {
-                self.rec.note("reader", json!("a pipe was still open 5 s after the end"));
-                return false;
+            match self.readers.recv_timeout(left) {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => faults.push(e),
+                Err(_) => faults.push("a pipe was still open 5 s after the end".into()),
             }
         }
-        true
+        if faults.is_empty() {
+            Ok(())
+        } else {
+            self.rec.note("reader", json!(faults));
+            Err(faults.join("; "))
+        }
     }
 }
 
@@ -274,7 +306,7 @@ fn exited(pid: u32, limit: Duration) -> bool {
 
 impl Drop for Codex {
     fn drop(&mut self) {
-        // A case that panicked leaves nothing running.
+        // A case that panicked leaves nothing running; it has its failure already.
         let _ = self.end();
     }
 }
