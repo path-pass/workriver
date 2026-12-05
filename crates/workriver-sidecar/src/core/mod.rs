@@ -161,15 +161,17 @@ struct Act {
 /// A request of the harness that is open.
 #[derive(Clone, Debug)]
 struct Open {
+    /// The adapter's number of it: what every word about it, or its answer, names.
+    instance: u64,
     harness_id: Value,
     kind: String,
-    harness_turn: Option<String>,
     options: Vec<Offer>,
     pending: Pending,
     /// The answer written to it, if one was.
     answer: Option<String>,
-    /// `resolved` was read.
-    resolved: bool,
+    /// The harness waits on it (rule C's one predicate): until the harness says it resolved
+    /// it, with an answer written whose word is still to come (14.1.3, the request's table).
+    holds: bool,
 }
 
 /// The running span (4.5). What waits for its evidence belongs to it, and goes with it: an
@@ -261,6 +263,10 @@ pub struct Core {
     /// The prompts written and without their echo or refusal, in the order written.
     prompts_out: Vec<String>,
     open: BTreeMap<u64, Open>,
+    /// The requests settled with their answer "in doubt", by the adapter's number: the
+    /// request's `seq` and the answer's action. A later `Proved` of that number finds its
+    /// answer here, and no other (14.1.3, the answer's table).
+    doubted: BTreeMap<u64, (u64, String)>,
 
     harness: Harness,
     spawned: Option<(u32, Option<u64>, u32, u32, Option<String>)>,
@@ -329,6 +335,7 @@ impl Core {
             actions: HashMap::new(),
             prompts_out: Vec::new(),
             open: BTreeMap::new(),
+            doubted: BTreeMap::new(),
             harness: Harness::NotStarted,
             spawned: None,
             session: None,
@@ -731,7 +738,7 @@ impl Core {
                 match then {
                     Then::Close => self.close(None),
                     Then::AfterTurn => {
-                        if !self.open.is_empty() || !self.under_way() {
+                        if self.waited_on() || !self.under_way() {
                             self.close(None);
                         }
                     }
@@ -885,10 +892,16 @@ impl Core {
         }
     }
 
-    /// Something is under way: a harness turn runs, a request is open, or a prompt is
+    /// Something is under way: a harness turn runs, a request it waits on is open, or a prompt is
     /// written and without its echo (4.5).
     fn under_way(&self) -> bool {
-        self.running.is_some() || !self.open.is_empty() || !self.prompts_out.is_empty()
+        self.running.is_some() || self.waited_on() || !self.prompts_out.is_empty()
+    }
+
+    /// A request the harness waits on is open (rule C's one predicate, 14.1.3): what is under
+    /// way, `blocked`, a span and `after_turn`'s close read this, and nothing else does.
+    fn waited_on(&self) -> bool {
+        self.open.values().any(|o| o.holds)
     }
 
     fn write_prompt(&mut self, id: &str) {
@@ -983,11 +996,19 @@ impl Core {
                 None => return self.outcome(id, How::NotWritten(Unwritten::CannotRead)),
             }
         };
+        // The adapter is asked for the write before the mark, in the order a stop has: nothing
+        // of `out` has reached the harness. No write is no attempt (a reply that cannot name
+        // one call, 14.1.3): "not written", never marked, the request not noted answered.
+        let mut out = Out::default();
+        self.adapter.answer(&crate::adapter::HarnessRequest { instance: open.instance, id: open.harness_id.clone(), kind: open.kind.clone() }, &payload, &mut out);
+        if out.writes.is_empty() {
+            self.log(format!("the adapter wrote nothing for answer {id} to request {request}: a reply of its id cannot name one call"));
+            self.out(out, None);
+            return self.outcome(id, How::NotWritten(Unwritten::CannotRead));
+        }
         self.open.get_mut(&request).expect("open").answer = Some(id.to_owned());
         self.set_action(id, Step::PossiblyIssued, None, None);
         self.commit();
-        let mut out = Out::default();
-        self.adapter.answer(&crate::adapter::HarnessRequest { id: open.harness_id.clone(), kind: open.kind.clone() }, &payload, &mut out);
         self.out(out, Some(id));
     }
 
@@ -999,13 +1020,13 @@ impl Core {
         self.row("turn", json!({"phase": "started"}));
     }
 
-    /// `blocked` while a request is open; else `working` while anything is under way; else
+    /// `blocked` while a request the harness waits on is open; else `working` while anything is under way; else
     /// `idle`, which is not written while the quota is used up (4.5).
     fn update_state(&mut self) {
         if self.harness != Harness::Up {
             return;
         }
-        let want = if !self.open.is_empty() {
+        let want = if self.waited_on() {
             Live::Blocked
         } else if self.under_way() {
             Live::Working
@@ -1083,6 +1104,7 @@ impl Core {
                 && self.outcome_of(a).is_none()
             {
                 self.outcome(a, How::InDoubt(doubt));
+                self.doubted.insert(o.instance, (seq, a.clone()));
             }
             self.row("settled", json!({"request": seq, "how": crate::protocol::Settled::Gone}));
         }

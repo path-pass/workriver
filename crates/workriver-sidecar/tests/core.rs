@@ -611,66 +611,6 @@ fn an_unauthorized_sidecar_with_no_harness_exits_and_one_with_a_harness_stays() 
 }
 
 #[test]
-fn an_answer_is_proved_by_the_effect_or_by_the_turn_going_on() {
-    let mut r = Rig::new(1);
-    r.up();
-    r.owed(vec![prompt("prompt:m1/human", 1, "ask")]);
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
-    r.harness(json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept", "decline"]}));
-    let seq = r.sent.iter().find_map(|f| match f { ToDaemon::PendingAdded(a) => Some(a.seq), _ => None }).unwrap();
-    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::State { state: Live::Blocked, .. })));
-    r.ask(answer("order:a1", 1, seq, "accept"));
-    assert!(r.written.iter().any(|(v, a)| v["t"] == "answer" && v["payload"] == "accept" && a.as_deref() == Some("order:a1")));
-    // Resolved, then the turn goes on: proof.
-    r.harness(json!({"t": "resolved", "req": 1}));
-    assert!(r.outcomes("order:a1").is_empty());
-    r.harness(json!({"t": "item", "turn": "h1"}));
-    assert_eq!(r.outcomes("order:a1"), vec![How::Done(Done::Answered)]);
-    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { how: Settled::Answered, .. })));
-    // A second answer to that request: not written.
-    r.ask(answer("order:a2", 1, seq, "decline"));
-    assert_eq!(r.outcomes("order:a2"), vec![How::NotWritten(Unwritten::RequestEnded)]);
-
-    // Resolved, then the turn ends interrupted: in doubt, withdrawn.
-    let mut r = Rig::new(1);
-    r.up();
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.harness(json!({"t": "request", "req": 1, "turn": "h1", "kind": "file", "options": ["accept"]}));
-    let seq = r.sent.iter().find_map(|f| match f { ToDaemon::PendingAdded(a) => Some(a.seq), _ => None }).unwrap();
-    r.ask(answer("order:a1", 1, seq, "accept"));
-    r.harness(json!({"t": "resolved", "req": 1}));
-    r.harness(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
-    assert_eq!(r.outcomes("order:a1"), vec![How::InDoubt(Doubt::NoEcho)]);
-    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { how: Settled::Withdrawn, .. })));
-
-    // The effect itself proves it.
-    let mut r = Rig::new(1);
-    r.up();
-    r.harness(json!({"t": "request", "req": 1, "kind": "permissions", "options": ["grant_turn", "deny"]}));
-    let seq = r.sent.iter().find_map(|f| match f { ToDaemon::PendingAdded(a) => Some(a.seq), _ => None }).unwrap();
-    r.ask(answer("order:a1", 1, seq, "grant_turn"));
-    r.harness(json!({"t": "proved", "req": 1}));
-    assert_eq!(r.outcomes("order:a1"), vec![How::Done(Done::Answered)]);
-    // The request opened a span outside any harness turn; it ends when it settles.
-    assert!(matches!(&r.turn_ends()[..], [ToDaemon::TurnEnded { turn: 1, .. }]));
-
-    // A request that ends with no answer: withdrawn; an answer after it: not written.
-    let mut r = Rig::new(1);
-    r.up();
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.harness(json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept"]}));
-    let seq = r.sent.iter().find_map(|f| match f { ToDaemon::PendingAdded(a) => Some(a.seq), _ => None }).unwrap();
-    r.harness(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
-    // Not called ended at its turn's end: open until `resolved`.
-    assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { .. })));
-    r.harness(json!({"t": "resolved", "req": 1}));
-    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { how: Settled::Withdrawn, .. })));
-    r.ask(answer("order:a1", 1, seq, "accept"));
-    assert_eq!(r.outcomes("order:a1"), vec![How::NotWritten(Unwritten::RequestEnded)]);
-}
-
-#[test]
 fn a_request_of_a_kind_the_adapter_does_not_know_is_refused_at_once() {
     let mut r = Rig::new(1);
     r.up();
@@ -810,21 +750,6 @@ fn rows_of(r: &Rig, raw: bool) -> Vec<workriver_sidecar::file::Row> {
         .into_iter()
         .map(|i| i.row().unwrap().clone())
         .collect()
-}
-
-#[test]
-fn an_answer_whose_turn_ended_before_its_resolution_is_not_proved() {
-    let mut r = Rig::new(1);
-    r.up();
-    r.harness(json!({"t": "started", "turn": "h1"}));
-    r.harness(json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept"]}));
-    let seq = r.sent.iter().find_map(|f| match f { ToDaemon::PendingAdded(a) => Some(a.seq), _ => None }).unwrap();
-    r.ask(answer("order:a1", 1, seq, "accept"));
-    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
-    assert!(r.outcomes("order:a1").is_empty(), "the request is open until its resolution");
-    r.harness(json!({"t": "resolved", "req": 1}));
-    assert_eq!(r.outcomes("order:a1"), vec![How::InDoubt(Doubt::NoEcho)]);
-    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { how: Settled::Withdrawn, .. })));
 }
 
 #[test]
@@ -1462,4 +1387,332 @@ fn a_core_opened_again_keeps_the_recorded_session_for_its_close() {
     drop(rig);
     assert_eq!(Rig::on(&path, 1).core.second_marker(), Some(expected));
     assert_eq!(Rig::on(&path, 2).core.second_marker(), None, "a generation that never launched");
+}
+
+// ---- the adapter's words about a request and its answer (sidecar.md 14.1.3, rule E) ----
+
+/// The `seq` of the request the last `pending_added` reported.
+fn opened(r: &Rig) -> u64 {
+    r.sent.iter().rev().find_map(|f| match f { ToDaemon::PendingAdded(a) => Some(a.seq), _ => None }).expect("a request opened")
+}
+
+/// The `settled` rows of request `seq`, in order.
+fn settled_of(r: &Rig, seq: u64) -> Vec<Settled> {
+    rows_of(r, false).into_iter().filter(|x| x.kind == "settled" && x.body["request"] == seq).map(|x| serde_json::from_value(x.body["how"].clone()).unwrap()).collect()
+}
+
+fn ended(r: &mut Rig) {
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: std::time::Duration::ZERO });
+}
+
+/// A request of harness id `req` in harness turn `h`; its `seq`.
+fn asks(r: &mut Rig, req: u64, h: Option<&str>) -> u64 {
+    r.harness(json!({"t": "request", "req": req, "turn": h, "kind": "command", "options": ["accept", "decline"]}));
+    opened(r)
+}
+
+fn last_state(r: &Rig) -> Option<Live> {
+    r.sent.iter().rev().find_map(|f| match f { ToDaemon::State { state, .. } => Some(*state), _ => None })
+}
+
+fn take_free(r: &Rig) -> Option<bool> {
+    r.sent.iter().rev().find_map(|f| match f { ToDaemon::Take { free, .. } => Some(*free), _ => None })
+}
+
+/// The answer line written for `action`.
+fn answer_line(r: &Rig, action: &str) -> Option<serde_json::Value> {
+    r.written.iter().find(|(v, a)| v["t"] == "answer" && a.as_deref() == Some(action)).map(|(v, _)| v.clone())
+}
+
+#[test]
+fn k1_each_word_moves_its_own_record_in_each_condition() {
+    // The request's table. `Resolved`, open, no answer written: settled withdrawn. The
+    // harness's id (7) and the adapter's number (1) differ.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = asks(&mut r, 7, Some("h1"));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
+    // `Resolved`, settled: nothing (a second frame of that id names nothing).
+    r.harness(json!({"t": "resolved", "req": 7}));
+    assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
+
+    // `Resolved`, an answer written: not settled here, and no outcome.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:a1", 1, seq, "accept"));
+    assert_eq!(answer_line(&r, "order:a1").map(|v| (v["req"].clone(), v["instance"].clone())), Some((json!(7), json!(1))));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    assert!(settled_of(&r, seq).is_empty());
+    assert!(r.outcomes("order:a1").is_empty());
+    // The answer's table: `Proved`, an answer written and no outcome: done, settled answered.
+    r.harness(json!({"t": "proved", "instance": 1}));
+    assert_eq!(r.outcomes("order:a1"), vec![How::Done(Done::Answered)]);
+    assert_eq!(settled_of(&r, seq), vec![Settled::Answered]);
+    // Anything else: a settled request whose answer is done. Nothing.
+    r.harness(json!({"t": "proved", "instance": 1}));
+    r.harness(json!({"t": "unproved", "instance": 1}));
+    r.harness(json!({"t": "answer_refused", "instance": 1}));
+    assert_eq!(r.outcomes("order:a1"), vec![How::Done(Done::Answered)]);
+    assert_eq!(settled_of(&r, seq), vec![Settled::Answered]);
+
+    // `AnswerRefused`, an answer written: refused, settled withdrawn; then nothing moves it.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = asks(&mut r, 7, None);
+    r.ask(answer("order:a1", 1, seq, "decline"));
+    r.harness(json!({"t": "answer_refused", "instance": 1}));
+    assert_eq!(r.outcomes("order:a1"), vec![How::Refused]);
+    assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
+    r.harness(json!({"t": "proved", "instance": 1}));
+    assert_eq!(r.outcomes("order:a1"), vec![How::Refused]);
+
+    // `Unproved`, an answer written: in doubt, settled withdrawn. Then `AnswerRefused` and
+    // `Unproved` of the answer in doubt: nothing; `Proved`: done, nothing of the request.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:a1", 1, seq, "accept"));
+    r.harness(json!({"t": "unproved", "instance": 1}));
+    assert_eq!(r.outcomes("order:a1"), vec![How::InDoubt(Doubt::NoEcho)]);
+    assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
+    r.harness(json!({"t": "answer_refused", "instance": 1}));
+    r.harness(json!({"t": "unproved", "instance": 1}));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    assert_eq!(r.outcomes("order:a1"), vec![How::InDoubt(Doubt::NoEcho)]);
+    r.harness(json!({"t": "proved", "instance": 1}));
+    assert_eq!(r.outcomes("order:a1"), vec![How::InDoubt(Doubt::NoEcho), How::Done(Done::Answered)]);
+    assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
+
+    // A word about an answer, of an open request with no answer written: nothing.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = asks(&mut r, 7, Some("h1"));
+    for w in ["proved", "unproved", "answer_refused"] {
+        r.harness(json!({"t": w, "instance": 1}));
+    }
+    assert!(settled_of(&r, seq).is_empty());
+    assert!(r.sent.iter().all(|f| !matches!(f, ToDaemon::PendingSettled { .. })));
+
+    // The harness's death: open with no answer, gone; open with an answer, gone and in doubt
+    // (`gone`); an answer in doubt already: nothing more.
+    let mut r = Rig::new(1);
+    r.up();
+    let a = asks(&mut r, 7, Some("h1"));
+    let b = asks(&mut r, 8, Some("h1"));
+    let c = asks(&mut r, 9, Some("h1"));
+    r.ask(answer("order:b", 1, b, "accept"));
+    r.ask(answer("order:c", 1, c, "accept"));
+    r.harness(json!({"t": "resolved", "req": 9}));
+    r.harness(json!({"t": "unproved", "instance": 3}));
+    ended(&mut r);
+    assert_eq!(settled_of(&r, a), vec![Settled::Gone]);
+    assert_eq!(settled_of(&r, b), vec![Settled::Gone]);
+    assert_eq!(r.outcomes("order:b"), vec![How::InDoubt(Doubt::Gone)]);
+    assert_eq!(settled_of(&r, c), vec![Settled::Withdrawn]);
+    assert_eq!(r.outcomes("order:c"), vec![How::InDoubt(Doubt::NoEcho)]);
+}
+
+#[test]
+fn k2_history_1_each_input_moves_its_own_record() {
+    for how in ["completed", "interrupted"] {
+        let mut r = Rig::new(1);
+        r.up();
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        let seq = asks(&mut r, 7, Some("h1"));
+        r.ask(answer("order:a1", 1, seq, "decline"));
+        // The end: the request open, the answer without outcome, the span open, blocked.
+        r.clear();
+        r.harness(json!({"t": "ended", "turn": "h1", "how": how}));
+        assert!(r.outcomes("order:a1").is_empty(), "{how}");
+        assert!(settled_of(&r, seq).is_empty(), "{how}");
+        assert!(r.turn_ends().is_empty(), "{how}");
+        assert_eq!(last_state(&r).or(Some(Live::Blocked)), Some(Live::Blocked), "{how}");
+        // `resolved`: no settled row, no outcome; the last hold is released: the span ends
+        // here, idle, free.
+        r.clear();
+        r.harness(json!({"t": "resolved", "req": 7}));
+        assert!(settled_of(&r, seq).is_empty(), "{how}");
+        assert!(r.outcomes("order:a1").is_empty(), "{how}");
+        assert_eq!(r.turn_ends().len(), 1, "{how}");
+        assert_eq!(last_state(&r), Some(Live::Idle), "{how}");
+        assert_eq!(take_free(&r), Some(true), "{how}");
+        // `unproved`: in doubt, settled withdrawn, pending_settled; no row of span or state.
+        r.clear();
+        r.harness(json!({"t": "unproved", "instance": 1}));
+        assert_eq!(r.outcomes("order:a1"), vec![How::InDoubt(Doubt::NoEcho)], "{how}");
+        assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn], "{how}");
+        assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { how: Settled::Withdrawn, .. })), "{how}");
+        assert!(r.sent.iter().all(|f| !matches!(f, ToDaemon::State { .. } | ToDaemon::TurnEnded { .. })), "{how}: {:?}", r.sent);
+    }
+}
+
+#[test]
+fn k3_a_request_with_no_word_stays_open_until_the_harness_dies() {
+    let mut r = Rig::new(1);
+    r.up();
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    let seq = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:a1", 1, seq, "accept"));
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    r.harness(json!({"t": "say", "text": "later"}));
+    assert!(r.outcomes("order:a1").is_empty());
+    assert!(settled_of(&r, seq).is_empty());
+    ended(&mut r);
+    assert_eq!(r.outcomes("order:a1"), vec![How::InDoubt(Doubt::Gone)]);
+    assert_eq!(settled_of(&r, seq), vec![Settled::Gone]);
+}
+
+#[test]
+fn k4_resolved_then_proved_of_the_same_answer() {
+    // Nothing between: done, one settled row, answered.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:a1", 1, seq, "accept"));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    r.harness(json!({"t": "proved", "instance": 1}));
+    assert_eq!(r.outcomes("order:a1"), vec![How::Done(Done::Answered)]);
+    assert_eq!(settled_of(&r, seq), vec![Settled::Answered]);
+
+    // After the request was settled: the answer becomes done and that is sent; the request's
+    // one settled row stays withdrawn; it is in no take and no hello; a later answer: ended.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:a1", 1, seq, "accept"));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    r.harness(json!({"t": "unproved", "instance": 1}));
+    r.clear();
+    r.harness(json!({"t": "proved", "instance": 1}));
+    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::Outcome { how: How::Done(Done::Answered), .. })), "{:?}", r.sent);
+    assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
+    r.frame(FromDaemon::More);
+    assert!(matches!(r.sent.last(), Some(ToDaemon::Take { open, .. }) if open.is_empty()));
+    r.step(Input::Disconnected);
+    r.step(Input::Connected);
+    assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.pending.is_empty()));
+    r.owed(vec![]);
+    r.frame(FromDaemon::Events { after: 0 });
+    r.ask(answer("order:a2", 1, seq, "decline"));
+    assert_eq!(r.outcomes("order:a2"), vec![How::NotWritten(Unwritten::RequestEnded)]);
+}
+
+#[test]
+fn k5_a_word_moves_the_record_of_its_own_number_and_no_other() {
+    // One answer in doubt (number 1); words that name another request move nothing.
+    let mut r = Rig::new(1);
+    r.up();
+    let doubted = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:d", 1, doubted, "accept"));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    r.harness(json!({"t": "unproved", "instance": 1}));
+    let open = asks(&mut r, 20, Some("h1")); // 2: open, no answer
+    let done = asks(&mut r, 21, Some("h1")); // 3: answered and proved
+    r.ask(answer("order:done", 1, done, "accept"));
+    r.harness(json!({"t": "proved", "instance": 3}));
+    let none = asks(&mut r, 22, Some("h1")); // 4: settled with no answer
+    r.harness(json!({"t": "resolved", "req": 22}));
+    // 5: open with an answer written, its harness's id 99: a word of number 99 is not its.
+    let tricky = asks(&mut r, 99, Some("h1"));
+    r.ask(answer("order:tricky", 1, tricky, "accept"));
+    for n in [2, 3, 4, 99] {
+        r.harness(json!({"t": "proved", "instance": n}));
+    }
+    r.harness(json!({"t": "unproved", "instance": 1}));
+    r.harness(json!({"t": "answer_refused", "instance": 1}));
+    assert_eq!(r.outcomes("order:d"), vec![How::InDoubt(Doubt::NoEcho)]);
+    assert!(settled_of(&r, open).is_empty());
+    assert_eq!(settled_of(&r, done), vec![Settled::Answered]);
+    assert_eq!(settled_of(&r, none), vec![Settled::Withdrawn]);
+    assert_eq!(r.outcomes("order:done"), vec![How::Done(Done::Answered)]);
+    assert!(r.outcomes("order:tricky").is_empty());
+    assert!(settled_of(&r, tricky).is_empty());
+
+    // The same harness's id, another request: each proof moves its own number's answer.
+    let mut r = Rig::new(1);
+    r.up();
+    let first = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:first", 1, first, "accept"));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    r.harness(json!({"t": "unproved", "instance": 1}));
+    let second = asks(&mut r, 7, Some("h1")); // number 2, id 7 again
+    r.ask(answer("order:second", 1, second, "accept"));
+    r.harness(json!({"t": "proved", "instance": 2}));
+    assert_eq!(r.outcomes("order:second"), vec![How::Done(Done::Answered)]);
+    assert_eq!(r.outcomes("order:first"), vec![How::InDoubt(Doubt::NoEcho)]);
+    r.harness(json!({"t": "proved", "instance": 1}));
+    assert_eq!(r.outcomes("order:first"), vec![How::InDoubt(Doubt::NoEcho), How::Done(Done::Answered)]);
+    assert_eq!(settled_of(&r, first), vec![Settled::Withdrawn]);
+    // The same, the later one open with no answer: `resolved` of 7 names the later alone
+    // (the earlier's was read, so one is owed).
+    let mut r = Rig::new(1);
+    r.up();
+    let first = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:first", 1, first, "accept"));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    r.harness(json!({"t": "unproved", "instance": 1}));
+    let second = asks(&mut r, 7, Some("h1"));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    assert_eq!(settled_of(&r, second), vec![Settled::Withdrawn]);
+    assert_eq!(r.outcomes("order:first"), vec![How::InDoubt(Doubt::NoEcho)]);
+
+    // An earlier request settled and still owed its `resolved`: A (7) answered and proved;
+    // B opens with 7; two frames `resolved` of 7 name nothing; B's answer, its proof.
+    let mut r = Rig::new(1);
+    r.up();
+    let a = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:a", 1, a, "accept"));
+    r.harness(json!({"t": "proved", "instance": 1}));
+    let b = asks(&mut r, 7, Some("h1"));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    r.harness(json!({"t": "resolved", "req": 7}));
+    assert!(settled_of(&r, b).is_empty());
+    r.frame(FromDaemon::More);
+    assert!(matches!(r.sent.last(), Some(ToDaemon::Take { open, .. }) if open == &vec![b]));
+    assert_eq!(settled_of(&r, a), vec![Settled::Answered]);
+    r.ask(answer("order:b", 1, b, "decline"));
+    assert_eq!(answer_line(&r, "order:b").map(|v| v["instance"].clone()), Some(json!(2)));
+    r.harness(json!({"t": "proved", "instance": 2}));
+    assert_eq!(r.outcomes("order:b"), vec![How::Done(Done::Answered)]);
+    assert_eq!(settled_of(&r, b), vec![Settled::Answered]);
+
+    // Two open at once, answered in reverse order, completing apart.
+    let mut r = Rig::new(1);
+    r.up();
+    let a = asks(&mut r, 7, Some("h1"));
+    let b = asks(&mut r, 8, Some("h1"));
+    r.ask(answer("order:b", 1, b, "decline"));
+    r.ask(answer("order:a", 1, a, "accept"));
+    assert_eq!(answer_line(&r, "order:b").map(|v| (v["req"].clone(), v["instance"].clone(), v["payload"].clone())), Some((json!(8), json!(2), json!("decline"))));
+    assert_eq!(answer_line(&r, "order:a").map(|v| (v["req"].clone(), v["instance"].clone(), v["payload"].clone())), Some((json!(7), json!(1), json!("accept"))));
+    r.harness(json!({"t": "proved", "instance": 1}));
+    assert_eq!(r.outcomes("order:a"), vec![How::Done(Done::Answered)]);
+    assert!(r.outcomes("order:b").is_empty());
+    assert!(settled_of(&r, b).is_empty());
+    r.harness(json!({"t": "proved", "instance": 2}));
+    assert_eq!(r.outcomes("order:b"), vec![How::Done(Done::Answered)]);
+
+    // Two of one id that both await a reply: no answer line for either, never marked; at
+    // the death both are gone and no answer is in doubt.
+    let mut r = Rig::new(1);
+    r.up();
+    let a = asks(&mut r, 7, Some("h1"));
+    let b = asks(&mut r, 7, Some("h1"));
+    r.ask(answer("order:b", 1, b, "accept"));
+    r.ask(answer("order:a", 1, a, "accept"));
+    r.ask(answer("order:b2", 1, b, "decline"));
+    assert!(r.written.iter().all(|(v, _)| v["t"] != "answer"));
+    for x in ["order:b", "order:a", "order:b2"] {
+        assert_eq!(r.outcomes(x), vec![How::NotWritten(Unwritten::CannotRead)], "{x}");
+    }
+    assert!(settled_of(&r, a).is_empty() && settled_of(&r, b).is_empty());
+    assert_eq!(last_state(&r), Some(Live::Blocked));
+    ended(&mut r);
+    assert_eq!(settled_of(&r, a), vec![Settled::Gone]);
+    assert_eq!(settled_of(&r, b), vec![Settled::Gone]);
+    for x in ["order:b", "order:a", "order:b2"] {
+        assert_eq!(r.outcomes(x), vec![How::NotWritten(Unwritten::CannotRead)], "{x}");
+    }
 }

@@ -73,11 +73,13 @@ fn row_14_a_refused_message_is_no_effect_refused() {
 fn row_13_an_answer_the_harness_took_is_effect() {
     let t = up();
     started(&t, "h1");
-    t.line(&t.x(), json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept", "decline"]}));
+    // The harness's id (7) is not the adapter's number of the request (1): the proof names
+    // the number.
+    t.line(&t.x(), json!({"t": "request", "req": 7, "turn": "h1", "kind": "command", "options": ["accept", "decline"]}));
     let seq = t.request(&t.x());
     let a = t.order(&t.x(), 1, Order::Answer { request: seq, card: t.card() });
     assert_eq!(t.state(&a).0, State::Handed);
-    t.line(&t.x(), json!({"t": "proved", "req": 1}));
+    t.line(&t.x(), json!({"t": "proved", "instance": 1}));
     assert_eq!(t.state(&a).0, State::Effect);
     t.no_failures();
 }
@@ -605,7 +607,9 @@ impl History {
                     5 if !unechoed.is_empty() => json!({"t": "refused", "id": unechoed[0], "error": "no"}),
                     6 if p.running => {
                         p.req += 1;
-                        let (req, h) = (p.req, turn(p));
+                        // Its ids are not the adapter's numbers, which are the place among
+                        // the request lines of the generation (`p.req`).
+                        let (req, h) = (p.req + 100, turn(p));
                         let v = json!({"t": "request", "req": req, "turn": h, "kind": "command", "options": ["accept", "decline"]});
                         self.line(&a, v);
                         let seq = self.t.request(&a);
@@ -613,8 +617,10 @@ impl History {
                         return;
                     }
                     7 if !p.open.is_empty() => {
+                        // A proof also of a request no answer was written to: the request's
+                        // number is its place among the request lines given (`req - 100`).
                         let (req, _) = p.open.remove(0);
-                        if self.rng.chance(50) { json!({"t": "proved", "req": req}) } else { json!({"t": "resolved", "req": req}) }
+                        if self.rng.chance(50) { json!({"t": "proved", "instance": req - 100}) } else { json!({"t": "resolved", "req": req}) }
                     }
                     _ => return,
                 };
@@ -1294,7 +1300,7 @@ fn a_second_answer_of_a_request_whose_first_took_effect_is_moot_already_answered
     t.line(&t.x(), json!({"t": "request", "req": 1, "turn": "h1", "kind": "command", "options": ["accept", "decline"]}));
     let seq = t.request(&t.x());
     let first = t.order(&t.x(), 1, Order::Answer { request: seq, card: t.card() });
-    t.line(&t.x(), json!({"t": "proved", "req": 1}));
+    t.line(&t.x(), json!({"t": "proved", "instance": 1}));
     assert_eq!(t.state(&first).0, State::Effect);
     let second = t.order(&t.x(), 1, Order::Answer { request: seq, card: t.card() });
     assert_eq!(t.state(&second), (State::Moot, Some(Reason::AlreadyAnswered)));

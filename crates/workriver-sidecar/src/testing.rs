@@ -8,22 +8,27 @@ pub mod fake {
     //! speaks a ten-line protocol through a test adapter, so the core is tested with no Codex at
     //! all"). One JSON object per line, its type in `t`.
     //!
-    //! To the harness: `begin`; `prompt {id, text}`; `stop {turn}`; `answer {req, payload}`;
-    //! `error {req}` (a refusal of a request the adapter does not know).
+    //! To the harness: `begin`; `prompt {id, text}`; `stop {turn}`; `answer {req, instance,
+    //! payload}` (`req`: the harness's own id, which the reply is addressed with; `instance`:
+    //! the adapter's number of the request, which the harness gives back in a word about the
+    //! answer); `error {req}` (a refusal of a request the adapter does not know).
     //!
     //! From the harness: `up {session, model, version}`; `fail {reason}`; `started {turn}`;
     //! `ended {turn, how}`; `echo {id, turn}`; `refused {id, error}`; `interrupted {turn}`;
-    //! `nothing {turn}`; `item {turn}`; `output {turn}` (the model's output: a message row
-    //! and the fact that it began); `request {req, turn?, kind, options}`; `strange {req,
-    //! method}` (a request of a kind the adapter does not know); `proved {req}`;
-    //! `resolved {req}`; `withdrawn {req}`; `say {text}`; `quota {until?}`; `quota_back`;
+    //! `nothing {turn}`; `output {turn}` (the model's output: a message row and the fact that
+    //! it began); `request {req, turn?, kind, options}` (the adapter numbers these lines 1,
+    //! 2, ... in the order it reads them); `strange {req, method}` (a request of a kind the
+    //! adapter does not know); `resolved {req}` (read through [`Requests`]: it names the
+    //! request when exactly one of that id is owed one); `proved {instance}`, `unproved
+    //! {instance}`, `answer_refused {instance}` (words about the answer written to the
+    //! request of that number; never read by `req`); `say {text}`; `quota {until?}`; `quota_back`;
     //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output); `tool {item, phase,
     //! title, pid?}` (a command's item).
 
     use std::path::PathBuf;
 
     use serde_json::{Value, json};
-    use crate::adapter::{Adapter, Asked, Command, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Span};
+    use crate::adapter::{Adapter, Asked, Command, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Requests, Span};
     use crate::launch::Launch;
 
     fn line(v: Value) -> Vec<u8> {
@@ -42,6 +47,7 @@ pub mod fake {
         /// other line gives the held piece first, then its own.
         pub join: bool,
         held: Option<String>,
+        requests: Requests,
     }
 
     impl Fake {
@@ -80,7 +86,10 @@ pub mod fake {
         }
 
         fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) {
-            out.write(line(json!({"t": "answer", "req": request.id, "payload": payload})));
+            // A reply of an id that two calls await could answer either: none is written.
+            if self.requests.reply(request.instance) {
+                out.write(line(json!({"t": "answer", "req": request.id, "instance": request.instance, "payload": payload})));
+            }
         }
 
         fn read(&mut self, bytes: &[u8], out: &mut Out) -> Vec<Fact> {
@@ -125,6 +134,8 @@ pub mod fake {
             let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
             let o = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
             let id = || v.get("req").cloned().unwrap_or(Value::Null);
+            // A word about an answer names it by the adapter's number alone.
+            let instance = || v.get("instance").and_then(Value::as_u64).unwrap_or(0);
             vec![match v.get("t").and_then(Value::as_str).unwrap_or_default() {
                 "up" => Fact::Up { session: s("session"), model: o("model"), version: o("version") },
                 "fail" => Fact::Failed { reason: s("reason") },
@@ -142,10 +153,10 @@ pub mod fake {
                 "refused" => Fact::Refused { action: s("id"), error: s("error") },
                 "interrupted" => Fact::Interrupted { turn: s("turn") },
                 "nothing" => Fact::NothingToInterrupt { turn: s("turn") },
-                "item" => Fact::ItemStarted { turn: s("turn") },
                 // The model's output in that turn: its row, then the fact that it began.
                 "output" => return vec![Fact::Output(Event { kind: "message".into(), body: json!({"item": "o", "text": s("text")}) }), Fact::ModelOutput { turn: s("turn") }],
                 "request" => Fact::Request(Box::new(Asked {
+                    instance: self.requests.asked(id()),
                     id: id(),
                     turn: o("turn"),
                     kind: s("kind"),
@@ -170,9 +181,14 @@ pub mod fake {
                         Fact::Notice { text: format!("the agent asked for something workriver cannot show: {}", s("method")), level: "warning".into(), show: true },
                     ];
                 }
-                "proved" => Fact::Proved { id: id() },
-                "resolved" => Fact::Resolved { id: id() },
-                "withdrawn" => Fact::Withdrawn { id: id() },
+                "resolved" => match self.requests.resolved(&id()) {
+                    Some(instance) => Fact::Resolved { instance },
+                    // None of that id owed one, or more than one: the frame names nothing.
+                    None => return Vec::new(),
+                },
+                "proved" => Fact::Proved { instance: instance() },
+                "unproved" => Fact::Unproved { instance: instance() },
+                "answer_refused" => Fact::AnswerRefused { instance: instance() },
                 "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "text": s("text")}) }),
                 // A streamed piece of a message's text.
                 "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": s("text")}) })],
@@ -958,7 +974,7 @@ pub mod program {
                 }
                 "answer" => {
                     if let Some(t) = asking.take() {
-                        say(json!({"t": "proved", "req": v["req"]}));
+                        say(json!({"t": "proved", "instance": v["instance"]}));
                         say(json!({"t": "output", "turn": t, "text": format!("answered {}", v["payload"])}));
                         say(json!({"t": "ended", "turn": t, "how": "completed"}));
                     }

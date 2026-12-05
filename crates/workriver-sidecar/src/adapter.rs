@@ -66,8 +66,11 @@ impl Offer {
 /// An open request of the harness, as the adapter answers it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HarnessRequest {
+    /// The adapter's own number of it ([`Asked::instance`]): the one name of a request across
+    /// the adapter's boundary (14.1.3, rule E).
+    pub instance: u64,
     /// The harness's own id for it (reused across launches: workriver's id is its event's
-    /// `seq`, 5.5).
+    /// `seq`, 5.5). What a reply is addressed with, never what a record is found by.
     pub id: Value,
     /// An open set: whatever the adapter names it (`command`, `file`, `permissions`, a later
     /// `question`...). The core reads no meaning into it.
@@ -96,6 +99,11 @@ pub enum HarnessEnd {
 /// A request of the harness, as the adapter reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
+    /// The adapter's own number of the request: 1, 2, ... in the order the adapter reported
+    /// them, for its own life (one generation's). Every word about the request or its answer
+    /// carries it, and the core finds its record by it and by nothing else (14.1.3, rule E).
+    pub instance: u64,
+    /// The harness's own id: what a reply is addressed with.
     pub id: Value,
     /// The harness turn it came in, if any.
     pub turn: Option<String>,
@@ -145,15 +153,16 @@ pub enum Fact {
     Interrupted { turn: String },
     /// The harness says there was nothing to interrupt.
     NothingToInterrupt { turn: String },
-    /// An item of that harness turn started: the turn goes on (5.5, the second proof).
-    ItemStarted { turn: String },
     Request(Box<Asked>),
-    /// Evidence that the answer written to that request was taken (5.5).
-    Proved { id: Value },
-    /// The harness says the request is over (not that the answer was taken).
-    Resolved { id: Value },
-    /// The harness refused the answer written to that request outright.
-    Withdrawn { id: Value },
+    /// About the request: the harness says it is over. Nothing of an answer (14.1.3, rule E).
+    Resolved { instance: u64 },
+    /// About the answer written to that request: the harness took it.
+    Proved { instance: u64 },
+    /// About the answer written to that request: the harness refused it outright.
+    AnswerRefused { instance: u64 },
+    /// About the answer written to that request: the request is over, nothing read proves
+    /// the answer, and the adapter knows of nothing to come that would.
+    Unproved { instance: u64 },
     Output(Event),
     Quota { until: Option<String> },
     QuotaBack,
@@ -178,7 +187,10 @@ pub trait Adapter {
     /// always writes one (section 10).
     fn stop(&mut self, span: &Span, out: &mut Out);
     /// `payload`: the chosen option's own payload, or, for a request with a form, the
-    /// answer as the daemon sent it, whole.
+    /// answer as the daemon sent it, whole. It is asked before the core marks the answer
+    /// (the order of a stop): an adapter writes for every answer it can address, and writes
+    /// nothing when a reply cannot name one call ([`Requests::reply`]); then the answer is
+    /// "not written" and never marked (14.1.3).
     fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out);
     /// One line of the harness's output, as facts. It may write (a refusal of a request it
     /// does not know, 5.5).
@@ -198,5 +210,60 @@ pub trait Adapter {
     fn second_marker(&self, session: &str) -> Option<(String, String)> {
         let _ = session;
         None
+    }
+}
+
+/// The requests an adapter reported, by its own number (14.1.3, rule E; names
+/// **[two-way]**): which of them the harness still owes the frame that says it is over (its
+/// `resolved`), and which still await a reply. One small type, so the rule is written once
+/// for every adapter.
+///
+/// A request leaves the owed set at the frame read for it and at nothing else: not when an
+/// answer is written or proved, and not when the core settles it, of which the adapter is
+/// not told.
+#[derive(Debug, Default)]
+pub struct Requests {
+    last: u64,
+    /// `(instance, the harness's id, a reply was written)`, for each request still owed its
+    /// `resolved`.
+    owed: Vec<(u64, Value, bool)>,
+}
+
+impl Requests {
+    /// A request of the harness read now, with its id: its number, the next one.
+    pub fn asked(&mut self, id: Value) -> u64 {
+        self.last += 1;
+        self.owed.push((self.last, id, false));
+        self.last
+    }
+
+    /// The harness's frame that ends a request of `id`: the request it names, when exactly
+    /// one of that id is owed one; it is owed no more. With none owed, or more than one, the
+    /// frame names nothing and nothing is moved.
+    pub fn resolved(&mut self, id: &Value) -> Option<u64> {
+        let mut of_id = self.owed.iter().enumerate().filter(|(_, (_, i, _))| i == id);
+        let (at, (instance, ..)) = of_id.next()?;
+        if of_id.next().is_some() {
+            return None;
+        }
+        let instance = *instance;
+        self.owed.remove(at);
+        Some(instance)
+    }
+
+    /// Whether a reply to request `instance` can name one call: it awaits a reply (none was
+    /// written to it and its `resolved` was not read), and no other request of its id does.
+    /// When it can, the reply is noted as written.
+    pub fn reply(&mut self, instance: u64) -> bool {
+        let Some(id) = self.owed.iter().find(|(n, _, replied)| *n == instance && !replied).map(|(_, id, _)| id.clone()) else {
+            return false;
+        };
+        if self.owed.iter().any(|(n, i, replied)| *n != instance && *i == id && !replied) {
+            return false;
+        }
+        if let Some(e) = self.owed.iter_mut().find(|(n, ..)| *n == instance) {
+            e.2 = true;
+        }
+        true
     }
 }
