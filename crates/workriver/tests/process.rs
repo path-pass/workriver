@@ -3005,7 +3005,8 @@ fn harness_left() {
     let c = Case::new();
     let x = c.x();
     let m = thing(&c.post(&x, "chatty"));
-    c.until("the chatty turn runs", || c.dstate(&m).0 != State::Waiting);
+    // Taken, not only handed: as in H1, the harness outlives its input once it said the echo.
+    c.until("the chatty turn runs", || !matches!(c.dstate(&m).0, State::Waiting | State::Handed));
     let dir = c.dir(&x);
     let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
     crash(&dir, 1);
@@ -4746,7 +4747,10 @@ fn h1() {
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
         let m = thing(&c.post(&x, "chatty"));
-        c.until("the chatty turn runs", || c.dstate(&m).0 != State::Waiting);
+        // Taken: the harness said the prompt's echo, so it ignores TERM and outlives its input.
+        // Handed is not enough: the sidecar may not have written the prompt yet, and a harness
+        // that reads only its input's end exits by itself.
+        c.until("the chatty turn runs", || !matches!(c.dstate(&m).0, State::Waiting | State::Handed));
         let dir = c.dir(&x);
         let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
         let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
