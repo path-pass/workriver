@@ -212,26 +212,31 @@ impl Codex {
     /// Closes the input, waits up to 5 s for the binary to exit, then ends what it leaves
     /// ([`Codex::end`]). Every frame it sent, read after its pipes are drained: the one place a
     /// scan of what the binary said is made.
+    /// A pipe still open after the bound is a run that could not collect: the case fails.
     pub fn close(mut self) -> Vec<Value> {
         drop(self.stdin.take());
         let gone = exited(self.pid, Duration::from_secs(5));
-        self.end();
+        let drained = self.end();
         self.rec.note("app-server exit", json!(if gone { "exited" } else { "ended by the test" }));
+        if !drained {
+            super::point::broken("a pipe of the app-server was still open 5 s after its end: not every frame was read");
+        }
         self.frames()
     }
 
     /// Kills the binary at once (and its group), as a crash.
     pub fn kill(mut self) {
-        self.end();
+        let _ = self.end();
     }
 
     /// The bounded end of what this client started, in close and in Drop alike: the group the
     /// binary leads is killed whether or not its leader has exited (while the leader is not yet
     /// reaped its id, the group's, cannot be another's), the leader reaped, and the reader
     /// threads waited for at most 5 s: a pipe a stray child still holds does not hang the run.
-    fn end(&mut self) {
+    /// Whether both pipes ended within the bound (true when already ended).
+    fn end(&mut self) -> bool {
         if self.ended {
-            return;
+            return true;
         }
         self.ended = true;
         drop(self.stdin.take());
@@ -243,9 +248,10 @@ impl Codex {
             let left = end.saturating_duration_since(Instant::now());
             if self.readers.recv_timeout(left).is_err() {
                 self.rec.note("reader", json!("a pipe was still open 5 s after the end"));
-                break;
+                return false;
             }
         }
+        true
     }
 }
 
@@ -269,7 +275,7 @@ fn exited(pid: u32, limit: Duration) -> bool {
 impl Drop for Codex {
     fn drop(&mut self) {
         // A case that panicked leaves nothing running.
-        self.end();
+        let _ = self.end();
     }
 }
 
