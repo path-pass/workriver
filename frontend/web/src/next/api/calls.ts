@@ -3,7 +3,7 @@
 import { http, type Receipt } from './client'
 import type { Life } from './live'
 import { toTheEnd, withQuery, type Page } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, Machine, Model, Project, Repository, SessionInfo, Source } from './types'
+import type { Agent, ChatPage, Intent, IntentParts, Machine, Message, Model, Project, Repository, SessionInfo, Source, Task } from './types'
 
 const enc = encodeURIComponent
 
@@ -24,6 +24,10 @@ export const endedIntents = (project: string, after?: string) =>
   http().get<Page<Intent>>(withQuery(`/api/projects/${enc(project)}/intents`, { state: 'ended', after }))
 
 export const intent = (id: string) => http().get<IntentParts>(`/api/intents/${enc(id)}`)
+
+/** An intent's tasks for its flow, 500 a page, to the end (while the view that reads lives). */
+export const tasks = (intent: string, life: Life) =>
+  toTheEnd<Task>(after => http().get<Page<Task>>(withQuery(`/api/intents/${enc(intent)}/tasks`, { after })), life)
 
 /** A project's live agents (or an intent's), to the end (while the view that reads lives). */
 export const liveAgents = (project: string, life: Life, intent?: string) =>
@@ -62,6 +66,22 @@ export type Way = { before?: string; around?: string; after?: string }
 /** One page of a conversation (R14), 50 messages unless `limit` says otherwise. */
 export const chat = async (c: Conversation, way: Way = {}, limit?: number) =>
   http().get<ChatPage>(withQuery('/api/chat', { place: `${c.channel}:${c.id}`, root: c.root, hub: await pageMachine(), ...way, limit: limit?.toString() }))
+
+/** The most messages one read of their beginnings names (R14: `GET /api/messages`). */
+export const BEGINNINGS_AT_MOST = 200
+
+/** The beginnings of messages (R14), as a page of chat gives them: one read per 200 ids. */
+export const beginnings = async (ids: string[]): Promise<Message[]> => {
+  const hub = await pageMachine()
+  const reads: Promise<Message[]>[] = []
+  for (let i = 0; i < ids.length; i += BEGINNINGS_AT_MOST)
+    reads.push(
+      http()
+        .get<{ items: Message[] }>(withQuery('/api/messages', { ids: ids.slice(i, i + BEGINNINGS_AT_MOST).join(','), hub }))
+        .then(r => r.items),
+    )
+  return (await Promise.all(reads)).flat()
+}
 
 // --- writes: W1 to W6 (a project), W8 to W17 (an intent) ---
 

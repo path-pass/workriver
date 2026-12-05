@@ -1,11 +1,8 @@
-// An agent as a small coloured mark, and the button that opens its terminal view.
+// An agent as a small coloured mark, the same on both pages (page.md 21.4: kept as is; the
+// old page's button that opens a terminal view is in Terminal.tsx).
 import { createContext, useContext } from 'react'
-import { Button } from '@/ui/primitives/button'
 import { useT } from '@/i18n'
-import { cn } from '@/lib/utils'
-import { AgentContext } from './context'
 import { Tip } from '@/ui/Tip'
-import { Icon } from '@/ui/Icon'
 
 // Names one letter apart land far apart on the colour wheel.
 const hue = (name: string) => [...name].reduce((n, ch) => (n * 31 + ch.charCodeAt(0) * 97) % 360, 7)
@@ -32,25 +29,6 @@ export function Who({ name, live = false, topic: given }: { name: string; live?:
       <span className="who" data-live={live || undefined} style={{ background: `hsl(${hue(name)} 55% 40%)` }}>
         {initials(name)}
       </span>
-    </Tip>
-  )
-}
-
-/** Opens the agent's terminal view on the page. A click target of its own, so it never also picks a row. */
-export function TerminalButton({ agent, session, machine, className }: { agent: string; session?: string | null; machine?: string; className?: string }) {
-  const { t } = useT()
-  const { view } = useContext(AgentContext)
-  return (
-    <Tip text={t('terminal.open')}>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className={cn('flex-none', className)}
-        aria-label={t('terminal.openFor', { agent })}
-        onClick={e => { e.stopPropagation(); view({ name: agent, session, machine }) }}
-      >
-        <Icon name="terminal" className="size-3.5" />
-      </Button>
     </Tip>
   )
 }

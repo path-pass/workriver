@@ -1,0 +1,40 @@
+/* An intent's flow (page.md 5.1): a node keeps today's shapes and state colours (presentation.md):
+   square corners for implementing, a pill for a review, a double frame for a gate; water done,
+   amber under way, violet waiting for the user, neutral not started; a dropped task greyed and
+   dashed. Picked: a 2 px ink ring on its border. The picked line: a 2 px ink frame 2 px outside
+   its nodes, the others at 35 %. Lines have no colour. */
+.flow-graph .react-flow__handle { opacity: 0; pointer-events: none; }
+.flow-graph .react-flow__attribution { background: transparent; color: var(--ink-2); font-size: 10px; }
+.flow-graph .react-flow__minimap { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; --xy-minimap-background-color: var(--surface); --xy-minimap-mask-background-color: color-mix(in oklch, var(--ink-2) 16%, transparent); --xy-minimap-node-background-color: var(--line-2); }
+.flow-graph .react-flow__minimap-node.mini-done { fill: var(--water); }
+.flow-graph .react-flow__minimap-node.mini-doing { fill: var(--amber); }
+.flow-graph .react-flow__minimap-node.mini-you { fill: var(--you); }
+
+.fnode { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 168px; height: 64px; padding: 3px 8px 3px 10px; border: 1.5px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); text-align: left; font-size: 12px; line-height: 1.25; cursor: pointer; }
+.fnode:hover { box-shadow: var(--shadow); }
+.fnode .nt { display: flex; align-items: center; gap: 4px; min-height: 14px; }
+.fnode .nm { font: 600 11px var(--font-mono); color: var(--ink-2); }
+.fnode .nt .who { margin-left: auto; min-width: 16px; height: 16px; font-size: 8px; }
+.fnode .bl { color: var(--ink-2); font-size: 10px; }
+.fnode .tt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--ink); }
+.fnode .br { overflow: hidden; color: var(--ink-2); font: 10px var(--font-mono); white-space: nowrap; text-overflow: ellipsis; }
+.fnode[data-look="done"] { border-color: var(--water); background: var(--water-bg); }
+.fnode[data-look="done"] .nm { color: var(--water-ink); }
+.fnode[data-look="doing"] { border-color: var(--amber); background: var(--amber-bg); }
+.fnode[data-look="doing"] .nm { color: var(--amber-ink); }
+.fnode[data-kind="review"] { border-radius: 32px; padding: 3px 16px 3px 16px; }
+.fnode[data-kind="gate"] { --gate-bg: var(--surface); --gate-line: var(--line-2); border-radius: 3px; box-shadow: inset 0 0 0 2px var(--gate-bg), inset 0 0 0 3px var(--gate-line); }
+.fnode[data-kind="gate"][data-look="done"] { --gate-bg: var(--water-bg); --gate-line: var(--water); }
+.fnode[data-kind="gate"][data-look="you"] { --gate-bg: var(--you-bg); --gate-line: var(--you); border-color: var(--you); background: var(--you-bg); }
+.fnode[data-kind="gate"][data-look="you"] .nm { color: var(--you-ink); }
+.fnode[data-look="dropped"] { border-style: dashed; background: var(--surface); color: var(--ink-2); }
+.fnode[data-look="dropped"] .tt { color: var(--ink-2); text-decoration: line-through; }
+.fnode[aria-pressed="true"] { outline: none; box-shadow: 0 0 0 2px var(--ink), var(--shadow); }
+.fnode[data-kind="gate"][aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--gate-bg), inset 0 0 0 3px var(--gate-line), 0 0 0 2px var(--ink), var(--shadow); }
+.fnode[data-mark="line"] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.fnode[data-mark="dim"] { opacity: .35; }
+
+.flow-edge path { fill: none; stroke: var(--line-2); stroke-width: 1.5; }
+.flow-edge.flowed path { stroke: var(--water); }
+.flow-edge.flowing path { stroke: var(--amber); stroke-dasharray: 4 4; }
+.flow-edge.dim { opacity: .35; }

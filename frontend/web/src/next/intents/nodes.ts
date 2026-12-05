@@ -1,0 +1,136 @@
+// The flow's nodes and edges as React Flow takes them (page.md 5.1). A node object is made again
+// only when what it shows or where it is changed: React Flow draws again only the nodes whose
+// object is new, so a task's change redraws its node and nothing else.
+import { Position, type Edge, type Node, type NodeHandle } from '@xyflow/react'
+import type { Agent, Task } from '../api/types'
+import { H, W, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
+import type { Picture } from './laid'
+
+export type TaskNodeData = NodeFacts & { task: string }
+export type FlowNode = Node<TaskNodeData, 'task'>
+
+/** What a node needs besides its task. */
+export interface Around {
+  intentNo: number
+  /** A line's branch, by its id (a line with no repository: its title). */
+  branchOf: (line: string) => string | null
+  /** The intent's live agents, by id: a node with one carries its mark. */
+  agents: ReadonlyMap<string, Agent>
+  picked: string | null
+  pickedLine: string | null
+  /** What a node is called to a screen reader ("task"), in the page's language. */
+  nodeRole: string
+}
+
+export function factsOf(t: Task, a: Around): NodeFacts {
+  const agent = t.agent ? a.agents.get(t.agent) : undefined
+  return {
+    name: taskName(a.intentNo, t),
+    title: t.title,
+    kind: t.kind,
+    look: look(t.state),
+    branch: t.line ? a.branchOf(t.line) : null,
+    agent: agent ? { name: agent.name, working: agent.state === 'working' } : null,
+    blind: t.blind,
+    picked: a.picked === t.id,
+    mark: lineMark(t, a.pickedLine),
+  }
+}
+
+/**
+ * Where a node's two handles are (TaskNode draws them: the target on top, the source below, as
+ * React Flow's base.css places them: a 5 px square centred on the edge). React Flow draws every
+ * node whose handles it has not measured, in view or not, so that it can measure them; given
+ * here, the first draw is of the nodes in view alone, as every later one.
+ */
+const HANDLES: NodeHandle[] = [
+  { id: null, type: 'target', position: Position.Top, x: W / 2 - 2.5, y: -2.5, width: 5, height: 5 },
+  { id: null, type: 'source', position: Position.Bottom, x: W / 2 - 2.5, y: H - 2.5, width: 5, height: 5 },
+]
+
+/** The nodes made last, by task id, with the task each showed and where: kept between draws. */
+export type NodeCache = Map<string, { key: string; node: FlowNode; task: Task }>
+
+/** The nodes of the tasks that have a place in `pos`, each the one of `cache` when unchanged. */
+export function nodesOf(tasks: readonly Task[], pos: Positions, a: Around, cache: NodeCache): FlowNode[] {
+  const out: FlowNode[] = []
+  const seen = new Set<string>()
+  for (const t of tasks) {
+    const p = pos.get(t.id)
+    if (!p) continue // a new task: drawn once the worker placed it
+    const facts = factsOf(t, a)
+    const key = `${p.x},${p.y}|${factsKey(facts)}|${a.nodeRole}`
+    seen.add(t.id)
+    const had = cache.get(t.id)
+    if (had && had.key === key) {
+      had.task = t
+      out.push(had.node)
+      continue
+    }
+    const node: FlowNode = { id: t.id, type: 'task', position: p, width: W, height: H, handles: HANDLES, data: { ...facts, task: t.id }, draggable: false, connectable: false, selectable: false, domAttributes: { 'aria-roledescription': a.nodeRole } }
+    cache.set(t.id, { key, node, task: t })
+    out.push(node)
+  }
+  for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id)
+  return out
+}
+
+/** How an edge is drawn: flowed (out of done work), flowing (into work under way), or neither. */
+function edgeLook(from: Look | undefined, to: Look | undefined): 'flowed' | 'flowing' | 'none' {
+  if (to === 'doing') return 'flowing'
+  if (from === 'done') return 'flowed'
+  return 'none'
+}
+
+export type EdgeCache = Map<string, Edge>
+
+/** What an edge is called to a screen reader, in the page's language. */
+export interface EdgeWords {
+  /** "dependency" */
+  role: string
+  /** "i14#3 comes after i14#1" */
+  label: (before: Task, after: Task) => string
+}
+
+/** The edges of the picture's shape between placed nodes, each the one of `cache` when unchanged. */
+export function edgesOf(shape: Shape, byId: ReadonlyMap<string, Task>, pos: Positions, pickedLine: string | null, words: EdgeWords, cache: EdgeCache): Edge[] {
+  const out: Edge[] = []
+  const seen = new Set<string>()
+  for (const [a, b] of shape.edges) {
+    const ta = byId.get(a), tb = byId.get(b)
+    if (!pos.has(a) || !pos.has(b) || !ta || !tb) continue
+    const id = `${a}>${b}`
+    const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
+    const className = `flow-edge ${edgeLook(look(ta.state), look(tb.state))}${dim ? ' dim' : ''}`
+    const ariaLabel = words.label(ta, tb)
+    seen.add(id)
+    const had = cache.get(id)
+    if (had && had.className === className && had.ariaLabel === ariaLabel && had.domAttributes?.['aria-roledescription'] === words.role) {
+      out.push(had)
+      continue
+    }
+    const e: Edge = { id, source: a, target: b, className, ariaLabel, focusable: false, selectable: false, domAttributes: { 'aria-roledescription': words.role } }
+    cache.set(id, e)
+    out.push(e)
+  }
+  for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id)
+  return out
+}
+
+/**
+ * What the flow draws of a picture: the picture decides which nodes and edges are drawn (its
+ * tasks at its places, the edges of the shape it was laid out for), the old picture whole until a
+ * new one replaces it. The live read gives only each drawn task's state and facts: a task the
+ * picture does not hold waits for the next layout, and one the read no longer has keeps what it
+ * last showed until then.
+ */
+export function drawingOf(picture: Picture | null, tasks: readonly Task[], a: Around, words: EdgeWords, caches: { nodes: NodeCache; edges: EdgeCache }): { nodes: FlowNode[]; edges: Edge[] } {
+  if (!picture) return { nodes: [], edges: [] }
+  const byId = new Map<string, Task>()
+  for (const t of tasks) if (picture.pos.has(t.id)) byId.set(t.id, t)
+  for (const id of picture.shape.ids) {
+    const last = caches.nodes.get(id)?.task
+    if (!byId.has(id) && last) byId.set(id, last)
+  }
+  return { nodes: nodesOf([...byId.values()], picture.pos, a, caches.nodes), edges: edgesOf(picture.shape, byId, picture.pos, a.pickedLine, words, caches.edges) }
+}
