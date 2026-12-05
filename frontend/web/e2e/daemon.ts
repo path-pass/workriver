@@ -55,12 +55,15 @@ export interface Daemon {
   api: Api
 }
 
-/** The instance locks of `data`'s agents (`<data>/agents/<id>/lock`). */
+/** The instance locks of `data`'s agents (`<data>/agents/<id>/lock`): an agent is a folder
+ *  there; a file beside them (the machine's record of its hosts, `machine.sqlite`) is none. */
 export function locks(data: string): string[] {
   const dir = join(data, 'agents')
   let ids: string[]
   try {
-    ids = readdirSync(dir)
+    ids = readdirSync(dir, { withFileTypes: true })
+      .filter(e => e.isDirectory())
+      .map(e => e.name)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [] // no agent ever started
     throw e
