@@ -12,7 +12,7 @@ use std::path::Path;
 
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::process::set::{Against, Ancestry};
-use workriver_sidecar::process::{Env, Identity, Table};
+use workriver_sidecar::process::{Env, Identity, Row, Table};
 
 use super::hand::Tried;
 use super::{Holding, Sidecars, holding, sweep};
@@ -71,8 +71,9 @@ impl Sidecars {
     /// go at once), the live harness `harness.json` names of the generation `launch.json`
     /// names, by the table's reading. **What it cannot read is said** in `incomplete`, never
     /// taken for nothing: a lock held by nothing identified, one that cannot be tried, an
-    /// execution of this runtime acting on the agent, a `harness.json` that cannot be read,
-    /// a harness whose running cannot be read.
+    /// execution of this runtime acting on the agent, a `harness.json` that cannot be read or
+    /// is not whole, a harness whose running cannot be read. The harness is admitted after,
+    /// with every entry ([`Ancestry`]).
     fn dir_seen(&self, agent: &AgentId, fence: Result<u32, String>, boot: &str, table: &dyn Table, incomplete: &mut Vec<String>) -> DirSeen {
         let dir = self.dir(agent);
         let mut seen = DirSeen { agent: agent.clone(), fence, sidecar: None, left: None };
@@ -91,7 +92,14 @@ impl Sidecars {
                         return seen;
                     }
                 };
-                let Some(id) = h.filter(|h| seen.fence.as_ref().is_ok_and(|g| *g == h.generation)).and_then(|h| h.identity()).filter(|id| id.boot == boot) else { return seen };
+                let Some(h) = h.filter(|h| seen.fence.as_ref().is_ok_and(|g| *g == h.generation)) else { return seen };
+                let Some(id) = h.identity() else {
+                    incomplete.push(format!("agent {agent}: its harness record of generation {} is not whole: the harness it names, if any, is not known", h.generation));
+                    return seen;
+                };
+                if id.boot != boot {
+                    return seen;
+                }
                 match table.row(id.pid) {
                     Ok(Some(r)) if r.start == id.start && !r.exited && r.mine => seen.left = Some((id, r.name)),
                     Ok(Some(r)) if r.start == id.start && !r.exited => incomplete.push(format!("agent {agent}: the harness its record names ({}) is another account's", id.pid)),
@@ -121,8 +129,23 @@ impl Sidecars {
                 }
             }
             let stops: Vec<u32> = dirs.iter().filter_map(|d| d.sidecar.as_ref().map(|id| id.pid)).collect();
-            let (procs, more) = self.table(&*table, &boot, second, stops)?;
-            incomplete.extend(more);
+            let rows = table.list(None).map_err(|e| format!("the processes cannot be listed: {e}"))?;
+            let daemon = sweep::look(&self.s, Vec::new(), None, Vec::new()).daemon.now();
+            let ancestry = Ancestry::new(&rows, daemon, &boot, stops);
+            let procs = self.table(&*table, &rows, &ancestry, &boot, second, &mut incomplete);
+            let mut dirs = dirs;
+            for d in &mut dirs {
+                // The harness a record names enters the list by the check every entry passes.
+                let Some((id, _)) = &d.left else { continue };
+                let admitted = match rows.iter().find(|r| r.pid == id.pid && r.start == id.start) {
+                    Some(r) => admit(&ancestry, r, &mut incomplete),
+                    // Gone since its row was read.
+                    None => false,
+                };
+                if !admitted {
+                    d.left = None;
+                }
+            }
             let after: Vec<Result<u32, String>> = agents.iter().map(|a| self.exec.fence(a)).collect();
             if before == after && self.instance_dirs()? == agents {
                 return Ok(Seen { boot, procs, dirs, incomplete });
@@ -131,17 +154,10 @@ impl Sidecars {
         Err(format!("the agents' starts changed under {TRIES} reads of the processes in a row"))
     }
 
-    /// The processes of one listing of `table` that the list takes, by marker or by second
+    /// The processes of one listing (`rows`) that the list takes, by marker or by second
     /// marker, each with its command's name; what could not be looked at, by name. **A
-    /// candidate is admitted as a scan admits one** ([`Ancestry`], 6.0, A2): the daemon
-    /// `<data>/lock` names and what stands under it are never listed, a chain stopping at the
-    /// sidecars the directories showed (`stops`); one of which that is not known is said, not
-    /// listed.
-    #[allow(clippy::type_complexity)]
-    fn table(&self, table: &dyn Table, boot: &str, second: &[(String, String)], stops: Vec<u32>) -> Result<(Vec<(Identity, SeenBy, String)>, Vec<String>), String> {
-        let rows = table.list(None).map_err(|e| format!("the processes cannot be listed: {e}"))?;
-        let daemon = sweep::look(&self.s, Vec::new(), None, Vec::new()).daemon.now();
-        let ancestry = Ancestry::new(&rows, daemon, boot, stops);
+    /// candidate is admitted as a scan admits one** ([`admit`]).
+    fn table(&self, table: &dyn Table, rows: &[Row], ancestry: &Ancestry, boot: &str, second: &[(String, String)], incomplete: &mut Vec<String>) -> Vec<(Identity, SeenBy, String)> {
         let mut names: Vec<&str> = vec![wl::MARKER];
         for (n, _) in second {
             if !names.contains(&n.as_str()) {
@@ -149,16 +165,8 @@ impl Sidecars {
             }
         }
         let me = std::process::id();
-        let (mut procs, mut incomplete) = (Vec::new(), Vec::new());
+        let mut procs = Vec::new();
         for r in rows.iter().filter(|r| r.mine && !r.exited && r.pid != me) {
-            match ancestry.of(r) {
-                Against::Nothing => {}
-                Against::Daemon => continue,
-                Against::Unknown(why) => {
-                    incomplete.push(format!("process {} is not listed: {why}", r.pid));
-                    continue;
-                }
-            }
             let values = match table.env(r.pid, &names) {
                 Env::Values(v) => v,
                 Env::Failed(e) => {
@@ -168,24 +176,33 @@ impl Sidecars {
                 // Withheld by the system, or gone: it shows nothing (6.0, A4), as at a scan.
                 Env::Unreadable | Env::Gone => continue,
             };
-            let id = Identity { pid: r.pid, start: r.start, boot: boot.to_string() };
-            match values.first().cloned().flatten() {
+            let by = match values.first().cloned().flatten() {
                 // Ours by its tag; a marker of another directory's tag is another start's,
                 // which the second marker does not overrule (6.2).
-                Some(v) => {
-                    let ours = marker(&v).filter(|(_, _, tag)| *tag == self.s.tag).map(|(a, g, _)| (a, g));
-                    if let Some((agent, generation)) = ours {
-                        procs.push((id, SeenBy::Marker { agent, generation, value: v }, r.name.clone()));
-                    }
-                }
+                Some(v) => marker(&v).filter(|(_, _, tag)| *tag == self.s.tag).map(|(agent, generation, _)| SeenBy::Marker { agent, generation, value: v.clone() }),
                 None => {
                     let shown = |n: &str| names.iter().position(|x| *x == n).and_then(|i| values.get(i).cloned().flatten());
-                    if let Some(i) = second.iter().position(|(n, v)| shown(n).as_ref() == Some(v)) {
-                        procs.push((id, SeenBy::Second(i), r.name.clone()));
-                    }
+                    second.iter().position(|(n, v)| shown(n).as_ref() == Some(v)).map(SeenBy::Second)
                 }
+            };
+            if let Some(by) = by.filter(|_| admit(ancestry, r, incomplete)) {
+                procs.push((Identity { pid: r.pid, start: r.start, boot: boot.to_string() }, by, r.name.clone()));
             }
         }
-        Ok((procs, incomplete))
+        procs
+    }
+}
+
+/// The admission's one check (6.0, A2) for a candidate of the list: the daemon `<data>/lock`
+/// names and what stands under it are never listed, a chain stopping at the sidecars the
+/// directories showed; one of which that is not known is said, not listed.
+fn admit(ancestry: &Ancestry, r: &Row, incomplete: &mut Vec<String>) -> bool {
+    match ancestry.of(r) {
+        Against::Nothing => true,
+        Against::Daemon => false,
+        Against::Unknown(why) => {
+            incomplete.push(format!("process {} is not listed: {why}", r.pid));
+            false
+        }
     }
 }

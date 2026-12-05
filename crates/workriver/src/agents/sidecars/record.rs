@@ -1,9 +1,11 @@
 //! The runtime's record of its executions (sidecar.md 6.0, B4, B5, B8; 6.4):
 //! `<data>/agents/machine.sqlite`. Its `action` table is the sidecar crate's, by its schema
-//! text; beside each row: the agent, the set it acts on and the fence it read (written before
-//! its first signal), the launch's deadline (for the sweep before a spawn, written when it is
-//! first asked), and the launch's mark `may_have_run` (written after `launch.json` and before
-//! the child). One connection, one writer: this daemon, under the data directory's lock.
+//! text; beside each row: the agent, the launch's deadline (for the sweep before a spawn,
+//! written when it is first asked), and the launch's mark `may_have_run` (written after
+//! `launch.json` and before the child). **The mark `possibly_issued` is written once, before
+//! the first signal, with the outcome the execution has if its worker is never heard of
+//! again** (B4); ending such an execution is one update of its state. One connection, one
+//! writer: this daemon, under the data directory's lock.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -19,7 +21,7 @@ pub(super) const MACHINE_FILE: &str = "machine.sqlite";
 
 const BESIDE: &str = "
 CREATE TABLE IF NOT EXISTS beside(id TEXT NOT NULL, generation INTEGER NOT NULL,
-    agent TEXT NOT NULL, entries TEXT, fence INTEGER, boot TEXT, deadline INTEGER,
+    agent TEXT NOT NULL, boot TEXT, deadline INTEGER,
     may_have_run INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(id, generation));
 ";
 
@@ -28,7 +30,8 @@ CREATE TABLE IF NOT EXISTS beside(id TEXT NOT NULL, generation INTEGER NOT NULL,
 pub(super) enum Stage {
     /// Asked for; nothing read under the lock yet.
     Accepted,
-    /// Its set and fence written: a signal may have been sent.
+    /// Marked before its first signal, with the outcome it has if it is never heard of
+    /// again: a signal may have been sent.
     Issued,
     Done,
 }
@@ -37,10 +40,9 @@ pub(super) enum Stage {
 #[derive(Clone, Debug)]
 pub(super) struct Rec {
     pub stage: Stage,
-    /// What it was first asked with (6.3: a list's entries whole).
+    /// What it was first asked with (6.3: a list's entries whole): the action.
     pub target: String,
-    pub entries: Option<String>,
-    pub fence: Option<u32>,
+    /// `Done`: its outcome; `Issued`: the outcome it has if it is never heard of again.
     pub outcome: Option<String>,
 }
 
@@ -111,26 +113,34 @@ impl Record {
     pub fn read(&self, id: &str, generation: u32) -> Result<Option<Rec>, String> {
         let row = self.with(|c| {
             c.query_row(
-                "SELECT a.state, b.entries, b.fence, a.outcome, a.target FROM action a LEFT JOIN beside b ON b.id = a.id AND b.generation = a.generation WHERE a.id = ?1 AND a.generation = ?2",
+                "SELECT state, outcome, target FROM action WHERE id = ?1 AND generation = ?2",
                 params![id, generation],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, String>(4)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)),
             )
             .optional()
         })?;
-        let Some((s, entries, fence, outcome, target)) = row else { return Ok(None) };
-        let fence = fence.map(|f| u32::try_from(f).map_err(|_| format!("the record of {id} has a fence out of range"))).transpose()?;
-        Ok(Some(Rec { stage: stage(&s)?, target, entries, fence, outcome }))
+        let Some((s, outcome, target)) = row else { return Ok(None) };
+        Ok(Some(Rec { stage: stage(&s)?, target, outcome }))
     }
 
-    /// Before the first signal: what it acts on (B4: every part decided so far, each with its
-    /// sets), and the fence, for an execution of one agent.
-    pub fn issued(&self, id: &str, generation: u32, entries: &str, fence: Option<u32>) -> Result<(), String> {
-        self.with(|c| {
-            let t = c.transaction()?;
-            t.execute("UPDATE action SET state = 'possibly_issued', at = ?3 WHERE id = ?1 AND generation = ?2", params![id, generation, now()])?;
-            t.execute("UPDATE beside SET entries = ?3, fence = ?4 WHERE id = ?1 AND generation = ?2", params![id, generation, entries, fence])?;
-            t.commit()
-        })
+    /// The mark, once, before the first signal (B4): `possibly_issued`, with `interrupted`,
+    /// the outcome the execution has if its worker is never heard of again.
+    pub fn issued(&self, id: &str, generation: u32, interrupted: &str) -> Result<(), String> {
+        let n = self.with(|c| c.execute("UPDATE action SET state = 'possibly_issued', outcome = ?3, at = ?4 WHERE id = ?1 AND generation = ?2 AND state = 'accepted'", params![id, generation, interrupted, now()]))?;
+        if n != 1 {
+            return Err(format!("the record of {id} is not accepted: it is not marked again"));
+        }
+        Ok(())
+    }
+
+    /// An execution marked and no worker of it running (B4): done, with the outcome written
+    /// beside its mark. Nothing is read or sent.
+    pub fn interrupted(&self, id: &str, generation: u32) -> Result<(), String> {
+        let n = self.with(|c| c.execute("UPDATE action SET state = 'done', at = ?3 WHERE id = ?1 AND generation = ?2 AND state = 'possibly_issued'", params![id, generation, now()]))?;
+        if n != 1 {
+            return Err(format!("the record of {id} is not marked: it is not ended as interrupted"));
+        }
+        Ok(())
     }
 
     pub fn done(&self, id: &str, generation: u32, outcome: &str) -> Result<(), String> {

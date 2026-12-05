@@ -279,16 +279,6 @@ impl Entry {
         self.sends
     }
 
-    /// Where it stands.
-    pub fn state(&self) -> &State {
-        &self.state
-    }
-
-    /// What an execution's record keeps of it.
-    pub fn kept(&self) -> Kept {
-        Kept { id: self.id.clone(), ties: self.ties.clone(), listed: self.listed.clone(), state: self.state.clone() }
-    }
-
     /// An open entry taken by the tree, made by a test of this module to call [`send`] on.
     #[cfg(test)]
     pub(super) fn taken(id: Identity) -> Entry {
@@ -304,8 +294,8 @@ impl Entry {
     }
 }
 
-/// An entry as an execution's record keeps it (6.0, B4): its identity, its ties, as it is
-/// listed, and where it stood. [`Set::recorded`] makes the entry again from it.
+/// An entry already taken, as [`Set::recorded`] is given it: its identity, its ties, as it is
+/// listed, and where it stands (open, or shown and not signalled, with why).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept {
     pub id: Identity,
@@ -703,15 +693,22 @@ impl Set {
         &self.look.daemon
     }
 
-    /// A set of entries already taken (6.0, B4: an execution's record cut short; 6.4: the
-    /// entries of the user's sweep, each by what it was listed as), with no new scan: each as
-    /// it was kept, an open one by its ties, under the boot it was read in, and checked again
-    /// at each send as every entry is. **An open one passes the admission's one check first**
-    /// ([`Against`], on one listing read now): the daemon or what stands under it is
-    /// `unverifiable`, and so is one of which that is not known; a pid the listing does not
-    /// show with that start is left to the send, which finds it gone. The boot and the daemon
-    /// are read now; when the boot cannot be, nothing compares and nothing is sent.
+    /// A set of entries already taken (6.4: the entries of the user's sweep, each by what it
+    /// was listed as; 6.5: the harness a record names), with no new scan: each as given, an
+    /// open one by its ties, under the boot it was read in, and checked again at each send as
+    /// every entry is. **An open one passes the admission's one check first** ([`Against`],
+    /// on one listing read now): the daemon or what stands under it is `unverifiable`, and so
+    /// is one of which that is not known; a pid the listing does not show with that start is
+    /// left to the send, which finds it gone. The boot and the daemon are read now; when the
+    /// boot cannot be, nothing compares and nothing is sent.
     pub fn recorded(table: &dyn Table, look: Look, entries: Vec<Kept>) -> Set {
+        let rows = if entries.iter().any(|k| k.state == State::Open) { table.list(look.by).map_err(|e| e.to_string()) } else { Ok(Vec::new()) };
+        Set::recorded_on(table, look, entries, &rows)
+    }
+
+    /// [`Set::recorded`] on a listing the caller read once for all its sets (6.0, A2: one
+    /// listing per execution, shared by its entries).
+    pub fn recorded_on(table: &dyn Table, look: Look, entries: Vec<Kept>, rows: &Result<Vec<Row>, String>) -> Set {
         let boot = match table.boot() {
             Ok(b) => b,
             Err(e) => {
@@ -726,13 +723,12 @@ impl Set {
             set.note(format!("the daemon's identity: {why}"));
         }
         let open = entries.iter().any(|k| k.state == State::Open);
-        let rows = if open { Some(table.list(set.look.by)) } else { None };
-        let by_pid: HashMap<u32, Row> = match &rows {
-            Some(Ok(rows)) => rows.iter().map(|r| (r.pid, r.clone())).collect(),
-            _ => HashMap::new(),
+        let by_pid: HashMap<u32, Row> = match rows {
+            Ok(rows) => rows.iter().map(|r| (r.pid, r.clone())).collect(),
+            Err(_) => HashMap::new(),
         };
-        let unlisted = match &rows {
-            Some(Err(e)) => Some(format!("the processes cannot be listed: whether it stands under the daemon is not known: {e}")),
+        let unlisted = match rows {
+            Err(e) if open => Some(format!("the processes cannot be listed: whether it stands under the daemon is not known: {e}")),
             _ => None,
         };
         if let Some(why) = &unlisted {
@@ -952,6 +948,21 @@ impl Set {
     }
 
     /// The outcome: the three lists, and `incomplete`.
+    /// The outcome this set has if what acts on it is never heard of again (6.0, B4: written
+    /// before its first signal): an open entry `unverifiable` with `why`, the others as they
+    /// stand. Nothing is read.
+    pub fn interrupted(&self, why: &str) -> CloseOutcome {
+        let mut out = CloseOutcome { incomplete: self.incomplete.clone(), ..CloseOutcome::default() };
+        for e in &self.entries {
+            match &e.state {
+                State::Ended => out.ended.push(e.process(None)),
+                State::Unverifiable(w) => out.unverifiable.push(e.process(Some(w.clone()))),
+                State::Open => out.unverifiable.push(e.process(Some(why.to_string()))),
+            }
+        }
+        out
+    }
+
     pub fn outcome(&self, table: &dyn Table) -> CloseOutcome {
         let mut out = CloseOutcome { incomplete: self.incomplete.clone(), ..CloseOutcome::default() };
         for e in &self.entries {
@@ -1013,11 +1024,6 @@ impl Set {
             (_, b) => b,
         };
         self.look = later.look;
-    }
-
-    /// What it is looked for by: what a record keeps beside its entries.
-    pub fn look(&self) -> &Look {
-        &self.look
     }
 
     /// The entries, the held leader first.

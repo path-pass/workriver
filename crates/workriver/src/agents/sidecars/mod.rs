@@ -266,7 +266,8 @@ pub struct Gates {
     pub table: Option<Arc<dyn process::Table + Send + Sync>>,
     /// Called by a sweep's worker at a named point (`lock`: before it takes the agent's turn
     /// and lock; `issued`: after its record is `possibly_issued`, before its first signal;
-    /// `termed`: after the first TERM; `launch_written` and `marked`: a spawn's, after its
+    /// `termed`: after the first TERM; `ended`: after the last wait, before `done`;
+    /// `launch_written` and `marked`: a spawn's, after its
     /// `launch.json` and after its record's mark; `swept:done` and `swept:failed`: as its
     /// `Swept` goes), with its action: a test holds or panics it there.
     pub sweep_at: Option<Arc<dyn Fn(&str, &ActionId) + Send + Sync>>,
@@ -684,8 +685,9 @@ impl Runtime for Sidecars {
     /// the launch's mark, then the deadline, then the child.
     fn spawn(&self, l: &Launch) -> Result<ChildId, Fail> {
         let held = self.exec.hands.kept(&l.agent, l.generation);
+        let took = held.is_some();
         let r = self.spawn_held(l, held);
-        self.exec.hands.spawned(&l.agent, l.generation);
+        self.exec.hands.spawned(&l.agent, l.generation, took);
         r
     }
 
@@ -865,7 +867,7 @@ mod tests {
     fn before(rt: &Sidecars, agent: &AgentId) {
         rt.sweep(&ActionId::launch(agent, 1), &SweepTarget::Before { agent: agent.clone(), generation: 1 });
         let until = std::time::Instant::now() + Duration::from_secs(10);
-        while !rt.exec.hands.has_kept(agent, 1) {
+        while !rt.exec.hands.keeps(agent, 1) {
             assert!(std::time::Instant::now() < until, "the sweep before the spawn kept no lock");
             std::thread::sleep(Duration::from_millis(5));
         }

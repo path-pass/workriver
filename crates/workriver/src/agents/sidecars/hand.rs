@@ -127,9 +127,8 @@ impl Hands {
         guard(&self.hands).get(agent).is_some_and(|a| a.waiting)
     }
 
-    /// Whether a lock is kept for `agent`'s `generation`'s spawn (a unit test's).
-    #[cfg(test)]
-    pub fn has_kept(&self, agent: &AgentId, generation: u32) -> bool {
+    /// Whether a lock is kept for `agent`'s `generation`'s spawn (B3).
+    pub fn keeps(&self, agent: &AgentId, generation: u32) -> bool {
         guard(&self.hands).get(agent).is_some_and(|a| a.kept.as_ref().is_some_and(|(g, _)| *g == generation))
     }
 
@@ -250,12 +249,13 @@ impl Hands {
     }
 
     /// The spawn of `agent`'s `generation` is made, or failed: it is not "not started" any
-    /// more, and the turn the kept lock held goes.
-    pub fn spawned(&self, agent: &AgentId, generation: u32) {
+    /// more; when it `took` the kept lock, the turn that lock held goes. A spawn that took none
+    /// holds no turn and ends none.
+    pub fn spawned(&self, agent: &AgentId, generation: u32, took: bool) {
         let mut h = guard(&self.hands);
         let Some(a) = h.get_mut(agent) else { return };
         a.not_started.remove(&generation);
-        if a.kept.is_none() {
+        if took {
             self.end_turn(h, agent);
         }
     }

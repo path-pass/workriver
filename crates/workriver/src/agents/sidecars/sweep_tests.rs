@@ -1,7 +1,7 @@
-//! Rule B's executions (sidecar.md 6.0) on a table the test scripts. B4: the record is what a
-//! replay executes (a case cuts an execution short between its `possibly_issued` and its first
-//! signal, its worker panicking there as the daemon's end would leave it, then asks the same
-//! action again); and every execution on an agent takes the agent's turn.
+//! Rule B's executions (sidecar.md 6.0) on a table the test scripts. B4: one worker ever
+//! passes an action's `possibly_issued` (a case cuts an execution short at a point between its
+//! mark and its `done`, its worker panicking there as the daemon's end would leave it, then
+//! asks the same action again); and every execution on an agent takes the agent's turn.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -45,14 +45,15 @@ fn launched(rt: &Sidecars, agent: &AgentId, generation: u32) {
     std::fs::write(dir.join(wl::LAUNCH_FILE), serde_json::to_vec(&l).unwrap()).unwrap();
 }
 
-/// The worker of every action panics after its record is `possibly_issued`, before its first
-/// signal, while `cut` holds.
-fn cut_at_issued(rt: &Sidecars) -> Arc<std::sync::atomic::AtomicBool> {
+/// The worker of every action panics at `point` (`issued`: its record `possibly_issued`,
+/// before its first signal; `termed`: after its first TERM; `ended`: after its KILL, before its
+/// `done`) while `cut` holds.
+fn cut_at(rt: &Sidecars, point: &'static str) -> Arc<std::sync::atomic::AtomicBool> {
     let cut = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let c = Arc::clone(&cut);
-    lock(&rt.exec.gates).sweep_at = Some(Arc::new(move |point: &str, _: &ActionId| {
-        if point == "issued" && c.load(std::sync::atomic::Ordering::SeqCst) {
-            panic!("cut short after possibly_issued (a test's)");
+    lock(&rt.exec.gates).sweep_at = Some(Arc::new(move |at: &str, _: &ActionId| {
+        if at == point && c.load(std::sync::atomic::Ordering::SeqCst) {
+            panic!("cut short at {point} (a test's)");
         }
     }));
     cut
@@ -78,37 +79,6 @@ fn pids(outcome: &serde_json::Value, list: &str) -> Vec<u64> {
     outcome[list].as_array().unwrap().iter().map(|p| p["pid"].as_u64().unwrap()).collect()
 }
 
-/// A marker sweep's read decided one entry unverifiable (its chain to the
-/// daemon cannot be read) and found one thing missing (no launch record of the generation).
-/// Cut short after `possibly_issued` and asked again: the replay sends to what was open and to
-/// nothing else, and its outcome says what the read could not.
-#[test]
-fn a_replay_carries_out_what_was_decided_and_says_what_was_not_read() {
-    let data = tempfile::tempdir().unwrap();
-    let table = Scripted::new(BOOT);
-    let (rt, _h) = rig(data.path(), &table);
-    let agent = AgentId::new();
-    launched(&rt, &agent, 1);
-    let marker = format!("{}/1/test", agent.as_str());
-    // Its parent 14 is not shown: whether it stands under the daemon is not known.
-    table.add(15, 14, 15, 15, 20, Some(&[(wl::MARKER, marker.as_str())]));
-    table.add(16, 1, 16, 16, 21, Some(&[(wl::MARKER, marker.as_str())]));
-    let cut = cut_at_issued(&rt);
-    let action = ActionId(format!("close:{}", agent.as_str()));
-    let target = SweepTarget::Marker { agent: agent.clone(), generation: 1 };
-    run(&rt, &action, &target);
-    assert!(table.sends().is_empty(), "cut short before its first signal: {:?}", table.sends());
-    // Its parent is shown now, outside the daemon: a read made again would take 15. The
-    // replay executes what was decided, never a read made again.
-    table.add(14, 1, 14, 14, 19, None);
-    cut.store(false, std::sync::atomic::Ordering::SeqCst);
-    run(&rt, &action, &target);
-    assert_eq!(table.sends(), vec![(16, libc::SIGTERM)], "what was open, and nothing the read did not take");
-    let o = outcome(data.path(), &action, 1);
-    assert!(pids(&o, "unverifiable").contains(&15), "{o}");
-    assert!(o["incomplete"].as_array().unwrap().iter().any(|i| i.as_str().unwrap().contains("no launch record")), "what was not read, said: {o}");
-}
-
 fn leftover(agent: &AgentId, pid: u32, start: u64, generation: u32, fence: u32) -> Entry {
     Entry {
         pid,
@@ -121,30 +91,6 @@ fn leftover(agent: &AgentId, pid: u32, start: u64, generation: u32, fence: u32) 
         fence: Some(fence),
         command: format!("p{pid}"),
     }
-}
-
-/// A user's sweep accepted with one entry and cut short, then asked again under the same
-/// action with another: it acts on the entry it was first asked with, and says the other.
-#[test]
-fn a_list_sweep_asked_again_acts_on_what_it_was_first_asked_with() {
-    let data = tempfile::tempdir().unwrap();
-    let table = Scripted::new(BOOT);
-    let (rt, _h) = rig(data.path(), &table);
-    let agent = AgentId::new();
-    launched(&rt, &agent, 2);
-    let marker = format!("{}/1/test", agent.as_str());
-    table.add(21, 1, 21, 21, 30, Some(&[(wl::MARKER, marker.as_str())]));
-    table.add(22, 1, 22, 22, 31, Some(&[(wl::MARKER, marker.as_str())]));
-    let cut = cut_at_issued(&rt);
-    let action = ActionId("order:again".into());
-    run(&rt, &action, &SweepTarget::Processes(vec![leftover(&agent, 21, 30, 1, 2)]));
-    assert!(table.sends().is_empty(), "{:?}", table.sends());
-    cut.store(false, std::sync::atomic::Ordering::SeqCst);
-    run(&rt, &action, &SweepTarget::Processes(vec![leftover(&agent, 22, 31, 1, 2)]));
-    assert_eq!(table.sends(), vec![(21, libc::SIGTERM)], "the recorded entry, and no other");
-    assert!(table.alive(22));
-    let o = outcome(data.path(), &action, 0);
-    assert!(pids(&o, "unverifiable").contains(&22), "the entry it was not asked with, said: {o}");
 }
 
 /// B4: two of the user's sweeps under different action ids name the same leftover of an
@@ -206,7 +152,7 @@ fn a_look_owed_at_the_turns_end_is_never_lost() {
         let agent = AgentId::new();
         rt.sweep(&ActionId::launch(&agent, 1), &SweepTarget::Before { agent: agent.clone(), generation: 1 });
         let by = Instant::now() + Duration::from_secs(10);
-        while !rt.exec.hands.has_kept(&agent, 1) {
+        while !rt.exec.hands.keeps(&agent, 1) {
             assert!(Instant::now() < by, "the sweep before the spawn kept no lock");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -215,7 +161,7 @@ fn a_look_owed_at_the_turns_end_is_never_lost() {
         assert!(!h.look_pending(&agent), "owed at the turn's end, not before");
         if spawned {
             let l = rt.exec.hands.kept(&agent, 1).expect("the kept lock");
-            rt.exec.hands.spawned(&agent, 1);
+            rt.exec.hands.spawned(&agent, 1, true);
             drop(l);
         } else {
             rt.exec.hands.told_off(&agent, 1);
@@ -231,19 +177,30 @@ fn harness_named(rt: &Sidecars, agent: &AgentId, pid: u32, start: u64) {
 }
 
 /// The list's read (6.3). What it cannot read is said, never taken for nothing:
-/// a harness record that cannot be read, a harness whose row cannot be read, one of another
-/// account, an agent an execution acts on. A candidate is admitted as a scan admits one: what
-/// stands under the daemon is never listed, and one of which that is not known is said. Each
-/// entry carries its command's name.
+/// a harness record that cannot be read or is not whole, a harness whose row cannot be read,
+/// one of another account, an agent an execution acts on. A candidate is admitted as a scan
+/// admits one, the harness a record names too (A1's one admission): what stands under the
+/// daemon is never listed, and one of which that is not known is said. Each entry carries its
+/// command's name.
 #[test]
 fn the_list_says_what_it_cannot_read_and_admits_as_a_scan_does() {
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
     let (rt, _h) = rig(data.path(), &table);
-    let [a, b, c, d] = [AgentId::new(), AgentId::new(), AgentId::new(), AgentId::new()];
-    for x in [&a, &b, &c, &d] {
+    let [a, b, c, d, e, f, g, h] = [(); 8].map(|_| AgentId::new());
+    for x in [&a, &b, &c, &d, &e, &f, &g, &h] {
         launched(&rt, x, 1);
     }
+    // e: its harness record names a pid and no start: not whole.
+    std::fs::write(rt.dir(&e).join(wl::HARNESS_FILE), r#"{"generation":1,"pid":55}"#).unwrap();
+    // f: its harness stands under the daemon; g: its harness's parent is not shown; h: a
+    // harness its record names, outside the daemon.
+    table.add(56, DAEMON, 56, 56, 66, None);
+    harness_named(&rt, &f, 56, 66);
+    table.add(57, 47, 57, 57, 67, None);
+    harness_named(&rt, &g, 57, 67);
+    table.add(58, 1, 58, 58, 68, None);
+    harness_named(&rt, &h, 58, 68);
     // a: its harness's row cannot be read.
     table.add(50, 1, 50, 50, 60, None);
     table.unreadable_row(50);
@@ -268,34 +225,182 @@ fn the_list_says_what_it_cannot_read_and_admits_as_a_scan_does() {
     assert_eq!(pids, vec![31], "{seen:?}");
     assert_eq!(seen.procs[0].2, "p31", "its command's name");
     let said = |what: &str| seen.incomplete.iter().any(|i| i.contains(what));
-    for (who, what) in [("a", "(50) cannot be read"), ("b", b.as_str()), ("c", "another account's"), ("d", d.as_str()), ("32", "process 32 is not listed")] {
+    for (who, what) in [("a", "(50) cannot be read"), ("b", b.as_str()), ("c", "another account's"), ("d", d.as_str()), ("32", "process 32 is not listed"), ("e", e.as_str()), ("g", "process 57 is not listed"), ("no marker", "")] {
         assert!(said(what), "{who}: said: {:?}", seen.incomplete);
+    }
+    let left: Vec<u32> = seen.dirs.iter().filter_map(|d| d.left.as_ref().map(|l| l.0.pid)).collect();
+    assert_eq!(left, vec![58], "the harness a record names, admitted as every entry is: {:?}", seen.dirs);
+}
+
+/// One listing per execution, shared by its entries (A2): a list's sweep of three entries of
+/// two agents lists the table once.
+#[test]
+fn a_list_sweep_lists_the_table_once() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let (a, b) = (AgentId::new(), AgentId::new());
+    let mut entries = Vec::new();
+    for (agent, pids) in [(&a, [71, 72]), (&b, [73, 74])] {
+        launched(&rt, agent, 1);
+        let marker = format!("{}/0/test", agent.as_str());
+        for pid in pids {
+            table.add(pid, 1, pid, pid, 80 + pid as u64, Some(&[(wl::MARKER, marker.as_str())]));
+            entries.push(leftover(agent, pid, 80 + pid as u64, 0, 1));
+        }
+    }
+    entries.pop();
+    table.clear_trace();
+    run(&rt, &ActionId("order:once".into()), &SweepTarget::Processes(entries));
+    let lists = table.trace().iter().filter(|c| *c == "list").count();
+    assert_eq!(lists, 1, "{:?}", table.trace());
+    assert_eq!(table.sends().iter().filter(|s| s.1 == libc::SIGTERM).count(), 3);
+}
+
+fn stage(data: &Path, action: &ActionId, generation: u32) -> Stage {
+    Record::open(data).unwrap().read(&action.0, generation).unwrap().expect("its record").stage
+}
+
+fn why_of(outcome: &serde_json::Value, pid: u64) -> String {
+    outcome["unverifiable"].as_array().unwrap().iter().find(|p| p["pid"] == pid).map(|p| p["why"].as_str().unwrap_or_default().to_string()).unwrap_or_default()
+}
+
+/// One worker ever passes an action's `possibly_issued` (B4). For each target (a dead
+/// generation's close, the user's list sweep, the sweep before a spawn), cut short at each point
+/// between its mark and its `done`, then asked again under the same id: nothing more is sent,
+/// and it is done with the outcome written beside the mark: what it was about to signal
+/// `unverifiable`, "interrupted"; what it refused, with its reason; "interrupted" in
+/// `incomplete`. The sweep before a spawn keeps no lock then. Asked under a new id, the machine
+/// is read afresh.
+#[test]
+fn an_interrupted_action_is_never_carried_on() {
+    for point in ["issued", "termed", "ended"] {
+        for kind in ["marker", "processes", "before"] {
+            interrupted(point, kind);
+        }
     }
 }
 
-/// B5 in a replay: a part decided under the agent's lock and recorded with its fence, cut short;
-/// the agent started again (`launch.json` names another generation) before it is asked again:
-/// its open entries are superseded, nothing is sent.
-#[test]
-fn a_part_under_the_lock_replayed_after_a_new_start_is_superseded() {
+fn interrupted(point: &'static str, kind: &str) {
+    let case = format!("{kind} cut at {point}");
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
     let (rt, _h) = rig(data.path(), &table);
     let agent = AgentId::new();
     launched(&rt, &agent, 1);
-    let marker = format!("{}/1/test", agent.as_str());
-    // A leftover of the generation `launch.json` names: ended only with the agent's lock.
-    table.add(41, 1, 41, 41, 50, Some(&[(wl::MARKER, marker.as_str())]));
-    let cut = cut_at_issued(&rt);
-    let action = ActionId("order:fence".into());
-    let target = SweepTarget::Processes(vec![leftover(&agent, 41, 50, 1, 1)]);
+    // The list's entries are leftovers of a generation `launch.json` does not name (no lock).
+    let g = if kind == "processes" { 0 } else { 1 };
+    let marker = format!("{}/{g}/test", agent.as_str());
+    // 16 survives TERM and ends at KILL; 15's parent is not shown: refused.
+    table.add(16, 1, 16, 16, 21, Some(&[(wl::MARKER, marker.as_str())]));
+    table.edit(16, |p| p.dies_at = Some(libc::SIGKILL));
+    table.add(15, 14, 15, 15, 20, Some(&[(wl::MARKER, marker.as_str())]));
+    // A list's entry of another agent, decided after the cut: interrupted as well.
+    let later = AgentId::new();
+    launched(&rt, &later, 1);
+    let marker_later = format!("{}/0/test", later.as_str());
+    table.add(18, 1, 18, 18, 23, Some(&[(wl::MARKER, marker_later.as_str())]));
+    let ask = |n: u32| match kind {
+        "marker" => (ActionId(format!("close:{n}")), SweepTarget::Marker { agent: agent.clone(), generation: 1 }, 1),
+        "processes" => (ActionId(format!("order:{n}")), SweepTarget::Processes(vec![leftover(&agent, 16, 21, 0, 1), leftover(&agent, 15, 20, 0, 1), leftover(&later, 18, 23, 0, 1)]), 0),
+        _ => (ActionId::launch(&agent, n + 1), SweepTarget::Before { agent: agent.clone(), generation: n + 1 }, n + 1),
+    };
+    let (action, target, rg) = ask(1);
+    let cut = cut_at(&rt, point);
     run(&rt, &action, &target);
-    assert!(table.sends().is_empty(), "{:?}", table.sends());
-    launched(&rt, &agent, 2);
+    let sent = table.sends();
+    let expected: Vec<(u32, i32)> = match point {
+        "issued" => vec![],
+        "termed" => vec![(16, libc::SIGTERM)],
+        _ => vec![(16, libc::SIGTERM), (16, libc::SIGKILL)],
+    };
+    assert_eq!(sent, expected, "{case}: cut short");
+    assert_eq!(stage(data.path(), &action, rg), Stage::Issued, "{case}");
     cut.store(false, std::sync::atomic::Ordering::SeqCst);
     run(&rt, &action, &target);
-    assert!(table.sends().is_empty(), "nothing sent under another start: {:?}", table.sends());
-    let o = outcome(data.path(), &action, 0);
-    assert_eq!(pids(&o, "unverifiable"), vec![41], "{o}");
-    assert!(o.to_string().contains("superseded"), "{o}");
+    assert_eq!(table.sends(), sent, "{case}: nothing more is sent under that id");
+    assert_eq!(stage(data.path(), &action, rg), Stage::Done, "{case}: done, for good");
+    let o = outcome(data.path(), &action, rg);
+    assert!(why_of(&o, 16).contains("interrupted"), "{case}: what it was about to signal: {o}");
+    assert!(!why_of(&o, 15).is_empty() && !why_of(&o, 15).contains("interrupted"), "{case}: what it refused, with its reason: {o}");
+    assert!(o["incomplete"].as_array().unwrap().iter().any(|i| i.as_str().unwrap().contains("interrupted")), "{case}: {o}");
+    if kind == "processes" {
+        assert!(why_of(&o, 18).contains("interrupted") && table.alive(18), "{case}: the agent not reached yet: {o}");
+    }
+    if kind == "before" {
+        assert!(!rt.exec.hands.keeps(&agent, rg), "{case}: an interrupted sweep before a spawn keeps no lock");
+        assert!(rt.exec.before(&action, rg).unwrap().1, "{case}: and is answered as superseded: it starts no spawn");
+    }
+    // A new id reads the machine afresh: what is still there is ended now.
+    let alive = table.alive(16);
+    let (again, target, rg) = ask(2);
+    run(&rt, &again, &target);
+    let more: Vec<(u32, i32)> = table.sends()[sent.len()..].iter().copied().filter(|s| s.0 == 16).collect();
+    if alive {
+        assert_eq!(more, vec![(16, libc::SIGTERM), (16, libc::SIGKILL)], "{case}: a new id decides afresh");
+    } else {
+        assert!(more.is_empty(), "{case}: {more:?}");
+    }
+    assert_eq!(stage(data.path(), &again, rg), Stage::Done, "{case}");
+}
+
+/// The record is read before the request (B4): an action begun and cut before its mark, asked
+/// again under its id with another target, acts on the target it was first asked with.
+#[test]
+fn an_action_acts_on_its_recorded_target() {
+    for kind in ["marker", "processes"] {
+        let data = tempfile::tempdir().unwrap();
+        let table = Scripted::new(BOOT);
+        let (rt, _h) = rig(data.path(), &table);
+        let (a, b) = (AgentId::new(), AgentId::new());
+        for (agent, pid) in [(&a, 16), (&b, 17)] {
+            launched(&rt, agent, 2);
+            // A list's entry of the generation `launch.json` names is swept with the lock.
+            let g = if kind == "marker" { 1 } else { 2 };
+            let marker = format!("{}/{g}/test", agent.as_str());
+            table.add(pid, 1, pid, pid, 20 + pid as u64, Some(&[(wl::MARKER, marker.as_str())]));
+        }
+        let target = |agent: &AgentId, pid: u32| match kind {
+            "marker" => SweepTarget::Marker { agent: agent.clone(), generation: 1 },
+            _ => SweepTarget::Processes(vec![leftover(agent, pid, 20 + pid as u64, 2, 2)]),
+        };
+        let action = ActionId(format!("{kind}:first"));
+        let cut = cut_at(&rt, "lock");
+        run(&rt, &action, &target(&a, 16));
+        assert!(table.sends().is_empty(), "{kind}: cut before anything");
+        cut.store(false, std::sync::atomic::Ordering::SeqCst);
+        run(&rt, &action, &target(&b, 17));
+        assert_eq!(table.sends(), vec![(16, libc::SIGTERM)], "{kind}: the recorded target, never the request's");
+        assert!(table.alive(17), "{kind}");
+    }
+}
+
+/// The lock is kept only from the sweep before a spawn to that spawn (B3): a spawn without it
+/// starts nothing and never ends a turn it does not hold (here another execution's).
+#[test]
+fn a_spawn_without_the_kept_lock_ends_no_turn_it_does_not_hold() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    let other = rt.exec.hands.turn(&agent);
+    let l = crate::agents::runtime::Launch {
+        agent: agent.clone(),
+        generation: 1,
+        role: crate::access::Role::Worker,
+        project: crate::ids::ProjectId::new(),
+        intent: None,
+        name: "w".into(),
+        harness: "codex".into(),
+        harness_path: Some("/bin/echo".into()),
+        model: None,
+        dir: "/".into(),
+        approvals: crate::projects::Approvals::Ask,
+        resume: None,
+        agent_token: "a".into(),
+        sidecar_token: "s".into(),
+    };
+    assert!(rt.spawn(&l).is_err(), "no lock kept: nothing started");
+    assert!(rt.exec.hands.later(&agent), "the other execution still has the turn");
+    drop(other);
 }

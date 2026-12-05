@@ -2,13 +2,13 @@
 //! `Processes`, in a thread of its own. **It ends in exactly one `Swept`**: the function
 //! that registers the action as running owns a [`Guard`] that sends `failed` if it is dropped
 //! without an end (a thread that could not be started, an error, a panic). Its record in
-//! `machine.sqlite` goes `accepted` (with the launch's deadline, for `Before`; with the
-//! entries, for `Processes`), then `possibly_issued` with what was decided before the first
-//! signal, then `done`. **The record is what a replay executes** (B4): each agent's part as it
-//! was decided, every entry with where it stood (open, or unverifiable and why), what could
-//! not be read, the fence and whether the lock was had; a record cut short goes on with it and
-//! reconstructs nothing, and a list's sweep acts on the entries it was first asked with. One
-//! that is `done` is answered from the record. TERM, up to 2 s, KILL, up to 3 s.
+//! `machine.sqlite` is the action (the target it was first asked with, never the request's):
+//! `accepted`, then `possibly_issued` before the first signal, then `done`. **One worker ever
+//! passes an action's `possibly_issued`** (B4): the mark is written once, with the outcome the
+//! action has if its worker is never heard of again; one found marked with no worker of it
+//! running sends nothing and is done with that outcome. `accepted` is carried out by whoever
+//! is asked; `done` is answered from the record. Who still wants the effect asks under a new
+//! id, which reads the machine afresh. TERM, up to 2 s, KILL, up to 3 s.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -19,11 +19,12 @@ use workriver_sidecar::file::Reader;
 use workriver_sidecar::host::lock::{Holder, Lock};
 use workriver_sidecar::launch as wl;
 use workriver_sidecar::process::set::{Daemon, Kept, Look, Recorded, Set, State, Tie};
+use workriver_sidecar::process::Row;
 use workriver_sidecar::process::{Identity, System, Table};
 use workriver_sidecar::protocol::{CloseOutcome, Process};
 
 use super::hand::{Hands, Tried, Turn};
-use super::record::{Deadline, Record, Stage};
+use super::record::{Deadline, Rec, Record, Stage};
 use super::{Settings, lock as guard};
 use crate::agents::daemon::Handle;
 use crate::agents::runtime::{ActionId, Entry, Event, Found, ListedAs, SweepTarget, Swept};
@@ -35,6 +36,12 @@ const AFTER_TERM: Duration = Duration::from_secs(2);
 const AFTER_KILL: Duration = Duration::from_secs(3);
 /// How often the set is read while it is waited for.
 const POLL: Duration = Duration::from_millis(50);
+
+/// What an entry an execution was about to signal is, when that execution is never heard of
+/// again (B4).
+pub(super) const INTERRUPTED_ENTRY: &str = "interrupted: it may have been signalled";
+/// What such an execution says in `incomplete`.
+pub(super) const INTERRUPTED: &str = "interrupted: workriver stopped during this sweep; what it was about to signal is not confirmed ended: read the list again";
 
 /// What owns a running action's one `Swept` (B7).
 pub(super) struct Guard {
@@ -110,172 +117,6 @@ pub(super) struct Exec {
     pub running: Arc<Mutex<HashSet<String>>>,
     #[cfg(feature = "stand-in")]
     pub gates: Arc<Mutex<super::Gates>>,
-}
-
-/// A tie as the record writes it.
-fn tie_code(t: &Tie) -> String {
-    match t {
-        Tie::Held => "held".into(),
-        Tie::Parent => "parent".into(),
-        Tie::Session => "session".into(),
-        Tie::Group => "group".into(),
-        Tie::Marker(v) => format!("marker:{v}"),
-        Tie::Second => "second".into(),
-        Tie::Command(s) => format!("command:{s}"),
-        Tie::Record => "record".into(),
-    }
-}
-
-fn tie_of(s: &str) -> Option<Tie> {
-    Some(match s {
-        "held" => Tie::Held,
-        "parent" => Tie::Parent,
-        "session" => Tie::Session,
-        "group" => Tie::Group,
-        "second" => Tie::Second,
-        "record" => Tie::Record,
-        _ => match s.split_once(':')? {
-            ("marker", v) => Tie::Marker(v.to_string()),
-            ("command", n) => Tie::Command(n.parse().ok()?),
-            _ => return None,
-        },
-    })
-}
-
-/// One set as the record keeps it (B4): every entry with its identity, its ties and where it
-/// stood (open, ended, or unverifiable and why); what it could not read (`incomplete`); and
-/// what its look needs again: the markers, the second marker, the sessions and where a chain
-/// stops short of the daemon.
-fn set_json(set: &Set) -> Value {
-    let entries: Vec<Value> = set
-        .entries()
-        .iter()
-        .map(|e| {
-            let k = e.kept();
-            let state = match &k.state {
-                State::Open => json!("open"),
-                State::Ended => json!("ended"),
-                State::Unverifiable(why) => json!({"unverifiable": why}),
-            };
-            json!({"pid": k.id.pid, "start": k.id.start, "boot": k.id.boot, "ties": k.ties.iter().map(tie_code).collect::<Vec<_>>(), "listed": k.listed, "state": state})
-        })
-        .collect();
-    let look = set.look();
-    let sessions: Vec<Value> = look.sessions.iter().map(|r| json!({"sid": r.sid, "leader": r.leader, "boot": r.boot})).collect();
-    json!({"entries": entries, "markers": look.markers, "second": look.second, "sessions": sessions, "within": look.within, "incomplete": set.incomplete})
-}
-
-/// A set as the record kept it, read back whole; made into a set again by [`KeptSet::set`].
-struct KeptSet {
-    entries: Vec<Kept>,
-    markers: Vec<String>,
-    second: Option<(String, String)>,
-    sessions: Vec<Recorded>,
-    within: Vec<u32>,
-    incomplete: Vec<String>,
-}
-
-const UNREADABLE: &str = "the recorded set cannot be read";
-
-fn strings(v: Option<&Value>) -> Result<Vec<String>, String> {
-    v.and_then(Value::as_array).ok_or(UNREADABLE)?.iter().map(|m| m.as_str().map(str::to_string).ok_or_else(|| UNREADABLE.to_string())).collect()
-}
-
-impl KeptSet {
-    /// Why not, when any of it cannot be read (then nothing is sent).
-    fn read(v: &Value) -> Result<KeptSet, String> {
-        let bad = || UNREADABLE.to_string();
-        let mut entries = Vec::new();
-        for e in v.get("entries").and_then(Value::as_array).ok_or_else(bad)? {
-            let n = |k: &str| e.get(k).and_then(Value::as_u64).ok_or_else(bad);
-            let ties = e.get("ties").and_then(Value::as_array).ok_or_else(bad)?.iter().map(|t| t.as_str().and_then(tie_of).ok_or_else(bad)).collect::<Result<Vec<_>, _>>()?;
-            let id = Identity { pid: u32::try_from(n("pid")?).map_err(|_| bad())?, start: n("start")?, boot: e.get("boot").and_then(Value::as_str).ok_or_else(bad)?.to_string() };
-            let state = match e.get("state").ok_or_else(bad)? {
-                Value::String(s) if s == "open" => State::Open,
-                Value::String(s) if s == "ended" => State::Ended,
-                v => State::Unverifiable(v.get("unverifiable").and_then(Value::as_str).ok_or_else(bad)?.to_string()),
-            };
-            entries.push(Kept { id, ties, listed: e.get("listed").and_then(Value::as_str).ok_or_else(bad)?.to_string(), state });
-        }
-        let second = match v.get("second") {
-            None | Some(Value::Null) => None,
-            Some(s) => {
-                let a = s.as_array().filter(|a| a.len() == 2).ok_or_else(bad)?;
-                Some((a[0].as_str().ok_or_else(bad)?.to_string(), a[1].as_str().ok_or_else(bad)?.to_string()))
-            }
-        };
-        let mut sessions = Vec::new();
-        for r in v.get("sessions").and_then(Value::as_array).ok_or_else(bad)? {
-            let n = |k: &str| r.get(k).and_then(Value::as_u64).ok_or_else(bad);
-            sessions.push(Recorded { sid: u32::try_from(n("sid")?).map_err(|_| bad())?, leader: n("leader")?, boot: r.get("boot").and_then(Value::as_str).ok_or_else(bad)?.to_string() });
-        }
-        let within = v.get("within").and_then(Value::as_array).ok_or_else(bad)?.iter().map(|p| p.as_u64().and_then(|p| u32::try_from(p).ok()).ok_or_else(bad)).collect::<Result<Vec<_>, _>>()?;
-        Ok(KeptSet { entries, markers: strings(v.get("markers"))?, second, sessions, within, incomplete: strings(v.get("incomplete"))? })
-    }
-
-    /// What is still open is not sent to, and why (B5: the right is gone).
-    fn close(&mut self, why: &str) {
-        for k in &mut self.entries {
-            if k.state == State::Open {
-                k.state = State::Unverifiable(why.to_string());
-            }
-        }
-    }
-
-    /// The set again, as it stood, with what it could not read.
-    fn set(self, table: &dyn Table, s: &Settings) -> Set {
-        let mut l = look(s, self.markers, self.second, self.sessions);
-        l.within = self.within;
-        let mut set = Set::recorded(table, l, self.entries);
-        for i in self.incomplete {
-            if !set.incomplete.contains(&i) {
-                set.incomplete.push(i);
-            }
-        }
-        set
-    }
-}
-
-/// One agent's part of an execution, as the record keeps it, written before the first signal
-/// of that part (B4): the agent; the fence it read (B5); whether it held the agent's lock;
-/// whether it is the sequence's signal to the sidecar (6.4 step 2), which is not acted on again
-/// from the record (the three that must agree are read again before each signal to it); and
-/// its sets.
-#[derive(Clone)]
-struct Part {
-    agent: AgentId,
-    fence: Option<u32>,
-    lock: bool,
-    sidecar: bool,
-    sets: Vec<Value>,
-}
-
-fn parts_json(parts: &[Part]) -> String {
-    let parts: Vec<Value> = parts.iter().map(|p| json!({"agent": p.agent.as_str(), "fence": p.fence, "lock": p.lock, "sidecar": p.sidecar, "sets": p.sets})).collect();
-    json!({ "parts": parts }).to_string()
-}
-
-fn parts_of(text: &str) -> Result<Vec<Part>, String> {
-    let bad = || UNREADABLE.to_string();
-    let v: Value = serde_json::from_str(text).map_err(|_| bad())?;
-    let mut out = Vec::new();
-    for p in v.get("parts").and_then(Value::as_array).ok_or_else(bad)? {
-        let agent = p.get("agent").and_then(Value::as_str).and_then(|a| AgentId::parse(a).ok()).ok_or_else(bad)?;
-        let fence = match p.get("fence") {
-            Some(Value::Null) => None,
-            Some(f) => Some(f.as_u64().and_then(|f| u32::try_from(f).ok()).ok_or_else(bad)?),
-            None => return Err(bad()),
-        };
-        let flag = |k: &str| p.get(k).and_then(Value::as_bool).ok_or_else(bad);
-        let sets = p.get("sets").and_then(Value::as_array).ok_or_else(bad)?.clone();
-        out.push(Part { agent, fence, lock: flag("lock")?, sidecar: flag("sidecar")?, sets });
-    }
-    Ok(out)
-}
-
-/// The sets of every part a record holds, read back.
-fn kept_sets(parts: &[Part]) -> Result<Vec<KeptSet>, String> {
-    parts.iter().flat_map(|p| p.sets.iter()).map(KeptSet::read).collect()
 }
 
 /// The boot's own clock now, in nanoseconds (2.7: Linux `CLOCK_BOOTTIME`, macOS
@@ -399,17 +240,60 @@ impl Exec {
         wait(sets, AFTER_KILL);
         let mut out = CloseOutcome::default();
         for s in sets.iter() {
-            let o = s.outcome(table);
-            out.ended.extend(o.ended);
-            out.alive.extend(o.alive);
-            out.unverifiable.extend(o.unverifiable);
-            for i in o.incomplete {
-                if !out.incomplete.contains(&i) {
-                    out.incomplete.push(i);
-                }
+            add(&mut out, s.outcome(table));
+        }
+        self.at("ended", action);
+        out
+    }
+
+    /// The mark before the first signal (B4), written once: the outcome if the worker is never
+    /// heard of again: what was decided so far, `now` (what is about to be signalled) and the
+    /// entries still to be decided, each "interrupted".
+    fn issue(&self, m: &mut Mark, now: CloseOutcome) -> Result<(), String> {
+        if m.written {
+            return Ok(());
+        }
+        let mut o = m.out.clone();
+        add(&mut o, now);
+        o.unverifiable.extend(m.later.iter().cloned());
+        o.incomplete.push(INTERRUPTED.to_string());
+        self.record()?.issued(&m.action.0, m.generation, &outcome_json(&o, false)?)?;
+        m.written = true;
+        self.at("issued", m.action);
+        Ok(())
+    }
+
+    /// An execution's record before anything is read or sent (B4): `done`, its outcome; marked
+    /// and no worker of it running (one that runs is not asked again: its end comes), done now
+    /// with the outcome written beside its mark, nothing read or sent; `accepted`: none, it is
+    /// carried out.
+    fn answered(&self, action: &ActionId, generation: u32, rec: &Rec) -> Result<Option<(CloseOutcome, bool)>, String> {
+        let kept = || kept_outcome(rec.outcome.as_deref().unwrap_or_default()).map(Some);
+        match rec.stage {
+            Stage::Accepted => Ok(None),
+            Stage::Done => kept(),
+            Stage::Issued => {
+                self.record()?.interrupted(&action.0, generation)?;
+                tracing::warn!(action = %action, "{INTERRUPTED}: ended with the outcome written beside its mark; nothing is sent");
+                kept()
             }
         }
-        out
+    }
+}
+
+/// One execution's mark (B4): whether it is written, and what it is made of: the outcome
+/// decided so far (`out`) and the entries not decided yet (`later`, each "interrupted").
+struct Mark<'a> {
+    action: &'a ActionId,
+    generation: u32,
+    written: bool,
+    out: CloseOutcome,
+    later: Vec<Process>,
+}
+
+impl<'a> Mark<'a> {
+    fn new(action: &'a ActionId, generation: u32) -> Mark<'a> {
+        Mark { action, generation, written: false, out: CloseOutcome::default(), later: Vec::new() }
     }
 }
 
@@ -465,17 +349,8 @@ impl Exec {
         Ok(())
     }
 
-    /// The record's sets acted on again (B4): each entry as it stood, the sequence once more
-    /// for each recorded open that is still the same process; nothing reconstructed, no new
-    /// scan.
-    fn again(&self, table: &dyn Table, action: &ActionId, sets: Vec<KeptSet>) -> CloseOutcome {
-        let mut sets: Vec<Set> = sets.into_iter().map(|k| k.set(table, &self.s)).collect();
-        self.end(table, action, &mut sets)
-    }
-
-    /// One scan of what `by` names, recorded `possibly_issued` with `fence` as `agent`'s part,
-    /// then the sequence.
-    fn sweep(&self, table: &dyn Table, agent: &AgentId, generation: u32, action: &ActionId, fence: u32, by: By) -> Result<CloseOutcome, String> {
+    /// One scan of what `by` names, the mark written, then the sequence.
+    fn sweep(&self, table: &dyn Table, generation: u32, action: &ActionId, by: By) -> Result<CloseOutcome, String> {
         let look = look(&self.s, by.markers, by.second, by.sessions);
         let mut set = if look.markers.is_empty() && look.second.is_none() && look.sessions.is_empty() {
             Set::recorded(table, look, Vec::new())
@@ -485,17 +360,31 @@ impl Exec {
         for i in by.incomplete {
             set.incomplete.push(i);
         }
-        let part = Part { agent: agent.clone(), fence: Some(fence), lock: true, sidecar: false, sets: vec![set_json(&set)] };
-        self.record()?.issued(&action.0, generation, &parts_json(&[part]), Some(fence))?;
-        self.at("issued", action);
+        self.issue(&mut Mark::new(action, generation), set.interrupted(INTERRUPTED_ENTRY))?;
         Ok(self.end(table, action, std::slice::from_mut(&mut set)))
     }
 
     fn done(&self, id: &str, generation: u32, outcome: &CloseOutcome, superseded: bool) -> Result<(), String> {
-        let mut v = serde_json::to_value(outcome).map_err(|e| e.to_string())?;
-        v["superseded"] = json!(superseded);
-        self.record()?.done(id, generation, &v.to_string())
+        self.record()?.done(id, generation, &outcome_json(outcome, superseded)?)
     }
+}
+
+/// An outcome as the record keeps it, with whether it was superseded.
+fn outcome_json(outcome: &CloseOutcome, superseded: bool) -> Result<String, String> {
+    let mut v = serde_json::to_value(outcome).map_err(|e| e.to_string())?;
+    v["superseded"] = json!(superseded);
+    Ok(v.to_string())
+}
+
+/// The agent and the generation the record of a marker sweep or a launch names (`kind`): the
+/// action is its record's, never the request's.
+fn named(text: &str, kind: &str) -> Result<(AgentId, u32), String> {
+    let bad = || "the record's target cannot be read".to_string();
+    let v: Value = serde_json::from_str(text).map_err(|_| bad())?;
+    let t = v.get(kind).ok_or_else(bad)?;
+    let agent = t.get("agent").and_then(Value::as_str).and_then(|a| AgentId::parse(a).ok()).ok_or_else(bad)?;
+    let generation = t.get("generation").and_then(Value::as_u64).and_then(|g| u32::try_from(g).ok()).ok_or_else(bad)?;
+    Ok((agent, generation))
 }
 
 /// An outcome the record kept: the outcome, and whether it was superseded.
@@ -558,7 +447,7 @@ impl Exec {
 
     fn run(&self, action: &ActionId, target: &SweepTarget, g: Guard) {
         let r = match target {
-            SweepTarget::Before { agent, generation } => self.before(action, agent, *generation),
+            SweepTarget::Before { generation, .. } => self.before(action, *generation),
             SweepTarget::Marker { agent, generation } => self.marker(action, agent, *generation),
             SweepTarget::Processes(entries) => self.processes(action, entries),
         };
@@ -572,38 +461,30 @@ impl Exec {
     /// generation below it, the lock taken and **kept for the spawn** (B3). Put aside while
     /// a sidecar holds the lock; a launch told off meanwhile ends there, superseded. With the
     /// lock, a fence at or above `g` is a start since: nothing is sent, superseded.
-    fn before(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
+    pub(super) fn before(&self, action: &ActionId, g: u32) -> Result<(CloseOutcome, bool), String> {
         let rec = self.record()?.read(&action.0, g)?.ok_or("the launch's record is not there")?;
-        if rec.stage == Stage::Done {
-            return kept_outcome(rec.outcome.as_deref().unwrap_or_default());
+        let (agent, g) = named(&rec.target, "before")?;
+        if let Some((outcome, superseded)) = self.answered(action, g, &rec)? {
+            // A spawn only with the lock kept since this sweep (B3): with none, as superseded.
+            return Ok((outcome, superseded || !self.hands.keeps(&agent, g)));
         }
-        let wanted = || !self.hands.is_told_off(agent, g);
-        let Some((turn, lock)) = self.hand(agent, action, &wanted)? else {
+        let wanted = || !self.hands.is_told_off(&agent, g);
+        let Some((turn, lock)) = self.hand(&agent, action, &wanted)? else {
             return Ok((CloseOutcome::default(), true));
         };
         if !wanted() {
             return Ok((CloseOutcome::default(), true));
         }
-        let fence = self.fence(agent)?;
-        let table = self.table();
-        let outcome = match rec.stage {
-            Stage::Issued if rec.fence != Some(fence) => {
-                self.done(&action.0, g, &CloseOutcome::default(), true)?;
-                return Ok((CloseOutcome::default(), true));
-            }
-            Stage::Issued => self.again(&*table, action, kept_sets(&parts_of(rec.entries.as_deref().unwrap_or_default())?)?),
-            _ if fence >= g => {
-                self.done(&action.0, g, &CloseOutcome::default(), true)?;
-                return Ok((CloseOutcome::default(), true));
-            }
-            _ => {
-                let mut by = By::default();
-                for h in 1..g {
-                    self.by_generation(agent, h, h == fence, &mut by)?;
-                }
-                self.sweep(&*table, agent, g, action, fence, by)?
-            }
-        };
+        let fence = self.fence(&agent)?;
+        if fence >= g {
+            self.done(&action.0, g, &CloseOutcome::default(), true)?;
+            return Ok((CloseOutcome::default(), true));
+        }
+        let mut by = By::default();
+        for h in 1..g {
+            self.by_generation(&agent, h, h == fence, &mut by)?;
+        }
+        let outcome = self.sweep(&*self.table(), g, action, by)?;
         self.done(&action.0, g, &outcome, false)?;
         if !wanted() {
             // Told off while it ran: the lock goes, nothing is kept.
@@ -618,26 +499,17 @@ impl Exec {
     fn marker(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
         let target = json!({"marker": {"agent": agent.as_str(), "generation": g}}).to_string();
         let rec = self.record()?.accept(&action.0, g, "marker", &target, agent, None)?;
-        if rec.stage == Stage::Done {
-            return kept_outcome(rec.outcome.as_deref().unwrap_or_default());
+        let (agent, g) = named(&rec.target, "marker")?;
+        if let Some(answer) = self.answered(action, g, &rec)? {
+            return Ok(answer);
         }
-        let Some((_turn, _lock)) = self.hand(agent, action, &|| true)? else {
+        let Some((_turn, _lock)) = self.hand(&agent, action, &|| true)? else {
             return Ok((CloseOutcome::default(), true));
         };
-        let fence = self.fence(agent)?;
-        let table = self.table();
-        let outcome = match rec.stage {
-            Stage::Issued if rec.fence != Some(fence) => {
-                self.done(&action.0, g, &CloseOutcome::default(), true)?;
-                return Ok((CloseOutcome::default(), true));
-            }
-            Stage::Issued => self.again(&*table, action, kept_sets(&parts_of(rec.entries.as_deref().unwrap_or_default())?)?),
-            _ => {
-                let mut by = By::default();
-                self.by_generation(agent, g, fence == g, &mut by)?;
-                self.sweep(&*table, agent, g, action, fence, by)?
-            }
-        };
+        let fence = self.fence(&agent)?;
+        let mut by = By::default();
+        self.by_generation(&agent, g, fence == g, &mut by)?;
+        let outcome = self.sweep(&*self.table(), g, action, by)?;
         self.done(&action.0, g, &outcome, false)?;
         Ok((outcome, false))
     }
@@ -715,7 +587,10 @@ fn generation_of(value: &str) -> Option<u32> {
     value.split('/').nth(1)?.parse().ok()
 }
 
-/// The outcome of one part, added to the execution's.
+/// The one listing an execution reads, shared by its entries (A2); why not, when it failed.
+type Rows = Result<Vec<Row>, String>;
+
+/// One outcome added to another.
 fn add(out: &mut CloseOutcome, o: CloseOutcome) {
     out.ended.extend(o.ended);
     out.alive.extend(o.alive);
@@ -730,10 +605,10 @@ fn add(out: &mut CloseOutcome, o: CloseOutcome) {
 impl Exec {
     /// One entry as a set of its own, by what it was found by (6.4's table): its exact marker,
     /// the second marker, or its maker's record (checked by the caller, under the lock). Taken
-    /// as every entry already taken is, by the admission's one check ([`Set::recorded`]),
-    /// a chain stopping at the sidecars the list marked (`stops`). With `why`: shown, never
-    /// signalled.
-    fn entry_set(&self, table: &dyn Table, e: &Entry, stops: &[u32], why: Option<String>) -> Set {
+    /// as every entry already taken is, by the admission's one check on the execution's one
+    /// listing (`rows`, [`Set::recorded_on`]), a chain stopping at `stops`. With `why`: shown,
+    /// never signalled.
+    fn entry_set(&self, table: &dyn Table, rows: &Rows, e: &Entry, stops: &[u32], why: Option<String>) -> Set {
         let id = Identity { pid: e.pid, start: e.start, boot: e.boot.clone() };
         let (tie, markers, second) = match &e.found {
             Found::Marker(m) => match m.split_once('=') {
@@ -749,56 +624,45 @@ impl Exec {
         }
         let mut l = look(&self.s, markers, second, Vec::new());
         l.within = stops.to_vec();
-        Set::recorded(table, l, vec![kept])
+        Set::recorded_on(table, l, vec![kept], rows)
     }
 
-    /// `agent`'s part, recorded before its first signal (B4): the record holds every part
-    /// decided so far.
-    fn issue(&self, action: &ActionId, parts: &mut Vec<Part>, part: Part) -> Result<(), String> {
-        let first = parts.is_empty();
-        parts.push(part);
-        self.record()?.issued(&action.0, 0, &parts_json(parts), None)?;
-        if first {
-            self.at("issued", action);
+    /// Sets decided: the mark, once, then the sequence.
+    fn carry(&self, table: &dyn Table, m: &mut Mark, mut sets: Vec<Set>) -> Result<CloseOutcome, String> {
+        let mut now = CloseOutcome::default();
+        for s in &sets {
+            add(&mut now, s.interrupted(INTERRUPTED_ENTRY));
         }
-        Ok(())
+        self.issue(m, now)?;
+        Ok(self.end(table, m.action, &mut sets))
     }
 
-    /// A part decided, recorded, then carried out: the sequence for its sets.
-    #[allow(clippy::too_many_arguments)]
-    fn carry(&self, table: &dyn Table, action: &ActionId, parts: &mut Vec<Part>, agent: &AgentId, fence: Option<u32>, lock: bool, mut sets: Vec<Set>) -> Result<CloseOutcome, String> {
-        let part = Part { agent: agent.clone(), fence, lock, sidecar: false, sets: sets.iter().map(set_json).collect() };
-        self.issue(action, parts, part)?;
-        Ok(self.end(table, action, &mut sets))
-    }
-
-    /// Every entry of `mine` shown and not signalled, with why: a part of its own, recorded.
-    fn none_of(&self, table: &dyn Table, action: &ActionId, parts: &mut Vec<Part>, agent: &AgentId, mine: &[&Entry], why: &str) -> Result<CloseOutcome, String> {
-        let sets = mine.iter().map(|e| self.entry_set(table, e, &[], Some(why.to_string()))).collect();
-        self.carry(table, action, parts, agent, None, false, sets)
+    /// Every entry of `mine` shown and not signalled, with why: nothing is sent or marked.
+    fn none_of(&self, table: &dyn Table, rows: &Rows, mine: &[&Entry], why: &str) -> CloseOutcome {
+        let mut out = CloseOutcome::default();
+        for e in mine {
+            add(&mut out, self.entry_set(table, rows, e, &[], Some(why.to_string())).outcome(table));
+        }
+        out
     }
 
     /// The user's sweep of entries as `Agents::processes()` gave them (6.4), agent by agent,
     /// each one's lock let go before the next is taken. Each is ended only by what it was
-    /// listed as. **It acts on the entries it was first asked with** (B4): asked again with
-    /// others, those are shown and not acted on; cut short, each agent's part the record holds
-    /// is carried out again as it was decided, and an agent with none is decided now.
+    /// listed as. **The entries are the record's** (B4): the request's make a record that is
+    /// not there, and nothing more.
     fn processes(&self, action: &ActionId, entries: &[Entry]) -> Result<(CloseOutcome, bool), String> {
-        let Some(first) = entries.first() else { return Ok((CloseOutcome::default(), false)) };
-        let target = Value::Array(entries.iter().map(entry_json).collect()).to_string();
-        let rec = self.record()?.accept(&action.0, 0, "processes", &target, &first.agent, None)?;
-        if rec.stage == Stage::Done {
-            return kept_outcome(rec.outcome.as_deref().unwrap_or_default());
+        let rec = match self.record()?.read(&action.0, 0)? {
+            Some(rec) => rec,
+            None => {
+                let Some(first) = entries.first() else { return Ok((CloseOutcome::default(), false)) };
+                let target = Value::Array(entries.iter().map(entry_json).collect()).to_string();
+                self.record()?.accept(&action.0, 0, "processes", &target, &first.agent, None)?
+            }
+        };
+        if let Some(answer) = self.answered(action, 0, &rec)? {
+            return Ok(answer);
         }
         let recorded = target_of(&rec.target)?;
-        let mut out = CloseOutcome::default();
-        for e in entries.iter().filter(|e| !recorded.contains(e)) {
-            out.unverifiable.push(unverifiable(e, "not this action's: its record names other entries"));
-        }
-        let mut parts = match rec.stage {
-            Stage::Issued => parts_of(rec.entries.as_deref().unwrap_or_default())?,
-            _ => Vec::new(),
-        };
         let mut agents: Vec<&AgentId> = Vec::new();
         for e in &recorded {
             if !agents.contains(&&e.agent) {
@@ -806,65 +670,40 @@ impl Exec {
             }
         }
         let table = self.table();
+        // One listing for the whole execution, shared by its entries (A2).
+        let rows = table.list(None).map_err(|e| e.to_string());
+        let mut m = Mark::new(action, 0);
+        m.later = recorded.iter().map(|e| unverifiable(e, INTERRUPTED_ENTRY)).collect();
         for agent in agents {
             let mine: Vec<&Entry> = recorded.iter().filter(|e| &e.agent == agent).collect();
-            let decided = parts.iter().rev().find(|p| &p.agent == agent && !p.sidecar).cloned();
-            let o = match decided {
-                Some(part) => self.replay(&*table, action, &part)?,
-                None => self.of_agent(&*table, action, agent, &mine, &mut parts)?,
-            };
-            add(&mut out, o);
+            m.later.retain(|p| !mine.iter().any(|e| e.pid == p.pid && e.start.to_string() == p.start));
+            let o = self.of_agent(&*table, &rows, &mut m, agent, &mine)?;
+            add(&mut m.out, o);
         }
-        self.done(&action.0, 0, &out, false)?;
-        Ok((out, false))
+        self.done(&action.0, 0, &m.out, false)?;
+        Ok((m.out, false))
     }
 
-    /// An agent's part the record holds, carried out again as it was decided (B4): in the
-    /// agent's turn; with its lock when the part had it, and then under the fence it recorded
-    /// (B5), or its open entries are `superseded`.
-    fn replay(&self, table: &dyn Table, action: &ActionId, part: &Part) -> Result<CloseOutcome, String> {
-        let mut sets = part.sets.iter().map(KeptSet::read).collect::<Result<Vec<_>, _>>()?;
-        let held = if part.lock { self.hand(&part.agent, action, &|| true)? } else { None };
-        let turn = if held.is_none() { Some(self.hands.turn(&part.agent)) } else { None };
-        if part.lock {
-            let why = match (&held, self.fence(&part.agent)) {
-                (None, _) => Some("the agent's lock was not had".to_string()),
-                (Some(_), Err(why)) => Some(format!("the fence cannot be read: {why}")),
-                (Some(_), Ok(f)) if Some(f) != part.fence => Some("superseded: the agent was started again since its set was recorded".to_string()),
-                _ => None,
-            };
-            if let Some(why) = why {
-                for k in &mut sets {
-                    k.close(&why);
-                }
-            }
-        }
-        let o = self.again(table, action, sets);
-        drop((held, turn));
-        Ok(o)
-    }
-
-    /// The entries of one agent, decided now: its part recorded before its first signal.
-    fn of_agent(&self, table: &dyn Table, action: &ActionId, agent: &AgentId, mine: &[&Entry], parts: &mut Vec<Part>) -> Result<CloseOutcome, String> {
+    /// The entries of one agent, decided now, then carried.
+    fn of_agent(&self, table: &dyn Table, rows: &Rows, m: &mut Mark, agent: &AgentId, mine: &[&Entry]) -> Result<CloseOutcome, String> {
         // A generation listed as running, or the lock's holder itself in the order: the lock
         // comes only by ending its holder, 6.4's sequence (B1), never by waiting for it.
         if mine.iter().any(|e| e.listed == ListedAs::Generation || e.sidecar) {
-            return self.not_answering(table, action, agent, mine, parts);
+            return self.not_answering(table, rows, m, agent, mine);
         }
         // Only a leftover by our exact marker of a generation `launch.json` does not name is
         // ended without the lock (6.0, B2); never without the agent's turn (B4).
         let fence_now = self.fence(agent);
         let free = |e: &Entry| e.listed == ListedAs::Leftover && matches!(&e.found, Found::Marker(m) if m.split_once('=').and_then(|(_, v)| generation_of(v)).is_some_and(|g| fence_now.as_ref().is_ok_and(|f| *f != g)));
         let (no_lock, with_lock): (Vec<&Entry>, Vec<&Entry>) = mine.iter().copied().partition(|e| free(e));
-        let held = if with_lock.is_empty() { None } else { self.hand(agent, action, &|| true)? };
+        let held = if with_lock.is_empty() { None } else { self.hand(agent, m.action, &|| true)? };
         let turn = if held.is_none() { Some(self.hands.turn(agent)) } else { None };
-        let mut sets: Vec<Set> = no_lock.iter().map(|e| self.entry_set(table, e, &[], None)).collect();
-        let fence = if with_lock.is_empty() { None } else { self.fence(agent).ok() };
+        let mut sets: Vec<Set> = no_lock.iter().map(|e| self.entry_set(table, rows, e, &[], None)).collect();
         if !with_lock.is_empty() {
-            let why_all = match (&held, self.fence(agent)) {
-                (None, _) => Some("the agent's lock was not had".to_string()),
-                (Some(_), Err(why)) => Some(format!("the fence cannot be read: {why}")),
-                (Some(_), Ok(_)) => None,
+            let (fence, why_all) = match (&held, self.fence(agent)) {
+                (None, _) => (None, Some("the agent's lock was not had".to_string())),
+                (Some(_), Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
+                (Some(_), Ok(f)) => (Some(f), None),
             };
             for e in with_lock {
                 let lock_bound = matches!(e.listed, ListedAs::LeftoverBySecond | ListedAs::HarnessLeft);
@@ -874,10 +713,10 @@ impl Exec {
                     None if e.listed == ListedAs::HarnessLeft && !self.left_by(agent, e, fence.unwrap_or_default()) => Some("its sidecar's record no longer names it".to_string()),
                     None => None,
                 };
-                sets.push(self.entry_set(table, e, &[], why));
+                sets.push(self.entry_set(table, rows, e, &[], why));
             }
         }
-        let o = self.carry(table, action, parts, agent, fence, held.is_some(), sets);
+        let o = self.carry(table, m, sets);
         drop((held, turn));
         o
     }
@@ -902,23 +741,22 @@ impl Exec {
     /// sidecar, the identity in the lock's file and that process's descriptor of it agree;
     /// otherwise "sidecar not identified" and nothing is sent. (3) Still held a second after a
     /// close's forced end: KILL to it, read again; still held 3 s later, what is not settled is
-    /// `unverifiable`. (4) With the lock, the fence, then each entry left checked again. Each
-    /// step's part is recorded before its signal; the signal to the sidecar is decided again
-    /// whenever it is sent, so a replay with no later part goes through the sequence again.
-    fn not_answering(&self, table: &dyn Table, action: &ActionId, agent: &AgentId, mine: &[&Entry], parts: &mut Vec<Part>) -> Result<CloseOutcome, String> {
+    /// `unverifiable`. (4) With the lock, the fence, then each entry left checked again. The
+    /// mark is written before the first of these signals.
+    fn not_answering(&self, table: &dyn Table, rows: &Rows, m: &mut Mark, agent: &AgentId, mine: &[&Entry]) -> Result<CloseOutcome, String> {
         let dir = self.s.data.join("agents").join(agent.as_str());
         let mut out = CloseOutcome::default();
         let turn = self.hands.turn(agent);
         let mut lock = match self.hands.try_lock(agent, &dir) {
             Tried::Taken(l) => Some(l),
             Tried::Held => None,
-            Tried::Ours => return self.none_of(table, action, parts, agent, mine, "the lock is kept for a spawn of this agent"),
-            Tried::Failed(e) => return self.none_of(table, action, parts, agent, mine, &format!("the instance lock: {e}")),
+            Tried::Ours => return Ok(self.none_of(table, rows, mine, "the lock is kept for a spawn of this agent")),
+            Tried::Failed(e) => return Ok(self.none_of(table, rows, mine, &format!("the instance lock: {e}"))),
         };
         let mut sidecar_settled = None;
         if lock.is_none() {
             let Some(marked) = mine.iter().find(|e| e.sidecar) else {
-                return self.none_of(table, action, parts, agent, mine, "sidecar not identified: the list marked no entry as the sidecar");
+                return Ok(self.none_of(table, rows, mine, "sidecar not identified: the list marked no entry as the sidecar"));
             };
             let agrees = |marked: &Entry| -> Result<(), String> {
                 let fence = self.fence(agent)?;
@@ -932,10 +770,11 @@ impl Exec {
                 }
             };
             if let Err(why) = agrees(marked) {
-                return self.none_of(table, action, parts, agent, mine, &format!("sidecar not identified: {why}"));
+                return Ok(self.none_of(table, rows, mine, &format!("sidecar not identified: {why}")));
             }
-            let mut set = self.entry_set(table, marked, &[marked.pid], None);
-            self.issue(action, parts, Part { agent: agent.clone(), fence: marked.fence, lock: false, sidecar: true, sets: vec![set_json(&set)] })?;
+            let mut set = self.entry_set(table, rows, marked, &[marked.pid], None);
+            // What this sequence may signal, the sidecar and every entry after it.
+            self.issue(m, CloseOutcome { unverifiable: mine.iter().map(|e| unverifiable(e, INTERRUPTED_ENTRY)).collect(), ..CloseOutcome::default() })?;
             set.signal(table, libc::SIGTERM);
             lock = self.free_within(agent, &dir, self.s.bounds.young + Duration::from_secs(1));
             if lock.is_none() {
@@ -961,9 +800,9 @@ impl Exec {
                 None if e.listed == ListedAs::HarnessLeft && !self.left_by(agent, e, fence.unwrap_or_default()) => Some("its sidecar's record no longer names it".to_string()),
                 None => None,
             };
-            sets.push(self.entry_set(table, e, &[], why));
+            sets.push(self.entry_set(table, rows, e, &[], why));
         }
-        let o = self.carry(table, action, parts, agent, fence, lock.is_some(), sets)?;
+        let o = self.carry(table, m, sets)?;
         drop((lock, turn));
         add(&mut out, o);
         Ok(out)
