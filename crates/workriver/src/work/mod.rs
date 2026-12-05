@@ -955,7 +955,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.working(view, row, intent)?;
             nonempty("the title", &new.title)?;
             match &repository {
-                Some(r) => self.usable(row, r)?,
+                Some(r) => {
+                    self.usable(row, r)?;
+                    if let Some(branch) = &new.branch {
+                        own_branch(row, branch, new.base.as_deref(), true)?;
+                    }
+                }
                 None if new.branch.is_some() || new.base.is_some() || new.worktree.is_some() => {
                     return Err(Error::Invalid(format!("{row}: a line with no repository produces no code and has no branch, base or worktree").into()));
                 }
@@ -1020,7 +1025,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn edit_line(&self, c: &Caller<'_, B>, id: &LineId, edit: &LineEdit) -> Result<(), Error> {
         self.line_unit(c, id, Action::LineWrite, |unit, _, row, _, mut line| {
             match &line.repository {
-                Some(r) => self.usable(row, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?,
+                Some(r) => {
+                    self.usable(row, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?;
+                    // Against the line as it would be after the edit; a branch kept as it is
+                    // is not named again.
+                    if let Some(branch) = edit.branch.as_ref().or(line.branch.as_ref()).filter(|_| edit.branch.is_some() || edit.base.is_some()) {
+                        own_branch(row, branch, edit.base.as_deref().or(line.base.as_deref()), edit.branch.is_some())?;
+                    }
+                }
                 None if edit.branch.is_some() || edit.base.is_some() || edit.worktree.is_some() => {
                     return Err(Error::Invalid(format!("{row}: a line with no repository has no branch, base or worktree").into()));
                 }
@@ -1598,6 +1610,31 @@ pub fn show_line<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id:
     let i = found("intent", &line.intent, b.intent(O, view, &line.intent)?)?;
     authorize(&p, Action::ReadLines, &Target::intent(&i.project, &i.id))?;
     Ok(line)
+}
+
+/// The kinds a line's branch is named by (README section 5.3, permissions.md T2).
+const BRANCH_PREFIXES: [&str; 4] = ["feat/", "fix/", "chore/", "spike/"];
+
+/// T2: a line's branch, when written, is its own: never its base nor the base's upstream
+/// (everyone's commits on it would count as the line's), and, when `named` now, one of
+/// [`BRANCH_PREFIXES`] and a name. The refusal says how to name it.
+fn own_branch(row: &Row, branch: &str, base: Option<&str>, named: bool) -> Result<(), Error> {
+    if let Some(base) = base
+        && (branch == base || base.strip_prefix("origin/") == Some(branch))
+    {
+        return Err(Error::Invalid(format!("{row}: a line's branch must not be its base ({base}): create the line's own branch from {base} (git switch -c feat/<name> {base}) and give that").into()));
+    }
+    let named_with = |p: &str| branch.strip_prefix(p).is_some_and(|rest| !rest.is_empty());
+    if named && !BRANCH_PREFIXES.iter().any(|p| named_with(p)) {
+        let name = branch.rsplit('/').find(|w| !w.is_empty()).unwrap_or("name");
+        return Err(Error::Invalid(format!("{row}: a line's branch starts with feat/, fix/, chore/ or spike/ and a name (feat/<name> for new work, fix/<name> for a fix, chore/<name> for the rest, spike/<name> for an experiment, which is never merged); {branch} does not: name it so, e.g. feat/{name}").into()));
+    }
+    Ok(())
+}
+
+/// Whether `branch` is a spike's: an experiment, never merged (T12).
+pub fn is_spike(branch: &str) -> bool {
+    branch.starts_with("spike/")
 }
 
 /// A task as R7 returns it, with what is recorded of it: the first page of its findings,

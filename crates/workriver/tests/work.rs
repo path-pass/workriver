@@ -333,6 +333,31 @@ fn t2_a_line_names_its_repository_and_a_local_path_only_on_its_machine() {
 }
 
 #[test]
+fn t2_a_lines_branch_is_its_own_and_named_by_its_kind() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = |branch: &str, base: Option<&str>| NewLine { title: "x".into(), repository: Some(w.remote.clone()), branch: Some(branch.into()), base: base.map(str::to_string), ..NewLine::default() };
+    // add: never its base (nor the base's upstream), and feat/, fix/, chore/ or spike/ and a name.
+    invalid(w.work().add_line(&t.tl, &t.intent, &line("main", Some("main"))), "must not be its base");
+    invalid(w.work().add_line(&t.tl, &t.intent, &line("feat/a", Some("origin/feat/a"))), "must not be its base");
+    for bad in ["topic", "feat/", "feature/a", "main"] {
+        invalid(w.work().add_line(&t.tl, &t.intent, &line(bad, None)), "feat/, fix/, chore/ or spike/");
+    }
+    let mut made = Vec::new();
+    for good in ["feat/a", "fix/b", "chore/c", "spike/d"] {
+        made.push(w.work().add_line(&t.tl, &t.intent, &line(good, Some("main"))).unwrap());
+    }
+    // edit: the same, against the line's base as it would be after the edit.
+    let l = &made[0];
+    invalid(w.work().edit_line(&t.tl, l, &LineEdit { branch: Some("main".into()), ..LineEdit::default() }), "must not be its base");
+    invalid(w.work().edit_line(&t.tl, l, &LineEdit { base: Some("feat/a".into()), ..LineEdit::default() }), "must not be its base");
+    invalid(w.work().edit_line(&t.tl, l, &LineEdit { branch: Some("wip".into()), ..LineEdit::default() }), "feat/, fix/, chore/ or spike/");
+    w.work().edit_line(&t.tl, l, &LineEdit { branch: Some("fix/a".into()), base: Some("develop".into()), ..LineEdit::default() }).unwrap();
+    let now = w.n.b.read(|v| work::show_line(w.n.b, v, &t.tl, l)).unwrap();
+    assert_eq!((now.branch.as_deref(), now.base.as_deref()), (Some("fix/a"), Some("develop")));
+}
+
+#[test]
 fn w3_a_repository_with_an_open_line_is_neither_edited_nor_removed() {
     let w = World::new();
     let t = w.team("one");
