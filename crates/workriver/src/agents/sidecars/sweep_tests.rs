@@ -232,6 +232,31 @@ fn the_list_says_what_it_cannot_read_and_admits_as_a_scan_does() {
     assert_eq!(left, vec![58], "the harness a record names, admitted as every entry is: {:?}", seen.dirs);
 }
 
+/// One place takes the lock (B6): a look of 6.5 holds the agent's lock only within the agent's
+/// turn, so the list read meanwhile says the daemon acts on it, never "held, by nothing
+/// identified" (the lock's file names the sidecar that is gone).
+#[test]
+fn the_list_never_reads_a_look_of_its_own_as_a_stranger() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    table.add(58, 1, 58, 58, 68, None);
+    harness_named(&rt, &agent, 58, 68);
+    let gone = Holder { pid: 59, start: 69, boot: BOOT.into(), generation: Some(1) };
+    std::fs::write(rt.dir(&agent).join("lock"), serde_json::to_vec(&gone).unwrap()).unwrap();
+    // Each call of the table takes 300 ms: the look holds the lock across its reads.
+    table.slow(Duration::from_millis(300));
+    let seen = std::thread::scope(|s| {
+        s.spawn(|| rt.observe(&agent, 1));
+        std::thread::sleep(Duration::from_millis(100));
+        rt.processes(&[]).unwrap()
+    });
+    assert!(!seen.incomplete.iter().any(|i| i.contains("by nothing identified")), "{:?}", seen.incomplete);
+    assert!(seen.incomplete.iter().any(|i| i.contains("an execution of the daemon acts on it")), "{:?}", seen.incomplete);
+}
+
 /// One listing per execution, shared by its entries (A2): a list's sweep of three entries of
 /// two agents lists the table once.
 #[test]
@@ -401,6 +426,6 @@ fn a_spawn_without_the_kept_lock_ends_no_turn_it_does_not_hold() {
         sidecar_token: "s".into(),
     };
     assert!(rt.spawn(&l).is_err(), "no lock kept: nothing started");
-    assert!(rt.exec.hands.later(&agent), "the other execution still has the turn");
+    assert!(rt.exec.hands.look_turn(&agent).is_none(), "the other execution still has the turn");
     drop(other);
 }

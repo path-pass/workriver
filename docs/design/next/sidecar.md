@@ -1911,7 +1911,12 @@ descriptor does.
    those put aside that is still wanted, which reads its right again (its launch not
    failed or told off, the fence); one no longer wanted ends there with nothing sent.
    Held by the runtime's own execution: the next one of that agent waits its turn. The consumer waits
-   for neither: `observe` tries; `kill` needs no lock for a child it holds.
+   for neither: `observe` tries; `kill` needs no lock for a child it holds. **Whatever of
+   the daemon holds the lock holds the agent's turn**, the look of 2.6 and 6.5 included: it
+   takes the turn without a wait (while an execution has it, the look is owed at that
+   turn's end), and lets the lock go before the turn. So a reader that finds the turn free
+   and the lock held has found a holder that is not the daemon's; the list never shows the
+   daemon's own look as "held, by nothing identified".
 7. **Every execution ends in exactly one event, whatever happened**, and one owner sees to
    it: what registers the action as running. A worker that could not be started, an
    error and a panic are three of its ends (`failed`: no `done` is written, and item 4

@@ -111,14 +111,19 @@ impl Hands {
         }
     }
 
-    /// A look at `agent` while an execution of this runtime has its turn (or keeps its lock
-    /// for a spawn): `true`, and the look is owed at the turn's end, in the same step as the
-    /// turn is seen taken, so no end comes between; `false` when no execution has it.
-    pub fn later(&self, agent: &AgentId) -> bool {
+    /// The turn of `agent` for a look (2.6), without a wait: the look holds the lock only
+    /// within a turn, as every holder of the daemon's does (B6). None while an execution of
+    /// this runtime has it (or keeps its lock for a spawn), and the look is owed at that turn's
+    /// end, in the same step as the turn is seen taken, so no end comes between.
+    pub fn look_turn(self: &Arc<Hands>, agent: &AgentId) -> Option<Turn> {
         let mut h = guard(&self.hands);
-        let Some(a) = h.get_mut(agent).filter(|a| a.busy) else { return false };
-        a.looked = true;
-        true
+        let a = h.entry(agent.clone()).or_default();
+        if a.busy {
+            a.looked = true;
+            return None;
+        }
+        a.busy = true;
+        Some(Turn { hands: Arc::clone(self), agent: agent.clone(), kept: false })
     }
 
     /// Whether the lock's waiter of `agent` runs (a unit test's).

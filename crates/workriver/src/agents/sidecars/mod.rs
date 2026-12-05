@@ -760,21 +760,18 @@ impl Runtime for Sidecars {
             Err(e) => return not_known(&format!("{}: {e}", dir.display())),
         }
         // An execution of this runtime has the agent's turn: the look comes again at its end.
-        if self.exec.hands.later(agent) {
+        let Some(_turn) = self.exec.hands.look_turn(agent) else {
             fresh();
             return Observed::NotKnown;
-        }
-        // The look, whatever this runtime holds or did: the lock is held from before
-        // `launch.json` (6.0, B1), so a sidecar it started is found by it.
+        };
+        // The look, in the agent's turn, whatever this runtime did: the lock is held from
+        // before `launch.json` (6.0, B1), so a sidecar it started is found by it.
         let _held = match self.exec.hands.try_lock(agent, &dir) {
             hand::Tried::Taken(l) => l,
             hand::Tried::Ours => {
+                // Kept for a spawn with no turn: not this runtime's state; looked at again.
                 fresh();
-                // Kept for a spawn: owed at the turn's end; one that ended since is looked at
-                // again now.
-                if !self.exec.hands.later(agent) {
-                    self.look_again(agent, generation, Look::Uncertain);
-                }
+                self.look_again(agent, generation, Look::Uncertain);
                 return Observed::NotKnown;
             }
             hand::Tried::Held => {

@@ -717,7 +717,12 @@ impl Exec {
             }
         }
         let o = self.carry(table, m, sets);
-        drop((held, turn));
+        // The lock before the turn: while the turn is held, nothing reads the lock as a stranger's.
+        if let Some((turn, lock)) = held {
+            drop(lock);
+            drop(turn);
+        }
+        drop(turn);
         o
     }
 
