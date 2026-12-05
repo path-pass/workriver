@@ -43,9 +43,23 @@ workriver-sidecar = { path = ".", features = ["testing"] }
 tempfile = "3"
 # The seeded generator of the core's randomized test.
 fastrand = "2.5.0"
+# The scripted Responses stream the real Codex is pointed at (sidecar.md 14.1.3, commit 4):
+# the daemon's own version, nothing added to the product.
+axum = "0.8.9"
+tokio = { version = "1.54.1", features = ["rt", "net", "sync", "time", "macros"] }
+# A case's frames keep a model request by its size and digest.
+sha2 = "0.11.1"
+# The privacy scan of a case's dump and the one place it is scrubbed (tests/codex/mod.rs).
+regex = "1.13.1"
 
 # The process tests re-execute their own binary as the fake harness and as the sidecar, so
 # they need a main of their own: libtest would write to the fake harness's output.
 [[test]]
 name = "process"
+harness = false
+
+# The real Codex, measured (sidecar.md 14.1.3, commit 4). A main of its own: it is also the
+# stdio MCP server Codex starts, which libtest would write into.
+[[test]]
+name = "codex_real"
 harness = false
