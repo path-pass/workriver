@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-use crate::adapter::Adapter;
+use crate::adapter::{Adapter, Environment};
 use crate::core::{Core, Effect, Input, Retry, Timer};
 use crate::file::{Step, Tx, Writer};
 use crate::launch::{AGENT_TOKEN, Launch, SIDECAR_TOKEN};
@@ -99,8 +99,9 @@ pub(crate) enum Ws {
     Unauthorized,
 }
 
-/// Makes the adapter of a launch's harness.
-pub type Make<'a> = &'a dyn Fn(&Launch) -> Result<Box<dyn Adapter>, String>;
+/// Makes the adapter of a launch's harness, given the environment the host built for it
+/// (14.1.3): the one value the harness is started with.
+pub type Make<'a> = &'a dyn Fn(&Launch, &Environment) -> Result<Box<dyn Adapter>, String>;
 
 /// Runs the sidecar of the instance directory `dir` and returns its exit status. `lock_fd`:
 /// the descriptor of the instance lock it was born holding (`--lock-fd`, 2.2); none when it
@@ -149,7 +150,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         std::env::remove_var(SIDECAR_TOKEN);
         std::env::remove_var(AGENT_TOKEN);
     }
-    let (writer, loaded) = match Writer::open(&dir.join("output.sqlite"), launch.generation) {
+    let (writer, loaded) = match Writer::resuming(&dir.join("output.sqlite"), launch.generation, launch.resume.as_deref()) {
         Ok(w) => w,
         Err(e) => {
             // A file it cannot open for writing: there is no row to report `stopped` with.
@@ -166,7 +167,11 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         log(&format!("the file records a close of generation {}: a second sidecar of it starts nothing", launch.generation));
         return EXIT_SECOND;
     }
-    let adapter = match make(&launch) {
+    // The harness's environment, built once (rule C): the harness is started with it and the
+    // adapter is made with it; nobody else builds it.
+    let environment = harness::environment(&launch, &agent_token);
+    drop(agent_token);
+    let adapter = match make(&launch, &environment) {
         Ok(a) => a,
         Err(e) => {
             log(&e);
@@ -188,7 +193,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         core,
         writer,
         sidecar_token,
-        agent_token,
+        environment,
         fail: fail_point(),
         target: None,
         tx,
@@ -226,7 +231,7 @@ struct Host {
     core: Core,
     writer: Writer,
     sidecar_token: String,
-    agent_token: String,
+    environment: Environment,
     fail: Option<String>,
     /// The first prompt read: the fail point's action.
     target: Option<String>,
@@ -464,7 +469,9 @@ impl Host {
                 }
             }
             Effect::SetTimer(t, after) => {
-                let mut at = Instant::now() + after;
+                // From the time the core was given with this input, not from now: the core's
+                // instants (a request's limit, 4.5) are that time plus the duration.
+                let mut at = Instant::from_std(self.began) + after;
                 if t == Timer::Exit {
                     // An exit's wait is part of the shutdown's one deadline, whenever it began.
                     let by = *self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
@@ -473,7 +480,7 @@ impl Host {
                 self.timers.retain(|(_, x)| *x != t);
                 self.timers.push((at, t));
             }
-            Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.agent_token, self.tx.clone(), self.fail.as_deref()) {
+            Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.environment, self.tx.clone(), self.fail.as_deref()) {
                 Ok(h) => {
                     let (pid, start, boot) = (h.pid, h.start, h.boot.clone());
                     self.harness = Some(h);
@@ -489,7 +496,7 @@ impl Host {
                     h.fence();
                 }
             }
-            Effect::EndHarness => {
+            Effect::EndHarness { leave } => {
                 // The sidecar's one deadline: the snapshot, the end and its exit all within it.
                 let by = self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL).into_std();
                 // The snapshot first, before the harness's input is closed, with the ties that
@@ -506,14 +513,18 @@ impl Host {
                     Some(set) => set.join(snap),
                     None => self.set = Some(snap),
                 }
-                if let Some(h) = &mut self.harness {
-                    h.close_input();
-                }
                 match &mut self.ending {
                     // What the close added gets moments of its own, from the close, within the
                     // end's deadline, which the join does not move.
                     Some(e) => e.join(self.began),
                     None => self.ending = Some(if self.harness.is_some() { Ending::new(self.began, CLOSE_TERM) } else { Ending::without_leader(self.began) }.within(by)),
+                }
+                // Step 4: `leave`, the one write after the fence, handed to the harness's input
+                // and written by the end's looks (the first is due at once), each after its
+                // moment. Step 5's clock is the close's, from when the host had these bytes:
+                // `leave` moves no deadline.
+                if let Some(h) = self.harness.as_mut() {
+                    h.leave(leave);
                 }
             }
             Effect::Reconnect(r) => {
@@ -532,6 +543,24 @@ impl Host {
         }
     }
 
+    /// `leave` (6.1 step 4), the one place its bytes are written, the first included: called
+    /// by each look at the end right after its moment, so the end's deadline is decided
+    /// before every write. Once its leader is gone or a moment of it said signal, no byte of
+    /// `leave` is written: what is unwritten is dropped and the harness's input is closed.
+    /// Else what the pipe takes now is written, without waiting; the input is closed when it
+    /// is written whole or the write fails.
+    fn leave_on(&mut self) {
+        let over = self.ending.as_ref().is_some_and(|e| e.leader_gone() || e.signalled());
+        let Some(h) = self.harness.as_mut() else { return };
+        if !h.leaving() {
+            return;
+        }
+        if over {
+            return h.close_input();
+        }
+        h.go_on_leaving();
+    }
+
     /// The end under way: at each moment the set is scanned again for its markers and
     /// signalled, one process a signal (TERM, then KILL); then the leader is reaped and the
     /// outcome is the set's (2.8, 6.1 steps 5 to 7).
@@ -540,8 +569,12 @@ impl Host {
         let by = e.deadline();
         // Every read of this end bounded by its one deadline (6.1 step 5).
         let table = crate::process::Until(by);
+        let sigs = e.moment(now.into_std());
+        // `leave` written, this look's moment decided first (its TERM 1 s after step 4).
+        self.leave_on();
+        let e = self.ending.as_mut().expect("the end under way");
         let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, None, by)));
-        for sig in e.moment(now.into_std()) {
+        for sig in sigs {
             set.rescan(&table);
             set.signal(&table, sig);
         }
@@ -752,7 +785,7 @@ mod tests {
             core,
             writer,
             sidecar_token: String::new(),
-            agent_token: String::new(),
+            environment: Environment::new(Vec::new()),
             fail: None,
             target: None,
             tx,
@@ -771,6 +804,101 @@ mod tests {
             shutdown_by: None,
             exit: None,
         }
+    }
+
+    /// 6.1 step 4, "`leave`, bounded": the deadline is decided first, and once the moment
+    /// says signal no byte of `leave` is written. A `leave` larger than any pipe is partly
+    /// written; the harness then reads all the pipe holds before the TERM's moment, so at
+    /// that moment the pipe can take more: nothing more reaches it, and its input ends.
+    #[test]
+    fn no_byte_of_leave_is_written_once_the_moment_says_signal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut h = host(&dir);
+        // A harness that does not read until `go` is there, then reads its input to its end
+        // into `got`; it and what it runs ignore TERM, so the TERM's moment ends nothing.
+        let script = "trap '' TERM; while [ ! -e go ]; do sleep 0.01; done; exec cat > got";
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
+        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.began = std::time::Instant::now();
+        h.perform(Effect::EndHarness { leave: vec![b'l'; 1 << 20] });
+        // The loop's first look at the end, due at once: its moment, then the write.
+        h.due();
+        assert!(h.harness.as_ref().unwrap().leaving(), "a leave larger than the pipe is partly written");
+        std::fs::write(dir.join("go"), "").unwrap();
+        let got = || std::fs::metadata(dir.join("got")).map(|m| m.len()).unwrap_or(0);
+        // What the pipe held, read whole: its size stays the same for 300 ms.
+        let (mut last, mut since) = (got(), std::time::Instant::now());
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while last == 0 || since.elapsed() < Duration::from_millis(300) {
+            assert!(std::time::Instant::now() < until, "the harness never read its input");
+            std::thread::sleep(Duration::from_millis(10));
+            if got() != last {
+                (last, since) = (got(), std::time::Instant::now());
+            }
+        }
+        // The TERM's moment, the pipe empty.
+        h.tick_ending(Instant::from_std(h.began + CLOSE_TERM + Duration::from_millis(10)));
+        assert!(!h.harness.as_ref().unwrap().leaving());
+        // The harness reads its input to its end and exits.
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match h.rx.try_recv() {
+                Ok(Ev::LeaderExited(_)) => break,
+                Ok(_) => {}
+                Err(_) => {
+                    assert!(std::time::Instant::now() < until, "the harness never saw its input end");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        h.harness.take().unwrap().reap();
+        assert_eq!(got(), last, "bytes of leave written at the TERM's moment");
+    }
+
+    /// 6.1 step 4: the first write of `leave` asks the end's moment too. A close whose end
+    /// began (when the close was taken) longer ago than the TERM's moment, as when what was
+    /// done before its effect took that long, writes no byte of `leave`: its input is closed.
+    #[test]
+    fn no_byte_of_leave_is_written_when_its_first_write_would_come_after_the_term() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut h = host(&dir);
+        let script = "trap '' TERM; while [ ! -e go ]; do sleep 0.01; done; exec cat > got";
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
+        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.began = std::time::Instant::now() - CLOSE_TERM - Duration::from_millis(50);
+        h.perform(Effect::EndHarness { leave: b"leave".to_vec() });
+        h.due();
+        std::fs::write(dir.join("go"), "").unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match h.rx.try_recv() {
+                Ok(Ev::LeaderExited(_)) => break,
+                Ok(_) => {}
+                Err(_) => {
+                    assert!(std::time::Instant::now() < until, "the harness never saw its input end");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        h.harness.take().unwrap().reap();
+        let got = std::fs::metadata(dir.join("got")).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(got, 0, "bytes of leave written after the TERM's moment");
+    }
+
+    /// A timer counts from the time the core was given with the input that asked for it, not
+    /// from when the effect runs (4.5: a request's limit is the instant its row records, the
+    /// row's `at` plus the limit): an input begun 500 ms before its effects run asks for a
+    /// 300 ms timer, which is due at once.
+    #[test]
+    fn a_timer_counts_from_the_input_that_asked_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = host(tmp.path());
+        h.began = std::time::Instant::now() - Duration::from_millis(500);
+        h.perform(Effect::SetTimer(Timer::Request(7), Duration::from_millis(300)));
+        h.due();
+        assert_eq!(h.inputs.pop_front(), Some(Input::Timer(Timer::Request(7))), "the timer is not due at the instant its input set");
     }
 
     /// One read of the daemon's identity per end (6.0, A2), through the host itself: the
@@ -798,7 +926,7 @@ mod tests {
         h.event(Ev::LeaderExited("exit status: 0".into()));
         assert_eq!(calls.load(Ordering::SeqCst), 1, "the end's scan reads the daemon once");
         h.began = std::time::Instant::now();
-        h.perform(Effect::EndHarness);
+        h.perform(Effect::EndHarness { leave: Vec::new() });
         assert_eq!(calls.load(Ordering::SeqCst), 1, "the joining close started a second read while the first hung");
         release.store(true, Ordering::SeqCst);
         let stop = std::time::Instant::now() + Duration::from_secs(2);

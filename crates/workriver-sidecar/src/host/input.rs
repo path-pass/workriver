@@ -18,7 +18,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -51,7 +51,11 @@ pub struct Pipe {
     /// it is closed only after the thread is joined.
     input: Option<OwnedFd>,
     written: Arc<AtomicU64>,
+    /// The fence cut a write in its middle: the harness's next line is already torn.
+    torn: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// `leave`'s bytes still to write, and how many are written (6.1 step 4).
+    leaving: Option<(Vec<u8>, usize)>,
 }
 
 fn set_nonblocking(fd: RawFd) -> io::Result<()> {
@@ -89,7 +93,8 @@ impl Pipe {
         set_nonblocking(wake_wr.as_raw_fd())?;
         let shared = Arc::new(Mutex::new(Shared { queue: VecDeque::new(), closed: false }));
         let written = Arc::new(AtomicU64::new(0));
-        let (sh, count, fd) = (shared.clone(), written.clone(), input.as_raw_fd());
+        let torn = Arc::new(AtomicBool::new(false));
+        let (sh, count, fd, cut) = (shared.clone(), written.clone(), input.as_raw_fd(), torn.clone());
         let thread = std::thread::Builder::new().name("harness input".into()).spawn(move || {
             let mut current: Option<(Vec<u8>, usize, Option<mpsc::SyncSender<bool>>)> = None;
             loop {
@@ -98,8 +103,13 @@ impl Pipe {
                     let mut s = sh.lock().unwrap();
                     if s.closed {
                         s.shut();
-                        if let Some((_, _, Some(a))) = current.take() {
-                            let _ = a.send(false);
+                        if let Some((b, at, a)) = current.take() {
+                            if at > 0 && at < b.len() {
+                                cut.store(true, Ordering::SeqCst);
+                            }
+                            if let Some(a) = a {
+                                let _ = a.send(false);
+                            }
                         }
                         return;
                     }
@@ -143,7 +153,7 @@ impl Pipe {
                 return;
             }
         })?;
-        Ok(Pipe { shared, wake: Some(wake_wr), input: Some(input), written, thread: Some(thread) })
+        Ok(Pipe { shared, wake: Some(wake_wr), input: Some(input), written, torn, thread: Some(thread), leaving: None })
     }
 
     fn push(&self, q: Queued) -> bool {
@@ -192,10 +202,60 @@ impl Pipe {
     }
 
     /// Closes the harness's input (6.1 step 4), after [`Pipe::close`]: the harness reads its
-    /// end.
+    /// end. What of `leave` is unwritten is dropped.
     pub fn end(&mut self) {
         self.close();
+        self.leaving = None;
         self.input = None;
+    }
+
+    /// Step 4 with `leave`'s bytes ("`leave`, bounded", sidecar.md 14.1.3), after the fence:
+    /// the one write after it, the host's. **Nothing is written here**: every byte of it is
+    /// written by [`Pipe::go_on_leaving`], which the host calls only after the end's moment
+    /// said it is not yet time to signal. Whether the input is closed now: at once with no
+    /// bytes, and when the fence cut a write in its middle (a `leave` behind a torn line
+    /// would be read as part of it). The host closes it at the harness's exit or the TERM.
+    pub fn leave(&mut self, bytes: Vec<u8>) -> bool {
+        self.close();
+        if bytes.is_empty() || self.torn.load(Ordering::SeqCst) || self.input.is_none() {
+            self.end();
+            return true;
+        }
+        self.leaving = Some((bytes, 0));
+        false
+    }
+
+    /// Writes what it can of `leave` without waiting; whether the input is closed now: when
+    /// it is written whole or the write fails.
+    pub fn go_on_leaving(&mut self) -> bool {
+        let (Some((bytes, at)), Some(input)) = (self.leaving.as_mut(), self.input.as_ref()) else {
+            self.end();
+            return true;
+        };
+        while *at < bytes.len() {
+            // SAFETY: writes from a live buffer to a descriptor this value owns, which does
+            // not block.
+            let k = unsafe { libc::write(input.as_raw_fd(), bytes[*at..].as_ptr().cast(), bytes.len() - *at) };
+            if k >= 0 {
+                *at += k as usize;
+                self.written.fetch_add(k as u64, Ordering::SeqCst);
+                continue;
+            }
+            let e = io::Error::last_os_error();
+            match e.kind() {
+                io::ErrorKind::Interrupted => continue,
+                io::ErrorKind::WouldBlock => return false,
+                // The harness closed its input: there is nobody to ask.
+                _ => break,
+            }
+        }
+        self.end();
+        true
+    }
+
+    /// Whether `leave` is still being written.
+    pub fn leaving(&self) -> bool {
+        self.leaving.is_some()
     }
 
     /// The bytes written into the pipe so far.

@@ -98,7 +98,7 @@ fn observe_answers_dead_only_on_evidence() {
     private(&dir);
     assert_eq!(rt.observe(&agent, 1), Observed::Dead, "no harness.json");
     // The start every record here is of: `launch.json` names generation 1 (the fence, 6.5).
-    let l = workriver_sidecar::launch::Launch { protocol: 1, agent: agent.as_str().into(), generation: 1, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), approvals: "ask".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new() };
+    let l = workriver_sidecar::launch::Launch { protocol: 1, agent: agent.as_str().into(), generation: 1, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), approvals: "ask".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new(), guide: None };
     fs::write(dir.join("launch.json"), serde_json::to_vec(&l).unwrap()).unwrap();
     // The daemon's identity in its lock's file, as the daemon writes it (2.1): the process that
     // runs this runtime. A look that reads the processes leaves out what stands under it.

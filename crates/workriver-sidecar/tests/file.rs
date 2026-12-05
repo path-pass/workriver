@@ -619,3 +619,50 @@ fn a_damaged_tool_row_is_incomplete_never_skipped() {
     assert_eq!(got.incomplete.len(), 2, "{got:?}");
     assert!(got.incomplete[0].contains(&cut.to_string()) && got.incomplete[1].contains(&wrong.to_string()), "{got:?}");
 }
+
+/// B3 at the open of a later generation: an earlier generation's `launch`, `prompt` or
+/// `outcome` row that cannot be read says nothing of the guide, and fails nothing. The rows
+/// around it that read whole are read: the last confirmed guided prompt of the session
+/// resumed is the guide it holds, else its `launch` row's.
+#[test]
+fn a_damaged_row_of_an_earlier_generation_says_nothing_of_the_guide() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    drop(Writer::open(&path, 1).unwrap());
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let insert = |generation: u32, kind: &str, body: &dyn rusqlite::ToSql| {
+        let seq: i64 = c.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM event", [], |r| r.get(0)).unwrap();
+        c.execute("INSERT INTO event (seq, generation, turn, kind, at, body) VALUES (?1, ?2, 0, ?3, 't', ?4)", rusqlite::params![seq, generation, kind, body]).unwrap();
+    };
+    let confirmed = r#"{"action": "prompt:m1/human", "how": {"done": {"prompted": {"turn": 1}}}}"#;
+    // Generation 1: its launch row torn.
+    insert(1, "launch", &r#"{"harness": "fake", "session": "s1", "guide": "g1"#);
+    // Generation 2: a launch row whole, a guided prompt torn, then its confirmation.
+    insert(2, "launch", &r#"{"harness": "fake", "session": "s1", "guide": "g1"}"#);
+    insert(2, "prompt", &r#"{"action": "prompt:m1/human", "text": "x", "guide": "g2"#);
+    insert(2, "outcome", &confirmed);
+    // Generation 3: a launch row of another type: its session is not known, and its whole
+    // confirmed guided prompt is of no session.
+    insert(3, "launch", &7);
+    insert(3, "prompt", &r#"{"action": "prompt:m1/human", "text": "x", "guide": "g3"}"#);
+    insert(3, "outcome", &confirmed);
+    // Generation 4: whole, a guided prompt whose confirmation is torn, a body that is no
+    // text at all, and a confirmed guided prompt.
+    insert(4, "launch", &r#"{"harness": "fake", "session": "s1"}"#);
+    insert(4, "prompt", &r#"{"action": "prompt:m1/human", "text": "x", "guide": "g3"}"#);
+    insert(4, "outcome", &r#"{"action": "prompt:m1/human", "how": {"done""#);
+    insert(4, "prompt", &vec![0xffu8, 0xfe]);
+    insert(4, "prompt", &r#"{"action": "prompt:m2/human", "text": "x", "guide": "g4"}"#);
+    insert(4, "outcome", &r#"{"action": "prompt:m2/human", "how": {"done": {"prompted": {"turn": 1}}}}"#);
+    drop(c);
+    let (_, loaded) = Writer::resuming(&path, 5, Some("s1")).expect("a damaged row fails no later open");
+    assert_eq!(loaded.guide.as_deref(), Some("g4"));
+    // Generation 2's own guide, read back with generation 4's rows gone.
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute("DELETE FROM event WHERE generation = 4", []).unwrap();
+    drop(c);
+    let (_, loaded) = Writer::resuming(&path, 5, Some("s1")).expect("a damaged row fails no later open");
+    assert_eq!(loaded.guide.as_deref(), Some("g1"));
+    assert_eq!(Writer::resuming(&path, 5, Some("s9")).unwrap().1.guide, None);
+    assert_eq!(Writer::open(&path, 5).unwrap().1.guide, None);
+}

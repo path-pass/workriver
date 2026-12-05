@@ -86,17 +86,23 @@ struct Harness {
     running: Option<String>,
     turns: u32,
     unconfirmed: Vec<String>,
-    /// Its open requests: its id and its harness turn.
-    requests: Vec<(u64, Option<String>)>,
+    /// Its open requests: its id, its harness turn, and whether it waits on it (rule C's
+    /// predicate: one that holds nothing may have a limit). Its ids are not the adapter's
+    /// numbers (they start at 101), so a word read by the wrong one names nothing.
+    requests: Vec<(u64, Option<String>, bool)>,
     next_request: u64,
+    /// Answered requests it resolved and has said no word of the answer about yet: the
+    /// adapter's number of each.
+    awaiting_word: Vec<u64>,
+    /// Answers it said `unproved` of, by number: it may still prove one late.
+    doubted: Vec<u64>,
     /// Stops it has read, by harness turn.
     interrupts: Vec<String>,
     /// Told used up and not yet told back.
     quota: bool,
-    /// The answers it has read: request → the index in `said` at that moment.
-    answered: HashMap<u64, usize>,
-    /// The requests an answer was written to (read or not yet).
-    answer_written: HashSet<u64>,
+    /// The answers it has read: its id of the request → the adapter's number the answer
+    /// carried, and the index in `said` at that moment.
+    answered: HashMap<u64, (u64, usize)>,
     /// Everything it said, in order: (what, the line).
     said: Vec<(String, Value)>,
     /// The turns it reported interrupted (by a reply or by their end).
@@ -146,6 +152,8 @@ struct History {
     step_no: usize,
     // The loop.
     now: Instant,
+    /// Where `now` began: the core is given the time since then with each input.
+    start: Instant,
     timers: HashMap<Timer, Instant>,
     pipe: Option<Pipe>,
     /// The loop closed the pipe: nothing more goes into it.
@@ -263,6 +271,7 @@ impl History {
         };
         let late = rng.u8(..3) == 0;
         let focus = rng.u8(..3) == 0;
+        let start = Instant::now();
         History {
             _dir: dir,
             rng,
@@ -272,7 +281,8 @@ impl History {
             before,
             seed,
             step_no: 0,
-            now: Instant::now(),
+            now: start,
+            start,
             timers: HashMap::new(),
             pipe: None,
             pipe_closed: false,
@@ -353,6 +363,8 @@ impl History {
         if i == Input::Connected {
             (self.handed, self.taken, self.early) = (0, 0, None);
         }
+        // The core's time is the loop's (a request's limit is an instant of it, 4.5).
+        self.r.not_before(self.now.duration_since(self.start));
         let effects = self.r.feed(i);
         // Output alone is committed by the flush timer (or at the end), not line by line.
         let exiting = effects.iter().any(|e| matches!(e, Effect::Exit(_)));
@@ -432,6 +444,8 @@ impl History {
             let open = self.open_span();
             match (t.as_str(), seen) {
                 ("started", Some(span)) if span != open => {}
+                // A request that holds nothing names no harness turn (4.5).
+                ("request", None) if v["holds"] == false => {}
                 ("started", _) | ("echo" | "request", None) => {
                     self.named_in.entry(h.clone()).or_insert(open);
                     self.named = Some(h);
@@ -471,12 +485,6 @@ impl History {
                 }
             }
             Effect::Write { bytes, .. } => {
-                if let Ok(v) = serde_json::from_slice::<Value>(bytes)
-                    && v["t"] == "answer"
-                    && let Some(id) = v["req"].as_u64()
-                {
-                    self.h.answer_written.insert(id);
-                }
                 if let Some(p) = &self.pipe
                     && !self.pipe_closed
                 {
@@ -493,7 +501,7 @@ impl History {
                     self.pipe_closed = true;
                 }
             }
-            Effect::EndHarness => {
+            Effect::EndHarness { .. } => {
                 if let Some(p) = &mut self.pipe {
                     p.end();
                     self.pipe_closed = true;
@@ -809,11 +817,7 @@ impl History {
         }
         if self.ending.is_some() && self.h.chatty && self.h.leader {
             if self.rng.u8(..6) == 0 {
-                self.h.next_request += 1;
-                let id = self.h.next_request;
-                let turn = self.h.running.clone();
-                self.h.requests.push((id, turn.clone()));
-                self.line(json!({"t": "request", "req": id, "turn": turn, "kind": "command", "options": ["accept", "decline"]}));
+                self.harness_request();
             } else {
                 self.line(json!({"t": "say", "text": "still here"}));
             }
@@ -949,7 +953,7 @@ impl History {
                 Some("prompt") => self.h.unconfirmed.push(v["id"].as_str().unwrap().to_owned()),
                 Some("stop") => self.h.interrupts.push(v["turn"].as_str().unwrap().to_owned()),
                 Some("answer") => {
-                    self.h.answered.insert(v["req"].as_u64().unwrap(), self.h.said.len());
+                    self.h.answered.insert(v["req"].as_u64().unwrap(), (v["instance"].as_u64().unwrap(), self.h.said.len()));
                 }
                 _ => {}
             }
@@ -957,11 +961,15 @@ impl History {
         self.h.rd = Some(rd);
     }
 
-    /// An answered request of a turn that ends interrupted is over for the sidecar, whether
-    /// or not `resolved` follows (5.5, row 4): the harness counts it so too.
-    fn answered_requests_end(&mut self, turn: &str) {
-        let written = self.h.answer_written.clone();
-        self.h.requests.retain(|(id, t)| !(t.as_deref() == Some(turn) && written.contains(id)));
+    /// A request of the harness: one in four holds nothing, and half of those have a limit.
+    fn harness_request(&mut self) {
+        self.h.next_request += 1;
+        let id = self.h.next_request + 100;
+        let turn = self.h.running.clone();
+        let holds = self.rng.u8(..4) != 0;
+        let expires = (!holds && self.rng.bool()).then(|| self.rng.u64(1..2000));
+        self.h.requests.push((id, turn.clone(), holds));
+        self.line(json!({"t": "request", "req": id, "turn": turn, "kind": "command", "options": ["accept", "decline"], "holds": holds, "expires_ms": expires}));
     }
 
     fn new_turn(&mut self) -> String {
@@ -1006,7 +1014,6 @@ impl History {
                     }
                     if how == "interrupted" {
                         self.h.interrupted.insert(t.clone());
-                        self.answered_requests_end(&t);
                     }
                     self.line(json!({"t": "ended", "turn": t, "how": how}));
                 }
@@ -1019,7 +1026,6 @@ impl History {
                         self.h.interrupted.insert(t.clone());
                         self.line(json!({"t": "interrupted", "turn": t}));
                         self.h.running = None;
-                        self.answered_requests_end(&t);
                         self.line(json!({"t": "ended", "turn": t, "how": "interrupted"}));
                     } else {
                         let reply = if self.rng.bool() { "interrupted" } else { "nothing" };
@@ -1031,38 +1037,49 @@ impl History {
                 }
             }
             8 => {
-                self.h.next_request += 1;
-                let id = self.h.next_request;
-                let turn = self.h.running.clone();
-                self.h.requests.push((id, turn.clone()));
-                self.line(json!({"t": "request", "req": id, "turn": turn, "kind": "command", "options": ["accept", "decline"]}));
+                self.harness_request();
             }
             9 => {
                 // A request ends by its answer, or after its turn ended (5.5's premise: nothing
                 // else ends one while its turn goes on).
                 let can: Vec<usize> = (0..self.h.requests.len())
                     .filter(|i| {
-                        let (id, turn) = &self.h.requests[*i];
+                        let (id, turn, _) = &self.h.requests[*i];
                         self.h.answered.contains_key(id) || turn.is_none() || *turn != self.h.running
                     })
                     .collect();
                 if !can.is_empty() {
                     let i = can[self.rng.usize(..can.len())];
-                    let (id, _) = self.h.requests.remove(i);
+                    let (id, ..) = self.h.requests.remove(i);
+                    if let Some((n, _)) = self.h.answered.get(&id) {
+                        self.h.awaiting_word.push(*n);
+                    }
                     self.line(json!({"t": "resolved", "req": id}));
                 }
             }
             10 => {
-                // Evidence about an answer it read: the request is over for it.
-                if let Some(i) = self.h.requests.iter().position(|(id, _)| self.h.answered.contains_key(id)) {
-                    let (id, _) = self.h.requests.remove(i);
-                    let t = ["proved", "withdrawn"][self.rng.usize(..2)];
-                    self.line(json!({"t": t, "req": id}));
+                // A word about an answer it read, before the request's `resolved`: the request
+                // is over for it.
+                if let Some(i) = self.h.requests.iter().position(|(id, ..)| self.h.answered.contains_key(id)) {
+                    let (id, ..) = self.h.requests.remove(i);
+                    let n = self.h.answered[&id].0;
+                    let t = ["proved", "answer_refused"][self.rng.usize(..2)];
+                    self.line(json!({"t": t, "instance": n}));
                 }
             }
             11 => {
-                if let Some(t) = self.h.running.clone() {
-                    self.line(json!({"t": "item", "turn": t}));
+                // A word about an answer after its request's `resolved`; or a late proof of
+                // one it said `unproved` of.
+                if !self.h.awaiting_word.is_empty() && (self.h.doubted.is_empty() || self.rng.bool()) {
+                    let n = self.h.awaiting_word.remove(self.rng.usize(..self.h.awaiting_word.len()));
+                    let t = ["proved", "answer_refused", "unproved"][self.rng.usize(..3)];
+                    if t == "unproved" {
+                        self.h.doubted.push(n);
+                    }
+                    self.line(json!({"t": t, "instance": n}));
+                } else if !self.h.doubted.is_empty() {
+                    let n = self.h.doubted.remove(self.rng.usize(..self.h.doubted.len()));
+                    self.line(json!({"t": "proved", "instance": n}));
                 }
             }
             12 => {
@@ -1111,7 +1128,7 @@ impl History {
                     }
                 }
             }
-            Effect::EndHarness => self.close_read = true,
+            Effect::EndHarness { .. } => self.close_read = true,
             Effect::Write { action, bytes } => {
                 // Nothing is written to a harness after a close was read.
                 if self.close_read {
@@ -1132,7 +1149,8 @@ impl History {
                         // when it was handed before the situation changed or `owed` gave it
                         // (sidecar.md 15.6): never on an `ask` that answered a `take` saying
                         // `free` while the core knew it was not.
-                        if (self.h.running.is_some() || !self.h.requests.is_empty()) && !self.late_ask && !self.ask_free {
+                        // A request that holds nothing is not under way (rule C's predicate).
+                        if (self.h.running.is_some() || self.h.requests.iter().any(|r| r.2)) && !self.late_ask && !self.ask_free {
                             self.violate("busy", &format!("a prompt written while {:?} runs and {:?} are open, on an ask that answered no free take", self.h.running, self.h.requests));
                         }
                     }
@@ -1330,13 +1348,23 @@ impl History {
         {
             self.violate("fence", &format!("the harness read {} bytes; {fence} were in its pipe when the file first said a close was under way", self.h.read_bytes));
         }
+        // A request is settled once.
+        let mut settled: HashMap<u64, usize> = HashMap::new();
+        for r in &mine {
+            if r.kind == "settled" {
+                *settled.entry(r.body["request"].as_u64().unwrap()).or_default() += 1;
+            }
+        }
+        if let Some((req, n)) = settled.iter().find(|(_, n)| **n > 1) {
+            self.violate("evidence", &format!("request {req} has {n} settled rows"));
+        }
         self.check_holds();
         self.check_take();
     }
 
-    /// An answer is taken as given only on the harness's evidence (5.5): `proved` after it
-    /// read the answer; or `resolved` after it read it, and after that an item of the
-    /// request's turn, or that turn ending completed or failed.
+    /// An answer is taken as given only on the harness's word (14.1.3, rule E): a `proved`
+    /// of the answer's number, said after the harness read that answer, before the
+    /// request's `settled` row or after it.
     fn check_answer_evidence(&self, action: &str, rows: &[Row]) {
         let Some(seq) = self.asked.iter().find(|r| r.action == action).and_then(|r| match &r.what {
             What::Answer { request, .. } => Some(*request),
@@ -1346,21 +1374,13 @@ impl History {
         };
         let Some(req_row) = rows.iter().find(|r| r.seq == seq && r.kind == "request") else { self.fail(&format!("{action} answered {seq}, which is not a request")) };
         let hid = req_row.body["native"]["req"].as_u64().unwrap();
-        let turn = req_row.body["native"]["turn"].as_str().map(str::to_owned);
-        let Some(read_at) = self.h.answered.get(&hid).copied() else {
+        let Some((n, read_at)) = self.h.answered.get(&hid).copied() else {
             return self.violate("evidence", &format!("{action} recorded as answered, and the harness never read an answer to {hid}"));
         };
-        let said = &self.h.said[read_at..];
-        if said.iter().any(|(k, v)| k == "proved" && v["req"].as_u64() == Some(hid)) {
+        if self.h.said[read_at..].iter().any(|(k, v)| k == "proved" && v["instance"].as_u64() == Some(n)) {
             return;
         }
-        if let Some(i) = said.iter().position(|(k, v)| k == "resolved" && v["req"].as_u64() == Some(hid))
-            && turn.is_some()
-            && said[i + 1..].iter().any(|(k, v)| v["turn"].as_str().map(str::to_owned) == turn && (k == "item" || (k == "ended" && v["how"] != "interrupted")))
-        {
-            return;
-        }
-        self.violate("evidence", &format!("{action} recorded as answered with no evidence from the harness"));
+        self.violate("evidence", &format!("{action} recorded as answered with no proof from the harness"));
     }
 
     /// Both sides quiet: a compatible daemon comes back with what it still owes; then a

@@ -147,6 +147,7 @@ impl Sidecars {
             port: self.s.port,
             path: self.s.path.clone(),
             marker: self.marker(l),
+            guide: None,
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
         // A temporary file of its own, made new (whatever was left under that name, a link

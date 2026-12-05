@@ -50,7 +50,18 @@ pub struct Machine {
     /// The sweeps running, by action id: one asked again while it runs starts nothing
     /// (sidecar.md 6.0, B4), as the real runtime's.
     pub running: Mutex<HashSet<String>>,
+    /// S3 (sidecar.md 14.1.3): the second marker `FAKE_SESSION=<session>` named for the
+    /// version [`MEASURED`] alone; off, none for any.
+    pub one_version: AtomicBool,
+    /// The processes standing by, each carrying only a second marker: (variable, value, pid).
+    pub standing: Mutex<Vec<(String, String, u32)>>,
+    /// Run once inside the next read of the processes, between the list's two reads of the
+    /// rows.
+    pub during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
+
+/// The version the tests' function of second markers names one for.
+pub const MEASURED: &str = "1.0";
 
 impl Runtime for Machine {
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
@@ -91,12 +102,24 @@ impl Runtime for Machine {
         Reader::open(&path).and_then(|r| r.notices(generation, after, limit)).map_err(|e| e.to_string())
     }
 
-    fn second_marker(&self, _: &str, _: &str) -> Option<(String, String)> {
-        None
+    fn second_marker(&self, _: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
+        (self.one_version.load(Ordering::SeqCst) && version == Some(MEASURED)).then(|| ("FAKE_SESSION".to_string(), session.to_string()))
     }
 
-    fn processes(&self, _: &[(String, String)]) -> Result<workriver::agents::Seen, String> {
-        Err("the test's machine lists no processes".into())
+    fn processes(&self, second: &[(String, String)]) -> Result<workriver::agents::Seen, String> {
+        if !self.one_version.load(Ordering::SeqCst) {
+            return Err("the test's machine lists no processes".into());
+        }
+        if let Some(f) = self.during.lock().unwrap().take() {
+            f();
+        }
+        let standing = self.standing.lock().unwrap();
+        let procs = second
+            .iter()
+            .enumerate()
+            .flat_map(|(i, pair)| standing.iter().filter(move |(n, v, _)| (n, v) == (&pair.0, &pair.1)).map(move |(_, _, pid)| (workriver_sidecar::process::Identity { pid: *pid, start: 1, boot: "b".into() }, workriver::agents::SeenBy::Second(i), "standing".to_string())))
+            .collect();
+        Ok(workriver::agents::Seen { boot: "b".into(), procs, dirs: Vec::new(), incomplete: Vec::new() })
     }
 
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
@@ -164,6 +187,13 @@ pub struct T {
     pub panics: Cell<usize>,
     /// The page the consumer is begun with.
     pub page: Cell<u32>,
+    /// The version each agent's harness reports when it comes up (none: no version); not
+    /// named, `v`.
+    pub versions: RefCell<HashMap<AgentId, Option<String>>>,
+    /// The session each agent's harness reports, every generation; not named, `s<generation>`.
+    pub sessions: RefCell<HashMap<AgentId, String>>,
+    /// While set, a harness started is not up until the test says it ([`T::harness_up`]).
+    pub defer_up: Cell<bool>,
 }
 
 impl T {
@@ -200,6 +230,9 @@ impl T {
             befores: RefCell::default(),
             panics: Cell::new(0),
             page: Cell::new(agents::MOST_PER_PAGE),
+            versions: RefCell::default(),
+            sessions: RefCell::default(),
+            defer_up: Cell::new(false),
         };
         // Every change of a delivery's state, logged behind the module's back.
         t.k.w.n.raw().execute_batch(
@@ -413,9 +446,11 @@ impl T {
                         }
                         Effect::StartHarness(_) => {
                             car.r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
-                            car.r.harness(json!({"t": "up", "session": format!("s{}", car.g), "model": "m", "version": "v"}));
+                            if !self.defer_up.get() {
+                                car.r.harness(self.up_line(a, car.g));
+                            }
                         }
-                        Effect::EndHarness if self.auto_end.get() => {
+                        Effect::EndHarness { .. } if self.auto_end.get() => {
                             car.r.step(Input::Ended { reason: Some("ended".into()), group: p::CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
                         }
                         _ => {}
@@ -438,6 +473,32 @@ impl T {
                 car.gone = true;
             }
         }
+    }
+
+    /// The line by which `a`'s harness of generation `g` says it is up.
+    fn up_line(&self, a: &AgentId, g: u32) -> Value {
+        let session = self.sessions.borrow().get(a).cloned().unwrap_or_else(|| format!("s{g}"));
+        let version = self.versions.borrow().get(a).cloned().unwrap_or_else(|| Some("v".into()));
+        json!({"t": "up", "session": session, "model": "m", "version": version})
+    }
+
+    /// `a`'s harness, started while [`T::defer_up`] held, says it is up.
+    pub fn harness_up(&self, a: &AgentId) {
+        let g = self.cars.borrow()[a].g;
+        let up = self.up_line(a, g);
+        self.line(a, up);
+    }
+
+    /// `a`'s sidecar loses its connection and does not connect again until [`T::connect`].
+    pub fn cut(&self, a: &AgentId) {
+        let mut cars = self.cars.borrow_mut();
+        let car = cars.get_mut(a).unwrap();
+        car.reconnects = false;
+        let conn = car.conn.take().expect("connected");
+        car.r.step(Input::Disconnected);
+        drop(cars);
+        self.tell(Event::Disconnected { conn });
+        self.run();
     }
 
     /// A line of the agent's harness.

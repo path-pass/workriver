@@ -338,7 +338,9 @@ impl Exec {
                     return Ok(());
                 };
                 if !l.session.is_empty() {
-                    by.second = (self.s.second.0)(&l.harness, &l.session);
+                    // The version its own `launch` row recorded: a second marker is a finding
+                    // of one version (14.1.3); the agent's row is not read for it.
+                    by.second = (self.s.second.0)(&l.harness, l.version.as_deref(), &l.session);
                 }
                 by.sessions.extend(commands.ran.iter().map(|r| Recorded { sid: r.sid, leader: r.leader, boot: boot.clone() }));
                 by.incomplete.extend(commands.incomplete);

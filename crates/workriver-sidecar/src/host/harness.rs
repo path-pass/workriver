@@ -12,7 +12,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::Ev;
 use super::input::Pipe;
-use crate::adapter::Command;
+use crate::adapter::{Command, Environment};
 use crate::protocol::CloseOutcome;
 use crate::launch::{AGENT_TOKEN, HARNESS_FILE, HOME, HarnessFile, Launch, MARKER, PORT, SIDECAR_TOKEN, TOKEN, USER};
 use crate::process;
@@ -73,6 +73,21 @@ impl Harness {
     pub fn close_input(&mut self) {
         self.input.end();
     }
+
+    /// Step 4 with `leave`'s bytes (`Pipe::leave`), none written yet: whether the input is
+    /// closed now.
+    pub fn leave(&mut self, bytes: Vec<u8>) -> bool {
+        self.input.leave(bytes)
+    }
+
+    /// `leave` written on (`Pipe::go_on_leaving`): whether the input is closed now.
+    pub fn go_on_leaving(&mut self) -> bool {
+        self.input.go_on_leaving()
+    }
+
+    pub fn leaving(&self) -> bool {
+        self.input.leaving()
+    }
 }
 
 fn save(dir: &Path, value: &HarnessFile) -> std::io::Result<()> {
@@ -84,29 +99,38 @@ fn save(dir: &Path, value: &HarnessFile) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
 }
 
-/// Starts the harness. `harness.json` says "a harness of this generation is being started"
-/// before, and names the process right after (2.4). `fail`: the fail point (host::FAIL);
-/// `start:output`, `start:errors` or `start:exit` makes that helper's start fail, once a file
-/// `member` is in `dir` (the test's harness writes it when it has started a process of its
-/// group), so the failure comes with the harness's group already more than its leader.
-pub fn start(dir: &Path, launch: &Launch, command: &Command, agent_token: &str, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Harness, (String, CloseOutcome)> {
-    save(dir, &HarnessFile { generation: launch.generation, ..HarnessFile::default() }).map_err(|e| (format!("cannot write {HARNESS_FILE}: {e}"), CloseOutcome::default()))?;
+/// The harness's environment (5.1), built once by the host: `WORKRIVER_TOKEN` (the agent's
+/// token), `WORKRIVER_AGENT` (the marker), `WORKRIVER_HOME`, `WORKRIVER_PORT`, and the final
+/// `PATH`, this executable's directory before the launch's (2.1).
+pub fn environment(launch: &Launch, agent_token: &str) -> Environment {
     let own = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let path = match own {
         Some(d) => format!("{}:{}", d.display(), launch.path),
         None => launch.path.clone(),
     };
+    Environment::new(vec![
+        (TOKEN.into(), agent_token.into()),
+        (MARKER.into(), launch.marker.clone()),
+        (HOME.into(), launch.home.display().to_string()),
+        (PORT.into(), launch.port.to_string()),
+        ("PATH".into(), path),
+    ])
+}
+
+/// Starts the harness. `harness.json` says "a harness of this generation is being started"
+/// before, and names the process right after (2.4). `fail`: the fail point (host::FAIL);
+/// `start:output`, `start:errors` or `start:exit` makes that helper's start fail, once a file
+/// `member` is in `dir` (the test's harness writes it when it has started a process of its
+/// group), so the failure comes with the harness's group already more than its leader.
+pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Environment, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Harness, (String, CloseOutcome)> {
+    save(dir, &HarnessFile { generation: launch.generation, ..HarnessFile::default() }).map_err(|e| (format!("cannot write {HARNESS_FILE}: {e}"), CloseOutcome::default()))?;
     let mut cmd = std::process::Command::new(&command.program);
     cmd.args(&command.args)
         .current_dir(&launch.dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("PATH", path)
-        .env(TOKEN, agent_token)
-        .env(MARKER, &launch.marker)
-        .env(HOME, &launch.home)
-        .env(PORT, launch.port.to_string())
+        .envs(environment.vars().iter().map(|(n, v)| (n, v)))
         .env_remove(USER)
         .env_remove(SIDECAR_TOKEN)
         .env_remove(AGENT_TOKEN);

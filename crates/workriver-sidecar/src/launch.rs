@@ -45,6 +45,17 @@ pub struct Launch {
     pub path: String,
     /// `<agent id>/<generation>/<tag>` (6.2).
     pub marker: String,
+    /// The guide this binary gives a session: none, nothing is given and no row has one
+    /// (5.1; 14.1.3, commit 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<Guide>,
+}
+
+/// A guide: its text, and the hash rows name it by.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Guide {
+    pub hash: String,
+    pub text: String,
 }
 
 /// The instance directory's files, by name **[one-way]** (11).

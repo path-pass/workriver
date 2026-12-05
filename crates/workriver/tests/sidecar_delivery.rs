@@ -414,9 +414,11 @@ fn row_13() {
     // An answer the harness took.
     let w = World::idle();
     started(&w, "h1");
-    let seq = request(&w, 1, "h1");
+    // The harness's id (7) is not the adapter's number of the request (1): a word about the
+    // answer names the number.
+    let seq = request(&w, 7, "h1");
     w.answer("a1", seq, "accept");
-    w.line(json!({"t": "proved", "req": 1}));
+    w.line(json!({"t": "proved", "instance": 1}));
     w.expect("13", "a1", Some(Handed), Effect);
     // A close whose processes are gone.
     let w = World::idle();
@@ -435,9 +437,9 @@ fn row_14() {
     // An answer the harness refused.
     let w = World::idle();
     started(&w, "h1");
-    let seq = request(&w, 1, "h1");
+    let seq = request(&w, 7, "h1");
     w.answer("a1", seq, "accept");
-    w.line(json!({"t": "withdrawn", "req": 1}));
+    w.line(json!({"t": "answer_refused", "instance": 1}));
     w.expect_why("14", "a1", Some(Handed), NoEffect, Reason::Refused);
 }
 
@@ -449,6 +451,31 @@ fn row_14a() {
     w.answer("a1", seq, "no-such-option");
     w.expect("14a", "a1", Some(Handed), Waiting);
     assert_eq!(w.get("a1").not_made, 1);
+    // Two calls of one harness's id that both await a reply: a reply cannot say which it
+    // answers, so nothing is written (sidecar.md 14.1.3). Each answer is waiting again,
+    // `not_made` 1; that generation is never handed it again (row 7); at the harness's end
+    // it is moot (row 9).
+    let w = World::idle();
+    started(&w, "h1");
+    let a = request(&w, 7, "h1");
+    let b = request(&w, 7, "h1");
+    w.answer("b1", b, "accept");
+    w.answer("a1", a, "accept");
+    for x in ["b1", "a1"] {
+        w.expect("14a", x, Some(Handed), Waiting);
+        assert_eq!(w.get(x).not_made, 1, "{x}");
+    }
+    w.line(json!({"t": "say", "text": "more"}));
+    w.deliver();
+    for x in ["b1", "a1"] {
+        assert_eq!(w.state(x), Waiting, "{x}");
+        assert_eq!(w.get(x).not_made, 1, "{x}: not handed to this generation again");
+    }
+    assert!(w.t.rig(&w.t.x(), |r| r.written.iter().all(|(v, _)| v["t"] != "answer")));
+    w.harness_ends();
+    for x in ["b1", "a1"] {
+        assert_eq!(w.state(x), Moot, "{x}");
+    }
     // A message that reaches a sidecar whose harness is gone.
     let w = World::idle();
     w.hold(true);
@@ -803,8 +830,9 @@ struct Harness {
     turns: u32,
     /// Prompts written and not yet echoed or refused.
     unechoed: Vec<String>,
-    /// Its open requests: its id, its turn, and whether an answer was written.
-    requests: Vec<(u64, Option<String>, bool)>,
+    /// Its open requests: its id, its turn, and the adapter's number the answer written to
+    /// it carried, if one was (its ids start at 101, so they are not the numbers).
+    requests: Vec<(u64, Option<String>, Option<u64>)>,
     next_request: u64,
     interrupts: Vec<String>,
     written: usize,
@@ -856,7 +884,7 @@ impl History {
     /// The harness of the present generation was told to end (a close was read, or it
     /// failed).
     fn ending(&self) -> bool {
-        self.w.t.rig(&self.w.t.x(), |r| r.effects.iter().any(|e| matches!(e, Effect::Fence | Effect::EndHarness)))
+        self.w.t.rig(&self.w.t.x(), |r| r.effects.iter().any(|e| matches!(e, Effect::Fence | Effect::EndHarness { .. })))
     }
 
     /// What the harness was written since it last looked.
@@ -869,7 +897,7 @@ impl History {
                 Some("stop") => self.h.interrupts.push(v["turn"].as_str().unwrap().to_owned()),
                 Some("answer") => {
                     if let Some(r) = self.h.requests.iter_mut().find(|r| Some(r.0) == v["req"].as_u64()) {
-                        r.2 = true;
+                        r.2 = v["instance"].as_u64();
                     }
                 }
                 _ => {}
@@ -954,10 +982,6 @@ impl History {
             7 => {
                 if let Some(t) = self.h.running.take() {
                     let how = ["completed", "interrupted", "failed"][self.rng.below(3) as usize];
-                    if how == "interrupted" {
-                        let answered: Vec<u64> = self.h.requests.iter().filter(|r| r.1.as_deref() == Some(t.as_str()) && r.2).map(|r| r.0).collect();
-                        self.h.requests.retain(|r| !answered.contains(&r.0));
-                    }
                     self.line(json!({"t": "ended", "turn": t, "how": how}));
                 }
             }
@@ -973,18 +997,18 @@ impl History {
             }
             9 => {
                 self.h.next_request += 1;
-                let id = self.h.next_request;
+                let id = self.h.next_request + 100;
                 let turn = if self.rng.below(4) == 0 { None } else { Some(self.turn()) };
-                self.h.requests.push((id, turn.clone(), false));
+                self.h.requests.push((id, turn.clone(), None));
                 self.line(json!({"t": "request", "req": id, "turn": turn, "kind": "command", "options": ["accept", "decline"]}));
             }
             10 if !self.h.requests.is_empty() => {
                 let i = self.rng.below(self.h.requests.len() as u64) as usize;
                 let (id, turn, answered) = self.h.requests[i].clone();
-                if answered {
+                if let Some(n) = answered {
                     self.h.requests.remove(i);
-                    let t = ["proved", "withdrawn"][self.rng.below(2) as usize];
-                    self.line(json!({"t": t, "req": id}));
+                    let t = ["proved", "answer_refused"][self.rng.below(2) as usize];
+                    self.line(json!({"t": t, "instance": n}));
                 } else if turn.is_none() || turn != self.h.running {
                     self.h.requests.remove(i);
                     self.line(json!({"t": "resolved", "req": id}));
