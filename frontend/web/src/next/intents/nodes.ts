@@ -48,8 +48,8 @@ const HANDLES: NodeHandle[] = [
   { id: null, type: 'source', position: Position.Bottom, x: W / 2 - 2.5, y: H - 2.5, width: 5, height: 5 },
 ]
 
-/** The nodes made last, by task id, with what each showed and where: kept between draws. */
-export type NodeCache = Map<string, { key: string; node: FlowNode }>
+/** The nodes made last, by task id, with the task each showed and where: kept between draws. */
+export type NodeCache = Map<string, { key: string; node: FlowNode; task: Task }>
 
 /** The nodes of the tasks that have a place in `pos`, each the one of `cache` when unchanged. */
 export function nodesOf(tasks: readonly Task[], pos: Positions, a: Around, cache: NodeCache): FlowNode[] {
@@ -63,11 +63,12 @@ export function nodesOf(tasks: readonly Task[], pos: Positions, a: Around, cache
     seen.add(t.id)
     const had = cache.get(t.id)
     if (had && had.key === key) {
+      had.task = t
       out.push(had.node)
       continue
     }
     const node: FlowNode = { id: t.id, type: 'task', position: p, width: W, height: H, handles: HANDLES, data: { ...facts, task: t.id }, draggable: false, connectable: false, selectable: false, domAttributes: { 'aria-roledescription': a.nodeRole } }
-    cache.set(t.id, { key, node })
+    cache.set(t.id, { key, node, task: t })
     out.push(node)
   }
   for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id)
@@ -92,8 +93,7 @@ export interface EdgeWords {
 }
 
 /** The edges of the picture's shape between placed nodes, each the one of `cache` when unchanged. */
-export function edgesOf(shape: Shape, tasks: readonly Task[], pos: Positions, pickedLine: string | null, words: EdgeWords, cache: EdgeCache): Edge[] {
-  const byId = new Map(tasks.map(t => [t.id, t]))
+export function edgesOf(shape: Shape, byId: ReadonlyMap<string, Task>, pos: Positions, pickedLine: string | null, words: EdgeWords, cache: EdgeCache): Edge[] {
   const out: Edge[] = []
   const seen = new Set<string>()
   for (const [a, b] of shape.edges) {
@@ -118,11 +118,19 @@ export function edgesOf(shape: Shape, tasks: readonly Task[], pos: Positions, pi
 }
 
 /**
- * What the flow draws of a picture: its nodes at its places and the edges of the shape it was laid
- * out for, the old picture whole until a new one replaces it; only a task's state and facts come
- * from the live read (a task the picture does not hold waits for the next layout).
+ * What the flow draws of a picture: the picture decides which nodes and edges are drawn (its
+ * tasks at its places, the edges of the shape it was laid out for), the old picture whole until a
+ * new one replaces it. The live read gives only each drawn task's state and facts: a task the
+ * picture does not hold waits for the next layout, and one the read no longer has keeps what it
+ * last showed until then.
  */
 export function drawingOf(picture: Picture | null, tasks: readonly Task[], a: Around, words: EdgeWords, caches: { nodes: NodeCache; edges: EdgeCache }): { nodes: FlowNode[]; edges: Edge[] } {
   if (!picture) return { nodes: [], edges: [] }
-  return { nodes: nodesOf(tasks, picture.pos, a, caches.nodes), edges: edgesOf(picture.shape, tasks, picture.pos, a.pickedLine, words, caches.edges) }
+  const byId = new Map<string, Task>()
+  for (const t of tasks) if (picture.pos.has(t.id)) byId.set(t.id, t)
+  for (const id of picture.shape.ids) {
+    const last = caches.nodes.get(id)?.task
+    if (!byId.has(id) && last) byId.set(id, last)
+  }
+  return { nodes: nodesOf([...byId.values()], picture.pos, a, caches.nodes), edges: edgesOf(picture.shape, byId, picture.pos, a.pickedLine, words, caches.edges) }
 }

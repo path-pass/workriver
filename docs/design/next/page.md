@@ -550,9 +550,12 @@ everywhere (section 3.4).
   the worker while the old picture stays, and replaces it when it comes (a new task is not
   drawn until then). **The picture is one value** (the shape it was laid out for and its
   places) that a finished layout replaces whole: until then the picture before is drawn
-  entire, its edges included, and only a task's state comes from the live read. The layout's
-  own state (being laid out, failed with "try again") is shown beside whatever picture there
-  is. A layout request belongs to the view that asked: leaving, or asking again, takes it
+  entire, its edges included. The picture decides which nodes and edges are drawn; the live
+  read gives only each drawn task's state and facts, and a task the read no longer has keeps
+  what it last showed until the next picture. The layout's own state (being laid out, failed
+  with "try again") is shown beside whatever picture there is, and is the state of one
+  request: a new request (a new shape, a retry) starts with no failure, even for a shape
+  whose earlier request failed. A layout request belongs to the view that asked: leaving, or asking again, takes it
   back, and a worker whose running layout has no asker left is ended (what still waits goes
   to a new one); a layout not answered within 10 s (forty times the slowest measured) is the
   failed state by the same path. The shape is a set: the same tasks and dependencies read in

@@ -206,6 +206,46 @@ describe('the picture and the layout beside it (page.md 5.1)', () => {
     expect(host.querySelector('[data-layout]')).toBeNull()
   })
 
+  it('the_picture_decides_what_is_drawn_and_a_task_the_read_lost_keeps_what_it_showed', async () => {
+    const fake = new Fake()
+    const shown = three()
+    shown[1] = { ...shown[1]!, state: 'doing' }
+    draw(fake, shown)
+    await fake.answer()
+    const before = drawn
+    // The latest read holds only t1, started now; its layout is not back yet.
+    draw(fake, [task(1, { state: 'doing' })])
+    expect(layout.kind).toBe('waiting')
+    expect(drawn.map(n => n.id), "the picture's nodes, all of them").toEqual(['t1', 't2', 't3'])
+    expect(lines.map(e => e.id), "and the picture's edges").toEqual(['t1>t2', 't1>t3'])
+    expect(drawn[0]!.data.look, "a task the read has: its state from the read").toBe('doing')
+    expect(drawn[1], 'a task the read lost: what it last showed').toBe(before[1])
+    expect(drawn[2]).toBe(before[2])
+    await fake.answer()
+    expect(drawn.map(n => n.id)).toEqual(['t1'])
+    expect(lines).toEqual([])
+  })
+
+  it('a_new_request_for_a_shape_that_failed_before_is_waiting_not_failed', async () => {
+    const fake = new Fake()
+    const a = three()
+    const b = [...three(), task(4, { after: ['t3'] })]
+    draw(fake, a)
+    await fake.fail()
+    expect(layout.kind).toBe('failed')
+    draw(fake, b)
+    await fake.answer()
+    expect(layout.kind).toBe('done')
+    // Back to A, no retry: a new request, asked and not answered yet.
+    draw(fake, a)
+    expect(fake.asked).toHaveLength(3)
+    expect(layout.kind, 'its own state, not the earlier request\'s failure').toBe('waiting')
+    expect(host.querySelector('[data-layout="failed"]')).toBeNull()
+    await fake.answer()
+    expect(layout.kind).toBe('done')
+    expect(drawn.map(n => n.id)).toEqual(['t1', 't2', 't3'])
+  })
+
   it('the_same_dag_read_in_another_order_is_one_layout', async () => {
     const fake = new Fake()
     const tasks = [task(1), task(2), task(3, { after: ['t1', 't2'] })]

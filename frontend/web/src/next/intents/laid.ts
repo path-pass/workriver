@@ -130,6 +130,15 @@ export interface Picture {
 export type LayoutState = { kind: 'done' } | { kind: 'waiting' } | { kind: 'failed'; error: unknown }
 
 /**
+ * One request for a layout: a new object each time one is asked (a new shape, a retry), so that
+ * its state, waiting or failed, is its own and never an earlier request's for the same shape.
+ */
+interface Request {
+  key: string
+  shape: Shape
+}
+
+/**
  * The picture of `shape`: the last one laid out (the present shape's, or the one before while the
  * worker lays the present one out), null before the first; and the layout's state beside it.
  */
@@ -137,30 +146,29 @@ export function useLaidOut(shape: Shape): { picture: Picture | null; state: Layo
   const layouter = useContext(LayouterContext)
   const key = shapeKey(shape)
   const [picture, setPicture] = useState<Picture | null>(null)
-  const [failure, setFailure] = useState<{ key: string; tries: number; error: unknown } | null>(null)
-  const [tries, setTries] = useState(0)
-  const latest = useRef(shape)
-  latest.current = shape
+  const [request, setRequest] = useState<Request>(() => ({ key, shape }))
+  // A new shape is a new request, made while drawing so that no draw shows the old one's state.
+  if (request.key !== key) setRequest({ key, shape })
+  const [failure, setFailure] = useState<{ request: Request; error: unknown } | null>(null)
   const using = useRef(layouter)
   using.current = layouter
   const have = useRef<string | null>(null)
   useEffect(() => {
-    if (have.current === key) return
-    const asked = latest.current
+    if (have.current === request.key) return
     const asking = new AbortController()
     let left = false
     const bound = setTimeout(() => asking.abort(new LayoutTimedOut()), LAYOUT_BOUND_MS)
     using
       .current()
-      .lay(asked, asking.signal)
+      .lay(request.shape, asking.signal)
       .then(
         placed => {
           if (left) return
-          have.current = key
-          setPicture({ key, shape: asked, pos: new Map(placed.map(([id, x, y]) => [id, { x, y }])), at: performance.now() })
+          have.current = request.key
+          setPicture({ key: request.key, shape: request.shape, pos: new Map(placed.map(([id, x, y]) => [id, { x, y }])), at: performance.now() })
         },
         error => {
-          if (!left) setFailure({ key, tries, error })
+          if (!left) setFailure({ request, error })
         },
       )
       .finally(() => clearTimeout(bound))
@@ -169,8 +177,7 @@ export function useLaidOut(shape: Shape): { picture: Picture | null; state: Layo
       clearTimeout(bound)
       asking.abort(new DOMException('the view left or asked again', 'AbortError'))
     }
-  }, [key, tries])
-  const state: LayoutState =
-    picture?.key === key ? { kind: 'done' } : failure && failure.key === key && failure.tries === tries ? { kind: 'failed', error: failure.error } : { kind: 'waiting' }
-  return { picture, state, retry: () => setTries(n => n + 1) }
+  }, [request])
+  const state: LayoutState = picture?.key === key ? { kind: 'done' } : failure?.request === request ? { kind: 'failed', error: failure.error } : { kind: 'waiting' }
+  return { picture, state, retry: () => setRequest({ key, shape }) }
 }
