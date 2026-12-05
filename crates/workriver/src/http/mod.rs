@@ -16,6 +16,7 @@ mod projects;
 pub mod session;
 mod shell;
 mod sidecar;
+mod team;
 mod todos;
 pub mod wire;
 
@@ -31,6 +32,7 @@ use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
+use crate::agents::Handle;
 use crate::agents::sidecars::Attach;
 use crate::node::Parts;
 
@@ -44,15 +46,17 @@ pub struct Entry {
     pub changes: Arc<changes::Changes>,
     pub instance: String,
     pub port: u16,
+    /// The daemon's queue: a write that leaves sidecars to tell puts `More` in it.
+    pub handle: Handle,
 }
 
 impl Entry {
     /// The entry over what `node` put together, made once per daemon; the change stream is
     /// fed by the owners' `watch` from here on.
-    pub fn new(parts: Parts, runtime: Arc<dyn Attach>, instance: String, port: u16) -> Entry {
+    pub fn new(parts: Parts, runtime: Arc<dyn Attach>, handle: Handle, instance: String, port: u16) -> Entry {
         let changes = Arc::new(changes::Changes::default());
         changes.connect(&parts);
-        Entry { parts, runtime, codes: session::Codes::default(), changes, instance, port }
+        Entry { parts, runtime, codes: session::Codes::default(), changes, instance, port, handle }
     }
 }
 
@@ -159,6 +163,7 @@ pub fn router(entry: Arc<Entry>) -> Router {
         .merge(chat::routes())
         .merge(changes::routes())
         .merge(diff::routes())
+        .merge(team::routes())
         .merge(shell::routes())
         .layer(from_fn_with_state(Arc::clone(&entry), answer::guard))
         .with_state(entry)

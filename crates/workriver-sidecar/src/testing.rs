@@ -632,6 +632,29 @@ pub mod program {
 
     use super::fake;
 
+    /// One `call` line, `METHOD PATH JSON` (the body may be left out): an HTTP/1.1 request to
+    /// `127.0.0.1:$WORKRIVER_PORT` with `Authorization: Bearer $WORKRIVER_TOKEN`, the two the
+    /// daemon gives every harness it starts. Its answer as `STATUS BODY`; a line that cannot be
+    /// sent, `failed: ...`.
+    fn call(line: &str) -> String {
+        use std::io::Read;
+        let mut parts = line.trim().splitn(3, ' ');
+        let (method, path, body) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or("").trim());
+        let sent = || -> std::io::Result<String> {
+            let port = std::env::var("WORKRIVER_PORT").map_err(std::io::Error::other)?;
+            let token = std::env::var("WORKRIVER_TOKEN").map_err(std::io::Error::other)?;
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().map_err(std::io::Error::other)?))?;
+            s.set_read_timeout(Some(Duration::from_secs(30)))?;
+            write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
+            let mut got = String::new();
+            s.read_to_string(&mut got)?;
+            let status = got.split(' ').nth(1).unwrap_or_default().to_string();
+            let answer = got.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or_default();
+            Ok(format!("{status} {answer}"))
+        };
+        sent().unwrap_or_else(|e| format!("failed: {e}"))
+    }
+
     /// The fake harness: the protocol of `testing::fake`, played by a script per prompt, named
     /// by the last word of its text:
     /// `quick` (a turn that ends at once), `reply` (one in which the model says something,
@@ -651,8 +674,11 @@ pub mod program {
     /// soon as the `FAKE_DOWN` file appears.
     /// While the file named by `FAKE_LINGER` exists it outlives its input (at most 60 s), and it
     /// exits once that file is removed.
+    /// A prompt whose text holds lines `call METHOD PATH JSON` runs those instead of a script:
+    /// each is a request to the local API with the agent's own token ([`call`]), its answer the
+    /// model's output, then the turn ends.
     /// With `FAKE_LOG` it appends every line it reads, whole or cut short, to that file: what
-    /// the harness itself received. When the file named by `FAKE_END` appears it exits at once:
+    /// the harness itself received; and each call with its answer. When the file named by `FAKE_END` appears it exits at once:
     /// a test's way to end it with no signal.
     pub fn fake_harness() -> i32 {
         let exists = |var: &str| std::env::var(var).is_ok_and(|p| Path::new(&p).exists());
@@ -755,6 +781,23 @@ pub mod program {
                     // The script is the text's last word: the daemon's prompt is the message as
                     // its recipient reads it, with who sent it before its text.
                     let text = v["text"].as_str().unwrap_or_default();
+                    // A prompt with `call METHOD PATH JSON` lines: the agent calls the local
+                    // API with its own token, as its command line would, line by line; the
+                    // model says each answer, and the turn ends.
+                    let calls: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("call ")).collect();
+                    if !calls.is_empty() {
+                        say(json!({"t": "started", "turn": t}));
+                        say(json!({"t": "echo", "id": id, "turn": t}));
+                        for c in calls {
+                            let answer = call(c);
+                            if let Some(mut l) = log.as_ref() {
+                                let _ = writeln!(l, "call {c} -> {answer}");
+                            }
+                            say(json!({"t": "output", "turn": t, "text": answer}));
+                        }
+                        say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                        continue;
+                    }
                     let script = text.split_whitespace().rev().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric())).find(|w| !w.is_empty()).unwrap_or_default();
                     match script {
                         "refuse" => say(json!({"t": "refused", "id": id, "error": "no"})),

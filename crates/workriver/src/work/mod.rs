@@ -1713,6 +1713,18 @@ pub fn findings<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task
     Ok(Page::cut(b.findings_page(O, view, task, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |f| (f.no, f.id.clone())))
 }
 
+/// R7 one finding, as a page of its task's findings gives it (a blind worker: one of a task
+/// whose findings it may read; else it is not here for it).
+pub fn show_finding<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &FindingId) -> Result<Finding, Error> {
+    let p = c.principal(view)?;
+    let f = found("finding", id, b.finding(O, view, id)?)?;
+    let t = readable(b, view, &p, &f.task)?;
+    if p.blind().is_some() && !findings_seen(&p, &t) {
+        return found("finding", id, None);
+    }
+    Ok(f)
+}
+
 /// R7 a page of one task's evidence in the order added (by id), after `at`. A blind worker
 /// reads what it added itself.
 pub fn evidence<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId, at: Option<&EvidenceId>, limit: u32) -> Result<Page<Evidence, EvidenceId>, Error> {
