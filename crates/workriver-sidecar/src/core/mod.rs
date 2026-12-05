@@ -100,6 +100,8 @@ pub enum Timer {
     Adapter(u32),
     /// The longest an exit waits for `events` ([`EXIT_WAIT`]).
     Exit,
+    /// The time limit of the request of this `seq` (4.5).
+    Request(u64),
 }
 
 /// When the loop connects again after a lost connection.
@@ -1224,6 +1226,7 @@ impl Core {
                 }
             }
             Timer::Exit => self.exit_now(),
+            Timer::Request(seq) => self.limit(seq),
             Timer::Adapter(which) => {
                 let mut out = Out::default();
                 let facts = self.adapter.timer(which, &mut out);

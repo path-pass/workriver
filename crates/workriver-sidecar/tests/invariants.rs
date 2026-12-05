@@ -86,9 +86,10 @@ struct Harness {
     running: Option<String>,
     turns: u32,
     unconfirmed: Vec<String>,
-    /// Its open requests: its id and its harness turn. Its ids are not the adapter's numbers
-    /// (they start at 101), so a word read by the wrong one names nothing.
-    requests: Vec<(u64, Option<String>)>,
+    /// Its open requests: its id, its harness turn, and whether it waits on it (rule C's
+    /// predicate: one that holds nothing may have a limit). Its ids are not the adapter's
+    /// numbers (they start at 101), so a word read by the wrong one names nothing.
+    requests: Vec<(u64, Option<String>, bool)>,
     next_request: u64,
     /// Answered requests it resolved and has said no word of the answer about yet: the
     /// adapter's number of each.
@@ -437,6 +438,8 @@ impl History {
             let open = self.open_span();
             match (t.as_str(), seen) {
                 ("started", Some(span)) if span != open => {}
+                // A request that holds nothing names no harness turn (4.5).
+                ("request", None) if v["holds"] == false => {}
                 ("started", _) | ("echo" | "request", None) => {
                     self.named_in.entry(h.clone()).or_insert(open);
                     self.named = Some(h);
@@ -808,11 +811,7 @@ impl History {
         }
         if self.ending.is_some() && self.h.chatty && self.h.leader {
             if self.rng.u8(..6) == 0 {
-                self.h.next_request += 1;
-                let id = self.h.next_request + 100;
-                let turn = self.h.running.clone();
-                self.h.requests.push((id, turn.clone()));
-                self.line(json!({"t": "request", "req": id, "turn": turn, "kind": "command", "options": ["accept", "decline"]}));
+                self.harness_request();
             } else {
                 self.line(json!({"t": "say", "text": "still here"}));
             }
@@ -956,6 +955,17 @@ impl History {
         self.h.rd = Some(rd);
     }
 
+    /// A request of the harness: one in four holds nothing, and half of those have a limit.
+    fn harness_request(&mut self) {
+        self.h.next_request += 1;
+        let id = self.h.next_request + 100;
+        let turn = self.h.running.clone();
+        let holds = self.rng.u8(..4) != 0;
+        let expires = (!holds && self.rng.bool()).then(|| self.rng.u64(1..2000));
+        self.h.requests.push((id, turn.clone(), holds));
+        self.line(json!({"t": "request", "req": id, "turn": turn, "kind": "command", "options": ["accept", "decline"], "holds": holds, "expires_ms": expires}));
+    }
+
     fn new_turn(&mut self) -> String {
         self.h.turns += 1;
         let t = format!("h{}", self.h.turns);
@@ -1021,24 +1031,20 @@ impl History {
                 }
             }
             8 => {
-                self.h.next_request += 1;
-                let id = self.h.next_request + 100;
-                let turn = self.h.running.clone();
-                self.h.requests.push((id, turn.clone()));
-                self.line(json!({"t": "request", "req": id, "turn": turn, "kind": "command", "options": ["accept", "decline"]}));
+                self.harness_request();
             }
             9 => {
                 // A request ends by its answer, or after its turn ended (5.5's premise: nothing
                 // else ends one while its turn goes on).
                 let can: Vec<usize> = (0..self.h.requests.len())
                     .filter(|i| {
-                        let (id, turn) = &self.h.requests[*i];
+                        let (id, turn, _) = &self.h.requests[*i];
                         self.h.answered.contains_key(id) || turn.is_none() || *turn != self.h.running
                     })
                     .collect();
                 if !can.is_empty() {
                     let i = can[self.rng.usize(..can.len())];
-                    let (id, _) = self.h.requests.remove(i);
+                    let (id, ..) = self.h.requests.remove(i);
                     if let Some((n, _)) = self.h.answered.get(&id) {
                         self.h.awaiting_word.push(*n);
                     }
@@ -1048,8 +1054,8 @@ impl History {
             10 => {
                 // A word about an answer it read, before the request's `resolved`: the request
                 // is over for it.
-                if let Some(i) = self.h.requests.iter().position(|(id, _)| self.h.answered.contains_key(id)) {
-                    let (id, _) = self.h.requests.remove(i);
+                if let Some(i) = self.h.requests.iter().position(|(id, ..)| self.h.answered.contains_key(id)) {
+                    let (id, ..) = self.h.requests.remove(i);
                     let n = self.h.answered[&id].0;
                     let t = ["proved", "answer_refused"][self.rng.usize(..2)];
                     self.line(json!({"t": t, "instance": n}));
@@ -1137,7 +1143,8 @@ impl History {
                         // when it was handed before the situation changed or `owed` gave it
                         // (sidecar.md 15.6): never on an `ask` that answered a `take` saying
                         // `free` while the core knew it was not.
-                        if (self.h.running.is_some() || !self.h.requests.is_empty()) && !self.late_ask && !self.ask_free {
+                        // A request that holds nothing is not under way (rule C's predicate).
+                        if (self.h.running.is_some() || self.h.requests.iter().any(|r| r.2)) && !self.late_ask && !self.ask_free {
                             self.violate("busy", &format!("a prompt written while {:?} runs and {:?} are open, on an ask that answered no free take", self.h.running, self.h.requests));
                         }
                     }

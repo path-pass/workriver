@@ -221,26 +221,37 @@ impl Core {
     }
 
     fn request(&mut self, asked: Asked) {
-        if let Some(h) = &asked.turn
-            && self.running.as_deref() != Some(h.as_str())
-            && !self.harness_turns.contains_key(h)
-        {
-            self.harness_turn(h);
-        }
-        if self.span.is_none() {
-            // A request outside any span opens one (4.5; N0: an approval after `result`).
-            self.begin_span();
+        // One that holds nothing opens no span and names no harness turn: its `turn` is the
+        // span it came in, or the last one (4.5).
+        if asked.holds {
+            if let Some(h) = &asked.turn
+                && self.running.as_deref() != Some(h.as_str())
+                && !self.harness_turns.contains_key(h)
+            {
+                self.harness_turn(h);
+            }
+            if self.span.is_none() {
+                // A request outside any span opens one (4.5; N0: an approval after `result`).
+                self.begin_span();
+            }
         }
         let options: Vec<Value> = asked.options.iter().map(|o| json!({"id": o.id, "label": o.label, "payload": o.payload})).collect();
-        let body = json!({
+        let mut body = json!({
             "kind": asked.kind, "item": asked.item, "summary": asked.summary, "why": asked.why,
             "why_kind": asked.why_kind, "source": asked.source,
             "options": if asked.form.is_some() { Value::Null } else { Value::Array(options) },
             "form": asked.form, "native": asked.native,
         });
-        let mut body = body;
         // The request's id in workriver is its event's `seq` (5.5, D7).
         body["request"] = json!(self.seq + 1);
+        // A limit, of a request that holds nothing alone: the row's time plus the limit (4.5).
+        let limit = asked.expires.filter(|_| !asked.holds);
+        if let Some(d) = limit {
+            match humantime::parse_rfc3339(&self.at) {
+                Ok(at) => body["expires"] = json!(humantime::format_rfc3339_millis(at + d).to_string()),
+                Err(e) => self.log(format!("the time {} does not read ({e}): the request's expires is not written", self.at)),
+            }
+        }
         let seq = self.row("request", body);
         if self.closing.is_some() {
             // A request that comes while the close is under way is recorded and is gone at
@@ -250,11 +261,25 @@ impl Core {
         }
         let row = self.tx.rows.last().expect("the request's row").clone();
         let pending = super::pending_of(&row).expect("a request row reads back");
-        self.open.insert(seq, Open { instance: asked.instance, harness_id: asked.id, kind: asked.kind, options: asked.options, pending, answer: None, holds: true });
+        self.open.insert(seq, Open { instance: asked.instance, harness_id: asked.id, kind: asked.kind, options: asked.options, pending, answer: None, holds: asked.holds });
+        if let Some(d) = limit {
+            self.effects.push(super::Effect::SetTimer(super::Timer::Request(seq), d));
+        }
         self.update_state();
-        if self.refused == Some(Then::AfterTurn) {
-            // A request opens while it waits to close after the turn: it closes at once (3.2).
+        if asked.holds && self.refused == Some(Then::AfterTurn) {
+            // A request the harness waits on opens while it waits to close after the turn: it
+            // closes at once (3.2).
             self.close(None);
+        }
+    }
+
+    /// A request's time limit (4.5): open and with no answer written, it is settled
+    /// `withdrawn` and nothing is written to the harness. With an answer written, that
+    /// answer's word settles it; a settled one: nothing.
+    pub(super) fn limit(&mut self, seq: u64) {
+        if self.open.get(&seq).is_some_and(|o| o.answer.is_none()) {
+            self.settle(seq, Settled::Withdrawn);
+            self.settled_something();
         }
     }
 

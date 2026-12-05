@@ -16,7 +16,8 @@ pub mod fake {
     //! From the harness: `up {session, model, version}`; `fail {reason}`; `started {turn}`;
     //! `ended {turn, how}`; `echo {id, turn}`; `refused {id, error}`; `interrupted {turn}`;
     //! `nothing {turn}`; `output {turn}` (the model's output: a message row and the fact that
-    //! it began); `request {req, turn?, kind, options}` (the adapter numbers these lines 1,
+    //! it began); `request {req, turn?, kind, options, holds?, expires_ms?}` (`holds`: true
+    //! unless said; `expires_ms`: a limit; the adapter numbers these lines 1,
     //! 2, ... in the order it reads them); `strange {req, method}` (a request of a kind the
     //! adapter does not know); `resolved {req}` (read through [`Requests`]: it names the
     //! request when exactly one of that id is owed one); `proved {instance}`, `unproved
@@ -172,6 +173,8 @@ pub mod fake {
                         .unwrap_or_default(),
                     form: v.get("form").cloned(),
                     native: v.clone(),
+                    holds: v.get("holds").and_then(Value::as_bool).unwrap_or(true),
+                    expires: v.get("expires_ms").and_then(Value::as_u64).map(std::time::Duration::from_millis),
                 })),
                 "strange" => {
                     // A request of a kind this adapter does not know: refused at once (5.5).
@@ -948,6 +951,14 @@ pub mod program {
                             say(json!({"t": "echo", "id": id, "turn": t}));
                             say(json!({"t": "request", "req": format!("r{n}"), "turn": t, "kind": "command", "summary": "run it", "options": ["accept", "decline"]}));
                             asking = Some(t);
+                        }
+                        // A turn that makes an offer nobody waits on, with a limit of 300 ms, and
+                        // ends (sidecar.md 4.5).
+                        "offer" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            say(json!({"t": "request", "req": format!("o{n}"), "turn": t, "kind": "denied", "summary": "retry it", "options": ["approve_retry"], "holds": false, "expires_ms": 300}));
+                            say(json!({"t": "ended", "turn": t, "how": "completed"}));
                         }
                         text => {
                             say(json!({"t": "started", "turn": t}));

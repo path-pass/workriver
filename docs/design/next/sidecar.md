@@ -1140,7 +1140,9 @@ not change later. It is the sidecar's count, not the harness's:
   word that its turn started, because the agent is busy from the write on: it is
   `working`, it is not `free`, and the page shows the turn and the message it is held
   at. That a span runs does not say that it can be stopped: below.)
-- State: `blocked` while any request is open; else `working` while anything else is
+- State: `blocked` while a request the harness waits on is open (not one that holds
+  nothing, and not one the harness has resolved whose answer's word is still to come);
+  else `working` while anything else is
   under way; else `idle`. A change is a `state` event. While quota is exhausted the
   sidecar writes no `state idle`, even at a span's end. The first such event follows a
   read of `ordinaryUsageAllowed: true` (8.2).
@@ -1196,7 +1198,8 @@ not change later. It is the sidecar's count, not the harness's:
 - `stopped_by`: the one stop this sidecar carried out on that span, when the span ended
   `interrupted`.
 - So "an approval or its resolution after the turn's end" is inside a turn: a request
-  still open when the harness's own turn ends keeps the span `blocked` until it settles,
+  still open when the harness's own turn ends keeps the span `blocked` until the harness
+  resolves it or it settles (the span ends when the harness waits on none),
   and a request that arrives later opens a new span.
 - **A request that holds nothing** (decision 92; the first is `denied`, 5.5). Every request
   above is one the harness waits on. The adapter may also open a request that nobody
@@ -1218,8 +1221,8 @@ not change later. It is the sidecar's count, not the harness's:
   a `settled` row with `withdrawn`, its notice, and nothing written to the harness. If
   an answer was written and has no outcome yet, the timer does nothing and that
   answer's outcome settles the request, as it would have (5.5). A request that holds
-  (every other one) has no limit and gets none: the harness waits on it. **N2.1's core has no such request** (every open one holds); it is added
-  with the first step of N2.4 (14.1). No frame, no row of the file and no step of the
+  (every other one) has no limit and gets none: the harness waits on it. N2.1's core had no such request (every open one held); it
+  was added by N2.4's second commit (`Asked.holds`, `Asked.expires`, 14.1.3). No frame, no row of the file and no step of the
   record changes for it.
 
 ## 5. The Codex adapter

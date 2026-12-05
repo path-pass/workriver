@@ -119,6 +119,14 @@ pub struct Asked {
     pub form: Option<Value>,
     /// The whole request as the harness sent it.
     pub native: Value,
+    /// The harness waits on it (rule C's one predicate, 4.5). One that holds nothing (an
+    /// offer nobody waits on) makes nothing under way, no `blocked`, no span, and no
+    /// `after_turn` close.
+    pub holds: bool,
+    /// The time limit of a request that holds nothing (4.5, decision 100): at it, open and
+    /// with no answer written, the core settles it `withdrawn`. A request that holds gets
+    /// none.
+    pub expires: Option<Duration>,
 }
 
 /// An event row the adapter makes of a frame that has no fact of its own (4.3: `message`,

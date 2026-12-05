@@ -31,6 +31,9 @@ enum Cmd {
     Close,
     /// The endpoint ends: its listener and its connections.
     Stop,
+    /// The endpoint shut (its connection closed and every new one dropped before its
+    /// handshake), or open again.
+    Shut(bool),
 }
 
 pub struct Daemon {
@@ -65,6 +68,8 @@ impl Daemon {
                 addr_tx.send(listener.local_addr().unwrap()).unwrap();
                 let current: Arc<Mutex<Option<UnboundedSender<Message>>>> = Arc::default();
                 let c = current.clone();
+                let shut = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let s = shut.clone();
                 let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
                 tokio::spawn(async move {
                     let mut stop = Some(stop_tx);
@@ -73,6 +78,13 @@ impl Daemon {
                         let m = match cmd {
                             Cmd::Send(t) => Message::text(t),
                             Cmd::Close => Message::Close(None),
+                            Cmd::Shut(on) => {
+                                s.store(on, std::sync::atomic::Ordering::SeqCst);
+                                if !on {
+                                    continue;
+                                }
+                                Message::Close(None)
+                            }
                             Cmd::Stop => {
                                 if let Some(out) = out {
                                     let _ = out.send(Message::Close(None));
@@ -95,6 +107,10 @@ impl Daemon {
                         _ = &mut stop_rx => return,
                     };
                     let Ok((stream, _)) = accepted else { return };
+                    if shut.load(std::sync::atomic::Ordering::SeqCst) {
+                        drop(stream);
+                        continue;
+                    }
                     n += 1;
                     let conn = n;
                     let want = want.clone();
@@ -215,5 +231,11 @@ impl Daemon {
     /// Closes the present connection.
     pub fn close(&self) {
         let _ = self.cmd.send(Cmd::Close);
+    }
+
+    /// Shuts the endpoint (`true`: the present connection closed, every new one dropped
+    /// before its handshake) or opens it again.
+    pub fn shut(&self, on: bool) {
+        let _ = self.cmd.send(Cmd::Shut(on));
     }
 }

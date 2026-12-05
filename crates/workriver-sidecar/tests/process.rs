@@ -1426,6 +1426,52 @@ fn children() -> Result<Vec<u32>, String> {
 
 // ---- the runner -------------------------------------------------------------------------
 
+/// H6 (sidecar.md 14.1.3): a request that holds nothing, with a limit of 300 ms, settles at
+/// its limit with the daemon connected and with the endpoint shut until after it: the
+/// `settled` row is in the file without the endpoint, its notice comes with the replay, and
+/// `hello.pending` after the limit does not list it. The test waits for the row, not a time.
+fn h6_a_limit_is_the_sidecars_whatever_its_connection() {
+    for shut in [false, true] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut child = i.spawn(None);
+        bind(&mut d, vec![]);
+        up(&mut d);
+        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "offer") });
+        let seq = match d.frame(WAIT, |f| matches!(f, ToDaemon::PendingAdded(_))) {
+            Some(ToDaemon::PendingAdded(a)) => a.seq,
+            other => panic!("no request: {other:?}"),
+        };
+        if shut {
+            d.shut(true);
+        }
+        let settled = |i: &Instance| i.rows().iter().any(|r| r.kind == "settled" && r.body["request"] == seq && r.body["how"] == "withdrawn");
+        let until = Instant::now() + WAIT;
+        while !settled(&i) {
+            assert!(Instant::now() < until, "shut {shut}: no settled row in the file");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if shut {
+            d.drain();
+            d.shut(false);
+            // The next connection the endpoint takes is its second.
+            match d.wait(WAIT, |g| matches!(g, Got::Frame(2, f) if matches!(**f, ToDaemon::Hello(_)))) {
+                Some(Got::Frame(_, f)) => match *f {
+                    ToDaemon::Hello(h) => assert!(h.pending.iter().all(|p| p.request != seq), "hello.pending after the limit: {:?}", h.pending),
+                    _ => unreachable!(),
+                },
+                other => panic!("no hello again: {other:?}"),
+            }
+            d.send(&FromDaemon::Owed { requests: vec![] });
+            d.send(&FromDaemon::Events { after: 0 });
+        }
+        let conn = if shut { 2 } else { 1 };
+        d.wait(WAIT, |g| matches!(g, Got::Frame(c, f) if *c == conn && matches!(**f, ToDaemon::PendingSettled { request, .. } if request == seq))).unwrap_or_else(|| panic!("shut {shut}: no pending_settled on connection {conn}"));
+        kill(&mut child, libc::SIGTERM);
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0), "shut {shut}");
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -1463,6 +1509,7 @@ fn main() {
         ("a_second_sidecar_of_a_closed_generation_starts_nothing", a_second_sidecar_of_a_closed_generation_starts_nothing),
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
         ("a_resumed_session_is_reported_as_the_one_asked", a_resumed_session_is_reported_as_the_one_asked),
+        ("h6_a_limit_is_the_sidecars_whatever_its_connection", h6_a_limit_is_the_sidecars_whatever_its_connection),
         ("t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree", t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree),
         ("t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent", t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent),
         ("t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start", t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start),
