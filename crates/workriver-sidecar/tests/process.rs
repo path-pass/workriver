@@ -1604,7 +1604,9 @@ fn l1_leave_is_read_before_the_input_ends() {
 fn l2_leave_never_holds_the_close() {
     // The pipe full on a line's boundary: every prompt line is shorter than PIPE_BUF, so no
     // write of one is ever cut; what does not fit stays queued.
-    let long = format!(r#"{{"t":"leave","pad":"{}"}}"#, "p".repeat(200_000));
+    // Larger than a pipe (64 KiB at most) and smaller than the 128 KiB Linux allows one
+    // environment string, which is how the fake is given it.
+    let long = format!(r#"{{"t":"leave","pad":"{}"}}"#, "p".repeat(100_000));
     let is_leave = |h: &str| h.starts_with(r#"{"t":"leave""#);
     let mut d = Daemon::start(TOKEN);
     let i = Instance::new(1, &d.url);
