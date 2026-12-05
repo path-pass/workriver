@@ -1,21 +1,26 @@
 //! The hand (sidecar.md 6.0, rule B): per agent, the one place the daemon takes the agent's
 //! instance lock, the lock's one waiter, and the executions in their turn.
 //!
-//! - **One execution at a time per agent** (B4): an execution takes the agent's turn
-//!   ([`Hands::turn`]) and keeps it until it ends; the next one waits for it. The turn is no
-//!   lock of the kernel's and holds nothing a sidecar needs.
-//! - **The lock, without a wait** ([`Hands::try_lock`]). Held by a sidecar: the execution is
-//!   put aside ([`Hands::aside`]), holding neither the lock nor the turn (B6), and the lock's
-//!   one waiter gives the lock, when it comes free, to the first of those put aside, in order;
-//!   with none, it lets it go at once. Either way the agent is looked at again (2.6).
-//! - **From the sweep before a spawn to the spawn** the lock is kept ([`Turn::keep`]) with the
-//!   turn, and `spawn` takes it ([`Hands::kept`]); `kill` lets it go ([`Hands::told_off`]).
-//!   From that sweep's ask until either, the generation is not started (2.2).
+//! - **The daemon uses an agent's lock only inside that agent's turn** (B6). A [`Turn`] takes
+//!   it ([`Turn::try_lock`], once, without a wait) and holds it; the turn's end lets it go, or
+//!   keeps it for a spawn ([`Turn::keep`]), in the one operation of the hand that ends the turn
+//!   and reads whether the launch was told off.
+//! - **Two kinds of turn.** An execution's ([`Hands::turn`]): one at a time per agent (B4); the
+//!   next one waits for it. A reader's (a look, the list: one read, nothing waited for in it;
+//!   [`Hands::read`]): another reader waits for it, and finds an execution's taken.
+//! - **Held by a sidecar**: the execution is put aside ([`Hands::aside`]), holding neither the
+//!   lock nor the turn, and the lock's one waiter blocks in the kernel's wait. **Its wait
+//!   obtains the lock only to let it go at once**: it wakes those put aside (a wake, no lock),
+//!   each asks its turn and tries the lock in it, and the agent is looked at again (2.6). While
+//!   the waiter runs, a lock held by nothing identified may be its, for an instant.
+//! - **From the sweep before a spawn to the spawn** the lock is kept with the turn, and `spawn`
+//!   takes it ([`Hands::kept`]); `kill` lets it go ([`Hands::told_off`]). From that sweep's ask
+//!   until either, the generation is not started (2.2).
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use workriver_sidecar::host::lock::{self, Lock, Refused};
 
@@ -24,13 +29,21 @@ use crate::agents::daemon::Handle;
 use crate::agents::runtime::Event;
 use crate::ids::AgentId;
 
+/// Whose an agent's turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// A look or the list: one read, nothing waited for in it.
+    Read,
+    /// An execution, or the lock kept for a spawn.
+    Execute,
+}
+
 /// What one agent's hand holds.
 #[derive(Default)]
 struct Hand {
-    /// An execution of this agent acts (or the lock is kept for a spawn): it has the turn.
-    busy: bool,
-    /// Put aside for the lock, in their order: each waits on its channel for the lock.
-    aside: Vec<Sender<Lock>>,
+    turn: Option<Kind>,
+    /// Put aside for the lock: each is woken (no lock) when the waiter saw it free.
+    aside: Vec<Sender<()>>,
     /// The lock's one waiter runs.
     waiting: bool,
     /// The lock kept after the sweep before a spawn, for that generation's spawn.
@@ -40,90 +53,85 @@ struct Hand {
     not_started: BTreeSet<u32>,
     /// The launches told off (`kill`): an execution of theirs ends with nothing sent.
     told_off: BTreeSet<u32>,
-    /// A look found the lock held by an execution of this runtime: the look comes again at
-    /// the end of the turn.
+    /// A look found an execution's turn: the look comes again at that turn's end.
     looked: bool,
 }
+
+type Hold<'a> = MutexGuard<'a, HashMap<AgentId, Hand>>;
 
 pub(super) struct Hands {
     hands: Mutex<HashMap<AgentId, Hand>>,
     free: Condvar,
     queue: Handle,
+    /// A test's hold of the lock's waiter between its wait's return and the lock's release.
+    #[cfg(feature = "stand-in")]
+    pub waiter_got: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
-/// What a try for the lock gave.
+/// What a try for the lock in a turn gave.
 pub(super) enum Tried {
-    Taken(Lock),
-    /// A sidecar, or another process, holds it.
-    Held,
-    /// An execution of this runtime holds it (or keeps it for a spawn).
-    Ours,
+    /// The turn holds it.
+    Taken,
+    /// Another holds it; `waiting`: the lock's waiter ran at the try, so a holder that is not
+    /// identified may be the waiter, for the instant before it lets the lock go.
+    Held { waiting: bool },
     Failed(String),
 }
 
-/// An agent's turn, held by one execution until it is dropped.
+/// An agent's turn, and the lock while it holds it, until it is dropped (or kept).
 pub(super) struct Turn {
     hands: Arc<Hands>,
     agent: AgentId,
+    lock: Option<Lock>,
+    /// Kept for a spawn: its end is the spawn's, or `kill`'s.
     kept: bool,
 }
 
 impl Hands {
     pub fn new(queue: Handle) -> Arc<Hands> {
-        Arc::new(Hands { hands: Mutex::default(), free: Condvar::new(), queue })
+        Arc::new(Hands {
+            hands: Mutex::default(),
+            free: Condvar::new(),
+            queue,
+            #[cfg(feature = "stand-in")]
+            waiter_got: Mutex::default(),
+        })
     }
 
-    /// The turn of `agent`, when the execution before it has ended.
+    fn turn_of(self: &Arc<Hands>, agent: &AgentId) -> Turn {
+        Turn { hands: Arc::clone(self), agent: agent.clone(), lock: None, kept: false }
+    }
+
+    /// An execution's turn of `agent`, when the turn before it has ended.
     pub fn turn(self: &Arc<Hands>, agent: &AgentId) -> Turn {
         let mut h = guard(&self.hands);
-        while h.get(agent).is_some_and(|a| a.busy) {
+        while h.get(agent).is_some_and(|a| a.turn.is_some()) {
             h = self.free.wait(h).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        h.entry(agent.clone()).or_default().busy = true;
-        Turn { hands: Arc::clone(self), agent: agent.clone(), kept: false }
+        h.entry(agent.clone()).or_default().turn = Some(Kind::Execute);
+        self.turn_of(agent)
     }
 
-    /// The lock of `agent`'s instance directory `dir`, tried once without a wait: the one
-    /// place the daemon takes it.
-    pub fn try_lock(&self, agent: &AgentId, dir: &std::path::Path) -> Tried {
-        if guard(&self.hands).get(agent).is_some_and(|a| a.kept.is_some()) {
-            return Tried::Ours;
-        }
-        match lock::try_once(dir) {
-            Ok(l) => Tried::Taken(l),
-            Err(Refused::Held) => Tried::Held,
-            Err(Refused::Directory(e) | Refused::NotTheLock(e)) => Tried::Failed(e),
-        }
-    }
-
-    /// The lock of `agent` for a reader that takes no turn (the list): `Ours` while an
-    /// execution of this runtime has the turn or keeps the lock (what the directory shows is
-    /// its, and is not read meanwhile); else tried once, without a wait, in the same step.
-    pub fn peek(&self, agent: &AgentId, dir: &std::path::Path) -> Tried {
-        let h = guard(&self.hands);
-        if h.get(agent).is_some_and(|a| a.busy || a.kept.is_some()) {
-            return Tried::Ours;
-        }
-        match lock::try_once(dir) {
-            Ok(l) => Tried::Taken(l),
-            Err(Refused::Held) => Tried::Held,
-            Err(Refused::Directory(e) | Refused::NotTheLock(e)) => Tried::Failed(e),
-        }
-    }
-
-    /// The turn of `agent` for a look (2.6), without a wait: the look holds the lock only
-    /// within a turn, as every holder of the daemon's does (B6). None while an execution of
-    /// this runtime has it (or keeps its lock for a spawn), and the look is owed at that turn's
-    /// end, in the same step as the turn is seen taken, so no end comes between.
-    pub fn look_turn(self: &Arc<Hands>, agent: &AgentId) -> Option<Turn> {
+    /// A reader's turn of `agent`: after another reader's; none while an execution has it (or
+    /// keeps its lock for a spawn), and then, when `owe` (a look, 2.6), the look is owed at that
+    /// turn's end, in the same step as the turn is seen taken, so no end comes between.
+    pub fn read(self: &Arc<Hands>, agent: &AgentId, owe: bool) -> Option<Turn> {
         let mut h = guard(&self.hands);
+        while h.get(agent).is_some_and(|a| a.turn == Some(Kind::Read)) {
+            h = self.free.wait(h).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
         let a = h.entry(agent.clone()).or_default();
-        if a.busy {
-            a.looked = true;
+        if a.turn.is_some() {
+            a.looked |= owe;
             return None;
         }
-        a.busy = true;
-        Some(Turn { hands: Arc::clone(self), agent: agent.clone(), kept: false })
+        a.turn = Some(Kind::Read);
+        Some(self.turn_of(agent))
+    }
+
+    /// The turn of a look (2.6): [`Hands::read`], the look owed at an execution's end.
+    pub fn look_turn(self: &Arc<Hands>, agent: &AgentId) -> Option<Turn> {
+        self.read(agent, true)
     }
 
     /// Whether the lock's waiter of `agent` runs (a unit test's).
@@ -137,11 +145,12 @@ impl Hands {
         guard(&self.hands).get(agent).is_some_and(|a| a.kept.as_ref().is_some_and(|(g, _)| *g == generation))
     }
 
-    /// The turn of `agent` ends: the one place `busy` is cleared, whoever ends it; whether a
-    /// look is owed at its end, which is put to the queue at once (the flag consumed here).
-    fn end_turn(&self, mut h: std::sync::MutexGuard<'_, HashMap<AgentId, Hand>>, agent: &AgentId) {
+    /// The turn of `agent` ends, with `lock`, which goes in the same operation: the one place a
+    /// turn is cleared, whoever ends it; a look owed at its end is put to the queue at once.
+    fn end(&self, mut h: Hold<'_>, agent: &AgentId, lock: Option<Lock>) {
+        drop(lock);
         let looked = h.get_mut(agent).is_some_and(|a| {
-            a.busy = false;
+            a.turn = None;
             std::mem::take(&mut a.looked)
         });
         drop(h);
@@ -151,10 +160,11 @@ impl Hands {
         }
     }
 
-    /// An execution put aside for the lock (B6), its turn given back first: the lock comes on
-    /// the channel when the waiter has it, in the order of those put aside. The one waiter is
-    /// started if none runs; one that cannot start leaves the execution's channel closed.
-    pub fn aside(self: &Arc<Hands>, turn: Turn, dir: PathBuf) -> Receiver<Lock> {
+    /// An execution put aside for the lock (B6), its turn given back first: woken when the
+    /// waiter saw the lock free, it asks its turn and tries the lock again. The one waiter is
+    /// started if none runs; one that cannot start, or whose wait failed, leaves the channel
+    /// closed.
+    pub fn aside(self: &Arc<Hands>, turn: Turn, dir: PathBuf) -> Receiver<()> {
         let agent = turn.agent.clone();
         drop(turn);
         let (tx, rx) = channel();
@@ -163,10 +173,9 @@ impl Hands {
         rx
     }
 
-    /// The lock's one waiter for `agent` (2.6), started unless it runs. When the lock comes
-    /// free it is given to the first put aside whose channel is open, and waited for again
-    /// once that one lets it go; with none put aside it is let go at once and the waiter ends.
-    /// Each time, the agent is looked at again.
+    /// The lock's one waiter for `agent` (2.6), started unless it runs. Its kernel wait obtains
+    /// the lock only to let it go at once, before the waiter is said to end (under the hand's
+    /// mutex); then those put aside are woken and the agent is looked at again.
     pub fn wait(self: &Arc<Hands>, agent: &AgentId, dir: PathBuf) -> bool {
         {
             let mut h = guard(&self.hands);
@@ -178,39 +187,32 @@ impl Hands {
         }
         let (hands, who) = (Arc::clone(self), agent.clone());
         let started = helper("sidecar-lock", move || {
-            loop {
-                let got = lock::wait(&dir);
-                let mut h = guard(&hands.hands);
-                let a = h.entry(who.clone()).or_default();
-                let mut lock = match got {
-                    Ok(l) => Some(l),
-                    Err(e) => {
-                        tracing::warn!(dir = %dir.display(), error = ?e, "the wait for an instance lock failed");
-                        // Those put aside are let go: their channels close, and each ends.
-                        a.aside.clear();
-                        None
-                    }
-                };
-                while let Some(l) = lock.take() {
-                    if a.aside.is_empty() {
-                        drop(l);
-                        break;
-                    }
-                    let next = a.aside.remove(0);
-                    if let Err(back) = next.send(l) {
-                        lock = Some(back.0);
-                    }
-                }
-                let more = !a.aside.is_empty();
-                if !more {
-                    a.waiting = false;
-                }
-                drop(h);
-                hands.queue.put(Event::Look { agent: who.clone() });
-                if !more {
-                    return;
+            let got = lock::wait(&dir);
+            #[cfg(feature = "stand-in")]
+            {
+                let hold = guard(&hands.waiter_got).clone();
+                if let Some(hold) = hold {
+                    hold();
                 }
             }
+            let mut h = guard(&hands.hands);
+            let a = h.entry(who.clone()).or_default();
+            match got {
+                Ok(l) => {
+                    drop(l);
+                    for w in a.aside.drain(..) {
+                        let _ = w.send(());
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(dir = %dir.display(), error = ?e, "the wait for an instance lock failed");
+                    // Those put aside are let go: their channels close, and each ends.
+                    a.aside.clear();
+                }
+            }
+            a.waiting = false;
+            drop(h);
+            hands.queue.put(Event::Look { agent: who });
         });
         if let Err(e) = started {
             tracing::error!(error = %e, "the thread that waits for an instance lock cannot start");
@@ -240,7 +242,8 @@ impl Hands {
         guard(&self.hands).get(agent).is_some_and(|a| a.told_off.contains(&generation))
     }
 
-    /// The lock kept for `agent`'s `generation`'s spawn, taken out by it.
+    /// The lock kept for `agent`'s `generation`'s spawn, taken out by it: the kept turn is the
+    /// spawn's until [`Hands::spawned`].
     pub fn kept(&self, agent: &AgentId, generation: u32) -> Option<Lock> {
         let mut h = guard(&self.hands);
         let a = h.get_mut(agent)?;
@@ -261,31 +264,66 @@ impl Hands {
         let Some(a) = h.get_mut(agent) else { return };
         a.not_started.remove(&generation);
         if took {
-            self.end_turn(h, agent);
+            self.end(h, agent, None);
         }
     }
 
-    /// `kill` of `agent`'s `generation` (2.7): the lock kept for it is let go, it is not
-    /// started any more, and an execution of its launch still to come ends with nothing sent.
+    /// `kill` of `agent`'s `generation` (2.7): the lock kept for it is let go with its turn, it
+    /// is not started any more, and an execution of its launch still to come ends with nothing
+    /// sent.
     pub fn told_off(&self, agent: &AgentId, generation: u32) {
         let mut h = guard(&self.hands);
         let Some(a) = h.get_mut(agent) else { return };
         a.told_off.insert(generation);
         a.not_started.remove(&generation);
         if a.kept.as_ref().is_some_and(|(g, _)| *g == generation) {
-            a.kept = None;
-            self.end_turn(h, agent);
+            let lock = a.kept.take().map(|(_, l)| l);
+            self.end(h, agent, lock);
         }
     }
 }
 
 impl Turn {
-    /// The lock this turn took, kept for the spawn of `generation` (B3): the turn with it.
-    pub fn keep(mut self, generation: u32, l: Lock) {
-        let mut h = guard(&self.hands.hands);
-        let a = h.entry(self.agent.clone()).or_default();
-        a.kept = Some((generation, l));
+    /// The lock of the agent's instance directory `dir`, tried once without a wait (the one
+    /// place the daemon takes it), held by this turn.
+    pub fn try_lock(&mut self, dir: &Path) -> Tried {
+        // The waiter's state read with the try, under the hand's mutex: it lets the lock go
+        // before it is said to end.
+        let h = guard(&self.hands.hands);
+        let waiting = h.get(&self.agent).is_some_and(|a| a.waiting);
+        match lock::try_once(dir) {
+            Ok(l) => {
+                self.lock = Some(l);
+                Tried::Taken
+            }
+            Err(Refused::Held) => Tried::Held { waiting },
+            Err(Refused::Directory(e) | Refused::NotTheLock(e)) => Tried::Failed(e),
+        }
+    }
+
+    pub fn locked(&self) -> bool {
+        self.lock.is_some()
+    }
+
+    /// The turn's end for the sweep before the spawn of `generation` (B3), in one operation of
+    /// the hand: unless that launch was told off, its lock is kept for the spawn with the turn;
+    /// else both go. Whether it was kept.
+    pub fn keep(mut self, generation: u32) -> bool {
+        let hands = Arc::clone(&self.hands);
+        let mut h = guard(&hands.hands);
+        let lock = self.lock.take();
         self.kept = true;
+        let a = h.entry(self.agent.clone()).or_default();
+        match lock {
+            Some(l) if !a.told_off.contains(&generation) => {
+                a.kept = Some((generation, l));
+                true
+            }
+            lock => {
+                hands.end(h, &self.agent, lock);
+                false
+            }
+        }
     }
 }
 
@@ -294,6 +332,7 @@ impl Drop for Turn {
         if self.kept {
             return;
         }
-        self.hands.end_turn(guard(&self.hands.hands), &self.agent);
+        let lock = self.lock.take();
+        self.hands.end(guard(&self.hands.hands), &self.agent, lock);
     }
 }

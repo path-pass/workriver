@@ -343,6 +343,15 @@ impl Handle {
         self.shared.lock().events.iter().any(|q| matches!(&q.event, Event::Swept(s) if &s.action == action))
     }
 
+    /// Every `Swept` of `action` that waits in the queue (a runtime's test).
+    #[cfg(test)]
+    pub fn swept(&self, action: &ActionId) -> Vec<crate::agents::runtime::Swept> {
+        self.shared.lock().events.iter().filter_map(|q| match &q.event {
+            Event::Swept(s) if &s.action == action => Some(s.clone()),
+            _ => None,
+        }).collect()
+    }
+
     /// [`Daemon::passes`], for what holds the handle and not the daemon (a runtime of a test).
     pub fn passes(&self) -> u64 {
         self.shared.passes.load(Ordering::SeqCst)

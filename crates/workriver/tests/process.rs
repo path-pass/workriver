@@ -3165,7 +3165,7 @@ struct Action {
 fn machine(data: &Path) -> Vec<Action> {
     let path = data.join("agents").join("machine.sqlite");
     let c = workriver_store::rusqlite::Connection::open_with_flags(path, workriver_store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let mut q = c.prepare("SELECT a.id, a.generation, a.kind, a.state, a.outcome, b.may_have_run FROM action a LEFT JOIN beside b ON b.id = a.id AND b.generation = a.generation ORDER BY a.rowid").unwrap();
+    let mut q = c.prepare("SELECT a.id, a.generation, a.kind, a.state, a.outcome, b.may_have_run FROM action a LEFT JOIN beside b ON b.id = a.id ORDER BY a.rowid").unwrap();
     q.query_map([], |r| {
         Ok(Action {
             id: r.get(0)?,
@@ -4112,9 +4112,13 @@ fn w7() {
             let late = until("what the survivor started at the TERM", || late_of(&xdir, 1));
             d.kill();
             let (n, newcomer) = marked_process(&data, "newcomer", (workriver_sidecar::launch::MARKER, &format!("{}/1/test", x.as_str())));
-            let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
+            // The counting table in place before the consumer starts (as U4): no early send is
+            // missed.
+            let up = open(&data, port, &Opts::default()).unwrap_or_else(|e| panic!("{e:#}"));
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-            c.sweeps(&held, &taps, |_, _| {});
+            gate_sweeps(&up.rt, &held, &taps, |_, _| {});
+            let mut c = Case::from_up(up, &data, port);
+            c._owner = Some(owner);
             let spawner = s.pid("spawner");
             if script == "w7" {
                 c.until("the row closed", || c.state(&x) == AgentState::Closed);

@@ -69,8 +69,8 @@ fn run(rt: &Sidecars, action: &ActionId, target: &SweepTarget) {
     }
 }
 
-fn outcome(data: &Path, action: &ActionId, generation: u32) -> serde_json::Value {
-    let rec = Record::open(data).unwrap().read(&action.0, generation).unwrap().expect("its record");
+fn outcome(data: &Path, action: &ActionId) -> serde_json::Value {
+    let rec = Record::open(data).unwrap().read(&action.0).unwrap().expect("its record");
     assert_eq!(rec.stage, Stage::Done, "{rec:?}");
     serde_json::from_str(rec.outcome.as_deref().unwrap()).unwrap()
 }
@@ -137,7 +137,7 @@ fn every_execution_on_an_agent_takes_its_turn() {
         }
     }
     assert_eq!(table.sends(), vec![(21, libc::SIGTERM), (21, libc::SIGKILL)], "the first's sequence, and nothing of the second's");
-    assert!(pids(&outcome(data.path(), &second, 0), "ended").contains(&21));
+    assert!(pids(&outcome(data.path(), &second), "ended").contains(&21));
 }
 
 /// A look that found the agent's turn taken is owed at the turn's end, and is never lost,
@@ -233,8 +233,8 @@ fn the_list_says_what_it_cannot_read_and_admits_as_a_scan_does() {
 }
 
 /// One place takes the lock (B6): a look of 6.5 holds the agent's lock only within the agent's
-/// turn, so the list read meanwhile says the daemon acts on it, never "held, by nothing
-/// identified" (the lock's file names the sidecar that is gone).
+/// turn, a reader's, which the list waits for: it never says "held, by nothing identified"
+/// (the lock's file names the sidecar that is gone), nor that the daemon acts on the agent.
 #[test]
 fn the_list_never_reads_a_look_of_its_own_as_a_stranger() {
     let data = tempfile::tempdir().unwrap();
@@ -253,8 +253,8 @@ fn the_list_never_reads_a_look_of_its_own_as_a_stranger() {
         std::thread::sleep(Duration::from_millis(100));
         rt.processes(&[]).unwrap()
     });
-    assert!(!seen.incomplete.iter().any(|i| i.contains("by nothing identified")), "{:?}", seen.incomplete);
-    assert!(seen.incomplete.iter().any(|i| i.contains("an execution of the daemon acts on it")), "{:?}", seen.incomplete);
+    // A reader's turn is waited for by another reader: the list reads the agent after the look.
+    assert!(said_of(&seen, &agent).is_empty(), "{:?}", seen.incomplete);
 }
 
 /// One listing per execution, shared by its entries (A2): a list's sweep of three entries of
@@ -282,8 +282,8 @@ fn a_list_sweep_lists_the_table_once() {
     assert_eq!(table.sends().iter().filter(|s| s.1 == libc::SIGTERM).count(), 3);
 }
 
-fn stage(data: &Path, action: &ActionId, generation: u32) -> Stage {
-    Record::open(data).unwrap().read(&action.0, generation).unwrap().expect("its record").stage
+fn stage(data: &Path, action: &ActionId) -> Stage {
+    Record::open(data).unwrap().read(&action.0).unwrap().expect("its record").stage
 }
 
 fn why_of(outcome: &serde_json::Value, pid: u64) -> String {
@@ -310,7 +310,7 @@ fn interrupted(point: &'static str, kind: &str) {
     let case = format!("{kind} cut at {point}");
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
-    let (rt, _h) = rig(data.path(), &table);
+    let (rt, h) = rig(data.path(), &table);
     let agent = AgentId::new();
     launched(&rt, &agent, 1);
     // The list's entries are leftovers of a generation `launch.json` does not name (no lock).
@@ -340,12 +340,12 @@ fn interrupted(point: &'static str, kind: &str) {
         _ => vec![(16, libc::SIGTERM), (16, libc::SIGKILL)],
     };
     assert_eq!(sent, expected, "{case}: cut short");
-    assert_eq!(stage(data.path(), &action, rg), Stage::Issued, "{case}");
+    assert_eq!(stage(data.path(), &action), Stage::Issued, "{case}");
     cut.store(false, std::sync::atomic::Ordering::SeqCst);
     run(&rt, &action, &target);
     assert_eq!(table.sends(), sent, "{case}: nothing more is sent under that id");
-    assert_eq!(stage(data.path(), &action, rg), Stage::Done, "{case}: done, for good");
-    let o = outcome(data.path(), &action, rg);
+    assert_eq!(stage(data.path(), &action), Stage::Done, "{case}: done, for good");
+    let o = outcome(data.path(), &action);
     assert!(why_of(&o, 16).contains("interrupted"), "{case}: what it was about to signal: {o}");
     assert!(!why_of(&o, 15).is_empty() && !why_of(&o, 15).contains("interrupted"), "{case}: what it refused, with its reason: {o}");
     assert!(o["incomplete"].as_array().unwrap().iter().any(|i| i.as_str().unwrap().contains("interrupted")), "{case}: {o}");
@@ -354,11 +354,11 @@ fn interrupted(point: &'static str, kind: &str) {
     }
     if kind == "before" {
         assert!(!rt.exec.hands.keeps(&agent, rg), "{case}: an interrupted sweep before a spawn keeps no lock");
-        assert!(rt.exec.before(&action, rg).unwrap().1, "{case}: and is answered as superseded: it starts no spawn");
+        assert!(h.swept(&action).last().is_some_and(|s| s.superseded && s.failed.is_none()), "{case}: and is answered as superseded: it starts no spawn");
     }
     // A new id reads the machine afresh: what is still there is ended now.
     let alive = table.alive(16);
-    let (again, target, rg) = ask(2);
+    let (again, target, _) = ask(2);
     run(&rt, &again, &target);
     let more: Vec<(u32, i32)> = table.sends()[sent.len()..].iter().copied().filter(|s| s.0 == 16).collect();
     if alive {
@@ -366,7 +366,7 @@ fn interrupted(point: &'static str, kind: &str) {
     } else {
         assert!(more.is_empty(), "{case}: {more:?}");
     }
-    assert_eq!(stage(data.path(), &again, rg), Stage::Done, "{case}");
+    assert_eq!(stage(data.path(), &again), Stage::Done, "{case}");
 }
 
 /// The record is read before the request (B4): an action begun and cut before its mark, asked
@@ -428,4 +428,254 @@ fn a_spawn_without_the_kept_lock_ends_no_turn_it_does_not_hold() {
     assert!(rt.spawn(&l).is_err(), "no lock kept: nothing started");
     assert!(rt.exec.hands.look_turn(&agent).is_none(), "the other execution still has the turn");
     drop(other);
+}
+
+/// How many rows `machine.sqlite` keeps of the action `id`, in its table and beside it.
+fn rows(data: &Path, id: &str) -> (i64, i64) {
+    let c = workriver_store::rusqlite::Connection::open(data.join("agents").join(super::record::MACHINE_FILE)).unwrap();
+    let n = |t: &str| c.query_row(&format!("SELECT COUNT(*) FROM {t} WHERE id = ?1"), [id], |r| r.get::<_, i64>(0)).unwrap();
+    (n("action"), n("beside"))
+}
+
+/// Rule 1 (B4): an action's record is found by its id alone. Marked and asked again under its
+/// id as another kind or another generation: one row, nothing sent, answered from the record.
+#[test]
+fn an_id_is_one_action_whatever_it_is_asked_as() {
+    for first in ["marker", "processes", "before"] {
+        let data = tempfile::tempdir().unwrap();
+        let table = Scripted::new(BOOT);
+        let (rt, _h) = rig(data.path(), &table);
+        let agent = AgentId::new();
+        launched(&rt, &agent, 1);
+        // What each form would end if it were carried out: generation 1's and 2's markers, and
+        // an old generation's leftover.
+        for (pid, g) in [(16, 1), (17, 2), (18, 0)] {
+            let marker = format!("{}/{g}/test", agent.as_str());
+            table.add(pid, 1, pid, pid, 20 + pid as u64, Some(&[(wl::MARKER, marker.as_str())]));
+        }
+        let asks = [
+            ("marker", SweepTarget::Marker { agent: agent.clone(), generation: 1 }),
+            ("marker", SweepTarget::Marker { agent: agent.clone(), generation: 2 }),
+            ("processes", SweepTarget::Processes(vec![leftover(&agent, 18, 38, 0, 1)])),
+            ("before", SweepTarget::Before { agent: agent.clone(), generation: 2 }),
+            ("before", SweepTarget::Before { agent: agent.clone(), generation: 3 }),
+        ];
+        let action = ActionId("act:one".into());
+        let (_, target) = asks.iter().find(|(k, _)| *k == first).unwrap();
+        let cut = cut_at(&rt, "issued");
+        run(&rt, &action, target);
+        assert!(table.sends().is_empty(), "{first}: cut at its mark");
+        cut.store(false, std::sync::atomic::Ordering::SeqCst);
+        for (kind, again) in &asks {
+            run(&rt, &action, again);
+            assert!(table.sends().is_empty(), "{first}, asked as {kind} {again:?}: nothing sent");
+            assert_eq!(rows(data.path(), &action.0), (1, 1), "{first}, asked as {kind} {again:?}: one record");
+        }
+    }
+}
+
+/// Rule 1: a retry that names another agent is answered for the record's: its `Swept` names
+/// the recorded agent, and the other agent's launch is left as it was.
+#[test]
+fn a_retry_naming_another_agent_is_the_recorded_agents() {
+    for kind in ["marker", "before"] {
+        let data = tempfile::tempdir().unwrap();
+        let table = Scripted::new(BOOT);
+        let (rt, h) = rig(data.path(), &table);
+        let (a, b) = (AgentId::new(), AgentId::new());
+        for x in [&a, &b] {
+            launched(&rt, x, 1);
+        }
+        let target = |x: &AgentId| match kind {
+            "marker" => SweepTarget::Marker { agent: x.clone(), generation: 1 },
+            _ => SweepTarget::Before { agent: x.clone(), generation: 2 },
+        };
+        let action = ActionId(format!("{kind}:retry"));
+        let cut = cut_at(&rt, "lock");
+        run(&rt, &action, &target(&a));
+        cut.store(false, std::sync::atomic::Ordering::SeqCst);
+        // b's launch of generation 2 was told off: a retry that names b changes nothing of it.
+        rt.exec.hands.asked(&b, 2);
+        rt.exec.hands.told_off(&b, 2);
+        run(&rt, &action, &target(&b));
+        let of: Vec<_> = h.swept(&action).into_iter().map(|s| s.of).collect();
+        let g = if kind == "marker" { 1 } else { 2 };
+        assert_eq!(of.last().cloned().flatten(), Some((a.clone(), g)), "{kind}: the record's agent: {of:?}");
+        assert!(rt.exec.hands.is_told_off(&b, 2) && !rt.exec.hands.not_started(&b, 2), "{kind}: b's launch untouched");
+        if kind == "before" {
+            assert!(rt.exec.hands.keeps(&a, 2), "the recorded agent's lock is kept for its spawn");
+            rt.exec.hands.told_off(&a, 2);
+        }
+    }
+}
+
+/// Rule 1: every asked id has a record, an empty list's too: asked again with an entry, it is
+/// answered from its record, and nothing is sent.
+#[test]
+fn an_empty_lists_receipt_is_never_replaced() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    let marker = format!("{}/0/test", agent.as_str());
+    table.add(18, 1, 18, 18, 38, Some(&[(wl::MARKER, marker.as_str())]));
+    let action = ActionId("order:empty".into());
+    run(&rt, &action, &SweepTarget::Processes(Vec::new()));
+    assert_eq!(rows(data.path(), &action.0), (1, 1), "the empty list has its record");
+    run(&rt, &action, &SweepTarget::Processes(vec![leftover(&agent, 18, 38, 0, 1)]));
+    assert!(table.sends().is_empty(), "the receipt stands: {:?}", table.sends());
+    assert!(table.alive(18));
+}
+
+/// The outcome beside the mark is made of the decisions already taken: in the sequence for a
+/// sidecar that holds the lock, an entry refused before the mark (here: the listing failed)
+/// keeps its reason when the action is interrupted; only what was about to be signalled and
+/// what was not decided yet are "interrupted".
+#[test]
+fn the_mark_keeps_each_entrys_own_decision() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    // The sidecar: this test's process holds the lock, and the lock's file names it.
+    let dir = rt.dir(&agent);
+    let held = workriver_sidecar::host::lock::try_once(&dir).unwrap_or_else(|_| panic!("the lock"));
+    let me = Holder::me(Some(1)).unwrap();
+    me.write(held.file(), &dir.join("lock")).unwrap();
+    let sidecar = Entry { pid: me.pid, start: me.start, boot: me.boot.clone(), found: Found::Marker(format!("{}={}/1/test", wl::MARKER, agent.as_str())), listed: ListedAs::Generation, agent: agent.clone(), sidecar: true, fence: Some(1), command: "sidecar".into() };
+    let other = Entry { listed: ListedAs::Generation, sidecar: false, ..leftover(&agent, 19, 39, 1, 1) };
+    // The execution's one listing fails: the sidecar's entry is refused for it.
+    table.unlist(true);
+    let action = ActionId("order:held".into());
+    let target = SweepTarget::Processes(vec![sidecar.clone(), other]);
+    let cut = cut_at(&rt, "issued");
+    run(&rt, &action, &target);
+    cut.store(false, std::sync::atomic::Ordering::SeqCst);
+    run(&rt, &action, &target);
+    drop(held);
+    let o = outcome(data.path(), &action);
+    assert!(why_of(&o, me.pid as u64).contains("cannot be listed"), "the sidecar's own reason: {o}");
+    assert!(why_of(&o, 19).contains("interrupted"), "the entry not decided yet: {o}");
+    assert!(table.sends().is_empty());
+}
+
+/// What the list says of `agent` that it could not read.
+fn said_of(seen: &crate::agents::runtime::Seen, agent: &AgentId) -> Vec<String> {
+    seen.incomplete.iter().filter(|i| i.contains(agent.as_str())).cloned().collect()
+}
+
+/// `agent`'s lock held by this test (a stranger: the lock's file names a process that is gone).
+fn stranger(rt: &Sidecars, agent: &AgentId) -> workriver_sidecar::host::lock::Lock {
+    let dir = rt.dir(agent);
+    let l = workriver_sidecar::host::lock::try_once(&dir).unwrap_or_else(|_| panic!("the lock"));
+    let gone = Holder { pid: 59, start: 69, boot: BOOT.into(), generation: Some(1) };
+    std::fs::write(dir.join("lock"), serde_json::to_vec(&gone).unwrap()).unwrap();
+    l
+}
+
+fn until(what: &str, ok: impl Fn() -> bool) {
+    let by = Instant::now() + Duration::from_secs(20);
+    while !ok() {
+        assert!(Instant::now() < by, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Rule 2 (B6): the daemon uses an agent's lock only inside the agent's turn; its waiter's
+/// kernel wait obtains it only to let it go. While an execution is put aside, and at the
+/// waiter's instant, the list says the daemon acts on the agent, never "held, by nothing
+/// identified".
+#[test]
+fn the_list_never_reads_the_waiter_as_a_stranger() {
+    for at in ["aside", "instant"] {
+        let data = tempfile::tempdir().unwrap();
+        let table = Scripted::new(BOOT);
+        let (rt, _h) = rig(data.path(), &table);
+        let agent = AgentId::new();
+        launched(&rt, &agent, 1);
+        let held = stranger(&rt, &agent);
+        let (reached, release) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let (r, l) = (Arc::clone(&reached), Arc::clone(&release));
+        *lock(&rt.exec.hands.waiter_got) = Some(Arc::new(move || {
+            r.store(true, std::sync::atomic::Ordering::SeqCst);
+            let by = Instant::now() + Duration::from_secs(20);
+            while !l.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < by {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }));
+        let action = ActionId::launch(&agent, 2);
+        if at == "aside" {
+            rt.sweep(&action, &SweepTarget::Before { agent: agent.clone(), generation: 2 });
+        } else {
+            // A look starts the waiter with nothing put aside.
+            assert_eq!(rt.observe(&agent, 1), crate::agents::runtime::Observed::NotKnown);
+        }
+        until("the waiter runs", || rt.exec.hands.waiting(&agent));
+        if at == "instant" {
+            drop(held);
+            until("the waiter's wait returned", || reached.load(std::sync::atomic::Ordering::SeqCst));
+            let seen = rt.processes(&[]).unwrap();
+            let said = said_of(&seen, &agent);
+            assert!(!said.iter().any(|i| i.contains("by nothing identified")) && said.iter().any(|i| i.contains("an execution of the daemon acts on it")), "{at}: {said:?}");
+            release.store(true, std::sync::atomic::Ordering::SeqCst);
+        } else {
+            let seen = rt.processes(&[]).unwrap();
+            let said = said_of(&seen, &agent);
+            assert!(!said.iter().any(|i| i.contains("by nothing identified")) && said.iter().any(|i| i.contains("an execution of the daemon acts on it")), "{at}: {said:?}");
+            release.store(true, std::sync::atomic::Ordering::SeqCst);
+            drop(held);
+            until("the sweep put aside runs and keeps its lock", || rt.exec.hands.keeps(&agent, 2));
+            rt.exec.hands.told_off(&agent, 2);
+        }
+        until("the waiter ends", || !rt.exec.hands.waiting(&agent));
+    }
+}
+
+/// Rule 2: a reader's turn is waited for by another reader. Two list reads at once (each table
+/// call slow): neither says the daemon acts on the agent, neither says "held, by nothing
+/// identified": each reads its lock and its harness.
+#[test]
+fn two_list_reads_at_once_each_read_the_agent() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    table.add(58, 1, 58, 58, 68, None);
+    harness_named(&rt, &agent, 58, 68);
+    table.slow(Duration::from_millis(300));
+    let (a, b) = std::thread::scope(|s| {
+        let a = s.spawn(|| rt.processes(&[]).unwrap());
+        std::thread::sleep(Duration::from_millis(100));
+        let b = rt.processes(&[]).unwrap();
+        (a.join().unwrap(), b)
+    });
+    for seen in [&a, &b] {
+        assert!(said_of(seen, &agent).is_empty(), "{:?}", seen.incomplete);
+        assert!(seen.dirs.iter().any(|d| d.left.as_ref().is_some_and(|l| l.0.pid == 58)), "the harness its record names: {:?}", seen.dirs);
+    }
+}
+
+/// Rule 2 (P2-5): the turn of the sweep before a spawn ends, its told-off read and its lock kept
+/// or let go, in one operation of the hand: a launch told off after `done` and before the keep
+/// keeps no lock and holds no turn.
+#[test]
+fn a_launch_told_off_before_the_keep_keeps_nothing() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 1);
+    let (hands, a) = (Arc::clone(&rt.exec.hands), agent.clone());
+    lock(&rt.exec.gates).sweep_at = Some(Arc::new(move |point: &str, _: &ActionId| {
+        if point == "keep" {
+            hands.told_off(&a, 2);
+        }
+    }));
+    run(&rt, &ActionId::launch(&agent, 2), &SweepTarget::Before { agent: agent.clone(), generation: 2 });
+    assert!(!rt.exec.hands.keeps(&agent, 2), "no lock kept for a launch told off");
+    assert!(rt.exec.hands.look_turn(&agent).is_some(), "no turn left held");
+    assert!(workriver_sidecar::host::lock::try_once(&rt.dir(&agent)).is_ok(), "the lock is free");
 }

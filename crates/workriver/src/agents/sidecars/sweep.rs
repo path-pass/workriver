@@ -16,10 +16,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use workriver_sidecar::file::Reader;
-use workriver_sidecar::host::lock::{Holder, Lock};
+use workriver_sidecar::host::lock::Holder;
 use workriver_sidecar::launch as wl;
-use workriver_sidecar::process::set::{Daemon, Kept, Look, Recorded, Set, State, Tie};
-use workriver_sidecar::process::Row;
+use workriver_sidecar::process::set::{Daemon, Index, Kept, Look, Recorded, Set, State, Tie, index};
 use workriver_sidecar::process::{Identity, System, Table};
 use workriver_sidecar::protocol::{CloseOutcome, Process};
 
@@ -195,28 +194,28 @@ impl Exec {
         }
     }
 
-    /// The turn and the lock of `agent`, the instance directory made first (2.2 step 1): put
-    /// aside while a sidecar holds it, holding nothing (B6); given the lock in its order, it
-    /// asks `wanted` again and, no longer wanted, lets it go: none.
-    fn hand(&self, agent: &AgentId, action: &ActionId, wanted: &dyn Fn() -> bool) -> Result<Option<(Turn, Lock)>, String> {
+    /// The turn of `agent` holding its lock, the instance directory made first (2.2 step 1):
+    /// put aside while another holds it, holding nothing (B6); woken when the waiter saw it
+    /// free, it asks `wanted` again (no longer wanted: none), then its turn, and tries again.
+    fn hand(&self, agent: &AgentId, action: &ActionId, wanted: &dyn Fn() -> bool) -> Result<Option<Turn>, String> {
         let dir = self.s.data.join("agents").join(agent.as_str());
         let repair = |p: &std::path::Path| workriver_sidecar::dir::private(p, workriver_sidecar::dir::Policy::Repair).map_err(|r| r.to_string()).map(drop);
         repair(&self.s.data.join("agents")).and_then(|()| repair(&dir)).map_err(|e| format!("the instance directory: {e}"))?;
         self.at("lock", action);
-        let turn = self.hands.turn(agent);
-        match self.hands.try_lock(agent, &dir) {
-            Tried::Taken(l) => Ok(Some((turn, l))),
-            Tried::Ours => Err("the lock is kept for a spawn of this agent".into()),
-            Tried::Failed(e) => Err(format!("the instance lock: {e}")),
-            Tried::Held => {
-                tracing::info!(agent = %agent, action = %action, "the instance lock is held: the execution is put aside for it");
-                let rx = self.hands.aside(turn, dir);
-                let Ok(l) = rx.recv() else { return Err("the wait for the instance lock ended without it".into()) };
-                if !wanted() {
-                    return Ok(None);
+        loop {
+            let mut turn = self.hands.turn(agent);
+            match turn.try_lock(&dir) {
+                Tried::Taken => return Ok(Some(turn)),
+                Tried::Failed(e) => return Err(format!("the instance lock: {e}")),
+                Tried::Held { .. } => {
+                    tracing::info!(agent = %agent, action = %action, "the instance lock is held: the execution is put aside for it");
+                    if self.hands.aside(turn, dir.clone()).recv().is_err() {
+                        return Err("the wait for the instance lock ended without it".into());
+                    }
+                    if !wanted() {
+                        return Ok(None);
+                    }
                 }
-                let turn = self.hands.turn(agent);
-                Ok(Some((turn, l)))
             }
         }
     }
@@ -257,7 +256,7 @@ impl Exec {
         add(&mut o, now);
         o.unverifiable.extend(m.later.iter().cloned());
         o.incomplete.push(INTERRUPTED.to_string());
-        self.record()?.issued(&m.action.0, m.generation, &outcome_json(&o, false)?)?;
+        self.record()?.issued(&m.action.0, &outcome_json(&o, false)?)?;
         m.written = true;
         self.at("issued", m.action);
         Ok(())
@@ -267,13 +266,13 @@ impl Exec {
     /// and no worker of it running (one that runs is not asked again: its end comes), done now
     /// with the outcome written beside its mark, nothing read or sent; `accepted`: none, it is
     /// carried out.
-    fn answered(&self, action: &ActionId, generation: u32, rec: &Rec) -> Result<Option<(CloseOutcome, bool)>, String> {
+    fn answered(&self, action: &ActionId, rec: &Rec) -> Result<Option<(CloseOutcome, bool)>, String> {
         let kept = || kept_outcome(rec.outcome.as_deref().unwrap_or_default()).map(Some);
         match rec.stage {
             Stage::Accepted => Ok(None),
             Stage::Done => kept(),
             Stage::Issued => {
-                self.record()?.interrupted(&action.0, generation)?;
+                self.record()?.interrupted(&action.0)?;
                 tracing::warn!(action = %action, "{INTERRUPTED}: ended with the outcome written beside its mark; nothing is sent");
                 kept()
             }
@@ -285,15 +284,14 @@ impl Exec {
 /// decided so far (`out`) and the entries not decided yet (`later`, each "interrupted").
 struct Mark<'a> {
     action: &'a ActionId,
-    generation: u32,
     written: bool,
     out: CloseOutcome,
     later: Vec<Process>,
 }
 
 impl<'a> Mark<'a> {
-    fn new(action: &'a ActionId, generation: u32) -> Mark<'a> {
-        Mark { action, generation, written: false, out: CloseOutcome::default(), later: Vec::new() }
+    fn new(action: &'a ActionId) -> Mark<'a> {
+        Mark { action, written: false, out: CloseOutcome::default(), later: Vec::new() }
     }
 }
 
@@ -350,7 +348,7 @@ impl Exec {
     }
 
     /// One scan of what `by` names, the mark written, then the sequence.
-    fn sweep(&self, table: &dyn Table, generation: u32, action: &ActionId, by: By) -> Result<CloseOutcome, String> {
+    fn sweep(&self, table: &dyn Table, action: &ActionId, by: By) -> Result<CloseOutcome, String> {
         let look = look(&self.s, by.markers, by.second, by.sessions);
         let mut set = if look.markers.is_empty() && look.second.is_none() && look.sessions.is_empty() {
             Set::recorded(table, look, Vec::new())
@@ -360,12 +358,12 @@ impl Exec {
         for i in by.incomplete {
             set.incomplete.push(i);
         }
-        self.issue(&mut Mark::new(action, generation), set.interrupted(INTERRUPTED_ENTRY))?;
+        self.issue(&mut Mark::new(action), set.interrupted(INTERRUPTED_ENTRY))?;
         Ok(self.end(table, action, std::slice::from_mut(&mut set)))
     }
 
-    fn done(&self, id: &str, generation: u32, outcome: &CloseOutcome, superseded: bool) -> Result<(), String> {
-        self.record()?.done(id, generation, &outcome_json(outcome, superseded)?)
+    fn done(&self, id: &str, outcome: &CloseOutcome, superseded: bool) -> Result<(), String> {
+        self.record()?.done(id, &outcome_json(outcome, superseded)?)
     }
 }
 
@@ -376,15 +374,16 @@ fn outcome_json(outcome: &CloseOutcome, superseded: bool) -> Result<String, Stri
     Ok(v.to_string())
 }
 
-/// The agent and the generation the record of a marker sweep or a launch names (`kind`): the
-/// action is its record's, never the request's.
-fn named(text: &str, kind: &str) -> Result<(AgentId, u32), String> {
-    let bad = || "the record's target cannot be read".to_string();
-    let v: Value = serde_json::from_str(text).map_err(|_| bad())?;
-    let t = v.get(kind).ok_or_else(bad)?;
-    let agent = t.get("agent").and_then(Value::as_str).and_then(|a| AgentId::parse(a).ok()).ok_or_else(bad)?;
-    let generation = t.get("generation").and_then(Value::as_u64).and_then(|g| u32::try_from(g).ok()).ok_or_else(bad)?;
-    Ok((agent, generation))
+/// The action a record is (B4): its kind, generation, agent and entries, whatever a later
+/// request names.
+fn recorded(rec: &Rec) -> Result<SweepTarget, String> {
+    let agent = || rec.agent.clone().ok_or_else(|| "the record names no agent".to_string());
+    match rec.kind.as_str() {
+        "marker" => Ok(SweepTarget::Marker { agent: agent()?, generation: rec.generation }),
+        "launch" => Ok(SweepTarget::Before { agent: agent()?, generation: rec.generation }),
+        "processes" => target_of(&rec.target).map(SweepTarget::Processes),
+        other => Err(format!("an action's kind {other:?} is none this daemon writes")),
+    }
 }
 
 /// An outcome the record kept: the outcome, and whether it was superseded.
@@ -397,60 +396,75 @@ fn kept_outcome(text: &str) -> Result<(CloseOutcome, bool), String> {
 
 impl Exec {
     /// A sweep asked (runtime.md 12.8): one execution per action id, its end the one `Swept`.
-    /// One running already starts nothing: its end comes. For `Before`, the generation is not
-    /// started from here (2.2), and the launch's deadline is written now, when it is first
-    /// asked (2.7).
-    pub fn ask(self: &Arc<Exec>, action: &ActionId, target: &SweepTarget) {
-        let of = match target {
-            SweepTarget::Marker { agent, generation } | SweepTarget::Before { agent, generation } => Some((agent.clone(), *generation)),
-            SweepTarget::Processes(_) => None,
-        };
+    /// One running already starts nothing: its end comes. **The record is the action** (B4): it
+    /// is found by the id alone, before anything else, and what the request names only makes
+    /// one that is not there; a request that names another kind, generation, agent or entries
+    /// is answered from the record. The `Swept`'s agent and generation and, for `Before`, the
+    /// generation not started from here (2.2) are the record's.
+    pub fn ask(self: &Arc<Exec>, action: &ActionId, asked: &SweepTarget) {
         if !guard(&self.running).insert(action.0.clone()) {
             return;
         }
-        let g = Guard {
+        let mut g = Guard {
             queue: self.queue.clone(),
             running: Arc::clone(&self.running),
-            of,
+            of: None,
             action: action.clone(),
             ended: false,
             #[cfg(feature = "stand-in")]
             tap: guard(&self.gates).sweep_at.clone(),
         };
-        if let SweepTarget::Before { agent, generation } = target {
-            self.hands.asked(agent, *generation);
-            if let Err(why) = self.accept_launch(agent, *generation, action) {
-                return g.fail(why);
-            }
+        let (rec, target) = match self.accept(action, asked).and_then(|rec| recorded(&rec).map(|t| (rec, t))) {
+            Ok(found) => found,
+            Err(why) => return g.fail(why),
+        };
+        if let SweepTarget::Marker { agent, generation } | SweepTarget::Before { agent, generation } = &target {
+            g.of = Some((agent.clone(), *generation));
         }
-        let (me, action, target) = (Arc::clone(self), action.clone(), target.clone());
+        if let SweepTarget::Before { agent, generation } = &target {
+            self.hands.asked(agent, *generation);
+        }
+        let (me, action) = (Arc::clone(self), action.clone());
         #[cfg(feature = "stand-in")]
         if guard(&self.gates).no_thread {
             return drop(g);
         }
         // The guard goes with the closure: a thread that cannot start drops it, `failed`.
-        let started = super::helper("sidecar-sweep", move || me.run(&action, &target, g));
+        let started = super::helper("sidecar-sweep", move || me.run(&action, &rec, &target, g));
         if let Err(e) = started {
             tracing::error!(error = %e, "a sweep's worker cannot start");
         }
     }
 
-    /// The launch's record, made with its deadline when it has none (2.7: asked again, the
-    /// record keeps the time it has).
-    fn accept_launch(&self, agent: &AgentId, generation: u32, action: &ActionId) -> Result<(), String> {
-        let boot = workriver_sidecar::process::boot().map_err(|e| format!("the boot cannot be read: {e}"))?;
-        let at = clock()? + self.s.bounds.launch.as_nanos() as u64;
-        let target = json!({"before": {"agent": agent.as_str(), "generation": generation}}).to_string();
-        self.record()?.accept(&action.0, generation, "launch", &target, agent, Some(&Deadline { boot, at }))?;
-        Ok(())
+    /// The record of `action`, found by its id; made from `asked` when there is none (a launch
+    /// with its deadline, 2.7: asked again, the record keeps the time it has).
+    fn accept(&self, action: &ActionId, asked: &SweepTarget) -> Result<Rec, String> {
+        let record = self.record()?;
+        if let Some(rec) = record.read(&action.0)? {
+            return Ok(rec);
+        }
+        let (kind, generation, target, agent, deadline) = match asked {
+            SweepTarget::Marker { agent, generation } => ("marker", *generation, json!({"marker": {"agent": agent.as_str(), "generation": generation}}), Some(agent), None),
+            SweepTarget::Before { agent, generation } => {
+                let boot = workriver_sidecar::process::boot().map_err(|e| format!("the boot cannot be read: {e}"))?;
+                let at = clock()? + self.s.bounds.launch.as_nanos() as u64;
+                ("launch", *generation, json!({"before": {"agent": agent.as_str(), "generation": generation}}), Some(agent), Some(Deadline { boot, at }))
+            }
+            SweepTarget::Processes(entries) => ("processes", 0, Value::Array(entries.iter().map(entry_json).collect()), None, None),
+        };
+        record.accept(&action.0, kind, generation, &target.to_string(), agent, deadline.as_ref())
     }
 
-    fn run(&self, action: &ActionId, target: &SweepTarget, g: Guard) {
-        let r = match target {
-            SweepTarget::Before { generation, .. } => self.before(action, *generation),
-            SweepTarget::Marker { agent, generation } => self.marker(action, agent, *generation),
-            SweepTarget::Processes(entries) => self.processes(action, entries),
-        };
+    /// The execution of the action its record is: answered from the record, or carried out.
+    fn run(&self, action: &ActionId, rec: &Rec, target: &SweepTarget, g: Guard) {
+        let r = self.answered(action, rec).and_then(|answer| match (answer, target) {
+            // A spawn only with the lock kept since this sweep (B3): with none, as superseded.
+            (Some((outcome, superseded)), SweepTarget::Before { agent, generation }) => Ok((outcome, superseded || !self.hands.keeps(agent, *generation))),
+            (Some(answer), _) => Ok(answer),
+            (None, SweepTarget::Before { agent, generation }) => self.before(action, agent, *generation),
+            (None, SweepTarget::Marker { agent, generation }) => self.marker(action, agent, *generation),
+            (None, SweepTarget::Processes(entries)) => self.processes(action, entries),
+        });
         match r {
             Ok((outcome, superseded)) => g.end(outcome, superseded),
             Err(why) => g.fail(why),
@@ -461,56 +475,42 @@ impl Exec {
     /// generation below it, the lock taken and **kept for the spawn** (B3). Put aside while
     /// a sidecar holds the lock; a launch told off meanwhile ends there, superseded. With the
     /// lock, a fence at or above `g` is a start since: nothing is sent, superseded.
-    pub(super) fn before(&self, action: &ActionId, g: u32) -> Result<(CloseOutcome, bool), String> {
-        let rec = self.record()?.read(&action.0, g)?.ok_or("the launch's record is not there")?;
-        let (agent, g) = named(&rec.target, "before")?;
-        if let Some((outcome, superseded)) = self.answered(action, g, &rec)? {
-            // A spawn only with the lock kept since this sweep (B3): with none, as superseded.
-            return Ok((outcome, superseded || !self.hands.keeps(&agent, g)));
-        }
-        let wanted = || !self.hands.is_told_off(&agent, g);
-        let Some((turn, lock)) = self.hand(&agent, action, &wanted)? else {
+    fn before(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
+        let wanted = || !self.hands.is_told_off(agent, g);
+        let Some(turn) = self.hand(agent, action, &wanted)? else {
             return Ok((CloseOutcome::default(), true));
         };
         if !wanted() {
             return Ok((CloseOutcome::default(), true));
         }
-        let fence = self.fence(&agent)?;
+        let fence = self.fence(agent)?;
         if fence >= g {
-            self.done(&action.0, g, &CloseOutcome::default(), true)?;
+            self.done(&action.0, &CloseOutcome::default(), true)?;
             return Ok((CloseOutcome::default(), true));
         }
         let mut by = By::default();
         for h in 1..g {
-            self.by_generation(&agent, h, h == fence, &mut by)?;
+            self.by_generation(agent, h, h == fence, &mut by)?;
         }
-        let outcome = self.sweep(&*self.table(), g, action, by)?;
-        self.done(&action.0, g, &outcome, false)?;
-        if !wanted() {
-            // Told off while it ran: the lock goes, nothing is kept.
-            return Ok((outcome, false));
-        }
-        turn.keep(g, lock);
+        let outcome = self.sweep(&*self.table(), action, by)?;
+        self.done(&action.0, &outcome, false)?;
+        self.at("keep", action);
+        // Told off while it ran: nothing is kept, the turn and its lock go (one operation).
+        turn.keep(g);
         Ok((outcome, false))
     }
 
     /// The marker sweep of a dead generation `g`'s close (6.4): its exact marker; with the lock
     /// and the fence `g`, its session's second marker and its recorded commands' sessions.
     fn marker(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
-        let target = json!({"marker": {"agent": agent.as_str(), "generation": g}}).to_string();
-        let rec = self.record()?.accept(&action.0, g, "marker", &target, agent, None)?;
-        let (agent, g) = named(&rec.target, "marker")?;
-        if let Some(answer) = self.answered(action, g, &rec)? {
-            return Ok(answer);
-        }
-        let Some((_turn, _lock)) = self.hand(&agent, action, &|| true)? else {
+        let Some(_turn) = self.hand(agent, action, &|| true)? else {
             return Ok((CloseOutcome::default(), true));
         };
-        let fence = self.fence(&agent)?;
+        let fence = self.fence(agent)?;
         let mut by = By::default();
-        self.by_generation(&agent, g, fence == g, &mut by)?;
-        let outcome = self.sweep(&*self.table(), g, action, by)?;
-        self.done(&action.0, g, &outcome, false)?;
+        self.by_generation(agent, g, fence == g, &mut by)?;
+        let outcome = self.sweep(&*self.table(), action, by)?;
+        self.done(&action.0, &outcome, false)?;
         Ok((outcome, false))
     }
 }
@@ -587,9 +587,6 @@ fn generation_of(value: &str) -> Option<u32> {
     value.split('/').nth(1)?.parse().ok()
 }
 
-/// The one listing an execution reads, shared by its entries (A2); why not, when it failed.
-type Rows = Result<Vec<Row>, String>;
-
 /// One outcome added to another.
 fn add(out: &mut CloseOutcome, o: CloseOutcome) {
     out.ended.extend(o.ended);
@@ -608,7 +605,7 @@ impl Exec {
     /// as every entry already taken is, by the admission's one check on the execution's one
     /// listing (`rows`, [`Set::recorded_on`]), a chain stopping at `stops`. With `why`: shown,
     /// never signalled.
-    fn entry_set(&self, table: &dyn Table, rows: &Rows, e: &Entry, stops: &[u32], why: Option<String>) -> Set {
+    fn entry_set(&self, table: &dyn Table, rows: &Index, e: &Entry, stops: &[u32], why: Option<String>) -> Set {
         let id = Identity { pid: e.pid, start: e.start, boot: e.boot.clone() };
         let (tie, markers, second) = match &e.found {
             Found::Marker(m) => match m.split_once('=') {
@@ -638,7 +635,7 @@ impl Exec {
     }
 
     /// Every entry of `mine` shown and not signalled, with why: nothing is sent or marked.
-    fn none_of(&self, table: &dyn Table, rows: &Rows, mine: &[&Entry], why: &str) -> CloseOutcome {
+    fn none_of(&self, table: &dyn Table, rows: &Index, mine: &[&Entry], why: &str) -> CloseOutcome {
         let mut out = CloseOutcome::default();
         for e in mine {
             add(&mut out, self.entry_set(table, rows, e, &[], Some(why.to_string())).outcome(table));
@@ -650,29 +647,17 @@ impl Exec {
     /// each one's lock let go before the next is taken. Each is ended only by what it was
     /// listed as. **The entries are the record's** (B4): the request's make a record that is
     /// not there, and nothing more.
-    fn processes(&self, action: &ActionId, entries: &[Entry]) -> Result<(CloseOutcome, bool), String> {
-        let rec = match self.record()?.read(&action.0, 0)? {
-            Some(rec) => rec,
-            None => {
-                let Some(first) = entries.first() else { return Ok((CloseOutcome::default(), false)) };
-                let target = Value::Array(entries.iter().map(entry_json).collect()).to_string();
-                self.record()?.accept(&action.0, 0, "processes", &target, &first.agent, None)?
-            }
-        };
-        if let Some(answer) = self.answered(action, 0, &rec)? {
-            return Ok(answer);
-        }
-        let recorded = target_of(&rec.target)?;
+    fn processes(&self, action: &ActionId, recorded: &[Entry]) -> Result<(CloseOutcome, bool), String> {
         let mut agents: Vec<&AgentId> = Vec::new();
-        for e in &recorded {
+        for e in recorded {
             if !agents.contains(&&e.agent) {
                 agents.push(&e.agent);
             }
         }
         let table = self.table();
-        // One listing for the whole execution, shared by its entries (A2).
-        let rows = table.list(None).map_err(|e| e.to_string());
-        let mut m = Mark::new(action, 0);
+        // One listing for the whole execution, indexed once, shared by its entries (A2).
+        let rows = index(table.list(None).map_err(|e| e.to_string()));
+        let mut m = Mark::new(action);
         m.later = recorded.iter().map(|e| unverifiable(e, INTERRUPTED_ENTRY)).collect();
         for agent in agents {
             let mine: Vec<&Entry> = recorded.iter().filter(|e| &e.agent == agent).collect();
@@ -680,12 +665,12 @@ impl Exec {
             let o = self.of_agent(&*table, &rows, &mut m, agent, &mine)?;
             add(&mut m.out, o);
         }
-        self.done(&action.0, 0, &m.out, false)?;
+        self.done(&action.0, &m.out, false)?;
         Ok((m.out, false))
     }
 
     /// The entries of one agent, decided now, then carried.
-    fn of_agent(&self, table: &dyn Table, rows: &Rows, m: &mut Mark, agent: &AgentId, mine: &[&Entry]) -> Result<CloseOutcome, String> {
+    fn of_agent(&self, table: &dyn Table, rows: &Index, m: &mut Mark, agent: &AgentId, mine: &[&Entry]) -> Result<CloseOutcome, String> {
         // A generation listed as running, or the lock's holder itself in the order: the lock
         // comes only by ending its holder, 6.4's sequence (B1), never by waiting for it.
         if mine.iter().any(|e| e.listed == ListedAs::Generation || e.sidecar) {
@@ -697,13 +682,16 @@ impl Exec {
         let free = |e: &Entry| e.listed == ListedAs::Leftover && matches!(&e.found, Found::Marker(m) if m.split_once('=').and_then(|(_, v)| generation_of(v)).is_some_and(|g| fence_now.as_ref().is_ok_and(|f| *f != g)));
         let (no_lock, with_lock): (Vec<&Entry>, Vec<&Entry>) = mine.iter().copied().partition(|e| free(e));
         let held = if with_lock.is_empty() { None } else { self.hand(agent, m.action, &|| true)? };
-        let turn = if held.is_none() { Some(self.hands.turn(agent)) } else { None };
+        let turn = match held {
+            Some(turn) => turn,
+            None => self.hands.turn(agent),
+        };
         let mut sets: Vec<Set> = no_lock.iter().map(|e| self.entry_set(table, rows, e, &[], None)).collect();
         if !with_lock.is_empty() {
-            let (fence, why_all) = match (&held, self.fence(agent)) {
-                (None, _) => (None, Some("the agent's lock was not had".to_string())),
-                (Some(_), Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
-                (Some(_), Ok(f)) => (Some(f), None),
+            let (fence, why_all) = match (turn.locked(), self.fence(agent)) {
+                (false, _) => (None, Some("the agent's lock was not had".to_string())),
+                (true, Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
+                (true, Ok(f)) => (Some(f), None),
             };
             for e in with_lock {
                 let lock_bound = matches!(e.listed, ListedAs::LeftoverBySecond | ListedAs::HarnessLeft);
@@ -717,11 +705,7 @@ impl Exec {
             }
         }
         let o = self.carry(table, m, sets);
-        // The lock before the turn: while the turn is held, nothing reads the lock as a stranger's.
-        if let Some((turn, lock)) = held {
-            drop(lock);
-            drop(turn);
-        }
+        // The turn's end lets its lock go in the same operation.
         drop(turn);
         o
     }
@@ -748,18 +732,15 @@ impl Exec {
     /// close's forced end: KILL to it, read again; still held 3 s later, what is not settled is
     /// `unverifiable`. (4) With the lock, the fence, then each entry left checked again. The
     /// mark is written before the first of these signals.
-    fn not_answering(&self, table: &dyn Table, rows: &Rows, m: &mut Mark, agent: &AgentId, mine: &[&Entry]) -> Result<CloseOutcome, String> {
+    fn not_answering(&self, table: &dyn Table, rows: &Index, m: &mut Mark, agent: &AgentId, mine: &[&Entry]) -> Result<CloseOutcome, String> {
         let dir = self.s.data.join("agents").join(agent.as_str());
         let mut out = CloseOutcome::default();
-        let turn = self.hands.turn(agent);
-        let mut lock = match self.hands.try_lock(agent, &dir) {
-            Tried::Taken(l) => Some(l),
-            Tried::Held => None,
-            Tried::Ours => return Ok(self.none_of(table, rows, mine, "the lock is kept for a spawn of this agent")),
-            Tried::Failed(e) => return Ok(self.none_of(table, rows, mine, &format!("the instance lock: {e}"))),
-        };
+        let mut turn = self.hands.turn(agent);
+        if let Tried::Failed(e) = turn.try_lock(&dir) {
+            return Ok(self.none_of(table, rows, mine, &format!("the instance lock: {e}")));
+        }
         let mut sidecar_settled = None;
-        if lock.is_none() {
+        if !turn.locked() {
             let Some(marked) = mine.iter().find(|e| e.sidecar) else {
                 return Ok(self.none_of(table, rows, mine, "sidecar not identified: the list marked no entry as the sidecar"));
             };
@@ -778,24 +759,25 @@ impl Exec {
                 return Ok(self.none_of(table, rows, mine, &format!("sidecar not identified: {why}")));
             }
             let mut set = self.entry_set(table, rows, marked, &[marked.pid], None);
-            // What this sequence may signal, the sidecar and every entry after it.
-            self.issue(m, CloseOutcome { unverifiable: mine.iter().map(|e| unverifiable(e, INTERRUPTED_ENTRY)).collect(), ..CloseOutcome::default() })?;
+            // The mark is made of what is decided: the sidecar's entry as its set decided it;
+            // the others of this agent are not decided yet.
+            m.later.extend(mine.iter().filter(|e| e.pid != marked.pid).map(|e| unverifiable(e, INTERRUPTED_ENTRY)));
+            self.issue(m, set.interrupted(INTERRUPTED_ENTRY))?;
             set.signal(table, libc::SIGTERM);
-            lock = self.free_within(agent, &dir, self.s.bounds.young + Duration::from_secs(1));
-            if lock.is_none() {
+            if !self.free_within(&mut turn, &dir, self.s.bounds.young + Duration::from_secs(1)) {
                 if agrees(marked).is_ok() {
                     set.signal(table, libc::SIGKILL);
                 }
-                lock = self.free_within(agent, &dir, AFTER_KILL);
+                self.free_within(&mut turn, &dir, AFTER_KILL);
             }
             sidecar_settled = Some(marked.pid);
             add(&mut out, set.outcome(table));
         }
         let rest: Vec<&Entry> = mine.iter().copied().filter(|e| Some(e.pid) != sidecar_settled).collect();
-        let (fence, why_all) = match (&lock, self.fence(agent)) {
-            (None, _) => (None, Some("its sidecar still holds the agent".to_string())),
-            (Some(_), Ok(f)) => (Some(f), None),
-            (Some(_), Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
+        let (fence, why_all) = match (turn.locked(), self.fence(agent)) {
+            (false, _) => (None, Some("its sidecar still holds the agent".to_string())),
+            (true, Ok(f)) => (Some(f), None),
+            (true, Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
         };
         let mut sets = Vec::new();
         for e in rest {
@@ -808,20 +790,21 @@ impl Exec {
             sets.push(self.entry_set(table, rows, e, &[], why));
         }
         let o = self.carry(table, m, sets)?;
-        drop((lock, turn));
+        drop(turn);
         add(&mut out, o);
         Ok(out)
     }
 
-    /// The lock of `agent`, taken once it comes free within `d`; none if it does not.
-    fn free_within(&self, agent: &AgentId, dir: &std::path::Path, d: Duration) -> Option<Lock> {
+    /// The lock of the agent, taken by `turn` once it comes free within `d` (6.4's bounded
+    /// steps); whether it was.
+    fn free_within(&self, turn: &mut Turn, dir: &std::path::Path, d: Duration) -> bool {
         let by = Instant::now() + d;
         loop {
-            if let Tried::Taken(l) = self.hands.try_lock(agent, dir) {
-                return Some(l);
+            if let Tried::Taken = turn.try_lock(dir) {
+                return true;
             }
             if Instant::now() >= by {
-                return None;
+                return false;
             }
             std::thread::sleep(POLL);
         }
@@ -835,7 +818,7 @@ impl Exec {
         let d = match self.record()?.deadline(agent, generation)? {
             Some(d) => d,
             None => {
-                self.accept_launch(agent, generation, &ActionId::launch(agent, generation))?;
+                self.accept(&ActionId::launch(agent, generation), &SweepTarget::Before { agent: agent.clone(), generation })?;
                 self.record()?.deadline(agent, generation)?.ok_or("the launch's deadline is not there after it was written")?
             }
         };

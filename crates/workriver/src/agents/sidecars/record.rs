@@ -19,10 +19,13 @@ use crate::ids::AgentId;
 /// The record's file, in `<data>/agents/`.
 pub(super) const MACHINE_FILE: &str = "machine.sqlite";
 
+/// Beside the sidecar crate's table, keyed as one row per id (B4: an action's record is found
+/// by its id alone; a launch's id names its generation).
 const BESIDE: &str = "
-CREATE TABLE IF NOT EXISTS beside(id TEXT NOT NULL, generation INTEGER NOT NULL,
-    agent TEXT NOT NULL, boot TEXT, deadline INTEGER,
-    may_have_run INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(id, generation));
+CREATE UNIQUE INDEX IF NOT EXISTS action_id ON action(id);
+CREATE TABLE IF NOT EXISTS beside(id TEXT NOT NULL PRIMARY KEY,
+    agent TEXT, boot TEXT, deadline INTEGER,
+    may_have_run INTEGER NOT NULL DEFAULT 0);
 ";
 
 /// Where an execution's record stands.
@@ -36,11 +39,16 @@ pub(super) enum Stage {
     Done,
 }
 
-/// One execution's record as it was read.
+/// One execution's record as it was read: the action, whatever a later request names.
 #[derive(Clone, Debug)]
 pub(super) struct Rec {
     pub stage: Stage,
-    /// What it was first asked with (6.3: a list's entries whole): the action.
+    /// `marker`, `launch` or `processes`.
+    pub kind: String,
+    pub generation: u32,
+    /// The agent of a marker sweep or a launch; none for a list's sweep.
+    pub agent: Option<AgentId>,
+    /// What it was first asked with (6.3: a list's entries whole).
     pub target: String,
     /// `Done`: its outcome; `Issued`: the outcome it has if it is never heard of again.
     pub outcome: Option<String>,
@@ -91,42 +99,47 @@ impl Record {
         f(&mut c).map_err(sql)
     }
 
-    /// The execution `id` of `generation` asked for: its record made `accepted` when it has
-    /// none (with `deadline`, which a record that is there keeps as it is), and read.
-    pub fn accept(&self, id: &str, generation: u32, kind: &str, target: &str, agent: &AgentId, deadline: Option<&Deadline>) -> Result<Rec, String> {
+    /// The execution `id` asked for: its record made `accepted` when it has none (with what the
+    /// request names: kind, generation, target, agent, deadline), and read. A record that is
+    /// there is kept as it is: the request names nothing of it.
+    pub fn accept(&self, id: &str, kind: &str, generation: u32, target: &str, agent: Option<&AgentId>, deadline: Option<&Deadline>) -> Result<Rec, String> {
         self.with(|c| {
             let t = c.transaction()?;
-            t.execute(
+            let made = t.execute(
                 "INSERT OR IGNORE INTO action(id, generation, kind, target, state, at) VALUES (?1, ?2, ?3, ?4, 'accepted', ?5)",
                 params![id, generation, kind, target, now()],
             )?;
-            t.execute(
-                "INSERT OR IGNORE INTO beside(id, generation, agent, boot, deadline) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, generation, agent.as_str(), deadline.map(|d| d.boot.clone()), deadline.map(|d| d.at as i64)],
-            )?;
+            if made == 1 {
+                t.execute(
+                    "INSERT INTO beside(id, agent, boot, deadline) VALUES (?1, ?2, ?3, ?4)",
+                    params![id, agent.map(AgentId::as_str), deadline.map(|d| d.boot.clone()), deadline.map(|d| d.at as i64)],
+                )?;
+            }
             t.commit()
         })?;
-        self.read(id, generation)?.ok_or_else(|| format!("the record of {id} is not there after it was written"))
+        self.read(id)?.ok_or_else(|| format!("the record of {id} is not there after it was written"))
     }
 
-    /// The record of `id` of `generation`; none when there is none.
-    pub fn read(&self, id: &str, generation: u32) -> Result<Option<Rec>, String> {
+    /// The record of `id`; none when there is none.
+    pub fn read(&self, id: &str) -> Result<Option<Rec>, String> {
         let row = self.with(|c| {
             c.query_row(
-                "SELECT state, outcome, target FROM action WHERE id = ?1 AND generation = ?2",
-                params![id, generation],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)),
+                "SELECT a.state, a.outcome, a.target, a.kind, a.generation, b.agent FROM action a LEFT JOIN beside b ON b.id = a.id WHERE a.id = ?1",
+                params![id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, Option<String>>(5)?)),
             )
             .optional()
         })?;
-        let Some((s, outcome, target)) = row else { return Ok(None) };
-        Ok(Some(Rec { stage: stage(&s)?, target, outcome }))
+        let Some((s, outcome, target, kind, generation, agent)) = row else { return Ok(None) };
+        let generation = u32::try_from(generation).map_err(|_| format!("the record of {id} names generation {generation}"))?;
+        let agent = agent.map(|a| AgentId::parse(&a).map_err(|_| format!("the record of {id} names no agent that can be read"))).transpose()?;
+        Ok(Some(Rec { stage: stage(&s)?, kind, generation, agent, target, outcome }))
     }
 
     /// The mark, once, before the first signal (B4): `possibly_issued`, with `interrupted`,
     /// the outcome the execution has if its worker is never heard of again.
-    pub fn issued(&self, id: &str, generation: u32, interrupted: &str) -> Result<(), String> {
-        let n = self.with(|c| c.execute("UPDATE action SET state = 'possibly_issued', outcome = ?3, at = ?4 WHERE id = ?1 AND generation = ?2 AND state = 'accepted'", params![id, generation, interrupted, now()]))?;
+    pub fn issued(&self, id: &str, interrupted: &str) -> Result<(), String> {
+        let n = self.with(|c| c.execute("UPDATE action SET state = 'possibly_issued', outcome = ?2, at = ?3 WHERE id = ?1 AND state = 'accepted'", params![id, interrupted, now()]))?;
         if n != 1 {
             return Err(format!("the record of {id} is not accepted: it is not marked again"));
         }
@@ -135,16 +148,16 @@ impl Record {
 
     /// An execution marked and no worker of it running (B4): done, with the outcome written
     /// beside its mark. Nothing is read or sent.
-    pub fn interrupted(&self, id: &str, generation: u32) -> Result<(), String> {
-        let n = self.with(|c| c.execute("UPDATE action SET state = 'done', at = ?3 WHERE id = ?1 AND generation = ?2 AND state = 'possibly_issued'", params![id, generation, now()]))?;
+    pub fn interrupted(&self, id: &str) -> Result<(), String> {
+        let n = self.with(|c| c.execute("UPDATE action SET state = 'done', at = ?2 WHERE id = ?1 AND state = 'possibly_issued'", params![id, now()]))?;
         if n != 1 {
             return Err(format!("the record of {id} is not marked: it is not ended as interrupted"));
         }
         Ok(())
     }
 
-    pub fn done(&self, id: &str, generation: u32, outcome: &str) -> Result<(), String> {
-        let n = self.with(|c| c.execute("UPDATE action SET state = 'done', outcome = ?3, at = ?4 WHERE id = ?1 AND generation = ?2", params![id, generation, outcome, now()]))?;
+    pub fn done(&self, id: &str, outcome: &str) -> Result<(), String> {
+        let n = self.with(|c| c.execute("UPDATE action SET state = 'done', outcome = ?2, at = ?3 WHERE id = ?1", params![id, outcome, now()]))?;
         if n != 1 {
             return Err(format!("the record of {id} is not there to be done"));
         }
@@ -155,7 +168,7 @@ impl Record {
     /// before the child.
     pub fn mark(&self, agent: &AgentId, generation: u32) -> Result<(), String> {
         let id = ActionId::launch(agent, generation).0;
-        let n = self.with(|c| c.execute("UPDATE beside SET may_have_run = 1 WHERE id = ?1 AND generation = ?2", params![id, generation]))?;
+        let n = self.with(|c| c.execute("UPDATE beside SET may_have_run = 1 WHERE id = ?1", params![id]))?;
         if n != 1 {
             return Err(format!("no launch record of {agent} generation {generation} to mark"));
         }
@@ -166,7 +179,7 @@ impl Record {
     /// is marked.
     pub fn marked(&self, agent: &AgentId, generation: u32) -> Result<Option<bool>, String> {
         let id = ActionId::launch(agent, generation).0;
-        self.with(|c| c.query_row("SELECT may_have_run FROM beside WHERE id = ?1 AND generation = ?2", params![id, generation], |r| r.get::<_, i64>(0)).optional())
+        self.with(|c| c.query_row("SELECT may_have_run FROM beside WHERE id = ?1", params![id], |r| r.get::<_, i64>(0)).optional())
             .map(|m| m.map(|m| m != 0))
     }
 
@@ -181,7 +194,7 @@ impl Record {
     pub fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Deadline>, String> {
         let id = ActionId::launch(agent, generation).0;
         let row = self.with(|c| {
-            c.query_row("SELECT boot, deadline FROM beside WHERE id = ?1 AND generation = ?2", params![id, generation], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))).optional()
+            c.query_row("SELECT boot, deadline FROM beside WHERE id = ?1", params![id], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))).optional()
         })?;
         Ok(match row {
             Some((Some(boot), Some(at))) => Some(Deadline { boot, at: at as u64 }),

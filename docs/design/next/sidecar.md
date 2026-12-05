@@ -323,8 +323,8 @@ an agent's close is not accounted for and it has no binding:
 - A sidecar that is this daemon's child: its exit is the event (2.2).
 - A sidecar that is not (the daemon restarted): the runtime keeps one thread per such
   generation blocked in a wait for the instance lock. The wait returns when the holder is
-  gone; the thread gives the lock to the execution that was put aside for it (6.0, B6),
-  or with none releases it at once, and sends "the lock is free" for that agent
+  gone; the thread lets the lock go at once (it never uses it, never hands it on: 6.0,
+  B6), wakes the executions put aside for it, and sends "the lock is free" for that agent
   and generation through the one queue, as a child's exit is sent; the consumer observes.
   It is the one waiter of that agent's lock in the daemon, started by whatever found the
   lock held and needs it.
@@ -828,7 +828,9 @@ and nowhere else; the sentence here is then corrected to say so.
 
 The machine's own record, for a user's sweep and for the marker sweep of a dead
 generation (runtime.md 12.2), is `<data>/agents/machine.sqlite`, the same `action` table,
-written by the daemon's sweep alone.
+written by the daemon's sweep alone, **with one row per id** (a unique index on `id` beside
+the table's key): a daemon's action is found by its id alone, whatever generation a request
+names (6.0, B4); a launch's id names its generation.
 
 ### 4.2 The three states, and what is durable before what
 
@@ -1862,16 +1864,22 @@ descriptor does.
 4. **In the daemon, one execution at a time per agent, and one per action id; one worker
    ever passes an action's `possibly_issued`.** One asked for again while it runs starts
    nothing; its end comes. **The record (`machine.sqlite`) is the action**: the target it
-   was first asked with, its stage, and its outcome. It is read before the request: the
-   agent, the generation and the entries come from it, and the request's target only makes
-   a record that is not there. By its stage: `accepted`, nothing was sent, and whoever is
+   was first asked with, its stage, and its outcome. **It is found by its id alone** (one
+   row per id, the record's key), before anything else: its kind, generation, agent and
+   entries come from it, and the request's only make a record that is not there. **A
+   request that names another kind, generation, agent or entries than its record is
+   answered from the record**, never refused, the same for every kind: what the runtime
+   reports of it (the `Swept`'s agent and generation, the launch it holds as not started)
+   is the record's. Every asked id has a record, an empty list's too, so its receipt cannot
+   be replaced. By its stage: `accepted`, nothing was sent, and whoever is
    asked carries it out; `done`, it is answered from the record; `possibly_issued` with no
    worker of it running (the daemon stopped, a panic, the write of `done` failed), nothing
    is read or sent: it becomes `done` with the outcome written beside the mark, for good.
    **The mark is written once, before the first signal, with the outcome the action has if
-   its worker is never heard of again**: each entry it was about to signal `unverifiable`,
-   "interrupted: it may have been signalled"; each entry it had already decided not to
-   signal with its reason; and `incomplete`, "interrupted". Ending it is one update: no
+   its worker is never heard of again**, made of the decisions already taken: each entry it
+   was about to signal `unverifiable`, "interrupted: it may have been signalled"; each entry
+   it had already decided not to signal with its own reason; each entry not decided yet
+   (a later agent's of a list) "interrupted" as well; and `incomplete`, "interrupted". Ending it is one update: no
    table read, nothing parsed. Who still wants the effect asks under a new id, which reads
    the machine afresh. No instance of the daemon is recorded: the stage decides. **What the
    user sees of it**: after a daemon crash in the middle of a sweep, a process that ignores
@@ -1907,16 +1915,28 @@ descriptor does.
    exited delays its generation's sweep and does not cancel it. **One put aside holds
    nothing: not the lock, and not the agent's turn** (item 4 is for executions that
    act), so the force-end that would free the lock, a close, or a later claim is carried
-   out while it waits. At the lock's event the waiter's hold is given to the first of
-   those put aside that is still wanted, which reads its right again (its launch not
-   failed or told off, the fence); one no longer wanted ends there with nothing sent.
+   out while it waits. **The waiter's kernel wait obtains the lock only to let it go at
+   once**: it never uses it and never hands it on; it wakes every one put aside, and each
+   that is still wanted (its launch not failed or told off) asks for the agent's turn and
+   tries the lock in it, then reads its right again (the fence); one no longer wanted ends
+   there with nothing sent, and one that finds the lock held again (another took it first)
+   is put aside again. Who is first is the turn's, not the order of those put aside.
    Held by the runtime's own execution: the next one of that agent waits its turn. The consumer waits
-   for neither: `observe` tries; `kill` needs no lock for a child it holds. **Whatever of
-   the daemon holds the lock holds the agent's turn**, the look of 2.6 and 6.5 included: it
-   takes the turn without a wait (while an execution has it, the look is owed at that
-   turn's end), and lets the lock go before the turn. So a reader that finds the turn free
-   and the lock held has found a holder that is not the daemon's; the list never shows the
-   daemon's own look as "held, by nothing identified".
+   for neither: `observe` tries; `kill` needs no lock for a child it holds. **The daemon
+   uses an agent's lock only inside that agent's turn**, the look of 2.6 and 6.5
+   included: a turn takes it, holds it, and its end lets it go, or keeps it for a spawn
+   (item 3), in the one operation that ends the turn and reads whether the launch was told
+   off. **A turn is an execution's or a reader's** (a look, the list: one read, nothing
+   waited for in it): an execution waits for any turn; a reader waits for a reader's and
+   does not wait for an execution's (the look is owed at that turn's end; the list says
+   the daemon acts on the agent). So a reader that holds the turn and finds the lock held
+   has found a holder that is not the daemon's, but for one instant: the waiter's, between
+   its wait's return and its letting go, while it is said to run. **The list judges a
+   held lock as it is**: the sidecar the lock's file names, holding the lock's file, is
+   shown as the sidecar; a holder not identified while the lock's waiter runs is said as
+   the daemon acting on the agent, and only with no waiter running is it "held, by nothing
+   identified". The list never shows the daemon's own look, another list's read or the
+   waiter as "held, by nothing identified".
 7. **Every execution ends in exactly one event, whatever happened**, and one owner sees to
    it: what registers the action as running. A worker that could not be started, an
    error and a panic are three of its ends (`failed`: no `done` is written, and item 4
@@ -3057,7 +3077,7 @@ runtime's file.
 | 4 | `agents/sidecars/`, `workriver-sidecar`: `host/lock.rs` | **Born holding the lock** (B1): `spawn` takes the lock (or has it, commit 7), writes `launch.json`, and the child inherits that one descriptor beside its standard streams; the daemon's copy is closed after the start. The descriptor is marked to close at an exec from its opening, cleared in that child only, and closed in the daemon without an unlock. The sidecar checks that the descriptor is its directory's lock, locks it with the call it has, marks it again, **writes its identity into the lock's file**, and retries nothing. The two rows of `observe` that answered without a look go; the look says whether the lock's file names a live sidecar. **The merged test of a sidecar that gets the lock at a retry is replaced** by N1 and by the direct refusal of a second sidecar, which stays | B1; 2.2, 2.3, 2.6 |
 | 5 | `workriver-sidecar`: `adapter`, `core`, `host/tied.rs`, `host/ending.rs`, `testing` | `Adapter::second_marker(&self, session)`, none by default; the fake names `FAKE_SESSION`. **One path for every close**: the core asks for the end whatever became of the harness (never started, running, exited and held, reaped), and the host takes the snapshot with the ties that are certain then (6.1 step 3) and the daemon's identity. The ending machine holds the set and signals it at its two moments, one process a signal, with a new scan for the two markers at each; **no call signals a group any more**, in 2.8 and in a failed start as well. The outcome is the set's three lists and `incomplete`. The fake harness: the script `spawn` (below); **a resumed session is reported as the session it was asked to resume** (it reported a new one made from its pid) | A1, A2, A5; 6.1 |
 | 6 | `agents`: `sidecars/processes.rs`, one read in `mod.rs` | `Runtime::processes(second)`: one read of the table: every process whose marker has this directory's tag, and every one with a readable environment, no marker of ours, and one of the (variable, value) pairs asked for. `Agents::processes()` asks with the second markers of this machine's agents that have a session and groups by 6.3. **An entry is what a sweep will need of it**: pid, start, boot, the marker as `name=value`, as what it is listed, its agent, whether the lock's file names it as the sidecar, and the fence, read as one fact (6.3). The harness a dead sidecar left is an entry by `harness.json`. The runtime is made with one more function, (harness, session) to (variable, value): the adapters' table in the product (empty until N2.4), the fake's in the tests | 6.3; A4; B5 |
-| 7 | `agents`: `sidecars/hand.rs`, `sweep.rs`, `record.rs`; `runtime.rs`; `consumer.rs`; two reads in the sidecar crate's reader | **The hand** (rule B): per agent, the one place the daemon takes the lock, the lock's one waiter, the executions in their turn. **The sweep** for `Processes`, `Marker` and `Before`: registered as running by the function that owns its one `Swept` (a guard that reports `failed` if it is dropped without an end: a thread that could not be started, an error, a panic); the record `accepted` (the target it was first asked with, read before the request; with the launch's deadline, for `Before`), `possibly_issued` written once before the first signal with the outcome the action has if it is never heard of again, `done`; for a launch also `may_have_run`, written after `launch.json` and before the child; a record found `possibly_issued` with no worker running is `done` with that outcome, nothing sent. An execution put aside for the lock holds neither the lock nor the turn. TERM, up to 2 s, KILL, up to 3 s. `record.rs` is `<data>/agents/machine.sqlite`, the sidecar crate's `action` table by its schema text, with the agent, the deadline and the mark beside what that table has. The sequence for a generation that does not answer (6.4). After `Before` the runtime keeps the lock, answers `Observed::NotStarted`, and `spawn` uses it: a spawn only with the lock kept since that sweep (B3), so its end lets go only the turn that lock held; an interrupted `Before` keeps no lock and starts no spawn, as a superseded one. **The consumer**: its set of sweeps goes; every generation it may spawn, or that the runtime says was not started, gets `Before`, and its spawn at the `Swept` whose action names it, in the unit that already checks the row, a close and the team; `spawn` refuses a launch past its deadline, and the consumer's timer is asked with the time the runtime gives. **14.1.1's L4 counts the asks of `Marker` alone** (it counted every sweep call, and `Before` is one now) | B2 to B8; section 9; 2.7 |
+| 7 | `agents`: `sidecars/hand.rs`, `sweep.rs`, `record.rs`; `runtime.rs`; `consumer.rs`; two reads in the sidecar crate's reader | **The hand** (rule B): per agent, the one place the daemon takes the lock, inside a turn (an execution's or a reader's), the lock's one waiter (which lets the lock go at once and wakes those put aside), the executions in their turn. **The sweep** for `Processes`, `Marker` and `Before`: registered as running by the function that owns its one `Swept` (a guard that reports `failed` if it is dropped without an end: a thread that could not be started, an error, a panic); the record `accepted` (the target it was first asked with, found by its id alone and read before the request, which only makes a record that is not there; with the launch's deadline, for `Before`), `possibly_issued` written once before the first signal with the outcome the action has if it is never heard of again, `done`; for a launch also `may_have_run`, written after `launch.json` and before the child; a record found `possibly_issued` with no worker running is `done` with that outcome, nothing sent. An execution put aside for the lock holds neither the lock nor the turn. TERM, up to 2 s, KILL, up to 3 s. `record.rs` is `<data>/agents/machine.sqlite`, the sidecar crate's `action` table by its schema text, with the agent, the deadline and the mark beside what that table has. The sequence for a generation that does not answer (6.4). After `Before` the runtime keeps the lock, answers `Observed::NotStarted`, and `spawn` uses it: a spawn only with the lock kept since that sweep (B3), so its end lets go only the turn that lock held; an interrupted `Before` keeps no lock and starts no spawn, as a superseded one. **The consumer**: its set of sweeps goes; every generation it may spawn, or that the runtime says was not started, gets `Before`, and its spawn at the `Swept` whose action names it, in the unit that already checks the row, a close and the team; `spawn` refuses a launch past its deadline, and the consumer's timer is asked with the time the runtime gives. **14.1.1's L4 counts the asks of `Marker` alone** (it counted every sweep call, and `Before` is one now) | B2 to B8; section 9; 2.7 |
 | 8 | `agents/sidecars/mod.rs` (`observe`) | 6.5, under the lock and through commit 2's send; the two times join the runtime's bounds | 6.5; A1, A3; B1, B5 |
 
 **What is real, what is fake.** Real: every process, signal and kernel read; the sidecar

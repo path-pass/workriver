@@ -67,24 +67,32 @@ impl Sidecars {
     }
 
     /// What the directory of `agent` shows beside its fence: the sidecar its lock's file names
-    /// and that holds it; or, with its lock free (taken through the hand without a wait and let
-    /// go at once), the live harness `harness.json` names of the generation `launch.json`
+    /// and that holds it; or, with its lock free (taken in a reader's turn, without a wait, and
+    /// let go with it), the live harness `harness.json` names of the generation `launch.json`
     /// names, by the table's reading. **What it cannot read is said** in `incomplete`, never
     /// taken for nothing: a lock held by nothing identified, one that cannot be tried, an
-    /// execution of this runtime acting on the agent, a `harness.json` that cannot be read or
+    /// execution of this runtime acting on the agent (its turn, or a lock held by nothing
+    /// identified while the lock's waiter runs: its instant), a `harness.json` that cannot be read or
     /// is not whole, a harness whose running cannot be read. The harness is admitted after,
     /// with every entry ([`Ancestry`]).
     fn dir_seen(&self, agent: &AgentId, fence: Result<u32, String>, boot: &str, table: &dyn Table, incomplete: &mut Vec<String>) -> DirSeen {
         let dir = self.dir(agent);
         let mut seen = DirSeen { agent: agent.clone(), fence, sidecar: None, left: None };
-        match self.exec.hands.peek(agent, &dir) {
-            Tried::Ours => incomplete.push(format!("agent {agent}: an execution of the daemon acts on it: its lock and its harness were not read")),
+        const ACTS: &str = "an execution of the daemon acts on it: its lock and its harness were not read";
+        // A reader's turn: after another reader's; none while an execution has the agent.
+        let Some(mut turn) = self.exec.hands.read(agent, false) else {
+            incomplete.push(format!("agent {agent}: {ACTS}"));
+            return seen;
+        };
+        match turn.try_lock(&dir) {
             Tried::Failed(e) => incomplete.push(format!("agent {agent}: its instance lock cannot be tried: {e}")),
-            Tried::Held => match holding(&dir) {
+            Tried::Held { waiting } => match holding(&dir) {
                 Holding::Sidecar(id) => seen.sidecar = Some(id),
+                // The lock's waiter ran at the try: the holder may be its, for an instant.
+                Holding::Nothing(_) if waiting => incomplete.push(format!("agent {agent}: {ACTS}")),
                 Holding::Nothing(why) => incomplete.push(format!("agent {agent}: its instance lock is held, by nothing identified: {why}")),
             },
-            Tried::Taken(_held) => {
+            Tried::Taken => {
                 let h = match HarnessFile::read_checked(&dir) {
                     Ok(h) => h,
                     Err(why) => {

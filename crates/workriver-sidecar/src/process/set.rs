@@ -410,6 +410,15 @@ pub enum Against {
     Unknown(String),
 }
 
+/// One listing, indexed by pid once (A2: shared by an execution's sets, never rebuilt per
+/// entry); why not, when it failed.
+pub type Index = Result<HashMap<u32, Row>, String>;
+
+/// The index of one listing.
+pub fn index(rows: Result<Vec<Row>, String>) -> Index {
+    rows.map(|rows| rows.into_iter().map(|r| (r.pid, r)).collect())
+}
+
 fn against(by_pid: &HashMap<u32, Row>, r: &Row, named: &Result<Identity, String>, boot: &str, stops: &[u32]) -> Against {
     match named {
         Err(why) => Against::Unknown(format!("the daemon is not named: {why}")),
@@ -703,12 +712,12 @@ impl Set {
     /// boot cannot be, nothing compares and nothing is sent.
     pub fn recorded(table: &dyn Table, look: Look, entries: Vec<Kept>) -> Set {
         let rows = if entries.iter().any(|k| k.state == State::Open) { table.list(look.by).map_err(|e| e.to_string()) } else { Ok(Vec::new()) };
-        Set::recorded_on(table, look, entries, &rows)
+        Set::recorded_on(table, look, entries, &index(rows))
     }
 
-    /// [`Set::recorded`] on a listing the caller read once for all its sets (6.0, A2: one
-    /// listing per execution, shared by its entries).
-    pub fn recorded_on(table: &dyn Table, look: Look, entries: Vec<Kept>, rows: &Result<Vec<Row>, String>) -> Set {
+    /// [`Set::recorded`] on a listing the caller read and indexed once for all its sets (6.0,
+    /// A2: one listing per execution, shared by its entries, [`index`]).
+    pub fn recorded_on(table: &dyn Table, look: Look, entries: Vec<Kept>, rows: &Index) -> Set {
         let boot = match table.boot() {
             Ok(b) => b,
             Err(e) => {
@@ -723,10 +732,8 @@ impl Set {
             set.note(format!("the daemon's identity: {why}"));
         }
         let open = entries.iter().any(|k| k.state == State::Open);
-        let by_pid: HashMap<u32, Row> = match rows {
-            Ok(rows) => rows.iter().map(|r| (r.pid, r.clone())).collect(),
-            Err(_) => HashMap::new(),
-        };
+        let none = HashMap::new();
+        let by_pid = rows.as_ref().unwrap_or(&none);
         let unlisted = match rows {
             Err(e) if open => Some(format!("the processes cannot be listed: whether it stands under the daemon is not known: {e}")),
             _ => None,
@@ -743,7 +750,7 @@ impl Set {
                     let row = by_pid.get(&id.pid).filter(|r| r.start == id.start && id.boot == set.boot);
                     let against = match (&unlisted, row) {
                         (Some(why), _) => Against::Unknown(why.clone()),
-                        (None, Some(r)) => against(&by_pid, r, &set.named, &set.boot, &set.look.within),
+                        (None, Some(r)) => against(by_pid, r, &set.named, &set.boot, &set.look.within),
                         (None, None) => Against::Nothing,
                     };
                     let mut ties = ties.into_iter();

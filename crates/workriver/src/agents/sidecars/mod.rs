@@ -266,7 +266,8 @@ pub struct Gates {
     pub table: Option<Arc<dyn process::Table + Send + Sync>>,
     /// Called by a sweep's worker at a named point (`lock`: before it takes the agent's turn
     /// and lock; `issued`: after its record is `possibly_issued`, before its first signal;
-    /// `termed`: after the first TERM; `ended`: after the last wait, before `done`;
+    /// `termed`: after the first TERM; `ended`: after the last wait, before `done`; `keep`:
+    /// the sweep before a spawn, done, before its lock is kept;
     /// `launch_written` and `marked`: a spawn's, after its
     /// `launch.json` and after its record's mark; `swept:done` and `swept:failed`: as its
     /// `Swept` goes), with its action: a test holds or panics it there.
@@ -760,26 +761,22 @@ impl Runtime for Sidecars {
             Err(e) => return not_known(&format!("{}: {e}", dir.display())),
         }
         // An execution of this runtime has the agent's turn: the look comes again at its end.
-        let Some(_turn) = self.exec.hands.look_turn(agent) else {
+        let Some(mut turn) = self.exec.hands.look_turn(agent) else {
             fresh();
             return Observed::NotKnown;
         };
         // The look, in the agent's turn, whatever this runtime did: the lock is held from
-        // before `launch.json` (6.0, B1), so a sidecar it started is found by it.
-        let _held = match self.exec.hands.try_lock(agent, &dir) {
-            hand::Tried::Taken(l) => l,
-            hand::Tried::Ours => {
-                // Kept for a spawn with no turn: not this runtime's state; looked at again.
-                fresh();
-                self.look_again(agent, generation, Look::Uncertain);
-                return Observed::NotKnown;
-            }
-            hand::Tried::Held => {
+        // before `launch.json` (6.0, B1), so a sidecar it started is found by it. The turn
+        // holds the lock across the look.
+        match turn.try_lock(&dir) {
+            hand::Tried::Taken => {}
+            hand::Tried::Held { .. } => {
                 fresh();
                 match holding(&dir) {
                     Holding::Sidecar(id) => tracing::debug!(agent = %agent, generation, pid = id.pid, "the instance lock is held by its sidecar"),
                     Holding::Nothing(why) => tracing::info!(agent = %agent, generation, why, "the instance lock is held, by nothing identified"),
                 }
+                drop(turn);
                 // A child of this daemon that has not exited: its exit is the event (2.2).
                 // Anything else: the lock's one waiter.
                 if !lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) && !self.exec.hands.wait(agent, dir) {
@@ -789,7 +786,7 @@ impl Runtime for Sidecars {
                 return Observed::NotKnown;
             }
             hand::Tried::Failed(e) => return not_known(&e),
-        };
+        }
         let h = match HarnessFile::read_checked(&dir) {
             Ok(Some(h)) if h.generation == generation => h,
             Ok(_) => return dead(),
