@@ -336,7 +336,7 @@ pub struct Core {
     fenced: bool,
     /// The `closed` row, once written.
     closed_row: Option<(u64, CloseOutcome)>,
-    exited: bool,
+    exit_status: Option<i32>,
 }
 
 impl Core {
@@ -397,7 +397,7 @@ impl Core {
             budget: None,
             fenced: false,
             closed_row: None,
-            exited: false,
+            exit_status: None,
         };
         for a in loaded.actions {
             core.actions.insert(a.id, Act { kind: a.kind, target: a.target, state: a.state, outcome: a.outcome, seq: a.seq });
@@ -427,7 +427,7 @@ impl Core {
 
     /// Handles one input at time `at` (RFC 3339) and returns what follows, in order.
     pub fn step(&mut self, at: &str, input: Input) -> Vec<Effect> {
-        if self.exited {
+        if self.exit_status.is_some() {
             return Vec::new();
         }
         self.at = at.to_owned();
@@ -468,10 +468,6 @@ impl Core {
             Input::InputBroken { reason } => self.fact(crate::adapter::Fact::Failed { reason: format!("the harness's input is broken: {reason}") }),
             Input::Drained { taken } => {
                 self.taken = self.taken.max(taken.min(self.handed));
-                self.pump();
-                if self.exit_pending.is_some() && self.caught_up() {
-                    self.exit_now();
-                }
             }
             Input::Ended { reason, group, unlisted, left } => {
                 // The output's end: what the adapter still holds is given first.
@@ -493,7 +489,14 @@ impl Core {
         // after the commit of everything this input settled, whatever the input (3.3).
         self.commit();
         self.hello();
+        self.pump();
         self.take();
+        if self.exit_pending.is_some() && self.caught_up() {
+            self.exit_now();
+        }
+        if let Some(status) = self.exit_status {
+            self.effects.push(Effect::Exit(status));
+        }
         std::mem::take(&mut self.effects)
     }
 
@@ -581,7 +584,7 @@ impl Core {
 
     /// Commits the transaction under way, with the batched output rows before it, in `seq`
     /// order. Output rows alone wait for [`Core::flush`]: they are committed at most every
-    /// [`FLUSH`] (4.3). Then sends the notices the cursor has reached.
+    /// [`FLUSH`] (4.3).
     fn commit(&mut self) {
         if self.tx.is_empty() {
             return;
@@ -603,7 +606,6 @@ impl Core {
             self.committed = self.committed.max(last.seq);
         }
         self.effects.push(Effect::Commit(tx));
-        self.pump();
         if !self.head_set {
             self.head_set = true;
             self.effects.push(Effect::SetTimer(Timer::Head, HEAD));
@@ -654,7 +656,6 @@ impl Core {
         let key = reply_key(&frame);
         self.replies.retain(|r| reply_key(r) != key);
         self.replies.push(frame);
-        self.pump();
     }
 
     /// Hands the connection what its window has room for: every frame counts, whatever it is.
@@ -725,7 +726,7 @@ impl Core {
     /// The connection's `hello`, at the end of the step that made it, after that step's
     /// commit: it describes the file with all that input settled (3.3).
     fn hello(&mut self) {
-        if !std::mem::take(&mut self.hello_due) || self.exited {
+        if !std::mem::take(&mut self.hello_due) || self.exit_status.is_some() {
             return;
         }
         let up = self.harness == Harness::Up;
@@ -877,10 +878,6 @@ impl Core {
         self.link = Link::Bound { cursor: Some(cursor) };
         // The binding's first `take` follows its `owed` and `events` (sidecar.md 15.5).
         self.take_due = true;
-        self.pump();
-        if self.exit_pending.is_some() && self.caught_up() {
-            self.exit_now();
-        }
     }
 
     /// The situation a `take` states (delivery.md 3): free; the turn a stop can be carried out
@@ -907,7 +904,7 @@ impl Core {
     /// handed, so that the daemon reads the situation after what led to it.
     fn take(&mut self) {
         let Link::Bound { cursor: Some(cursor) } = self.link else { return };
-        if self.refused.is_some() || self.exited || self.exit_pending.is_some() || self.unacked() >= WINDOW {
+        if self.refused.is_some() || self.exit_status.is_some() || self.exit_pending.is_some() || self.unacked() >= WINDOW {
             return;
         }
         if self.notices.partition_point(|(s, _)| *s <= cursor) != self.notices.partition_point(|(s, _)| *s <= self.committed) {
@@ -1281,8 +1278,7 @@ impl Core {
         self.flush();
         let wait = self.budget.unwrap_or(EXIT_WAIT);
         if matches!(self.link, Link::Down) || self.caught_up() || wait.is_zero() {
-            self.exited = true;
-            self.effects.push(Effect::Exit(status));
+            self.exit_status = Some(status);
             return;
         }
         if self.exit_pending.is_none() {
@@ -1293,8 +1289,7 @@ impl Core {
 
     fn exit_now(&mut self) {
         if let Some(status) = self.exit_pending.take() {
-            self.exited = true;
-            self.effects.push(Effect::Exit(status));
+            self.exit_status = Some(status);
         }
     }
 
@@ -1307,10 +1302,7 @@ impl Core {
             }
             Timer::Head => {
                 self.head_set = false;
-                if matches!(self.link, Link::Bound { cursor: Some(_) }) && self.committed > self.head_sent {
-                    self.head_due = true;
-                    self.pump();
-                }
+                self.head_due = matches!(self.link, Link::Bound { cursor: Some(_) });
             }
             Timer::Exit => self.exit_now(),
             Timer::Request(seq) => self.limit(seq),

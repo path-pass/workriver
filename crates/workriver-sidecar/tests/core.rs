@@ -1916,6 +1916,17 @@ fn h4_hello_after_a_limit_passed_while_disconnected_comes_after_its_commit() {
 }
 
 #[test]
+fn head_timer_after_a_limit_reports_the_settlement() {
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = offers(&mut r, 5, None, Some(60_000));
+    r.later(std::time::Duration::from_secs(60));
+    let effects = r.step(Input::Timer(workriver_sidecar::core::Timer::Head));
+    let settled = rows_of(&r, false).into_iter().find(|x| x.kind == "settled" && x.body["request"] == seq).expect("settled at the limit").seq;
+    assert!(effects.iter().any(|e| matches!(e, Effect::Send(ToDaemon::Head { head }) if *head == settled)));
+}
+
+#[test]
 fn h5_no_limit_for_a_request_that_holds_and_a_late_timer_does_nothing() {
     // A limit on a request that holds: no timer, no `expires`.
     let mut r = Rig::new(1);

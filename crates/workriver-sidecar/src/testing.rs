@@ -420,8 +420,8 @@ impl Rig {
     }
 
     /// What is reported was made durable first (sidecar.md 3.3), checked of every input: in
-    /// one input's effects no commit follows a frame that reports the state (`hello`, `take`),
-    /// and `hello`'s `head` is the last `seq` committed before it.
+    /// one input's effects no commit follows a frame that reports the state (`hello`, `head`, `take`),
+    /// and each reported head is the last committed sequence.
     fn reported_after_durable(&mut self, effects: &[Effect]) {
         let mut reported = None;
         for (i, e) in effects.iter().enumerate() {
@@ -434,6 +434,10 @@ impl Rig {
                 }
                 Effect::Send(ToDaemon::Hello(h)) => {
                     assert_eq!(h.head, self.head, "hello's head is not the last seq committed before it: {effects:?}");
+                    reported = Some(i);
+                }
+                Effect::Send(ToDaemon::Head { head }) => {
+                    assert_eq!(*head, self.head, "head is not the last seq committed before it: {effects:?}");
                     reported = Some(i);
                 }
                 Effect::Send(ToDaemon::Take { .. }) => reported = Some(i),

@@ -319,6 +319,10 @@ const GUIDE_ROWS: &str = "SELECT seq, generation, turn, kind, at, body, NULL FRO
 /// names its session. Every row is read by the file's one reader ([`row_of`],
 /// [`notice_of`]): one that cannot be read says nothing of the guide, and fails nothing (B3).
 fn guide(conn: &Connection, session: &str) -> rusqlite::Result<Option<String>> {
+    guide_with(conn, session, |_, _| {})
+}
+
+fn guide_with(conn: &Connection, session: &str, mut observed: impl FnMut(&str, usize)) -> rusqlite::Result<Option<String>> {
     let text = |row: &Row, k: &str| row.body.get(k).and_then(Value::as_str).map(str::to_owned);
     let mut stmt = conn.prepare(GUIDE_ROWS)?;
     // The prompts confirmed, by generation and action, with the confirmation's `seq`; and of
@@ -330,6 +334,8 @@ fn guide(conn: &Connection, session: &str) -> rusqlite::Result<Option<String>> {
         match row.kind.as_str() {
             "launch" => {
                 let prompted = held.remove(&row.generation).map(|(_, g)| g);
+                confirmed.clear();
+                held.clear();
                 if text(&row, "session").as_deref() == Some(session)
                     && let Some(g) = prompted.or_else(|| text(&row, "guide"))
                 {
@@ -337,8 +343,9 @@ fn guide(conn: &Connection, session: &str) -> rusqlite::Result<Option<String>> {
                 }
             }
             "prompt" => {
-                if let (Some(action), Some(g)) = (text(&row, "action"), text(&row, "guide"))
+                if let Some(action) = text(&row, "action")
                     && let Some(at) = confirmed.remove(&(row.generation, action))
+                    && let Some(g) = text(&row, "guide")
                     && held.get(&row.generation).is_none_or(|(latest, _)| at > *latest)
                 {
                     held.insert(row.generation, (at, g));
@@ -351,6 +358,7 @@ fn guide(conn: &Connection, session: &str) -> rusqlite::Result<Option<String>> {
                 }
             }
         }
+        observed(&row.kind, confirmed.len());
     }
     Ok(None)
 }
@@ -821,6 +829,36 @@ mod tests {
         let got = guide(&conn, session).unwrap();
         unsafe { rusqlite::ffi::sqlite3_progress_handler(conn.handle(), 0, None, std::ptr::null_mut()) };
         (got, steps)
+    }
+
+    #[test]
+    fn guide_scan_releases_confirmations_at_the_prompt_and_launch() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        let insert = |generation: u32, kind: &str, body: Value| {
+            conn.execute("INSERT INTO event (generation, turn, kind, at, body) VALUES (?1, 0, ?2, 't', ?3)", params![generation, kind, body.to_string()]).unwrap();
+        };
+        let outcome = |action: &str| serde_json::json!({"action": action, "how": {"done": {"prompted": {"turn": 1}}}});
+        for generation in 1..=2 {
+            insert(generation, "launch", serde_json::json!({"session": "s"}));
+            for i in 0..500 {
+                let action = format!("prompt:m{i}/human");
+                insert(generation, "prompt", serde_json::json!({"action": action, "text": "x"}));
+                insert(generation, "outcome", outcome(&action));
+            }
+            insert(generation, "outcome", outcome("prompt:unmatched/human"));
+        }
+        let mut peak = 0;
+        let mut at_launch = Vec::new();
+        let got = guide_with(&conn, "absent", |kind, count| {
+            peak = peak.max(count);
+            if kind == "launch" {
+                at_launch.push(count);
+            }
+        })
+        .unwrap();
+        assert_eq!(got, None);
+        assert_eq!((peak, at_launch), (2, vec![0, 0]));
     }
 
     /// The guide is read for the question the core asks, the session it resumes, newest
