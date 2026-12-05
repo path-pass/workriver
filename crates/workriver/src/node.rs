@@ -264,7 +264,7 @@ impl Opened {
         };
         let addr = listener.local_addr()?;
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
-        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port()));
+        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), handle.clone(), instance.0, addr.port()));
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         server.spawn(crate::http::serve(listener, entry, rx));
         Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })

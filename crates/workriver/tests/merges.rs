@@ -11,7 +11,7 @@ use workriver::access::{Error, Role};
 use workriver::ids::{LineId, MergeRequestId, RepositoryId};
 use workriver::merges::{self, *};
 use workriver::projects::{self, Source};
-use workriver::work::{Delivery, Kind, NewTask};
+use workriver::work::{Delivery, Kind, NewLine, NewTask};
 use workriver_unit::Backend;
 
 fn not_allowed<T: std::fmt::Debug>(r: Result<T, Error>) {
@@ -125,6 +125,24 @@ fn a_request_needs_a_closed_line_that_names_a_repository() {
     invalid(w.merges().request(&t.tl, &plain, "", "a1"), "names no repository");
     let line = closed_line(&w, &t, &w.remote);
     invalid(w.merges().request(&t.tl, &line, "feat/x", " "), "candidate commit is empty");
+}
+
+#[test]
+fn t12_a_spike_is_never_requested_for_a_merge() {
+    let w = World::new();
+    let t = w.team("one");
+    let requests = || w.n.raw().query_row("SELECT COUNT(*) FROM merge_request", [], |r| r.get::<_, i64>(0)).unwrap();
+    // A spike line, closed: refused whatever branch the request names.
+    let spike = w.work().add_line(&t.tl, &t.intent, &NewLine { title: "try".into(), repository: Some(w.remote.clone()), branch: Some("spike/try".into()), ..NewLine::default() }).unwrap();
+    w.work().close_line(&t.tl, &spike, "measured").unwrap();
+    invalid(w.merges().request(&t.tl, &spike, "feat/try", "a1"), "spike");
+    invalid(w.merges().request(&t.tl, &spike, "spike/try", "a1"), "spike");
+    // A line of work, requested under a spike's branch: refused too.
+    let line = closed_line(&w, &t, &w.remote);
+    invalid(w.merges().request(&t.tl, &line, "spike/x", "a1"), "spike");
+    assert_eq!(requests(), 0, "no request is written");
+    w.merges().request(&t.tl, &line, "feat/x", "a1").unwrap();
+    assert_eq!(requests(), 1);
 }
 
 #[test]

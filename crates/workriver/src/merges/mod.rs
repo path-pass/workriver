@@ -127,8 +127,9 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     }
 
     /// T12 `merge request`: the teamlead; the team working; the line closed (so it has a
-    /// handoff) and naming a repository. Names one exact candidate commit; a line that moved
-    /// is a new request. Posts it to the manager in the intent's channel.
+    /// handoff) and naming a repository; never a spike (its line's branch or the one named).
+    /// Names one exact candidate commit; a line that moved is a new request. Posts it to the
+    /// manager in the intent's channel.
     pub fn request(&self, c: &Caller<'_, B>, line: &LineId, branch: &str, head_sha: &str) -> Result<MergeRequestId, Error> {
         let side = Side::Machine(self.here.me.clone());
         self.b.write(&side, |unit| {
@@ -148,6 +149,10 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             };
             nonempty("the branch", branch)?;
             nonempty("the candidate commit", head_sha)?;
+            // A spike is an experiment: never merged, by its line's branch or the one named.
+            if let Some(spike) = [l.branch.as_deref(), Some(branch)].into_iter().flatten().find(|b| work::is_spike(b)) {
+                return Err(Error::Invalid(format!("{row}: {spike} is a spike's branch; a spike is never merged").into()));
+            }
             let request = MergeRequest {
                 id: MergeRequestId::new(),
                 line: line.clone(),

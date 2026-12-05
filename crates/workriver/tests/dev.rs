@@ -639,6 +639,8 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("intent", "id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)"),
     ("message", "record_kind IS NOT 'todo'"),
     ("chat_order", "message_id NOT IN (SELECT id FROM message WHERE record_kind = 'todo')"),
+    // Each machine's harnesses, which a blind review's worker is made with (T6a).
+    ("machine_harness", "0"),
 ];
 
 /// A digest of each synced table's rows (and of each output file's tables, by agent) of a
@@ -719,7 +721,11 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
 
 /// The rows of `demo` seed 17 as the generator wrote them before it wrote to-dos (at
 /// 4a86edf): [`earlier_rows`]' digest of each table and output file, by this same function
-/// run on that tree.
+/// run on that tree. Pinned again once, for `message`, `chat_order` and `delivery`, when a
+/// blind review's worker came to be made by T6a's one unit: its "Assigned to you" message is
+/// written in the claim's unit, before the generator's own write of the worker's row, so the
+/// two such messages of this profile take another id from the run's stream; compared row by
+/// row with the generator before it, every other value of those three tables is the same.
 const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b76df-1027-7006-9c85-649b41efeb30/action", "5 9ad79003ad24aed70514d64485db0b3fca6ddeeea7e7eb94842d0ab56aaa3c92"),
     ("file/019b76df-1027-7006-9c85-649b41efeb30/event", "77 cd64947a31a9a10306555b09a89d016d17c5129dba7a0d53025edfbe64c898f7"),
@@ -743,10 +749,10 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("file/019b9164-84d9-7006-a657-dd100db356f6/event", "78 0e042a27726bb057bb46a450b7531077da6470f49c5c0da4468159ead531ca04"),
     ("file/019b9164-84d9-7006-a657-dd100db356f6/sqlite_sequence", "1 39316f6b0799356f0362ed3b91a12162892cd099cd645ac75e4f337382721785"),
     ("store/agent", "30 d76756860f3cb35d84c7681cd51bcdcb69353016b6b48bf05cada7f107f6421b"),
-    ("store/chat_order", "400 952112e363922ff1739dbd99f5e74690fd429ac9e21e5077121ff2968af7b406"),
+    ("store/chat_order", "400 2bf3ee312a152729a934d65db018dca1bcf6de681add2f46f45e6fa288908f60"),
     ("store/chat_read", "2 5546d4e50984ba0313e88ad9afa56facdbffb79652ab7e17ad78f0962f26af96"),
     ("store/counter", "3 1e16989375c0bd56cc8042530abe920052d15be6fff2487a056d7b9b140e13a4"),
-    ("store/delivery", "155 820a9363b888549361838c71f084d76a2e7f64b4bd1e5a39e679a9e539173e76"),
+    ("store/delivery", "155 8921c0d89788d8b59ce8c692a60fa3a9577e0f01e90414982e3c59df6374e193"),
     ("store/delivery_attempt", "0 b874ab03a84f31a14fd2b9edef5929b73af4db777eca364c575869bc60846564"),
     ("store/delivery_seen", "3 a12134cd203c0fbcf9eb48c2f2cdd8e00eb6abe69a77587c0426050c89b40817"),
     ("store/evidence", "16 b8eabb075570df113c87a174a3115b1bf8f8e33b0a906e8ea7d296c1787df362"),
@@ -759,7 +765,7 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/merge", "4 959c78dedb011cdd53913fa7a0c7a179695b57d07a4a51b455fae0c9292391af"),
     ("store/merge_request", "4 8f19b2038abc92d0d239f21744504f115f83bd49f2bdc771ec1e30729d6c5c7d"),
     ("store/merge_result", "4 476289c911696b625eb7d993d5709bc9c73943ce6083f459df9cea180056923b"),
-    ("store/message", "400 911807d755a4664200307fd5bf6da6930234b490a37e35b64453e9aef1a80075"),
+    ("store/message", "400 a767e341e63c58c430ded751a067dc36f452e6b36a98dad5e5520ba2861d28ec"),
     ("store/note", "0 df4d546d31418fc94545cdadce8fde450a536ebcd0027bd2b72171417fef7359"),
     ("store/project", "2 c15735a6a3fbf11ba4a81fc646d61a56162fdfe4a94e0f2028da893ec6b46d8b"),
     ("store/project_machine", "0 8ed4cff40eeddf5051e1a558568a1b17968d1fe993de0b3732ce6dc6f20065c7"),

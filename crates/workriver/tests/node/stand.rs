@@ -8,7 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use workriver::access::{AgentRef, Caller, Connection, Role};
 use workriver::agents::{self, Agent, AgentState, By};
 use workriver::delivery;
-use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use workriver::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
 use workriver::merges::Merges;
 use workriver::projects::{Here, Model};
 use workriver::work::{AgentFacts, Life, Work};
@@ -80,12 +80,6 @@ impl Node {
     /// Writes an agent's row, idle, through `agents::dev` (on another machine: as that
     /// machine's record would arrive), and returns it.
     pub fn put_agent(&self, role: Role, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId, model: &Model) -> AgentRef {
-        self.put_agent_for(role, project, intent, machine, model, None)
-    }
-
-    /// [`Self::put_agent`], made for blind review `blind` when it names one: a row names the
-    /// review it was made for from its first write, for its whole life.
-    fn put_agent_for(&self, role: Role, project: &ProjectId, intent: Option<&IntentId>, machine: &MachineId, model: &Model, blind: Option<&TaskId>) -> AgentRef {
         let a = super::agent(role, project, intent, machine);
         if machine == &self.me {
             // Its working directory, made here, so that a daemon that starts it again finds it
@@ -117,7 +111,7 @@ impl Node {
                 close_outcome: None,
                 start_error: None,
                 launch_try: None,
-                blind: blind.cloned(),
+                blind: None,
             };
             self.put_row(&row);
         } else {
@@ -130,7 +124,6 @@ impl Node {
                 Role::Teamlead => "teamlead",
                 Role::Worker => "worker",
             }, &a.id.as_str(), &model.harness.as_str(), &model.model.as_deref()];
-            assert!(blind.is_none(), "a blind worker is made on this machine");
             self.raw().execute(sql, args.as_slice()).unwrap();
         }
         a
@@ -144,12 +137,6 @@ impl Node {
     /// Writes an agent's row of this machine through `agents::dev`.
     pub fn put_row(&self, a: &Agent) {
         self.b.write(&Side::Machine(a.machine.clone()), |u| agents::dev::put_agent(self.b, u, a)).unwrap();
-    }
-
-    /// T6a's part that is `agents`': a worker's row made for a blind review, which names it
-    /// for the row's whole life.
-    pub fn put_blind_worker(&self, project: &ProjectId, intent: &IntentId, task: &TaskId, model: &Model) -> AgentRef {
-        self.put_agent_for(Role::Worker, project, Some(intent), &self.me.clone(), model, Some(task))
     }
 
     /// An agent's caller from a real token, bound with the stand-ins' facts (its row and

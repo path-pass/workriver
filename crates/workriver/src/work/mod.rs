@@ -250,6 +250,24 @@ pub trait Others<B: Backend>: Send + Sync {
     /// row `starting` with a new generation (of `agent` when it has one). Spawns nothing:
     /// `agents` finds the claim (X25). Returns its id.
     fn claim_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault>;
+    /// `agents`, T6a: claims a worker of `intent` in the caller's unit, the claim `agent start`
+    /// (T14) makes, made for the blind review `blind` (written with the row, never changed),
+    /// started by `by`; `row` is the one that allowed the caller. Refused as T14 refuses: a
+    /// harness not installed on this machine (with the list), a name taken in the intent.
+    /// Spawns nothing (X25). Returns its id.
+    #[allow(clippy::too_many_arguments)]
+    fn claim_worker(&self, unit: &mut B::Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error>;
+}
+
+/// A worker to start (T14 `agent start NAME --harness H [--model M] [--dir D]`; T6a's `--new`
+/// with the same options). The model is passed to the harness as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewWorker {
+    pub name: String,
+    pub harness: String,
+    pub model: Option<String>,
+    /// Where it works; the project's place on this machine when none.
+    pub dir: Option<String>,
 }
 
 /// The messages `work` posts, each in the unit that writes its record (X9, chat.md 6 and 7),
@@ -937,7 +955,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.working(view, row, intent)?;
             nonempty("the title", &new.title)?;
             match &repository {
-                Some(r) => self.usable(row, r)?,
+                Some(r) => {
+                    self.usable(row, r)?;
+                    if let Some(branch) = &new.branch {
+                        own_branch(row, branch, new.base.as_deref(), true)?;
+                    }
+                }
                 None if new.branch.is_some() || new.base.is_some() || new.worktree.is_some() => {
                     return Err(Error::Invalid(format!("{row}: a line with no repository produces no code and has no branch, base or worktree").into()));
                 }
@@ -1002,7 +1025,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn edit_line(&self, c: &Caller<'_, B>, id: &LineId, edit: &LineEdit) -> Result<(), Error> {
         self.line_unit(c, id, Action::LineWrite, |unit, _, row, _, mut line| {
             match &line.repository {
-                Some(r) => self.usable(row, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?,
+                Some(r) => {
+                    self.usable(row, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?;
+                    // Against the line as it would be after the edit; a branch kept as it is
+                    // is not named again.
+                    if let Some(branch) = edit.branch.as_ref().or(line.branch.as_ref()).filter(|_| edit.branch.is_some() || edit.base.is_some()) {
+                        own_branch(row, branch, edit.base.as_deref().or(line.base.as_deref()), edit.branch.is_some())?;
+                    }
+                }
                 None if edit.branch.is_some() || edit.base.is_some() || edit.worktree.is_some() => {
                     return Err(Error::Invalid(format!("{row}: a line with no repository has no branch, base or worktree").into()));
                 }
@@ -1223,29 +1253,24 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// T6a's part that is `work`'s: the blind review gets the worker whose row was made for it
-    /// (its `blind` names this task), with the "assigned to you" reply in its thread. The
-    /// teamlead; the team working; the task a blind review, `todo` or `doing`, with no agent
-    /// yet (once assigned it keeps that worker).
-    pub fn assign_blind(&self, c: &Caller<'_, B>, id: &TaskId, agent: &AgentId) -> Result<(), Error> {
-        let target = |view: &B::View<'_>, intent: &Intent, task: &Task| -> Result<Target, Error> {
-            let a = found("agent", agent, self.others.agent(view, agent)?)?;
-            Ok(Target { agent: Some(a.agent), ..task_target(intent, task) })
-        };
-        self.task_unit(c, id, Action::TaskAssign, target, |unit, by, row, intent, mut task| {
-            let view = B::view(unit);
-            self.working(view, row, &task.intent)?;
-            let a = found("agent", agent, self.others.agent(view, agent)?)?;
-            if !task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) || task.agent.is_some() {
+    /// T6a `task assign TASK --new NAME --harness H [--model M] [--dir D]`: the teamlead, in its
+    /// intent; the team working; the task a blind review, `todo` or `doing`, with no agent yet
+    /// (once assigned it keeps that worker, even closed). One unit: `agents`' claim of a worker
+    /// made for this review (its row `starting`, refused as T14 refuses), the task's agent, and
+    /// "assigned to you" in its thread to it. Returns the new worker.
+    pub fn assign_new(&self, c: &Caller<'_, B>, id: &TaskId, new: &NewWorker) -> Result<AgentId, Error> {
+        self.task_unit(c, id, Action::TaskAssignNew, Self::plain, |unit, by, row, intent, mut task| {
+            self.working(B::view(unit), row, &task.intent)?;
+            if task.kind != Kind::Review || !task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) || task.agent.is_some() {
                 return Err(Error::Invalid(format!("{row}: task {} is not a blind review waiting for its worker", task.no).into()));
             }
-            if a.blind.as_ref() != Some(&task.id) || a.agent.role != Role::Worker {
-                return Err(Error::Invalid(format!("{row}: agent {agent} was not made for this blind review").into()));
-            }
-            task.agent = Some(agent.clone());
+            let lead = by.agent.clone().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
+            let made = self.others.claim_worker(unit, row, &intent.project, &intent.id, new, &lead, &task.id)?;
+            let a = found("agent", &made, self.others.agent(B::view(unit), &made)?)?;
+            task.agent = Some(made.clone());
             self.b.update_task(O, unit, &task)?;
             self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
-            Ok(())
+            Ok(made)
         })
     }
 
@@ -1587,6 +1612,31 @@ pub fn show_line<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id:
     Ok(line)
 }
 
+/// The kinds a line's branch is named by (README section 5.3, permissions.md T2).
+const BRANCH_PREFIXES: [&str; 4] = ["feat/", "fix/", "chore/", "spike/"];
+
+/// T2: a line's branch, when written, is its own: never its base nor the base's upstream
+/// (everyone's commits on it would count as the line's), and, when `named` now, one of
+/// [`BRANCH_PREFIXES`] and a name. The refusal says how to name it.
+fn own_branch(row: &Row, branch: &str, base: Option<&str>, named: bool) -> Result<(), Error> {
+    if let Some(base) = base
+        && (branch == base || base.strip_prefix("origin/") == Some(branch))
+    {
+        return Err(Error::Invalid(format!("{row}: a line's branch must not be its base ({base}): create the line's own branch from {base} (git switch -c feat/<name> {base}) and give that").into()));
+    }
+    let named_with = |p: &str| branch.strip_prefix(p).is_some_and(|rest| !rest.is_empty());
+    if named && !BRANCH_PREFIXES.iter().any(|p| named_with(p)) {
+        let name = branch.rsplit('/').find(|w| !w.is_empty()).unwrap_or("name");
+        return Err(Error::Invalid(format!("{row}: a line's branch starts with feat/, fix/, chore/ or spike/ and a name (feat/<name> for new work, fix/<name> for a fix, chore/<name> for the rest, spike/<name> for an experiment, which is never merged); {branch} does not: name it so, e.g. feat/{name}").into()));
+    }
+    Ok(())
+}
+
+/// Whether `branch` is a spike's: an experiment, never merged (T12).
+pub fn is_spike(branch: &str) -> bool {
+    branch.starts_with("spike/")
+}
+
 /// A task as R7 returns it, with what is recorded of it: the first page of its findings,
 /// evidence and notes, at most [`EACH_IN_A_LIST`] each, whose `next` goes on with
 /// [`findings`], [`evidence`] and [`notes`].
@@ -1698,6 +1748,18 @@ pub fn findings<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task
     }
     let limit = clamp(limit);
     Ok(Page::cut(b.findings_page(O, view, task, at.map(|(no, id)| (*no, id)), limit + 1)?, limit, |f| (f.no, f.id.clone())))
+}
+
+/// R7 one finding, as a page of its task's findings gives it (a blind worker: one of a task
+/// whose findings it may read; else it is not here for it).
+pub fn show_finding<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &FindingId) -> Result<Finding, Error> {
+    let p = c.principal(view)?;
+    let f = found("finding", id, b.finding(O, view, id)?)?;
+    let t = readable(b, view, &p, &f.task)?;
+    if p.blind().is_some() && !findings_seen(&p, &t) {
+        return found("finding", id, None);
+    }
+    Ok(f)
 }
 
 /// R7 a page of one task's evidence in the order added (by id), after `at`. A blind worker

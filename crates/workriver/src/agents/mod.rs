@@ -70,9 +70,10 @@ use workriver_unit::{Backend, Fault, FaultKind, Read, Side};
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, Delivery, DeliveryStore, NewThing, Order, Origin, Reason, Sender, State};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, authorize};
-use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, ThingId};
+use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TaskId, ThingId};
 use crate::projects::{self, Here, MachineState, Model, Project, ProjectState, ProjectsStore};
 use crate::work::{self, AgentFacts, CloseArrived, Life, Task as WorkTask, TeamState, WorkStore};
+pub use crate::work::NewWorker;
 /// `agents`' storage port, as a bound: every backend that implements the port, inside
 /// `agents`, has it. Its methods are not reachable through it (code.md 4.5 item 2): each
 /// takes a witness whose constructor is visible only inside `agents`.
@@ -429,6 +430,33 @@ pub fn claim_teamlead<B: AgentsStore + AccessStore + DeliveryStore>(b: &B, unit:
     Ok(claimed.id)
 }
 
+/// The claim of a worker in the caller's unit, opened for this machine `me`, after the caller
+/// authorized it and found the team working: `agent start` (T14), and `task assign --new`
+/// (T6a) through `work`, which names the blind review `blind` the worker is made for (written
+/// with the row, never changed after). The harness installed on this machine (else refused
+/// with the list of what is); the name free in the intent. Its row `starting`, started by
+/// `by`; X25 spawns it. The model is passed to the harness as it is.
+#[allow(clippy::too_many_arguments)]
+pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, data: &Path, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
+    let view = B::view(unit);
+    nonempty("the name", &new.name)?;
+    nonempty("the harness", &new.harness)?;
+    let installed: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::installed).map(|h| h.harness).collect();
+    if !installed.contains(&new.harness) {
+        let list = if installed.is_empty() { "none".to_string() } else { installed.join(", ") };
+        return Err(Error::Invalid(format!("{row}: harness {} is not installed on this machine; installed: {list}", new.harness).into()));
+    }
+    if b.named(O, view, project, Some(intent), &new.name)?.is_some() {
+        return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));
+    }
+    let dir = new.dir.clone().unwrap_or_else(|| projects::project_dir(data, project).display().to_string());
+    let model = Model { harness: new.harness.clone(), model: new.model.clone() };
+    let mut a = new_agent(AgentId::new(), me, project, Some(intent), Role::Worker, &new.name, &model, dir, By::Agent(by.clone()));
+    a.blind = blind.cloned();
+    b.insert_agent(O, unit, &a)?;
+    Ok(a.id)
+}
+
 /// An `Error` where the caller's signature has only a `Fault`.
 fn fault_of(e: Error) -> Fault {
     match e {
@@ -632,16 +660,6 @@ where
 
 // --- what the commands and reactions answer ---
 
-/// What `agent start` makes (T14). The model is passed to the harness as it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NewWorker {
-    pub name: String,
-    pub harness: String,
-    pub model: Option<String>,
-    /// Where it works; the project's place on this machine when none.
-    pub dir: Option<String>,
-}
-
 /// What a teamlead's stop came to at its arrival (T15; delivery.md 4.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stopping {
@@ -743,22 +761,8 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let row = authorize(&p, Action::AgentStartWorker, &Target::intent(&i.project, intent))?;
             work::require_on_machine(&p, me, row)?;
             work::require_working(self.b, view, me, row, intent)?;
-            nonempty("the name", &new.name)?;
-            nonempty("the harness", &new.harness)?;
-            let installed: Vec<String> = self.b.harnesses(O, view, me)?.into_iter().filter(Harness::installed).map(|h| h.harness).collect();
-            if !installed.contains(&new.harness) {
-                let list = if installed.is_empty() { "none".to_string() } else { installed.join(", ") };
-                return Err(Error::Invalid(format!("{row}: harness {} is not installed on this machine; installed: {list}", new.harness).into()));
-            }
-            if self.b.named(O, view, &i.project, Some(intent), &new.name)?.is_some() {
-                return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));
-            }
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            let dir = new.dir.clone().unwrap_or_else(|| projects::project_dir(self.data, &i.project).display().to_string());
-            let model = Model { harness: new.harness.clone(), model: new.model.clone() };
-            let a = new_agent(AgentId::new(), me, &i.project, Some(intent), Role::Worker, &new.name, &model, dir, By::Agent(by));
-            self.b.insert_agent(O, unit, &a)?;
-            Ok(a.id)
+            claim_worker(self.b, unit, me, self.data, row, &i.project, intent, new, &by, None)
         })
     }
 

@@ -333,6 +333,31 @@ fn t2_a_line_names_its_repository_and_a_local_path_only_on_its_machine() {
 }
 
 #[test]
+fn t2_a_lines_branch_is_its_own_and_named_by_its_kind() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = |branch: &str, base: Option<&str>| NewLine { title: "x".into(), repository: Some(w.remote.clone()), branch: Some(branch.into()), base: base.map(str::to_string), ..NewLine::default() };
+    // add: never its base (nor the base's upstream), and feat/, fix/, chore/ or spike/ and a name.
+    invalid(w.work().add_line(&t.tl, &t.intent, &line("main", Some("main"))), "must not be its base");
+    invalid(w.work().add_line(&t.tl, &t.intent, &line("feat/a", Some("origin/feat/a"))), "must not be its base");
+    for bad in ["topic", "feat/", "feature/a", "main"] {
+        invalid(w.work().add_line(&t.tl, &t.intent, &line(bad, None)), "feat/, fix/, chore/ or spike/");
+    }
+    let mut made = Vec::new();
+    for good in ["feat/a", "fix/b", "chore/c", "spike/d"] {
+        made.push(w.work().add_line(&t.tl, &t.intent, &line(good, Some("main"))).unwrap());
+    }
+    // edit: the same, against the line's base as it would be after the edit.
+    let l = &made[0];
+    invalid(w.work().edit_line(&t.tl, l, &LineEdit { branch: Some("main".into()), ..LineEdit::default() }), "must not be its base");
+    invalid(w.work().edit_line(&t.tl, l, &LineEdit { base: Some("feat/a".into()), ..LineEdit::default() }), "must not be its base");
+    invalid(w.work().edit_line(&t.tl, l, &LineEdit { branch: Some("wip".into()), ..LineEdit::default() }), "feat/, fix/, chore/ or spike/");
+    w.work().edit_line(&t.tl, l, &LineEdit { branch: Some("fix/a".into()), base: Some("develop".into()), ..LineEdit::default() }).unwrap();
+    let now = w.n.b.read(|v| work::show_line(w.n.b, v, &t.tl, l)).unwrap();
+    assert_eq!((now.branch.as_deref(), now.base.as_deref()), (Some("fix/a"), Some("develop")));
+}
+
+#[test]
 fn w3_a_repository_with_an_open_line_is_neither_edited_nor_removed() {
     let w = World::new();
     let t = w.team("one");
@@ -522,7 +547,7 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
     // It has its one task: another blind review or an ordinary task is refused.
     let another = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "another") }).unwrap();
-    invalid(w.work().assign_blind(&t.tl, &another, &reviewer.id), "not made for this blind review");
+    invalid(w.work().assign(&t.tl, &another, &reviewer.id), "only to a worker made for it");
     let ordinary = w.task(&t, Kind::Research, None);
     invalid(w.work().assign(&t.tl, &ordinary, &reviewer.id), "it has its one task");
     // R8: a list returns that one task; another task is refused.
@@ -540,6 +565,53 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     // After delivering, still a blind worker: the same answers (permissions.md 2).
     assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
     not_allowed(task_of(&w, &rc, &implement));
+}
+
+#[test]
+fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
+    let w = World::new();
+    let t = w.team("one");
+    w.installed(&["claude"]);
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let implement = w.delivered(&t, Kind::Implement, None, &worker.id, &wc, None);
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "blind review") }).unwrap();
+    let new = NewWorker { name: "reviewer".into(), harness: "claude".into(), model: Some("opus".into()), dir: None };
+    // Refused for every principal but its intent's teamlead.
+    let u = w.team("two");
+    for c in [&w.user, &w.mc, &wc, &u.tl] {
+        not_allowed(w.work().assign_new(c, &blind, &new));
+    }
+    // Only a blind review, never another task: an ordinary review, an implement task.
+    let open = w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(implement.clone()), ..new_task(Kind::Review, "open review") }).unwrap();
+    invalid(w.work().assign_new(&t.tl, &open, &new), "not a blind review waiting for its worker");
+    invalid(w.work().assign_new(&t.tl, &w.task(&t, Kind::Implement, None), &new), "not a blind review waiting for its worker");
+    // A harness not installed here: refused with the list of what is; no agent row, the
+    // review unassigned (one unit).
+    let before = w.n.b.read(|v| workriver::agents::facts_of(w.n.b, v, &t.intent)).unwrap().len();
+    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { harness: "gemini".into(), ..new.clone() }), "installed: claude");
+    assert_eq!(w.n.b.read(|v| workriver::agents::facts_of(w.n.b, v, &t.intent)).unwrap().len(), before, "no agent row");
+    assert_eq!(task_of(&w, &t.tl, &blind).unwrap().task.agent, None, "the review unassigned");
+    // A name taken in the intent.
+    let taken = w.n.facts_of(&worker.id).agent;
+    let name = w.n.row_of(&taken.id).name;
+    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name, ..new.clone() }), "is taken");
+    // Made: a worker of the intent, made for this review from its first write, starting; the
+    // review its; "assigned to you" in its thread, to it.
+    let made = w.work().assign_new(&t.tl, &blind, &new).unwrap();
+    let row = w.n.row_of(&made);
+    assert_eq!((row.role, row.intent.as_ref(), row.blind.as_ref(), row.state), (Role::Worker, Some(&t.intent), Some(&blind), workriver::agents::AgentState::Starting));
+    assert_eq!((row.harness.as_str(), row.model.as_deref(), row.started_by.clone()), ("claude", Some("opus"), workriver::agents::By::Agent(t.lead.id.clone())));
+    let d = task_of(&w, &t.tl, &blind).unwrap();
+    assert_eq!(d.task.agent.as_ref(), Some(&made));
+    let assigned = w.n.posted("assigned");
+    let last = assigned.last().unwrap();
+    assert_eq!((last.root.as_ref(), last.recipient.as_deref()), (Some(&d.task.thread_root), Some(made.as_str())));
+    // Bound, it is a blind worker.
+    let rc = w.n.caller_of(&w.n.stand_agent(&made));
+    assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
+    // Once assigned the review keeps that worker, even closed.
+    w.n.set_life(&made, "closed", false, None);
+    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name: "again".into(), ..new.clone() }), "not a blind review waiting for its worker");
 }
 
 // --- gates (X17, X5's part) ---
@@ -656,12 +728,16 @@ fn after_team_finish_everything_that_adds_work_is_fenced() {
     w.work().drop_task(&t.tl, &task).unwrap();
     let todo = w.task(&t, Kind::Research, None);
     w.work().drop_task(&t.tl, &todo).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    w.work().drop_task(&t.tl, &review).unwrap();
     w.n.set_life(&worker.id, "closed", false, None);
     w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
     invalid(w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "late")), "not working");
     invalid(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "late".into(), ..NewLine::default() }), "not working");
     invalid(w.work().reopen_line(&t.tl, &code), "not working");
     invalid(w.work().assign(&t.tl, &todo, &worker.id), "not working");
+    w.installed(&["codex"]);
+    invalid(w.work().assign_new(&t.tl, &review, &NewWorker { name: "late".into(), harness: "codex".into(), model: None, dir: None }), "not working");
     invalid(w.work().start_task(&t.tl, &todo), "not working");
     invalid(w.merges().request(&t.tl, &code, "feat/x", "c0ffee"), "not working");
     invalid(w.work().finish_team(&t.tl, &t.intent, "again"), "not working");
@@ -913,7 +989,6 @@ fn a_blind_review_is_never_the_teamleads() {
     let t = w.team("one");
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
     invalid(w.work().assign(&t.tl, &blind, &t.lead.id), "only to a worker made for it");
-    invalid(w.work().assign_blind(&t.tl, &blind, &t.lead.id), "not made for this blind review");
     invalid(w.work().start_task(&t.tl, &blind), "never takes a blind review");
     let d = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!((d.task.state, d.task.agent), (TaskState::Todo, None));

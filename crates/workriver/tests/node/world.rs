@@ -4,7 +4,8 @@
 use workriver::access::{AgentRef, Principal, Role};
 use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId};
 use workriver::projects::{self, Approvals, Here, Model, NewProject, Source};
-use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask};
+use workriver::agents::Detected;
+use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
 use workriver_store::Sqlite;
 use workriver_unit::{Backend, Side};
 
@@ -107,11 +108,28 @@ impl World {
         (a, c)
     }
 
-    /// T6a, as far as it is built: a new worker made for the blind review `task` (the
-    /// stand-in `agents` writes its row) and given it by `work`.
+    /// The harnesses installed on this machine, as X13 records them: exactly `names`.
+    pub fn installed(&self, names: &[&str]) {
+        let found: Vec<Detected> = names.iter().map(|h| Detected { harness: h.to_string(), path: "/bin/echo".into(), version: Some("1.0".into()), models: None }).collect();
+        workriver::agents::record_harnesses(self.n.b, &self.n.me, &found).unwrap();
+    }
+
+    /// T6a by the team's teamlead: a new worker made for the blind review `task`, with `m`
+    /// installed here, its launch complete (running, as [`World::team`] leaves a teamlead).
     pub fn blind_worker(&self, t: &Team, task: &TaskId, m: &Model) -> (AgentRef, Calling) {
-        let a = self.n.put_blind_worker(&self.project, &t.intent, task, m);
-        self.work().assign_blind(&t.tl, task, &a.id).unwrap();
+        let installed = self.n.b.read(|v| workriver::agents::harnesses(self.n.b, v, &self.user, &self.n.me)).unwrap();
+        let mut names: Vec<&str> = installed.iter().filter(|h| h.installed()).map(|h| h.harness.as_str()).collect();
+        if !names.contains(&m.harness.as_str()) {
+            names.push(&m.harness);
+            self.installed(&names);
+        }
+        // Its working directory made here, so that a daemon that starts it finds it.
+        let place = self.n.dir.path().join("place");
+        std::fs::create_dir_all(&place).unwrap();
+        let new = NewWorker { name: format!("reviewer-{task}"), harness: m.harness.clone(), model: m.model.clone(), dir: Some(place.display().to_string()) };
+        let id = self.work().assign_new(&t.tl, task, &new).unwrap();
+        self.n.set_life(&id, "running", false, None);
+        let a = self.n.stand_agent(&id);
         let c = self.n.caller_of(&a);
         (a, c)
     }

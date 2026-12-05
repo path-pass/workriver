@@ -66,6 +66,7 @@ const TEXT: &[(&str, &[Action], &str)] = &[
     ("T4", &[A::LineReopen], "teamlead:intent"),
     ("T5", &[A::TaskWrite], "teamlead:intent"),
     ("T6", &[A::TaskAssign], "teamlead:task+agent"),
+    ("T6a", &[A::TaskAssignNew], "teamlead:intent"),
     ("T7", &[A::TaskDrop], "teamlead:intent"),
     ("T8", &[A::TaskStart], "worker:task; blind:blind-task; teamlead:task|unassigned"),
     ("T9", &[A::TaskDeliver], "worker:task; blind:blind-task; teamlead:task"),

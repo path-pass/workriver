@@ -292,7 +292,7 @@ fn evidence(e: &Evidence) -> Value {
     json!({"id": e.id.as_str(), "task": e.task.as_str(), "by": e.by.as_str(), "command": e.command, "result": e.result})
 }
 
-fn finding(f: &Finding) -> Value {
+pub fn finding(f: &Finding) -> Value {
     json!({"id": f.id.as_str(), "task": f.task.as_str(), "no": f.no, "level": word(&f.level), "text": f.text, "state": word(&f.state), "decided_note": f.decided_note, "fix_task": opt(&f.fix_task)})
 }
 
