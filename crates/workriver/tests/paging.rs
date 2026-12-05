@@ -307,11 +307,6 @@ fn r6_an_intents_lines() {
     }
 }
 
-/// The blind review `agent`'s row was made for, if one: it names it for the row's whole life.
-fn blind_of(w: &World, agent: &workriver::ids::AgentId) -> Option<String> {
-    w.n.facts_of(agent).blind.map(|t| t.to_string())
-}
-
 #[test]
 fn r7_an_intents_tasks_as_each_reader_sees_them() {
     for seed in 0..SEEDS {
@@ -321,22 +316,21 @@ fn r7_an_intents_tasks_as_each_reader_sees_them() {
         // The worker: an ordinary one, or one made for a blind review (it sees that task alone,
         // before it delivers it and after).
         let made = std::cell::RefCell::new(Vec::<TaskId>::new());
-        let (reviewer, rc) = if rng.chance(50) {
+        let (rc, blind_task) = if rng.chance(50) {
             let b = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "blind") }).unwrap();
             made.borrow_mut().push(b.clone());
-            w.blind_worker(&t, &b, &model("codex", None))
+            (w.blind_worker(&t, &b, &model("codex", None)).1, Some(b))
         } else {
-            w.worker(&t, &model("codex", None))
+            (w.worker(&t, &model("codex", None)).1, None)
         };
         let mut write = |rng: &mut Rng| match rng.below(10) {
             0 => {
                 made.borrow_mut().push(w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "blind") }).unwrap());
             }
             1 => {
-                if let Some(b) = blind_of(&w, &reviewer.id) {
-                    let b = TaskId::parse(&b).unwrap();
-                    let _ = w.work().start_task(&rc, &b);
-                    let _ = w.work().deliver(&rc, &b, &Delivery { reviewed_sha: Some("c".into()), ..note("done") });
+                if let Some(b) = &blind_task {
+                    let _ = w.work().start_task(&rc, b);
+                    let _ = w.work().deliver(&rc, b, &Delivery { reviewed_sha: Some("c".into()), ..note("done") });
                 }
             }
             2..=6 => {
@@ -359,8 +353,8 @@ fn r7_an_intents_tasks_as_each_reader_sees_them() {
         let who = rng.below(2);
         let reader = if who == 0 { w.user.clone() } else { rc.clone() };
         let i = t.intent.clone();
-        let reference = || match (who, blind_of(&w, &reviewer.id)) {
-            (1, Some(b)) => keyed(&w, "SELECT id, no, id FROM task WHERE id = ?1", &[&b]),
+        let reference = || match (who, &blind_task) {
+            (1, Some(b)) => keyed(&w, "SELECT id, no, id FROM task WHERE id = ?1", &[&b.as_str()]),
             _ => keyed(&w, "SELECT id, no, id FROM task WHERE intent_id = ?1", &[&i.as_str()]),
         };
         let read = |at: Option<&work::TaskAt>, limit| w.n.b.read(|v| work::tasks(w.n.b, v, w.n.stand, &reader, &t.intent, at, limit)).unwrap();
@@ -423,7 +417,7 @@ fn r7_a_tasks_evidence_notes_and_findings() {
             _ => rc.clone(),
         };
         let r = reviewer.id.clone();
-        let reader_is_blind = || who == 2 && blind_of(&w, &r).is_some();
+        let reader_is_blind = who == 2 && blind;
         let first = rng.chance(50).then_some(EACH_IN_A_LIST);
         let detail = |at_none: bool| at_none && first.is_some();
         let tid = task.clone();
@@ -431,7 +425,7 @@ fn r7_a_tasks_evidence_notes_and_findings() {
         let what = |k: &str| format!("R7 {k} seed {seed} reader {who} blind {blind} from detail {}", first.is_some());
         let cursor = |id: &workriver::ids::EvidenceId| by_id(id);
 
-        let reference = || match reader_is_blind() {
+        let reference = || match reader_is_blind {
             true => keyed(&w, "SELECT id, id FROM evidence WHERE task_id = ?1 AND agent_id = ?2", &[&tid.as_str(), &r.as_str()]),
             false => keyed(&w, "SELECT id, id FROM evidence WHERE task_id = ?1", &[&tid.as_str()]),
         };
@@ -441,7 +435,7 @@ fn r7_a_tasks_evidence_notes_and_findings() {
         };
         reading(&mut rng, &what("evidence"), first, None, &reference, &read, &|e: &work::Evidence| e.id.to_string(), &cursor, &mut write);
 
-        let reference = || match reader_is_blind() {
+        let reference = || match reader_is_blind {
             true => Vec::new(),
             false => keyed(&w, "SELECT id, id FROM note WHERE task_id = ?1", &[&tid.as_str()]),
         };
@@ -453,7 +447,7 @@ fn r7_a_tasks_evidence_notes_and_findings() {
         reading(&mut rng, &what("notes"), first, None, &reference, &read, &|n: &work::Note| n.id.to_string(), &cursor, &mut write);
 
         // The delivered review's findings, read by someone who may read that task.
-        if reader_is_blind() {
+        if reader_is_blind {
             continue;
         }
         let reference = || keyed(&w, "SELECT id, no, id FROM finding WHERE task_id = ?1", &[&fid.as_str()]);

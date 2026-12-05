@@ -46,17 +46,19 @@ fn kinds(cell: &str) -> Vec<Kind> {
         .collect()
 }
 
+/// Read the body of a Markdown table starting at its header.
+pub fn table_rows(table: &str) -> impl Iterator<Item = Vec<&str>> {
+    assert!(table.starts_with('|'), "expected a table header");
+    table.lines().skip(2).take_while(|line| line.starts_with('|')).map(|line| {
+        line.trim_matches('|').split('|').map(str::trim).collect()
+    })
+}
+
 /// The rows of section 4's table, in the document's order.
 pub fn rows() -> Vec<DocRow> {
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/design/next/delivery.md")).unwrap();
     let start = doc.find("| # | From | Event | Kinds | Actor | Written, in this order | To | By |").expect("section 4's table");
-    doc[start..]
-        .lines()
-        .skip(2)
-        .take_while(|l| l.starts_with('|'))
-        .map(|l| {
-            let c: Vec<&str> = l.split('|').map(str::trim).collect();
-            DocRow { id: c[1].to_string(), from: states(c[2]), kinds: kinds(c[4]), to: states(c[7]) }
-        })
+    table_rows(&doc[start..])
+        .map(|c| DocRow { id: c[0].to_string(), from: states(c[1]), kinds: kinds(c[3]), to: states(c[6]) })
         .collect()
 }

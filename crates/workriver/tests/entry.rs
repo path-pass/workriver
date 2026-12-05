@@ -1930,14 +1930,23 @@ fn a_written_row_is_answered_written_when_it_cannot_be_read_back() {
     let other = workriver::ids::MachineId::parse(&workriver_unit::new_id()).unwrap();
     let m = ok(post(s.port, "/api/machines", &user, &json!({"id": other.as_str(), "name": "far"})));
     assert_eq!(m["machine"]["id"], json!(other.as_str()));
-    // A write whose reply's read fails: written, and what was not read.
+    // W2 reads the project before it writes. Corrupt its state on that write so the
+    // committed title remains, but R2 cannot decode the project for the receipt.
     let p = fx.w.project.as_str();
     let c = store(&fx);
-    c.execute_batch("CREATE TABLE repository_kept AS SELECT * FROM repository; DELETE FROM repository;").unwrap();
+    c.execute_batch(
+        "CREATE TRIGGER break_project_read AFTER UPDATE OF title ON project
+         BEGIN UPDATE project SET state = 'unreadable' WHERE id = NEW.id; END;",
+    ).unwrap();
     let a = post(s.port, &format!("/api/projects/{p}/edit"), &user, &json!({"title": "written"}));
     assert_eq!(a.status, 200, "after the commit, never a failure: {}", a.body);
-    let body = a.json();
-    assert!(body.get("project").is_some() || (body["written"]["project"] == json!(p) && body["not_read"]["code"].is_string()), "{body}");
+    assert_eq!(a.json(), json!({
+        "written": {"project": p},
+        "not_read": {"refused": {
+            "kind": "broken", "code": "broken", "params": {},
+            "message": "the store is not in a state this service can use"
+        }}
+    }));
     assert_eq!(store(&fx).query_row("SELECT title FROM project WHERE id = ?1", [p], |r| r.get::<_, String>(0)).unwrap(), "written");
 }
 

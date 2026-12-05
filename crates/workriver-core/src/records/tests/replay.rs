@@ -106,3 +106,36 @@ fn the_blind_views_held_files_are_the_attached_holders() {
     assert!(!attached.is_empty());
     assert_eq!(state.held_attachments(), attached);
 }
+
+/// Serde passes the enum's accepted names to the error when it rejects an unknown kind.
+#[derive(Debug, thiserror::Error)]
+#[error("expected an unknown event kind")]
+struct BodyKinds(&'static [&'static str]);
+
+impl serde::de::Error for BodyKinds {
+    fn unknown_variant(_: &str, variants: &'static [&'static str]) -> Self {
+        Self(variants)
+    }
+
+    fn custom<T: std::fmt::Display>(error: T) -> Self {
+        panic!("unexpected Body deserialization error: {error}")
+    }
+}
+
+#[test]
+fn the_history_covers_every_event_kind() {
+    use serde::{Deserialize, de::value::MapDeserializer};
+    use std::collections::BTreeSet;
+
+    let probe = MapDeserializer::<_, BodyKinds>::new([("kind", "")].into_iter());
+    let BodyKinds(names) = Body::deserialize(probe).unwrap_err();
+    let expected: BTreeSet<_> = names.iter().copied().collect();
+    let text = std::fs::read_to_string(fixture("events.jsonl")).unwrap();
+    #[derive(Deserialize)]
+    struct StoredKind<'a> {
+        kind: &'a str,
+    }
+    let stored: BTreeSet<_> = text.lines().map(|line| serde_json::from_str::<StoredKind>(line).unwrap().kind).collect();
+
+    assert!(stored == expected, "missing {:?}, unexpected {:?}", expected.difference(&stored).collect::<Vec<_>>(), stored.difference(&expected).collect::<Vec<_>>());
+}

@@ -2079,7 +2079,8 @@ page).
 ### 21.7 Acceptance
 
 Named tests; a slice is accepted when its tests are in the suite and green on what is
-merged (rule 3), and its measured items are attached with their numbers. With each route
+merged (rule 3), and its measured items are attached with their numbers. A test marked `test.fixme` or
+ignored does not count as part of the suite. With each route
 come the inventory's cases for its rows (allowed; refused for every other principal;
 refused outside its state) and rule 1's test of its response; they are not listed again.
 
@@ -2222,10 +2223,15 @@ alignment reported apart. [e2e] `a_jump_lands_on_the_message_wherever_it_is`;
 
 **P3** — P0's number, attached. [unit] `a_state_change_lays_nothing_out_again`;
 `a_picked_line_dims_the_rest_and_keeps_the_layout`. [e2e] `a_node_sets_the_tasks_address_and_a_chip_picks_its_node`;
-`a_scripted_agents_delivery_redraws_its_node_only`;
-`a_change_in_another_intent_reads_nothing_of_the_open_one`; `the_key_folds_and_is_remembered`.
-[perf] items 15 (with the count of requests), 16 (from the data to the picture, in both
-browsers), 12 on the graph. Item 2 and item 13 need the right column too: P2b's.
+`the_key_folds_and_is_remembered`. [perf] items 16 (from the data to the picture, in both
+browsers) and 12 on the graph. P3 also wrote the two e2e cases
+`a_scripted_agents_delivery_redraws_its_node_only` and
+`a_change_in_another_intent_reads_nothing_of_the_open_one`, and perf item 15 (with the
+request count). All three are marked `test.fixme`. Enable and pass all three when a
+scripted agent can act on a post (W22, the post in A2 and its input on the page in P2b)
+and a task change refreshes only its own intent's views (A7's scoped notices). Both are
+required: the post supplies the stimulus; under today's notices any task change re-reads
+the open intent's tasks and the left column (14.3). Items 2 and 13 also need P2b's right column.
 
 **P2b** — [unit] `the_read_position_stops_at_an_unseen_message_to_you`;
 `a_typed_name_becomes_its_id_at_sending`; `an_unknown_name_stays_text_and_says_so`;
@@ -2340,7 +2346,7 @@ names; a number taken earlier is reported and decides nothing.
 | 12 Scrolling 10 s | no dropped frame / 30 fps, none over 100 ms | Each list on its longest | P1 (left), P2a (channel), P3 (graph), P5 (output) |
 | 13 First open | 2.5 / 5 s | `year`, cold, signed in: the left column, the flow and the conversation | P2b; again in Z |
 | 14 Output produced to shown | 500 ms / 2 s | A fake agent writing | P5 |
-| 15 A task's change to its node, and only that view's requests | 300 ms / 1 s | A scripted agent's delivery; the requests counted | P3 |
+| 15 A task's change to its node, and only that view's requests | 300 ms / 1 s | A scripted agent's delivery; the requests counted | Written in P3; enable and pass with both a scripted agent's post (W22) and intent-scoped refresh (A7), as above |
 | 16 The large intent's first layout | 1 / 1.5 s | 1,500 nodes, from the data to the picture, each browser | P3 (P0 gives the worker's part) |
 | 20, the page's half | Items 6, 7 and 9 hold their blocking tier | **200 messages a second on one machine for 60 s** | Z |
 | "Many things changing at once" | Items 1, 2, 3 and 12 hold their blocking tier | **60 intents, 20 changes a second, 60 s** (not item 20's load) | Z |
