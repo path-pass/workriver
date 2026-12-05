@@ -1895,6 +1895,26 @@ fn h4_the_limit_is_the_instant_the_row_records() {
     assert!(matches!(&left[..], [(s, d)] if *s == seq && *d < std::time::Duration::from_secs(40) && *d > std::time::Duration::from_secs(39)), "{left:?}");
 }
 
+/// What is reported was made durable first (4.4): a request whose limit passed while the
+/// connection was down is settled by the input that makes it again, and that input's `hello`
+/// comes after the commit of the `settled` row, with that row in its `head`.
+#[test]
+fn h4_hello_after_a_limit_passed_while_disconnected_comes_after_its_commit() {
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = offers(&mut r, 5, None, Some(60_000));
+    r.step(Input::Disconnected);
+    r.later(std::time::Duration::from_secs(60));
+    r.clear();
+    let effects = r.step(Input::Connected);
+    let settled = rows_of(&r, false).into_iter().find(|x| x.kind == "settled" && x.body["request"] == seq).expect("settled at the limit").seq;
+    let commit = effects.iter().position(|e| matches!(e, Effect::Commit(tx) if tx.rows.iter().any(|x| x.seq == settled))).expect("the settled row's commit");
+    let hello = effects.iter().position(|e| matches!(e, Effect::Send(ToDaemon::Hello(_)))).expect("hello");
+    assert!(commit < hello, "hello at effect {hello}, the settled row's commit at effect {commit}");
+    let Effect::Send(ToDaemon::Hello(h)) = &effects[hello] else { unreachable!() };
+    assert!(h.head >= settled && h.pending.iter().all(|p| p.request != seq), "{h:?}");
+}
+
 #[test]
 fn h5_no_limit_for_a_request_that_holds_and_a_late_timer_does_nothing() {
     // A limit on a request that holds: no timer, no `expires`.
@@ -2010,10 +2030,11 @@ fn h8_a_refusal_with_after_turn_and_an_answer_written() {
     assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Take { .. })));
 }
 
-/// A rig of `generation` on `path` whose launch has the guide `hash`.
-fn guided(path: &std::path::Path, generation: u32, hash: Option<&str>) -> Rig {
+/// A rig of `generation` on `path` whose launch has the guide `hash`, and resumes `resume`.
+fn guided(path: &std::path::Path, generation: u32, hash: Option<&str>, resume: Option<&str>) -> Rig {
     let mut l = workriver_sidecar::testing::launch(generation, std::path::Path::new("/nonexistent"), "ws://127.0.0.1:1/api/sidecar", path.parent().unwrap());
     l.guide = hash.map(|h| workriver_sidecar::launch::Guide { hash: h.into(), text: format!("the guide {h}") });
+    l.resume = resume.map(str::to_owned);
     Rig::launched(path, l, fake::Fake::default())
 }
 
@@ -2048,14 +2069,14 @@ fn g1_a_session_is_given_the_guide_it_does_not_hold_until_an_echo() {
     // A new session: the harness was given it at its start.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("output.sqlite");
-    let mut r = guided(&path, 1, Some("g1"));
+    let mut r = guided(&path, 1, Some("g1"), None);
     up_on(&mut r, "s1", Some("g1"));
     assert_eq!(rows_of(&r, false).iter().find(|x| x.kind == "launch").unwrap().body["guide"], "g1");
     prompted(&mut r, "prompt:m1/human", "h1");
     assert_eq!(prompt_guide(&r, "prompt:m1/human"), (None, None));
     drop(r);
     // A resumed one whose file has that hash: nothing is given.
-    let mut r = guided(&path, 2, Some("g1"));
+    let mut r = guided(&path, 2, Some("g1"), Some("s1"));
     up_on(&mut r, "s1", None);
     assert!(rows_of(&r, false).iter().filter(|x| x.kind == "launch").all(|x| x.generation == 1 || x.body.get("guide").is_none()));
     prompted(&mut r, "prompt:m2/human", "h2");
@@ -2063,7 +2084,7 @@ fn g1_a_session_is_given_the_guide_it_does_not_hold_until_an_echo() {
     drop(r);
     // One whose file has another: the next prompt carries it, until one carrying it is
     // echoed; one with no echo (refused) leaves it to the next.
-    let mut r = guided(&path, 3, Some("g2"));
+    let mut r = guided(&path, 3, Some("g2"), Some("s1"));
     up_on(&mut r, "s1", None);
     r.ask(prompt("prompt:m3/human", 3, "do"));
     assert_eq!(prompt_guide(&r, "prompt:m3/human"), (Some(text("g2")), Some("g2".into())));
@@ -2074,19 +2095,26 @@ fn g1_a_session_is_given_the_guide_it_does_not_hold_until_an_echo() {
     assert_eq!(prompt_guide(&r, "prompt:m5/human"), (None, None), "after its echo none");
     drop(r);
     // The file's last confirmed prompt with a guide is what the session holds.
-    let mut r = guided(&path, 4, Some("g2"));
+    let mut r = guided(&path, 4, Some("g2"), Some("s1"));
     up_on(&mut r, "s1", None);
     prompted(&mut r, "prompt:m6/human", "h6");
     assert_eq!(prompt_guide(&r, "prompt:m6/human"), (None, None));
     drop(r);
     // Another session of the same file holds nothing of it.
-    let mut r = guided(&path, 5, Some("g2"));
+    let mut r = guided(&path, 5, Some("g2"), Some("s9"));
     up_on(&mut r, "s9", None);
     prompted(&mut r, "prompt:m7/human", "h7");
     assert_eq!(prompt_guide(&r, "prompt:m7/human"), (Some(text("g2")), Some("g2".into())));
+    drop(r);
+    // A resume that came up on another session than the one asked: a new session, which
+    // holds nothing of what the file recorded of the one asked.
+    let mut r = guided(&path, 6, Some("g2"), Some("s1"));
+    up_on(&mut r, "s8", None);
+    prompted(&mut r, "prompt:m8/human", "h8");
+    assert_eq!(prompt_guide(&r, "prompt:m8/human"), (Some(text("g2")), Some("g2".into())));
     // One with no file.
     let dir = tempfile::tempdir().unwrap();
-    let mut r = guided(&dir.path().join("output.sqlite"), 1, Some("g1"));
+    let mut r = guided(&dir.path().join("output.sqlite"), 1, Some("g1"), Some("s1"));
     up_on(&mut r, "s1", None);
     prompted(&mut r, "prompt:m1/human", "h1");
     assert_eq!(prompt_guide(&r, "prompt:m1/human"), (Some(text("g1")), Some("g1".into())));
@@ -2095,7 +2123,7 @@ fn g1_a_session_is_given_the_guide_it_does_not_hold_until_an_echo() {
 #[test]
 fn g2_no_guide_is_given_and_no_row_has_one() {
     let dir = tempfile::tempdir().unwrap();
-    let mut r = guided(&dir.path().join("output.sqlite"), 1, None);
+    let mut r = guided(&dir.path().join("output.sqlite"), 1, None, None);
     up_on(&mut r, "s1", None);
     prompted(&mut r, "prompt:m1/human", "h1");
     prompted(&mut r, "prompt:m2/human", "h2");

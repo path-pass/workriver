@@ -105,7 +105,7 @@ impl Core {
         if let Some(g) = &guide {
             body["guide"] = json!(g);
         }
-        self.guide = guide.or_else(|| self.guides.get(&session).cloned());
+        self.guide = guide.or_else(|| if resumed { self.resumed_guide.clone() } else { None });
         self.row("launch", body);
         self.session = Some(session.clone());
         self.model = model.clone();

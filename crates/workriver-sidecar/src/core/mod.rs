@@ -281,6 +281,8 @@ pub struct Core {
     stated: Option<Situation>,
     /// `head` is due when there is room.
     head_due: bool,
+    /// The connection was made: its `hello` goes at the end of the step.
+    hello_due: bool,
 
     /// This generation's actions: an attempt and its record are of one generation (B4).
     actions: HashMap<String, Act>,
@@ -300,10 +302,10 @@ pub struct Core {
     recorded_session: Option<String>,
     /// The version this generation's `launch` row recorded, read back the same way.
     recorded_version: Option<String>,
-    /// The guide the session holds (its hash), and the guides of every session the file
-    /// recorded, the last of each (14.1.3).
+    /// The guide the session holds (its hash), and the one the file recorded of the session
+    /// this generation resumes (14.1.3).
     guide: Option<String>,
-    guides: HashMap<String, String>,
+    resumed_guide: Option<String>,
     /// The prompts written with the guide before them: an echo of one makes it the
     /// session's.
     guided: Vec<String>,
@@ -365,6 +367,7 @@ impl Core {
             take_due: false,
             stated: None,
             head_due: false,
+            hello_due: false,
             actions: HashMap::new(),
             prompts_out: Vec::new(),
             open: BTreeMap::new(),
@@ -375,7 +378,7 @@ impl Core {
             recorded_session: None,
             recorded_version: None,
             guide: None,
-            guides: loaded.guides.iter().cloned().collect(),
+            resumed_guide: loaded.guide,
             guided: Vec::new(),
             model: None,
             version: None,
@@ -486,7 +489,10 @@ impl Core {
             Input::Timer(t) => self.timer(t),
             Input::Signal => self.close(None),
         }
+        // What is reported was made durable first: the frames that report the state go
+        // after the commit of everything this input settled, whatever the input (3.3).
         self.commit();
+        self.hello();
         self.take();
         std::mem::take(&mut self.effects)
     }
@@ -703,6 +709,8 @@ impl Core {
         self.unacked() == 0 && self.notices.partition_point(|(s, _)| *s <= c) == self.notices.partition_point(|(s, _)| *s <= self.committed)
     }
 
+    /// A connection is made: its `hello` is the first frame handed to it, sent at the end of
+    /// the step ([`Core::hello`]).
     fn connected(&mut self) {
         self.link = Link::Hello;
         self.replies.clear();
@@ -711,6 +719,15 @@ impl Core {
         self.head_due = false;
         self.handed = 1;
         self.taken = 0;
+        self.hello_due = true;
+    }
+
+    /// The connection's `hello`, at the end of the step that made it, after that step's
+    /// commit: it describes the file with all that input settled (3.3).
+    fn hello(&mut self) {
+        if !std::mem::take(&mut self.hello_due) || self.exited {
+            return;
+        }
         let up = self.harness == Harness::Up;
         let hello = Hello {
             protocol: PROTOCOL,

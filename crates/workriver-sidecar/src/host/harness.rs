@@ -74,7 +74,8 @@ impl Harness {
         self.input.end();
     }
 
-    /// Step 4 with `leave`'s bytes (`Pipe::leave`): whether the input is closed now.
+    /// Step 4 with `leave`'s bytes (`Pipe::leave`), none written yet: whether the input is
+    /// closed now.
     pub fn leave(&mut self, bytes: Vec<u8>) -> bool {
         self.input.leave(bytes)
     }

@@ -335,6 +335,8 @@ pub struct Rig {
     /// The time the rig gives the core with each input, in milliseconds after
     /// 2026-12-01T00:00:00Z: one more at each input, and what [`Rig::later`] adds.
     clock: u64,
+    /// The last `seq` the core's commits made durable, as their effects say.
+    head: u64,
 }
 
 impl Rig {
@@ -360,7 +362,8 @@ impl Rig {
     /// The same, with this launch.
     pub fn launched(path: &Path, l: Launch, adapter: fake::Fake) -> Rig {
         let generation = l.generation;
-        let (writer, loaded): (Writer, Loaded) = Writer::open(path, generation).unwrap();
+        let (writer, loaded): (Writer, Loaded) = Writer::resuming(path, generation, l.resume.as_deref()).unwrap();
+        let loaded_head = loaded.head;
         Rig {
             core: Core::new(l, Box::new(adapter), loaded),
             writer,
@@ -374,6 +377,7 @@ impl Rig {
             drains: true,
             handed: 0,
             clock: 0,
+            head: loaded_head,
         }
     }
 
@@ -410,8 +414,32 @@ impl Rig {
         self.clock += 1;
         let at = humantime::format_rfc3339_millis(humantime::parse_rfc3339("2026-12-01T00:00:00Z").unwrap() + std::time::Duration::from_millis(self.clock)).to_string();
         let effects = self.core.step(&at, input);
+        self.reported_after_durable(&effects);
         self.effects.extend(effects.iter().cloned());
         effects
+    }
+
+    /// What is reported was made durable first (sidecar.md 3.3), checked of every input: in
+    /// one input's effects no commit follows a frame that reports the state (`hello`, `take`),
+    /// and `hello`'s `head` is the last `seq` committed before it.
+    fn reported_after_durable(&mut self, effects: &[Effect]) {
+        let mut reported = None;
+        for (i, e) in effects.iter().enumerate() {
+            match e {
+                Effect::Commit(tx) => {
+                    assert!(reported.is_none(), "a commit at effect {i} after the frame that reports the state at effect {}: {effects:?}", reported.unwrap_or(0));
+                    if let Some(last) = tx.rows.last() {
+                        self.head = self.head.max(last.seq);
+                    }
+                }
+                Effect::Send(ToDaemon::Hello(h)) => {
+                    assert_eq!(h.head, self.head, "hello's head is not the last seq committed before it: {effects:?}");
+                    reported = Some(i);
+                }
+                Effect::Send(ToDaemon::Take { .. }) => reported = Some(i),
+                _ => {}
+            }
+        }
     }
 
     /// Moves the clock the next inputs are given at by `d`: time passing, which the core

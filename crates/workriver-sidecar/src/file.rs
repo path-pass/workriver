@@ -148,10 +148,11 @@ pub struct Loaded {
     pub actions: Vec<Action>,
     /// This generation's rows, in `seq` order, without their frames.
     pub rows: Vec<Row>,
-    /// `(session, guide hash)` of every `launch` row, and every confirmed `prompt` row, that
-    /// has a guide, in the order they came to be held: the last of a session is the guide it
-    /// holds (14.1.3). A row that cannot be read is none of them (B3).
-    pub guides: Vec<(String, String)>,
+    /// The guide (its hash) the session this generation resumes holds, as the file recorded
+    /// it: the last `launch` row, or confirmed `prompt` row, of that session that has one
+    /// (14.1.3). None with no session to resume. A row that cannot be read is none of them
+    /// (B3).
+    pub guide: Option<String>,
 }
 
 /// Why the file could not be opened for writing.
@@ -211,11 +212,17 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Opens (or makes) the file and reads what the sidecar of `generation` needs of it. An
-    /// existing file's `format` is read first, on a read-only connection: one this version
-    /// does not know is refused before anything is done to the file, its journal mode
-    /// included (4.1).
+    /// Opens (or makes) the file and reads what the sidecar of `generation` needs of it, for
+    /// a generation that resumes no session ([`Writer::resuming`]).
     pub fn open(path: &Path, generation: u32) -> Result<(Writer, Loaded), OpenError> {
+        Writer::resuming(path, generation, None)
+    }
+
+    /// Opens (or makes) the file and reads what the sidecar of `generation` needs of it,
+    /// `resume` the session it resumes, if any. An existing file's `format` is read first, on
+    /// a read-only connection: one this version does not know is refused before anything is
+    /// done to the file, its journal mode included (4.1).
+    pub fn resuming(path: &Path, generation: u32, resume: Option<&str>) -> Result<(Writer, Loaded), OpenError> {
         if path.exists() {
             let ro = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
             if let Some(f) = format_of(&ro)?
@@ -241,7 +248,7 @@ impl Writer {
         }
         // Its identity, made once with the file (or for a file made before there was one).
         conn.execute(IDENTITY, [])?;
-        let loaded = load(&conn, generation)?;
+        let loaded = load(&conn, generation, resume)?;
         Ok((Writer { conn }, loaded))
     }
 
@@ -276,7 +283,7 @@ impl Writer {
     }
 }
 
-fn load(conn: &Connection, generation: u32) -> rusqlite::Result<Loaded> {
+fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::Result<Loaded> {
     let file = identity(conn)?;
     let head: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM event", [], |r| r.get(0))?;
     let first: Option<i64> = conn.query_row("SELECT MIN(seq) FROM event WHERE generation = ?1", [generation], |r| r.get(0))?;
@@ -289,47 +296,63 @@ fn load(conn: &Connection, generation: u32) -> rusqlite::Result<Loaded> {
     let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
     // A row that cannot be read is no row to replay (B3).
     let rows = stmt.query_map([generation], row_of)?.filter_map(Result::transpose).collect::<rusqlite::Result<Vec<_>>>()?;
-    let guides = guides(conn)?;
-    Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), actions, rows, guides })
+    let guide = match resume {
+        Some(session) => guide(conn, session)?,
+        None => None,
+    };
+    Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), actions, rows, guide })
 }
 
-/// The guide each session holds, of every generation (14.1.3): a `launch` row's, and a
-/// `prompt` row's once its `outcome` row confirms it, under the session its generation's
-/// `launch` row names; in the order they came to be held. Every row is read by the file's
-/// one reader ([`row_of`], [`notice_of`]): one that cannot be read says nothing of the
-/// guide, and fails nothing (B3).
-fn guides(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+/// The rows [`guide`] reads, newest first: one arm a kind, each searched on `event_kind` and
+/// merged, never a sort of every row of these kinds.
+const GUIDE_ROWS: &str = "SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'launch' \
+    UNION ALL SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'prompt' \
+    UNION ALL SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'outcome' \
+    ORDER BY seq DESC";
+
+/// The guide `session` holds (14.1.3): of the generations that ran it, the newest that
+/// recorded one, its last confirmed guided `prompt` row (confirmed by its own generation's
+/// `outcome` row), else its `launch` row's. Read newest first, and no further back than that
+/// answer: the rows of the three kinds alone, each kind in the order of its index, merged in
+/// `seq` order (no sort, so the first rows come without the rest being read); a
+/// generation's confirmations before its prompts and both before its `launch` row, which
+/// names its session. Every row is read by the file's one reader ([`row_of`],
+/// [`notice_of`]): one that cannot be read says nothing of the guide, and fails nothing (B3).
+fn guide(conn: &Connection, session: &str) -> rusqlite::Result<Option<String>> {
     let text = |row: &Row, k: &str| row.body.get(k).and_then(Value::as_str).map(str::to_owned);
-    let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind IN ('launch', 'prompt', 'outcome') ORDER BY seq")?;
-    let mut sessions: std::collections::HashMap<u32, String> = Default::default();
-    let mut guided: std::collections::HashMap<(u32, String), String> = Default::default();
-    let mut out = Vec::new();
+    let mut stmt = conn.prepare(GUIDE_ROWS)?;
+    // The prompts confirmed, by generation and action, with the confirmation's `seq`; and of
+    // each generation the guide of its latest confirmation seen so far.
+    let mut confirmed: std::collections::HashMap<(u32, String), u64> = Default::default();
+    let mut held: std::collections::HashMap<u32, (u64, String)> = Default::default();
     for row in stmt.query_map([], row_of)? {
         let Some(row) = row? else { continue };
         match row.kind.as_str() {
             "launch" => {
-                let Some(session) = text(&row, "session") else { continue };
-                if let Some(g) = text(&row, "guide") {
-                    out.push((session.clone(), g));
+                let prompted = held.remove(&row.generation).map(|(_, g)| g);
+                if text(&row, "session").as_deref() == Some(session)
+                    && let Some(g) = prompted.or_else(|| text(&row, "guide"))
+                {
+                    return Ok(Some(g));
                 }
-                sessions.insert(row.generation, session);
             }
             "prompt" => {
-                if let (Some(action), Some(g)) = (text(&row, "action"), text(&row, "guide")) {
-                    guided.insert((row.generation, action), g);
+                if let (Some(action), Some(g)) = (text(&row, "action"), text(&row, "guide"))
+                    && let Some(at) = confirmed.remove(&(row.generation, action))
+                    && held.get(&row.generation).is_none_or(|(latest, _)| at > *latest)
+                {
+                    held.insert(row.generation, (at, g));
                 }
             }
             _ => {
-                if let Some(ToDaemon::Outcome { action, how: How::Done(Done::Prompted { .. }), .. }) = notice_of(&row)
-                    && let Some(session) = sessions.get(&row.generation)
-                    && let Some(g) = guided.remove(&(row.generation, action))
-                {
-                    out.push((session.clone(), g));
+                if let Some(ToDaemon::Outcome { action, how: How::Done(Done::Prompted { .. }), .. }) = notice_of(&row) {
+                    // Read newest first: the earliest confirmation is the one kept.
+                    confirmed.insert((row.generation, action), row.seq);
                 }
             }
         }
     }
-    Ok(out)
+    Ok(None)
 }
 
 /// An event row read whole (`seq, generation, turn, kind, at, body, raw`), or none when a
@@ -777,4 +800,70 @@ pub struct Ran {
     pub start: u64,
     pub sid: u32,
     pub leader: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The SQLite steps of reading the guide `session` holds, on the file at `path`.
+    fn steps_of_guide(path: &Path, session: &str) -> (Option<String>, u64) {
+        unsafe extern "C" fn tick(n: *mut std::ffi::c_void) -> std::ffi::c_int {
+            // SAFETY: the pointer is the counter below, alive while the handler is set.
+            unsafe { *n.cast::<u64>() += 1 };
+            0
+        }
+        let conn = Connection::open(path).unwrap();
+        let mut steps = 0u64;
+        // SAFETY: the handler is removed before the counter goes out of scope; the connection
+        // is used on this thread only.
+        unsafe { rusqlite::ffi::sqlite3_progress_handler(conn.handle(), 1, Some(tick), (&raw mut steps).cast()) };
+        let got = guide(&conn, session).unwrap();
+        unsafe { rusqlite::ffi::sqlite3_progress_handler(conn.handle(), 0, None, std::ptr::null_mut()) };
+        (got, steps)
+    }
+
+    /// The guide is read for the question the core asks, the session it resumes, newest
+    /// first, and the read stops once that session is answered: an earlier generation's
+    /// prompts, however many and however long, are not read when the answer is nearer, nor
+    /// is the output after it. The same steps with 100 and with 2,000 earlier prompts of
+    /// 2 KiB each, and with 10 and with 2,000 later output rows. The plan sorts nothing.
+    #[test]
+    fn the_guide_of_a_session_is_read_no_further_back_than_its_answer() {
+        let steps = |earlier: usize, later: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("output.sqlite");
+            drop(Writer::open(&path, 1).unwrap());
+            let mut c = Connection::open(&path).unwrap();
+            let t = c.transaction().unwrap();
+            let mut seq = 0;
+            let mut insert = |generation: u32, kind: &str, body: String| {
+                seq += 1;
+                t.execute("INSERT INTO event (seq, generation, turn, kind, at, body) VALUES (?1, ?2, 0, ?3, 't', ?4)", params![seq, generation, kind, body]).unwrap();
+            };
+            let text = "x".repeat(2048);
+            insert(1, "launch", r#"{"harness": "fake", "session": "s1", "guide": "g1"}"#.into());
+            for i in 0..earlier {
+                insert(1, "prompt", format!(r#"{{"action": "prompt:m{i}/human", "text": "{text}"}}"#));
+                insert(1, "outcome", format!(r#"{{"action": "prompt:m{i}/human", "how": {{"done": {{"prompted": {{"turn": 1}}}}}}}}"#));
+            }
+            insert(2, "launch", r#"{"harness": "fake", "session": "s2"}"#.into());
+            insert(2, "prompt", format!(r#"{{"action": "prompt:n1/human", "text": "{text}", "guide": "g2"}}"#));
+            insert(2, "outcome", r#"{"action": "prompt:n1/human", "how": {"done": {"prompted": {"turn": 1}}}}"#.into());
+            insert(2, "prompt", format!(r#"{{"action": "prompt:n2/human", "text": "{text}"}}"#));
+            for _ in 0..later {
+                insert(2, "message", format!(r#"{{"text": "{text}"}}"#));
+            }
+            t.commit().unwrap();
+            let (got, steps) = steps_of_guide(&path, "s2");
+            assert_eq!(got.as_deref(), Some("g2"));
+            steps
+        };
+        assert_eq!(steps(100, 10), steps(2000, 10), "steps of the read grow with the earlier generation's prompts");
+        assert_eq!(steps(100, 10), steps(100, 2000), "steps of the read grow with the later output");
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        let plan: Vec<String> = conn.prepare(&format!("EXPLAIN QUERY PLAN {GUIDE_ROWS}")).unwrap().query_map([], |r| r.get(3)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert!(plan.iter().any(|p| p.contains("USING INDEX event_kind")) && plan.iter().all(|p| !p.contains("TEMP B-TREE") && !p.starts_with("SCAN")), "{plan:?}");
+    }
 }

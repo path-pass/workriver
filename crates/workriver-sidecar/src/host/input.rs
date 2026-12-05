@@ -210,10 +210,11 @@ impl Pipe {
     }
 
     /// Step 4 with `leave`'s bytes ("`leave`, bounded", sidecar.md 14.1.3), after the fence:
-    /// the one write after it, the host's. Given without waiting; whether the input is closed
-    /// now. It is closed at once with no bytes, and when the fence cut a write in its middle
-    /// (a `leave` behind a torn line would be read as part of it); else when they are written
-    /// whole or the write fails. The host closes it at the harness's exit or the TERM.
+    /// the one write after it, the host's. **Nothing is written here**: every byte of it is
+    /// written by [`Pipe::go_on_leaving`], which the host calls only after the end's moment
+    /// said it is not yet time to signal. Whether the input is closed now: at once with no
+    /// bytes, and when the fence cut a write in its middle (a `leave` behind a torn line
+    /// would be read as part of it). The host closes it at the harness's exit or the TERM.
     pub fn leave(&mut self, bytes: Vec<u8>) -> bool {
         self.close();
         if bytes.is_empty() || self.torn.load(Ordering::SeqCst) || self.input.is_none() {
@@ -221,10 +222,11 @@ impl Pipe {
             return true;
         }
         self.leaving = Some((bytes, 0));
-        self.go_on_leaving()
+        false
     }
 
-    /// Writes what it can of `leave` without waiting; whether the input is closed now.
+    /// Writes what it can of `leave` without waiting; whether the input is closed now: when
+    /// it is written whole or the write fails.
     pub fn go_on_leaving(&mut self) -> bool {
         let (Some((bytes, at)), Some(input)) = (self.leaving.as_mut(), self.input.as_ref()) else {
             self.end();

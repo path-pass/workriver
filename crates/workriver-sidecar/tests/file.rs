@@ -622,8 +622,8 @@ fn a_damaged_tool_row_is_incomplete_never_skipped() {
 
 /// B3 at the open of a later generation: an earlier generation's `launch`, `prompt` or
 /// `outcome` row that cannot be read says nothing of the guide, and fails nothing. The rows
-/// around it that read whole are read: the last confirmed guided prompt of a session is the
-/// guide it holds.
+/// around it that read whole are read: the last confirmed guided prompt of the session
+/// resumed is the guide it holds, else its `launch` row's.
 #[test]
 fn a_damaged_row_of_an_earlier_generation_says_nothing_of_the_guide() {
     let dir = tempfile::tempdir().unwrap();
@@ -655,6 +655,14 @@ fn a_damaged_row_of_an_earlier_generation_says_nothing_of_the_guide() {
     insert(4, "prompt", &r#"{"action": "prompt:m2/human", "text": "x", "guide": "g4"}"#);
     insert(4, "outcome", &r#"{"action": "prompt:m2/human", "how": {"done": {"prompted": {"turn": 1}}}}"#);
     drop(c);
-    let (_, loaded) = Writer::open(&path, 5).expect("a damaged row fails no later open");
-    assert_eq!(loaded.guides, vec![("s1".to_owned(), "g1".to_owned()), ("s1".to_owned(), "g4".to_owned())]);
+    let (_, loaded) = Writer::resuming(&path, 5, Some("s1")).expect("a damaged row fails no later open");
+    assert_eq!(loaded.guide.as_deref(), Some("g4"));
+    // Generation 2's own guide, read back with generation 4's rows gone.
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute("DELETE FROM event WHERE generation = 4", []).unwrap();
+    drop(c);
+    let (_, loaded) = Writer::resuming(&path, 5, Some("s1")).expect("a damaged row fails no later open");
+    assert_eq!(loaded.guide.as_deref(), Some("g1"));
+    assert_eq!(Writer::resuming(&path, 5, Some("s9")).unwrap().1.guide, None);
+    assert_eq!(Writer::open(&path, 5).unwrap().1.guide, None);
 }
