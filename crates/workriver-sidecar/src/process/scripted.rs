@@ -82,14 +82,14 @@ impl Scripted {
     /// A process of this account that TERM ends, with `env` (none: unreadable).
     pub fn add(&self, pid: u32, parent: u32, group: u32, session: u32, start: u64, env: Option<&[(&str, &str)]>) {
         let env = env.map(|e| e.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
-        let row = Row { pid, start, parent, group, session, exited: false, mine: true };
+        let row = Row { pid, start, parent, group, session, exited: false, mine: true, name: format!("p{pid}") };
         self.with(|i| i.procs.insert(pid, Proc { row, env, files: Vec::new(), dies_at: Some(libc::SIGTERM) }));
     }
 
     /// A process of another account, as the system shows it to this one: its pid, parent and
     /// start; nothing else of it is answered (no environment, no hold).
     pub fn foreign(&self, pid: u32, parent: u32, start: u64) {
-        let row = Row { pid, start, parent, group: 0, session: 0, exited: false, mine: false };
+        let row = Row { pid, start, parent, group: 0, session: 0, exited: false, mine: false, name: String::new() };
         self.with(|i| i.procs.insert(pid, Proc { row, env: None, files: Vec::new(), dies_at: None }));
     }
 

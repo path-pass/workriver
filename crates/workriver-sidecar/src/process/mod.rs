@@ -175,46 +175,19 @@ pub fn parent(pid: u32) -> Option<u32> {
     Some(p.stat().ok()?.ppid as u32)
 }
 
-/// Whether process `pid`, started at `start` (as [`start`] reads it), still runs: `false`
-/// when no process of this account has that pid and start time, or when it has exited and
-/// is not reaped yet; why not, when the system cannot be asked (sidecar.md 2.6: dead only
-/// on evidence).
-#[cfg(target_os = "macos")]
-pub fn running(pid: u32, start: u64) -> Result<bool, String> {
-    let mut mib: [libc::c_int; 4] = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid as libc::c_int];
-    // SAFETY: a plain C struct that sysctl fills; zeroed is a valid value of it.
-    let mut info: libproc::kinfo::KinfoProc = unsafe { std::mem::zeroed() };
-    let mut size = std::mem::size_of::<libproc::kinfo::KinfoProc>();
-    // SAFETY: the buffer and its size are this struct's own.
-    let r = unsafe { libc::sysctl(mib.as_mut_ptr(), 4, std::ptr::addr_of_mut!(info).cast(), &mut size, std::ptr::null_mut(), 0) };
-    if r != 0 {
-        return Err(format!("process {pid} cannot be read: {}", io::Error::last_os_error()));
+/// Whether process `pid`, started at `start` (as [`start`] reads it), still runs, by the
+/// table's one reading of a row (6.0, rule A; 2.6: dead only on evidence): `true` while a row
+/// has that pid and start and has not exited (a leader that exited while another of its
+/// threads runs has not: the row says so); `false` when no row has them, or it has exited;
+/// why not, when the row cannot be read, or the process is another account's (its identity
+/// proves nothing of ours, and nothing of its end either).
+pub fn runs(table: &dyn Table, pid: u32, start: u64) -> Result<bool, String> {
+    match table.row(pid) {
+        Ok(Some(r)) if r.start == start && !r.exited && !r.mine => Err(format!("process {pid} is another account's")),
+        Ok(Some(r)) => Ok(r.start == start && !r.exited),
+        Ok(None) => Ok(false),
+        Err(e) => Err(format!("process {pid} cannot be read: {e}")),
     }
-    // SAFETY: getuid has no arguments or failure mode.
-    if size == 0 || info.kp_proc.p_pid as u32 != pid || info.kp_eproc.e_ucred.cr_uid != unsafe { libc::getuid() } {
-        return Ok(false);
-    }
-    let started = (info.kp_proc.p_un.tv_sec.max(0) as u64) * 1_000_000 + info.kp_proc.p_un.tv_usec.max(0) as u64;
-    Ok(started == start && info.kp_proc.p_stat as u32 != libc::SZOMB)
-}
-
-#[cfg(target_os = "linux")]
-pub fn running(pid: u32, start: u64) -> Result<bool, String> {
-    let p = match procfs::process::Process::new(pid as i32) {
-        Ok(p) => p,
-        Err(procfs::ProcError::NotFound(_)) => return Ok(false),
-        Err(e) => return Err(format!("process {pid} cannot be read: {e}")),
-    };
-    let stat = match p.stat() {
-        Ok(s) => s,
-        Err(procfs::ProcError::NotFound(_)) => return Ok(false),
-        Err(e) => return Err(format!("process {pid} cannot be read: {e}")),
-    };
-    // SAFETY: getuid has no arguments or failure mode.
-    if p.uid().map_err(|e| format!("process {pid} cannot be read: {e}"))? != unsafe { libc::getuid() } {
-        return Ok(false);
-    }
-    Ok(stat.starttime * 1_000_000 / procfs::ticks_per_second() == start && stat.state != 'Z' && stat.state != 'X')
 }
 
 /// What a child keeps of its parent's descriptors: its standard streams only (sidecar.md

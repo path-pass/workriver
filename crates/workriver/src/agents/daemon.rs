@@ -55,16 +55,11 @@ pub struct Timings {
     pub begin_again: Duration,
     /// How many waiting inputs one pass examines at most ([`MOST_PER_PAGE`]).
     pub page: u32,
-    /// A launch's one deadline, `T_launch` (sidecar.md 2.7; 120 s in the first version).
-    pub launch: Duration,
 }
-
-/// `T_launch` (sidecar.md 2.7): a constant of the daemon; the tests shorten it.
-pub const LAUNCH: Duration = Duration::from_secs(120);
 
 impl Default for Timings {
     fn default() -> Timings {
-        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200), page: MOST_PER_PAGE, launch: LAUNCH }
+        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200), page: MOST_PER_PAGE }
     }
 }
 
@@ -210,8 +205,10 @@ impl Queue {
         for agent in &h.deadlines {
             self.deadlines.insert(agent.clone(), now + t.observe_again);
         }
-        for key in &h.launches {
-            self.launches.entry(key.clone()).or_insert(now + t.launch);
+        for (agent, generation, left) in &h.launches {
+            // The time kept with the launch (sidecar.md 2.7): the timer only brings the
+            // consumer to it.
+            self.launches.entry((agent.clone(), *generation)).or_insert(now + *left);
         }
         for key in &h.launches_again {
             self.launches.insert(key.clone(), now + t.observe_again);
@@ -334,10 +331,31 @@ impl Handle {
         self.shared.lock().has_deadline(agent)
     }
 
+    /// Whether a launch timer of `agent`'s `generation` is armed: due later, or in the queue.
+    pub fn launch_pending(&self, agent: &AgentId, generation: u32) -> bool {
+        let q = self.shared.lock();
+        q.launches.contains_key(&(agent.clone(), generation)) || q.events.iter().any(|e| matches!(&e.event, Event::LaunchDue { agent: a, generation: g } if a == agent && *g == generation))
+    }
+
     /// How many times "connection `conn` ended" waits in the queue now (one at most, when the
     /// connection ended and the consumer has not taken it yet).
     pub fn ends_waiting(&self, conn: Conn) -> usize {
         self.shared.lock().events.iter().filter(|q| q.event == Event::Disconnected { conn }).count()
+    }
+
+    /// Whether the `Swept` of `action` waits in the queue (a runtime's test, with no
+    /// consumer to take it).
+    pub fn swept_waiting(&self, action: &ActionId) -> bool {
+        self.shared.lock().events.iter().any(|q| matches!(&q.event, Event::Swept(s) if &s.action == action))
+    }
+
+    /// Every `Swept` of `action` that waits in the queue (a runtime's test).
+    #[cfg(test)]
+    pub fn swept(&self, action: &ActionId) -> Vec<crate::agents::runtime::Swept> {
+        self.shared.lock().events.iter().filter_map(|q| match &q.event {
+            Event::Swept(s) if &s.action == action => Some(s.clone()),
+            _ => None,
+        }).collect()
     }
 
     /// [`Daemon::passes`], for what holds the handle and not the daemon (a runtime of a test).
@@ -621,11 +639,12 @@ mod tests {
     #[test]
     fn a_launch_deadline_asked_again_comes_after_the_pause_even_when_its_timer_was_used() {
         let mut q = Queue::default();
-        let t = Timings { observe_again: Duration::from_millis(50), launch: Duration::from_secs(3600), ..Timings::default() };
+        let t = Timings { observe_again: Duration::from_millis(50), ..Timings::default() };
         let a = AgentId::new();
         let now = Instant::now();
-        q.after(&Handled { launches: vec![(a.clone(), 1)], ..Handled::default() }, &t, false, now);
-        assert_eq!(q.take(now + t.launch), Some(Event::LaunchDue { agent: a.clone(), generation: 1 }));
+        let left = Duration::from_secs(3600);
+        q.after(&Handled { launches: vec![(a.clone(), 1, left)], ..Handled::default() }, &t, false, now);
+        assert_eq!(q.take(now + left), Some(Event::LaunchDue { agent: a.clone(), generation: 1 }));
         // Its read failed: asked again, not as a first meeting (which a used timer ignores).
         q.after(&Handled { launches_again: vec![(a.clone(), 1)], ..Handled::default() }, &t, false, now);
         assert_eq!(q.take(now), None, "not before the pause");

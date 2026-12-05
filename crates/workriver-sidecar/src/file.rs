@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
     raw TEXT);
 CREATE INDEX IF NOT EXISTS event_turn ON event(turn, seq);
 CREATE INDEX IF NOT EXISTS event_kind ON event(kind, seq);
+";
+
+/// The action record's table (4.2), by its schema text: a file's, and the daemon's own record
+/// of its executions (`machine.sqlite`, sidecar.md 6.4) beside it.
+pub const ACTION_TABLE: &str = "
 CREATE TABLE IF NOT EXISTS action(id TEXT NOT NULL, generation INTEGER NOT NULL,
     kind TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL,
     outcome TEXT, seq INTEGER, at TEXT NOT NULL, PRIMARY KEY(id, generation));
@@ -225,6 +230,7 @@ impl Writer {
             None => {
                 let tx = conn.unchecked_transaction()?;
                 tx.execute_batch(SCHEMA)?;
+                tx.execute_batch(ACTION_TABLE)?;
                 tx.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('format', ?1)", [FORMAT])?;
                 tx.commit()?;
             }
@@ -650,6 +656,12 @@ impl Reader {
         let v: Value = serde_json::from_str(&body).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
         let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
         Ok(Some(Launched { harness: text("harness").unwrap_or_default(), session: text("session").unwrap_or_default(), boot: text("boot") }))
+    }
+
+    /// Whether `generation` has a `stopped` row (6.4: with no `launch` row, it ended before it
+    /// came up, ran no command, and its marker is all it left).
+    pub fn stopped(&self, generation: u32) -> rusqlite::Result<bool> {
+        self.conn.query_row("SELECT EXISTS(SELECT 1 FROM event WHERE generation = ?1 AND kind = 'stopped')", params![generation], |r| r.get(0))
     }
 
     /// `generation`'s recorded command processes (4.3): of each `tool` row that has all four

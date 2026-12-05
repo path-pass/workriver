@@ -36,13 +36,16 @@ pub struct Row {
     pub exited: bool,
     /// It is this account's.
     pub mine: bool,
+    /// Its command's name as the system keeps it with the process (macOS `p_comm`, Linux
+    /// `comm`), from the same read; empty for another account's.
+    pub name: String,
 }
 
 impl Row {
     /// A process of another account as a row says it: its pid, parent and start, and nothing
     /// else of it (6.0, A2): no group, no session, no state.
     pub fn foreign(pid: u32, parent: u32, start: u64) -> Row {
-        Row { pid, start, parent, group: 0, session: 0, exited: false, mine: false }
+        Row { pid, start, parent, group: 0, session: 0, exited: false, mine: false, name: String::new() }
     }
 }
 
@@ -587,7 +590,8 @@ fn pids() -> io::Result<Vec<u32>> {
 /// The record of `pid` (macOS): its start, parent, group, account and state; none for no
 /// such process.
 #[cfg(target_os = "macos")]
-fn record(pid: u32) -> io::Result<Option<(u64, u32, u32, bool, bool)>> {
+#[allow(clippy::type_complexity)]
+fn record(pid: u32) -> io::Result<Option<(u64, u32, u32, bool, bool, String)>> {
     let mut mib: [libc::c_int; 4] = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid as libc::c_int];
     // SAFETY: a plain C struct that sysctl fills; zeroed is a valid value of it.
     let mut info: libproc::kinfo::KinfoProc = unsafe { std::mem::zeroed() };
@@ -601,12 +605,14 @@ fn record(pid: u32) -> io::Result<Option<(u64, u32, u32, bool, bool)>> {
     }
     let start = (info.kp_proc.p_un.tv_sec.max(0) as u64) * 1_000_000 + info.kp_proc.p_un.tv_usec.max(0) as u64;
     let exited = info.kp_proc.p_stat as u32 == libc::SZOMB;
-    Ok(Some((start, info.kp_eproc.e_ppid.max(0) as u32, info.kp_eproc.e_pgid.max(0) as u32, info.kp_eproc.e_ucred.cr_uid == me(), exited)))
+    let comm: Vec<u8> = info.kp_proc.p_comm.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+    let name = String::from_utf8_lossy(&comm).into_owned();
+    Ok(Some((start, info.kp_eproc.e_ppid.max(0) as u32, info.kp_eproc.e_pgid.max(0) as u32, info.kp_eproc.e_ucred.cr_uid == me(), exited, name)))
 }
 
 #[cfg(target_os = "macos")]
 fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
-    let Some((start, parent, group, mine, exited)) = record(pid)? else { return Ok(None) };
+    let Some((start, parent, group, mine, exited, name)) = record(pid)? else { return Ok(None) };
     if !mine {
         // Another account's: its pid, parent and start, nothing else asked of it (6.0, A2).
         return Ok(Some(Row::foreign(pid, parent, start)));
@@ -618,7 +624,7 @@ fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
         let e = io::Error::last_os_error();
         return match e.raw_os_error() {
             // An exited process, not reaped yet, has no session to give: it is there, exited.
-            Some(libc::ESRCH) if exited => Ok(Some(Row { pid, start, parent, group, session: 0, exited, mine })),
+            Some(libc::ESRCH) if exited => Ok(Some(Row { pid, start, parent, group, session: 0, exited, mine, name })),
             Some(libc::ESRCH) => Ok(None),
             _ => Err(e),
         };
@@ -629,7 +635,7 @@ fn row(pid: u32, by: Option<std::time::Instant>) -> io::Result<Option<Row>> {
         Some((again, ..)) if again == start => {}
         _ => return Ok(None),
     }
-    Ok(Some(Row { pid, start, parent, group, session: sid as u32, exited, mine }))
+    Ok(Some(Row { pid, start, parent, group, session: sid as u32, exited, mine, name }))
 }
 
 #[cfg(target_os = "linux")]
@@ -662,7 +668,7 @@ fn read_row(pid: u32, by: Option<std::time::Instant>) -> Result<Option<Row>, Unr
     if foreign {
         return Ok(Some(Row::foreign(pid, s.parent, start)));
     }
-    Ok(Some(Row { pid, start, parent: s.parent, group: s.group, session: s.session, exited: s.exited(), mine: true }))
+    Ok(Some(Row { pid, start, parent: s.parent, group: s.group, session: s.session, exited: s.exited(), mine: true, name: comm(&bytes) }))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -692,6 +698,14 @@ impl Stat {
     pub(crate) fn exited(&self) -> bool {
         self.state == 'X' || (self.state == 'Z' && self.threads <= 1)
     }
+}
+
+/// The name of a Linux `/proc/<pid>/stat` record: what stands between its first opening and
+/// its last closing bracket, its bytes as text where they are not (lossily).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn comm(bytes: &[u8]) -> String {
+    let (Some(open), Some(close)) = (bytes.iter().position(|b| *b == b'('), bytes.iter().rposition(|b| *b == b')')) else { return String::new() };
+    bytes.get(open + 1..close).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default()
 }
 
 /// `pid (name) state ppid pgrp session ...`: the name may hold any bytes, brackets and spaces

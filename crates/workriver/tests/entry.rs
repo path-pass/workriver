@@ -1292,7 +1292,9 @@ fn agent_as(s: &Serve, id: &AgentId, token: &str) -> Result<Value, u16> {
 #[test]
 fn what_a_close_found_is_r19s_part_alone() {
     let (fx, s, user) = served();
-    let outcome: Value = serde_json::from_str(CLOSE_OUTCOME).unwrap();
+    // Kept in the form written before `incomplete` was; served in the present one.
+    let mut outcome: Value = serde_json::from_str(CLOSE_OUTCOME).unwrap();
+    outcome["incomplete"] = json!([]);
     let full = agent_as(&s, &fx.worker_id, &user).unwrap();
     assert_eq!(full["close_outcome"], outcome, "R19: the user");
     assert_eq!(agent_as(&s, &fx.worker_id, &fx.teamlead).unwrap()["close_outcome"], outcome, "R19: the teamlead of its intent");

@@ -47,7 +47,15 @@ pub fn left(data: &Path) -> Result<Vec<String>, String> {
     let mut left = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("{} cannot be read: {e}", agents.display()))?;
-        left.extend(unended(&entry.path()));
+        if instance(&entry.path()) {
+            left.extend(unended(&entry.path()));
+        }
     }
     Ok(left)
+}
+
+/// Whether an entry of `<data>/agents/` is an agent's instance directory: its name an agent's
+/// id (the runtime's record, `machine.sqlite`, sits beside them).
+pub fn instance(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| workriver::ids::AgentId::parse(n).is_ok())
 }

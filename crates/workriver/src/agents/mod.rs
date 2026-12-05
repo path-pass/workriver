@@ -57,9 +57,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
-pub use daemon::{Daemon, Handle, LAUNCH, Queue, SHARE, Timings};
+pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, Event, Fail, Killed, Launch, Observed, Process, ProcessOutcome, Runtime, SweepTarget, Swept};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
 pub use store::{Agent, AgentAt, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};
 
 use store::{Own, Port};
@@ -161,6 +161,61 @@ fn broken(why: String) -> Error {
 /// The number after `n`: a counter at its end is damage, never a panic.
 fn after(n: u32, what: &str) -> Result<u32, Error> {
     n.checked_add(1).ok_or_else(|| broken(format!("{what} is at its end")))
+}
+
+/// The entries of one read, grouped by the rows read with it (sidecar.md 6.3): by our exact
+/// marker, the agent's present generation while it is not known dead and its close is not
+/// accounted for, else a leftover; by the second marker (`asked`: whose pair it is), the
+/// agent's while a generation of it is starting or alive, else a leftover; the harness a dead
+/// sidecar left as an entry of its own, found by its record. Each carries its directory's
+/// fence and whether its lock's file names it as the sidecar.
+fn listing(rows: &[Agent], asked: &[(AgentId, (String, String))], seen: Seen) -> Listing {
+    let row = |id: &AgentId| rows.iter().find(|a| a.id == *id);
+    let ended = |a: &Agent| a.state == AgentState::Stopped || a.accounted();
+    let dir = |id: &AgentId| seen.dirs.iter().find(|d| d.agent == *id);
+    let mut out = Listing { entries: Vec::new(), incomplete: seen.incomplete.clone() };
+    for d in &seen.dirs {
+        if let Err(why) = &d.fence {
+            out.incomplete.push(format!("the fence of agent {} cannot be read: {why}", d.agent));
+        }
+    }
+    let entry = |id: &workriver_sidecar::process::Identity, agent: &AgentId, found: Found, listed: ListedAs, command: &str| {
+        let d = dir(agent);
+        let entry = Entry {
+            pid: id.pid,
+            start: id.start,
+            boot: id.boot.clone(),
+            found,
+            agent: agent.clone(),
+            sidecar: d.and_then(|d| d.sidecar.as_ref()) == Some(id),
+            fence: d.map_or(Ok(0), |d| d.fence.clone()).ok(),
+            command: command.to_string(),
+        };
+        Listed { entry, listed }
+    };
+    for (id, by, command) in &seen.procs {
+        match by {
+            SeenBy::Marker { agent, generation, value } => {
+                let listed = match row(agent) {
+                    Some(a) if a.generation == *generation && !ended(a) => ListedAs::Generation,
+                    _ => ListedAs::Leftover,
+                };
+                out.entries.push(entry(id, agent, Found::Marker(format!("{}={value}", workriver_sidecar::launch::MARKER)), listed, command));
+            }
+            SeenBy::Second(i) => {
+                let Some((agent, (name, value))) = asked.get(*i) else { continue };
+                let listed = if row(agent).is_none_or(ended) { ListedAs::LeftoverBySecond } else { ListedAs::Generation };
+                out.entries.push(entry(id, agent, Found::Marker(format!("{name}={value}")), listed, command));
+            }
+        }
+    }
+    for d in &seen.dirs {
+        let Some((id, command)) = &d.left else { continue };
+        // Whatever its environment shows: one entry, found by its maker's record.
+        out.entries.retain(|e| !(e.entry.pid == id.pid && e.entry.start == id.start));
+        out.entries.push(entry(id, &d.agent, Found::Record, ListedAs::HarnessLeft, command));
+    }
+    out
 }
 
 /// One pass's outcome for each of its targets: what it came to, or the fault or refusal that
@@ -797,11 +852,11 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
     /// X6 for a sweep: the processes named, each checked again at the signal by the runtime.
     /// The user's alone (W30); its acceptance and receipt are `inputs`', and its outcome comes
     /// to the machine as a [`Swept`]. An empty list is refused: there is no "all".
-    pub fn dispatch_sweep(&self, action: &ActionId, processes: &[Process]) -> Result<(), Error> {
-        if processes.is_empty() {
+    pub fn dispatch_sweep(&self, action: &ActionId, entries: &[Entry]) -> Result<(), Error> {
+        if entries.is_empty() {
             return Err(Error::Invalid("a sweep names its processes; there is no \"all\"".into()));
         }
-        self.runtime.sweep(action, &SweepTarget::Processes(processes.to_vec()));
+        self.runtime.sweep(action, &SweepTarget::Processes(entries.to_vec()));
         Ok(())
     }
 
@@ -1026,6 +1081,35 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
             let Some(a) = self.b.agent(O, view, id)? else { return Ok(None) };
             Ok((s.generation == a.generation && !a.accounted() && s.bindings >= Stuck::BINDINGS).then_some(s))
         })
+    }
+
+    // --- the list (sidecar.md 6.3) ---
+
+    /// The machine page's list of processes (sidecar.md 6.3), made when asked: the runtime's
+    /// one read of the table ([`Runtime::processes`]), asked with the second markers of this
+    /// machine's agents that have a session, grouped by their rows. **An entry is one fact**:
+    /// the rows are read before and after the runtime's read (which reads the fences before and
+    /// after its own), and the whole is read again while what the grouping uses of them
+    /// changed, so no entry pairs what one start showed with the fence of the next.
+    pub fn processes(&self) -> Result<Listing, Error> {
+        /// What the grouping reads of a row.
+        fn key(a: &Agent) -> (AgentId, u32, bool, Option<String>, String) {
+            (a.id.clone(), a.generation, a.state == AgentState::Stopped || a.accounted(), a.session.clone(), a.harness.clone())
+        }
+        const TRIES: usize = 5;
+        let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?));
+        for _ in 0..TRIES {
+            let before = rows()?;
+            let asked: Vec<(AgentId, (String, String))> =
+                before.iter().filter_map(|a| a.session.as_ref().and_then(|s| self.runtime.second_marker(&a.harness, s)).map(|p| (a.id.clone(), p))).collect();
+            let pairs: Vec<(String, String)> = asked.iter().map(|(_, p)| p.clone()).collect();
+            let seen = self.runtime.processes(&pairs).map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
+            let after = rows()?;
+            if before.iter().map(key).eq(after.iter().map(key)) {
+                return Ok(listing(&before, &asked, seen));
+            }
+        }
+        Err(Error::Fault(Fault::new(FaultKind::Unavailable, format!("the agents changed under {TRIES} reads of the processes in a row"))))
     }
 
     // --- X14: idle reminders ---

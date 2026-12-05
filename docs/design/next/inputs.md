@@ -120,9 +120,12 @@ delivery's state:
   ([delivery.md](delivery.md) section 5.2). Nothing that may have been written is given
   to a later generation; a message that provably was not written waits again (row 14a,
   the user's decision 119).
-- What the daemon itself carries out may run again, because it is idempotent on its exact
-  target: a sweep's signal to a process that still matches; the close of a generation
-  known dead ([delivery.md](delivery.md) section 9).
+- What the daemon itself carries out is one attempt as well: one worker ever passes an
+  action's `possibly_issued` ([sidecar.md](sidecar.md) 6.0, B4). A sweep cut short sends
+  nothing more under its id; it is done with the outcome written beside its mark
+  ("interrupted"), and who still wants the effect asks under a new id, which reads the
+  machine afresh. The close of a generation known dead is asked again under its action id
+  and answered from that record ([delivery.md](delivery.md) section 9).
 - Three things are kept apart everywhere: an attempt to write; an effect observed outside;
   not knowing.
 
@@ -132,10 +135,12 @@ delivery's state:
   short: what waits, waits; what was handed is repeated to the same sidecar and answered
   from its file; what was handed to a dead generation is settled from its file before the
   agent starts again.
-- **A sweep**: a recorded outcome is kept. One that was cut short goes on with the set
-  its record holds; otherwise it runs on the same list: each named process is checked
-  again (pid, start time, boot, marker, account) at the signal, by what it was listed as
-  and under its fence ([sidecar.md](sidecar.md) 6.4), and only one that still matches is
+- **A sweep**: a recorded outcome is kept. One that was cut short sends nothing more: it
+  is done with the outcome written beside its mark, each entry it was about to signal
+  `unverifiable`, "interrupted: it may have been signalled" (the user reads the list
+  again). One never begun runs on the list it was first asked with: each named process is checked
+  again (pid, start time, boot, marker, account) at the signal, by how it was found and
+  what the machine shows then ([sidecar.md](sidecar.md) 6.4), and only one that still matches is
   signalled; per process `ended` / `alive` / `unverifiable`, the last with its reason
   (`superseded`: the agent was started again since the entry was listed, for an entry
   whose right depends on that: one found by the second marker, or a harness its sidecar
@@ -510,7 +515,7 @@ current again; what has arrived is handed as soon as the sidecar connects and ta
 | Message | Not arrived: no row, then as 4.1. `waiting`: unchanged, with its numbers (row 10). `handed` or `taken`: unchanged (row 19); at the reconnect `owed` names it and the sidecar reports from its file: the echo → `taken`, output → `effect`, the turn's end → its end. One prompt in all. **Committed `handed` and never given** (the daemon died between the commit and the frame): `owed` gives it now, and the sidecar writes it, also when a turn runs by then (decision 116) | "not delivered", or "in progress" then the outcome | Settles from the sidecar's reports, by position | Nothing |
 | Gate answer | None, or `confirmed`; never in between | As before the restart | One transaction: whole or not at all; an untaken answer is taken up when project state is current | Nothing |
 | Approval answer | `waiting`: unchanged. `handed`: `owed` names it; the sidecar answers from its record (written and proved → `effect`; not written and the request ended → `moot`, `request_ended`; written, not yet proved → stays `handed`) | "in progress", then the outcome; the card open until `effect` | Settles from the record and the open requests | Nothing; a new card appears if needed |
-| Operation | **Stop**: `waiting` waits for the reconnect, then as 4.2; `handed`: the sidecar interrupted or not, and reports. **Close**: `waiting` or `handed`: handed again in `owed`, first; a recorded outcome is kept. **Sweep**: a recorded outcome is kept; else run again on the same list; a process whose identity changed is not signalled and is `unverifiable` | "in progress", then the outcome | Nothing is carried out by the daemon for a living sidecar | Nothing |
+| Operation | **Stop**: `waiting` waits for the reconnect, then as 4.2; `handed`: the sidecar interrupted or not, and reports. **Close**: `waiting` or `handed`: handed again in `owed`, first; a recorded outcome is kept. **Sweep**: a recorded outcome is kept; one cut short is done with the outcome written beside its mark, "interrupted", nothing sent; one never begun runs on the list it was first asked with, and a process whose identity changed is not signalled and is `unverifiable` | "in progress", then the outcome | Nothing is carried out by the daemon for a living sidecar | Nothing |
 
 ### 4.8 The harness dies under its sidecar
 
@@ -588,7 +593,7 @@ whole.
 | Message | One delivery row per message on the side it names; a second arrival finds it, whatever state it is in. Nothing that may have been written is handed again | Nothing new | A repeated packet is skipped by `seq` and `id`; one prompt effect in all | Nothing |
 | Gate answer | The same answer twice: unchanged. Two different answers: the first by `ord` `confirmed`; the second `not_accepted`, `already_answered` | Both, each with its outcome | Nothing more | Nothing |
 | Approval answer | The same answer twice: unchanged; **one answer effect** on the harness. Two different answers: the first by arrival is handed; the second waits, then `moot`, `already_answered`, when the first takes effect | Both, each with its outcome | One answer in progress per request | Nothing |
-| Operation | One row. No new target is ever touched. Two closes of one generation: one is carried out and both take effect from its one outcome. A sweep's repeat may signal again a process that still matches | Nothing new | The row's key and the action id | Nothing |
+| Operation | One row. No new target is ever touched. Two closes of one generation: one is carried out and both take effect from its one outcome. A sweep asked again under its id sends nothing: it is answered from its record, or ended as interrupted (B4) | Nothing new | The row's key and the action id | Nothing |
 
 ### 4.13 Out of order
 

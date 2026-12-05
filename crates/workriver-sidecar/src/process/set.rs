@@ -41,6 +41,9 @@ pub enum Tie {
     Second,
     /// The session of a recorded command, its leader the same process at the read.
     Command(u32),
+    /// Its maker's record (`harness.json`, the harness a dead sidecar left, 6.3): checked
+    /// again by that record, under the agent's lock, by whoever signals it.
+    Record,
 }
 
 impl Tie {
@@ -48,7 +51,7 @@ impl Tie {
     /// marker, its recorded command's session. Not the held child, nor what the held leader's
     /// pid gave (its tree, session, group), which are facts only while it is held.
     fn own(&self) -> bool {
-        matches!(self, Tie::Marker(_) | Tie::Second | Tie::Command(_))
+        matches!(self, Tie::Marker(_) | Tie::Second | Tie::Command(_) | Tie::Record)
     }
 
     /// A fact an environment showed: the only ties for which one is read (R2).
@@ -215,9 +218,10 @@ impl Look {
     }
 }
 
-/// Where an entry stands.
+/// Where an entry stands: what an execution's record keeps of it with its identity and ties
+/// (6.0, B4), so that what is acted on again is what was decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum State {
+pub enum State {
     /// To be signalled (again) at the next moment.
     Open,
     Ended,
@@ -290,6 +294,23 @@ impl Entry {
     }
 }
 
+/// An entry already taken, as [`Set::recorded`] is given it: its identity, its ties, as it is
+/// listed, and where it stands (open, or shown and not signalled, with why).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub id: Identity,
+    pub ties: Vec<Tie>,
+    pub listed: String,
+    pub state: State,
+}
+
+impl Kept {
+    /// An entry to be signalled, taken by `tie`.
+    pub fn open(id: Identity, tie: Tie, listed: String) -> Kept {
+        Kept { id, ties: vec![tie], listed, state: State::Open }
+    }
+}
+
 /// What one send did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sent {
@@ -352,6 +373,10 @@ pub(super) fn under_daemon(by_pid: &HashMap<u32, Row>, r: &Row, d: &Identity, bo
         // An identity under another boot names nothing.
         return Ok(false);
     }
+    // A stop is where a chain ends short of the daemon, the stop's own row too.
+    if stops.contains(&r.pid) {
+        return Ok(false);
+    }
     let mut x = r;
     for _ in 0..=by_pid.len() {
         if x.pid == d.pid && x.start == d.start {
@@ -371,6 +396,60 @@ pub(super) fn under_daemon(by_pid: &HashMap<u32, Row>, r: &Row, d: &Identity, bo
     Err(ENDLESS.into())
 }
 
+/// What speaks against a row of a listing as a candidate (6.0, A2): **the one check of every
+/// admission**, a read's ([`admit`]), an entry taken already ([`Set::recorded`]) and the
+/// list's ([`Ancestry`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Against {
+    /// Nothing: it may be a candidate.
+    Nothing,
+    /// It is the daemon the read named, or stands under it: in no set and in no list.
+    Daemon,
+    /// Why that is not known: the daemon not named, or its chain not read to an end. Never
+    /// "outside".
+    Unknown(String),
+}
+
+/// One listing, indexed by pid once (A2: shared by an execution's sets, never rebuilt per
+/// entry); why not, when it failed.
+pub type Index = Result<HashMap<u32, Row>, String>;
+
+/// The index of one listing.
+pub fn index(rows: Result<Vec<Row>, String>) -> Index {
+    rows.map(|rows| rows.into_iter().map(|r| (r.pid, r)).collect())
+}
+
+fn against(by_pid: &HashMap<u32, Row>, r: &Row, named: &Result<Identity, String>, boot: &str, stops: &[u32]) -> Against {
+    match named {
+        Err(why) => Against::Unknown(format!("the daemon is not named: {why}")),
+        Ok(d) => match under_daemon(by_pid, r, d, boot, stops) {
+            Ok(true) => Against::Daemon,
+            Ok(false) => Against::Nothing,
+            Err(why) => Against::Unknown(format!("whether it stands under the daemon is not known: {why}")),
+        },
+    }
+}
+
+/// One listing's rows and the daemon a read named, for a caller that finds its candidates
+/// itself (the list, sidecar.md 6.3): each row asked [`Against`] by the one check, with
+/// `stops` where a chain ends short of the daemon (the sidecars the caller identified).
+pub struct Ancestry {
+    by_pid: HashMap<u32, Row>,
+    named: Result<Identity, String>,
+    boot: String,
+    stops: Vec<u32>,
+}
+
+impl Ancestry {
+    pub fn new(rows: &[Row], named: Result<Identity, String>, boot: &str, stops: Vec<u32>) -> Ancestry {
+        Ancestry { by_pid: rows.iter().map(|r| (r.pid, r.clone())).collect(), named, boot: boot.to_string(), stops }
+    }
+
+    pub fn of(&self, r: &Row) -> Against {
+        against(&self.by_pid, r, &self.named, &self.boot, &self.stops)
+    }
+}
+
 /// Whether the candidate still shows one of the facts it was taken by that are its own (A1's
 /// last paragraph), on its row read again and, for what an environment admitted, the one
 /// environment read again for it.
@@ -384,7 +463,7 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), 
     let mut missing = Vec::new();
     for t in ties {
         let holds = match t {
-            Tie::Held | Tie::Parent => true,
+            Tie::Held | Tie::Parent | Tie::Record => true,
             Tie::Session => Some(row.session) == held,
             Tie::Group => Some(row.group) == held,
             Tie::Command(s) => row.session == *s,
@@ -398,7 +477,7 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), 
             Tie::Group => "its group",
             Tie::Marker(_) => "its marker",
             Tie::Second => "its second marker",
-            Tie::Held | Tie::Parent => "",
+            Tie::Held | Tie::Parent | Tie::Record => "",
         });
     }
     Err(format!("what it was taken by no longer shows: {}", missing.join(", ")))
@@ -623,6 +702,72 @@ impl Set {
         &self.look.daemon
     }
 
+    /// A set of entries already taken (6.4: the entries of the user's sweep, each by what it
+    /// was listed as; 6.5: the harness a record names), with no new scan: each as given, an
+    /// open one by its ties, under the boot it was read in, and checked again at each send as
+    /// every entry is. **An open one passes the admission's one check first** ([`Against`],
+    /// on one listing read now): the daemon or what stands under it is `unverifiable`, and so
+    /// is one of which that is not known; a pid the listing does not show with that start is
+    /// left to the send, which finds it gone. The boot and the daemon are read now; when the
+    /// boot cannot be, nothing compares and nothing is sent.
+    pub fn recorded(table: &dyn Table, look: Look, entries: Vec<Kept>) -> Set {
+        let rows = if entries.iter().any(|k| k.state == State::Open) { table.list(look.by).map_err(|e| e.to_string()) } else { Ok(Vec::new()) };
+        Set::recorded_on(table, look, entries, &index(rows))
+    }
+
+    /// [`Set::recorded`] on a listing the caller read and indexed once for all its sets (6.0,
+    /// A2: one listing per execution, shared by its entries, [`index`]).
+    pub fn recorded_on(table: &dyn Table, look: Look, entries: Vec<Kept>, rows: &Index) -> Set {
+        let boot = match table.boot() {
+            Ok(b) => b,
+            Err(e) => {
+                let why = format!("the boot cannot be read: {e}");
+                let entries = entries.into_iter().map(|k| Entry::unverifiable(k.id, k.ties, k.listed, why.clone())).collect();
+                return Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why] };
+            }
+        };
+        let named = look.daemon.now_by(look.by);
+        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new() };
+        if let Err(why) = &set.named {
+            set.note(format!("the daemon's identity: {why}"));
+        }
+        let open = entries.iter().any(|k| k.state == State::Open);
+        let none = HashMap::new();
+        let by_pid = rows.as_ref().unwrap_or(&none);
+        let unlisted = match rows {
+            Err(e) if open => Some(format!("the processes cannot be listed: whether it stands under the daemon is not known: {e}")),
+            _ => None,
+        };
+        if let Some(why) = &unlisted {
+            set.note(why.clone());
+        }
+        for k in entries {
+            let Kept { id, ties, listed, state } = k;
+            let entry = match state {
+                State::Ended => Entry { id, ties, listed, state: State::Ended, sends: 0, given: Vec::new() },
+                State::Unverifiable(why) => Entry::unverifiable(id, ties, listed, why),
+                State::Open => {
+                    let row = by_pid.get(&id.pid).filter(|r| r.start == id.start && id.boot == set.boot);
+                    let against = match (&unlisted, row) {
+                        (Some(why), _) => Against::Unknown(why.clone()),
+                        (None, Some(r)) => against(by_pid, r, &set.named, &set.boot, &set.look.within),
+                        (None, None) => Against::Nothing,
+                    };
+                    let mut ties = ties.into_iter();
+                    match (ties.next(), against) {
+                        // A held child is none of this process's: the record names no child it holds.
+                        (None | Some(Tie::Held), _) => Entry::unverifiable(id, Vec::new(), listed, "nothing this process holds took it".into()),
+                        (Some(first), Against::Daemon) => Entry::unverifiable(id, std::iter::once(first).chain(ties).collect(), listed, "it is the daemon or stands under it".into()),
+                        (Some(first), Against::Unknown(why)) => Entry::unverifiable(id, std::iter::once(first).chain(ties).collect(), listed, why),
+                        (Some(first), Against::Nothing) => Entry::open(id, first, ties.collect(), listed),
+                    }
+                }
+            };
+            set.entries.push(entry);
+        }
+        set
+    }
+
     /// When nothing could be read: the held child alone, and why (6.0, A4).
     pub fn held_only(look: Look, why: String) -> Set {
         let entries = look.held.iter().map(|h| Set::leader(h, String::new())).collect();
@@ -810,6 +955,21 @@ impl Set {
     }
 
     /// The outcome: the three lists, and `incomplete`.
+    /// The outcome this set has if what acts on it is never heard of again (6.0, B4: written
+    /// before its first signal): an open entry `unverifiable` with `why`, the others as they
+    /// stand. Nothing is read.
+    pub fn interrupted(&self, why: &str) -> CloseOutcome {
+        let mut out = CloseOutcome { incomplete: self.incomplete.clone(), ..CloseOutcome::default() };
+        for e in &self.entries {
+            match &e.state {
+                State::Ended => out.ended.push(e.process(None)),
+                State::Unverifiable(w) => out.unverifiable.push(e.process(Some(w.clone()))),
+                State::Open => out.unverifiable.push(e.process(Some(why.to_string()))),
+            }
+        }
+        out
+    }
+
     pub fn outcome(&self, table: &dyn Table) -> CloseOutcome {
         let mut out = CloseOutcome { incomplete: self.incomplete.clone(), ..CloseOutcome::default() };
         for e in &self.entries {
@@ -933,8 +1093,8 @@ fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn 
         return None;
     }
     // The daemon and what stands under it: in no set and in no list, whatever ties it.
-    let daemon = named.as_ref().ok().map(|d| under_daemon(&l.by_pid, r, d, boot, &l.stops));
-    if matches!(daemon, Some(Ok(true))) {
+    let daemon = against(&l.by_pid, r, named, boot, &l.stops);
+    if daemon == Against::Daemon {
         return None;
     }
     let mut ties = Vec::new();
@@ -988,10 +1148,9 @@ fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn 
         }
     }
     let (first, more) = (ties[0].clone(), ties[1..].to_vec());
-    Some(match (named, daemon) {
+    Some(match daemon {
         _ if leader_row => Entry::open(id, first, more, listed),
-        (Err(why), _) => Entry::unverifiable(id, ties, listed, format!("the daemon is not named: {why}")),
-        (_, Some(Err(why))) => Entry::unverifiable(id, ties, listed, format!("whether it stands under the daemon is not known: {why}")),
+        Against::Unknown(why) => Entry::unverifiable(id, ties, listed, why),
         _ => Entry::open(id, first, more, listed),
     })
 }

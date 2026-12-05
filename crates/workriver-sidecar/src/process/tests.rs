@@ -1129,6 +1129,41 @@ fn a_leader_gone_while_a_thread_runs_is_no_end() {
     until("its end", || System.row(pid).unwrap().is_none_or(|r| r.exited).then_some(()));
 }
 
+/// Whether a process runs has one reading, the table's (6.0, rule A): this process runs; one
+/// reaped has not; another account's live process is not known, never dead; and on Linux a
+/// process whose leader exited while another thread runs runs.
+#[test]
+fn whether_a_process_runs_is_the_tables_reading() {
+    let me = me();
+    assert_eq!(super::runs(&System, me.pid, me.start), Ok(true));
+    assert_eq!(super::runs(&System, me.pid, me.start + 1), Ok(false), "its pid with another start");
+    let mut gone = Command::new("/usr/bin/true").spawn().unwrap();
+    let id = (gone.id(), super::start(gone.id()).unwrap());
+    gone.wait().unwrap();
+    assert_eq!(super::runs(&System, id.0, id.1), Ok(false), "reaped");
+    // pid 1 is the system's, another account's, and runs.
+    let init = System.row(1).unwrap().expect("pid 1 is listed");
+    assert!(!init.mine && !init.exited, "{init:?}");
+    assert!(super::runs(&System, 1, init.start).is_err(), "another account's live process: not known, never dead");
+    #[cfg(target_os = "linux")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let (stop, out) = (dir.path().join("stop"), dir.path().join("out"));
+        let _k = Kid(role("role_leader_gone").env(ROLE_STOP, &stop).env(ROLE_OUT, &out).spawn().unwrap());
+        let pid: u32 = until("the process", || std::fs::read_to_string(&out).ok().and_then(|t| t.parse().ok()));
+        until("its leader's exit", || std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| super::table::stat(&b)).filter(|s| s.state == 'Z'));
+        let start = System.row(pid).unwrap().unwrap().start;
+        assert_eq!(super::runs(&System, pid, start), Ok(true), "a leader gone while a thread runs");
+        std::fs::write(&stop, "").unwrap();
+        until("its end", || (super::runs(&System, pid, start) == Ok(false)).then_some(()));
+    }
+    // A row that cannot be read: an error, never "not running".
+    let t = Scripted::new("b1");
+    t.add(70, 1, 70, 70, 5, None);
+    t.unreadable_row(70);
+    assert!(super::runs(&t, 70, 5).is_err(), "a failed read is never dead");
+}
+
 /// A process has ended when it is `X`, or `Z` with no other thread; a `Z` leader with another
 /// thread lives.
 #[test]
@@ -1760,7 +1795,7 @@ fn only_a_refused_table_falls_back_to_this_accounts_rows() {
     let called = Cell::new(0);
     let own = |_: Option<Instant>| {
         called.set(called.get() + 1);
-        Ok(vec![Row { pid: 7, start: 1, parent: 1, group: 7, session: 7, exited: false, mine: true }])
+        Ok(vec![Row { pid: 7, start: 1, parent: 1, group: 7, session: 7, exited: false, mine: true, name: String::new() }])
     };
     for errno in [libc::EPERM, libc::EACCES] {
         assert_eq!(super::table::listed(None, Err(Error::from_raw_os_error(errno)), &own).unwrap().len(), 1, "refused ({errno})");
@@ -1798,7 +1833,7 @@ fn no_retry_of_the_whole_table_begins_past_the_deadline() {
 #[test]
 fn an_unreadable_row_of_another_account_is_a_hole() {
     use super::table::{Unread, gather};
-    let mine = |pid| Row { pid, start: 1, parent: 1, group: pid, session: pid, exited: false, mine: true };
+    let mine = |pid| Row { pid, start: 1, parent: 1, group: pid, session: pid, exited: false, mine: true, name: String::new() };
     let read = |pid: u32| match pid {
         10 => Ok(Some(mine(10))),
         11 => Err(Unread { foreign: true, error: std::io::Error::from_raw_os_error(libc::EACCES) }),
@@ -1810,4 +1845,116 @@ fn an_unreadable_row_of_another_account_is_a_hole() {
     assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), [10, 13]);
     assert!(gather(&[10, 14, 13], None, &read).is_err(), "this account's failed read is no answer");
     assert!(gather(&[10], Some(Instant::now()), &read).is_err(), "past the deadline");
+}
+
+/// W3 (sidecar.md 14.1.2): the recorded sessions of a marker sweep (6.4). The members are taken
+/// when the leader is the same process; when the command does not lead its session and its
+/// leader lives; and with a member born after the command's row. With the leader gone at the
+/// read, in both histories (the recorded session's own orphans; a number that came round,
+/// whose new leader has exited), nothing is sent and the members are `unverifiable`. With the
+/// leader gone between TERM and KILL, the member already in the set gets KILL and one that
+/// appears after gets nothing: the tie is asked once, at the read (A1). And what is read again
+/// on the candidate: a member that called `setsid` after it was taken, and one taken by its
+/// marker whose new image shows none, get no send and are each `unverifiable` with which.
+#[test]
+fn w3_the_recorded_sessions() {
+    let rec = |sid, leader| Recorded { sid, leader, boot: BOOT.into() };
+    let crash = |sessions| Look { held: None, within: Vec::new(), second: None, sessions, ..look() };
+    let base = || {
+        let t = Scripted::new(BOOT);
+        t.add(DAEMON, 1, DAEMON, DAEMON, 5, Some(&[("HOME", "/h")]));
+        t
+    };
+    let taken = |t: &Scripted, sessions| -> Vec<u32> { Set::read(t, crash(sessions)).unwrap().entries.iter().map(|e| e.id().pid).collect() };
+
+    // The leader the same process.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 500, 500, 500, 51, None);
+    assert_eq!(taken(&t, vec![rec(500, 50)]), vec![500, 501]);
+    // A command that does not lead its session, its leader alive.
+    let t = base();
+    t.add(590, 1, 590, 590, 59, None);
+    t.add(600, 590, 600, 590, 60, None);
+    t.add(601, 600, 600, 590, 61, None);
+    assert_eq!(taken(&t, vec![rec(590, 59)]), vec![590, 600, 601]);
+    // A member born after the command's row.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(509, 500, 500, 500, 99, None);
+    assert_eq!(taken(&t, vec![rec(500, 50)]), vec![500, 509]);
+
+    // The leader gone at the read: its own orphans; a number that came round whose new
+    // leader has exited.
+    for history in ["orphans", "came round"] {
+        // Came round: the number 500 led a new session (start 77) whose members are these,
+        // and that leader has exited and is gone. The table shows the same either way.
+        let born = if history == "came round" { 78 } else { 51 };
+        let t = base();
+        t.add(501, 1, 500, 500, born, None);
+        t.add(502, 1, 500, 500, born + 1, Some(&[("HOME", "/h")]));
+        let mut set = Set::read(&t, crash(vec![rec(500, 50)])).unwrap();
+        set.signal(&t, libc::SIGTERM);
+        set.signal(&t, libc::SIGKILL);
+        assert!(t.sends().is_empty(), "{history}: {:?}", t.sends());
+        assert_eq!(pids(&set.outcome(&t).unverifiable), vec![501, 502], "{history}");
+    }
+
+    // The leader gone between TERM and KILL: the member in the set gets KILL, one that
+    // appears after gets nothing.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 500, 500, 500, 51, None);
+    t.edit(501, |p| p.dies_at = Some(libc::SIGKILL));
+    let mut set = Set::read(&t, crash(vec![rec(500, 50)])).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    assert!(!t.alive(500), "the leader went at the TERM");
+    t.add(503, 1, 500, 500, 53, None);
+    set.signal(&t, libc::SIGKILL);
+    assert_eq!(t.sends_to(501), vec![libc::SIGTERM, libc::SIGKILL]);
+    assert!(t.sends_to(503).is_empty(), "{:?}", t.sends());
+    set.gone(&t);
+    assert_eq!(pids(&set.outcome(&t).ended), vec![500, 501]);
+
+    // A leader's pid with another start; another boot: nothing.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 500, 500, 500, 51, None);
+    assert!(taken(&t, vec![rec(500, 49)]).is_empty(), "another start");
+    assert!(taken(&t, vec![Recorded { sid: 500, leader: 50, boot: "another".into() }]).is_empty(), "another boot");
+
+    // Read again on the candidate: `setsid` after it was taken; a new image without the marker.
+    let t = base();
+    t.add(500, 1, 500, 500, 50, None);
+    t.add(501, 500, 500, 500, 51, None);
+    t.add(700, 1, 700, 700, 70, Some(&[(MARKER, M)]));
+    let mut set = Set::read(&t, crash(vec![rec(500, 50)])).unwrap();
+    assert_eq!(set.entries.iter().map(|e| e.id().pid).collect::<Vec<_>>(), vec![500, 501, 700]);
+    t.edit(501, |p| {
+        p.row.session = 501;
+        p.row.group = 501;
+    });
+    t.edit(700, |p| p.env = Some([("HOME".to_string(), "/h".to_string())].into()));
+    set.signal(&t, libc::SIGTERM);
+    assert!(t.sends_to(501).is_empty() && t.sends_to(700).is_empty(), "{:?}", t.sends());
+    let o = set.outcome(&t);
+    for pid in [501, 700] {
+        let p = o.unverifiable.iter().find(|p| p.pid == pid).unwrap_or_else(|| panic!("{pid} unverifiable: {o:?}"));
+        assert!(p.why.as_deref().is_some_and(|w| !w.is_empty()), "{pid}: with which: {p:?}");
+    }
+}
+
+/// A row carries its command's name from the same read: this process's is its
+/// executable's file name, as long as the system keeps it (macOS 16 bytes, Linux 15); the
+/// name of a Linux record is all between its first `(` and its last `)`, brackets among it.
+#[test]
+fn a_row_carries_its_commands_name() {
+    let me = System.row(std::process::id()).unwrap().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let file = exe.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(!me.name.is_empty() && file.starts_with(&me.name) && me.name.len() >= file.len().min(15), "{:?} of {file}", me.name);
+    let listed = System.list(None).unwrap().into_iter().find(|r| r.pid == std::process::id()).unwrap();
+    assert_eq!(listed.name, me.name, "listed as read");
+    assert_eq!(super::table::comm(b"12 (a) (b) c) S 1 12 12 0"), "a) (b) c");
+    assert_eq!(super::table::comm(b"12 () S 1"), "");
 }

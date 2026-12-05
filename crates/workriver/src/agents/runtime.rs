@@ -25,6 +25,18 @@ impl ActionId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The sweep before the spawn of `agent`'s `generation` (sidecar.md 6.4):
+    /// `launch:<agent id>/<generation>`, kept in `machine.sqlite` only.
+    pub fn launch(agent: &AgentId, generation: u32) -> ActionId {
+        ActionId(format!("launch:{}/{generation}", agent.as_str()))
+    }
+
+    /// The agent and generation a launch's action id names; none for any other action.
+    pub fn launch_of(&self) -> Option<(AgentId, u32)> {
+        let (a, g) = self.0.strip_prefix("launch:")?.rsplit_once('/')?;
+        Some((AgentId::parse(a).ok()?, g.parse().ok()?))
+    }
 }
 
 impl fmt::Display for ActionId {
@@ -99,58 +111,181 @@ impl fmt::Display for Fail {
     }
 }
 
-/// A process as the page lists it, and as a close's outcome names it, so that a sweep can
-/// name it again (runtime.md 5; inputs.md 2.4: there is no "all").
+/// A process as a close's or a sweep's outcome names it (runtime.md 5), as the sidecar's
+/// outcome does: its pid, its start, how it was found (a marker read, as `name=value`; empty
+/// for one tied without one) and, for one `unverifiable`, why (6.0, A1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Process {
     pub pid: u32,
     pub start: String,
     pub marker: String,
+    pub why: Option<String>,
 }
 
 impl Process {
     fn json(&self) -> serde_json::Value {
-        serde_json::json!({ "pid": self.pid, "start": self.start, "marker": self.marker })
+        let mut v = serde_json::json!({ "pid": self.pid, "start": self.start, "marker": self.marker });
+        if let Some(why) = &self.why {
+            v["why"] = why.as_str().into();
+        }
+        v
     }
 
-    /// The process [`Process::json`] wrote; none for anything else.
+    /// The process [`Process::json`] wrote, or one written before `why` was kept; none for
+    /// anything else.
     fn of_json(v: &serde_json::Value) -> Option<Process> {
-        let o = v.as_object().filter(|o| o.len() == 3)?;
-        Some(Process { pid: u32::try_from(o.get("pid")?.as_u64()?).ok()?, start: o.get("start")?.as_str()?.to_string(), marker: o.get("marker")?.as_str()?.to_string() })
+        let o = v.as_object()?;
+        let why = match o.get("why") {
+            None => None,
+            Some(w) => Some(w.as_str()?.to_string()),
+        };
+        if o.len() != 3 + usize::from(why.is_some()) {
+            return None;
+        }
+        Some(Process { pid: u32::try_from(o.get("pid")?.as_u64()?).ok()?, start: o.get("start")?.as_str()?.to_string(), marker: o.get("marker")?.as_str()?.to_string(), why })
     }
 }
 
-/// What a close found, in runtime.md 5's three kinds (data.md 6.2, `close_outcome`).
+/// What a close found, in runtime.md 5's three kinds (data.md 6.2, `close_outcome`), and what
+/// it needed and could not read (6.0, A4: `incomplete`), by name; empty for one that looked
+/// everywhere.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloseOutcome {
     /// The processes it ended.
     pub ended: Vec<Process>,
     /// What it could not end.
     pub alive: Vec<Process>,
-    /// What it could not tell: an environment it could not read. Never signalled.
+    /// What it could not check again before a signal, each with why. Never signalled.
     pub unverifiable: Vec<Process>,
+    pub incomplete: Vec<String>,
 }
 
 impl CloseOutcome {
+    /// Nothing found and nothing missing.
+    pub fn is_empty(&self) -> bool {
+        self.ended.is_empty() && self.alive.is_empty() && self.unverifiable.is_empty() && self.incomplete.is_empty()
+    }
+
     /// As `agent.close_outcome` keeps it.
     pub fn json(&self) -> String {
         self.value().to_string()
     }
 
-    /// As the API answers it: the same three lists.
+    /// As the API answers it: the three lists and `incomplete`.
     pub fn value(&self) -> serde_json::Value {
         let list = |v: &[Process]| v.iter().map(Process::json).collect::<Vec<_>>();
-        serde_json::json!({ "ended": list(&self.ended), "alive": list(&self.alive), "unverifiable": list(&self.unverifiable) })
+        serde_json::json!({ "ended": list(&self.ended), "alive": list(&self.alive), "unverifiable": list(&self.unverifiable), "incomplete": self.incomplete })
     }
 
-    /// The outcome [`CloseOutcome::json`] kept; none for any other text (a damaged record),
-    /// which a reader takes for a broken store, never for data.
+    /// The outcome [`CloseOutcome::json`] kept, or one kept before `incomplete` was (its
+    /// three lists alone); none for any other text (a damaged record), which a reader takes
+    /// for a broken store, never for data.
     pub fn of_json(text: &str) -> Option<CloseOutcome> {
         let v: serde_json::Value = serde_json::from_str(text).ok()?;
-        let o = v.as_object().filter(|o| o.len() == 3)?;
+        let o = v.as_object()?;
+        let incomplete = match o.get("incomplete") {
+            None => Vec::new(),
+            Some(i) => i.as_array()?.iter().map(|w| w.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?,
+        };
+        if o.len() != 3 + usize::from(o.contains_key("incomplete")) {
+            return None;
+        }
         let list = |k: &str| o.get(k)?.as_array()?.iter().map(Process::of_json).collect::<Option<Vec<_>>>();
-        Some(CloseOutcome { ended: list("ended")?, alive: list("alive")?, unverifiable: list("unverifiable")? })
+        Some(CloseOutcome { ended: list("ended")?, alive: list("alive")?, unverifiable: list("unverifiable")?, incomplete })
     }
+}
+
+/// How an entry of the list was found (sidecar.md 6.3): one field, two forms.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Found {
+    /// A marker read from its environment, ours or the second, as `name=value`.
+    Marker(String),
+    /// The record its maker wrote: `harness.json`, for the harness a dead sidecar left. It
+    /// needs no marker, and none is made up for it.
+    Record,
+}
+
+/// As what an entry is listed (sidecar.md 6.3): the page's grouping, never what a sweep does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ListedAs {
+    /// A process of the agent's present generation, or found by its second marker while a
+    /// generation of it is starting or alive.
+    Generation,
+    /// A leftover by our exact marker: of an agent that is not there, a generation its row
+    /// has left, or one that is `stopped` or whose close is accounted for.
+    Leftover,
+    /// A leftover by the second marker: no generation of its agent is starting or alive.
+    LeftoverBySecond,
+    /// The harness its sidecar left: the lock free, `harness.json` naming a live process of
+    /// the generation `launch.json` names.
+    HarnessLeft,
+}
+
+/// An entry of the list (sidecar.md 6.3; inputs.md 2.4): what a sweep will need of a process,
+/// **read as one fact**. A sweep carries it whole.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Entry {
+    pub pid: u32,
+    pub start: u64,
+    pub boot: String,
+    pub found: Found,
+    pub agent: AgentId,
+    /// The list marked it as the agent's sidecar: the lock's file names this identity, and
+    /// this process holds a descriptor of that file (6.0, B1). At most one entry of an agent.
+    pub sidecar: bool,
+    /// The generation `launch.json` named when it was listed (6.0, B5); none when that could
+    /// not be read (the list says why in its `incomplete`).
+    pub fence: Option<u32>,
+    /// Its command's name, from the read that listed it (6.3).
+    pub command: String,
+}
+
+/// An entry as the list shows it: the entry, and the page's grouping of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub entry: Entry,
+    pub listed: ListedAs,
+}
+
+/// The list (sidecar.md 6.3): its entries, and what it needed and could not read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub entries: Vec<Listed>,
+    pub incomplete: Vec<String>,
+}
+
+/// What one read of the table showed of an instance directory, read with the processes as
+/// one fact ([`Runtime::processes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirSeen {
+    pub agent: AgentId,
+    /// The fence (6.0, B5): the generation `launch.json` names, 0 with none; why not, when it
+    /// cannot be read.
+    pub fence: Result<u32, String>,
+    /// The sidecar its lock's file names and that holds it (2.6; 6.0, B1).
+    pub sidecar: Option<workriver_sidecar::process::Identity>,
+    /// With its lock free, the live harness `harness.json` names of the generation
+    /// `launch.json` names (6.5's evidence), and its command's name.
+    pub left: Option<(workriver_sidecar::process::Identity, String)>,
+}
+
+/// How a process of [`Seen`] was found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SeenBy {
+    /// Our marker with this data directory's tag: its agent, its generation, its value.
+    Marker { agent: AgentId, generation: u32, value: String },
+    /// No marker of ours, and the second marker `second[i]` asked for.
+    Second(usize),
+}
+
+/// One read of this machine's processes, before the rows group it ([`Runtime::processes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub boot: String,
+    /// Each process taken, how, and its command's name.
+    pub procs: Vec<(workriver_sidecar::process::Identity, SeenBy, String)>,
+    pub dirs: Vec<DirSeen>,
+    pub incomplete: Vec<String>,
 }
 
 /// What a sweep did to one process (inputs.md 1.2).
@@ -161,12 +296,14 @@ pub enum ProcessOutcome {
     Unverifiable,
 }
 
-/// What a sweep is to signal (runtime.md 12.8): the processes the user named, or what is left
-/// with a dead generation's marker, for its close.
+/// What a sweep is to signal (runtime.md 12.8): the entries the user named, as the list gave
+/// them; what is left with a dead generation's marker, for its close; or what every
+/// generation below one to be started left, before its spawn (sidecar.md 6.4, section 9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SweepTarget {
-    Processes(Vec<Process>),
+    Processes(Vec<Entry>),
     Marker { agent: AgentId, generation: u32 },
+    Before { agent: AgentId, generation: u32 },
 }
 
 /// A sweep's completion (runtime.md 12.8), an event of the daemon's one queue. `of`: the agent
@@ -179,13 +316,18 @@ pub struct Swept {
     pub of: Option<(AgentId, u32)>,
     pub action: ActionId,
     pub outcome: Vec<(Process, ProcessOutcome)>,
+    /// What it needed and could not read (6.0, A4), by name.
+    pub incomplete: Vec<String>,
+    /// A start happened since its right was read (6.0, B5), or its launch was told off while
+    /// it was put aside: nothing was sent, and it starts nothing.
+    pub superseded: bool,
     pub failed: Option<String>,
 }
 
 impl Swept {
     /// The outcome in a close's three kinds.
     pub fn as_close(&self) -> CloseOutcome {
-        let mut out = CloseOutcome::default();
+        let mut out = CloseOutcome { incomplete: self.incomplete.clone(), ..CloseOutcome::default() };
         for (p, how) in &self.outcome {
             match how {
                 ProcessOutcome::Ended => out.ended.push(p.clone()),
@@ -256,6 +398,21 @@ pub trait Runtime: Send + Sync {
     /// The notices of a generation known dead above `after`, read from its file through the
     /// bounded page (sidecar.md 4.2 step 1). `Err`: the file cannot be read.
     fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String>;
+    /// The second marker the adapter of `harness` names for `session` (sidecar.md 6.2): the
+    /// adapters' table, which the runtime is made with; none for a harness that has none.
+    fn second_marker(&self, harness: &str, session: &str) -> Option<(String, String)>;
+    /// One read of this machine's processes, made when asked, never polled (sidecar.md 6.3):
+    /// every process whose marker has this data directory's tag, and every one with a
+    /// readable environment, no marker of ours and one of the `second` pairs; with each
+    /// instance directory's fence, the sidecar its lock's file names, and the harness a dead
+    /// sidecar left, read with the processes as one fact. `Err`: the boot or the table as a
+    /// whole cannot be read (nothing is listed then).
+    fn processes(&self, second: &[(String, String)]) -> Result<Seen, String>;
+    /// What is left of the launch deadline of `agent`'s `generation`, by the time kept with
+    /// the launch (sidecar.md 2.7, 6.0 B8): zero once it has passed; none when no time is kept
+    /// (only the launch's ask makes its record: read it after the ask). Only reads. `Err`: it
+    /// cannot be read now.
+    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<std::time::Duration>, String>;
     /// Starts a sweep on this machine, under `action` (the machine's record keeps it one
     /// effect). It always ends in exactly one [`Event::Swept`], its failure included (sidecar.md
     /// 12.2).
@@ -280,4 +437,49 @@ pub enum Killed {
 pub enum Observed {
     Dead,
     NotKnown,
+    /// The sweep before that generation's spawn was asked, and neither the spawn was made nor
+    /// the launch failed (sidecar.md 2.2, 2.6): nothing of it runs, and it is not dead.
+    NotStarted,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(pid: u32, why: Option<&str>) -> Process {
+        Process { pid, start: "7".into(), marker: String::new(), why: why.map(str::to_string) }
+    }
+
+    /// The outcome as `agent.close_outcome` keeps it carries `incomplete` and each process's
+    /// why, read back whole (sidecar.md 14.1.2, row 6's first item).
+    #[test]
+    fn an_outcome_keeps_its_incomplete_and_each_why() {
+        let o = CloseOutcome { ended: vec![p(1, None)], alive: vec![], unverifiable: vec![p(2, Some("its marker no longer shows"))], incomplete: vec!["the daemon's identity: gone".into()] };
+        assert_eq!(CloseOutcome::of_json(&o.json()), Some(o));
+    }
+
+    /// One kept before `incomplete` and `why` were (its three lists alone) is read as it was;
+    /// anything else is damage, never an empty outcome.
+    #[test]
+    fn an_outcome_kept_before_is_read_and_damage_is_not() {
+        let old = r#"{"ended":[{"pid":1,"start":"7","marker":""}],"alive":[],"unverifiable":[]}"#;
+        assert_eq!(CloseOutcome::of_json(old), Some(CloseOutcome { ended: vec![p(1, None)], ..CloseOutcome::default() }));
+        for bad in [
+            r#"{"ended":[],"alive":[]}"#,
+            r#"{"ended":[],"alive":[],"unverifiable":[],"incomplete":"x"}"#,
+            r#"{"ended":[],"alive":[],"unverifiable":[],"incomplete":[],"more":1}"#,
+            r#"{"ended":[{"pid":1,"start":"7","marker":"","why":3}],"alive":[],"unverifiable":[]}"#,
+            r#"{"ended":[{"pid":1,"start":"7"}],"alive":[],"unverifiable":[]}"#,
+        ] {
+            assert_eq!(CloseOutcome::of_json(bad), None, "{bad}");
+        }
+    }
+
+    /// A sweep's outcome as a close's carries what the sweep could not read.
+    #[test]
+    fn a_swept_carries_its_incomplete_into_the_close() {
+        let s = Swept { of: None, action: ActionId("order:1".into()), outcome: vec![(p(3, Some("gone")), ProcessOutcome::Unverifiable)], incomplete: vec!["its record could not be read".into()], superseded: false, failed: None };
+        let o = s.as_close();
+        assert_eq!((o.unverifiable, o.incomplete), (vec![p(3, Some("gone"))], vec!["its record could not be read".to_string()]));
+    }
 }
