@@ -1,0 +1,95 @@
+// The flow's nodes and edges as React Flow takes them (page.md 5.1). A node object is made again
+// only when what it shows or where it is changed: React Flow draws again only the nodes whose
+// object is new, so a task's change redraws its node and nothing else.
+import type { Edge, Node } from '@xyflow/react'
+import type { Agent, Task } from '../api/types'
+import { H, W, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
+
+export type TaskNodeData = NodeFacts & { task: string }
+export type FlowNode = Node<TaskNodeData, 'task'>
+
+/** What a node needs besides its task. */
+export interface Around {
+  intentNo: number
+  /** A line's branch, by its id (a line with no repository: its title). */
+  branchOf: (line: string) => string | null
+  /** The intent's live agents, by id: a node with one carries its mark. */
+  agents: ReadonlyMap<string, Agent>
+  picked: string | null
+  pickedLine: string | null
+}
+
+export function factsOf(t: Task, a: Around): NodeFacts {
+  const agent = t.agent ? a.agents.get(t.agent) : undefined
+  return {
+    name: taskName(a.intentNo, t),
+    title: t.title,
+    kind: t.kind,
+    look: look(t.state),
+    branch: t.line ? a.branchOf(t.line) : null,
+    agent: agent ? { name: agent.name, working: agent.state === 'working' } : null,
+    blind: t.blind,
+    picked: a.picked === t.id,
+    mark: lineMark(t, a.pickedLine),
+  }
+}
+
+/** The nodes made last, by task id, with what each showed and where: kept between draws. */
+export type NodeCache = Map<string, { key: string; node: FlowNode }>
+
+/** The nodes of the tasks that have a place in `pos`, each the one of `cache` when unchanged. */
+export function nodesOf(tasks: readonly Task[], pos: Positions, a: Around, cache: NodeCache): FlowNode[] {
+  const out: FlowNode[] = []
+  const seen = new Set<string>()
+  for (const t of tasks) {
+    const p = pos.get(t.id)
+    if (!p) continue // a new task: drawn once the worker placed it
+    const facts = factsOf(t, a)
+    const key = `${p.x},${p.y}|${factsKey(facts)}`
+    seen.add(t.id)
+    const had = cache.get(t.id)
+    if (had && had.key === key) {
+      out.push(had.node)
+      continue
+    }
+    const node: FlowNode = { id: t.id, type: 'task', position: p, width: W, height: H, data: { ...facts, task: t.id }, draggable: false, connectable: false, selectable: false }
+    cache.set(t.id, { key, node })
+    out.push(node)
+  }
+  for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id)
+  return out
+}
+
+/** How an edge is drawn: flowed (out of done work), flowing (into work under way), or neither. */
+function edgeLook(from: Look | undefined, to: Look | undefined): 'flowed' | 'flowing' | 'none' {
+  if (to === 'doing') return 'flowing'
+  if (from === 'done') return 'flowed'
+  return 'none'
+}
+
+export type EdgeCache = Map<string, Edge>
+
+/** The edges between placed nodes, each the one of `cache` when unchanged. */
+export function edgesOf(shape: Shape, tasks: readonly Task[], pos: Positions, pickedLine: string | null, cache: EdgeCache): Edge[] {
+  const byId = new Map(tasks.map(t => [t.id, t]))
+  const out: Edge[] = []
+  const seen = new Set<string>()
+  for (const [a, b] of shape.edges) {
+    if (!pos.has(a) || !pos.has(b)) continue
+    const ta = byId.get(a)!, tb = byId.get(b)!
+    const id = `${a}>${b}`
+    const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
+    const className = `flow-edge ${edgeLook(look(ta.state), look(tb.state))}${dim ? ' dim' : ''}`
+    seen.add(id)
+    const had = cache.get(id)
+    if (had && had.className === className) {
+      out.push(had)
+      continue
+    }
+    const e: Edge = { id, source: a, target: b, className, focusable: false, selectable: false }
+    cache.set(id, e)
+    out.push(e)
+  }
+  for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id)
+  return out
+}

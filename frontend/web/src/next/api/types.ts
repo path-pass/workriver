@@ -82,7 +82,9 @@ export interface Line {
   title: string
   repository: string | null
   branch: string | null
-  state: string
+  state: 'open' | 'closed' | 'dropped'
+  /** A closed line's handoff: a message. */
+  handoff: string | null
 }
 
 export type AgentState = 'starting' | 'idle' | 'working' | 'blocked' | 'waiting_quota' | 'lost' | 'stopped' | 'closed'
@@ -106,11 +108,42 @@ export interface Agent {
   start_error: string | null
 }
 
+/** A merge request of a line as the page reads it (R9): never its queue or its turn. */
+export interface MergeRequest {
+  id: string
+  line: string
+  branch: string
+  head_sha: string
+  state: 'requested' | 'withdrawn'
+  result: { outcome: { merged: { sha: string } } | { failed: { note: string | null } } } | null
+}
+
 /** `GET /api/intents/{id}`: the intent, and its team, lines and merge requests as additions. */
 export interface IntentParts {
   intent: Intent
   team?: Team | null
   lines?: Line[]
+  merge_requests?: MergeRequest[]
+}
+
+export type TaskKind = 'implement' | 'review' | 'gate' | 'research'
+/** A gate's are `todo`, `waiting`, `answered`, `dropped`. */
+export type TaskState = 'todo' | 'doing' | 'delivered' | 'dropped' | 'waiting' | 'answered'
+
+/** A task as `GET /api/intents/{id}/tasks` gives it (R7): what the flow draws of it. */
+export interface Task {
+  id: string
+  intent: string
+  /** Its number in its intent, counted from 1: the page draws it as `i14#5`. */
+  no: number
+  line: string | null
+  kind: TaskKind
+  title: string
+  state: TaskState
+  agent: string | null
+  blind: boolean
+  /** The tasks it comes after. */
+  after: string[]
 }
 
 /** `GET /api/session`. */

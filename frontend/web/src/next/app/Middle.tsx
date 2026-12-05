@@ -1,6 +1,6 @@
 // The middle (page.md 1, 3.1, 11): what the left has picked. An intent's title line says where
-// it runs; its flow, code and agents, a project's merges, to-dos and manager, and the machines
-// are later slices' (views.ts), drawn as their frames. The switch is remembered per browser,
+// it runs; under it its flow (intents/); its code and agents, a project's merges, to-dos and
+// manager, and the machines are later slices' (views.ts), drawn as their frames. The switch is remembered per browser,
 // not per intent.
 import { useState } from 'react'
 import { Monitor } from 'lucide-react'
@@ -12,6 +12,7 @@ import { Button } from '@/ui/primitives/button'
 import { Steps } from '@/ui/Steps'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
+import { Flow } from '../intents/Flow'
 import { AddProject, IntentAct } from '../projects/acts'
 import { presentAttempt } from '../projects/sources'
 import type { Address, IntentView, ProjectView } from './address'
@@ -176,6 +177,8 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
           <Button onClick={() => setDelegating(true)}>{t('delegate')}</Button>
           {delegating && <IntentAct act="delegate" intent={i!} machines={d.machines} onClose={() => setDelegating(false)} />}
         </div>
+      ) : view === 'flow' ? (
+        <Flow key={address.intent} address={address} parts={d.parts} />
       ) : (
         <Later what={`intent.${view}`} />
       )}

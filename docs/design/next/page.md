@@ -542,6 +542,17 @@ everywhere (section 3.4).
   are drawn first and take a click; the layout runs off the main thread, with a quiet
   placeholder where the graph will be, and React Flow draws only the nodes in view
   (perf.md items 2 and 16, section 15).
+- **As built (P3)**: the layout is P0's choice, `@dagrejs/dagre` 3.1.4 with the
+  longest-path ranker, the edges reversed and the direction bottom to top, in one Web
+  Worker for the page; a node is 168 × 64 px. **It runs again only when the graph's shape
+  changes** (which tasks there are, and what each comes after): a task's state, title, agent
+  or line redraws its node alone and moves nothing; a new task or dependency is laid out in
+  the worker while the old picture stays, and replaces it when it comes (a new task is not
+  drawn until then). The wheel moves the graph both ways; pinch zooms. An address that names
+  a task whose node is not wholly in view centres it. The agent's mark on a node is drawn
+  for an agent among the intent's live agents (the agents read, R12); a task whose agent is
+  closed shows none. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
+  (P2b); until then the picked entry is marked in the key, and the folded key says it.
 
 ### 5.2 Code (decision 128)
 

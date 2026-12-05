@@ -1,0 +1,202 @@
+// An intent's flow (page.md 5.1, 21.7's P3): a node sets the task's address and an address
+// (a chip's) picks its node; a change redraws only what it changed; a change in another intent
+// reads nothing of the open one; the line key folds and is remembered.
+import type { Page } from '@playwright/test'
+import { project, signIn, type Daemon } from './daemon'
+import { expect, settled, test } from './fixtures'
+
+interface Task {
+  id: string
+  no: number
+  line: string | null
+  state: string
+  agent: string | null
+  after: string[]
+}
+
+/** Harbor's delegated intent with the most tasks, its tasks and its teamlead. */
+async function busiest(d: Daemon) {
+  const p = await project(d, 'harbor')
+  let best: { id: string; no: number; tasks: Task[] } | undefined
+  for (const i of p.intents.filter(i => i.state === 'delegated')) {
+    const tasks = (await d.api.get<{ items: Task[] }>(`/api/intents/${i.id}/tasks`)).items
+    if (!best || tasks.length > best.tasks.length) best = { id: i.id, no: i.no, tasks }
+  }
+  const parts = await d.api.get<{ team?: { lead: string | null } }>(`/api/intents/${best!.id}`)
+  return { project: p.id, intents: p.intents, ...best!, lead: parts.team?.lead ?? null }
+}
+
+const node = (page: Page, id: string) => page.locator(`.fnode[data-task="${id}"]`)
+
+/** Opens an intent's flow, signed in, and waits for its graph. */
+async function openFlow(page: Page, d: Daemon, projectId: string, intent: string, query = '') {
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${projectId}/i/${intent}?view=flow${query}`)
+  await expect(page.locator('[data-graph]')).toBeVisible()
+}
+
+/**
+ * From now on, which nodes the page draws again (a node's subtree changed in the DOM, by its
+ * task) and where each node is (its transform), read back by `changes`.
+ */
+async function watchNodes(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { touched: Set<string> }
+    w.touched = new Set()
+    const root = document.querySelector('.flow-graph .react-flow__nodes')!
+    new MutationObserver(ms => {
+      for (const m of ms) {
+        const el = (m.target instanceof Element ? m.target : m.target.parentElement)?.closest('.react-flow__node')
+        w.touched.add(el?.getAttribute('data-id') ?? '(the list)')
+      }
+    }).observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+  })
+  const places = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.react-flow__node')].map(n => [n.getAttribute('data-id'), (n as HTMLElement).style.transform])))
+  const before = await places()
+  return {
+    before,
+    places,
+    touched: () => page.evaluate(() => [...(window as unknown as { touched: Set<string> }).touched].sort()),
+  }
+}
+
+test('a_node_sets_the_tasks_address_and_a_chip_picks_its_node', async ({ page, d }) => {
+  const i = await busiest(d)
+  expect(i.tasks.length, 'an intent with tasks').toBeGreaterThan(2)
+  await page.setViewportSize({ width: 1100, height: 560 })
+  await openFlow(page, d, i.project, i.id)
+  const [first, last] = [i.tasks[0]!, i.tasks[i.tasks.length - 1]!]
+  // Its name is the page's drawing of its id: the intent's number and the task's.
+  await expect(node(page, first.id)).toHaveAttribute('data-name', `i${i.no}#${first.no}`)
+  await node(page, first.id).click()
+  await expect(page).toHaveURL(new RegExp(`[?&]task=${first.id}`))
+  await expect(node(page, first.id)).toHaveAttribute('aria-pressed', 'true')
+  // A chip leads to its task's address (go(), as every link of the page does): its node is
+  // picked and scrolled into view, the one before no longer picked.
+  await page.evaluate(task => {
+    const u = new URL(window.location.href)
+    u.searchParams.set('task', task)
+    window.history.pushState(null, '', u)
+    window.dispatchEvent(new Event('workriver:address'))
+  }, last.id)
+  await expect(node(page, last.id)).toHaveAttribute('aria-pressed', 'true')
+  await expect(node(page, last.id)).toBeInViewport()
+  await expect(page.locator('.fnode[aria-pressed="true"]'), 'one node picked').toHaveCount(1)
+  // The keyboard picks too.
+  const other = page.locator('.fnode[aria-pressed="false"]').first()
+  const otherId = (await other.getAttribute('data-task'))!
+  await other.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(new RegExp(`[?&]task=${otherId}`))
+  await expect(node(page, otherId)).toHaveAttribute('aria-pressed', 'true')
+  // An address opened as it is picks its node and shows it.
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow&task=${last.id}`)
+  await expect(node(page, last.id)).toHaveAttribute('aria-pressed', 'true')
+  await expect(node(page, last.id)).toBeInViewport()
+})
+
+// Needs the user's post, W22 (A2/P2b): no way yet to put text before an agent from the page.
+test.fixme('a_scripted_agents_delivery_redraws_its_node_only', async ({ page, d }) => {
+  const i = await busiest(d)
+  expect(i.lead, 'a delegated intent with its teamlead').not.toBeNull()
+  // A task of the teamlead's own, made and started by it: the scripted teamlead adds it, then
+  // delivers it, as its command line would (A8's `call` lines).
+  await openFlow(page, d, i.project, i.id)
+  await settled(page)
+  const post = (text: string) => d.api.post('/api/chat', { place: `intent:${i.id}`, recipient: i.lead, text, draft: `e2e-${Date.now()}` })
+  expect((await post(`call POST /api/intents/${i.id}/tasks {"kind": "implement", "title": "scripted", "text": "x"}`)).status).toBe(200)
+  await expect.poll(async () => (await d.api.get<{ items: Task[] }>(`/api/intents/${i.id}/tasks`)).items.length, { timeout: 30_000 }).toBe(i.tasks.length + 1)
+  const made = (await d.api.get<{ items: (Task & { title: string })[] }>(`/api/intents/${i.id}/tasks`)).items.find(t => t.title === 'scripted')!
+  await expect(node(page, made.id)).toBeVisible({ timeout: 15_000 })
+  await settled(page)
+  const w = await watchNodes(page)
+  const reads: string[] = []
+  page.on('request', r => r.url().includes('/api/') && reads.push(new URL(r.url()).pathname))
+  expect((await post(`call POST /api/tasks/${made.id}/start {}\ncall POST /api/tasks/${made.id}/deliver {"note": "done"}`)).status).toBe(200)
+  await expect(node(page, made.id)).toHaveAttribute('data-look', 'done', { timeout: 30_000 })
+  await settled(page)
+  expect(await w.touched(), 'only its node is drawn again').toEqual([made.id])
+  expect(await w.places(), 'nothing moved: nothing was laid out again').toEqual(w.before)
+  expect(reads.filter(p => p.includes('/api/intents/') && p.endsWith('/tasks')), "the open intent's tasks, read again").not.toHaveLength(0)
+})
+
+test('a_change_of_the_open_intent_redraws_no_node', async ({ page, d }) => {
+  // The change the dev build gives live under an open flow today: the user's own edit of the
+  // intent (W9). The graph reads again (an intent's notice) and draws nothing again.
+  const i = await busiest(d)
+  await openFlow(page, d, i.project, i.id)
+  await settled(page)
+  const w = await watchNodes(page)
+  let tasks = 0
+  page.on('request', r => new URL(r.url()).pathname === `/api/intents/${i.id}/tasks` && tasks++)
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: 'A goal changed under the open page.' })).status).toBe(200)
+  await expect(page.locator('[data-goal]')).toContainText('A goal changed under the open page.')
+  await settled(page)
+  expect(tasks, 'the tasks were read again').toBeGreaterThan(0)
+  expect(await w.touched(), 'no node drawn again').toEqual([])
+  expect(await w.places()).toEqual(w.before)
+})
+
+// Needs the user's post, W22 (A2/P2b): the only change the user can make in another intent
+// today is the intent's own row, which every view of its project reads (A7: it names the project).
+test.fixme('a_change_in_another_intent_reads_nothing_of_the_open_one', async ({ page, d }) => {
+  const i = await busiest(d)
+  const p = await project(d, 'harbor')
+  const other = p.intents.find(x => x.id !== i.id && x.state === 'delegated')!
+  const lead = (await d.api.get<{ team?: { lead: string | null } }>(`/api/intents/${other.id}`)).team!.lead!
+  await openFlow(page, d, i.project, i.id)
+  await settled(page)
+  // The other intent's teamlead, scripted, adds a task there (a task that arrives is news
+  // everywhere: before the count), then starts it, a change that names that intent alone.
+  const post = (text: string) => d.api.post('/api/chat', { place: `intent:${other.id}`, recipient: lead, text, draft: `e2e-${Date.now()}` })
+  const tasksOf = async () => (await d.api.get<{ items: (Task & { title: string })[] }>(`/api/intents/${other.id}/tasks`)).items
+  expect((await post(`call POST /api/intents/${other.id}/tasks {"kind": "implement", "title": "elsewhere", "text": "x"}`)).status).toBe(200)
+  await expect.poll(async () => (await tasksOf()).some(t => t.title === 'elsewhere'), { timeout: 30_000 }).toBe(true)
+  const made = (await tasksOf()).find(t => t.title === 'elsewhere')!
+  await settled(page)
+  const reads: string[] = []
+  page.on('request', r => new URL(r.url()).pathname.startsWith('/api/') && reads.push(new URL(r.url()).pathname))
+  expect((await post(`call POST /api/tasks/${made.id}/start {}`)).status).toBe(200)
+  await expect.poll(async () => (await tasksOf()).find(t => t.id === made.id)!.state, { timeout: 30_000 }).toBe('doing')
+  await settled(page)
+  expect(reads.filter(r => r.includes(i.id)), 'nothing of the open intent').toEqual([])
+})
+
+test('the_key_folds_and_is_remembered', async ({ page, d }) => {
+  const i = await busiest(d)
+  await openFlow(page, d, i.project, i.id)
+  const key = page.locator('[data-line-key]')
+  await expect(key).not.toHaveAttribute('data-folded', '')
+  const lines = await key.locator('[data-line]').count()
+  expect(lines, 'an intent with lines').toBeGreaterThan(0)
+  // A picked line marks its nodes and dims the rest; the folded key says it.
+  const line = await key.locator('[data-line]').first().getAttribute('data-line')
+  await key.locator(`[data-line="${line}"] button`).first().click()
+  const ofLine = i.tasks.filter(t => t.line === line)
+  const notOfLine = i.tasks.filter(t => t.line !== line)
+  if (ofLine[0]) await expect(node(page, ofLine[0].id)).toHaveAttribute('data-mark', 'line')
+  if (notOfLine[0]) await expect(node(page, notOfLine[0].id)).toHaveAttribute('data-mark', 'dim')
+  await key.locator('[data-fold]').click()
+  await expect(key).toHaveAttribute('data-folded', '')
+  await expect(key).toContainText('·')
+  // Esc shows every line again.
+  await page.keyboard.press('Escape')
+  if (notOfLine[0]) await expect(node(page, notOfLine[0].id)).not.toHaveAttribute('data-mark')
+  // Kept across visits, and for every intent.
+  await page.reload()
+  await expect(page.locator('[data-line-key]')).toHaveAttribute('data-folded', '')
+  const another = i.intents.find(x => x.id !== i.id && x.state === 'delegated')
+  if (another) {
+    await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${another.id}?view=flow`)
+    await expect(page.locator('[data-graph], [data-placeholder]').first()).toBeVisible()
+    const k = page.locator('[data-line-key]')
+    if (await k.count()) await expect(k).toHaveAttribute('data-folded', '')
+  }
+  // Opened again, it stays open.
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow`)
+  await page.locator('[data-line-key] button').click()
+  await expect(page.locator('[data-line-key]')).not.toHaveAttribute('data-folded', '')
+  await page.reload()
+  await expect(page.locator('[data-line-key] [data-line]').first()).toBeVisible()
+  await expect(page.locator('[data-line-key]')).not.toHaveAttribute('data-folded', '')
+})

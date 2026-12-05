@@ -4,6 +4,7 @@
 
 /** Which slice builds each view of the middle and the right. */
 export const VIEWS = {
+  // Built: the flow (intents/Flow.tsx); its counts line is P2b's.
   'intent.flow': 'P3',
   'intent.code': 'P4',
   'intent.agents': 'P5',
