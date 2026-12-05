@@ -363,8 +363,18 @@ export async function project(d: Daemon, title: string) {
   return { id: p.id, intents: side.items, intent: (no: number) => side.items.find(i => i.no === no)! }
 }
 
-/** Signs the page in: opens the address `open` prints, as the user does. */
+/**
+ * Signs the page in: opens the address `open` prints, as the user does, and returns once the
+ * page keeps the session its code was exchanged for. The page takes the code out of the address
+ * before it posts it: a test that went on from there could leave the page with the exchange in
+ * flight, and the page it went to would be signed out.
+ */
 export async function signIn(page: Page, d: Daemon, through?: Forward) {
+  const answered = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sign-in')
   await page.goto(d.code(through?.port))
-  await page.waitForURL(u => !u.hash.startsWith('#code='))
+  const r = await answered
+  if (!r.ok()) throw new Error(`the sign-in was answered ${r.status()}`)
+  const { token } = (await r.json()) as { token: string }
+  // The token is compared in the page, never printed.
+  await page.waitForFunction(t => localStorage.getItem('workriver.session') === t, token)
 }

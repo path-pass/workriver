@@ -85,3 +85,18 @@ test('a refused token goes to the one sign-in path', async ({ page, d }) => {
   await expect(page).toHaveURL(`${d.origin}/sign-in`)
   expect(await page.evaluate(() => localStorage.getItem('workriver.session'))).toBeNull()
 })
+
+// The tests' own sign-in (daemon.ts) is done only when the page keeps the session: the page
+// takes the code out of the address before it posts it, so a test that went on at that point
+// could leave the page while the exchange is in flight and find itself signed out.
+test('the_tests_sign_in_ends_with_the_session_kept', async ({ page, d }) => {
+  await page.route('**/api/sign-in', async r => {
+    await new Promise(ok => setTimeout(ok, 1000))
+    // Under the helper before this test, the page has left: the request is gone.
+    await r.continue().catch(() => {})
+  })
+  await signIn(page, d)
+  await page.goto(`${d.origin}/`)
+  await expect(page.locator('[data-project="harbor"]')).toBeVisible()
+  expect(new URL(page.url()).pathname).not.toBe('/sign-in')
+})
