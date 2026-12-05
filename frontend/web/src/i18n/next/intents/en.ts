@@ -27,6 +27,20 @@ const en = {
     label: 'Flow',
     empty: 'No tasks yet.',
     blind: 'blind',
+    laying: 'Laying the graph out…',
+    failed: 'The graph could not be laid out.',
+    timedOut: 'The graph was not laid out within {{s}} s.',
+    retry: 'Try again',
+    aria: {
+      node: 'task',
+      edge: 'dependency',
+      edgeLabel: '{{after}} comes after {{before}}',
+      nodeHelp: 'Enter or Space picks the task and shows it on the right. The graph is read only: its tasks cannot be moved, joined or removed here.',
+      edgeHelp: 'A dependency: the lower task comes after the upper one.',
+      moved: 'Tasks are not moved on this graph.',
+      minimap: 'Overview of the graph',
+      handle: 'Where a dependency meets the task',
+    },
   },
 }
 export default en

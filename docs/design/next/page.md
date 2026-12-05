@@ -548,7 +548,19 @@ everywhere (section 3.4).
   changes** (which tasks there are, and what each comes after): a task's state, title, agent
   or line redraws its node alone and moves nothing; a new task or dependency is laid out in
   the worker while the old picture stays, and replaces it when it comes (a new task is not
-  drawn until then). Every node is given where its handles are, so that React Flow draws only
+  drawn until then). **The picture is one value** (the shape it was laid out for and its
+  places) that a finished layout replaces whole: until then the picture before is drawn
+  entire, its edges included, and only a task's state comes from the live read. The layout's
+  own state (being laid out, failed with "try again") is shown beside whatever picture there
+  is. A layout request belongs to the view that asked: leaving, or asking again, takes it
+  back, and a worker whose running layout has no asker left is ended (what still waits goes
+  to a new one); a layout not answered within 10 s (forty times the slowest measured) is the
+  failed state by the same path. The shape is a set: the same tasks and dependencies read in
+  another order are one layout. The closed spikes' handoffs are one read for the key, in
+  batches of `GET /api/messages`' 200, and folding or opening the key reads nothing again.
+  React Flow's words to a screen reader (its node and edge descriptions, the minimap's and
+  the handles' names, an edge's label) come from the page's dictionaries and say what a
+  read-only graph can do. Every node is given where its handles are, so that React Flow draws only
   the nodes in view from the first draw on (it draws every node whose handles it has not
   measured). The wheel moves the graph both ways; pinch zooms. An address that names
   a task whose node is not wholly in view centres it. The agent's mark on a node is drawn

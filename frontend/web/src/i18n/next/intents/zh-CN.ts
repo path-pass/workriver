@@ -27,6 +27,20 @@ const zh: OneForm<typeof en> = {
     label: '流程',
     empty: '还没有任务。',
     blind: '盲审',
+    laying: '正在排布图…',
+    failed: '图没能排布出来。',
+    timedOut: '{{s}} 秒内没能排布出图。',
+    retry: '重试',
+    aria: {
+      node: '任务',
+      edge: '依赖',
+      edgeLabel: '{{after}} 在 {{before}} 之后',
+      nodeHelp: '按 Enter 或空格选中这个任务，并在右侧显示它。图是只读的：不能在这里移动、连接或删除任务。',
+      edgeHelp: '一条依赖：下面的任务在上面的任务之后。',
+      moved: '这张图上的任务不能移动。',
+      minimap: '图的概览',
+      handle: '依赖与任务相接的位置',
+    },
   },
 }
 export default zh

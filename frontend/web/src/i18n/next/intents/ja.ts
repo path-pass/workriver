@@ -27,6 +27,20 @@ const ja: OneForm<typeof en> = {
     label: 'フロー',
     empty: 'タスクはまだありません。',
     blind: 'ブラインド',
+    laying: 'グラフをレイアウトしています…',
+    failed: 'グラフをレイアウトできませんでした。',
+    timedOut: '{{s}} 秒以内にグラフをレイアウトできませんでした。',
+    retry: '再試行',
+    aria: {
+      node: 'タスク',
+      edge: '依存関係',
+      edgeLabel: '{{after}} は {{before}} の後',
+      nodeHelp: 'Enter または Space でタスクを選び、右側に表示します。グラフは読み取り専用で、ここではタスクを移動・接続・削除できません。',
+      edgeHelp: '依存関係：下のタスクは上のタスクの後に行います。',
+      moved: 'このグラフではタスクは移動しません。',
+      minimap: 'グラフの概要',
+      handle: '依存関係がタスクに接する位置',
+    },
   },
 }
 export default ja

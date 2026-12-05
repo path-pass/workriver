@@ -4,6 +4,7 @@
 import { Position, type Edge, type Node, type NodeHandle } from '@xyflow/react'
 import type { Agent, Task } from '../api/types'
 import { H, W, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
+import type { Picture } from './laid'
 
 export type TaskNodeData = NodeFacts & { task: string }
 export type FlowNode = Node<TaskNodeData, 'task'>
@@ -17,6 +18,8 @@ export interface Around {
   agents: ReadonlyMap<string, Agent>
   picked: string | null
   pickedLine: string | null
+  /** What a node is called to a screen reader ("task"), in the page's language. */
+  nodeRole: string
 }
 
 export function factsOf(t: Task, a: Around): NodeFacts {
@@ -56,14 +59,14 @@ export function nodesOf(tasks: readonly Task[], pos: Positions, a: Around, cache
     const p = pos.get(t.id)
     if (!p) continue // a new task: drawn once the worker placed it
     const facts = factsOf(t, a)
-    const key = `${p.x},${p.y}|${factsKey(facts)}`
+    const key = `${p.x},${p.y}|${factsKey(facts)}|${a.nodeRole}`
     seen.add(t.id)
     const had = cache.get(t.id)
     if (had && had.key === key) {
       out.push(had.node)
       continue
     }
-    const node: FlowNode = { id: t.id, type: 'task', position: p, width: W, height: H, handles: HANDLES, data: { ...facts, task: t.id }, draggable: false, connectable: false, selectable: false }
+    const node: FlowNode = { id: t.id, type: 'task', position: p, width: W, height: H, handles: HANDLES, data: { ...facts, task: t.id }, draggable: false, connectable: false, selectable: false, domAttributes: { 'aria-roledescription': a.nodeRole } }
     cache.set(t.id, { key, node })
     out.push(node)
   }
@@ -80,27 +83,46 @@ function edgeLook(from: Look | undefined, to: Look | undefined): 'flowed' | 'flo
 
 export type EdgeCache = Map<string, Edge>
 
-/** The edges between placed nodes, each the one of `cache` when unchanged. */
-export function edgesOf(shape: Shape, tasks: readonly Task[], pos: Positions, pickedLine: string | null, cache: EdgeCache): Edge[] {
+/** What an edge is called to a screen reader, in the page's language. */
+export interface EdgeWords {
+  /** "dependency" */
+  role: string
+  /** "i14#3 comes after i14#1" */
+  label: (before: Task, after: Task) => string
+}
+
+/** The edges of the picture's shape between placed nodes, each the one of `cache` when unchanged. */
+export function edgesOf(shape: Shape, tasks: readonly Task[], pos: Positions, pickedLine: string | null, words: EdgeWords, cache: EdgeCache): Edge[] {
   const byId = new Map(tasks.map(t => [t.id, t]))
   const out: Edge[] = []
   const seen = new Set<string>()
   for (const [a, b] of shape.edges) {
-    if (!pos.has(a) || !pos.has(b)) continue
-    const ta = byId.get(a)!, tb = byId.get(b)!
+    const ta = byId.get(a), tb = byId.get(b)
+    if (!pos.has(a) || !pos.has(b) || !ta || !tb) continue
     const id = `${a}>${b}`
     const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
     const className = `flow-edge ${edgeLook(look(ta.state), look(tb.state))}${dim ? ' dim' : ''}`
+    const ariaLabel = words.label(ta, tb)
     seen.add(id)
     const had = cache.get(id)
-    if (had && had.className === className) {
+    if (had && had.className === className && had.ariaLabel === ariaLabel && had.domAttributes?.['aria-roledescription'] === words.role) {
       out.push(had)
       continue
     }
-    const e: Edge = { id, source: a, target: b, className, focusable: false, selectable: false }
+    const e: Edge = { id, source: a, target: b, className, ariaLabel, focusable: false, selectable: false, domAttributes: { 'aria-roledescription': words.role } }
     cache.set(id, e)
     out.push(e)
   }
   for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id)
   return out
+}
+
+/**
+ * What the flow draws of a picture: its nodes at its places and the edges of the shape it was laid
+ * out for, the old picture whole until a new one replaces it; only a task's state and facts come
+ * from the live read (a task the picture does not hold waits for the next layout).
+ */
+export function drawingOf(picture: Picture | null, tasks: readonly Task[], a: Around, words: EdgeWords, caches: { nodes: NodeCache; edges: EdgeCache }): { nodes: FlowNode[]; edges: Edge[] } {
+  if (!picture) return { nodes: [], edges: [] }
+  return { nodes: nodesOf(tasks, picture.pos, a, caches.nodes), edges: edgesOf(picture.shape, tasks, picture.pos, a.pickedLine, words, caches.edges) }
 }

@@ -10,27 +10,25 @@ import type { Task, TaskState } from '../api/types'
 export const W = 168
 export const H = 64
 
-/** The graph's shape: the tasks in the order the read gives them, and the edges `[before, after]`. */
+/** The graph's shape: its tasks' ids and its edges `[before, after]`, both sorted. */
 export interface Shape {
   ids: string[]
   edges: [string, string][]
 }
 
-/** The shape of `tasks`: an edge only between two tasks of the graph, each once. */
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+/**
+ * The shape of `tasks` as a set: an edge only between two tasks of the graph, each once; ids and
+ * edges sorted, so that the same tasks and dependencies read in another order are the same shape,
+ * with the same key and the same layout.
+ */
 export function shapeOf(tasks: readonly Task[]): Shape {
-  const ids = tasks.map(t => t.id)
+  const ids = [...new Set(tasks.map(t => t.id))].sort(byText)
   const known = new Set(ids)
-  const seen = new Set<string>()
-  const edges: [string, string][] = []
-  for (const t of tasks)
-    for (const a of t.after) {
-      const k = `${a}>${t.id}`
-      if (known.has(a) && a !== t.id && !seen.has(k)) {
-        seen.add(k)
-        edges.push([a, t.id])
-      }
-    }
-  return { ids, edges }
+  const edges = new Map<string, [string, string]>()
+  for (const t of tasks) for (const a of t.after) if (known.has(a) && a !== t.id) edges.set(`${a}>${t.id}`, [a, t.id])
+  return { ids, edges: [...edges.keys()].sort(byText).map(k => edges.get(k)!) }
 }
 
 /** Equal for two shapes exactly when they lay out the same. */

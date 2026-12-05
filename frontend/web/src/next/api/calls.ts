@@ -67,11 +67,21 @@ export type Way = { before?: string; around?: string; after?: string }
 export const chat = async (c: Conversation, way: Way = {}, limit?: number) =>
   http().get<ChatPage>(withQuery('/api/chat', { place: `${c.channel}:${c.id}`, root: c.root, hub: await pageMachine(), ...way, limit: limit?.toString() }))
 
-/** The beginnings of messages (R14), as a page of chat gives them. */
-export const beginnings = async (ids: string[]) =>
-  http()
-    .get<{ items: Message[] }>(withQuery('/api/messages', { ids: ids.join(','), hub: await pageMachine() }))
-    .then(r => r.items)
+/** The most messages one read of their beginnings names (R14: `GET /api/messages`). */
+export const BEGINNINGS_AT_MOST = 200
+
+/** The beginnings of messages (R14), as a page of chat gives them: one read per 200 ids. */
+export const beginnings = async (ids: string[]): Promise<Message[]> => {
+  const hub = await pageMachine()
+  const reads: Promise<Message[]>[] = []
+  for (let i = 0; i < ids.length; i += BEGINNINGS_AT_MOST)
+    reads.push(
+      http()
+        .get<{ items: Message[] }>(withQuery('/api/messages', { ids: ids.slice(i, i + BEGINNINGS_AT_MOST).join(','), hub }))
+        .then(r => r.items),
+    )
+  return (await Promise.all(reads)).flat()
+}
 
 // --- writes: W1 to W6 (a project), W8 to W17 (an intent) ---
 

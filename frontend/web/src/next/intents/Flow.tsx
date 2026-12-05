@@ -7,7 +7,7 @@
 // The page's marks (perf.md 5, `?perf=1`): `flow:data` when the tasks' read first answered,
 // `flow:drawn` when the graph is first drawn from it.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, type NodeProps } from '@xyflow/react'
+import { Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -16,12 +16,13 @@ import type { Agent, IntentParts, Task } from '../api/types'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder } from '../app/frames'
+import { Button } from '@/ui/primitives/button'
 import { perfMark } from '../app/perf'
 import { go } from '../app/route'
-import { branchTail, H, shapeOf, W } from './graph'
-import { useLaidOut } from './laid'
+import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
+import { LAYOUT_BOUND_MS, LayoutTimedOut, useLaidOut, type LayoutState } from './laid'
 import { LineKey } from './LineKey'
-import { edgesOf, nodesOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
+import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
 import { useIntentText } from './text'
 import './flow.css'
 
@@ -111,51 +112,98 @@ const nodeTypes = { task: memo(TaskNode) }
 function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentParts['lines']>; tasks: Task[]; agents: Agent[] | undefined; pickedLine: string | null }) {
   const { t } = useIntentText()
   const shape = useMemo(() => shapeOf(tasks), [tasks])
-  const { laid, error, retry } = useLaidOut(shape)
-  const nodeCache = useRef<NodeCache>(new Map())
-  const edgeCache = useRef<EdgeCache>(new Map())
+  const { picture, state, retry } = useLaidOut(shape)
+  const caches = useRef({ nodes: new Map() as NodeCache, edges: new Map() as EdgeCache })
   const branches = useMemo(() => new Map(lines.map(l => [l.id, l.branch ?? l.title])), [lines])
   const byAgent = useMemo(() => new Map((agents ?? []).map(a => [a.id, a])), [agents])
   const picked = address.task ?? null
-  const nodes = useMemo(
-    () => (laid ? nodesOf(tasks, laid.pos, { intentNo, branchOf: l => branches.get(l) ?? null, agents: byAgent, picked, pickedLine }, nodeCache.current) : []),
-    [laid, tasks, intentNo, branches, byAgent, picked, pickedLine],
+  const aria = useMemo(() => flowAria(t), [t])
+  const edgeWords = useMemo(() => ({ role: t('graph.aria.edge'), label: (a: Task, b: Task) => t('graph.aria.edgeLabel', { before: taskName(intentNo, a), after: taskName(intentNo, b) }) }), [t, intentNo])
+  const { nodes, edges } = useMemo(
+    () => drawingOf(picture, tasks, { intentNo, branchOf: l => branches.get(l) ?? null, agents: byAgent, picked, pickedLine, nodeRole: t('graph.aria.node') }, edgeWords, caches.current),
+    [picture, tasks, intentNo, branches, byAgent, picked, pickedLine, t, edgeWords],
   )
-  const edges = useMemo(() => (laid ? edgesOf(shape, tasks, laid.pos, pickedLine, edgeCache.current) : []), [laid, shape, tasks, pickedLine])
   const drawn = useRef(false)
   useEffect(() => {
-    if (!laid || drawn.current) return
+    if (!picture || drawn.current) return
     drawn.current = true
     requestAnimationFrame(() => perfMark('flow:drawn'))
-  }, [laid])
+  }, [picture])
   if (tasks.length === 0) return <p className="px-6 py-8 text-sm text-ink-2">{t('graph.empty')}</p>
-  if (!laid) return error !== undefined ? <FailedRead error={error} retry={retry} /> : <Placeholder rows={4} />
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <LayoutLine state={state} retry={retry} />
+      {picture ? (
+        <div className="flow-graph relative min-h-0 flex-1" aria-label={t('graph.label')} data-graph="" data-nodes={nodes.length}>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            defaultViewport={origin(picture.pos)}
+            minZoom={0.1}
+            maxZoom={1.5}
+            onlyRenderVisibleElements
+            nodesDraggable={false}
+            nodesConnectable={false}
+            // The node's button is its one stop for the keyboard.
+            nodesFocusable={false}
+            edgesFocusable={false}
+            elementsSelectable={false}
+            panOnScroll
+            zoomOnScroll={false}
+            zoomOnDoubleClick={false}
+            ariaLabelConfig={aria}
+            onNodeClick={(_, n) => go({ ...address, task: n.id })}
+          >
+            <MiniMap pannable nodeClassName={n => `mini-${(n.data as FlowNode['data']).look}`} />
+            <Center id={picked} pos={picked ? picture.pos.get(picked) : undefined} />
+          </ReactFlow>
+        </div>
+      ) : (
+        state.kind === 'waiting' && <Placeholder rows={4} />
+      )}
+    </div>
+  )
+}
+
+/** The viewport that shows the picture's top left corner with a margin. */
+function origin(pos: Positions) {
   let minX = Infinity, minY = Infinity
-  for (const p of laid.pos.values()) {
+  for (const p of pos.values()) {
     minX = Math.min(minX, p.x)
     minY = Math.min(minY, p.y)
   }
+  return { x: 24 - (Number.isFinite(minX) ? minX : 0), y: 24 - (Number.isFinite(minY) ? minY : 0), zoom: 1 }
+}
+
+/** What React Flow says to a screen reader, in the page's language, for a graph that is read only. */
+export function flowAria(t: ReturnType<typeof useIntentText>['t']): Partial<AriaLabelConfig> {
+  return {
+    'node.a11yDescription.default': t('graph.aria.nodeHelp'),
+    'node.a11yDescription.keyboardDisabled': t('graph.aria.nodeHelp'),
+    'node.a11yDescription.ariaLiveMessage': () => t('graph.aria.moved'),
+    'edge.a11yDescription.default': t('graph.aria.edgeHelp'),
+    'minimap.ariaLabel': t('graph.aria.minimap'),
+    'handle.ariaLabel': t('graph.aria.handle'),
+  }
+}
+
+/** The layout's own state beside the picture: being laid out (quietly), or failed with a retry. */
+export function LayoutLine({ state, retry }: { state: LayoutState; retry: () => void }) {
+  const { t } = useIntentText()
+  if (state.kind === 'done') return null
+  if (state.kind === 'waiting')
+    return (
+      <p className="flex-none px-5 py-1 text-[11px] text-ink-2" role="status" data-layout="waiting">
+        {t('graph.laying')}
+      </p>
+    )
   return (
-    <div className="flow-graph relative min-h-0 flex-1" aria-label={t('graph.label')} data-graph="" data-nodes={nodes.length}>
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        defaultViewport={{ x: 24 - minX, y: 24 - minY, zoom: 1 }}
-        minZoom={0.1}
-        maxZoom={1.5}
-        onlyRenderVisibleElements
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable={false}
-        panOnScroll
-        zoomOnScroll={false}
-        zoomOnDoubleClick={false}
-        onNodeClick={(_, n) => go({ ...address, task: n.id })}
-      >
-        <MiniMap pannable nodeClassName={n => `mini-${(n.data as FlowNode['data']).look}`} />
-        <Center id={picked} pos={picked ? laid.pos.get(picked) : undefined} />
-      </ReactFlow>
+    <div role="alert" className="flex flex-none items-center gap-2 border-b border-line px-5 py-1.5 text-xs text-ink" data-layout="failed">
+      <span>{state.error instanceof LayoutTimedOut ? t('graph.timedOut', { s: LAYOUT_BOUND_MS / 1000 }) : t('graph.failed')}</span>
+      <Button size="xs" variant="outline" onClick={retry}>
+        {t('graph.retry')}
+      </Button>
     </div>
   )
 }

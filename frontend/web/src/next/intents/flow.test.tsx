@@ -3,25 +3,33 @@
 // so React Flow draws that node again and nothing else; a picked line marks its nodes and dims
 // the rest, and nothing moves. The worker is replaced by a fake layouter that counts its calls.
 import { act, useMemo, useRef } from 'react'
+import i18n from 'i18next'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Edge } from '@xyflow/react'
 import '@/i18n'
 import '@/i18n/next'
 import type { Task } from '../api/types'
-import { shapeOf, type Shape } from './graph'
+import { shapeKey, shapeOf, taskName, type Shape } from './graph'
 import { lay, type Placed } from './layout'
 import { Hub } from '../api/live'
 import { HubContext } from '../api/useLive'
-import { LayouterContext, useLaidOut, type Layouter } from './laid'
+import { LAYOUT_BOUND_MS, LayoutTimedOut, LayouterContext, useLaidOut, WorkerLayouter, type Layouter, type LayoutState } from './laid'
+import { flowAria, LayoutLine } from './Flow'
+import { useIntentText } from './text'
 import { LineKey } from './LineKey'
-import { nodesOf, type FlowNode, type NodeCache } from './nodes'
+import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // The key's reads: the project's repositories (one, `r1`), and no message.
+const read = vi.hoisted(() => ({ beginnings: [] as string[][] }))
 vi.mock('../api/calls', () => ({
   project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', project: 'p', name: 'app', source: { kind: 'remote', url: 'x' }, state: 'active' }] }),
-  beginnings: async () => [],
+  beginnings: async (ids: string[]) => {
+    read.beginnings.push(ids)
+    return ids.map(id => ({ id, text: `what ${id} taught\nmore` }))
+  },
 }))
 const hub = new Hub({ hidden: () => false }, () => 0, () => {})
 const withHub = (n: React.ReactNode) => <HubContext.Provider value={hub}>{n}</HubContext.Provider>
@@ -39,33 +47,51 @@ afterEach(() => {
 
 const task = (no: number, o: Partial<Task> = {}): Task => ({ id: `t${no}`, intent: 'i', no, line: 'l1', kind: 'implement', title: `task ${no}`, state: 'todo', agent: null, blind: false, after: [], ...o })
 
-/** A layouter whose answers the test lets go, one by one; it counts what it was asked. */
+/** A layouter whose answers the test lets go (or fails), one by one; it counts what it was asked. */
 class Fake implements Layouter {
   asked: Shape[] = []
-  private open: (() => void)[] = []
-  lay(shape: Shape): Promise<Placed> {
+  private open: { ok: () => void; fail: () => void }[] = []
+  lay(shape: Shape, signal: AbortSignal): Promise<Placed> {
     this.asked.push(shape)
-    return new Promise(ok => this.open.push(() => ok(lay(shape))))
+    return new Promise((ok, fail) => {
+      const entry = { ok: () => ok(lay(shape)), fail: () => fail(new Error('the worker failed')) }
+      this.open.push(entry)
+      signal.addEventListener('abort', () => {
+        this.open = this.open.filter(e => e !== entry)
+        fail(signal.reason)
+      })
+    })
   }
   async answer() {
     await act(async () => {
-      for (const f of this.open.splice(0)) f()
+      for (const f of this.open.splice(0)) f.ok()
+    })
+  }
+  async fail() {
+    await act(async () => {
+      for (const f of this.open.splice(0)) f.fail()
     })
   }
 }
 
-/** What a draw of the flow gave: its nodes (the objects React Flow is handed). */
+/** What a draw of the flow gave: its nodes and edges (the objects React Flow is handed), and the layout's state. */
 let drawn: FlowNode[] = []
+let lines: Edge[] = []
+let layout: LayoutState = { kind: 'waiting' }
 
+const edgeWords = { role: 'dependency', label: (a: Task, b: Task) => `${taskName(14, b)} after ${taskName(14, a)}` }
+
+/** The flow's graph as Graph draws it, without React Flow: the picture's nodes and edges, the layout's line beside. */
 function Probe({ tasks, pickedLine = null }: { tasks: Task[]; pickedLine?: string | null }) {
   const shape = useMemo(() => shapeOf(tasks), [tasks])
-  const { laid } = useLaidOut(shape)
-  const cache = useRef<NodeCache>(new Map())
-  drawn = laid ? nodesOf(tasks, laid.pos, { intentNo: 14, branchOf: l => `feat/${l}`, agents: new Map(), picked: null, pickedLine }, cache.current) : []
-  return null
+  const { picture, state, retry } = useLaidOut(shape)
+  const caches = useRef({ nodes: new Map() as NodeCache, edges: new Map() as EdgeCache })
+  ;({ nodes: drawn, edges: lines } = drawingOf(picture, tasks, { intentNo: 14, branchOf: l => `feat/${l}`, agents: new Map(), picked: null, pickedLine, nodeRole: 'task' }, edgeWords, caches.current))
+  layout = state
+  return <LayoutLine state={state} retry={retry} />
 }
 
-function draw(fake: Fake, tasks: Task[], pickedLine: string | null = null) {
+function draw(fake: Layouter, tasks: Task[], pickedLine: string | null = null) {
   act(() =>
     root.render(
       <LayouterContext.Provider value={() => fake}>
@@ -143,6 +169,171 @@ describe("the flow's layout (page.md 5.1)", () => {
   })
 })
 
+describe('the picture and the layout beside it (page.md 5.1)', () => {
+  it('a_new_dependency_keeps_the_old_edges_until_its_layout_comes', async () => {
+    const fake = new Fake()
+    draw(fake, [task(1), task(2, { after: ['t1'] })])
+    await fake.answer()
+    expect(lines.map(e => e.id)).toEqual(['t1>t2'])
+    const before = drawn.map(n => n.position)
+    // The dependency turned round: t1 now comes after t2. Laid out with the old places, its edge
+    // would point up; the old picture is drawn whole until the new one comes.
+    draw(fake, [task(1, { after: ['t2'] }), task(2)])
+    expect(layout.kind).toBe('waiting')
+    expect(lines.map(e => e.id), 'the old edges, with the old places').toEqual(['t1>t2'])
+    expect(drawn.map(n => n.position)).toEqual(before)
+    await fake.answer()
+    expect(lines.map(e => e.id)).toEqual(['t2>t1'])
+    expect(drawn[0]!.position.y, 't1 is below t2 now').toBeGreaterThan(drawn[1]!.position.y)
+  })
+
+  it('a_failed_layout_after_a_picture_shows_beside_it_and_the_retry_recovers', async () => {
+    const fake = new Fake()
+    draw(fake, three())
+    await fake.answer()
+    draw(fake, [...three(), task(4, { after: ['t3'] })])
+    await fake.fail()
+    expect(layout.kind).toBe('failed')
+    expect(drawn.map(n => n.id), 'the old picture stays').toEqual(['t1', 't2', 't3'])
+    const alert = host.querySelector('[data-layout="failed"]')
+    expect(alert, 'the failure is shown beside the picture').not.toBeNull()
+    act(() => alert!.querySelector('button')!.click())
+    expect(fake.asked, 'the retry asks again').toHaveLength(3)
+    expect(layout.kind).toBe('waiting')
+    await fake.answer()
+    expect(layout.kind).toBe('done')
+    expect(drawn.map(n => n.id)).toEqual(['t1', 't2', 't3', 't4'])
+    expect(host.querySelector('[data-layout]')).toBeNull()
+  })
+
+  it('the_same_dag_read_in_another_order_is_one_layout', async () => {
+    const fake = new Fake()
+    const tasks = [task(1), task(2), task(3, { after: ['t1', 't2'] })]
+    draw(fake, tasks)
+    await fake.answer()
+    const reread = [task(3, { after: ['t2', 't1'] }), task(2), task(1)]
+    expect(shapeKey(shapeOf(reread))).toBe(shapeKey(shapeOf(tasks)))
+    draw(fake, reread)
+    expect(fake.asked, 'nothing laid out again').toHaveLength(1)
+    expect(layout.kind).toBe('done')
+  })
+})
+
+/** A worker that answers when the test lets it (`answering`), and says whether it was ended. */
+class FakeWorker {
+  static made: FakeWorker[] = []
+  static answering = false
+  onmessage: ((e: MessageEvent) => void) | null = null
+  onerror: ((e: unknown) => void) | null = null
+  ended = false
+  given: number[] = []
+  constructor() {
+    FakeWorker.made.push(this)
+  }
+  postMessage(m: { n: number; shape: Shape }) {
+    this.given.push(m.n)
+    if (FakeWorker.answering) queueMicrotask(() => !this.ended && this.onmessage?.({ data: { n: m.n, placed: lay(m.shape) } } as MessageEvent))
+  }
+  terminate() {
+    this.ended = true
+  }
+}
+const alive = () => FakeWorker.made.filter(w => !w.ended).length
+
+describe("a layout request belongs to the view that asked (page.md 5.1)", () => {
+  beforeEach(() => {
+    FakeWorker.made = []
+    FakeWorker.answering = false
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('a_worker_that_never_answers_is_ended_when_its_view_leaves_and_nothing_accumulates', async () => {
+    const layouter = new WorkerLayouter(() => new FakeWorker() as unknown as Worker)
+    // The view opened and left five times while the worker said nothing.
+    for (let k = 0; k < 5; k++) {
+      draw(layouter, three())
+      expect(layouter.waiting).toBe(1)
+      act(() => root.render(null))
+      expect(layouter.waiting, 'its request taken back').toBe(0)
+      expect(alive(), 'the worker that ran it ended').toBe(0)
+    }
+    expect(FakeWorker.made).toHaveLength(5)
+    // Opened again with a worker that answers: a picture.
+    FakeWorker.answering = true
+    draw(layouter, three())
+    await act(async () => {})
+    expect(drawn.map(n => n.id)).toEqual(['t1', 't2', 't3'])
+    expect(layouter.waiting).toBe(0)
+    expect(alive(), 'the one that answered stays for the next layout').toBe(1)
+  })
+
+  it('a_request_asked_again_leaves_the_queue_and_what_still_waits_goes_to_a_new_worker', async () => {
+    const layouter = new WorkerLayouter(() => new FakeWorker() as unknown as Worker)
+    const first = new AbortController(), second = new AbortController()
+    const a = layouter.lay(shapeOf(three()), first.signal)
+    const b = layouter.lay(shapeOf([task(9)]), second.signal)
+    expect(FakeWorker.made[0]!.given).toEqual([1, 2])
+    first.abort(new Error('asked again'))
+    await expect(a).rejects.toThrow('asked again')
+    expect(FakeWorker.made[0]!.ended, 'its running layout had no asker').toBe(true)
+    expect(FakeWorker.made[1]!.given, 'the one still waiting, given to a new worker').toEqual([2])
+    FakeWorker.answering = true
+    FakeWorker.made[1]!.postMessage({ n: 2, shape: shapeOf([task(9)]) })
+    await expect(b).resolves.toHaveLength(1)
+    expect(layouter.waiting).toBe(0)
+  })
+
+  it('a_layout_not_answered_within_the_bound_is_the_failed_state_and_its_retry_starts_a_new_worker', async () => {
+    vi.useFakeTimers()
+    const layouter = new WorkerLayouter(() => new FakeWorker() as unknown as Worker)
+    draw(layouter, three())
+    await act(async () => {
+      vi.advanceTimersByTime(LAYOUT_BOUND_MS - 1)
+    })
+    expect(layout.kind).toBe('waiting')
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(layout).toEqual({ kind: 'failed', error: expect.any(LayoutTimedOut) })
+    expect(host.querySelector('[data-layout="failed"]')!.textContent).toContain(`${LAYOUT_BOUND_MS / 1000} s`)
+    expect(layouter.waiting, 'its request taken back').toBe(0)
+    expect(alive(), 'the silent worker ended').toBe(0)
+    FakeWorker.answering = true
+    act(() => host.querySelector<HTMLButtonElement>('[data-layout="failed"] button')!.click())
+    await act(async () => {})
+    expect(FakeWorker.made, 'the retry started a new worker').toHaveLength(2)
+    expect(layout.kind).toBe('done')
+    expect(drawn.map(n => n.id)).toEqual(['t1', 't2', 't3'])
+  })
+})
+
+describe("the graph's words to a screen reader (page.md 5.1)", () => {
+  afterEach(() => act(() => void i18n.changeLanguage('en')))
+
+  let said: ReturnType<typeof flowAria> = {}
+  function Words() {
+    const { t } = useIntentText()
+    said = flowAria(t)
+    return null
+  }
+
+  it.each(['ja', 'zh-CN'])('the_graphs_labels_are_in_%s', async lng => {
+    const english: string[] = []
+    act(() => root.render(<Words />))
+    for (const v of Object.values(said)) english.push(typeof v === 'function' ? v({ direction: 'up', x: 0, y: 0 }) : v!)
+    await act(async () => void (await i18n.changeLanguage(lng)))
+    act(() => root.render(<Words />))
+    const words = Object.entries(said).map(([k, v]) => [k, typeof v === 'function' ? v({ direction: 'up', x: 0, y: 0 }) : v!] as const)
+    expect(words.map(([k]) => k).sort()).toEqual(['edge.a11yDescription.default', 'handle.ariaLabel', 'minimap.ariaLabel', 'node.a11yDescription.ariaLiveMessage', 'node.a11yDescription.default', 'node.a11yDescription.keyboardDisabled'])
+    for (const [k, w] of words) {
+      expect(w, k).not.toBe('')
+      expect(english, `${k} in ${lng}`).not.toContain(w)
+      // React Flow's own words offer to delete and move what this graph cannot.
+      expect(w, k).not.toMatch(/delete|remove|arrow/i)
+    }
+  })
+})
+
 describe('the line key (page.md 5.1)', () => {
   const lines = [
     { id: 'l2', intent: 'i', no: 2, title: 'fonts', repository: null, branch: 'feat/pdf-fonts', state: 'open' as const, handoff: null },
@@ -165,5 +356,24 @@ describe('the line key (page.md 5.1)', () => {
     expect(host.querySelector('[data-line-key]')!.hasAttribute('data-folded')).toBe(true)
     expect(host.textContent).toContain('2 lines · only feat/pdf-fonts')
     expect(localStorage.getItem('workriver.next.line-key-folded')).toBe('1')
+  })
+
+  it('one_read_for_the_handoffs_of_120_closed_spikes_and_none_on_unfolding', async () => {
+    const spikes = Array.from({ length: 120 }, (_, k) => ({ id: `s${k}`, intent: 'i', no: k + 1, title: `spike ${k}`, repository: null, branch: `spike/s${k}`, state: 'closed' as const, handoff: `m${k}` }))
+    read.beginnings = []
+    localStorage.removeItem('workriver.next.line-key-folded')
+    act(() => root.render(withHub(<LineKey project="p" lines={spikes} requests={[]} picked={null} pick={() => {}} />)))
+    await act(async () => {})
+    expect(read.beginnings, 'one read of the key, of every handoff it shows').toHaveLength(1)
+    expect(read.beginnings[0]).toHaveLength(120)
+    expect(host.textContent).toContain('Learned: what m0 taught')
+    // Folded and opened, and opened whole: nothing read again.
+    act(() => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
+    act(() => host.querySelector<HTMLButtonElement>('[data-line-key] button')!.click())
+    await act(async () => {})
+    const more = host.querySelector<HTMLButtonElement>('[data-more]')
+    if (more) act(() => more.click())
+    await act(async () => {})
+    expect(read.beginnings).toHaveLength(1)
   })
 })

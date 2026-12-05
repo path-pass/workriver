@@ -37,6 +37,7 @@ export function LineKey({ project, lines, requests, picked, pick }: { project: s
     remember(FOLDED, f ? '1' : '0')
   }
   const repos = useRepositories(project)
+  const learned = useLearned(project, ordered)
   const pickedLine = picked ? ordered.find(l => l.id === picked) : undefined
   if (ordered.length === 0) return null
   if (folded)
@@ -49,7 +50,7 @@ export function LineKey({ project, lines, requests, picked, pick }: { project: s
         </button>
       </div>
     )
-  const entries = (ls: Line[]) => ls.map(l => <Entry key={l.id} project={project} repos={repos} line={l} requests={requests.filter(r => r.line === l.id)} picked={l.id === picked} pick={pick} />)
+  const entries = (ls: Line[]) => ls.map(l => <Entry key={l.id} project={project} repos={repos} line={l} requests={requests.filter(r => r.line === l.id)} learned={l.handoff ? learned.get(l.handoff) : undefined} picked={l.id === picked} pick={pick} />)
   if (whole) return <Whole lines={ordered} entries={entries} close={() => setWhole(false)} />
   return <Row lines={ordered} entries={entries} openWhole={() => setWhole(true)} fold={() => fold(true)} />
 }
@@ -137,7 +138,7 @@ function useResultWords() {
   }
 }
 
-function Entry({ project, repos, line, requests, picked, pick }: { project: string; repos: Repository[] | undefined; line: Line; requests: MergeRequest[]; picked: boolean; pick: (line: string) => void }) {
+function Entry({ project, repos, line, requests, learned, picked, pick }: { project: string; repos: Repository[] | undefined; line: Line; requests: MergeRequest[]; learned: string | undefined; picked: boolean; pick: (line: string) => void }) {
   const { t } = useIntentText()
   const words = useResultWords()
   const repo = line.repository ? repos?.find(r => r.id === line.repository)?.name : undefined
@@ -159,7 +160,7 @@ function Entry({ project, repos, line, requests, picked, pick }: { project: stri
       {spike ? (
         <>
           <span className="text-ink-2 italic">{t('key.spike')}</span>
-          {line.state === 'closed' && line.handoff && <Learned project={project} message={line.handoff} />}
+          {learned && <Learned text={learned} />}
         </>
       ) : (
         requests.map(r => (
@@ -183,16 +184,24 @@ function useRepositories(project: string): Repository[] | undefined {
   return live.data?.repositories
 }
 
-/** The start of a closed spike's handoff: "学到的：…". A message does not change: read once. */
-function Learned({ project, message }: { project: string; message: string }) {
+/**
+ * The first lines of the closed spikes' handoffs, by message: one read for the key (in batches of
+ * the API's limit, calls.beginnings), of the ids it shows; an entry reads nothing itself, and
+ * folding or opening the key reads nothing again. A message does not change: no kind of notice.
+ */
+function useLearned(project: string, lines: Line[]): Map<string, string> {
+  const ids = useMemo(() => [...new Set(lines.filter(l => isSpike(l) && l.state === 'closed' && l.handoff).map(l => l.handoff!))].sort(), [lines])
+  const live = useLive(`flow-handoffs:${project}:${ids.join(',')}`, [], { project }, () => (ids.length ? calls.beginnings(ids) : Promise.resolve([])))
+  return useMemo(() => new Map((live.data ?? []).map(m => [m.id, m.text.split('\n').find(s => s.trim()) ?? ''])), [live.data])
+}
+
+/** The start of a closed spike's handoff: "学到的：…". */
+function Learned({ text }: { text: string }) {
   const { t } = useIntentText()
-  const live = useLive(`flow-handoff:${message}`, [], { project }, () => calls.beginnings([message]))
-  const text = live.data?.[0]?.text
   if (!text) return null
-  const first = text.split('\n').find(s => s.trim()) ?? ''
   return (
-    <span className="max-w-[32ch] truncate text-ink-2" lang={contentLang(first)} title={first}>
-      {t('key.learned', { text: first })}
+    <span className="max-w-[32ch] truncate text-ink-2" lang={contentLang(text)} title={text}>
+      {t('key.learned', { text })}
     </span>
   )
 }

@@ -111,6 +111,23 @@ test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {
   expect(most, `${i.tasks.length} tasks, not all in view: never all drawn`).toBeLessThan(i.tasks.length)
 })
 
+for (const [lang, said] of [
+  ['ja', { node: 'Enter または Space でタスクを選び', edge: 'の後', role: '依存関係', minimap: 'グラフの概要' }],
+  ['zh-CN', { node: '按 Enter 或空格选中这个任务', edge: '之后', role: '依赖', minimap: '图的概览' }],
+] as const)
+  test(`the_graphs_words_are_in_the_pages_language_${lang}`, async ({ page, d }) => {
+    const i = await busiest(d)
+    await page.addInitScript(l => localStorage.setItem('workriver.lang', l), lang)
+    await openFlow(page, d, i.project, i.id)
+    await expect(page.locator('.fnode').first()).toBeVisible()
+    await expect(page.locator('[id^="react-flow__node-desc"]')).toContainText(said.node)
+    await expect(page.locator('[id^="react-flow__node-desc"]')).not.toContainText(/delete|select a node/i)
+    await expect(page.locator('.react-flow__minimap title')).toHaveText(said.minimap)
+    const edge = page.locator('.react-flow__edge').first()
+    await expect(edge).toHaveAttribute('aria-roledescription', said.role)
+    await expect(edge).toHaveAttribute('aria-label', new RegExp(said.edge))
+  })
+
 // Needs the user's post, W22 (A2/P2b): no way yet to put text before an agent from the page.
 test.fixme('a_scripted_agents_delivery_redraws_its_node_only', async ({ page, d }) => {
   const i = await busiest(d)
