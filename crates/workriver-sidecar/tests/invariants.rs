@@ -495,7 +495,7 @@ impl History {
                     self.pipe_closed = true;
                 }
             }
-            Effect::EndHarness => {
+            Effect::EndHarness { .. } => {
                 if let Some(p) = &mut self.pipe {
                     p.end();
                     self.pipe_closed = true;
@@ -1122,7 +1122,7 @@ impl History {
                     }
                 }
             }
-            Effect::EndHarness => self.close_read = true,
+            Effect::EndHarness { .. } => self.close_read = true,
             Effect::Write { action, bytes } => {
                 // Nothing is written to a harness after a close was read.
                 if self.close_read {

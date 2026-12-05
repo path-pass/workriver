@@ -398,9 +398,10 @@ pub trait Runtime: Send + Sync {
     /// The notices of a generation known dead above `after`, read from its file through the
     /// bounded page (sidecar.md 4.2 step 1). `Err`: the file cannot be read.
     fn notices(&self, agent: &AgentId, generation: u32, after: u64, limit: usize) -> Result<Notices, String>;
-    /// The second marker the adapter of `harness` names for `session` (sidecar.md 6.2): the
-    /// adapters' table, which the runtime is made with; none for a harness that has none.
-    fn second_marker(&self, harness: &str, session: &str) -> Option<(String, String)>;
+    /// The second marker the adapter of `harness` names for `session` of a generation that
+    /// reported `version` (sidecar.md 6.2, 14.1.3): the adapters' table, which the runtime is
+    /// made with; none for a harness that has none, or for a version it was not shown on.
+    fn second_marker(&self, harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)>;
     /// One read of this machine's processes, made when asked, never polled (sidecar.md 6.3):
     /// every process whose marker has this data directory's tag, and every one with a
     /// readable environment, no marker of ours and one of the `second` pairs; with each

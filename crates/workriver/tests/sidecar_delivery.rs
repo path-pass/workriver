@@ -884,7 +884,7 @@ impl History {
     /// The harness of the present generation was told to end (a close was read, or it
     /// failed).
     fn ending(&self) -> bool {
-        self.w.t.rig(&self.w.t.x(), |r| r.effects.iter().any(|e| matches!(e, Effect::Fence | Effect::EndHarness)))
+        self.w.t.rig(&self.w.t.x(), |r| r.effects.iter().any(|e| matches!(e, Effect::Fence | Effect::EndHarness { .. })))
     }
 
     /// What the harness was written since it last looked.

@@ -148,6 +148,9 @@ pub struct Loaded {
     pub actions: Vec<Action>,
     /// This generation's rows, in `seq` order, without their frames.
     pub rows: Vec<Row>,
+    /// `(session, guide hash)` of every `launch` row, and every confirmed `prompt` row, that
+    /// has a guide, in `seq` order: the last of a session is the guide it holds (14.1.3).
+    pub guides: Vec<(String, String)>,
 }
 
 /// Why the file could not be opened for writing.
@@ -285,7 +288,24 @@ fn load(conn: &Connection, generation: u32) -> rusqlite::Result<Loaded> {
     let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
     // A row that cannot be read is no row to replay (B3).
     let rows = stmt.query_map([generation], row_of)?.filter_map(Result::transpose).collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), actions, rows })
+    // The guide each session holds, of every generation: a `launch` row's, and a confirmed
+    // `prompt` row's, under the session its generation's `launch` row names.
+    let mut stmt = conn.prepare(
+        "SELECT seq, json_extract(body, '$.session'), json_extract(body, '$.guide') FROM event \
+           WHERE kind = 'launch' AND json_extract(body, '$.guide') IS NOT NULL \
+         UNION ALL \
+         SELECT e.seq, json_extract(l.body, '$.session'), json_extract(e.body, '$.guide') FROM event e \
+           JOIN event l ON l.generation = e.generation AND l.kind = 'launch' \
+           JOIN action a ON a.id = json_extract(e.body, '$.action') AND a.generation = e.generation \
+           WHERE e.kind = 'prompt' AND json_extract(e.body, '$.guide') IS NOT NULL AND json_extract(a.outcome, '$.done.prompted') IS NOT NULL \
+         ORDER BY 1",
+    )?;
+    let guides = stmt.query_map([], |r| Ok((r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)))?.filter_map(|r| match r {
+        Ok((Some(s), Some(g))) => Some(Ok((s, g))),
+        Ok(_) => None,
+        Err(e) => Some(Err(e)),
+    }).collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), actions, rows, guides })
 }
 
 /// An event row read whole (`seq, generation, turn, kind, at, body, raw`), or none when a
@@ -648,14 +668,15 @@ impl Reader {
         self.conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM event", [], |r| r.get::<_, i64>(0)).map(|h| h as u64)
     }
 
-    /// What `generation`'s `launch` row says that a sweep needs (4.3, 6.4): the harness, the
-    /// session and the boot its rows were recorded under; none when it has no such row.
+    /// What `generation`'s `launch` row says that a sweep needs (4.3, 6.4): the harness, its
+    /// version, the session and the boot its rows were recorded under; none when it has no
+    /// such row.
     pub fn launched(&self, generation: u32) -> rusqlite::Result<Option<Launched>> {
         let body: Option<String> = self.conn.query_row("SELECT body FROM event WHERE generation = ?1 AND kind = 'launch' ORDER BY seq LIMIT 1", params![generation], |r| r.get(0)).optional()?;
         let Some(body) = body else { return Ok(None) };
         let v: Value = serde_json::from_str(&body).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
         let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-        Ok(Some(Launched { harness: text("harness").unwrap_or_default(), session: text("session").unwrap_or_default(), boot: text("boot") }))
+        Ok(Some(Launched { harness: text("harness").unwrap_or_default(), version: text("version"), session: text("session").unwrap_or_default(), boot: text("boot") }))
     }
 
     /// Whether `generation` has a `stopped` row (6.4: with no `launch` row, it ended before it
@@ -708,6 +729,9 @@ impl Reader {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launched {
     pub harness: String,
+    /// The version the harness reported (14.1.3): a second marker is a finding of one
+    /// version. None when it reported none.
+    pub version: Option<String>,
     pub session: String,
     /// None in a row written before the boot was recorded, or when it could not be read:
     /// then nothing that generation recorded ties anything.

@@ -122,19 +122,20 @@ pub struct Settings {
     /// executable, `host`, `--dir`.
     pub command: Vec<OsString>,
     pub bounds: Bounds,
-    /// The adapters' table of second markers (6.2): (harness, session) to (variable, value).
+    /// The adapters' table of second markers (6.2): (harness, version, session) to (variable,
+    /// value).
     pub second: Second,
 }
 
 /// The adapters' table of second markers the runtime is made with (sidecar.md 6.2, 14.1.2
 /// commit 6): in the product the adapters' (empty until N2.4), in the tests the fake's.
 #[derive(Clone)]
-pub struct Second(pub Arc<dyn Fn(&str, &str) -> Option<(String, String)> + Send + Sync>);
+pub struct Second(pub Arc<dyn Fn(&str, Option<&str>, &str) -> Option<(String, String)> + Send + Sync>);
 
 impl Second {
     /// No harness names a second marker.
     pub fn none() -> Second {
-        Second(Arc::new(|_, _| None))
+        Second(Arc::new(|_, _, _| None))
     }
 }
 
@@ -816,8 +817,8 @@ impl Runtime for Sidecars {
         Reader::open(&self.dir(agent).join(wl::OUTPUT_FILE)).and_then(|r| r.notices(generation, after, limit)).map_err(|e| e.to_string())
     }
 
-    fn second_marker(&self, harness: &str, session: &str) -> Option<(String, String)> {
-        (self.s.second.0)(harness, session)
+    fn second_marker(&self, harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
+        (self.s.second.0)(harness, version, session)
     }
 
     fn processes(&self, second: &[(String, String)]) -> Result<Seen, String> {
@@ -955,7 +956,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         // `launch.json` of that generation (the fence, 6.5), and its record before the start.
-        let l = wl::Launch { protocol: 1, agent: agent.as_str().into(), generation: 1, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), approvals: "ask".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new() };
+        let l = wl::Launch { protocol: 1, agent: agent.as_str().into(), generation: 1, role: "worker".into(), name: "w".into(), harness: "codex".into(), harness_path: "/bin/echo".into(), model: None, dir: "/".into(), approvals: "ask".into(), resume: None, daemon: "ws://127.0.0.1:0/api/sidecar".into(), home: "/".into(), port: 0, path: String::new(), marker: String::new(), guide: None };
         std::fs::write(dir.join(wl::LAUNCH_FILE), serde_json::to_vec(&l).unwrap()).unwrap();
         std::fs::write(dir.join(wl::HARNESS_FILE), r#"{"generation":1}"#).unwrap();
         assert_eq!(rt.observe(&agent, 1), Observed::NotKnown, "a young record before the start");

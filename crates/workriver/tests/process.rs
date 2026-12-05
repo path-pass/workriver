@@ -499,7 +499,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
 /// The fake adapter's second marker (sidecar.md 6.2): what the fake harness starts carries
 /// its session in `FAKE_SESSION`.
 fn fake_second() -> sidecars::Second {
-    sidecars::Second(Arc::new(|_, session| Some(("FAKE_SESSION".into(), session.into()))))
+    sidecars::Second(Arc::new(|_, _, session| Some(("FAKE_SESSION".into(), session.into()))))
 }
 
 /// The ids a case needs, kept in the data directory for a daemon started on it again.
@@ -1111,8 +1111,8 @@ impl Runtime for Spied {
         self.inner.notices(agent, generation, after, limit)
     }
 
-    fn second_marker(&self, harness: &str, session: &str) -> Option<(String, String)> {
-        self.inner.second_marker(harness, session)
+    fn second_marker(&self, harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
+        self.inner.second_marker(harness, version, session)
     }
 
     fn processes(&self, second: &[(String, String)]) -> Result<agents::Seen, String> {

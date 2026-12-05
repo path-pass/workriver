@@ -2882,3 +2882,109 @@ fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
     let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g });
     assert!(h.failures.is_empty() && h.launches_again.is_empty(), "a read that settles it asks for nothing more");
 }
+
+// ---- S3 (sidecar.md 14.1.3, commit 3): the version, from the real read of the list --------
+
+/// A world whose runtime names the second marker for [`MEASURED`] alone, `x`'s harness on the
+/// session `s-x` with `version`, and one process standing by that carries only
+/// `FAKE_SESSION=s-x`.
+fn listing_world(version: Option<&str>) -> T {
+    let t = T::new();
+    t.m.one_version.store(true, std::sync::atomic::Ordering::SeqCst);
+    t.m.standing.lock().unwrap().push(("FAKE_SESSION".into(), "s-x".into(), 30));
+    let x = t.x();
+    t.sessions.borrow_mut().insert(x.clone(), "s-x".into());
+    t.versions.borrow_mut().insert(x.clone(), version.map(str::to_owned));
+    t.sidecar(&x, 1);
+    t.run();
+    // The row of a generation that is not `starting` takes the version from a `hello`: the
+    // sidecar connects again once its harness is up.
+    t.cut(&x);
+    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = true;
+    t.connect(&x);
+    t.run();
+    assert_eq!((t.agent(&x).state, t.agent(&x).runs_version), (AgentState::Idle, version.map(str::to_owned)));
+    t
+}
+
+/// The list's entries of the process standing by.
+fn standing(t: &T) -> Vec<agents::Listed> {
+    t.ag().processes().unwrap().entries.into_iter().filter(|e| e.entry.pid == 30).collect()
+}
+
+/// `x` of [`listing_world`] with `first`, killed and claimed for generation 2, whose harness
+/// reports `then`: up by a `state`, or (`by_hello`) while its sidecar had no connection, which
+/// connects then. The entries before generation 2 was up, and after.
+fn claimed(first: Option<&str>, then: Option<&str>, by_hello: bool) -> (Vec<agents::Listed>, Vec<agents::Listed>, AgentId) {
+    let t = listing_world(first);
+    let x = t.x();
+    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
+    t.kill(&x);
+    t.versions.borrow_mut().insert(x.clone(), then.map(str::to_owned));
+    t.defer_up.set(true);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
+    t.tell(Event::Changed);
+    t.run();
+    let a = t.agent(&x);
+    assert_eq!((a.generation, a.runs_version.clone()), (2, None), "claimed, its row without the new generation's version");
+    let before = standing(&t);
+    if by_hello {
+        t.cut(&x);
+    }
+    t.harness_up(&x);
+    if by_hello {
+        t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = true;
+        t.connect(&x);
+    }
+    t.run();
+    assert_eq!(t.agent(&x).runs_version, then.map(str::to_owned), "by_hello {by_hello}");
+    (before, standing(&t), x)
+}
+
+#[test]
+fn s3_the_list_asks_with_the_rows_version() {
+    for (version, listed) in [(Some(MEASURED), true), (Some("2.0"), false), (None, false)] {
+        let t = listing_world(version);
+        let l = standing(&t);
+        assert_eq!(l.len(), usize::from(listed), "{version:?}: {l:?}");
+        if listed {
+            assert_eq!((l[0].listed, &l[0].entry.agent), (agents::ListedAs::Generation, &t.x()));
+        }
+    }
+}
+
+#[test]
+fn s3_a_claimed_agent_is_asked_for_once_its_row_has_the_version() {
+    for by_hello in [false, true] {
+        let (before, after, x) = claimed(Some(MEASURED), Some(MEASURED), by_hello);
+        assert!(before.is_empty(), "by_hello {by_hello}: not listed while the row has no version: {before:?}");
+        assert_eq!(after.len(), 1, "by_hello {by_hello}: {after:?}");
+        assert_eq!((after[0].listed, &after[0].entry.agent), (agents::ListedAs::Generation, &x));
+    }
+}
+
+#[test]
+fn s3_a_leftover_is_listed_by_the_present_generations_version_alone() {
+    // Left by a generation that reported another version; the present one has that version:
+    // listed as a process of the agent's session.
+    let (_, after, x) = claimed(Some("2.0"), Some(MEASURED), false);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!((after[0].listed, &after[0].entry.agent), (agents::ListedAs::Generation, &x));
+    // The reverse: not listed.
+    let (_, after, _) = claimed(Some(MEASURED), Some("2.0"), false);
+    assert!(after.is_empty(), "{after:?}");
+}
+
+#[test]
+fn s3_a_row_whose_version_alone_changes_between_the_reads_is_read_again() {
+    let t = listing_world(Some("2.0"));
+    let x = t.x();
+    let raw = t.k.w.n.raw();
+    let id = x.as_str().to_string();
+    *t.m.during.lock().unwrap() = Some(Box::new(move || {
+        assert_eq!(raw.execute("UPDATE agent SET runs_version = ?1 WHERE id = ?2", [MEASURED, id.as_str()]).unwrap(), 1);
+    }));
+    let l = standing(&t);
+    assert_eq!(l.len(), 1, "the later version's entry: {l:?}");
+    assert_eq!((l[0].listed, &l[0].entry.agent), (agents::ListedAs::Generation, &x));
+}

@@ -132,8 +132,10 @@ pub enum Effect {
     Fence,
     /// The end of the harness's processes (6.1): the snapshot, the harness's input closed (the
     /// fence first if it was not performed yet), its two moments; [`Input::Ended`] follows,
-    /// whatever became of the harness, one never started included.
-    EndHarness,
+    /// whatever became of the harness, one never started included. `leave`: the bytes that ask
+    /// the harness to exit in its own way (6.1 step 4), written by the host within the close's
+    /// one deadline, never by the queue; empty: the input is closed at once.
+    EndHarness { leave: Vec<u8> },
     Reconnect(Retry),
     Exit(i32),
     Log(String),
@@ -194,6 +196,7 @@ struct SpanState {
     latest: Option<String>,
     last: Option<crate::adapter::HarnessEnd>,
     usage: Option<Value>,
+    diff: Option<Value>,
 }
 
 /// The connection, in the phases of the protocol (3.2, 3.4). Admission reads this one value:
@@ -276,6 +279,15 @@ pub struct Core {
     /// opened: what a close looks for by the second marker after the harness was reaped and
     /// the sidecar started again. None for a generation that never launched.
     recorded_session: Option<String>,
+    /// The version this generation's `launch` row recorded, read back the same way.
+    recorded_version: Option<String>,
+    /// The guide the session holds (its hash), and the guides of every session the file
+    /// recorded, the last of each (14.1.3).
+    guide: Option<String>,
+    guides: HashMap<String, String>,
+    /// The prompts written with the guide before them: an echo of one makes it the
+    /// session's.
+    guided: Vec<String>,
     session: Option<String>,
     model: Option<String>,
     version: Option<String>,
@@ -342,6 +354,10 @@ impl Core {
             spawned: None,
             session: None,
             recorded_session: None,
+            recorded_version: None,
+            guide: None,
+            guides: loaded.guides.iter().cloned().collect(),
+            guided: Vec::new(),
             model: None,
             version: None,
             stop_reason: None,
@@ -370,6 +386,7 @@ impl Core {
                 && core.recorded_session.is_none()
             {
                 core.recorded_session = r.body.get("session").and_then(serde_json::Value::as_str).map(str::to_owned);
+                core.recorded_version = r.body.get("version").and_then(serde_json::Value::as_str).map(str::to_owned);
             }
             if let Some(n) = notice_of(r) {
                 core.notices.push((r.seq, n));
@@ -382,7 +399,8 @@ impl Core {
     /// its processes looks for beside the marker (6.1 step 3); after a start again, the one
     /// this generation's `launch` row recorded. None when it never was up.
     pub fn second_marker(&self) -> Option<(String, String)> {
-        self.session.as_deref().or(self.recorded_session.as_deref()).and_then(|s| self.adapter.second_marker(s))
+        let version = if self.session.is_some() { self.version.as_deref() } else { self.recorded_version.as_deref() };
+        self.session.as_deref().or(self.recorded_session.as_deref()).and_then(|s| self.adapter.second_marker(version, s))
     }
 
     /// Handles one input at time `at` (RFC 3339) and returns what follows, in order.
@@ -729,7 +747,15 @@ impl Core {
                 }
             }
             FromDaemon::Events { after } => self.events(after),
-            FromDaemon::More => self.take_due = true,
+            FromDaemon::More => {
+                self.take_due = true;
+                // Something waits and the quota keeps it back: the adapter is told (8.2).
+                if self.quota.is_some() {
+                    let mut out = Out::default();
+                    self.adapter.waits(&mut out);
+                    self.out(out, None);
+                }
+            }
             FromDaemon::Refused { reason, then, .. } => {
                 let then = Then::read(then.as_deref());
                 self.log(format!("refused by the daemon ({reason}); then {then:?}"));
@@ -913,13 +939,21 @@ impl Core {
             self.begin_span();
         }
         self.prompts_out.push(id.to_owned());
-        self.row("prompt", json!({"action": id, "text": text}));
+        // The binary's guide goes first while the session holds another (5.1): its write is
+        // not its confirmation; the echo is.
+        let guide = self.launch.guide.clone().filter(|g| self.guide.as_deref() != Some(g.hash.as_str()));
+        let mut body = json!({"action": id, "text": text});
+        if let Some(g) = &guide {
+            body["guide"] = json!(g.hash);
+            self.guided.push(id.to_owned());
+        }
+        self.row("prompt", body);
         self.update_state();
         // Step 2: `possibly_issued`, durable before the first byte is written (4.2).
         self.set_action(id, Step::PossiblyIssued, None, None);
         self.commit();
         let mut out = Out::default();
-        self.adapter.prompt(id, &text, &mut out);
+        self.adapter.prompt(id, &text, guide.as_ref(), &mut out);
         self.out(out, Some(id));
     }
 
@@ -1062,7 +1096,7 @@ impl Core {
         self.interrupt_written(&span);
         let how = if span.last == Some(crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
         let stopped_by = if how == TurnHow::Interrupted { span.interrupt.clone() } else { None };
-        self.report_end(span.turn, how, stopped_by, span.usage.clone());
+        self.report_end(span.turn, how, stopped_by, span.usage.clone(), span.diff.clone());
     }
 
     /// The span's interrupt, if one was written and has no outcome yet, gets "interrupted":
@@ -1077,11 +1111,15 @@ impl Core {
 
     /// A span's end, reported once. It names no prompt: the keeper joins it to what was
     /// taken in that turn (delivery.md B3).
-    fn report_end(&mut self, turn: u32, how: TurnHow, stopped_by: Option<String>, usage: Option<Value>) {
+    fn report_end(&mut self, turn: u32, how: TurnHow, stopped_by: Option<String>, usage: Option<Value>, diff: Option<Value>) {
         let posts = if self.limits.posts_certain { Posts::Complete } else { Posts::Unknown };
         let saved = self.turn;
         self.turn = turn;
-        self.row("turn", json!({"phase": "ended", "how": how, "stopped_by": stopped_by, "usage": usage, "posts": posts}));
+        let mut body = json!({"phase": "ended", "how": how, "stopped_by": stopped_by, "usage": usage, "posts": posts});
+        if diff.is_some() {
+            body["diff"] = json!(diff);
+        }
+        self.row("turn", body);
         self.turn = saved;
     }
 
@@ -1112,7 +1150,7 @@ impl Core {
         }
         self.running = None;
         if let Some(span) = self.span.take() {
-            self.report_end(span.turn, TurnHow::Unknown, None, span.usage);
+            self.report_end(span.turn, TurnHow::Unknown, None, span.usage, span.diff);
         }
         self.commit();
     }
@@ -1149,8 +1187,17 @@ impl Core {
         // running, exited and held, or reaped (2.8). What the end finds differs, not the path;
         // its `Ended` comes as an input of its own, after the rest of an `owed` it was in.
         if self.harness != Harness::Ending {
+            // A harness that is up is asked to exit in its own way (6.1 step 4); a close that
+            // joins an end already under way (2.8) asks nothing, there is nobody left to ask.
+            let mut out = Out::default();
+            if self.harness == Harness::Up {
+                self.adapter.leave(&mut out);
+            }
+            for (which, after) in out.timers {
+                self.effects.push(Effect::SetTimer(Timer::Adapter(which), after));
+            }
             self.harness = Harness::Ending;
-            self.effects.push(Effect::EndHarness);
+            self.effects.push(Effect::EndHarness { leave: out.writes.concat() });
         }
     }
 

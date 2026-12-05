@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::launch::Launch;
+use crate::launch::{Guide, Launch};
 use crate::protocol::Choice;
 
 /// The harness's program, its arguments and the variables to remove from its environment.
@@ -140,12 +140,14 @@ pub struct Event {
 /// What a line of the harness says, in workriver's terms (section 10).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fact {
-    /// The harness is up: its session, the model it runs, its version.
-    Up { session: String, model: Option<String>, version: Option<String> },
+    /// The harness is up: its session, the model it runs, its version; `guide`: the hash of
+    /// the guide a new session was given at its start, none for a resumed one.
+    Up { session: String, model: Option<String>, version: Option<String>, guide: Option<String> },
     /// It refused its handshake or its session's start.
     Failed { reason: String },
     TurnStarted { turn: String },
-    TurnEnded { turn: String, how: HarnessEnd, usage: Option<Value> },
+    /// `usage` and `diff`: the last of each the harness gave for that turn.
+    TurnEnded { turn: String, how: HarnessEnd, usage: Option<Value>, diff: Option<Value> },
     /// The echo: the harness's own item that carries the prompt's action id, and nothing
     /// else (for Codex not the success reply to `turn/start`, 5.2). It names the harness
     /// turn the prompt is in.
@@ -189,7 +191,9 @@ pub trait Adapter {
     fn command(&self, launch: &Launch) -> Command;
     /// The first writes of a session. "Up" comes back as a fact.
     fn begin(&mut self, out: &mut Out);
-    fn prompt(&mut self, action: &str, text: &str, out: &mut Out);
+    /// `guide`: put before the text, when the core asks for it (the session holds another
+    /// guide than this binary's, 5.1), in the harness's own way.
+    fn prompt(&mut self, action: &str, text: &str, guide: Option<&Guide>, out: &mut Out);
     /// End what is under way in the running span, in the harness's own way. It is given a
     /// stop only for a harness turn the harness named (`span.harness_turn` is set), and it
     /// always writes one (section 10).
@@ -205,6 +209,19 @@ pub trait Adapter {
     fn read(&mut self, line: &[u8], out: &mut Out) -> Vec<Fact>;
     /// A timer the adapter asked for (the quota reads of 8.2).
     fn timer(&mut self, which: u32, out: &mut Out) -> Vec<Fact>;
+    /// Something waits for this agent and the quota keeps it back: called by the core each
+    /// time it reads `more` while its quota mark is set, and never otherwise (8.2). What it
+    /// reads, and when, is the adapter's; by default nothing (a harness that says by itself
+    /// when the quota is back needs none).
+    fn waits(&mut self, out: &mut Out) {
+        let _ = out;
+    }
+    /// How the harness is asked to exit, when the core reads a close (6.1 step 4): the bytes
+    /// go with the effect that ends the harness, and the host writes them within the close's
+    /// one deadline. By default nothing: the input is closed at once.
+    fn leave(&mut self, out: &mut Out) {
+        let _ = out;
+    }
     /// What the adapter still holds of the output it was given (a delta piece it would join
     /// with the next, 4.1), given now: at the core's flush timer after a streamed line, and
     /// at the harness's end, so no piece is lost to the end of the output.
@@ -214,11 +231,59 @@ pub trait Adapter {
     }
     fn limits(&self) -> Limits;
     /// The second marker of `session` (decision 96; 6.2): the variable this harness gives
-    /// every process of that session, and its value; none by default.
-    fn second_marker(&self, session: &str) -> Option<(String, String)> {
-        let _ = session;
+    /// every process of that session, and its value; none by default. `version`: what that
+    /// session's generation recorded of its harness, a finding being of one version
+    /// (14.1.3).
+    fn second_marker(&self, version: Option<&str>, session: &str) -> Option<(String, String)> {
+        let _ = (version, session);
         None
     }
+}
+
+/// The environment a harness is started with (5.1; 14.1.3, rule C): `WORKRIVER_TOKEN`,
+/// `WORKRIVER_AGENT`, `WORKRIVER_HOME`, `WORKRIVER_PORT` and the final `PATH`. The host
+/// builds it once and uses that one value twice: to start the harness's process, and to
+/// make the adapter, which gives it to what the harness runs. Nobody writes it anywhere of
+/// their own; its `Debug` prints the names only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Environment {
+    vars: Vec<(String, String)>,
+}
+
+impl Environment {
+    pub fn new(vars: Vec<(String, String)>) -> Environment {
+        Environment { vars }
+    }
+
+    /// The names and values, in order.
+    pub fn vars(&self) -> &[(String, String)] {
+        &self.vars
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.vars.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+}
+
+impl std::fmt::Debug for Environment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.vars.iter().map(|(n, _)| n)).finish()
+    }
+}
+
+/// Which adapter runs: one table, harness name to adapter (14.1.3). Empty until the Codex
+/// adapter; the fake is not in it (the tests add it).
+pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result<Box<dyn Adapter>, String> {
+    let _ = (launch, environment);
+    Err(format!("no adapter for the harness {harness:?}"))
+}
+
+/// The second marker of `session`, asked of the same table with no harness running:
+/// `version` is the one that session's generation recorded (14.1.3). None for a harness the
+/// table does not have.
+pub fn second_marker(harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)> {
+    let _ = (harness, version, session);
+    None
 }
 
 /// The requests an adapter reported, by its own number (14.1.3, rule E; names

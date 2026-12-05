@@ -1510,6 +1510,11 @@ fn main() {
         ("closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first", closed_reaches_the_daemon_though_an_older_acknowledgment_comes_first),
         ("a_resumed_session_is_reported_as_the_one_asked", a_resumed_session_is_reported_as_the_one_asked),
         ("h6_a_limit_is_the_sidecars_whatever_its_connection", h6_a_limit_is_the_sidecars_whatever_its_connection),
+        ("l1_leave_is_read_before_the_input_ends", l1_leave_is_read_before_the_input_ends),
+        ("l2_leave_never_holds_the_close", l2_leave_never_holds_the_close),
+        ("l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late", l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late),
+        ("c1_the_harness_and_its_adapter_have_one_environment", c1_the_harness_and_its_adapter_have_one_environment),
+        ("g4_a_harness_the_table_does_not_have_fails_the_start", g4_a_harness_the_table_does_not_have_fails_the_start),
         ("t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree", t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree),
         ("t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent", t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent),
         ("t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start", t3_the_second_marker_ends_only_what_shows_no_marker_of_another_start),
@@ -1545,4 +1550,206 @@ fn main() {
     if !failed.is_empty() {
         std::process::exit(1);
     }
+}
+
+// ---- commit 3 of N2.4: what crosses beyond requests (sidecar.md 14.1.3) ------------------
+
+const LEAVE: &str = r#"{"t":"leave"}"#;
+
+/// A sidecar of `i` whose fake's `leave` writes `leave`'s line, when given.
+fn spawn_leaving(i: &Instance, leave: Option<&str>) -> Started {
+    let mut c = i.spawn_cmd(TOKEN, None);
+    if let Some(l) = leave {
+        c.env("FAKE_LEAVE", l);
+    }
+    Started::sidecar(c.spawn().unwrap(), &i.dir)
+}
+
+/// What the harness took, by head, in order.
+fn heads(i: &Instance) -> Vec<(bool, String)> {
+    i.received().into_iter().map(|(whole, _, h)| (whole, h)).collect()
+}
+
+/// L1: the harness reads `leave`'s line and then its input's end; with no `leave`, the end
+/// alone, as merged.
+fn l1_leave_is_read_before_the_input_ends() {
+    for leave in [true, false] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut child = spawn_leaving(&i, leave.then_some(LEAVE));
+        bind(&mut d, vec![]);
+        up(&mut d);
+        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "quick") });
+        assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+        d.send(&FromDaemon::Ask { request: close(1) });
+        d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+        let got = heads(&i);
+        let end = got.iter().position(|(_, h)| h == "end").unwrap_or_else(|| panic!("its input's end: {got:?}"));
+        assert_eq!(end, got.len() - 1, "{got:?}");
+        let left: Vec<usize> = got.iter().enumerate().filter(|(_, (_, h))| h.contains(LEAVE)).map(|(k, _)| k).collect();
+        if leave {
+            assert_eq!(left, vec![end - 1], "leave's line whole, just before the end: {got:?}");
+            assert!(got[end - 1].0);
+        } else {
+            assert!(left.is_empty(), "{got:?}");
+        }
+    }
+}
+
+/// L2: a harness that never reads, its pipe full when the close comes: the close ends by
+/// its one deadline all the same, and what was queued before the fence never reaches it.
+/// `leave` is larger than any pipe, so that it can never be written whole there. And a
+/// write cut by the fence in its middle: no byte of `leave` is written.
+fn l2_leave_never_holds_the_close() {
+    // The pipe full on a line's boundary: every prompt line is shorter than PIPE_BUF, so no
+    // write of one is ever cut; what does not fit stays queued.
+    let long = format!(r#"{{"t":"leave","pad":"{}"}}"#, "p".repeat(200_000));
+    let is_leave = |h: &str| h.starts_with(r#"{"t":"leave""#);
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = spawn_leaving(&i, Some(&long));
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "deaf") });
+    assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+    const SENT: usize = 600;
+    let filler = "f".repeat(300);
+    for k in 0..SENT {
+        d.send(&FromDaemon::Ask { request: prompt(&format!("prompt:f{k}/human"), 1, &filler) });
+    }
+    // Every prompt row is in the file, so each was given to the pipe's queue.
+    let until = Instant::now() + WAIT;
+    while matches!(Reader::evidence_at(&i.file(), 1, &format!("prompt:f{}/human", SENT - 1)), workriver_sidecar::file::Evidence::NoMark(_) | workriver_sidecar::file::Evidence::Unreadable) {
+        assert!(Instant::now() < until, "the prompts never reached the file");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let asked = Instant::now();
+    d.send(&FromDaemon::Ask { request: close(1) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    let took = asked.elapsed();
+    assert!(took < workriver_sidecar::host::CLOSE_ALL + Duration::from_secs(1), "the close took {took:?}");
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    let got = heads(&i);
+    assert!(got.iter().any(|(_, h)| h == "deaf-end"), "the harness took its input at the TERM: {got:?}");
+    let fillers = got.iter().filter(|(_, h)| h.contains("prompt:f")).count();
+    assert!(fillers > 0 && fillers < SENT, "the pipe was full and the rest dropped: {fillers} of {SENT}");
+    // After the last filler: at most a piece of `leave`, then the harness's end; every
+    // filler whole, and no other line.
+    let last = got.iter().rposition(|(_, h)| h.contains("prompt:f")).unwrap();
+    assert!(got[..=last].iter().all(|(whole, _)| *whole), "a line cut before the fence: {got:?}");
+    let after: Vec<&String> = got[last + 1..].iter().map(|(_, h)| h).collect();
+    assert!(matches!(after.as_slice(), [e] if *e == "deaf-end") || matches!(after.as_slice(), [l, e] if is_leave(l) && *e == "deaf-end"), "{after:?}");
+
+    // A write cut by the fence in its middle.
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = spawn_leaving(&i, Some(LEAVE));
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "gate") });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the first turn's end");
+    let big = "b".repeat(400_000);
+    d.send(&FromDaemon::Ask { request: prompt("prompt:m2/human", 1, &big) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Working, turn: 2, .. })).expect("the large prompt written");
+    std::thread::sleep(Duration::from_millis(200));
+    d.send(&FromDaemon::Ask { request: close(1) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    let until = Instant::now() + WAIT;
+    while !heads(&i).iter().any(|(_, h)| h == "drained") {
+        assert!(Instant::now() < until, "the harness never drained its input");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let got = heads(&i);
+    assert!(!got.iter().any(|(_, h)| h == "left"), "leave written behind a torn line: {got:?}");
+}
+
+/// L3: a harness that closed its own input: `leave`'s write fails, and the close goes on at
+/// once, as it does with no `leave`.
+fn l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late() {
+    let mut outcomes = Vec::new();
+    for leave in [true, false] {
+        let mut d = Daemon::start(TOKEN);
+        let i = Instance::new(1, &d.url);
+        let mut child = spawn_leaving(&i, leave.then_some(LEAVE));
+        bind(&mut d, vec![]);
+        up(&mut d);
+        d.send(&FromDaemon::Ask { request: prompt("prompt:m1/human", 1, "closein") });
+        assert_eq!(outcome(&mut d, "prompt:m1/human"), How::Done(Done::Prompted { turn: 1 }));
+        d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
+        std::thread::sleep(Duration::from_millis(200));
+        let harness = i.harness_pid().unwrap();
+        let asked = Instant::now();
+        d.send(&FromDaemon::Ask { request: close(1) });
+        let outcome = match d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })) {
+            Some(ToDaemon::Closed { outcome, .. }) => outcome,
+            other => panic!("{other:?}"),
+        };
+        let took = asked.elapsed();
+        // TERM 1 s after step 4 began: the harness ends at it, whatever became of `leave`.
+        assert!(took < workriver_sidecar::host::CLOSE_TERM + Duration::from_millis(900), "leave {leave}: the close took {took:?}");
+        assert!(outcome.ended.iter().any(|p| p.pid == harness), "{outcome:?}");
+        assert!(outcome.alive.is_empty() && outcome.unverifiable.is_empty() && outcome.incomplete.is_empty(), "leave {leave}: {outcome:?}");
+        assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+        outcomes.push(outcome.ended.len());
+    }
+    assert_eq!(outcomes[0], outcomes[1], "the same close with and without leave");
+}
+
+/// C1: the environment the harness runs with is the one its adapter was made with; the
+/// agent's token is written nowhere of the sidecar's.
+fn c1_the_harness_and_its_adapter_have_one_environment() {
+    let token = "agent-token-made-up-c1-5d1f";
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let check = i.dir.join("envcheck");
+    let mut c = i.spawn_cmd(TOKEN, None);
+    c.env(AGENT_TOKEN, token).env("FAKE_ENV", "1").env("FAKE_ENVCHECK", &check);
+    let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    let until = Instant::now() + WAIT;
+    while !check.exists() {
+        assert!(Instant::now() < until, "the harness never reported");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let report = std::fs::read_to_string(&check).unwrap();
+    let lines: Vec<&str> = report.lines().collect();
+    for name in ["WORKRIVER_TOKEN", "WORKRIVER_AGENT", "WORKRIVER_HOME", "WORKRIVER_PORT", "PATH"] {
+        assert!(lines.contains(&format!("{name} equal").as_str()), "{name}: {report}");
+    }
+    assert!(!report.contains("differs"), "{report}");
+    let own = std::env::current_exe().unwrap().parent().unwrap().display().to_string();
+    let launch: Value = serde_json::from_slice(&std::fs::read(i.dir.join("launch.json")).unwrap()).unwrap();
+    let path = lines.iter().find_map(|l| l.strip_prefix("PATH= ")).expect("PATH whole");
+    assert_eq!(path, format!("{own}:{}", launch["path"].as_str().unwrap()), "{report}");
+    d.send(&FromDaemon::Ask { request: close(1) });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+    // Not in launch.json, not in the sidecar's log, not in the file (any of its files).
+    let holds = |p: &Path| std::fs::read(p).is_ok_and(|b| b.windows(token.len()).any(|w| w == token.as_bytes()));
+    assert!(!holds(&i.dir.join("launch.json")));
+    assert!(!holds(&i.dir.join("sidecar.log")));
+    for e in std::fs::read_dir(&i.dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.file_name().unwrap().to_string_lossy().starts_with("output.sqlite") {
+            assert!(!holds(&p), "{p:?}");
+        }
+    }
+    assert!(Reader::open(&i.file()).unwrap().read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).unwrap().iter().all(|r| !format!("{r:?}").contains(token)));
+}
+
+/// G4: the adapters' table has no adapter for the harness: the sidecar's start fails with
+/// that reason, as a failed `make` does.
+fn g4_a_harness_the_table_does_not_have_fails_the_start() {
+    let d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut c = i.spawn_cmd(TOKEN, None);
+    c.env("FAKE_TABLE", "1");
+    let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LAUNCH));
+    let log = std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap();
+    assert!(log.contains("no adapter for the harness \"fake\""), "{log}");
 }

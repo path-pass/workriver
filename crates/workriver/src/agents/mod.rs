@@ -1087,21 +1087,22 @@ impl<B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + Deli
 
     /// The machine page's list of processes (sidecar.md 6.3), made when asked: the runtime's
     /// one read of the table ([`Runtime::processes`]), asked with the second markers of this
-    /// machine's agents that have a session, grouped by their rows. **An entry is one fact**:
+    /// machine's agents that have a session and whose present generation reported a version
+    /// (the row's `runs_version`, 14.1.3), grouped by their rows. **An entry is one fact**:
     /// the rows are read before and after the runtime's read (which reads the fences before and
     /// after its own), and the whole is read again while what the grouping uses of them
     /// changed, so no entry pairs what one start showed with the fence of the next.
     pub fn processes(&self) -> Result<Listing, Error> {
         /// What the grouping reads of a row.
-        fn key(a: &Agent) -> (AgentId, u32, bool, Option<String>, String) {
-            (a.id.clone(), a.generation, a.state == AgentState::Stopped || a.accounted(), a.session.clone(), a.harness.clone())
+        fn key(a: &Agent) -> (AgentId, u32, bool, Option<String>, String, Option<String>) {
+            (a.id.clone(), a.generation, a.state == AgentState::Stopped || a.accounted(), a.session.clone(), a.harness.clone(), a.runs_version.clone())
         }
         const TRIES: usize = 5;
         let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?));
         for _ in 0..TRIES {
             let before = rows()?;
             let asked: Vec<(AgentId, (String, String))> =
-                before.iter().filter_map(|a| a.session.as_ref().and_then(|s| self.runtime.second_marker(&a.harness, s)).map(|p| (a.id.clone(), p))).collect();
+                before.iter().filter_map(|a| a.session.as_ref().and_then(|s| self.runtime.second_marker(&a.harness, a.runs_version.as_deref(), s)).map(|p| (a.id.clone(), p))).collect();
             let pairs: Vec<(String, String)> = asked.iter().map(|(_, p)| p.clone()).collect();
             let seen = self.runtime.processes(&pairs).map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
             let after = rows()?;

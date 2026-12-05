@@ -2021,7 +2021,12 @@ TERM gives no event, so this one deadline stays.
 4. **The normal exit first: the harness is asked to exit in its own way, and its input
    is closed**; nothing else is done while it ends. **How it is asked is the adapter's**
    (`leave`, section 10), not the core's: for Codex nothing is written and the closed
-   input is the whole of it (measured, below); decision 93's "interrupt, input closed"
+   input is the whole of it (measured, below). **`leave` is bounded** as 14.1.3's
+   "`leave`, bounded" says: the core gives its bytes with the effect that ends the
+   harness; the host writes them without waiting, after the fence and as its one write,
+   and closes the input at the first of: written whole, the write failed, the harness
+   exited, step 5's first moment; after a write the fence cut in its middle it writes
+   none of them; with none it closes the input at once; decision 93's "interrupt, input closed"
    names what a harness may need, and N3 says what Claude needs without changing the
    core (10.1, row 10, has the times a closed input alone took to end the direct CLI;
    what a signal does to it was not measured). Measured by the exit probe (Codex 0.172.0, macOS): the app-server exits 10 to
@@ -2035,7 +2040,9 @@ TERM gives no event, so this one deadline stays.
    and steps 5 and 6 follow in every close. Not verified: Linux, a shell on a
    pseudo-terminal, other versions.
 5. **The two moments.** While the sidecar holds the leader unreaped (`waitid` with
-   `WNOWAIT`): at the leader's exit, or 1 s after the input was closed, TERM; 2 s after
+   `WNOWAIT`): at the leader's exit, or 1 s after step 4 began (the host had `leave`'s
+   bytes, or with none closed the input; for Codex the two are one moment, as measured),
+   TERM; 2 s after
    that, KILL to what is left. **Every signal goes to one process, and the group is
    never signalled** (6.0, A5): the daemon, or a process under it, may be in the harness's
    group (an agent that started this directory's daemon from its shell), and a signal to
@@ -2045,7 +2052,9 @@ TERM gives no event, so this one deadline stays.
    snapshot took to that end's set, and **what it added has moments of its own, from the
    close**: TERM at once (the leader is gone), KILL 2 s after, **all within the end's
    deadline, which the close does not move**: the sidecar's one deadline is set when its
-   first end begins, and a close that joins finishes by it, whatever is still there. A
+   first end begins, and a close that joins finishes by it, whatever is still there. Such
+   a close gives no `leave` (there is no harness left to ask), and neither it nor
+   `leave` moves that deadline. A
    member the earlier end could not verify and the close's read proves is signalled again
    by the close's moments, under the identity that read gave it, its boot included (one
    listed by its hold alone, when the table or the boot could not be read, knew none). **An
@@ -2186,7 +2195,10 @@ agent's tree) is not taken by it.
 
 - **The adapter says which variable and which value** (`Adapter::second_marker`, section
   10: for Codex `CODEX_THREAD_ID` and the session; none for a harness that has no such
-  variable). The core, the sweep and the process list know "a second marker", a name and
+  variable), **for a session of a generation that reported the version it was shown on
+  (for Codex, M5's); none for another, or for one that reported none**: a second marker is
+  a finding of one version, so every asker gives the version with the harness and the
+  session (14.1.3, commit 3). The core, the sweep and the process list know "a second marker", a name and
   a value, and no harness. N3 looks for Claude's: the probe ahead of N3 saw
   `CLAUDE_CODE_SESSION_ID` on the tool processes, the detached children and the MCP
   servers it looked at (10.1, row 6), and ran no sweep by it.
@@ -2236,7 +2248,9 @@ marker has this directory's tag, as (pid, start, marker), with its command's nam
 
 **By the second marker** (decision 96): a process with no marker of ours whose second
 marker is the session of an agent of this directory is listed too, marked as found by
-it. It is among that agent's processes while a generation of the agent is starting or
+it, for an agent that has a session and whose present generation reported a version
+(its row's `runs_version`, given to the adapter with the harness and the session; the
+version is part of the one fact the list reads twice). It is among that agent's processes while a generation of the agent is starting or
 alive, whichever generation started it (the value cannot say). It is a leftover only
 when no generation of that agent is: the agent is `stopped`, or its close is accounted
 for. A sweep that names it checks that value again where another checks the marker.
@@ -2366,8 +2380,10 @@ sequenceDiagram
   what carries that exact marker. **With the lock and its fence** (`launch.json` still
   names that generation) it also ends what carries the second marker of that generation's
   session (decision 96; by 6.2's rule) and the sessions of its recorded commands, below:
-  the runtime reads the harness and the session from that generation's `launch` row in
-  the agent's file and asks the adapter for the variable and the value. **Whether there
+  the runtime reads the harness, the version and the session from that generation's
+  `launch` row in the agent's file and asks the adapter for the variable and the value: a
+  row with another version than the one the adapter names a marker for, or with none,
+  gives no second marker (the agent's row is not read for it). **Whether there
   is anything to look by is asked of the launch's record first** (6.0, rule A item 4):
   not marked, nothing ran and nothing is looked for, complete. Marked, and rows of it
   there: by them; one whose rows say it ended before it came up (a `stopped` row and no
@@ -2568,7 +2584,9 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
   | Every 30 minutes, **only while something waits (a `more` came and the sidecar could take no message since) and no `until` is known** | No event can be counted on here. **[two-way]** |
 
   An agent that waits with nothing to deliver and no time known is not read at all:
-  nothing waits for the answer, and the next `more` asks.
+  nothing waits for the answer, and the next `more` asks. **The core tells the adapter**
+  of each `more` it reads while its quota mark is set (`Adapter::waits`, section 10), and
+  of nothing else; the reads, and their timers, are the adapter's (N2.4, commits 3 and 5).
 - Not verified: a real subscription running out. Only the scripted stream was used.
 
 ## 9. Recovery, N2's part
@@ -2648,7 +2666,9 @@ pub trait Adapter {
     fn command(&self, launch: &Launch) -> Command;
     /// The first writes of a session. "Up" comes back as a fact.
     fn begin(&mut self, out: &mut Out);
-    fn prompt(&mut self, action: &ActionId, text: &str, out: &mut Out);
+    /// `guide`: put before the text, in the harness's own way, when the core asks for it
+    /// (the session holds another guide than this binary's, 5.1).
+    fn prompt(&mut self, action: &ActionId, text: &str, guide: Option<&Guide>, out: &mut Out);
     /// End what is under way in the running span, in the harness's own way. Called only
     /// for a harness turn the harness named (`span.harness_turn` is set), and it always
     /// writes.
@@ -2658,9 +2678,13 @@ pub trait Adapter {
     /// own, what the reply is addressed with. An adapter writes nothing when a reply of
     /// that id cannot name one call (`Requests::reply`, 14.1.3).
     fn answer(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out);
-    /// Ask the harness to exit in its own way, before the core closes its input (6.1
-    /// step 4). Codex: nothing is written.
+    /// Ask the harness to exit in its own way (6.1 step 4): called by the core when it
+    /// reads a close; its bytes go with the effect that ends the harness and the host
+    /// writes them as "`leave`, bounded" says (14.1.3). Codex: nothing is written.
     fn leave(&mut self, out: &mut Out);
+    /// Something waits for this agent and the quota keeps it back: called at each `more`
+    /// the core reads while its quota mark is set (8.2). By default nothing.
+    fn waits(&mut self, out: &mut Out);
     /// One line of the harness's output, as facts. The core keeps the line itself with
     /// the first row those facts give, unless that row is a `delta`, or with a `frame`
     /// row when they give none (4.1).
@@ -2669,13 +2693,19 @@ pub trait Adapter {
     fn timer(&mut self, which: u32, out: &mut Out) -> Vec<Fact>;
     fn limits(&self) -> Limits;   // deduplicates prompts by id? a post's turn certain?
     /// The harness's own variable that names a session in what it runs, and the value
-    /// for this session (6.2). None for a harness that has none. Also callable with no
-    /// harness running, from a harness name and a session: the daemon's sweep asks.
-    fn second_marker(harness: &str, session: &str) -> Option<(String, String)>;
+    /// for this session, of a generation that reported `version` (6.2). None for a harness
+    /// that has none, or a version it was not shown on.
+    fn second_marker(&self, version: Option<&str>, session: &str) -> Option<(String, String)>;
 }
+// The adapters' table: one adapter per harness name, made from the launch and the
+// environment the host built once (5.1); and the same three arguments with no harness
+// running, which the daemon's sweep and list ask (through `Runtime::second_marker`).
+pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result<Box<dyn Adapter>, String>;
+pub fn second_marker(harness: &str, version: Option<&str>, session: &str) -> Option<(String, String)>;
 pub enum Fact {
-    Up { session, model, version }, Failed { reason },
-    TurnStarted { turn }, TurnEnded { turn, how, usage },
+    Up { session, model, version, guide }, Failed { reason },
+                                    // guide: the hash of the guide a new session was given
+    TurnStarted { turn }, TurnEnded { turn, how, usage, diff },
     Echo { action, turn },          // the harness confirms a prompt, in any of its ways
     Refused { action, error },
     Interrupted { turn }, NothingToInterrupt { turn },
@@ -3269,7 +3299,7 @@ runtime's file.
 | 3 | `workriver-sidecar`: `launch`, `host`; `node.rs` | **What is written down carries its proof.** `harness.json` and the `launch` row gain `boot`. A `tool` row gets `start`, `sid` and `leader` only after the parent walk shows its process under the harness (4.3; the walk was not built), and `leader` only when the session's leader could be read then. **The daemon writes its identity into `<data>/lock`** (2.1); the development entry's one removal of every `WORKRIVER_*` from its environment, before any thread (page.md 21.2 rule 2), is the only one | A1, A2 |
 | 4 | `agents/sidecars/`, `workriver-sidecar`: `host/lock.rs` | **Born holding the lock** (B1): `spawn` takes the lock (or has it, commit 7), writes `launch.json`, and the child inherits that one descriptor beside its standard streams; the daemon's copy is closed after the start. The descriptor is marked to close at an exec from its opening, cleared in that child only, and closed in the daemon without an unlock. The sidecar checks that the descriptor is its directory's lock, locks it with the call it has, marks it again, **writes its identity into the lock's file**, and retries nothing. The two rows of `observe` that answered without a look go; the look says whether the lock's file names a live sidecar. **The merged test of a sidecar that gets the lock at a retry is replaced** by N1 and by the direct refusal of a second sidecar, which stays | B1; 2.2, 2.3, 2.6 |
 | 5 | `workriver-sidecar`: `adapter`, `core`, `host/tied.rs`, `host/ending.rs`, `testing` | `Adapter::second_marker(&self, session)`, none by default; the fake names `FAKE_SESSION`. **One path for every close**: the core asks for the end whatever became of the harness (never started, running, exited and held, reaped), and the host takes the snapshot with the ties that are certain then (6.1 step 3) and the daemon's identity. The ending machine holds the set and signals it at its two moments, one process a signal, with a new scan for the two markers at each; **no call signals a group any more**, in 2.8 and in a failed start as well. The outcome is the set's three lists and `incomplete`. The fake harness: the script `spawn` (below); **a resumed session is reported as the session it was asked to resume** (it reported a new one made from its pid) | A1, A2, A5; 6.1 |
-| 6 | `agents`: `sidecars/processes.rs`, one read in `mod.rs` | `Runtime::processes(second)`: one read of the table: every process whose marker has this directory's tag, and every one with a readable environment, no marker of ours, and one of the (variable, value) pairs asked for. `Agents::processes()` asks with the second markers of this machine's agents that have a session and groups by 6.3. **An entry is what a sweep will need of it**: pid, start, boot, the marker as `name=value`, its agent, whether the lock's file names it as the sidecar, and the fence, read as one fact (6.3); as what it is listed is the page's grouping beside it. The harness a dead sidecar left is an entry by `harness.json`. The runtime is made with one more function, (harness, session) to (variable, value): the adapters' table in the product (empty until N2.4), the fake's in the tests | 6.3; A4; B5 |
+| 6 | `agents`: `sidecars/processes.rs`, one read in `mod.rs` | `Runtime::processes(second)`: one read of the table: every process whose marker has this directory's tag, and every one with a readable environment, no marker of ours, and one of the (variable, value) pairs asked for. `Agents::processes()` asks with the second markers of this machine's agents that have a session and whose present generation reported a version, and groups by 6.3. **An entry is what a sweep will need of it**: pid, start, boot, the marker as `name=value`, its agent, whether the lock's file names it as the sidecar, and the fence, read as one fact (6.3); as what it is listed is the page's grouping beside it. The harness a dead sidecar left is an entry by `harness.json`. The runtime is made with one more function, (harness, version, session) to (variable, value) (the version since N2.4's commit 3): the adapters' table in the product (empty until N2.4), the fake's in the tests | 6.3; A4; B5 |
 | 7 | `agents`: `sidecars/hand.rs`, `sweep.rs`, `record.rs`; `runtime.rs`; `consumer.rs`; two reads in the sidecar crate's reader | **The hand** (rule B): per agent, the one place the daemon takes the lock, inside a turn (an execution's or a reader's), the lock's one waiter (which lets the lock go at once and wakes those put aside), the executions in their turn. **The sweep** for `Processes`, `Marker` and `Before`: registered as running by the function that owns its one `Swept` (a guard that reports `failed` if it is dropped without an end: a thread that could not be started, an error, a panic); the record `accepted` (the target it was first asked with, found by its id alone and read before the request, which only makes a record that is not there; with the launch's deadline, for `Before`), `possibly_issued` written once before the first signal with the outcome the action has if it is never heard of again, `done`; for a launch also `may_have_run`, written after `launch.json` and before the child; a record found `possibly_issued` with no worker running is `done` with that outcome, nothing sent. An execution put aside for the lock holds neither the lock nor the turn. TERM, up to 2 s, KILL, up to 3 s. `record.rs` is `<data>/agents/machine.sqlite`, the sidecar crate's `action` table by its schema text, with the agent, the deadline and the mark beside what that table has. The sequence for a generation that does not answer (6.4). After `Before` the runtime keeps the lock, answers `Observed::NotStarted`, and `spawn` uses it: a spawn only with the lock kept since that sweep (B3), so its end lets go only the turn that lock held; an interrupted `Before` keeps no lock and starts no spawn, as a superseded one. **The consumer**: its set of sweeps goes; every generation it may spawn, or that the runtime says was not started, gets `Before`, and its spawn at the `Swept` whose action names it, in the unit that already checks the row, a close and the team; `spawn` refuses a launch past its deadline, and the consumer's timer is asked with the time the runtime gives. **14.1.1's L4 counts the asks of `Marker` alone** (it counted every sweep call, and `Before` is one now) | B2 to B8; section 9; 2.7 |
 | 8 | `agents/sidecars/mod.rs` (`observe`) | 6.5, under the lock and through commit 2's send; the two times join the runtime's bounds | 6.5; A1, A3; B1, B5 |
 

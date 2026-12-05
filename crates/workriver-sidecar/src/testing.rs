@@ -29,8 +29,8 @@ pub mod fake {
     use std::path::PathBuf;
 
     use serde_json::{Value, json};
-    use crate::adapter::{Adapter, Asked, Command, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Requests, Span};
-    use crate::launch::Launch;
+    use crate::adapter::{Adapter, Asked, Command, Environment, Event, Fact, HarnessEnd, HarnessRequest, Limits, Offer, Out, Requests, Span};
+    use crate::launch::{Guide, Launch};
 
     fn line(v: Value) -> Vec<u8> {
         let mut b = v.to_string().into_bytes();
@@ -49,6 +49,13 @@ pub mod fake {
         pub join: bool,
         held: Option<String>,
         requests: Requests,
+        /// What `leave` writes (6.1 step 4); none: nothing, as the merged code.
+        pub leave: Option<Vec<u8>>,
+        /// The environment it was made with: written to the harness as a line `env` at
+        /// `begin` (C1), when set.
+        pub environment: Option<Environment>,
+        /// The session's version the second marker is named for; none: every version.
+        pub marker_version: Option<String>,
     }
 
     impl Fake {
@@ -74,10 +81,16 @@ pub mod fake {
 
         fn begin(&mut self, out: &mut Out) {
             out.write(line(json!({"t": "begin"})));
+            if let Some(e) = &self.environment {
+                out.write(line(json!({"t": "env", "vars": e.vars()})));
+            }
         }
 
-        fn prompt(&mut self, action: &str, text: &str, out: &mut Out) {
-            out.write(line(json!({"t": "prompt", "id": action, "text": text})));
+        fn prompt(&mut self, action: &str, text: &str, guide: Option<&Guide>, out: &mut Out) {
+            match guide {
+                Some(g) => out.write(line(json!({"t": "prompt", "id": action, "text": text, "guide": g.text}))),
+                None => out.write(line(json!({"t": "prompt", "id": action, "text": text}))),
+            }
         }
 
         fn stop(&mut self, span: &Span, out: &mut Out) {
@@ -113,13 +126,27 @@ pub mod fake {
             Vec::new()
         }
 
+        /// A line `waits`, each time it is called (C2).
+        fn waits(&mut self, out: &mut Out) {
+            out.write(line(json!({"t": "waits"})));
+        }
+
+        fn leave(&mut self, out: &mut Out) {
+            if let Some(b) = &self.leave {
+                out.write(b.clone());
+            }
+        }
+
         fn flush(&mut self, _: &mut Out) -> Vec<Fact> {
             self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "text": text}) })).into_iter().collect()
         }
 
         /// The fake harness's sessions are carried in `FAKE_SESSION` by what it starts.
-        fn second_marker(&self, session: &str) -> Option<(String, String)> {
-            Some(("FAKE_SESSION".into(), session.into()))
+        fn second_marker(&self, version: Option<&str>, session: &str) -> Option<(String, String)> {
+            match &self.marker_version {
+                Some(v) if version != Some(v.as_str()) => None,
+                _ => Some(("FAKE_SESSION".into(), session.into())),
+            }
         }
 
         fn limits(&self) -> Limits {
@@ -138,7 +165,7 @@ pub mod fake {
             // A word about an answer names it by the adapter's number alone.
             let instance = || v.get("instance").and_then(Value::as_u64).unwrap_or(0);
             vec![match v.get("t").and_then(Value::as_str).unwrap_or_default() {
-                "up" => Fact::Up { session: s("session"), model: o("model"), version: o("version") },
+                "up" => Fact::Up { session: s("session"), model: o("model"), version: o("version"), guide: o("guide") },
                 "fail" => Fact::Failed { reason: s("reason") },
                 "started" => Fact::TurnStarted { turn: s("turn") },
                 "ended" => Fact::TurnEnded {
@@ -149,6 +176,7 @@ pub mod fake {
                         _ => HarnessEnd::Completed,
                     },
                     usage: v.get("usage").cloned(),
+                    diff: v.get("diff").cloned(),
                 },
                 "echo" => Fact::Echo { action: s("id"), turn: s("turn") },
                 "refused" => Fact::Refused { action: s("id"), error: s("error") },
@@ -261,6 +289,7 @@ pub fn launch(generation: u32, harness: &Path, daemon: &str, dir: &Path) -> Laun
         port: 1,
         path: "/usr/bin:/bin".into(),
         marker: format!("{AGENT}/{generation}/000000000000"),
+        guide: None,
     }
 }
 
@@ -322,8 +351,14 @@ impl Rig {
 
     /// The same, with this fake adapter.
     pub fn with(path: &Path, generation: u32, adapter: fake::Fake) -> Rig {
-        let (writer, loaded): (Writer, Loaded) = Writer::open(path, generation).unwrap();
         let l = launch(generation, Path::new("/nonexistent"), "ws://127.0.0.1:1/api/sidecar", path.parent().unwrap());
+        Rig::launched(path, l, adapter)
+    }
+
+    /// The same, with this launch.
+    pub fn launched(path: &Path, l: Launch, adapter: fake::Fake) -> Rig {
+        let generation = l.generation;
+        let (writer, loaded): (Writer, Loaded) = Writer::open(path, generation).unwrap();
         Rig {
             core: Core::new(l, Box::new(adapter), loaded),
             writer,
@@ -749,6 +784,10 @@ pub mod program {
         loop {
             let mut raw = Vec::new();
             if reader.read_until(b'\n', &mut raw).unwrap_or(0) == 0 {
+                // Its input's end, logged (L1).
+                if let Some(mut l) = log.as_ref() {
+                    let _ = writeln!(l, "cut 0 end");
+                }
                 break;
             }
             let whole = raw.last() == Some(&b'\n');
@@ -758,6 +797,22 @@ pub mod program {
             }
             let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
             match v["t"].as_str().unwrap_or_default() {
+                // The environment its adapter was made with (C1): compared with its own, each
+                // name `equal` or `differs`, and `PATH` whole, into the file `FAKE_ENVCHECK`;
+                // no other value.
+                "env" => {
+                    let mut report = String::new();
+                    for pair in v["vars"].as_array().into_iter().flatten() {
+                        let (name, value) = (pair[0].as_str().unwrap_or_default(), pair[1].as_str());
+                        let same = std::env::var(name).ok().as_deref() == value;
+                        report.push_str(&format!("{name} {}\n", if same { "equal" } else { "differs" }));
+                    }
+                    report.push_str(&format!("PATH= {}\n", std::env::var("PATH").unwrap_or_default()));
+                    if let Ok(p) = std::env::var("FAKE_ENVCHECK") {
+                        std::fs::write(format!("{p}.tmp"), report).unwrap();
+                        std::fs::rename(format!("{p}.tmp"), p).unwrap();
+                    }
+                }
                 "begin" if mute => {}
                 "begin" => {
                     say(json!({"t": "up", "session": session, "model": "fake-1", "version": "0.1"}));
@@ -876,12 +931,14 @@ pub mod program {
                             let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
                             unsafe { libc::fcntl(0, libc::F_SETFL, flags | libc::O_NONBLOCK) };
                             let mut got = 0;
+                            let mut taken = Vec::new();
                             loop {
                                 match reader.fill_buf() {
                                     Ok([]) => break,
                                     Ok(b) => {
                                         let k = b.len();
                                         got += k;
+                                        taken.extend_from_slice(b);
                                         reader.consume(k);
                                     }
                                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -899,7 +956,51 @@ pub mod program {
                             unsafe { libc::fcntl(0, libc::F_SETFL, flags) };
                             if let Some(mut l) = log.as_ref() {
                                 let _ = writeln!(l, "cut {got} drained");
+                                // `leave`'s line among what it took (L2).
+                                if taken.windows(11).any(|w| w == b"\"t\":\"leave\"") {
+                                    let _ = writeln!(l, "cut 0 left");
+                                }
                             }
+                        }
+                        // L2: it reads nothing more and keeps its input open; TERM is ignored
+                        // and makes it take what reached its input, a line logged for each,
+                        // and exit.
+                        "deaf" => {
+                            static TERMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                            extern "C" fn termed(_: libc::c_int) {
+                                TERMED.store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
+                            // SAFETY: sets this process's handler of one signal; the handler
+                            // only stores to an atomic.
+                            unsafe { libc::signal(libc::SIGTERM, termed as *const () as libc::sighandler_t) };
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            say(json!({"t": "ended", "turn": t, "how": "completed"}));
+                            let until = Instant::now() + Duration::from_secs(60);
+                            while !TERMED.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < until {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            // SAFETY: changes the flags of this process's own standard input.
+                            let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
+                            unsafe { libc::fcntl(0, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+                            loop {
+                                let mut raw = Vec::new();
+                                match reader.read_until(b'\n', &mut raw) {
+                                    Ok(0) => break,
+                                    Ok(_) => {
+                                        if let Some(mut l) = log.as_ref() {
+                                            let head = String::from_utf8_lossy(&raw[..raw.len().min(200)]).into_owned();
+                                            let _ = writeln!(l, "{} {} {}", if raw.last() == Some(&b'\n') { "whole" } else { "cut" }, raw.len(), head.replace('\n', " "));
+                                        }
+                                    }
+                                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                                    Err(_) => break,
+                                }
+                            }
+                            if let Some(mut l) = log.as_ref() {
+                                let _ = writeln!(l, "cut 0 deaf-end");
+                            }
+                            return 0;
                         }
                         "closein" => {
                             say(json!({"t": "started", "turn": t}));
@@ -1445,7 +1546,19 @@ pub mod program {
     /// executable (`--fake-harness`).
     pub fn host(dir: &Path, lock_fd: Option<std::os::fd::RawFd>) -> i32 {
         let me = std::env::current_exe().unwrap();
-        crate::host::run(dir, lock_fd, &|_| Ok(Box::new(fake::Fake::at(me.clone()))))
+        // `FAKE_TABLE`: the adapters' table makes the adapter (G4); `FAKE_LEAVE`: what the
+        // fake's `leave` writes, a line; `FAKE_ENV`: the fake writes its environment (C1).
+        if std::env::var("FAKE_TABLE").is_ok() {
+            return crate::host::run(dir, lock_fd, &|l, e| crate::adapter::make(&l.harness, l, e));
+        }
+        let leave = std::env::var("FAKE_LEAVE").ok().map(|l| format!("{l}\n").into_bytes());
+        let report = std::env::var("FAKE_ENV").is_ok();
+        crate::host::run(dir, lock_fd, &|_, e| {
+            let mut f = fake::Fake::at(me.clone());
+            f.leave = leave.clone();
+            f.environment = report.then(|| e.clone());
+            Ok(Box::new(f))
+        })
     }
 
     /// `--lock-fd <n>` among `args`, when it is there.

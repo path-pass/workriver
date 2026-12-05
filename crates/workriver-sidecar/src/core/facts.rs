@@ -23,20 +23,20 @@ enum Word {
 impl Core {
     pub(super) fn fact(&mut self, f: Fact) {
         match f {
-            Fact::Up { session, model, version } => self.up(session, model, version),
+            Fact::Up { session, model, version, guide } => self.up(session, model, version, guide),
             Fact::Failed { reason } => {
                 self.row("notice", json!({"text": reason, "level": "error"}));
                 self.stop_reason.get_or_insert(reason);
                 if matches!(self.harness, Harness::Starting | Harness::Up) {
                     self.harness = Harness::Ending;
-                    self.effects.push(super::Effect::EndHarness);
+                    self.effects.push(super::Effect::EndHarness { leave: Vec::new() });
                 }
             }
             Fact::TurnStarted { turn } => {
                 self.harness_turn(&turn);
                 self.update_state();
             }
-            Fact::TurnEnded { turn, how, usage } => self.turn_ended(&turn, how, usage),
+            Fact::TurnEnded { turn, how, usage, diff } => self.turn_ended(&turn, how, usage, diff),
             Fact::Echo { action, turn } => self.echo(&action, &turn),
             Fact::ModelOutput { turn } => self.model_output(&turn),
             Fact::Refused { action, error } => {
@@ -89,7 +89,7 @@ impl Core {
         }
     }
 
-    fn up(&mut self, session: String, model: Option<String>, version: Option<String>) {
+    fn up(&mut self, session: String, model: Option<String>, version: Option<String>, guide: Option<String>) {
         if self.harness != Harness::Starting {
             return self.log("the harness said it is up twice".into());
         }
@@ -101,6 +101,11 @@ impl Core {
         if let Some(boot) = boot {
             body["boot"] = json!(boot);
         }
+        // The guide a new session was given; a resumed one holds what the file recorded of it.
+        if let Some(g) = &guide {
+            body["guide"] = json!(g);
+        }
+        self.guide = guide.or_else(|| self.guides.get(&session).cloned());
         self.row("launch", body);
         self.session = Some(session.clone());
         self.model = model.clone();
@@ -130,7 +135,7 @@ impl Core {
     }
 
     /// The end of a harness turn. It names no request and no answer (rule E).
-    fn turn_ended(&mut self, h: &str, how: HarnessEnd, usage: Option<Value>) {
+    fn turn_ended(&mut self, h: &str, how: HarnessEnd, usage: Option<Value>, diff: Option<Value>) {
         if self.running.as_deref() == Some(h) {
             self.running = None;
         }
@@ -143,6 +148,7 @@ impl Core {
             if span.latest.as_deref().is_none_or(|l| l == h) {
                 span.last = Some(how);
                 span.usage = usage;
+                span.diff = diff;
             }
             // Output after the harness turn's end is not that turn's: an echo of it waits no
             // more.
@@ -174,6 +180,11 @@ impl Core {
         }
         if let Some(i) = current {
             self.prompts_out.remove(i);
+        }
+        // A prompt that carried the guide, confirmed: the session holds it from now on.
+        if let Some(i) = self.guided.iter().position(|p| p == action) {
+            self.guided.remove(i);
+            self.guide = self.launch.guide.as_ref().map(|g| g.hash.clone());
         }
         // The turn it names: a span already ended, the open span, or one it opens (4.5).
         let span_turn = match self.harness_turns.get(h).copied() {
