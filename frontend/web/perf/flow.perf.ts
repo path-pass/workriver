@@ -8,13 +8,12 @@
 // 283 ms. Item 16 here is the whole path: the tasks' read answered (`flow:data`) to the first
 // node drawn and visible.
 //
-// Memory, as measured in P3 on `year` (1,500 tasks): the content process grows over repeated
-// layouts in both browsers, while in Chromium the JS heap and the DOM's node count after a
-// collection stay where they were, and ending the layout's worker after each answer changes
-// nothing beyond WebKit's run-to-run spread (the layout library is not what grows).
+// Memory: the resident size of the measured page's own content processes (checked by pid:
+// `ownPage`), over 53 layouts of the large intent and over the same visits to a view without the
+// flow; in Chromium also the JS heap and the DOM's node count after a forced collection.
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page } from '@playwright/test'
 import { report, samples, settledPage, stats, target } from './measure'
 
 let t: Awaited<ReturnType<typeof target>>
@@ -99,22 +98,81 @@ test('item 16: the large intent’s first layout, from the data to the picture',
   })
 })
 
-/** The resident memory (KiB) of the browser's content processes: WebKit's WebContent, Chromium's renderers. */
-function contentRss(browser: string): number {
-  const out = execFileSync('ps', ['-Ao', 'rss=,command='], { encoding: 'utf8' })
-  const mine = browser === 'webkit' ? /pw-browsers\/webkit.*WebContent/ : /pw-browsers\/chromium.*--type=renderer/
-  return out
-    .split('\n')
-    .filter(l => mine.test(l))
-    .reduce((n, l) => n + Number(l.trim().split(/\s+/)[0]), 0)
+interface Proc {
+  pid: number
+  ppid: number
+  /** Resident size, KiB. */
+  rss: number
+  cmd: string
 }
 
-test('memory over 53 layouts of the large intent (P0: measured on the real graph in P3)', async ({ page, browserName }) => {
+function procs(): Proc[] {
+  return execFileSync('ps', ['-Ao', 'pid=,ppid=,rss=,command='], { encoding: 'utf8' })
+    .split('\n')
+    .map(l => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l))
+    .filter(m => m !== null)
+    .map(m => ({ pid: Number(m[1]), ppid: Number(m[2]), rss: Number(m[3]), cmd: m[4]! }))
+}
+
+/** This test process and every process under it: the browser it started and what that started. */
+function ownTree(all: Proc[]): Set<number> {
+  const mine = new Set([process.pid])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const p of all)
+      if (mine.has(p.ppid) && !mine.has(p.pid)) {
+        mine.add(p.pid)
+        grew = true
+      }
+  }
+  return mine
+}
+
+const isContent = (browser: string, cmd: string) => (browser === 'webkit' ? /com\.apple\.WebKit\.WebContent/.test(cmd) : /--type=renderer/.test(cmd))
+
+/**
+ * A page in a context of the test's own, and the content processes that are its own, checked: no
+ * other browser on the machine is counted (other runs may start and end theirs meanwhile).
+ * Chromium's renderers are in the test's own process tree. WebKit's WebContent services are
+ * started by launchd, outside it: the one that appeared while this page opened is taken when
+ * exactly one did, and when the context closes it must end with it; else the run measured nothing.
+ */
+async function ownPage(browser: Browser, name: string, path: string) {
+  const had = new Set(procs().filter(p => isContent(name, p.cmd)).map(p => p.pid))
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await open(page, path)
+  await settledPage(page)
+  const now = procs()
+  const tree = ownTree(now)
+  const pids = now.filter(p => isContent(name, p.cmd) && !had.has(p.pid) && (name === 'webkit' || tree.has(p.pid))).map(p => p.pid)
+  if (pids.length === 0 || (name === 'webkit' && pids.length !== 1)) throw new Error(`${pids.length} content processes came with this page: not measured (another ${name} run started one meanwhile?)`)
+  /** The pages' content processes' resident size, MiB; each must still be there. */
+  const rss = () => {
+    const by = new Map(procs().map(p => [p.pid, p]))
+    let kib = 0
+    for (const pid of pids) {
+      const p = by.get(pid)
+      if (!p || !isContent(name, p.cmd)) throw new Error(`content process ${pid} went away during the run: not measured`)
+      kib += p.rss
+    }
+    return Math.round(kib / 1024)
+  }
+  const close = async () => {
+    await context.close()
+    if (name !== 'webkit') return
+    for (let k = 0; k < 100 && procs().some(p => p.pid === pids[0]); k++) await new Promise(ok => setTimeout(ok, 100))
+    if (procs().some(p => p.pid === pids[0])) throw new Error(`WebContent ${pids[0]} did not end with this page: it was not its own, not measured`)
+  }
+  return { page, pids, rss, close }
+}
+
+test('memory over 53 layouts of the large intent (P0: measured on the real graph in P3)', async ({ browser, browserName }) => {
   test.setTimeout(30 * 60_000)
   const flow = `/p/${large.project}/i/${large.intent}?view=flow`
   const away = `/p/${large.project}?view=todos`
-  await open(page, away)
-  await settledPage(page)
+  const own = await ownPage(browser, browserName, away)
+  const page = own.page
   // Chromium can be made to collect garbage: the JS heap left after a collection tells a leak
   // from garbage not collected yet. WebKit cannot; there the size after a quiet minute is read.
   const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null
@@ -125,15 +183,15 @@ test('memory over 53 layouts of the large intent (P0: measured on the real graph
     return { heap_mib: Math.round((await cdp.send('Runtime.getHeapUsage')).usedSize / 2 ** 20), dom_nodes: nodes }
   }
   const heapBefore = await heap()
-  const before = contentRss(browserName)
+  const before = own.rss()
   let peak = before
-  const after1: number[] = []
+  let firstPeak = before
   const heapAt: Record<number, Awaited<ReturnType<typeof heap>>> = {}
   const rssAt: Record<number, number> = {}
   for (let k = 0; k < 53; k++) {
     await toFlow(page, flow)
-    peak = Math.max(peak, contentRss(browserName))
-    if (k === 0) after1.push(peak)
+    peak = Math.max(peak, own.rss())
+    if (k === 0) firstPeak = peak
     await page.evaluate(away => {
       window.history.pushState(null, '', away)
       window.dispatchEvent(new Event('workriver:address'))
@@ -141,33 +199,35 @@ test('memory over 53 layouts of the large intent (P0: measured on the real graph
     await expect(page.locator('[data-graph]')).toHaveCount(0)
     if ([0, 9, 29, 52].includes(k)) {
       heapAt[k + 1] = await heap()
-      rssAt[k + 1] = Math.round(contentRss(browserName) / 1024)
+      rssAt[k + 1] = own.rss()
     }
   }
   if (!cdp) await page.waitForTimeout(60_000)
-  const settledRss = contentRss(browserName)
+  const settled = own.rss()
+  await own.close()
   report({
-    item: 'memory: content processes’ resident size over 53 layouts',
+    item: 'memory: the page’s own content processes’ resident size over 53 layouts',
     browser: browserName,
     data: t.data,
     tasks: large.tasks,
-    before_mib: Math.round(before / 1024),
-    first_peak_mib: Math.round(after1[0]! / 1024),
-    peak_mib: Math.round(peak / 1024),
-    added_mib: Math.round((peak - before) / 1024),
-    after_collection_or_a_minute_mib: Math.round(settledRss / 1024),
+    pids: own.pids,
+    before_mib: before,
+    first_peak_mib: firstPeak,
+    peak_mib: peak,
+    added_mib: peak - before,
+    after_collection_or_a_minute_mib: settled,
     resident_after_n_layouts_mib: rssAt,
     after_collection: cdp ? { before: heapBefore, after: heapAt } : 'not in webkit',
   })
 })
 
-test('memory, the control: 53 times to the intent’s code view (no flow) and back', async ({ page, browserName }) => {
+test('memory, the control: 53 times to the intent’s code view (no flow) and back', async ({ browser, browserName }) => {
   test.setTimeout(30 * 60_000)
   const code = `/p/${large.project}/i/${large.intent}?view=code`
   const away = `/p/${large.project}?view=todos`
-  await open(page, away)
-  await settledPage(page)
-  const before = contentRss(browserName)
+  const own = await ownPage(browser, browserName, away)
+  const page = own.page
+  const before = own.rss()
   let peak = before
   for (let k = 0; k < 53; k++) {
     await page.evaluate(code => {
@@ -175,7 +235,7 @@ test('memory, the control: 53 times to the intent’s code view (no flow) and ba
       window.dispatchEvent(new Event('workriver:address'))
     }, code)
     await expect(page.locator('[data-later="intent.code"]')).toBeVisible()
-    peak = Math.max(peak, contentRss(browserName))
+    peak = Math.max(peak, own.rss())
     await page.evaluate(away => {
       window.history.pushState(null, '', away)
       window.dispatchEvent(new Event('workriver:address'))
@@ -184,7 +244,10 @@ test('memory, the control: 53 times to the intent’s code view (no flow) and ba
     // WebKit refuses more than 100 history changes in 10 s; the flow's loop is slower than that.
     await page.waitForTimeout(250)
   }
-  report({ item: 'memory, the control: content processes’ resident size, 53 times to a view with no flow', browser: browserName, data: t.data, before_mib: Math.round(before / 1024), peak_mib: Math.round(peak / 1024), added_mib: Math.round((peak - before) / 1024) })
+  if (browserName === 'webkit') await page.waitForTimeout(60_000)
+  const settled = own.rss()
+  await own.close()
+  report({ item: 'memory, the control: the page’s own content processes, 53 times to a view with no flow', browser: browserName, data: t.data, pids: own.pids, before_mib: before, peak_mib: peak, added_mib: peak - before, after_a_minute_mib: settled })
 })
 
 test('item 12 on the graph: 10 s of scrolling', async ({ page, browserName }) => {
