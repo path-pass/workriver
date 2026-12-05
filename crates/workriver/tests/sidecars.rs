@@ -346,7 +346,8 @@ fn a_log_that_is_not_a_file_refuses_the_spawn() {
     assert_eq!(rt.held(), 0, "no child");
 }
 
-/// Y4: what a kill did: no child held, or the held child signalled.
+/// Y4: what a kill did: no child held (an agent never launched: a kill is final for its
+/// generation, 2.2), or the held child signalled.
 #[test]
 fn a_kill_says_what_it_did() {
     let _one = one_at_a_time();
@@ -354,8 +355,8 @@ fn a_kill_says_what_it_did() {
     let s = Settings { data: data.path().to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec!["/bin/sh".into(), "-c".into(), "exec /bin/sleep 30".into(), "sh".into()], bounds: Bounds::default(), second: workriver::agents::sidecars::Second::none() };
     let h = Handle::new();
     let rt = Sidecars::new(s, h.clone());
+    assert_eq!(rt.kill(&AgentId::new(), 1), Killed::NoChild);
     let agent = AgentId::new();
-    assert_eq!(rt.kill(&agent, 1), Killed::NoChild);
     before(&rt, &h, &agent);
     rt.spawn(&launch(&agent)).unwrap();
     assert_eq!(rt.kill(&agent, 1), Killed::Signalled);

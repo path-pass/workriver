@@ -674,7 +674,7 @@ impl Exec {
             match (&fence_now, exact) {
                 (Ok(f), Some(g)) if *f != g => sets.push(self.entry_set(table, rows, e, &[], None)),
                 // A failed read is never an answer (rule A): no start is known to have happened.
-                (_, _) if e.fence.is_none() => sets.push(self.entry_set(table, rows, e, &[], Some("its fence was not read when it was listed".into()))),
+                (Ok(_), _) if e.fence.is_none() => sets.push(self.entry_set(table, rows, e, &[], Some("its fence was not read when it was listed".into()))),
                 (Ok(f), _) if e.fence != Some(*f) => sets.push(self.entry_set(table, rows, e, &[], Some(SUPERSEDED.into()))),
                 _ => bound.push(e),
             }
