@@ -1,6 +1,6 @@
 //! Row ids and who is allowed are checked against permissions.md sections 3 to 7.
-//! Which action a row maps to and each scope's fit and misfit targets are this test's
-//! own reading, checked only against the code's behaviour.
+//! The document comparison does not check scopes. The behavioural cases below supply
+//! the action for each row and the targets inside and outside each scope.
 //! The owning module checks the target's state. Section 8 covers substitution.
 
 mod node;

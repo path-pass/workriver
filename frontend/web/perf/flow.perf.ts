@@ -13,7 +13,8 @@
 // flow; in Chromium also the JS heap and the DOM's node count after a forced collection.
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page, type Request } from '@playwright/test'
+import { checkFlowPan, checkFlowReads, checkFlowTiming } from './flowChecks'
 import { report, samples, settledPage, stats, target } from './measure'
 
 let t: Awaited<ReturnType<typeof target>>
@@ -257,37 +258,31 @@ test('item 12 on the graph: 10 s of scrolling', async ({ page, browserName }) =>
   const r = await page.evaluate(async () => {
     const pane = document.querySelector<HTMLElement>('.flow-graph .react-flow__pane')!
     const viewport = document.querySelector<HTMLElement>('.flow-graph .react-flow__viewport')!
-    const before = viewport.style.transform
+    const positions = [viewport.style.transform]
     const box = pane.getBoundingClientRect()
-    const frames: number[] = []
-    let last = performance.now()
-    const end = last + 10_000
-    let k = 0
+    const ends: number[] = []
+    const start = performance.now()
     await new Promise<void>(ok => {
       const step = (now: number) => {
-        frames.push(now - last)
-        last = now
-        // Across the wide graph, then down and back: 2 s each way, a wheel step a frame.
-        const phase = Math.floor(k++ / 120) % 4
+        const elapsed = now - start
+        ends.push(elapsed)
+        // Take the position after each two-second leg, before changing direction.
+        if (elapsed >= positions.length * 2000) positions.push(viewport.style.transform)
+        if (elapsed >= 10_000) return ok()
+        const phase = Math.floor(Math.max(0, elapsed) / 2000) % 4
         const [dx, dy] = [[60, 0], [0, 24], [-60, 0], [0, -24]][phase]!
         pane.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: dy, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, bubbles: true, cancelable: true }))
-        if (now < end) requestAnimationFrame(step)
-        else ok()
+        requestAnimationFrame(step)
       }
       requestAnimationFrame(step)
     })
-    let worst = Infinity
-    let t = 0
-    const at: number[] = []
-    for (const f of frames) at.push((t += f))
-    for (let s = 0; s + 1000 <= t; s += 100) worst = Math.min(worst, at.filter(x => x > s && x <= s + 1000).length)
-    return { frames: frames.length, max: Math.max(...frames.slice(1)), over25: frames.filter(f => f > 25).length, over100: frames.filter(f => f > 100).length, worstFps: worst, before, viewport: viewport.style.transform }
+    return { positions, ends }
   })
-  report({ item: '12 on the graph (10 s of scrolling)', browser: browserName, data: t.data, tasks: large.tasks, ...r })
-  expect(r.viewport, 'the graph moved').not.toBe(r.before)
+  const frames = checkFlowPan(r.positions, r.ends)
+  report({ item: '12 on the graph (10 s of scrolling)', browser: browserName, data: t.data, tasks: large.tasks, ...frames })
 })
 
-// Needs the user's post, W22 (A2/P2b): a scripted agent's delivery is what changes a task.
+// Needs both the user's post (W22) for the scripted delivery and scoped work notices (A7).
 // Timed from the delivery's commit as the agent's call returns it (its `updated_at`) would be
 // better; until a read gives it, from the post that prompts the agent, which includes its turn.
 test.fixme('item 15: a task’s change to its node, and only that view’s requests', async ({ page, browserName }) => {
@@ -307,19 +302,22 @@ test.fixme('item 15: a task’s change to its node, and only that view’s reque
     expect((await post(`call POST /api/tasks/${id}/start {}`)).status).toBe(200)
     await expect(page.locator(`.fnode[data-task="${id}"]`)).toHaveAttribute('data-look', 'doing', { timeout: 60_000 })
     await settledPage(page)
-    await page.evaluate(() => {
-      const w = window as unknown as { reads: number; seen: PerformanceObserver }
-      w.reads = 0
-      w.seen = new PerformanceObserver(l => (w.reads += l.getEntries().filter(e => e.name.includes('/api/') && !e.name.includes('/api/changes')).length))
-      w.seen.observe({ type: 'resource' })
-    })
+    const paths: string[] = []
+    const track = (request: Request) => {
+      const { pathname } = new URL(request.url())
+      if (pathname.startsWith('/api/') && pathname !== '/api/changes') paths.push(pathname)
+    }
+    page.on('request', track)
     const t0 = Date.now()
     expect((await post(`call POST /api/tasks/${id}/deliver {"note": "done"}`)).status).toBe(200)
     await expect(page.locator(`.fnode[data-task="${id}"]`)).toHaveAttribute('data-look', 'done', { timeout: 60_000 })
     const ms = Date.now() - t0
     await settledPage(page)
-    reads.push(await page.evaluate(() => (window as unknown as { reads: number }).reads))
+    page.off('request', track)
+    checkFlowReads(large.intent, paths)
+    reads.push(paths.length)
     return ms
   })
   report({ item: '15 a task’s change to its node (post → node drawn), and the requests it made', browser: browserName, data: t.data, ms: stats(xs), reads_per_change: stats(reads.slice(3)) })
+  checkFlowTiming(xs)
 })

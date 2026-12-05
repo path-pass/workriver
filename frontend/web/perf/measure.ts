@@ -98,33 +98,40 @@ const IDLE_MS = 120_000
 const WINDOW_MS = 10_000
 
 /** CPU seconds used so far by every WebKit process of Playwright's. */
-export function webkitCpu(): number {
-  const out = execFileSync('ps', ['-Ao', 'time=,command='], { encoding: 'utf8' })
+function webkitCpu() {
+  const out = execFileSync('ps', ['-Ao', 'pid=,time=,command='], { encoding: 'utf8' })
   return webkitCpuSeconds(out)
 }
 
-export function webkitCpuSeconds(out: string): number {
-  let measured = false
-  let sum = 0
+export function webkitCpuSeconds(out: string): Map<number, number> {
+  const seconds = new Map<number, number>()
   for (const line of out.split('\n')) {
     if (!/pw-browsers\/webkit/.test(line)) continue
-    const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s/.exec(line)
+    const m = /^\s*(\d+)\s+(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s/.exec(line)
     if (!m) throw new Error('Invalid WebKit CPU time in ps output')
-    measured = true
-    const [, days, hours, mins, secs] = m
-    sum += Number(days ?? 0) * 86400 + Number(hours ?? 0) * 3600 + Number(mins) * 60 + Number(secs)
+    const [, pid, days, hours, mins, secs] = m
+    seconds.set(Number(pid), Number(days ?? 0) * 86400 + Number(hours ?? 0) * 3600 + Number(mins) * 60 + Number(secs))
   }
-  if (!measured) throw new Error('No Playwright WebKit process in ps output')
-  return sum
+  if (!seconds.size) throw new Error('No Playwright WebKit process in ps output')
+  return seconds
 }
 
 /** Decision 148's measure: the page left as it is for 120 s, the WebKit processes' CPU over the last 10 s. */
-export async function idleShare(page: import('@playwright/test').Page): Promise<{ share: number; cpu_s: number; wall_s: number }> {
+export async function idleShare(page: Pick<import('@playwright/test').Page, 'waitForTimeout'>): Promise<{ share: number; cpu_s: number; wall_s: number }> {
   await page.waitForTimeout(IDLE_MS - WINDOW_MS)
   const c0 = webkitCpu()
   const t0 = Date.now()
   await page.waitForTimeout(WINDOW_MS)
   const c1 = webkitCpu()
   const wall = (Date.now() - t0) / 1000
-  return { share: Math.round(((c1 - c0) / wall) * 10000) / 100, cpu_s: Math.round((c1 - c0) * 1000) / 1000, wall_s: wall }
+  for (const pid of c0.keys()) {
+    if (!c1.has(pid)) throw new Error(`WebKit process ${pid} disappeared during the CPU measurement`)
+  }
+  let used = 0
+  for (const [pid, seconds] of c1) {
+    const delta = seconds - (c0.get(pid) ?? 0)
+    if (delta < 0) throw new Error(`WebKit CPU time decreased for process ${pid}`)
+    used += delta
+  }
+  return { share: Math.round((used / wall) * 10000) / 100, cpu_s: Math.round(used * 1000) / 1000, wall_s: wall }
 }
