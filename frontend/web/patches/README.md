@@ -11,10 +11,9 @@ silently.
 
 For **react-virtuoso 4.18.24 exactly** (MIT), pinned exactly in `../package.json`. It
 changes `dist/index.mjs` only, the file the page's bundler and the tests load
-(`dist/index.cjs` is left as it was: nothing here `require`s the package). a diff of 82 lines
-whose change is 12 lines added and 7 removed, in four places, all on the way rows are put
-above the list (a lower
-`firstItemIndex`, a "prepend"):
+(`dist/index.cjs` is left as it was: nothing here `require`s the package). A diff of 82
+lines whose change is 12 lines added and 7 removed, in four places, all on the way rows are
+put above the list (a lower `firstItemIndex`, a "prepend"):
 
 1. **The rows put above take the heights given.** When `firstItemIndex` goes down by `n`
    and `heightEstimates` holds at least `n` heights, rows `0..n-1` take
