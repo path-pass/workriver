@@ -1,11 +1,14 @@
-// The measurements' daemon on a directory they share (PERF_DATA, perf/measure.ts): its stop acts
-// only on a directory whose daemon this run started and saw serve, and leaves nothing behind
-// that ends the next run's agents; a start refused there touches nothing of the run that holds it.
+// The measurements' daemon on a directory they share (PERF_DATA, perf/measure.ts): a run owns
+// what it started, and holds it: the directory from before its daemon starts until its stop has
+// ended every host there; its stop acts once; its daemon serves by its own word, not by whoever
+// answers on its port. A start while another run holds the directory touches nothing of it.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { target } from '../perf/measure'
-import { BINARY, TEMP, held, locks } from './daemon'
+import { BINARY, TEMP, held, hold, locks } from './daemon'
 import { expect, test } from './fixtures'
 
 /** A seeded `small` in a directory of its own, served in place as PERF_DATA is. */
@@ -69,11 +72,79 @@ test('a_start_refused_on_a_directory_served_now_ends_nothing_of_it', async () =>
   const run = await target(data)
   try {
     const up = await live(data)
-    await expect(target(data)).rejects.toThrow('the daemon did not serve')
+    await expect(target(data)).rejects.toThrow('is held by another run')
     expect(existsSync(join(data, 'end')), 'no end file').toBe(false)
     expect(await live(data)).toEqual(up)
   } finally {
     await run.stop()
   }
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('a_start_while_another_run_ends_its_agents_there_does_not_serve', async () => {
+  test.setTimeout(120_000)
+  const { dir, data } = shared()
+  const first = await target(data)
+  const up = await live(data)
+  // The lock of an agent with no host, held here: the first run's stop drains (its end file
+  // written) until it is let go.
+  const pin = await hold(locks(data).find(l => !up.includes(l))!)
+  const stopping = first.stop()
+  let second: Awaited<ReturnType<typeof target>> | undefined
+  try {
+    await expect.poll(() => existsSync(join(data, 'end'))).toBe(true)
+    expect(held(join(data, 'lock')), "the first run's daemon has ended").toBe(false)
+    second = await target(data).catch(() => undefined)
+    expect(second, 'a start while the first run drains').toBeUndefined()
+  } finally {
+    await pin.release()
+    await stopping
+    await second?.stop()
+  }
+  expect(existsSync(join(data, 'end'))).toBe(false)
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('a_stop_called_again_ends_nothing_of_the_next_run', async () => {
+  test.setTimeout(120_000)
+  const { dir, data } = shared()
+  const first = await target(data)
+  await live(data)
+  await first.stop()
+  const second = await target(data)
+  try {
+    const up = await live(data)
+    await first.stop()
+    expect(existsSync(join(data, 'end')), 'no end file').toBe(false)
+    expect(await live(data)).toEqual(up)
+  } finally {
+    await second.stop()
+  }
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('a_daemon_that_fails_is_not_taken_for_another_listener_on_its_port', async () => {
+  test.setTimeout(120_000)
+  const { dir, data } = shared()
+  // Another listener answering 401 on the port the daemon is given: the daemon cannot bind it.
+  const other = createServer((_, res) => {
+    res.statusCode = 401
+    res.end()
+  })
+  await new Promise<void>(ok => other.listen(0, '127.0.0.1', ok))
+  const port = (other.address() as AddressInfo).port
+  let credited: Awaited<ReturnType<typeof target>> | undefined
+  try {
+    credited = await target(data, port).catch(() => undefined)
+    expect(credited, 'a daemon that did not serve').toBeUndefined()
+  } finally {
+    other.closeAllConnections()
+    await new Promise(ok => other.close(ok))
+  }
+  expect(existsSync(join(data, 'end')), 'no end file').toBe(false)
+  // Nothing of the directory is kept: a start serves it.
+  const run = await target(data)
+  await live(data)
+  await run.stop()
   rmSync(dir, { recursive: true, force: true })
 })

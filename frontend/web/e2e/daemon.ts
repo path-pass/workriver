@@ -4,13 +4,15 @@
 // with a temporary HOME, on a port the system gives. Never the user's own data or service.
 //
 // Every temporary directory is under one parent in the repository's target/ (TEMP, or
-// WORKRIVER_E2E_TMP). Whatever a daemon started (the daemon, its agents' hosts, which end
-// their harnesses) ends with `stop`, which waits for each to exit before its directory is
-// removed, and with a start that throws, before the throw.
+// WORKRIVER_E2E_TMP). A run owns what it started, and holds it (`served`): the directory from
+// before its daemon starts; whatever the daemon started (the daemon, its agents' hosts, which
+// end their harnesses) ends with `stop`, which waits for each to exit before its directory is
+// let go. A start that throws ends its own process alone, before the throw.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 import type { Page } from '@playwright/test'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
@@ -78,6 +80,36 @@ export function held(lock: string): boolean {
   throw new Error(`the lock ${lock} cannot be tried: ${tried.error ?? tried.stderr}`)
 }
 
+/** A lock held by this run until `release`. */
+export interface Hold {
+  release(): Promise<void>
+}
+
+/**
+ * Takes `lock` (an exclusive flock, as a host takes its own, made if missing and never
+ * truncated) without waiting, and holds it in a short perl until `release` closes its input,
+ * or this process ends. Held by another, it throws.
+ */
+export async function hold(lock: string): Promise<Hold> {
+  const p = spawn('perl', ['-MFcntl=:flock', '-e', 'open(my $f, ">>", $ARGV[0]) or exit 3; flock($f, LOCK_EX | LOCK_NB) or exit 1; $| = 1; print "held\\n"; 1 while <STDIN>', lock], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const exited = new Promise<number | null>(ok => p.once('exit', code => ok(code)))
+  const taken = await new Promise<boolean>((ok, fail) => {
+    p.once('error', fail)
+    p.stdout.once('data', () => ok(true))
+    void exited.then(() => ok(false))
+  })
+  if (!taken) {
+    const code = await exited
+    throw new Error(code === 1 ? `${lock} is held by another run` : `${lock} cannot be taken (perl exited ${code})`)
+  }
+  return {
+    release: async () => {
+      p.stdin.end()
+      await exited
+    },
+  }
+}
+
 /**
  * Ends the hosts of `data`'s agents after their daemon stopped (they outlive it by design),
  * only for a daemon this run started and saw serve: with no signal, by the development build's
@@ -86,7 +118,7 @@ export function held(lock: string): boolean {
  * stop's own: removed once every lock was taken and let go, so that the next daemon's hosts on
  * `data` live. A lock still held then throws, naming it, and nothing of `data` is removed.
  */
-export async function endAgents(data: string) {
+async function endAgents(data: string) {
   const all = locks(data)
   if (all.length === 0) return
   const file = join(data, 'end')
@@ -118,13 +150,50 @@ function env(home: string): NodeJS.ProcessEnv {
   return e
 }
 
-async function until(f: () => Promise<boolean>, ms: number, what: string) {
-  const end = Date.now() + ms
-  while (Date.now() < end) {
-    if (await f().catch(() => false)) return
-    await new Promise(r => setTimeout(r, 100))
+/** A daemon a run started and owns. */
+export interface Served {
+  child: ChildProcess
+  /** Ends it once: a second call waits for the first and does nothing more. */
+  stop(): Promise<void>
+}
+
+/**
+ * Serves `data` with `binary` on `port` as a run that owns it. The tests' lock on the directory
+ * (`<data>.lock`, `hold`) is taken before the daemon starts: held by another run, this throws
+ * and starts nothing. The daemon serves when it says so itself, by the line it prints once its
+ * port is bound and it can be signed into (`serving <data> on 127.0.0.1:<port>`), never because
+ * something answers on the port. A start that fails (the daemon exits first, or says nothing
+ * within `ms`) ends its own process, lets the lock go and throws: nothing else of `data` is
+ * touched. Its output goes to `log`, line by line, as long as it runs. `stop` ends the daemon,
+ * then the hosts it started (`endAgents`), then lets the lock go.
+ */
+export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number): Promise<Served> {
+  const lock = await hold(`${data}.lock`)
+  const child = spawn(binary, ['serve', '--data', data, '--port', String(port)], { env, stdio: ['ignore', 'pipe', log] })
+  const word = `serving ${data} on 127.0.0.1:${port}`
+  try {
+    await new Promise<void>((ok, fail) => {
+      createInterface({ input: child.stdout! }).on('line', line => {
+        writeSync(log, `${line}\n`)
+        if (line === word) ok()
+      })
+      child.once('error', fail)
+      child.once('exit', (code, signal) => fail(new Error(`the daemon did not serve ${data}: it exited (${code ?? signal})`)))
+      setTimeout(() => fail(new Error(`the daemon did not serve ${data} within ${ms / 1000} s`)), ms).unref()
+    })
+  } catch (e) {
+    await endChild(child)
+    await lock.release()
+    throw e
   }
-  throw new Error(`timed out: ${what}`)
+  let stopping: Promise<void> | undefined
+  const stop = () =>
+    (stopping ??= (async () => {
+      await endChild(child)
+      await endAgents(data)
+      await lock.release()
+    })())
+  return { child, stop }
 }
 
 export interface Api {
@@ -177,27 +246,24 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
   if (o.edit) execFileSync('sqlite3', [join(data, 'workriver.sqlite'), o.edit], { stdio: 'ignore' })
   const port = await freePort()
   const origin = `http://127.0.0.1:${port}`
-  let child: ChildProcess | null = null
-  const start = async () => {
-    const log = openSync(join(dir, 'serve.log'), 'a')
-    child = spawn(BINARY, ['serve', '--data', data, '--port', String(port)], { env: env(home), stdio: ['ignore', log, log] })
-    await until(async () => (await fetch(`${origin}/api/session`)).status === 401, 30_000, `${origin} to serve`)
+  let run: Served
+  try {
+    run = await served(BINARY, data, port, env(home), openSync(join(dir, 'serve.log'), 'a'), 30_000)
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true })
+    throw e
+  }
+  // Everything this daemon started ends, each waited for (`served`). Its directory goes only
+  // once every lock is free; else the run fails, and the directory stays to be looked at.
+  const end = async () => {
+    await run.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+  try {
     // The page it serves is the build: else the daemon was built before `pnpm build`.
     const shell = await (await fetch(`${origin}/`)).text()
     const built = readdirSync(resolve(import.meta.dirname, '../dist/assets')).find(f => /^next-.*\.js$/.test(f))
     if (!built || !shell.includes(built)) throw new Error(`the daemon serves another build than dist/ (${built}): build it again after pnpm build`)
-  }
-  // Everything this daemon started ends, each waited for: the daemon, then the hosts it
-  // started (`endAgents`). Its directory goes only once every lock is free; else the run
-  // fails, and the directory stays to be looked at.
-  const end = async () => {
-    await endChild(child)
-    child = null
-    await endAgents(data)
-    rmSync(dir, { recursive: true, force: true })
-  }
-  try {
-    await start()
   } catch (e) {
     await end()
     throw e

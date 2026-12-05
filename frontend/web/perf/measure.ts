@@ -1,13 +1,13 @@
 // What the measurements share: the daemon, the statistics of perf.md 5, the report.
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, openSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { BINARY, daemon, endAgents, endChild, freePort, type Daemon } from '../e2e/daemon'
+import { BINARY, daemon, freePort, served, type Daemon } from '../e2e/daemon'
 
 export const OUT = resolve(import.meta.dirname, '../../../.local/perf')
 
 /** The daemon to measure: `data` (PERF_DATA) served as it is, or a copy of `small`; `stop` ends all it started. */
-export async function target(data = process.env.PERF_DATA): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string }> {
+export async function target(data = process.env.PERF_DATA, port?: number): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string }> {
   if (!data) {
     const d = await daemon('small')
     return { d, stop: d.stop, data: 'small (seed 1)' }
@@ -16,30 +16,12 @@ export async function target(data = process.env.PERF_DATA): Promise<{ d: Pick<Da
   const home = join(resolve(data, '..'), 'home')
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, WORKRIVER_USER: '1' }
   delete env.WORKRIVER_TOKEN
-  const port = await freePort()
+  port ??= await freePort()
   const origin = `http://127.0.0.1:${port}`
   mkdirSync(OUT, { recursive: true })
-  const log = openSync(join(OUT, 'serve.log'), 'a')
-  const child = spawn(binary, ['serve', '--data', data, '--port', String(port)], { env, stdio: ['ignore', log, log] })
-  // A start that fails, or is refused (another daemon serves `data`), ends its own process
-  // alone: the directory, and the agents there, are not this run's.
-  try {
-    const end = Date.now() + 120_000
-    for (;;) {
-      if ((await fetch(`${origin}/api/session`).then(r => r.status, () => 0)) === 401) break
-      if (child.exitCode !== null || Date.now() > end) throw new Error('the daemon did not serve')
-      await new Promise(r => setTimeout(r, 200))
-    }
-  } catch (e) {
-    await endChild(child)
-    throw e
-  }
-  // The daemon seen serving, and every host it started for the data's agents (they outlive
-  // it by design), each waited for.
-  const stop = async () => {
-    await endChild(child)
-    await endAgents(data)
-  }
+  // The run owns `data` from before its daemon starts until its stop has ended every host
+  // there; a start that fails or is refused ends its own process alone (`served`).
+  const run = await served(binary, data, port, env, openSync(join(OUT, 'serve.log'), 'a'), 120_000)
   const code = () => execFileSync(binary, ['open', '--data', data, '--print'], { env, encoding: 'utf8' }).trim()
   let token: string | null = null
   const auth = async () => {
@@ -59,7 +41,7 @@ export async function target(data = process.env.PERF_DATA): Promise<{ d: Pick<Da
   return {
     d: { origin, code, api },
     data,
-    stop,
+    stop: run.stop,
   }
 }
 
