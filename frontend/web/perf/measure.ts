@@ -133,5 +133,5 @@ export async function idleShare(page: Pick<import('@playwright/test').Page, 'wai
     if (delta < 0) throw new Error(`WebKit CPU time decreased for process ${pid}`)
     used += delta
   }
-  return { share: Math.round((used / wall) * 10000) / 100, cpu_s: Math.round(used * 1000) / 1000, wall_s: wall }
+  return { share: (used / wall) * 100, cpu_s: Math.round(used * 1000) / 1000, wall_s: wall }
 }
