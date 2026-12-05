@@ -141,3 +141,5 @@
 {"seq":141,"at":"2026-01-11T11:02:00Z","actor":"user","kind":"agent.start_reserved","body":{"id":"a2","workspace":"ws1","name":"late","harness":"codex","cwd":"/r/chat","auth":"api_key"}}
 {"seq":142,"at":"2026-01-11T11:03:01Z","actor":"workriver","kind":"agent.start_ended","body":{"agent":"a2","why":"did not start in time"}}
 {"seq":143,"at":"2026-01-11T11:05:00Z","actor":"workriver","kind":"agent.closed","body":{"agent":"a1","outcome":"stuck","pids":[4120]}}
+{"seq":144,"at":"2026-01-11T11:06:00Z","actor":"user","kind":"message.rated","body":{"message":"m1","reply":1,"vote":"up","note":"Clear answer","session":"s-boss2"}}
+{"seq":145,"at":"2026-01-11T11:07:00Z","actor":"user","kind":"agent.keys","body":{"agent":"s-i","unit":"u2","task":6,"keys":["enter"],"outcome":"answered","question":"Continue?"}}

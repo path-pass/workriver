@@ -100,14 +100,21 @@ const WINDOW_MS = 10_000
 /** CPU seconds used so far by every WebKit process of Playwright's. */
 export function webkitCpu(): number {
   const out = execFileSync('ps', ['-Ao', 'time=,command='], { encoding: 'utf8' })
+  return webkitCpuSeconds(out)
+}
+
+export function webkitCpuSeconds(out: string): number {
+  let measured = false
   let sum = 0
   for (const line of out.split('\n')) {
     if (!/pw-browsers\/webkit/.test(line)) continue
     const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s/.exec(line)
-    if (!m) continue
+    if (!m) throw new Error('Invalid WebKit CPU time in ps output')
+    measured = true
     const [, days, hours, mins, secs] = m
     sum += Number(days ?? 0) * 86400 + Number(hours ?? 0) * 3600 + Number(mins) * 60 + Number(secs)
   }
+  if (!measured) throw new Error('No Playwright WebKit process in ps output')
   return sum
 }
 

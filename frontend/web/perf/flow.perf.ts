@@ -256,6 +256,8 @@ test('item 12 on the graph: 10 s of scrolling', async ({ page, browserName }) =>
   await settledPage(page)
   const r = await page.evaluate(async () => {
     const pane = document.querySelector<HTMLElement>('.flow-graph .react-flow__pane')!
+    const viewport = document.querySelector<HTMLElement>('.flow-graph .react-flow__viewport')!
+    const before = viewport.style.transform
     const box = pane.getBoundingClientRect()
     const frames: number[] = []
     let last = performance.now()
@@ -279,11 +281,10 @@ test('item 12 on the graph: 10 s of scrolling', async ({ page, browserName }) =>
     const at: number[] = []
     for (const f of frames) at.push((t += f))
     for (let s = 0; s + 1000 <= t; s += 100) worst = Math.min(worst, at.filter(x => x > s && x <= s + 1000).length)
-    const v = document.querySelector<HTMLElement>('.flow-graph .react-flow__viewport')!.style.transform
-    return { frames: frames.length, max: Math.max(...frames.slice(1)), over25: frames.filter(f => f > 25).length, over100: frames.filter(f => f > 100).length, worstFps: worst, viewport: v }
+    return { frames: frames.length, max: Math.max(...frames.slice(1)), over25: frames.filter(f => f > 25).length, over100: frames.filter(f => f > 100).length, worstFps: worst, before, viewport: viewport.style.transform }
   })
   report({ item: '12 on the graph (10 s of scrolling)', browser: browserName, data: t.data, tasks: large.tasks, ...r })
-  expect(r.viewport, 'the graph moved').not.toBe('translate(0px, 0px) scale(1)')
+  expect(r.viewport, 'the graph moved').not.toBe(r.before)
 })
 
 // Needs the user's post, W22 (A2/P2b): a scripted agent's delivery is what changes a task.

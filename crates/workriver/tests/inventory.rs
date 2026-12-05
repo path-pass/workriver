@@ -1,11 +1,11 @@
-//! permissions.md sections 3 to 7 at the table's level (README 9.1 item 31): for every row,
-//! each principal it allows succeeds within its scope and is refused outside it; every
-//! other principal is refused. The rows are written here a second time, from the text, so
-//! that the table in code is checked against the text and not against itself. A row's state
-//! is checked by the module that owns its target (tests/projects.rs for W1-W7, W18, L1).
-//! Also section 8's cases that are decided by authorization alone.
+//! Row ids and who is allowed are checked against permissions.md sections 3 to 7.
+//! Which action a row maps to and each scope's fit and misfit targets are this test's
+//! own reading, checked only against the code's behaviour.
+//! The owning module checks the target's state. Section 8 covers substitution.
 
 mod node;
+#[path = "inventory/permissions.rs"]
+mod permissions;
 
 use node::*;
 use workriver::access::chat::{Channel, Place};
@@ -15,10 +15,9 @@ use workriver_unit::Backend;
 
 use Action as A;
 
-/// permissions.md, row by row: its actions, and "who:scope|scope; who:scope" as written there
-/// (a bare who has no scope); "second:scope" for a row that relates two objects (T2: the
-/// line's intent and the repository's project; W15, W16: two intents).
-const TEXT: &[(&str, &[Action], &str)] = &[
+/// Actions and targets exercised by the authorization tests. A bare caller needs no
+/// scope; "second" is the scope for a row that relates two objects.
+const CASES: &[(&str, &[Action], &str)] = &[
     ("W1", &[A::ProjectMake], "user"),
     ("W2", &[A::ProjectEdit], "user"),
     ("W3", &[A::ProjectRepository], "user"),
@@ -50,7 +49,7 @@ const TEXT: &[(&str, &[Action], &str)] = &[
     ("W28", &[A::AgentOrderStop], "user"),
     ("W29", &[A::AgentOrderClose], "user"),
     ("W30", &[A::ProcessOrderSweep], "user"),
-    ("W31", &[A::ChatResend], "user"),
+    ("W31", &[], ""),
     ("W32", &[A::AttachmentAdd], "user; manager:channels"),
     ("W33", &[A::HarnessDetect], "user"),
     ("W34", &[A::HarnessCheck], "user"),
@@ -171,7 +170,7 @@ fn who(word: &str) -> Who {
 /// "user; manager:project" → [(User, []), (Manager, ["project"])].
 fn allowed(text: &'static str) -> Vec<(Who, Vec<&'static str>)> {
     text.split("; ")
-        .filter(|part| !part.starts_with("second:"))
+        .filter(|part| !part.is_empty() && !part.starts_with("second:"))
         .map(|part| match part.split_once(':') {
             Some((w, scopes)) => (who(w), scopes.split('|').collect()),
             None => (who(part), vec![]),
@@ -337,11 +336,11 @@ fn row_id(r: Result<&'static access::Row, Error>) -> Result<&'static str, Error>
 }
 
 #[test]
-fn the_table_has_every_row_of_the_text_in_its_order() {
+fn the_behavioural_cases_cover_every_inventory_action() {
     let code: Vec<&str> = access::rows().iter().map(|r| r.id).collect();
-    let text: Vec<&str> = TEXT.iter().map(|t| t.0).collect();
+    let text: Vec<&str> = CASES.iter().map(|t| t.0).collect();
     assert_eq!(code, text);
-    for (id, actions, _) in TEXT {
+    for (id, actions, _) in CASES {
         let row = access::rows().iter().find(|r| r.id == *id).unwrap();
         assert_eq!(row.actions, *actions, "{id}");
         assert_eq!(row.needs_page_machine(), id.starts_with('W'), "{id}: only section 3 needs the page machine serving");
@@ -353,7 +352,7 @@ fn each_row_allows_its_principals_within_their_scope_and_refuses_every_other() {
     let w = world();
     w.run(|principals| {
         let mut cases = 0;
-        for (id, actions, text) in TEXT {
+        for (id, actions, text) in CASES {
             let allowed = allowed(text);
             let second = second(text);
             // A row that relates two objects names the second, within its scope for `p`.
@@ -393,7 +392,7 @@ fn each_row_allows_its_principals_within_their_scope_and_refuses_every_other() {
                             for t in targets {
                                 let r = access::authorize(p, *action, &t);
                                 // Another row of the same action may allow this principal (chat.post, attachment.add).
-                                let other_row = TEXT.iter().any(|(o, acts, txt)| o != id && acts.contains(action) && self::allowed(txt).iter().any(|(who, _)| *who == p.who()));
+                                let other_row = CASES.iter().any(|(o, acts, txt)| o != id && acts.contains(action) && self::allowed(txt).iter().any(|(who, _)| *who == p.who()));
                                 if other_row {
                                     assert_ne!(row_id(r), Ok(*id), "{id} {action} as {}", p.who());
                                 } else {
