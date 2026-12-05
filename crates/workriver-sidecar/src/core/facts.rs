@@ -146,9 +146,7 @@ impl Core {
             // Only the end of the span's latest harness turn says how the span's last turn
             // ended; an earlier one's end, said again, does not.
             if span.latest.as_deref().is_none_or(|l| l == h) {
-                span.last = Some(how);
-                span.usage = usage;
-                span.diff = diff;
+                span.ended = Some(super::Ended { turn: h.to_owned(), how, usage, diff });
             }
             // Output after the harness turn's end is not that turn's: an echo of it waits no
             // more.
@@ -256,11 +254,16 @@ impl Core {
         // The request's id in workriver is its event's `seq` (5.5, D7).
         body["request"] = json!(self.seq + 1);
         // A limit, of a request that holds nothing alone: the row's time plus the limit (4.5).
+        // With no time to add it to, there is no instant and so no limit.
         let limit = asked.expires.filter(|_| !asked.holds);
+        let mut expires = None;
         if let Some(d) = limit {
             match humantime::parse_rfc3339(&self.at) {
-                Ok(at) => body["expires"] = json!(humantime::format_rfc3339_millis(at + d).to_string()),
-                Err(e) => self.log(format!("the time {} does not read ({e}): the request's expires is not written", self.at)),
+                Ok(at) => {
+                    expires = Some(at + d);
+                    body["expires"] = json!(humantime::format_rfc3339_millis(at + d).to_string());
+                }
+                Err(e) => self.log(format!("the time {} does not read ({e}): the request's expires is not written, and it has no limit", self.at)),
             }
         }
         let seq = self.row("request", body);
@@ -272,8 +275,9 @@ impl Core {
         }
         let row = self.tx.rows.last().expect("the request's row").clone();
         let pending = super::pending_of(&row).expect("a request row reads back");
-        self.open.insert(seq, Open { instance: asked.instance, harness_id: asked.id, kind: asked.kind, options: asked.options, pending, answer: None, holds: asked.holds });
-        if let Some(d) = limit {
+        self.open.insert(seq, Open { instance: asked.instance, harness_id: asked.id, kind: asked.kind, options: asked.options, pending, answer: None, holds: asked.holds, expires });
+        // The timer wakes the core at the instant: it counts from this input's time.
+        if let (Some(d), Some(_)) = (limit, expires) {
             self.effects.push(super::Effect::SetTimer(super::Timer::Request(seq), d));
         }
         self.update_state();
@@ -284,13 +288,30 @@ impl Core {
         }
     }
 
-    /// A request's time limit (4.5): open and with no answer written, it is settled
-    /// `withdrawn` and nothing is written to the harness. With an answer written, that
-    /// answer's word settles it; a settled one: nothing.
-    pub(super) fn limit(&mut self, seq: u64) {
-        if self.open.get(&seq).is_some_and(|o| o.answer.is_none()) {
+    /// The limits (4.5): the limit is the instant the request's row records, and each input
+    /// is compared with it before it is handled. Every open request with no answer written
+    /// whose instant is not after this input's time is settled `withdrawn`, and nothing is
+    /// written to the harness. With an answer written, that answer's word settles it.
+    pub(super) fn expire(&mut self) {
+        let Ok(now) = humantime::parse_rfc3339(&self.at) else { return };
+        let due: Vec<u64> = self.open.iter().filter(|(_, o)| o.answer.is_none() && o.expires.is_some_and(|e| e <= now)).map(|(s, _)| *s).collect();
+        if due.is_empty() {
+            return;
+        }
+        for seq in due {
             self.settle(seq, Settled::Withdrawn);
-            self.settled_something();
+        }
+        self.settled_something();
+    }
+
+    /// A request's timer: it only wakes the core, which compared this input's time with
+    /// every limit first ([`Core::expire`]). One that came before its instant (the loop's
+    /// clock and the time it gives are two) asks again for what is left; anything else:
+    /// nothing.
+    pub(super) fn limit(&mut self, seq: u64) {
+        let Ok(now) = humantime::parse_rfc3339(&self.at) else { return };
+        if let Some(left) = self.open.get(&seq).filter(|o| o.answer.is_none()).and_then(|o| o.expires).and_then(|e| e.duration_since(now).ok()) {
+            self.effects.push(super::Effect::SetTimer(super::Timer::Request(seq), left));
         }
     }
 
@@ -347,8 +368,11 @@ impl Core {
                 self.outcome(&a, How::Done(Done::Answered));
                 self.settled_something();
             }
-            // "In doubt" has no way to "known not true" (delivery.md B3), nor back to itself.
-            (_, Some(_)) => {}
+            // "In doubt" has no way to "known not true" (delivery.md B3): a late refusal is
+            // logged and moves nothing.
+            (Word::AnswerRefused, Some((_, a))) => self.log(format!("AnswerRefused of request number {instance}, whose answer {a} is in doubt: logged, nothing moves")),
+            // Nor back to itself.
+            (Word::Unproved, Some(_)) => {}
             (_, None) => self.log(format!("{word:?} of request number {instance}, which has no answer written and without its outcome")),
         }
     }

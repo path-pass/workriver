@@ -1620,8 +1620,15 @@ fn k5_a_word_moves_the_record_of_its_own_number_and_no_other() {
     for n in [2, 3, 4, 99] {
         r.harness(json!({"t": "proved", "instance": n}));
     }
+    // The answer's table, its column "in doubt": a late `unproved` is nothing; a late
+    // refusal is logged, and nothing else.
+    let logs = |r: &Rig, from: usize| r.effects[from..].iter().filter(|e| matches!(e, Effect::Log(_))).cloned().collect::<Vec<_>>();
+    let from = r.effects.len();
     r.harness(json!({"t": "unproved", "instance": 1}));
+    assert_eq!(logs(&r, from), vec![], "a late unproved is nothing");
+    let from = r.effects.len();
     r.harness(json!({"t": "answer_refused", "instance": 1}));
+    assert!(matches!(&logs(&r, from)[..], [Effect::Log(l)] if l.contains("AnswerRefused") && l.contains("in doubt")), "a late refusal is logged: {:?}", logs(&r, from));
     assert_eq!(r.outcomes("order:d"), vec![How::InDoubt(Doubt::NoEcho)]);
     assert!(settled_of(&r, open).is_empty());
     assert_eq!(settled_of(&r, done), vec![Settled::Answered]);
@@ -1802,6 +1809,7 @@ fn h2_a_limit_settles_an_unanswered_request_and_writes_nothing() {
     assert_eq!(row.body["expires"], json!(humantime::format_rfc3339_millis(at + std::time::Duration::from_secs(60)).to_string()));
     assert_eq!(request_timers(&r), vec![(seq, std::time::Duration::from_secs(60))]);
     r.clear();
+    r.later(std::time::Duration::from_secs(60));
     r.step(Input::Timer(workriver_sidecar::core::Timer::Request(seq)));
     assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
     assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { request, how: Settled::Withdrawn, .. } if *request == seq)));
@@ -1815,6 +1823,7 @@ fn h3_a_limit_leaves_a_written_answer_to_its_word() {
         r.up();
         let seq = offers(&mut r, 5, None, Some(60_000));
         r.ask(answer("order:a1", 1, seq, "approve_retry"));
+        r.later(std::time::Duration::from_secs(60));
         r.step(Input::Timer(workriver_sidecar::core::Timer::Request(seq)));
         assert!(settled_of(&r, seq).is_empty(), "{word}");
         assert!(r.outcomes("order:a1").is_empty(), "{word}");
@@ -1834,9 +1843,56 @@ fn h4_an_answer_after_the_limit_finds_the_request_ended() {
     let mut r = Rig::new(1);
     r.up();
     let seq = offers(&mut r, 5, None, Some(60_000));
+    r.later(std::time::Duration::from_secs(60));
     r.step(Input::Timer(workriver_sidecar::core::Timer::Request(seq)));
     r.ask(answer("order:a1", 1, seq, "approve_retry"));
     assert_eq!(r.outcomes("order:a1"), vec![How::NotWritten(Unwritten::RequestEnded)]);
+}
+
+/// The limit is the instant the `request` row records (4.5); the timer only wakes the core.
+/// Every input compares its time with that instant: past it, an answer and the timer that
+/// are ready together find the request settled in either order, and `hello` does not list
+/// it; before it, the timer settles nothing and asks again for what is left.
+#[test]
+fn h4_the_limit_is_the_instant_the_row_records() {
+    use workriver_sidecar::core::Timer;
+    for order in ["answer first", "timer first"] {
+        let mut r = Rig::new(1);
+        r.up();
+        let seq = offers(&mut r, 5, None, Some(60_000));
+        r.later(std::time::Duration::from_secs(60));
+        if order == "answer first" {
+            r.ask(answer("order:a1", 1, seq, "approve_retry"));
+            r.step(Input::Timer(Timer::Request(seq)));
+        } else {
+            r.step(Input::Timer(Timer::Request(seq)));
+            r.ask(answer("order:a1", 1, seq, "approve_retry"));
+        }
+        assert_eq!(r.outcomes("order:a1"), vec![How::NotWritten(Unwritten::RequestEnded)], "{order}");
+        assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn], "{order}");
+        assert!(answer_line(&r, "order:a1").is_none(), "{order}: an answer written after the limit");
+    }
+    // `hello` after the instant, the timer not yet given: the request is settled, not listed.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = offers(&mut r, 5, None, Some(60_000));
+    r.step(Input::Disconnected);
+    r.later(std::time::Duration::from_secs(60));
+    r.clear();
+    r.step(Input::Connected);
+    assert!(matches!(r.sent.first(), Some(ToDaemon::Hello(h)) if h.pending.iter().all(|p| p.request != seq)), "hello.pending after the limit: {:?}", r.sent.first());
+    assert_eq!(settled_of(&r, seq), vec![Settled::Withdrawn]);
+    // The timer before the instant (a clock that runs another way than the loop's): nothing
+    // settles, and one timer is asked for what is left.
+    let mut r = Rig::new(1);
+    r.up();
+    let seq = offers(&mut r, 5, None, Some(60_000));
+    r.later(std::time::Duration::from_secs(20));
+    r.clear();
+    r.step(Input::Timer(Timer::Request(seq)));
+    assert!(settled_of(&r, seq).is_empty());
+    let left = request_timers(&r);
+    assert!(matches!(&left[..], [(s, d)] if *s == seq && *d < std::time::Duration::from_secs(40) && *d > std::time::Duration::from_secs(39)), "{left:?}");
 }
 
 #[test]
@@ -2063,6 +2119,31 @@ fn g3_the_turn_row_has_the_last_harness_turns_usage_and_diff() {
     r.harness(json!({"t": "ended", "turn": "h2", "how": "completed", "usage": {"n": 2}, "diff": "d2"}));
     let end = rows_of(&r, false).into_iter().find(|x| x.kind == "turn" && x.body["phase"] == "ended").expect("the span's end");
     assert_eq!((end.body["usage"].clone(), end.body["diff"].clone()), (json!({"n": 2}), json!("d2")));
+}
+
+/// Rule C: usage and diff are what the harness said of one harness turn. When the span's
+/// last harness turn never reported its end (the close, or the harness's death, ends the
+/// span), the turn row carries none, not the previous turn's.
+#[test]
+fn g3_a_last_harness_turn_that_never_ended_gives_no_usage_or_diff() {
+    for by in ["close", "death"] {
+        let mut r = Rig::new(1);
+        r.up();
+        r.ask(prompt("prompt:m1/human", 1, "one"));
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": "prompt:m1/human", "turn": "h1"}));
+        r.ask(prompt("prompt:m2/human", 1, "two"));
+        r.harness(json!({"t": "ended", "turn": "h1", "how": "completed", "usage": {"n": 1}, "diff": "d1"}));
+        r.harness(json!({"t": "started", "turn": "h2"}));
+        r.harness(json!({"t": "echo", "id": "prompt:m2/human", "turn": "h2"}));
+        if by == "close" {
+            r.ask(close(1));
+        }
+        ended(&mut r);
+        let end = rows_of(&r, false).into_iter().find(|x| x.kind == "turn" && x.body["phase"] == "ended").expect("the span's end");
+        assert_eq!(end.body["how"], "unknown", "{by}");
+        assert!(end.body["usage"].is_null() && end.body.get("diff").is_none(), "{by}: the previous harness turn's usage or diff: {}", end.body);
+    }
 }
 
 #[test]

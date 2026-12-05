@@ -176,6 +176,9 @@ struct Open {
     /// The harness waits on it (rule C's one predicate): until the harness says it resolved
     /// it, with an answer written whose word is still to come (14.1.3, the request's table).
     holds: bool,
+    /// Its limit: the instant its row records (`expires`, 4.5), which every input's time is
+    /// compared with.
+    expires: Option<std::time::SystemTime>,
 }
 
 /// The running span (4.5). What waits for its evidence belongs to it, and goes with it: an
@@ -192,11 +195,27 @@ struct SpanState {
     /// echo (decision 107). Several only when a delivery joined a turn that ran (decision
     /// 116); none is "the" prompt of the span.
     awaiting: Vec<(String, String)>,
-    /// The latest harness turn that ran in it, and how it ended.
+    /// The latest harness turn that ran in it.
     latest: Option<String>,
-    last: Option<crate::adapter::HarnessEnd>,
+    /// The end a harness turn of it reported last, and of which (rule C).
+    ended: Option<Ended>,
+}
+
+/// What the harness said of one harness turn's end: how it ended, its usage and its diff.
+#[derive(Clone, Debug)]
+struct Ended {
+    turn: String,
+    how: crate::adapter::HarnessEnd,
     usage: Option<Value>,
     diff: Option<Value>,
+}
+
+impl SpanState {
+    /// How the span's latest harness turn ended, with its usage and diff: none while it has
+    /// not reported its end, whatever an earlier one of the span reported (rule C).
+    fn last_end(&self) -> Option<&Ended> {
+        self.ended.as_ref().filter(|e| self.latest.as_deref() == Some(e.turn.as_str()))
+    }
 }
 
 /// The connection, in the phases of the protocol (3.2, 3.4). Admission reads this one value:
@@ -409,6 +428,8 @@ impl Core {
             return Vec::new();
         }
         self.at = at.to_owned();
+        // A limit that passed is settled before the input is handled, whatever it is (4.5).
+        self.expire();
         match input {
             Input::Connected => self.connected(),
             Input::Disconnected => self.disconnected(),
@@ -1094,9 +1115,10 @@ impl Core {
         let Some(span) = self.span.take() else { return };
         // A stop still without its outcome had its interrupt written (decision 120).
         self.interrupt_written(&span);
-        let how = if span.last == Some(crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
+        let end = span.last_end();
+        let how = if end.is_some_and(|e| e.how == crate::adapter::HarnessEnd::Interrupted) { TurnHow::Interrupted } else { TurnHow::Finished };
         let stopped_by = if how == TurnHow::Interrupted { span.interrupt.clone() } else { None };
-        self.report_end(span.turn, how, stopped_by, span.usage.clone(), span.diff.clone());
+        self.report_end(span.turn, how, stopped_by, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
     }
 
     /// The span's interrupt, if one was written and has no outcome yet, gets "interrupted":
@@ -1150,7 +1172,8 @@ impl Core {
         }
         self.running = None;
         if let Some(span) = self.span.take() {
-            self.report_end(span.turn, TurnHow::Unknown, None, span.usage, span.diff);
+            let end = span.last_end();
+            self.report_end(span.turn, TurnHow::Unknown, None, end.and_then(|e| e.usage.clone()), end.and_then(|e| e.diff.clone()));
         }
         self.commit();
     }

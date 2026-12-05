@@ -152,6 +152,8 @@ struct History {
     step_no: usize,
     // The loop.
     now: Instant,
+    /// Where `now` began: the core is given the time since then with each input.
+    start: Instant,
     timers: HashMap<Timer, Instant>,
     pipe: Option<Pipe>,
     /// The loop closed the pipe: nothing more goes into it.
@@ -269,6 +271,7 @@ impl History {
         };
         let late = rng.u8(..3) == 0;
         let focus = rng.u8(..3) == 0;
+        let start = Instant::now();
         History {
             _dir: dir,
             rng,
@@ -278,7 +281,8 @@ impl History {
             before,
             seed,
             step_no: 0,
-            now: Instant::now(),
+            now: start,
+            start,
             timers: HashMap::new(),
             pipe: None,
             pipe_closed: false,
@@ -359,6 +363,8 @@ impl History {
         if i == Input::Connected {
             (self.handed, self.taken, self.early) = (0, 0, None);
         }
+        // The core's time is the loop's (a request's limit is an instant of it, 4.5).
+        self.r.not_before(self.now.duration_since(self.start));
         let effects = self.r.feed(i);
         // Output alone is committed by the flush timer (or at the end), not line by line.
         let exiting = effects.iter().any(|e| matches!(e, Effect::Exit(_)));

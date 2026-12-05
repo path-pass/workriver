@@ -149,7 +149,8 @@ pub struct Loaded {
     /// This generation's rows, in `seq` order, without their frames.
     pub rows: Vec<Row>,
     /// `(session, guide hash)` of every `launch` row, and every confirmed `prompt` row, that
-    /// has a guide, in `seq` order: the last of a session is the guide it holds (14.1.3).
+    /// has a guide, in the order they came to be held: the last of a session is the guide it
+    /// holds (14.1.3). A row that cannot be read is none of them (B3).
     pub guides: Vec<(String, String)>,
 }
 
@@ -288,24 +289,47 @@ fn load(conn: &Connection, generation: u32) -> rusqlite::Result<Loaded> {
     let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
     // A row that cannot be read is no row to replay (B3).
     let rows = stmt.query_map([generation], row_of)?.filter_map(Result::transpose).collect::<rusqlite::Result<Vec<_>>>()?;
-    // The guide each session holds, of every generation: a `launch` row's, and a confirmed
-    // `prompt` row's, under the session its generation's `launch` row names.
-    let mut stmt = conn.prepare(
-        "SELECT seq, json_extract(body, '$.session'), json_extract(body, '$.guide') FROM event \
-           WHERE kind = 'launch' AND json_extract(body, '$.guide') IS NOT NULL \
-         UNION ALL \
-         SELECT e.seq, json_extract(l.body, '$.session'), json_extract(e.body, '$.guide') FROM event e \
-           JOIN event l ON l.generation = e.generation AND l.kind = 'launch' \
-           JOIN action a ON a.id = json_extract(e.body, '$.action') AND a.generation = e.generation \
-           WHERE e.kind = 'prompt' AND json_extract(e.body, '$.guide') IS NOT NULL AND json_extract(a.outcome, '$.done.prompted') IS NOT NULL \
-         ORDER BY 1",
-    )?;
-    let guides = stmt.query_map([], |r| Ok((r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)))?.filter_map(|r| match r {
-        Ok((Some(s), Some(g))) => Some(Ok((s, g))),
-        Ok(_) => None,
-        Err(e) => Some(Err(e)),
-    }).collect::<rusqlite::Result<Vec<_>>>()?;
+    let guides = guides(conn)?;
     Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), actions, rows, guides })
+}
+
+/// The guide each session holds, of every generation (14.1.3): a `launch` row's, and a
+/// `prompt` row's once its `outcome` row confirms it, under the session its generation's
+/// `launch` row names; in the order they came to be held. Every row is read by the file's
+/// one reader ([`row_of`], [`notice_of`]): one that cannot be read says nothing of the
+/// guide, and fails nothing (B3).
+fn guides(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    let text = |row: &Row, k: &str| row.body.get(k).and_then(Value::as_str).map(str::to_owned);
+    let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind IN ('launch', 'prompt', 'outcome') ORDER BY seq")?;
+    let mut sessions: std::collections::HashMap<u32, String> = Default::default();
+    let mut guided: std::collections::HashMap<(u32, String), String> = Default::default();
+    let mut out = Vec::new();
+    for row in stmt.query_map([], row_of)? {
+        let Some(row) = row? else { continue };
+        match row.kind.as_str() {
+            "launch" => {
+                let Some(session) = text(&row, "session") else { continue };
+                if let Some(g) = text(&row, "guide") {
+                    out.push((session.clone(), g));
+                }
+                sessions.insert(row.generation, session);
+            }
+            "prompt" => {
+                if let (Some(action), Some(g)) = (text(&row, "action"), text(&row, "guide")) {
+                    guided.insert((row.generation, action), g);
+                }
+            }
+            _ => {
+                if let Some(ToDaemon::Outcome { action, how: How::Done(Done::Prompted { .. }), .. }) = notice_of(&row)
+                    && let Some(session) = sessions.get(&row.generation)
+                    && let Some(g) = guided.remove(&(row.generation, action))
+                {
+                    out.push((session.clone(), g));
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// An event row read whole (`seq, generation, turn, kind, at, body, raw`), or none when a

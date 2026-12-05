@@ -332,6 +332,8 @@ pub struct Rig {
     /// Frames handed to the present connection (`hello` included): what [`Rig::drained`]
     /// acknowledges.
     pub handed: u64,
+    /// The time the rig gives the core with each input, in milliseconds after
+    /// 2026-12-01T00:00:00Z: one more at each input, and what [`Rig::later`] adds.
     clock: u64,
 }
 
@@ -406,10 +408,22 @@ impl Rig {
             self.handed = 0;
         }
         self.clock += 1;
-        let at = format!("2026-12-01T00:00:{:02}.{:03}Z", (self.clock / 1000) % 60, self.clock % 1000);
+        let at = humantime::format_rfc3339_millis(humantime::parse_rfc3339("2026-12-01T00:00:00Z").unwrap() + std::time::Duration::from_millis(self.clock)).to_string();
         let effects = self.core.step(&at, input);
         self.effects.extend(effects.iter().cloned());
         effects
+    }
+
+    /// Moves the clock the next inputs are given at by `d`: time passing, which the core
+    /// learns only with an input.
+    pub fn later(&mut self, d: std::time::Duration) {
+        self.clock += d.as_millis() as u64;
+    }
+
+    /// Moves the clock to at least `d` after its start: a test with a clock of its own keeps
+    /// the core's time with it. The clock never goes back.
+    pub fn not_before(&mut self, d: std::time::Duration) {
+        self.clock = self.clock.max(d.as_millis() as u64);
     }
 
     /// Performs the rig's part of one effect: a commit on the file (durable when this

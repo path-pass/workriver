@@ -72,6 +72,12 @@ impl Ending {
         !self.held || self.leader.is_some()
     }
 
+    /// Whether a moment of it said signal: from then on its deadline has come for `leave`
+    /// (6.1 step 4).
+    pub fn signalled(&self) -> bool {
+        self.termed
+    }
+
     /// The forced end's deadline: [`CLOSE_ALL`] after the end began, or the sidecar's own if
     /// earlier; a close that joins it does not move it.
     pub fn deadline(&self) -> Instant {
