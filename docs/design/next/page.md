@@ -548,7 +548,9 @@ everywhere (section 3.4).
   changes** (which tasks there are, and what each comes after): a task's state, title, agent
   or line redraws its node alone and moves nothing; a new task or dependency is laid out in
   the worker while the old picture stays, and replaces it when it comes (a new task is not
-  drawn until then). The wheel moves the graph both ways; pinch zooms. An address that names
+  drawn until then). Every node is given where its handles are, so that React Flow draws only
+  the nodes in view from the first draw on (it draws every node whose handles it has not
+  measured). The wheel moves the graph both ways; pinch zooms. An address that names
   a task whose node is not wholly in view centres it. The agent's mark on a node is drawn
   for an agent among the intent's live agents (the agents read, R12); a task whose agent is
   closed shows none. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts

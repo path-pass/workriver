@@ -95,6 +95,22 @@ test('a_node_sets_the_tasks_address_and_a_chip_picks_its_node', async ({ page, d
   await expect(node(page, last.id)).toBeInViewport()
 })
 
+test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {
+  const i = await busiest(d)
+  // From the page's first moment: the most nodes the document ever held at once.
+  await page.addInitScript(() => {
+    const w = window as unknown as { mostNodes: number }
+    w.mostNodes = 0
+    new MutationObserver(() => (w.mostNodes = Math.max(w.mostNodes, document.querySelectorAll('.react-flow__node').length))).observe(document, { subtree: true, childList: true })
+  })
+  await openFlow(page, d, i.project, i.id)
+  await expect(page.locator('.fnode').first()).toBeVisible()
+  await settled(page)
+  const most = await page.evaluate(() => (window as unknown as { mostNodes: number }).mostNodes)
+  expect(most, 'some nodes drawn').toBeGreaterThan(0)
+  expect(most, `${i.tasks.length} tasks, not all in view: never all drawn`).toBeLessThan(i.tasks.length)
+})
+
 // Needs the user's post, W22 (A2/P2b): no way yet to put text before an agent from the page.
 test.fixme('a_scripted_agents_delivery_redraws_its_node_only', async ({ page, d }) => {
   const i = await busiest(d)

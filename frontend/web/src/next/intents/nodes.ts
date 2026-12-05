@@ -1,7 +1,7 @@
 // The flow's nodes and edges as React Flow takes them (page.md 5.1). A node object is made again
 // only when what it shows or where it is changed: React Flow draws again only the nodes whose
 // object is new, so a task's change redraws its node and nothing else.
-import type { Edge, Node } from '@xyflow/react'
+import { Position, type Edge, type Node, type NodeHandle } from '@xyflow/react'
 import type { Agent, Task } from '../api/types'
 import { H, W, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
 
@@ -34,6 +34,17 @@ export function factsOf(t: Task, a: Around): NodeFacts {
   }
 }
 
+/**
+ * Where a node's two handles are (TaskNode draws them: the target on top, the source below, as
+ * React Flow's base.css places them: a 5 px square centred on the edge). React Flow draws every
+ * node whose handles it has not measured, in view or not, so that it can measure them; given
+ * here, the first draw is of the nodes in view alone, as every later one.
+ */
+const HANDLES: NodeHandle[] = [
+  { id: null, type: 'target', position: Position.Top, x: W / 2 - 2.5, y: -2.5, width: 5, height: 5 },
+  { id: null, type: 'source', position: Position.Bottom, x: W / 2 - 2.5, y: H - 2.5, width: 5, height: 5 },
+]
+
 /** The nodes made last, by task id, with what each showed and where: kept between draws. */
 export type NodeCache = Map<string, { key: string; node: FlowNode }>
 
@@ -52,7 +63,7 @@ export function nodesOf(tasks: readonly Task[], pos: Positions, a: Around, cache
       out.push(had.node)
       continue
     }
-    const node: FlowNode = { id: t.id, type: 'task', position: p, width: W, height: H, data: { ...facts, task: t.id }, draggable: false, connectable: false, selectable: false }
+    const node: FlowNode = { id: t.id, type: 'task', position: p, width: W, height: H, handles: HANDLES, data: { ...facts, task: t.id }, draggable: false, connectable: false, selectable: false }
     cache.set(t.id, { key, node })
     out.push(node)
   }

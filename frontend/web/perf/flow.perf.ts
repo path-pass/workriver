@@ -7,6 +7,11 @@
 // longest-path, BT): p95 245.6 ms Chromium, 118 ms WebKit; a new worker's round trip 267.9 /
 // 283 ms. Item 16 here is the whole path: the tasks' read answered (`flow:data`) to the first
 // node drawn and visible.
+//
+// Memory, as measured in P3 on `year` (1,500 tasks): the content process grows over repeated
+// layouts in both browsers, while in Chromium the JS heap and the DOM's node count after a
+// collection stay where they were, and ending the layout's worker after each answer changes
+// nothing beyond WebKit's run-to-run spread (the layout library is not what grows).
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -110,9 +115,21 @@ test('memory over 53 layouts of the large intent (P0: measured on the real graph
   const away = `/p/${large.project}?view=todos`
   await open(page, away)
   await settledPage(page)
+  // Chromium can be made to collect garbage: the JS heap left after a collection tells a leak
+  // from garbage not collected yet. WebKit cannot; there the size after a quiet minute is read.
+  const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null
+  const heap = async () => {
+    if (!cdp) return null
+    await cdp.send('HeapProfiler.collectGarbage')
+    const { nodes } = await cdp.send('Memory.getDOMCounters')
+    return { heap_mib: Math.round((await cdp.send('Runtime.getHeapUsage')).usedSize / 2 ** 20), dom_nodes: nodes }
+  }
+  const heapBefore = await heap()
   const before = contentRss(browserName)
   let peak = before
   const after1: number[] = []
+  const heapAt: Record<number, Awaited<ReturnType<typeof heap>>> = {}
+  const rssAt: Record<number, number> = {}
   for (let k = 0; k < 53; k++) {
     await toFlow(page, flow)
     peak = Math.max(peak, contentRss(browserName))
@@ -122,8 +139,26 @@ test('memory over 53 layouts of the large intent (P0: measured on the real graph
       window.dispatchEvent(new Event('workriver:address'))
     }, away)
     await expect(page.locator('[data-graph]')).toHaveCount(0)
+    if ([0, 9, 29, 52].includes(k)) {
+      heapAt[k + 1] = await heap()
+      rssAt[k + 1] = Math.round(contentRss(browserName) / 1024)
+    }
   }
-  report({ item: 'memory: content processes’ resident size over 53 layouts', browser: browserName, data: t.data, tasks: large.tasks, before_mib: Math.round(before / 1024), first_peak_mib: Math.round(after1[0]! / 1024), peak_mib: Math.round(peak / 1024), added_mib: Math.round((peak - before) / 1024) })
+  if (!cdp) await page.waitForTimeout(60_000)
+  const settledRss = contentRss(browserName)
+  report({
+    item: 'memory: content processes’ resident size over 53 layouts',
+    browser: browserName,
+    data: t.data,
+    tasks: large.tasks,
+    before_mib: Math.round(before / 1024),
+    first_peak_mib: Math.round(after1[0]! / 1024),
+    peak_mib: Math.round(peak / 1024),
+    added_mib: Math.round((peak - before) / 1024),
+    after_collection_or_a_minute_mib: Math.round(settledRss / 1024),
+    resident_after_n_layouts_mib: rssAt,
+    after_collection: cdp ? { before: heapBefore, after: heapAt } : 'not in webkit',
+  })
 })
 
 test('memory, the control: 53 times to the intent’s code view (no flow) and back', async ({ page, browserName }) => {
@@ -146,6 +181,8 @@ test('memory, the control: 53 times to the intent’s code view (no flow) and ba
       window.dispatchEvent(new Event('workriver:address'))
     }, away)
     await expect(page.locator('[data-later="intent.code"]')).toHaveCount(0)
+    // WebKit refuses more than 100 history changes in 10 s; the flow's loop is slower than that.
+    await page.waitForTimeout(250)
   }
   report({ item: 'memory, the control: content processes’ resident size, 53 times to a view with no flow', browser: browserName, data: t.data, before_mib: Math.round(before / 1024), peak_mib: Math.round(peak / 1024), added_mib: Math.round((peak - before) / 1024) })
 })
