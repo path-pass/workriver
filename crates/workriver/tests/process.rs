@@ -735,6 +735,11 @@ impl Case {
         self.n.caller_of(&self.n.stand_agent(&self.names.lead))
     }
 
+    /// Whether the daemon's queue holds a launch timer of `a`'s generation `g`.
+    fn launch_pending(&self, a: &AgentId, g: u32) -> bool {
+        self.spy.queue.get().expect("the daemon's queue").launch_pending(a, g)
+    }
+
     fn agent(&self, a: &AgentId) -> agents::Agent {
         self.b().read(|v| agents::agent(self.b(), v, a)).unwrap().unwrap()
     }
@@ -998,6 +1003,8 @@ struct Spy {
     /// V8: the first launch's ask waits this long before it is made (the consumer's step late
     /// after the claim's commit).
     ask_late: Mutex<Option<Duration>>,
+    /// V8: while set, every read of a launch's deadline fails (recorded as failed).
+    deadline_fails: AtomicBool,
     /// Each spawn's result.
     spawned: Mutex<Vec<(AgentId, u32, Result<(), String>)>>,
 }
@@ -1113,7 +1120,7 @@ impl Runtime for Spied {
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
-        let r = self.inner.deadline(agent, generation);
+        let r = if self.spy.deadline_fails.load(Ordering::SeqCst) { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
         guard(&self.spy.deadlines).push((agent.clone(), generation, r.clone(), Instant::now()));
         match (&r, guard(&self.spy.deadline_said).as_ref()) {
             (Ok(Some(left)), Some(said)) => Ok(Some(said(*left))),
@@ -4717,9 +4724,12 @@ fn v8_gates(c: &Case, launch: &str, at: &Arc<Mutex<Option<Instant>>>, swept_hold
 ///   when the record says so; nothing is killed that the daemon does not hold (the row stays
 ///   `starting`, unclaimed, and once released the sidecar binds and the worker comes up).
 /// - `restart` with `machine.sqlite` lost: no time is kept and none is made (the deadline's
-///   read only reads, and makes no record): no timer, the launch is not failed past
-///   `T_launch`, the sidecar's late `up` completes it; the sweep before the next generation
-///   says the first `incomplete` (it has no launch record), never complete.
+///   read only reads, and makes no record): no launch timer in the queue, the launch is not
+///   failed past `T_launch`, the sidecar's late `up` completes it; the sweep before the next
+///   generation says the first `incomplete` (it has no launch record), never complete.
+/// - `read_failed`: the first reads of the deadline fail while the launch's record cannot be
+///   written; then the reads come back (no time yet), then the record is written and its sweep
+///   held at the lock: the launch is met once a time is read, and fails at that deadline.
 fn v8() {
     let launch = Duration::from_secs(3);
     for case in ["swept_late", "spawn_held", "ask_late", "timer_early"] {
@@ -4800,6 +4810,7 @@ fn v8() {
                 let held = Instant::now() + launch + Duration::from_secs(2);
                 while Instant::now() < held {
                     assert!(c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1, "lost: the launch is not failed\n{}", c.dump());
+                    assert!(!c.launch_pending(&x, 1), "lost: no launch timer");
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 assert!(guard(&c.spy.deadlines).iter().filter(|d| d.0 == x).all(|d| d.2 == Ok(None)), "lost: no time kept: {:?}", guard(&c.spy.deadlines));
@@ -4826,6 +4837,31 @@ fn v8() {
         }
         none_left();
     }
+    // read_failed.
+    {
+        let c = Case::with(Opts { launch: Duration::from_secs(4), again: Duration::from_secs(1), ..Opts::default() });
+        let x = c.x();
+        let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
+        let launch = format!("launch:{}/2", x.as_str());
+        let go = c.data.join("v8-go");
+        hold_launch(&c, &held, &taps, launch.clone(), go.clone());
+        c.stop_dead(&x, 1);
+        let db = workriver_store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
+        db.execute_batch(&format!("CREATE TRIGGER v8_refuse BEFORE INSERT ON action WHEN NEW.id = '{launch}' BEGIN SELECT RAISE(ABORT, 'the test refuses this record'); END;")).unwrap();
+        c.spy.deadline_fails.store(true, Ordering::SeqCst);
+        assert_eq!(c.resume(&x), 2);
+        let reads = |c: &Case| guard(&c.spy.deadlines).iter().filter(|d| d.0 == x && d.1 == 2).map(|d| d.2.clone()).collect::<Vec<_>>();
+        c.until("a read of its deadline failed", || reads(&c).iter().any(Result::is_err));
+        c.spy.deadline_fails.store(false, Ordering::SeqCst);
+        c.until("a read that found no time", || reads(&c).contains(&Ok(None)));
+        db.execute_batch("DROP TRIGGER v8_refuse").unwrap();
+        c.until_for("its record written", Duration::from_secs(40), || machine(&c.data).iter().any(|a| a.id == launch));
+        c.until_for("the launch failed at its recorded deadline", Duration::from_secs(20), || c.state(&x) == AgentState::Stopped && c.agent(&x).generation == 2 && c.agent(&x).start_error.is_some());
+        assert_eq!(c.spy.spawns_of(&x), 1, "nothing spawned for generation 2");
+        std::fs::write(&go, "").unwrap();
+        c.until("its sweep ended", || taps.swept_of(&launch).contains(&false));
+    }
+    none_left();
 }
 
 /// V5 (b), B5 for `Before` alone: a sweep before generation 1's spawn asked after generation 2

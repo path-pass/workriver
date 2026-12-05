@@ -857,9 +857,64 @@ fn kill_and_the_ask_in_either_order_end_off() {
         }
         assert_ne!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted, "kill first: {kill_first}");
         drop(held);
-        until("the sweep ends", || !lock(&rt.exec.running).contains(&action.0));
+        until("its Swept", || !h.swept(&action).is_empty());
+        let s = h.swept(&action);
+        assert_eq!(s.len(), 1, "kill first: {kill_first}: one Swept: {s:?}");
+        let s = &s[0];
+        assert_eq!((&s.of, s.superseded, &s.failed, s.outcome.is_empty(), s.incomplete.is_empty()), (&Some((agent.clone(), 2)), true, &None, true, true), "kill first: {kill_first}: it starts nothing: {s:?}");
         assert!(!rt.exec.hands.keeps(&agent, 2), "kill first: {kill_first}: no lock kept");
-        assert!(h.swept(&action).iter().all(|s| s.superseded && s.failed.is_none()), "kill first: {kill_first}: it starts nothing");
         assert!(table.sends().is_empty());
     }
+}
+
+/// 2.2: the launch is pending from its ask, the asks of one id alike. The first ask is held
+/// just past the guard that keeps one execution per id; a second ask of that id returns there;
+/// a look after it finds the generation not started, never as if nothing was asked.
+#[test]
+fn an_ask_answered_by_the_running_one_finds_the_launch_pending() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    let (action, before) = (ActionId::launch(&agent, 1), SweepTarget::Before { agent: agent.clone(), generation: 1 });
+    let (reached, go) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    {
+        let (reached, go) = (Arc::clone(&reached), Arc::clone(&go));
+        lock(&rt.exec.gates).sweep_at = Some(Arc::new(move |at: &str, _: &ActionId| {
+            if at == "guarded" && !reached.swap(true, SeqCst) {
+                let by = Instant::now() + Duration::from_secs(20);
+                while !go.load(SeqCst) && Instant::now() < by {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }));
+    }
+    std::thread::scope(|s| {
+        s.spawn(|| rt.sweep(&action, &before));
+        until("the first ask past the guard", || reached.load(SeqCst));
+        rt.sweep(&action, &before);
+        let seen = rt.observe(&agent, 1);
+        go.store(true, SeqCst);
+        assert_eq!(seen, crate::agents::runtime::Observed::NotStarted);
+    });
+}
+
+/// Rule A: a failed read is never an answer. An entry listed while its fence could not be read
+/// is refused for that, not as superseded: no start is known to have happened.
+#[test]
+fn an_entry_listed_without_its_fence_is_refused_for_that() {
+    let data = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _h) = rig(data.path(), &table);
+    let agent = AgentId::new();
+    launched(&rt, &agent, 2);
+    let marker = format!("{}/2/test", agent.as_str());
+    table.add(19, 1, 19, 19, 39, Some(&[(wl::MARKER, marker.as_str())]));
+    let action = ActionId("order:no-fence".into());
+    run(&rt, &action, &SweepTarget::Processes(vec![Entry { fence: None, ..leftover(&agent, 19, 39, 2, 2) }]));
+    let o = outcome(data.path(), &action);
+    assert!(table.sends().is_empty(), "nothing sent");
+    let why = o["unverifiable"].to_string();
+    assert!(why.contains("not read when it was listed") && !why.contains("superseded"), "{o}");
 }

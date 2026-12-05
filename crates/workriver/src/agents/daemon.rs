@@ -331,6 +331,12 @@ impl Handle {
         self.shared.lock().has_deadline(agent)
     }
 
+    /// Whether a launch timer of `agent`'s `generation` is armed: due later, or in the queue.
+    pub fn launch_pending(&self, agent: &AgentId, generation: u32) -> bool {
+        let q = self.shared.lock();
+        q.launches.contains_key(&(agent.clone(), generation)) || q.events.iter().any(|e| matches!(&e.event, Event::LaunchDue { agent: a, generation: g } if a == agent && *g == generation))
+    }
+
     /// How many times "connection `conn` ended" waits in the queue now (one at most, when the
     /// connection ended and the consumer has not taken it yet).
     pub fn ends_waiting(&self, conn: Conn) -> usize {

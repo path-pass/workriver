@@ -1564,7 +1564,8 @@ impl Consumer {
 
     /// The first time in its life the consumer meets `a` `starting` at its generation with a
     /// time kept for its launch (read after the launch's ask, which makes it): it asks for that
-    /// generation's launch timer (sidecar.md 2.7). A row with no time arms none.
+    /// generation's launch timer (sidecar.md 2.7). A row with no time arms none; one whose time
+    /// cannot be read is read again after the pause. Met only once a time was read.
     fn meet<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, out: &mut Handled)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -1581,7 +1582,6 @@ impl Consumer {
                 out.launches.push((a.id.clone(), a.generation, left));
             }
             Err(why) => {
-                self.met.insert(key);
                 tracing::warn!(agent = %a.id, generation = a.generation, why, "the launch's deadline cannot be read; asked again after the pause");
                 out.launches_again.push((a.id.clone(), a.generation));
             }

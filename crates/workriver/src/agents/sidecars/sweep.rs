@@ -405,13 +405,15 @@ impl Exec {
     /// is answered from the record. The `Swept`'s agent and generation and, for `Before`, the
     /// generation not started from here (2.2) are the record's.
     pub fn ask(self: &Arc<Exec>, action: &ActionId, asked: &SweepTarget) {
-        if !guard(&self.running).insert(action.0.clone()) {
-            return;
-        }
-        // The launch's state is the ask's, before the record is touched (2.2).
+        // The launch's state is the ask's, before anything of the ask can return (2.2): it only
+        // moves forward, so every ask of the id may make it.
         if let Some((agent, generation)) = action.launch_of() {
             self.hands.asked(&agent, generation);
         }
+        if !guard(&self.running).insert(action.0.clone()) {
+            return;
+        }
+        self.at("guarded", action);
         let mut g = Guard {
             queue: self.queue.clone(),
             running: Arc::clone(&self.running),
@@ -671,6 +673,8 @@ impl Exec {
             };
             match (&fence_now, exact) {
                 (Ok(f), Some(g)) if *f != g => sets.push(self.entry_set(table, rows, e, &[], None)),
+                // A failed read is never an answer (rule A): no start is known to have happened.
+                (_, _) if e.fence.is_none() => sets.push(self.entry_set(table, rows, e, &[], Some("its fence was not read when it was listed".into()))),
                 (Ok(f), _) if e.fence != Some(*f) => sets.push(self.entry_set(table, rows, e, &[], Some(SUPERSEDED.into()))),
                 _ => bound.push(e),
             }
