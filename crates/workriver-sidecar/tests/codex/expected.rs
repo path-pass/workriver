@@ -1,0 +1,195 @@
+//! What each case expects of each version it was measured on: the verdict of every point, by
+//! case. The one place where a behaviour true only of some versions is said: a version's own
+//! list. A version with no list is run and reported, not compared. Measured so far: 0.174.0.
+
+use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
+use Kind::{Baseline, Checked};
+
+/// What a point of a version's list proves. `Checked`: counter-frames exist for it
+/// (`every_case_can_fail`), so its verdict is shown to depend on what the binary did.
+/// `Baseline`: none can be written (the behaviour cannot be provoked): baseline only, it
+/// detects change and proves nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Checked,
+    Baseline,
+}
+
+/// One point of a version's list: case, point, verdict, kind.
+pub type Entry = (&'static str, &'static str, Verdict, Kind);
+
+/// The versions known, each with its list.
+pub const VERSIONS: &[(&str, &[Entry])] = &[("0.174.0", V0_174_0)];
+
+/// The points `case` expects of `version`, in order; `None` when the version is not known.
+pub fn expected(version: &str, case: &str) -> Option<Vec<(&'static str, Verdict)>> {
+    let (_, list) = VERSIONS.iter().find(|(v, _)| *v == version)?;
+    Some(list.iter().filter(|(c, ..)| *c == case).map(|(_, p, v, _)| (*p, *v)).collect())
+}
+
+/// What differs between what a case found and what it expects: each point expected and found
+/// with another verdict, expected and not found at all, found and not expected.
+pub fn compare(expected: &[(&str, Verdict)], found: &[(String, Verdict, String)]) -> Vec<String> {
+    let mut d = Vec::new();
+    for (p, v) in expected {
+        match found.iter().find(|(q, _, _)| q == p) {
+            Some((_, w, _)) if w != v => d.push(format!("{p}: expected {}, found {}", v.word(), w.word())),
+            Some(_) => {}
+            None => d.push(format!("{p}: expected {}, no such finding", v.word())),
+        }
+    }
+    for (q, w, _) in found {
+        if !expected.iter().any(|(p, _)| p == q) {
+            d.push(format!("{q}: {} but not expected", w.word()));
+        }
+    }
+    d
+}
+
+/// codex-cli 0.174.0: 143 points of 27 cases. A `Baseline` point has no counter-frames
+/// (`every_case_can_fail`): baseline only, it detects change and proves nothing.
+const V0_174_0: &[Entry] = &[
+    ("m1_handshake_start_resume", "handshake userAgent", Found, Checked),
+    ("m1_handshake_start_resume", "thread/start (user)", Found, Checked),
+    ("m1_handshake_start_resume", "thread/start (auto_review)", Found, Checked),
+    ("m1_handshake_start_resume", "thread/resume excludeTurns (user)", Found, Checked),
+    ("m1_handshake_start_resume", "thread/resume excludeTurns (auto_review)", Found, Checked),
+    ("m1_handshake_start_resume", "availableDecisions, experimentalApi true", Found, Checked),
+    ("m1_handshake_start_resume", "availableDecisions, experimentalApi false", Found, Checked),
+    ("m2_turn_naming_and_join", "which frame names a turn first, 20 turns", Found, Checked),
+    ("m2_turn_naming_and_join", "write to echo, ms, 20 turns (scripted stream)", Found, Checked),
+    ("m2_turn_naming_and_join", "a turn/start into a running turn: its reply names the running turn", Found, Checked),
+    ("m3_streamed_items", "agent message: completed item holds its deltas byte for byte", Found, Checked),
+    ("m3_streamed_items", "reasoning summary: completed item holds its deltas byte for byte", Found, Checked),
+    ("m3_streamed_items", "reasoning text: completed item holds its deltas byte for byte", Found, Checked),
+    ("m3_streamed_items", "command output: completed item holds its deltas byte for byte", Found, Checked),
+    ("m3_streamed_items", "file change output: completed item holds its deltas byte for byte", NotTriggered, Baseline),
+    ("m3_streamed_items", "plan: completed item holds its deltas byte for byte", Found, Checked),
+    ("m4_environment_in_the_replies", "thread/start's reply gives the environment back (the token)", NotFound, Checked),
+    ("m4_environment_in_the_replies", "thread/resume's reply gives the environment back (the token)", NotFound, Checked),
+    ("m4_environment_in_the_replies", "the token in any frame of the resumed app-server", NotFound, Checked),
+    ("m5_codex_thread_id", "CODEX_THREAD_ID equals the session in a tool's process (start)", Found, Checked),
+    ("m5_codex_thread_id", "CODEX_THREAD_ID equals the session in a tool's process (resume)", Found, Checked),
+    ("m6_process_id", "processId, run 0 (at once)", NotFound, Checked),
+    ("m6_process_id", "processId, run 1 (at once)", NotFound, Checked),
+    ("m6_process_id", "processId, run 2 (at once)", NotFound, Checked),
+    ("m6_process_id", "processId, run 3 (at once)", NotFound, Checked),
+    ("m6_process_id", "processId, run 4 (at once)", NotFound, Checked),
+    ("m6_process_id", "processId, run 5 (after an approval)", NotFound, Checked),
+    ("m6_process_id", "processId, run 6 (after an approval)", NotFound, Checked),
+    ("m6_process_id", "processId, run 7 (after an approval)", NotFound, Checked),
+    ("m6_process_id", "processId, run 8 (after an approval)", NotFound, Checked),
+    ("m6_process_id", "processId, run 9 (after an approval)", NotFound, Checked),
+    ("m7_marker_on_an_mcp_server", "witness (start, forwarded): the marker in the server's environment", Found, Checked),
+    ("m7_marker_on_an_mcp_server", "control (start, not forwarded): the marker in the server's environment", NotFound, Checked),
+    ("m7_marker_on_an_mcp_server", "witness (resume, forwarded): the marker in the server's environment", Found, Checked),
+    ("m7_marker_on_an_mcp_server", "control (resume, not forwarded): the marker in the server's environment", NotFound, Checked),
+    ("m8_error_replies", "a question, an error", Found, Checked),
+    ("m8_error_replies", "a question, an error: serverRequest/resolved", Found, Checked),
+    ("m8_error_replies", "an MCP form, declined", Found, Checked),
+    ("m8_error_replies", "an MCP form, declined: serverRequest/resolved", Found, Checked),
+    ("m8_error_replies", "an MCP form, an error", Found, Checked),
+    ("m8_error_replies", "an MCP form, an error: serverRequest/resolved", Found, Checked),
+    ("m8_error_replies", "a tool the client registered, an error", Found, Checked),
+    ("m8_error_replies", "a tool the client registered, an error: serverRequest/resolved", Unknown, Checked),
+    ("m9_two_approvals_at_once", "both arrive before either is answered", Found, Checked),
+    ("m9_two_approvals_at_once", "each resolved names its own", Found, Checked),
+    ("m10_what_the_model_is_given", "after a start: a developer message has \"MEASURED-GUIDE-START\"", Found, Checked),
+    ("m10_what_the_model_is_given", "after a start: the user message is the text, whole, once", Found, Checked),
+    ("m10_what_the_model_is_given", "after a resume: the user message is the text, whole, once", Found, Checked),
+    ("m10_what_the_model_is_given", "after a resume: the resume's developerInstructions reach the model", NotFound, Checked),
+    ("m12_usage_limit", "the echo before the usage error", Found, Checked),
+    ("m12_usage_limit", "account/rateLimits/read with no account", Found, Checked),
+    ("m13_command_approval_answered", "probe: the options offered", Found, Checked),
+    ("m13_command_approval_answered", "command, cancel", Found, Checked),
+    ("m13_command_approval_answered", "command, accept", Found, Checked),
+    ("m13_command_approval_answered", "command, acceptForSession", NotTriggered, Baseline),
+    ("m13_command_approval_answered", "command, acceptWithExecpolicyAmendment", Found, Checked),
+    ("m13_command_approval_answered", "command, decline", NotTriggered, Baseline),
+    ("m14_file_approval_answered", "file, accept", Found, Checked),
+    ("m14_file_approval_answered", "file, acceptForSession", Found, Checked),
+    ("m14_file_approval_answered", "file, decline", Found, Checked),
+    ("m14_file_approval_answered", "file, cancel", Found, Checked),
+    ("m15_permissions_approval_answered", "permissions, grant for the turn", Found, Checked),
+    ("m15_permissions_approval_answered", "permissions, grant for the session", Found, Checked),
+    ("m15_permissions_approval_answered", "permissions, denial", Found, Checked),
+    ("m16_amend_network", "applyNetworkPolicyAmendment offered", NotTriggered, Baseline),
+    ("m16_amend_network", "without a request, the sandbox kept the command off the network", Found, Checked),
+    ("m17_unanswered_approvals", "command: through one window of silence", Unknown, Checked),
+    ("m17_unanswered_approvals", "command: through a steer of its turn", Unknown, Checked),
+    ("m17_unanswered_approvals", "file: through one window of silence", Unknown, Checked),
+    ("m17_unanswered_approvals", "file: through a steer of its turn", Unknown, Checked),
+    ("m17_unanswered_approvals", "permissions: through one window of silence", Unknown, Checked),
+    ("m17_unanswered_approvals", "permissions: through a steer of its turn", Unknown, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 0: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 0: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 1: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 1: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 2: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 2: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 3: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 3: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 4: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 4: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 5: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 5: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 6: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 6: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 7: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the answer first, run 7: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 0: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 0: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 1: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 1: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 2: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 2: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 3: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 3: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 4: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 4: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 5: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 5: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 6: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 6: the interrupt won", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 7: one wins", Found, Checked),
+    ("m18_answer_and_interrupt", "the interrupt first, run 7: the interrupt won", Found, Checked),
+    ("m19_tool_environment", "the five set, at a start", Found, Checked),
+    ("m19_tool_environment", "the five set, at a resume", Found, Checked),
+    ("m19_tool_environment", "control, nothing set, at a start: the four lost", Found, Checked),
+    ("m19_tool_environment", "control, nothing set, at a resume: the four lost", Found, Checked),
+    ("m20_retry_action", "the review denied", Found, Checked),
+    ("m20_retry_action", "the assessment built as the terminal builds it", Found, Checked),
+    ("m20_retry_action", "the model's next input, after one call: consents", Found, Checked),
+    ("m20_retry_action", "the same call a second time", Found, Checked),
+    ("m20_retry_action", "the model's next input, after two calls: consents", Found, Checked),
+    ("m20_retry_action", "the notice's body sent unchanged", Found, Checked),
+    ("m20_retry_action", "an unknown thread", Found, Checked),
+    ("m21_review_timeout", "timedOut, the command failed, no request", Found, Checked),
+    ("q0_question_without_the_feature", "Q0: request_user_input, the feature not set: no request", Found, Checked),
+    ("q0_question_without_the_feature", "request_user_input_async, the feature not set: no request, the message", Found, Checked),
+    ("q0_question_without_the_feature", "request_user_input_async, the feature set at the start: no request, the message", Found, Checked),
+    ("q1_question_with_the_feature", "Q1 with choices", Found, Checked),
+    ("q1_question_with_the_feature", "Q1 no choices (other)", NotTriggered, Baseline),
+    ("q1_question_with_the_feature", "Q1 secret (is_secret passed)", NotFound, Checked),
+    ("q1_question_with_the_feature", "Q1 a blocking question", NotTriggered, Baseline),
+    ("q2_question_unanswered", "Q2 the question unanswered, one window", Unknown, Checked),
+    ("q3_question_answered", "Q3 answered, run 1: the further work ran", Found, Checked),
+    ("q3_question_answered", "Q3 answered, run 2: the further work ran", Found, Checked),
+    ("q3_question_answered", "Q3 answered, run 3: the further work ran", Found, Checked),
+    ("q3_question_answered", "Q3 control, interrupted with no answer: the further work did not run", Found, Checked),
+    ("q3_question_answered", "Q3 a row of proof: text at the model, a frame in every answered run, absent from the control", NotFound, Checked),
+    ("q4_question_answered_late", "Q4 (its Q2 run)", Unknown, Checked),
+    ("q4_question_answered_late", "Q4 answered after the turn completed", Unknown, Checked),
+    ("f0_question_feature_readable", "the feature's entry in the list", Found, Checked),
+    ("f0_question_feature_readable", "F0 run 1 (file Some(true), None)", Found, Checked),
+    ("f0_question_feature_readable", "F0 run 2 (file Some(false), None)", Found, Checked),
+    ("f0_question_feature_readable", "F0 run 3 (file None, None)", Found, Checked),
+    ("f0_question_feature_readable", "F0 run 4 (file Some(true), None, resumed)", Found, Checked),
+    ("f0_question_feature_readable", "F0 run 5 (file Some(false), None, resumed)", Found, Checked),
+    ("f0_question_feature_readable", "F0 run 6 (file Some(false), Profile(true))", NotTriggered, Baseline),
+    ("f0_question_feature_readable", "F0 run 7 (file Some(true), Profile(false))", NotTriggered, Baseline),
+    ("f0_question_feature_readable", "F0 run 8 (file Some(false), Project(true))", Found, Checked),
+    ("f0_question_feature_readable", "F0 run 9 (file Some(true), Project(false))", Found, Checked),
+    ("f0_question_feature_readable", "F0 run 10 (file None, StartConfig(true))", Found, Checked),
+    ("m11_largest_frame", "the largest frame of the run is within the line reader's bound", Found, Checked),
+];
