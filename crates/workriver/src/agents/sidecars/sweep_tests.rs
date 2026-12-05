@@ -15,7 +15,7 @@ use workriver_sidecar::process::scripted::Scripted;
 use super::record::{Record, Stage};
 use super::{Bounds, Second, Settings, Sidecars, lock};
 use crate::agents::daemon::Handle;
-use crate::agents::runtime::{ActionId, Entry, Found, ListedAs, Runtime, SweepTarget};
+use crate::agents::runtime::{ActionId, Entry, Found, Runtime, SweepTarget};
 use crate::ids::{AgentId, Fresh};
 
 const BOOT: &str = "b1";
@@ -85,7 +85,6 @@ fn leftover(agent: &AgentId, pid: u32, start: u64, generation: u32, fence: u32) 
         start,
         boot: BOOT.into(),
         found: Found::Marker(format!("{}={}/{generation}/test", wl::MARKER, agent.as_str())),
-        listed: ListedAs::Leftover,
         agent: agent.clone(),
         sidecar: false,
         fence: Some(fence),
@@ -544,8 +543,8 @@ fn the_mark_keeps_each_entrys_own_decision() {
     let held = workriver_sidecar::host::lock::try_once(&dir).unwrap_or_else(|_| panic!("the lock"));
     let me = Holder::me(Some(1)).unwrap();
     me.write(held.file(), &dir.join("lock")).unwrap();
-    let sidecar = Entry { pid: me.pid, start: me.start, boot: me.boot.clone(), found: Found::Marker(format!("{}={}/1/test", wl::MARKER, agent.as_str())), listed: ListedAs::Generation, agent: agent.clone(), sidecar: true, fence: Some(1), command: "sidecar".into() };
-    let other = Entry { listed: ListedAs::Generation, sidecar: false, ..leftover(&agent, 19, 39, 1, 1) };
+    let sidecar = Entry { pid: me.pid, start: me.start, boot: me.boot.clone(), found: Found::Marker(format!("{}={}/1/test", wl::MARKER, agent.as_str())), agent: agent.clone(), sidecar: true, fence: Some(1), command: "sidecar".into() };
+    let other = Entry { sidecar: false, ..leftover(&agent, 19, 39, 1, 1) };
     // The execution's one listing fails: the sidecar's entry is refused for it.
     table.unlist(true);
     let action = ActionId("order:held".into());
@@ -836,16 +835,31 @@ fn a_done_launch_asked_again_leaves_its_spawn_alone() {
     assert_ne!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted);
 }
 
-/// P2-1: the request that makes a launch's record may be the read of its deadline (2.7, before
-/// its sweep is asked): from there the generation is not started; the sweep asked after it
-/// finds the record, and the deadline's failure of the launch sees `NotStarted`.
+/// The launch state only moves forward (nothing, pending, then spawned or off): `kill` and the
+/// ask of the sweep before the spawn, in either order, end off: the generation is not "not
+/// started", no lock is kept, and the sweep starts nothing.
 #[test]
-fn a_launch_record_made_by_its_deadline_is_not_started() {
-    let data = tempfile::tempdir().unwrap();
-    let table = Scripted::new(BOOT);
-    let (rt, _h) = rig(data.path(), &table);
-    let agent = AgentId::new();
-    launched(&rt, &agent, 1);
-    rt.exec.launch_left(&agent, 2).unwrap();
-    assert_eq!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted);
+fn kill_and_the_ask_in_either_order_end_off() {
+    for kill_first in [true, false] {
+        let data = tempfile::tempdir().unwrap();
+        let table = Scripted::new(BOOT);
+        let (rt, h) = rig(data.path(), &table);
+        let agent = AgentId::new();
+        launched(&rt, &agent, 1);
+        let held = stranger(&rt, &agent);
+        let (action, before) = (ActionId::launch(&agent, 2), SweepTarget::Before { agent: agent.clone(), generation: 2 });
+        if kill_first {
+            rt.kill(&agent, 2);
+            rt.sweep(&action, &before);
+        } else {
+            rt.sweep(&action, &before);
+            rt.kill(&agent, 2);
+        }
+        assert_ne!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted, "kill first: {kill_first}");
+        drop(held);
+        until("the sweep ends", || !lock(&rt.exec.running).contains(&action.0));
+        assert!(!rt.exec.hands.keeps(&agent, 2), "kill first: {kill_first}: no lock kept");
+        assert!(h.swept(&action).iter().all(|s| s.superseded && s.failed.is_none()), "kill first: {kill_first}: it starts nothing");
+        assert!(table.sends().is_empty());
+    }
 }

@@ -205,7 +205,7 @@ pub enum Found {
     Record,
 }
 
-/// As what an entry is listed (sidecar.md 6.3): what ending it asks for (6.4's table).
+/// As what an entry is listed (sidecar.md 6.3): the page's grouping, never what a sweep does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ListedAs {
     /// A process of the agent's present generation, or found by its second marker while a
@@ -222,14 +222,13 @@ pub enum ListedAs {
 }
 
 /// An entry of the list (sidecar.md 6.3; inputs.md 2.4): what a sweep will need of a process,
-/// **read as one fact**. A sweep carries it whole and ends it only by what it was listed as.
+/// **read as one fact**. A sweep carries it whole.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Entry {
     pub pid: u32,
     pub start: u64,
     pub boot: String,
     pub found: Found,
-    pub listed: ListedAs,
     pub agent: AgentId,
     /// The list marked it as the agent's sidecar: the lock's file names this identity, and
     /// this process holds a descriptor of that file (6.0, B1). At most one entry of an agent.
@@ -241,10 +240,17 @@ pub struct Entry {
     pub command: String,
 }
 
+/// An entry as the list shows it: the entry, and the page's grouping of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub entry: Entry,
+    pub listed: ListedAs,
+}
+
 /// The list (sidecar.md 6.3): its entries, and what it needed and could not read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
-    pub entries: Vec<Entry>,
+    pub entries: Vec<Listed>,
     pub incomplete: Vec<String>,
 }
 
@@ -403,9 +409,10 @@ pub trait Runtime: Send + Sync {
     /// whole cannot be read (nothing is listed then).
     fn processes(&self, second: &[(String, String)]) -> Result<Seen, String>;
     /// What is left of the launch deadline of `agent`'s `generation`, by the time kept with
-    /// the launch (sidecar.md 2.7, 6.0 B8): zero once it has passed. A launch with no such
-    /// record gets one when it is first asked. `Err`: it cannot be read now.
-    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<std::time::Duration, String>;
+    /// the launch (sidecar.md 2.7, 6.0 B8): zero once it has passed; none when no time is kept
+    /// (only the launch's ask makes its record: read it after the ask). Only reads. `Err`: it
+    /// cannot be read now.
+    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<std::time::Duration>, String>;
     /// Starts a sweep on this machine, under `action` (the machine's record keeps it one
     /// effect). It always ends in exactly one [`Event::Swept`], its failure included (sidecar.md
     /// 12.2).

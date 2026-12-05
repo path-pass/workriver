@@ -100,9 +100,9 @@ impl Record {
     }
 
     /// The execution `id` asked for: its record made `accepted` when it has none (with what the
-    /// request names: kind, generation, target, agent, deadline), and read; with whether this
-    /// request made it. A record that is there is kept as it is: the request names nothing of it.
-    pub fn accept(&self, id: &str, kind: &str, generation: u32, target: &str, agent: Option<&AgentId>, deadline: Option<&Deadline>) -> Result<(Rec, bool), String> {
+    /// request names: kind, generation, target, agent, deadline), and read. A record that is
+    /// there is kept as it is: the request names nothing of it.
+    pub fn accept(&self, id: &str, kind: &str, generation: u32, target: &str, agent: Option<&AgentId>, deadline: Option<&Deadline>) -> Result<Rec, String> {
         self.with(|c| {
             let t = c.transaction()?;
             let made = t.execute(
@@ -115,9 +115,9 @@ impl Record {
                     params![id, agent.map(AgentId::as_str), deadline.map(|d| d.boot.clone()), deadline.map(|d| d.at as i64)],
                 )?;
             }
-            t.commit().map(|()| made == 1)
-        })
-        .and_then(|made| Ok((self.read(id)?.ok_or_else(|| format!("the record of {id} is not there after it was written"))?, made)))
+            t.commit()
+        })?;
+        self.read(id)?.ok_or_else(|| format!("the record of {id} is not there after it was written"))
     }
 
     /// The record of `id`; none when there is none.

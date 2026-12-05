@@ -1140,10 +1140,11 @@ pub trait Runtime: Send + Sync {
     /// around it. `Err`: the boot or the table as a whole cannot be read. (N2.3)
     fn processes(&self, second: &[(String, String)]) -> Result<Seen, String>;
     /// What is left of the launch deadline of that generation, by the time kept with the
-    /// launch in `machine.sqlite` (sidecar.md 2.7, 6.0 B8): zero once it has passed. A launch
-    /// with no such record gets one when it is first asked. The consumer arms its timer with
-    /// it and reads it again when the timer fires; it keeps no time of its own. (N2.3)
-    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Duration, String>;
+    /// launch in `machine.sqlite` (sidecar.md 2.7, 6.0 B8): zero once it has passed; none when
+    /// no time is kept (only the launch's ask makes its record: it is read after the ask, and
+    /// only read). The consumer arms its timer with it and reads it again when the timer
+    /// fires; it keeps no time of its own, and arms none for a launch with no time. (N2.3)
+    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String>;
     /// Starts a sweep on this machine, under `action` (`machine.sqlite` keeps it one effect:
     /// asked again, it is the same sweep, and one that runs starts nothing). It always ends
     /// in exactly one `Swept`, its failure included (sidecar.md 12.2; 6.0, B7).

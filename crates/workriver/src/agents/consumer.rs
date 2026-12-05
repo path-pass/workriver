@@ -1270,9 +1270,6 @@ impl Consumer {
             return Ok(());
         }
         let g = a.generation;
-        if a.state == AgentState::Starting {
-            self.meet(ag, &a, out);
-        }
         if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
             if ag.closes_now(&a)?.closed() {
                 ag.never_ran(id, g)?;
@@ -1280,6 +1277,10 @@ impl Consumer {
                 return Ok(());
             }
             self.before(ag, id, g);
+        }
+        // Read after the ask, which makes the launch's record and its time (2.7).
+        if a.state == AgentState::Starting {
+            self.meet(ag, &a, out);
         }
         Ok(())
     }
@@ -1321,8 +1322,8 @@ impl Consumer {
                 // Nothing of it runs and it is not dead (sidecar.md 2.6): the row is left as it
                 // is, nothing is claimed over it, and its sweep before the spawn is asked for.
                 if a.state == AgentState::Starting && !a.accounted() {
-                    self.meet(ag, &a, out);
                     self.before(ag, id, g);
+                    self.meet(ag, &a, out);
                 }
                 Ok(())
             }
@@ -1561,21 +1562,26 @@ impl Consumer {
         }
     }
 
-    /// The first time in its life the consumer meets `a` `starting` at its generation: it asks
-    /// for that generation's launch timer (sidecar.md 2.7). For a first generation that is its
-    /// spawn; for one claimed by a reaction, its claim; for a row found `starting`, the
-    /// consumer's start.
+    /// The first time in its life the consumer meets `a` `starting` at its generation with a
+    /// time kept for its launch (read after the launch's ask, which makes it): it asks for that
+    /// generation's launch timer (sidecar.md 2.7). A row with no time arms none.
     fn meet<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, out: &mut Handled)
     where
         B: AgentsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if !self.met.insert((a.id.clone(), a.generation)) {
+        let key = (a.id.clone(), a.generation);
+        if self.met.contains(&key) {
             return;
         }
         // Armed for what is left by the recorded clock (2.7): the consumer keeps no time.
         match ag.runtime.deadline(&a.id, a.generation) {
-            Ok(left) => out.launches.push((a.id.clone(), a.generation, left)),
+            Ok(None) => {}
+            Ok(Some(left)) => {
+                self.met.insert(key);
+                out.launches.push((a.id.clone(), a.generation, left));
+            }
             Err(why) => {
+                self.met.insert(key);
                 tracing::warn!(agent = %a.id, generation = a.generation, why, "the launch's deadline cannot be read; asked again after the pause");
                 out.launches_again.push((a.id.clone(), a.generation));
             }
@@ -1595,7 +1601,9 @@ impl Consumer {
         if a.state == AgentState::Starting && a.generation == g {
             // The timer is a prompt, not the deadline (2.7): the time is read again.
             let left = match ag.runtime.deadline(id, g) {
-                Ok(left) => left,
+                Ok(Some(left)) => left,
+                // No time kept: nothing of the daemon acts at a deadline it does not have.
+                Ok(None) => return Ok(Due::Settled),
                 Err(why) => {
                     tracing::warn!(agent = %id, generation = g, why, "the launch's deadline cannot be read; asked again after the pause");
                     return Ok(Due::Again);

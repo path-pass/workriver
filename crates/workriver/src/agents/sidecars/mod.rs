@@ -658,8 +658,9 @@ impl Sidecars {
         // Read where the effect is made, at the last step before the child (2.7): nothing that
         // delayed the consumer or this spawn starts it late.
         match self.exec.launch_left(&l.agent, l.generation) {
-            Ok(left) if left.is_zero() => return Err(Fail::Failed("the launch is past its deadline".into())),
-            Ok(_) => {}
+            Ok(Some(left)) if left.is_zero() => return Err(Fail::Failed("the launch is past its deadline".into())),
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(Fail::Failed("the launch's deadline: no time is kept for it".into())),
             Err(why) => return Err(Fail::Failed(format!("the launch's deadline: {why}"))),
         }
         let spawned = c.spawn();
@@ -829,7 +830,7 @@ impl Runtime for Sidecars {
         self.exec.ask(action, target);
     }
 
-    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Duration, String> {
+    fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
         self.exec.launch_left(agent, generation)
     }
 }

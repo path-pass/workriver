@@ -99,8 +99,8 @@ impl Runtime for Machine {
         Err("the test's machine lists no processes".into())
     }
 
-    fn deadline(&self, _: &AgentId, _: u32) -> Result<Duration, String> {
-        Ok(Duration::from_secs(120))
+    fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
+        Ok(Some(Duration::from_secs(120)))
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {

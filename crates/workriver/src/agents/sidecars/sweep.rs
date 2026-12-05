@@ -26,7 +26,7 @@ use super::hand::{Hands, Tried, Turn};
 use super::record::{Deadline, Rec, Record, Stage};
 use super::{Settings, lock as guard};
 use crate::agents::daemon::Handle;
-use crate::agents::runtime::{ActionId, Entry, Event, Found, ListedAs, SweepTarget, Swept};
+use crate::agents::runtime::{ActionId, Entry, Event, Found, SweepTarget, Swept};
 use crate::ids::AgentId;
 
 /// TERM, then this long for the set to go, then KILL (6.4).
@@ -408,6 +408,10 @@ impl Exec {
         if !guard(&self.running).insert(action.0.clone()) {
             return;
         }
+        // The launch's state is the ask's, before the record is touched (2.2).
+        if let Some((agent, generation)) = action.launch_of() {
+            self.hands.asked(&agent, generation);
+        }
         let mut g = Guard {
             queue: self.queue.clone(),
             running: Arc::clone(&self.running),
@@ -437,10 +441,7 @@ impl Exec {
     }
 
     /// The record of `action`, found by its id; made from `asked` when there is none (a launch
-    /// with its deadline, 2.7: asked again, the record keeps the time it has). **Only the
-    /// request that makes the record touches the launch's state** (2.2: from here the
-    /// generation is not started, until its spawn or `kill`): one that finds it reads it and
-    /// changes nothing there.
+    /// with its deadline, 2.7: asked again, the record keeps the time it has).
     fn accept(&self, action: &ActionId, asked: &SweepTarget) -> Result<Rec, String> {
         let record = self.record()?;
         if let Some(rec) = record.read(&action.0)? {
@@ -455,11 +456,7 @@ impl Exec {
             }
             SweepTarget::Processes(entries) => ("processes", 0, Value::Array(entries.iter().map(entry_json).collect()), None, None),
         };
-        let (rec, made) = record.accept(&action.0, kind, generation, &target.to_string(), agent, deadline.as_ref())?;
-        if let (true, SweepTarget::Before { agent, generation }) = (made, asked) {
-            self.hands.asked(agent, *generation);
-        }
-        Ok(rec)
+        record.accept(&action.0, kind, generation, &target.to_string(), agent, deadline.as_ref())
     }
 
     /// The execution of the action its record is: answered from the record, or carried out.
@@ -529,13 +526,7 @@ fn entry_json(e: &Entry) -> Value {
         Found::Marker(m) => json!({"marker": m}),
         Found::Record => json!("record"),
     };
-    let listed = match e.listed {
-        ListedAs::Generation => "generation",
-        ListedAs::Leftover => "leftover",
-        ListedAs::LeftoverBySecond => "leftover_by_second",
-        ListedAs::HarnessLeft => "harness_left",
-    };
-    json!({"pid": e.pid, "start": e.start, "boot": e.boot, "found": found, "listed": listed, "agent": e.agent.as_str(), "sidecar": e.sidecar, "fence": e.fence, "command": e.command})
+    json!({"pid": e.pid, "start": e.start, "boot": e.boot, "found": found, "agent": e.agent.as_str(), "sidecar": e.sidecar, "fence": e.fence, "command": e.command})
 }
 
 /// An entry of a target the record kept; why not, when it cannot be read.
@@ -547,13 +538,6 @@ fn entry_of(v: &Value) -> Result<Entry, String> {
         Value::String(s) if s == "record" => Found::Record,
         f => Found::Marker(f.get("marker").and_then(Value::as_str).ok_or_else(bad)?.to_string()),
     };
-    let listed = match text("listed")? {
-        "generation" => ListedAs::Generation,
-        "leftover" => ListedAs::Leftover,
-        "leftover_by_second" => ListedAs::LeftoverBySecond,
-        "harness_left" => ListedAs::HarnessLeft,
-        _ => return Err(bad()),
-    };
     let fence = match v.get("fence") {
         Some(Value::Null) => None,
         Some(f) => Some(f.as_u64().and_then(|f| u32::try_from(f).ok()).ok_or_else(bad)?),
@@ -564,7 +548,6 @@ fn entry_of(v: &Value) -> Result<Entry, String> {
         start: n("start")?,
         boot: text("boot")?.to_string(),
         found,
-        listed,
         agent: AgentId::parse(text("agent")?).map_err(|_| bad())?,
         sidecar: v.get("sidecar").and_then(Value::as_bool).ok_or_else(bad)?,
         fence,
@@ -642,19 +625,9 @@ impl Exec {
         Ok(self.end(table, m.action, &mut sets))
     }
 
-    /// Every entry of `mine` shown and not signalled, with why: nothing is sent or marked.
-    fn none_of(&self, table: &dyn Table, rows: &Index, mine: &[&Entry], why: &str) -> CloseOutcome {
-        let mut out = CloseOutcome::default();
-        for e in mine {
-            add(&mut out, self.entry_set(table, rows, e, &[], Some(why.to_string())).outcome(table));
-        }
-        out
-    }
-
     /// The user's sweep of entries as `Agents::processes()` gave them (6.4), agent by agent,
-    /// each one's lock let go before the next is taken. Each is ended only by what it was
-    /// listed as. **The entries are the record's** (B4): the request's make a record that is
-    /// not there, and nothing more.
+    /// each one's lock let go before the next is taken. **The entries are the record's** (B4):
+    /// the request's make a record that is not there, and nothing more.
     fn processes(&self, action: &ActionId, recorded: &[Entry]) -> Result<(CloseOutcome, bool), String> {
         let mut agents: Vec<&AgentId> = Vec::new();
         for e in recorded {
@@ -677,45 +650,92 @@ impl Exec {
         Ok((m.out, false))
     }
 
-    /// The entries of one agent, decided now, then carried.
+    /// The entries of one agent, each by how it was found and what the machine shows now (6.4's
+    /// table), never waiting for the lock: our exact marker of a generation the fence does not
+    /// name, the marker read again (B2); all else bound to the lock: another fence, superseded
+    /// at once; then the lock tried once: taken, each checked again and ended; held, 6.4's
+    /// sequence only when the order names the sidecar and it agrees now (the entry the list
+    /// marked, the lock's file and that process's descriptor of it), else nothing is sent. The
+    /// mark is written before the first signal.
     fn of_agent(&self, table: &dyn Table, rows: &Index, m: &mut Mark, agent: &AgentId, mine: &[&Entry]) -> Result<CloseOutcome, String> {
-        // A generation listed as running, or the lock's holder itself in the order: the lock
-        // comes only by ending its holder, 6.4's sequence (B1), never by waiting for it.
-        if mine.iter().any(|e| e.listed == ListedAs::Generation || e.sidecar) {
-            return self.not_answering(table, rows, m, agent, mine);
-        }
-        // Only a leftover by our exact marker of a generation `launch.json` does not name is
-        // ended without the lock (6.0, B2); never without the agent's turn (B4).
+        const SUPERSEDED: &str = "superseded: the agent was started again since it was listed";
+        let dir = self.s.data.join("agents").join(agent.as_str());
+        self.at("lock", m.action);
+        let mut turn = self.hands.turn(agent);
         let fence_now = self.fence(agent);
-        let free = |e: &Entry| e.listed == ListedAs::Leftover && matches!(&e.found, Found::Marker(m) if m.split_once('=').and_then(|(_, v)| generation_of(v)).is_some_and(|g| fence_now.as_ref().is_ok_and(|f| *f != g)));
-        let (no_lock, with_lock): (Vec<&Entry>, Vec<&Entry>) = mine.iter().copied().partition(|e| free(e));
-        let held = if with_lock.is_empty() { None } else { self.hand(agent, m.action, &|| true)? };
-        let turn = match held {
-            Some(turn) => turn,
-            None => self.hands.turn(agent),
-        };
-        let mut sets: Vec<Set> = no_lock.iter().map(|e| self.entry_set(table, rows, e, &[], None)).collect();
-        if !with_lock.is_empty() {
-            let (fence, why_all) = match (turn.locked(), self.fence(agent)) {
-                (false, _) => (None, Some("the agent's lock was not had".to_string())),
-                (true, Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
-                (true, Ok(f)) => (Some(f), None),
+        let (mut sets, mut bound) = (Vec::new(), Vec::new());
+        for e in mine.iter().copied() {
+            let exact = match &e.found {
+                Found::Marker(v) => v.split_once('=').filter(|(n, _)| *n == wl::MARKER).and_then(|(_, v)| generation_of(v)),
+                Found::Record => None,
             };
-            for e in with_lock {
-                let lock_bound = matches!(e.listed, ListedAs::LeftoverBySecond | ListedAs::HarnessLeft);
-                let why = match &why_all {
-                    Some(why) => Some(why.clone()),
-                    None if lock_bound && e.fence != fence => Some("superseded: the agent was started again since it was listed".to_string()),
-                    None if e.listed == ListedAs::HarnessLeft && !self.left_by(agent, e, fence.unwrap_or_default()) => Some("its sidecar's record no longer names it".to_string()),
-                    None => None,
-                };
-                sets.push(self.entry_set(table, rows, e, &[], why));
+            match (&fence_now, exact) {
+                (Ok(f), Some(g)) if *f != g => sets.push(self.entry_set(table, rows, e, &[], None)),
+                (Ok(f), _) if e.fence != Some(*f) => sets.push(self.entry_set(table, rows, e, &[], Some(SUPERSEDED.into()))),
+                _ => bound.push(e),
             }
         }
-        let o = self.carry(table, m, sets);
+        let agrees = |marked: &Entry| -> Result<(), String> {
+            let fence = self.fence(agent)?;
+            if marked.fence != Some(fence) {
+                return Err(format!("the entry was listed under {:?}; {} names {fence}", marked.fence, wl::LAUNCH_FILE));
+            }
+            match super::holding(&dir) {
+                super::Holding::Sidecar(id) if id.pid == marked.pid && id.start == marked.start && id.boot == marked.boot => Ok(()),
+                super::Holding::Sidecar(_) => Err("the lock's file names another process".into()),
+                super::Holding::Nothing(why) => Err(why),
+            }
+        };
+        let mut out = CloseOutcome::default();
+        let refused = match if bound.is_empty() { Tried::Taken } else { turn.try_lock(&dir) } {
+            Tried::Taken => None,
+            Tried::Failed(e) => Some(format!("the instance lock: {e}")),
+            Tried::Held { .. } => match bound.iter().copied().find(|e| e.sidecar).map(|e| agrees(e).map(|()| e)) {
+                None => Some("sidecar not identified: the order names none, and its sidecar holds the agent".into()),
+                Some(Err(why)) => Some(format!("sidecar not identified: {why}")),
+                Some(Ok(marked)) => {
+                    let mut set = self.entry_set(table, rows, marked, &[marked.pid], None);
+                    // The mark is made of what is decided: the sets above and the sidecar's entry
+                    // as their sets decided them; the rest of the bound entries are not yet.
+                    let mut now = set.interrupted(INTERRUPTED_ENTRY);
+                    for s in &sets {
+                        add(&mut now, s.interrupted(INTERRUPTED_ENTRY));
+                    }
+                    bound.retain(|e| e.pid != marked.pid);
+                    m.later.extend(bound.iter().map(|e| unverifiable(e, INTERRUPTED_ENTRY)));
+                    self.issue(m, now)?;
+                    set.signal(table, libc::SIGTERM);
+                    if !self.free_within(&mut turn, &dir, self.s.bounds.young + Duration::from_secs(1)) {
+                        if agrees(marked).is_ok() {
+                            set.signal(table, libc::SIGKILL);
+                        }
+                        self.free_within(&mut turn, &dir, AFTER_KILL);
+                    }
+                    add(&mut out, set.outcome(table));
+                    None
+                }
+            },
+        };
+        let (fence, why_all) = match (refused, turn.locked(), self.fence(agent)) {
+            (Some(why), ..) => (None, Some(why)),
+            (None, false, _) => (None, Some("its sidecar still holds the agent".to_string())),
+            (None, true, Ok(f)) => (Some(f), None),
+            (None, true, Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
+        };
+        for e in bound {
+            let why = match &why_all {
+                Some(why) => Some(why.clone()),
+                None if e.fence != fence => Some(SUPERSEDED.to_string()),
+                None if e.found == Found::Record && !self.left_by(agent, e, fence.unwrap_or_default()) => Some("its sidecar's record no longer names it".to_string()),
+                None => None,
+            };
+            sets.push(self.entry_set(table, rows, e, &[], why));
+        }
+        let o = self.carry(table, m, sets)?;
         // The turn's end lets its lock go in the same operation.
         drop(turn);
-        o
+        add(&mut out, o);
+        Ok(out)
     }
 
     /// Whether `harness.json` still names the entry, of the generation `fence` (6.5's
@@ -728,79 +748,6 @@ impl Exec {
             .filter(|h| h.generation == fence)
             .and_then(|h| h.identity())
             .is_some_and(|id| id.pid == e.pid && id.start == e.start && id.boot == e.boot)
-    }
-}
-
-impl Exec {
-    /// Ending a generation that does not answer (6.4): one sequence, one hand at each step.
-    /// (1) The lock tried: free, the daemon is the hand: (4). (2) Held: the sidecar is, and the
-    /// daemon's whole part is one signal to it, sent only when the entry the list marked as the
-    /// sidecar, the identity in the lock's file and that process's descriptor of it agree;
-    /// otherwise "sidecar not identified" and nothing is sent. (3) Still held a second after a
-    /// close's forced end: KILL to it, read again; still held 3 s later, what is not settled is
-    /// `unverifiable`. (4) With the lock, the fence, then each entry left checked again. The
-    /// mark is written before the first of these signals.
-    fn not_answering(&self, table: &dyn Table, rows: &Index, m: &mut Mark, agent: &AgentId, mine: &[&Entry]) -> Result<CloseOutcome, String> {
-        let dir = self.s.data.join("agents").join(agent.as_str());
-        let mut out = CloseOutcome::default();
-        let mut turn = self.hands.turn(agent);
-        if let Tried::Failed(e) = turn.try_lock(&dir) {
-            return Ok(self.none_of(table, rows, mine, &format!("the instance lock: {e}")));
-        }
-        let mut sidecar_settled = None;
-        if !turn.locked() {
-            let Some(marked) = mine.iter().find(|e| e.sidecar) else {
-                return Ok(self.none_of(table, rows, mine, "sidecar not identified: the list marked no entry as the sidecar"));
-            };
-            let agrees = |marked: &Entry| -> Result<(), String> {
-                let fence = self.fence(agent)?;
-                if marked.fence != Some(fence) {
-                    return Err(format!("the entry was listed under {:?}; {} names {fence}", marked.fence, wl::LAUNCH_FILE));
-                }
-                match super::holding(&dir) {
-                    super::Holding::Sidecar(id) if id.pid == marked.pid && id.start == marked.start && id.boot == marked.boot => Ok(()),
-                    super::Holding::Sidecar(_) => Err("the lock's file names another process".into()),
-                    super::Holding::Nothing(why) => Err(why),
-                }
-            };
-            if let Err(why) = agrees(marked) {
-                return Ok(self.none_of(table, rows, mine, &format!("sidecar not identified: {why}")));
-            }
-            let mut set = self.entry_set(table, rows, marked, &[marked.pid], None);
-            // The mark is made of what is decided: the sidecar's entry as its set decided it;
-            // the others of this agent are not decided yet.
-            m.later.extend(mine.iter().filter(|e| e.pid != marked.pid).map(|e| unverifiable(e, INTERRUPTED_ENTRY)));
-            self.issue(m, set.interrupted(INTERRUPTED_ENTRY))?;
-            set.signal(table, libc::SIGTERM);
-            if !self.free_within(&mut turn, &dir, self.s.bounds.young + Duration::from_secs(1)) {
-                if agrees(marked).is_ok() {
-                    set.signal(table, libc::SIGKILL);
-                }
-                self.free_within(&mut turn, &dir, AFTER_KILL);
-            }
-            sidecar_settled = Some(marked.pid);
-            add(&mut out, set.outcome(table));
-        }
-        let rest: Vec<&Entry> = mine.iter().copied().filter(|e| Some(e.pid) != sidecar_settled).collect();
-        let (fence, why_all) = match (turn.locked(), self.fence(agent)) {
-            (false, _) => (None, Some("its sidecar still holds the agent".to_string())),
-            (true, Ok(f)) => (Some(f), None),
-            (true, Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
-        };
-        let mut sets = Vec::new();
-        for e in rest {
-            let why = match &why_all {
-                Some(why) => Some(why.clone()),
-                None if e.fence != fence => Some("superseded: the agent was started again since it was listed".to_string()),
-                None if e.listed == ListedAs::HarnessLeft && !self.left_by(agent, e, fence.unwrap_or_default()) => Some("its sidecar's record no longer names it".to_string()),
-                None => None,
-            };
-            sets.push(self.entry_set(table, rows, e, &[], why));
-        }
-        let o = self.carry(table, m, sets)?;
-        drop(turn);
-        add(&mut out, o);
-        Ok(out)
     }
 
     /// The lock of the agent, taken by `turn` once it comes free within `d` (6.4's bounded
@@ -820,17 +767,10 @@ impl Exec {
 }
 
 impl Exec {
-    /// What is left of the launch's deadline of `agent`'s `generation` (2.7): read from its
-    /// record; a launch with none gets one now (a row found `starting` whose record was lost).
-    pub fn launch_left(&self, agent: &AgentId, generation: u32) -> Result<Duration, String> {
-        let d = match self.record()?.deadline(agent, generation)? {
-            Some(d) => d,
-            None => {
-                self.accept(&ActionId::launch(agent, generation), &SweepTarget::Before { agent: agent.clone(), generation })?;
-                self.record()?.deadline(agent, generation)?.ok_or("the launch's deadline is not there after it was written")?
-            }
-        };
-        left(&d)
+    /// What is left of the launch's deadline of `agent`'s `generation` (2.7), read from its
+    /// record; none when no time is kept (no launch record: only the launch's ask makes one).
+    pub fn launch_left(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
+        self.record()?.deadline(agent, generation)?.map(|d| left(&d)).transpose()
     }
 
     /// The launch of `agent`'s `generation` may have run (2.2).

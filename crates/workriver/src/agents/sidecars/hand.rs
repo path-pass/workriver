@@ -14,10 +14,11 @@
 //!   each asks its turn and tries the lock in it, and the agent is looked at again (2.6). While
 //!   the waiter runs, a lock held by nothing identified may be its, for an instant.
 //! - **From the sweep before a spawn to the spawn** the lock is kept with the turn, and `spawn`
-//!   takes it ([`Hands::kept`]); `kill` lets it go ([`Hands::told_off`]). From that sweep's ask
-//!   until either, the generation is not started (2.2).
+//!   takes it ([`Hands::kept`]); `kill` lets it go ([`Hands::told_off`]).
+//! - **The launch state** only moves forward ([`Launch`]): set by the ask, the spawn and `kill`
+//!   alone, in any order (2.2).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -38,6 +39,11 @@ enum Kind {
     Execute,
 }
 
+/// Where a generation's launch stands, only forward: pending (its sweep before the spawn asked:
+/// not started, 2.2), then spawned (made or failed) or off (`kill`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Launch { Pending, Spawned, Off }
+
 /// What one agent's hand holds.
 #[derive(Default)]
 struct Hand {
@@ -48,11 +54,8 @@ struct Hand {
     waiting: bool,
     /// The lock kept after the sweep before a spawn, for that generation's spawn.
     kept: Option<(u32, Lock)>,
-    /// The generations whose sweep before a spawn was asked and whose spawn was neither made
-    /// nor told off (2.2: `NotStarted`).
-    not_started: BTreeSet<u32>,
-    /// The launches told off (`kill`): an execution of theirs ends with nothing sent.
-    told_off: BTreeSet<u32>,
+    /// Each generation's launch state; none: nothing asked of it.
+    launch: BTreeMap<u32, Launch>,
     /// A look found an execution's turn: the look comes again at that turn's end.
     looked: bool,
 }
@@ -247,21 +250,30 @@ impl Hands {
         true
     }
 
-    /// The sweep before `agent`'s `generation` was asked: not started until its spawn or
-    /// `kill`.
-    pub fn asked(&self, agent: &AgentId, generation: u32) {
-        let mut h = guard(&self.hands);
-        let a = h.entry(agent.clone()).or_default();
-        a.not_started.insert(generation);
-        a.told_off.remove(&generation);
+    /// The launch of `agent`'s `generation` moves to `to`, unless it stands there or beyond.
+    fn advance(a: &mut Hand, generation: u32, to: Launch) {
+        let now = a.launch.entry(generation).or_insert(to);
+        if *now == Launch::Pending {
+            *now = to;
+        }
     }
 
+    fn launch(&self, agent: &AgentId, generation: u32) -> Option<Launch> {
+        guard(&self.hands).get(agent).and_then(|a| a.launch.get(&generation).copied())
+    }
+
+    /// The sweep before `agent`'s `generation` was asked: pending, unless it stands further.
+    pub fn asked(&self, agent: &AgentId, generation: u32) {
+        Self::advance(guard(&self.hands).entry(agent.clone()).or_default(), generation, Launch::Pending);
+    }
+
+    /// Asked and neither spawned nor told off (2.2: `NotStarted`).
     pub fn not_started(&self, agent: &AgentId, generation: u32) -> bool {
-        guard(&self.hands).get(agent).is_some_and(|a| a.not_started.contains(&generation))
+        self.launch(agent, generation) == Some(Launch::Pending)
     }
 
     pub fn is_told_off(&self, agent: &AgentId, generation: u32) -> bool {
-        guard(&self.hands).get(agent).is_some_and(|a| a.told_off.contains(&generation))
+        self.launch(agent, generation) == Some(Launch::Off)
     }
 
     /// The lock kept for `agent`'s `generation`'s spawn, taken out by it: the kept turn is the
@@ -278,26 +290,25 @@ impl Hands {
         }
     }
 
-    /// The spawn of `agent`'s `generation` is made, or failed: it is not "not started" any
-    /// more; when it `took` the kept lock, the turn that lock held goes. A spawn that took none
-    /// holds no turn and ends none.
+    /// The spawn of `agent`'s `generation` is made, or failed: spawned, unless told off; when it
+    /// `took` the kept lock, the turn that lock held goes. A spawn that took none holds no turn
+    /// and ends none.
     pub fn spawned(&self, agent: &AgentId, generation: u32, took: bool) {
         let mut h = guard(&self.hands);
-        let Some(a) = h.get_mut(agent) else { return };
-        a.not_started.remove(&generation);
+        let a = h.entry(agent.clone()).or_default();
+        Self::advance(a, generation, Launch::Spawned);
         if took {
             self.end(h, agent, None);
         }
     }
 
-    /// `kill` of `agent`'s `generation` (2.7): the lock kept for it is let go with its turn, it
-    /// is not started any more, and an execution of its launch still to come ends with nothing
+    /// `kill` of `agent`'s `generation` (2.7): off, unless spawned; the lock kept for it is let
+    /// go with its turn, and an execution of its launch, now or still to come, ends with nothing
     /// sent.
     pub fn told_off(&self, agent: &AgentId, generation: u32) {
         let mut h = guard(&self.hands);
-        let Some(a) = h.get_mut(agent) else { return };
-        a.told_off.insert(generation);
-        a.not_started.remove(&generation);
+        let a = h.entry(agent.clone()).or_default();
+        Self::advance(a, generation, Launch::Off);
         if a.kept.as_ref().is_some_and(|(g, _)| *g == generation) {
             let lock = a.kept.take().map(|(_, l)| l);
             self.end(h, agent, lock);
@@ -337,7 +348,7 @@ impl Turn {
         self.kept = true;
         let a = h.entry(self.agent.clone()).or_default();
         match lock {
-            Some(l) if !a.told_off.contains(&generation) => {
+            Some(l) if a.launch.get(&generation) != Some(&Launch::Off) => {
                 a.kept = Some((generation, l));
                 true
             }

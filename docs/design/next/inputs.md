@@ -139,8 +139,8 @@ delivery's state:
   is done with the outcome written beside its mark, each entry it was about to signal
   `unverifiable`, "interrupted: it may have been signalled" (the user reads the list
   again). One never begun runs on the list it was first asked with: each named process is checked
-  again (pid, start time, boot, marker, account) at the signal, by what it was listed as
-  and under its fence ([sidecar.md](sidecar.md) 6.4), and only one that still matches is
+  again (pid, start time, boot, marker, account) at the signal, by how it was found and
+  what the machine shows then ([sidecar.md](sidecar.md) 6.4), and only one that still matches is
   signalled; per process `ended` / `alive` / `unverifiable`, the last with its reason
   (`superseded`: the agent was started again since the entry was listed, for an entry
   whose right depends on that: one found by the second marker, or a harness its sidecar

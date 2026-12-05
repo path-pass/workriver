@@ -59,7 +59,7 @@ use std::time::{Duration, SystemTime};
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use objects::AgentObjects;
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept};
 pub use store::{Agent, AgentAt, AgentState, AgentsChanged, By, Harness, Position, Quota, Reminder, Stuck};
 
 use store::{Own, Port};
@@ -181,17 +181,17 @@ fn listing(rows: &[Agent], asked: &[(AgentId, (String, String))], seen: Seen) ->
     }
     let entry = |id: &workriver_sidecar::process::Identity, agent: &AgentId, found: Found, listed: ListedAs, command: &str| {
         let d = dir(agent);
-        Entry {
+        let entry = Entry {
             pid: id.pid,
             start: id.start,
             boot: id.boot.clone(),
             found,
-            listed,
             agent: agent.clone(),
             sidecar: d.and_then(|d| d.sidecar.as_ref()) == Some(id),
             fence: d.map_or(Ok(0), |d| d.fence.clone()).ok(),
             command: command.to_string(),
-        }
+        };
+        Listed { entry, listed }
     };
     for (id, by, command) in &seen.procs {
         match by {
@@ -212,7 +212,7 @@ fn listing(rows: &[Agent], asked: &[(AgentId, (String, String))], seen: Seen) ->
     for d in &seen.dirs {
         let Some((id, command)) = &d.left else { continue };
         // Whatever its environment shows: one entry, found by its maker's record.
-        out.entries.retain(|e| !(e.pid == id.pid && e.start == id.start));
+        out.entries.retain(|e| !(e.entry.pid == id.pid && e.entry.start == id.start));
         out.entries.push(entry(id, &d.agent, Found::Record, ListedAs::HarnessLeft, command));
     }
     out
