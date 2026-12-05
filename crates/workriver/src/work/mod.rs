@@ -250,6 +250,24 @@ pub trait Others<B: Backend>: Send + Sync {
     /// row `starting` with a new generation (of `agent` when it has one). Spawns nothing:
     /// `agents` finds the claim (X25). Returns its id.
     fn claim_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault>;
+    /// `agents`, T6a: claims a worker of `intent` in the caller's unit, the claim `agent start`
+    /// (T14) makes, made for the blind review `blind` (written with the row, never changed),
+    /// started by `by`; `row` is the one that allowed the caller. Refused as T14 refuses: a
+    /// harness not installed on this machine (with the list), a name taken in the intent.
+    /// Spawns nothing (X25). Returns its id.
+    #[allow(clippy::too_many_arguments)]
+    fn claim_worker(&self, unit: &mut B::Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error>;
+}
+
+/// A worker to start (T14 `agent start NAME --harness H [--model M] [--dir D]`; T6a's `--new`
+/// with the same options). The model is passed to the harness as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewWorker {
+    pub name: String,
+    pub harness: String,
+    pub model: Option<String>,
+    /// Where it works; the project's place on this machine when none.
+    pub dir: Option<String>,
 }
 
 /// The messages `work` posts, each in the unit that writes its record (X9, chat.md 6 and 7),
@@ -1223,29 +1241,24 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// T6a's part that is `work`'s: the blind review gets the worker whose row was made for it
-    /// (its `blind` names this task), with the "assigned to you" reply in its thread. The
-    /// teamlead; the team working; the task a blind review, `todo` or `doing`, with no agent
-    /// yet (once assigned it keeps that worker).
-    pub fn assign_blind(&self, c: &Caller<'_, B>, id: &TaskId, agent: &AgentId) -> Result<(), Error> {
-        let target = |view: &B::View<'_>, intent: &Intent, task: &Task| -> Result<Target, Error> {
-            let a = found("agent", agent, self.others.agent(view, agent)?)?;
-            Ok(Target { agent: Some(a.agent), ..task_target(intent, task) })
-        };
-        self.task_unit(c, id, Action::TaskAssign, target, |unit, by, row, intent, mut task| {
-            let view = B::view(unit);
-            self.working(view, row, &task.intent)?;
-            let a = found("agent", agent, self.others.agent(view, agent)?)?;
-            if !task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) || task.agent.is_some() {
+    /// T6a `task assign TASK --new NAME --harness H [--model M] [--dir D]`: the teamlead, in its
+    /// intent; the team working; the task a blind review, `todo` or `doing`, with no agent yet
+    /// (once assigned it keeps that worker, even closed). One unit: `agents`' claim of a worker
+    /// made for this review (its row `starting`, refused as T14 refuses), the task's agent, and
+    /// "assigned to you" in its thread to it. Returns the new worker.
+    pub fn assign_new(&self, c: &Caller<'_, B>, id: &TaskId, new: &NewWorker) -> Result<AgentId, Error> {
+        self.task_unit(c, id, Action::TaskAssignNew, Self::plain, |unit, by, row, intent, mut task| {
+            self.working(B::view(unit), row, &task.intent)?;
+            if task.kind != Kind::Review || !task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) || task.agent.is_some() {
                 return Err(Error::Invalid(format!("{row}: task {} is not a blind review waiting for its worker", task.no).into()));
             }
-            if a.blind.as_ref() != Some(&task.id) || a.agent.role != Role::Worker {
-                return Err(Error::Invalid(format!("{row}: agent {agent} was not made for this blind review").into()));
-            }
-            task.agent = Some(agent.clone());
+            let lead = by.agent.clone().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
+            let made = self.others.claim_worker(unit, row, &intent.project, &intent.id, new, &lead, &task.id)?;
+            let a = found("agent", &made, self.others.agent(B::view(unit), &made)?)?;
+            task.agent = Some(made.clone());
             self.b.update_task(O, unit, &task)?;
             self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
-            Ok(())
+            Ok(made)
         })
     }
 

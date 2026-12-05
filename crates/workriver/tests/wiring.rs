@@ -585,7 +585,6 @@ fn a_worker_a_message_waits_for_never_becomes_blind() {
     assert_eq!(delivery_of(&k, &on_me, &m).state, State::Waiting);
     let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "review") }).unwrap();
     assert!(w.work().assign(&t.tl, &review, &worker.id).is_err(), "an existing worker is never given a blind review");
-    assert!(w.work().assign_blind(&t.tl, &review, &worker.id).is_err(), "nor made blind by T6a's part");
     assert_eq!(scope_of(w, &worker.id).read, chat::Places::Intent(t.intent.clone()));
     let got = handed(&k, &worker.id, &on_me);
     assert_eq!(got.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), vec![m]);

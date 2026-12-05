@@ -30,7 +30,9 @@
 //! its own (the to-dos' drafts and cards are rows of tables that existed). A slice that adds a kind
 //! does the same, after the last kind added, and extends the pin of the earlier rows
 //! (`tests/dev.rs`, `earlier_rows`) by its own rows and columns, never by changing a digest.
-//! The to-dos are the first such kind.
+//! The to-dos are the first such kind. The machines' harnesses are the second; they are
+//! written at the setup, before any agent, since a blind review's worker is claimed only with a
+//! harness installed (T6a): their own stream keeps that order from moving the run's rows.
 
 mod output;
 pub mod profile;
@@ -459,6 +461,32 @@ impl Gen {
         for (id, name) in &names {
             m("machine add", projects::add_machine(a.b, a.here, &self.user, id, name))?;
         }
+        // Each machine's harnesses, as X13 finds them: what a teamlead starts a worker with
+        // (T6a's blind reviewers below). A kind of its own (`seeded::kind`): its ids and time
+        // are its stream's, so the rows of the run's stream do not move for it.
+        for mc in &self.machines {
+            workriver_unit::seeded::kind("harness", || {
+                for h in ["claude", "codex"] {
+                    let row = agents::Harness {
+                        machine: mc.me.clone(),
+                        harness: h.into(),
+                        path: Some(format!("/usr/local/bin/{h}")),
+                        version: Some("0.9.1".into()),
+                        models: None,
+                        seen_at: crate::ids::now(),
+                        passed_version: None,
+                        check_result: None,
+                        check_summary: None,
+                        checked_at: None,
+                        quota: agents::Quota::Ok,
+                        quota_until: None,
+                        quota_seen_at: None,
+                    };
+                    mc.b.write(&mc.side(), |u| agents::dev::put_harness(mc.b, u, &row))?;
+                }
+                Ok::<_, workriver_unit::Fault>(())
+            })?;
+        }
         for i in 0..self.p.projects {
             self.minutes(5);
             let a = &self.machines[0];
@@ -488,14 +516,22 @@ impl Gen {
 
     /// A new agent's row on machine `mi`, written by `agents` itself, and its caller.
     fn new_agent(&mut self, mi: usize, project: &ProjectId, intent: Option<&IntentId>, role: Role, name: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
+        let harness = if role == Role::Manager { "claude" } else { ["codex", "claude"][self.r.usize(..2)] };
+        self.put_new_agent(mi, <AgentId as crate::ids::Fresh>::new(), project, intent, role, name, harness, state, blind)
+    }
+
+    /// The row of a new agent `id` on machine `mi` as the generator has every agent (started by
+    /// workriver, a made-up model, version and session), written by `agents` itself whole
+    /// (made, or put over the row a claim made), and its caller.
+    #[allow(clippy::too_many_arguments)]
+    fn put_new_agent(&mut self, mi: usize, id: AgentId, project: &ProjectId, intent: Option<&IntentId>, role: Role, name: &str, harness: &str, state: AgentState, blind: Option<&TaskId>) -> anyhow::Result<Member> {
         let mc = &self.machines[mi];
         let dir = match role {
             Role::Manager => projects::manager_dir(&mc.root, project),
             _ => projects::project_dir(&mc.root, project),
         };
-        let harness = if role == Role::Manager { "claude" } else { ["codex", "claude"][self.r.usize(..2)] };
         let a = Agent {
-            id: <AgentId as crate::ids::Fresh>::new(),
+            id,
             machine: mc.me.clone(),
             project: project.clone(),
             intent: intent.cloned(),
@@ -840,8 +876,13 @@ impl Gen {
             let review = m("review add", mx.work().add_task(&tl.c, intent, &new))?;
             let made_for;
             let reviewer = if blind {
-                made_for = self.new_agent(x, &project, Some(intent), Role::Worker, &format!("reviewer-{}", k + 1), AgentState::Idle, Some(&review))?;
-                m("review assign", self.machines[x].work().assign_blind(&tl.c, &review, &made_for.a.id))?;
+                // T6a: the worker made for the review and given it in one unit; then its row as
+                // the generator has every agent's, idle.
+                let name = format!("reviewer-{}", k + 1);
+                let harness = ["codex", "claude"][self.r.usize(..2)];
+                let new = work::NewWorker { name: name.clone(), harness: harness.into(), model: None, dir: None };
+                let id = m("review assign", self.machines[x].work().assign_new(&tl.c, &review, &new))?;
+                made_for = self.put_new_agent(x, id, &project, Some(intent), Role::Worker, &name, harness, AgentState::Idle, Some(&review))?;
                 &made_for
             } else {
                 m("review assign", self.machines[x].work().assign(&tl.c, &review, &reviewer.a.id))?;

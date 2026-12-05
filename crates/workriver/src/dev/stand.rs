@@ -15,10 +15,10 @@ use workriver_store::{Sqlite, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind, Read, Side};
 
 use crate::access::chat::{self, Place, Scope};
-use crate::access::{AgentRow, BlindTask, Error, Facts, Principal};
+use crate::access::{AgentRow, BlindTask, Error, Facts, Principal, Row};
 use crate::agents::{self, AccessFacts};
 use crate::delivery::{Answer, Delivery, Reason};
-use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use crate::inputs::Counter;
 use crate::projects::Model;
 use crate::work::{self, AgentFacts};
@@ -170,6 +170,11 @@ impl work::Others<Sqlite> for Stand {
     fn claim_teamlead(&self, unit: &mut Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model, agent: Option<&AgentId>) -> Result<AgentId, Fault> {
         let Side::Machine(machine) = unit.side().clone() else { panic!("a teamlead is claimed in its machine's unit") };
         agents::claim_teamlead(self.b, unit, &machine, &self.data, project, intent, lead, agent)
+    }
+
+    fn claim_worker(&self, unit: &mut Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, new: &work::NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {
+        let Side::Machine(machine) = unit.side().clone() else { panic!("a worker is claimed in its machine's unit") };
+        agents::claim_worker(self.b, unit, &machine, &self.data, row, project, intent, new, by, Some(blind))
     }
 }
 
